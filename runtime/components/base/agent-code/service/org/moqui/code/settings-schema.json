@@ -612,11 +612,6 @@
    "default": "static",
    "store": "server"
   },
-  "cloudSpeechCredentials": {
-   "type": "record",
-   "default": {},
-   "store": "server"
-  },
   "compactIdleThreads": {
    "type": "any",
    "default": null,

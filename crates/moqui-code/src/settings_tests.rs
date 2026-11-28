@@ -38,3 +38,16 @@ fn values_are_checked_by_type_and_range() {
     assert!(check(Kind::Client, "noSuchSetting", &json!(1)).is_err());
     assert!(check(Kind::Policy, "limits.maxRuntimeMode", &json!("auto")).is_ok());
 }
+
+#[test]
+fn no_setting_holds_a_credential() {
+    // a server setting is plain text any AgentCodeUse holder reads; a credential is a secret source (07 section 1.1)
+    let words = ["credential", "secret", "token", "password", "apikey"];
+    for kind in ["client", "server", "policy"] {
+        let names = schema().get(kind).and_then(serde_json::Value::as_object).expect(kind);
+        for name in names.keys() {
+            let lower = name.to_ascii_lowercase().replace(['.', '_', '-'], "");
+            assert!(!words.iter().any(|word| lower.contains(word)), "{kind} setting {name} looks like a credential");
+        }
+    }
+}
