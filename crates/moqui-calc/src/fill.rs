@@ -118,6 +118,36 @@ pub fn table_name(sheet: &str) -> String {
     }
 }
 
+/// The table names of the data sheets `sheets`, in the document's order: each one's [`table_name`], and one an
+/// earlier data sheet took (`Q1` and `_Q1`, `a b` and `a_b`) with `_2`, `_3` after it, so each data sheet has its own
+/// and every room names them alike.
+#[must_use]
+pub fn table_names<S: AsRef<str>>(sheets: &[S]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(sheets.len());
+    for sheet in sheets {
+        let base = table_name(sheet.as_ref());
+        let mut name = base.clone();
+        let mut next = 2;
+        while names.iter().any(|taken| taken.to_lowercase() == name.to_lowercase()) {
+            name = format!("{base}_{next}");
+            next += 1;
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// The table name of the data sheet `sheet` among the data sheets `sheets` ([`table_names`]); its own
+/// [`table_name`] when it is not one of them.
+#[must_use]
+pub fn table_name_among<S: AsRef<str>>(sheets: &[S], sheet: &str) -> String {
+    sheets
+        .iter()
+        .position(|found| found.as_ref().eq_ignore_ascii_case(sheet))
+        .and_then(|at| table_names(sheets).into_iter().nth(at))
+        .unwrap_or_else(|| table_name(sheet))
+}
+
 /// Whether the engine's lexer reads `name[x]` as a structured reference of the table `name`.
 pub(crate) fn names_a_table(name: &str) -> bool {
     reads_as_table(&format!("{name}[x]"), name)
@@ -136,10 +166,10 @@ fn column_letters(column: i32) -> String {
         .unwrap_or_else(|| "A".to_string())
 }
 
-/// The table over a data sheet of `rows` data rows (never fewer than the stub's).
-fn table(sheet: &str, columns: &[String], rows: i32) -> Table {
+/// The table `name` over a data sheet of `rows` data rows (never fewer than the stub's).
+fn table(name: &str, sheet: &str, columns: &[String], rows: i32) -> Table {
     let last = column_letters(i32::try_from(columns.len().max(1)).unwrap_or(1));
-    let name = table_name(sheet);
+    let name = name.to_string();
     Table {
         name: name.clone(),
         display_name: name,
@@ -444,7 +474,8 @@ pub fn fill(mut model: Model<'static>, sheets: &[SheetRows]) -> Result<Model<'st
             .entry(text.clone())
             .or_insert(i32::try_from(index).unwrap_or(i32::MAX));
     }
-    for (sheet, (index, rows)) in sheets.iter().zip(indexes) {
+    let tables = table_names(&sheets.iter().map(|sheet| sheet.name.as_str()).collect::<Vec<_>>());
+    for ((sheet, (index, rows)), table_name) in sheets.iter().zip(indexes).zip(tables) {
         let mut shared = |text: &str, all: &mut Vec<String>| -> i32 {
             if let Some(found) = strings.get(text) {
                 return *found;
@@ -493,7 +524,7 @@ pub fn fill(mut model: Model<'static>, sheets: &[SheetRows]) -> Result<Model<'st
         let name = worksheet_name(&workbook, index);
         workbook
             .tables
-            .insert(table_name(&name), table(&name, &sheet.columns, rows));
+            .insert(table_name.clone(), table(&table_name, &name, &sheet.columns, rows));
     }
     Model::from_workbook(workbook, "en").map_err(engine)
 }
@@ -516,7 +547,8 @@ fn worksheet_name(workbook: &Workbook, index: u32) -> String {
 pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Error> {
     let mut model = Model::from_bytes(bytes, "en").map_err(engine)?;
     let mut emptied = Vec::new();
-    for (name, rows) in data {
+    let tables = table_names(&data.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
+    for ((name, rows), table_name) in data.iter().zip(tables) {
         let Some(index) = sheet_index(&model, name) else {
             continue;
         };
@@ -526,10 +558,10 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
                 .delete_rows(index, STUB_ROWS + 1, rows - STUB_ROWS)
                 .map_err(engine)?;
         }
-        emptied.push(index);
+        emptied.push((index, table_name));
     }
     let mut workbook = model.workbook;
-    for index in &emptied {
+    for (index, table_name) in &emptied {
         let Some(worksheet) = workbook.worksheets.get_mut(*index as usize) else {
             continue;
         };
@@ -537,9 +569,9 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
             worksheet.sheet_data.remove_row(row);
         }
         let name = worksheet.get_name();
-        if let Some(found) = workbook.tables.get_mut(&table_name(&name)) {
+        if let Some(found) = workbook.tables.get_mut(table_name) {
             let columns: Vec<String> = found.columns.iter().map(|column| column.name.clone()).collect();
-            *found = table(&name, &columns, 0);
+            *found = table(table_name, &name, &columns, 0);
         }
     }
     // the shared strings again, from the cells that are left
@@ -607,6 +639,7 @@ fn row_heights(worksheet: &moqui_core::workbook::ironcalc::base::types::Workshee
 /// `data` (a read-only data sheet), with a data sheet's column names (`headers`, its first row).
 #[must_use]
 pub fn layout(model: &Model<'_>, data: &[(String, usize)]) -> Json {
+    let data_names: Vec<&str> = data.iter().map(|(name, _)| name.as_str()).collect();
     let sheets: Vec<Json> = model
         .workbook
         .worksheets
@@ -631,7 +664,7 @@ pub fn layout(model: &Model<'_>, data: &[(String, usize)]) -> Json {
             };
             json!({
                 "headers": headers,
-                "table": rows.map(|_| table_name(&name)),
+                "table": rows.map(|_| table_name_among(&data_names, &name)),
                 "index": index,
                 "name": name,
                 "rows": dimension.max_row.max(1),

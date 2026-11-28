@@ -55,13 +55,16 @@ impl DataTable {
     }
 }
 
-/// The tables of the data sheets `sheets` of `model`: each data sheet's table ([`fill::table_name`]) as the engine
+/// The tables of the data sheets `sheets` of `model`: each data sheet's table ([`fill::table_names`]) as the engine
 /// holds it, with one header row and no totals row, as a fill makes it.
 pub fn data_tables<'a>(model: &Model<'_>, sheets: impl IntoIterator<Item = &'a str>) -> Vec<DataTable> {
+    let sheets: Vec<&str> = sheets.into_iter().collect();
     sheets
-        .into_iter()
-        .filter_map(|sheet| {
-            let table = model.workbook.tables.get(&fill::table_name(sheet))?;
+        .iter()
+        .zip(fill::table_names(&sheets))
+        .filter_map(|(sheet, name)| {
+            let sheet = *sheet;
+            let table = model.workbook.tables.get(&name)?;
             if !table.sheet_name.eq_ignore_ascii_case(sheet)
                 || table.header_row_count != 1
                 || table.totals_row_count != 0

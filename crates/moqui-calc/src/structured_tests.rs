@@ -234,3 +234,64 @@ fn a_data_sheet_named_like_a_cell_or_a_boolean_has_a_table_name_formulas_read() 
         "a sheet that is not a data sheet has none"
     );
 }
+
+/// Two data sheets whose names give one table name (`a b` and `a_b`, `Q1` and `_Q1`) each have a table of their own:
+/// the later one's with `_2` after it, in the document's order, the same through the stored form and a fill again.
+#[test]
+fn data_sheets_whose_names_give_one_table_name_each_have_their_own() {
+    let names = ["a b", "a_b", "Q1", "_Q1"];
+    let sheets: Vec<SheetRows> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| SheetRows {
+            name: (*name).to_string(),
+            columns: vec!["region".to_string(), "amount".to_string()],
+            rows: (1..=3)
+                .map(|row| {
+                    vec![
+                        CellData::Text(format!("r{row}")),
+                        CellData::Number(f64::from(row) * 10f64.powi(i32::try_from(at).unwrap())),
+                    ]
+                })
+                .collect(),
+            truncated: false,
+        })
+        .collect();
+    assert_eq!(fill::table_names(&names), ["a_b", "a_b_2", "_Q1", "_Q1_2"]);
+    let mut model = fill::fill(fill::new_model("Summary").unwrap(), &sheets).unwrap();
+    assert_eq!(model.workbook.tables.len(), 4);
+    let tables = data_tables(&model, names);
+    assert_eq!(
+        tables
+            .iter()
+            .map(|table| (table.name.as_str(), table.sheet.as_str()))
+            .collect::<Vec<_>>(),
+        [("a_b", "a b"), ("a_b_2", "a_b"), ("_Q1", "Q1"), ("_Q1_2", "_Q1")]
+    );
+    for (table, sum) in [("a_b", "6"), ("a_b_2", "60"), ("_Q1", "600"), ("_Q1_2", "6000")] {
+        let fixed = typed(&mut model, &format!("=SUM({table}[amount])"));
+        assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), sum, "{table}");
+        assert_eq!(
+            table_references(&tables, "Summary", &fixed),
+            format!("=SUM({table}[amount])")
+        );
+    }
+    let data: Vec<(String, usize)> = names.iter().map(|name| ((*name).to_string(), 3)).collect();
+    let layout = fill::layout(&model, &data);
+    let table_of = |sheet: &str| {
+        layout
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|found| found["name"] == sheet)
+            .unwrap()["table"]
+            .clone()
+    };
+    assert_eq!(table_of("a_b"), "a_b_2");
+    assert_eq!(table_of("_Q1"), "_Q1_2");
+    // the stored form keeps each table, and a fill again finds them by the same names
+    let stored = fill::stored_form(&model.to_bytes(), &data).unwrap();
+    let again = fill::fill(fill::open_stored(&stored).unwrap(), &sheets).unwrap();
+    assert_eq!(again.workbook.tables.len(), 4);
+    assert_eq!(data_tables(&again, names).len(), 4);
+}

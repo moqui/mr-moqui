@@ -489,12 +489,24 @@ impl Room {
     /// The ops of a new edit with the formulas they type (an input's value, a paste's texts) naming a data sheet's
     /// ranges by its table ([`crate::structured`]): what [`Room::apply_ops`] is given for an edit of a person, so the
     /// edit log keeps the table, which its rooms of other scopes (other row counts) replay over their own rows. A row of
-    /// the log (another's edit, a redo) is applied as it was logged, never named again over this room's rows.
+    /// the log (another's edit, a redo) is applied as it was logged, never named again over this room's rows. The ops
+    /// are named against the sheets as they are before the edit, so from an op that adds, moves, renames or deletes a
+    /// sheet on, the rest are left as they are: a sheet's place would no longer be the one the ops name.
     #[must_use]
     pub fn with_table_references(&self, ops: &[Json]) -> Vec<Json> {
         let tables = self.data_tables();
+        let mut sheets_move = false;
         ops.iter()
-            .map(|op| self.op_with_table_references(op, &tables).unwrap_or_else(|| op.clone()))
+            .map(|op| {
+                sheets_move |= matches!(
+                    op["op"].as_str(),
+                    Some("addSheet" | "moveSheet" | "deleteSheet" | "renameSheet")
+                );
+                if sheets_move {
+                    return op.clone();
+                }
+                self.op_with_table_references(op, &tables).unwrap_or_else(|| op.clone())
+            })
             .collect()
     }
 

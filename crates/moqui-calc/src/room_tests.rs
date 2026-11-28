@@ -756,3 +756,46 @@ fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
     assert!(field("plain")["config"].is_null(), "the General format adds nothing");
     assert!(field("name")["config"].is_null());
 }
+
+/// plans/IronCalc-DB2.md CG7.1 review: an edit's ops are named against the sheets before it, so once one moves a sheet
+/// the rest are left: an input on the Summary sheet moved to where the data sheet was keeps its own cells.
+#[test]
+fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_it() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+            json!({"op": "moveSheet", "sheet": 1, "to": 0}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Summary", "Orders"]);
+    // sheet 1 is Orders before the edit and Summary after its move
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "moveSheet", "sheet": 0, "to": 1}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM($B$2:$B$6)"}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders", "Summary"]);
+    assert_eq!(
+        room.model().get_localized_cell_content(1, 1, 1).unwrap(),
+        "=SUM($B$2:$B$6)"
+    );
+    assert_eq!(
+        room.own_log.last().unwrap().ops[1]["value"],
+        "=SUM($B$2:$B$6)",
+        "logged as typed"
+    );
+    // without a sheet op, an input over the data sheet's own cells from another sheet is named
+    let named = room.with_table_references(&[
+        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=SUM(Orders!$B$2:$B$6)"}),
+    ]);
+    assert_eq!(named[0]["value"], "=SUM(Orders[amount])");
+}

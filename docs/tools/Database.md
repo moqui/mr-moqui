@@ -237,8 +237,9 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 - **Formulas over a data sheet** name its columns (`=SUM(Enumeration[sequenceNum])`): the sheet is a table named for
   it, its name with `_` for each character other than a letter or a digit, and `_` before a name the engine would read
   as other than a table's (a cell's name such as `Q1`, `FY2026` or `R1C1`, `TRUE`, one that starts with a digit or a
-  letter other than A to Z: a sheet `Q1` gives `_Q1[amount]`); the layout gives each data sheet's (`table`), which the
-  views complete and point with. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
+  letter other than A to Z: a sheet `Q1` gives `_Q1[amount]`). A data sheet whose name gives a table name an earlier
+  one's took (`a b` and `a_b`) has `_2` after it (`a_b_2`), in the document's order of its data sheets. The layout
+  gives each data sheet's (`table`), which the views complete and point with. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line

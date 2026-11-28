@@ -42,7 +42,7 @@ use moqui_core::workbook::ironcalc::base::{
     Model, COLUMN_WIDTH_FACTOR, DEFAULT_COLUMN_WIDTH, DEFAULT_ROW_HEIGHT, ROW_HEIGHT_FACTOR,
 };
 
-use crate::fill::{self, table_name, SheetRows};
+use crate::fill::{self, SheetRows};
 use crate::service::{MAX_OVERLAY_BYTES, MAX_WORKBOOK_BYTES};
 
 /// Whether `ch` is one a name may hold without showing it: Unicode's Default_Ignorable_Code_Point set (the soft hyphen,
@@ -83,8 +83,7 @@ pub(crate) fn same(left: &str, right: &str) -> bool {
 /// a data sheet are renamed, not refused ([`saved_overlay`]); else an upload, which holds none.
 fn refusal(model: &Model<'_>, data_sheets: &[String], saved: bool) -> Option<String> {
     let workbook = &model.workbook;
-    for sheet in data_sheets {
-        let table = table_name(sheet);
+    for (sheet, table) in data_sheets.iter().zip(fill::table_names(data_sheets)) {
         // the sheet a fill takes as the data sheet's, which a saved overlay holds
         let own = |name: &str| saved && name.eq_ignore_ascii_case(sheet);
         if let Some(found) = workbook
@@ -122,7 +121,7 @@ fn refusal(model: &Model<'_>, data_sheets: &[String], saved: bool) -> Option<Str
 
 /// Why `model`, an uploaded workbook, may not be the overlay of a document whose data sheets are `data_sheets`, or
 /// None: a sheet named as a data sheet, or a table, a defined name or a named function named as a data sheet's table
-/// ([`table_name`]), compared as [`name_key`] does.
+/// ([`fill::table_names`]), compared as [`name_key`] does.
 #[must_use]
 pub fn overlay_refusal(model: &Model<'_>, data_sheets: &[String]) -> Option<String> {
     refusal(model, data_sheets, false)
