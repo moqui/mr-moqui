@@ -53,6 +53,8 @@
     calc.MIN_ROWS = 40;
     calc.MIN_COLUMNS = 12;
 
+    /** The sheet column (1 is A) of a table column's definition, from its field (c1, c2, ...); 0 for the row numbers. */
+    calc.columnOf = (definition) => { const found = /^c(\d+)$/.exec((definition && definition.field) || ""); return found ? Number(found[1]) : 0; };
     /** 1 is A, 27 is AA. */
     calc.columnName = (number) => {
         let name = "";
@@ -912,7 +914,7 @@
                 // a frozen row's cell picked on another table is not this one's
                 this.frozenPick = null; element.classList.remove("m-calc-frozen-pick");
                 const formatter = (cell) => {
-                    const row = cell.getRow().getData().id, column = cell.getColumn().getDefinition().calcColumn;
+                    const row = cell.getRow().getData().id, column = calc.columnOf(cell.getColumn().getDefinition());
                     const cells = vm.rows().get(row);
                     const found = cells ? cells[column - 1] : null;
                     const element = cell.getElement();
@@ -934,20 +936,18 @@
                 };
                 // a copy takes the texts on screen: the table holds no data of its own
                 const accessorClipboard = (value, data, type, params, column) => {
-                    const cells = vm.rows().get(data.id), at = column && column.getDefinition().calcColumn;
+                    const cells = vm.rows().get(data.id), at = column && calc.columnOf(column.getDefinition());
                     return cells && at && cells[at - 1] ? cells[at - 1].text : "";
                 };
                 const cellEdits = this.editable && !sheet.data;
                 const columns = [{ title: "", field: "id", width: 56, frozen: true, headerSort: false, resizable: false, hozAlign: "right", cssClass: "m-calc-row-header" }];
-                for (let c = 1; c <= columnCount; c++) columns.push({ title: calc.columnName(c), field: "c" + c, calcColumn: c, headerSort: false, resizable: true,
+                for (let c = 1; c <= columnCount; c++) columns.push({ title: calc.columnName(c), field: "c" + c, headerSort: false, resizable: true,
                     headerHozAlign: "center", width: Math.max(30, Number((sheet.widths || [])[c - 1]) || 90), frozen: c <= Number(sheet.frozenColumns || 0), formatter, accessorClipboard,
                     editor: cellEdits ? vm.cellEditor : undefined, editable: cellEdits ? () => !vm.pointing : undefined });
                 const data = new Array(rowCount);
                 for (let r = 0; r < rowCount; r++) data[r] = { id: r + 1 };
                 this.table = new root.Tabulator(element, { data, columns, index: "id", height: this.height, layout: "fitData", placeholder: "",
                     frozenRows: Number(sheet.frozenRows || 0), columnDefaults: { tooltip: false }, editTriggerEvent: "dblclick",
-                    // calcColumn is the sheet's own column option, which Tabulator does not know
-                    debugInvalidOptions: false,
                     // a row's own height, after Tabulator measured it; a row is resized by dragging its lower edge
                     // and its number on its element, for a press on a frozen row (calc.frozenAt)
                     rowFormatter: (row) => { row.getElement().dataset.calcRow = row.getData().id; calc.setRowHeight(row, vm.heights.get(row.getData().id)); }, resizableRows: this.editable,
@@ -959,7 +959,7 @@
                     vm.table.on("scrollVertical", () => vm.load());
                     vm.table.on("rangeChanged", (range) => vm.rangeChanged(range));
                     vm.table.on("columnResized", (column) => {
-                        const at = column.getDefinition().calcColumn;
+                        const at = calc.columnOf(column.getDefinition());
                         if (!at) return;
                         // the texts that run on are drawn again over the new width; an author's width is the workbook's
                         vm.widthsBuilt[at - 1] = Math.max(30, Math.round(column.getWidth()));
@@ -1049,7 +1049,7 @@
                 if (!bounds || !bounds.start || !bounds.end) return;
                 // the bounds are the table's own cells, not components: a row's data and a column's definition are on them
                 const rowOf = (cell) => (cell.getRow ? cell.getRow().getData() : cell.row.data).id;
-                const columnOf = (cell) => (cell.getColumn ? cell.getColumn().getDefinition() : cell.column.definition).calcColumn || 1;
+                const columnOf = (cell) => calc.columnOf(cell.getColumn ? cell.getColumn().getDefinition() : cell.column.definition) || 1;
                 const next = { row: Math.min(rowOf(bounds.start), rowOf(bounds.end)), column: Math.min(columnOf(bounds.start), columnOf(bounds.end)),
                     lastRow: Math.max(rowOf(bounds.start), rowOf(bounds.end)), lastColumn: Math.max(columnOf(bounds.start), columnOf(bounds.end)) };
                 this.select(next);
@@ -1312,14 +1312,14 @@
                 const ranges = table.modules.selectRange, rows = ranges.getTableRows(), columns = ranges.getTableColumns();
                 const rowAt = (at) => (rows[at] && rows[at].getData().id) || null;
                 // the row numbers' column is the first: a drag onto it stops at column A
-                const columnAt = (at) => (columns[at] ? columns[at].getDefinition().calcColumn || 1 : null);
+                const columnAt = (at) => (columns[at] ? calc.columnOf(columns[at].getDefinition()) || 1 : null);
                 const op = calc.fillOp(this.sheetIndex, source, target, rowAt, columnAt);
                 return op ? this.edit([op]) : null;
             },
             clearSelection() { return this.edit([Object.assign({ op: "clear" }, this.selection())]); },
             // a cell's editor: what was typed into it (asked when it opens), set on Enter, Tab or leaving it
             cellEditor(cell, onRendered, success, cancel) {
-                const vm = this, at = { sheet: this.sheetIndex, row: cell.getRow().getData().id, column: cell.getColumn().getDefinition().calcColumn };
+                const vm = this, at = { sheet: this.sheetIndex, row: cell.getRow().getData().id, column: calc.columnOf(cell.getColumn().getDefinition()) };
                 // a merged cell is typed into at its anchor
                 const box = calc.boxAt(this.boxes, at.row, at.column);
                 if (box) { at.row = box.row; at.column = box.column; }

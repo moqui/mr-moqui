@@ -3,6 +3,8 @@
 const calc = moqui.calc;
 test("columns are named as a spreadsheet names them", () => {
     assert.deepEqual([1, 26, 27, 52, 703, 16384].map(calc.columnName), ["A", "Z", "AA", "AZ", "AAA", "XFD"]);
+    // a table column's sheet column is in its field, as Tabulator takes no option of the sheet's own
+    assert.deepEqual([{ field: "c1" }, { field: "c27" }, { field: "id" }, null].map(calc.columnOf), [1, 27, 0, 0]);
 });
 test("a cell's css is its style, its fill and its type's alignment", () => {
     assert.equal(calc.cellCss({ style: { font: {}, border: {} } }, "", 2), null);
@@ -150,10 +152,9 @@ async function sheetTable(options) {
     const element = document.createElement("div");
     document.body.appendChild(element);
     const columns = [{ title: "", field: "id", width: 56, frozen: true, headerSort: false }]
-        .concat([1, 2, 3].map((c) => ({ title: calc.columnName(c), field: "c" + c, calcColumn: c, headerSort: false })));
+        .concat([1, 2, 3].map((c) => ({ title: calc.columnName(c), field: "c" + c, headerSort: false })));
     const data = Array.from({ length: 10 }, (unused, at) => ({ id: at + 1 }));
-    // calcColumn is the sheet's own column option, which Tabulator does not know
-    const table = new Tabulator(element, Object.assign({ data, columns, index: "id", height: "320px", layout: "fitData", debugInvalidOptions: false,
+    const table = new Tabulator(element, Object.assign({ data, columns, index: "id", height: "320px", layout: "fitData",
         selectableRange: 1, selectableRangeColumns: true, selectableRangeRows: true }, options));
     await new Promise((resolve) => table.on("tableBuilt", resolve));
     return { table, done: () => { table.destroy(); element.remove(); } };
@@ -185,7 +186,7 @@ test("the fill handle's drop is taken from Tabulator and the range reached is se
         assert.ok(dropped, "the drop was taken");
         assert.deepEqual([dropped.source.top, dropped.source.bottom, dropped.target.top, dropped.target.bottom], [1, 2, 1, 5]);
         const ranges = table.modules.selectRange, rows = ranges.getTableRows(), columns = ranges.getTableColumns();
-        assert.deepEqual(calc.fillOp(0, dropped.source, dropped.target, (at) => rows[at].getData().id, (at) => columns[at].getDefinition().calcColumn),
+        assert.deepEqual(calc.fillOp(0, dropped.source, dropped.target, (at) => rows[at].getData().id, (at) => calc.columnOf(columns[at].getDefinition())),
             { op: "fill", sheet: 0, row: 2, column: 1, width: 1, height: 2, toRow: 6 });
         await new Promise((resolve) => setTimeout(resolve, 20));
         const bounds = table.getRanges()[0].getBounds();
@@ -254,7 +255,7 @@ test("a click on a cell selects it and leaves the focus where it is while holdin
         await new Promise((resolve) => setTimeout(resolve, 20));
         assert.equal(document.activeElement, input, "the bar keeps the focus");
         const bounds = table.getRanges()[0].getBounds();
-        assert.deepEqual([bounds.start.row.data.id, bounds.start.column.definition.calcColumn], [4, 2]);
+        assert.deepEqual([bounds.start.row.data.id, calc.columnOf(bounds.start.column.definition)], [4, 2]);
         holding = false;
         cell.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
         assert.notEqual(document.activeElement, input, "not holding, the table takes it");
