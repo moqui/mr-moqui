@@ -39,6 +39,7 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::carried::{self, SubService, SUB_SERVICES};
+use super::members::{self, Published};
 use super::{
     control, switch, Cause, ListenerControl, ListenerInfo, ListenerSwitch, ReconcileRequest, HTTPS_SWITCH, HTTP_SWITCH,
     SSH_SWITCH, SWITCHES,
@@ -210,6 +211,13 @@ pub struct Change {
     /// The value that turns the service on, one of its [`SubService::on_values`] (`dev` for Agent Code's socket, on a
     /// dev instance only); none writes [`SubService::on_default`]. Only with `service` turned on.
     pub service_value: Option<String>,
+    /// Make the change on every member of the cluster (plans/Runtime-Config.md §3.6, RC10): once this member's own
+    /// checks pass it is published, signed, on the cluster topic before it is kept here, and each other member makes it
+    /// of itself with its own guards and the public HTTP and dependents confirmations given here, never this one's
+    /// `confirm_lockout` ([`super::members`]). Refused from the operator socket, for the cluster listener, for SSH turned
+    /// off or moved while the cluster's transport is SSH, for an address that is one machine's own, and on a member with
+    /// no cluster key to sign with.
+    pub all_members: bool,
 }
 
 impl Change {
@@ -238,37 +246,60 @@ pub enum Actor {
     /// A peer of the operator socket, by its user id: the socket's own access is the authorization, and it needs no
     /// network listener, so it is itself a way back.
     Operator { uid: u32 },
+    /// Another member of this server's cluster, which made the change of itself as its user asked for every member
+    /// (`allMembers`, plans/Runtime-Config.md §3.6, RC10) and published it here, signed with the cluster's key: the
+    /// user's permission and recent sign-in, and that member's own guards, were checked there. This member's guards
+    /// apply again, with the public HTTP and dependents confirmations given there; its port check does not, since a
+    /// port it cannot bind is the pass's Failed row. The user is that member's claim: named on the audit line and in
+    /// the Monitor annotation's text, never as this member's user who made the annotation.
+    Member {
+        /// The member it was made on, by its instance id.
+        member: String,
+        /// Who asked there, as that member names them.
+        username: String,
+    },
 }
 
 impl Actor {
-    /// The user's name, or `operator socket (uid N)`.
+    /// The user's name, `operator socket (uid N)`, or for a change from another member `NAME on member ID (from the
+    /// cluster)`.
     #[must_use]
     pub fn who(&self) -> String {
         match self {
             Self::User { username, .. } => username.clone(),
             Self::Operator { uid } => format!("operator socket (uid {uid})"),
+            Self::Member { member, username, .. } => format!("{username} on member {member} (from the cluster)"),
         }
     }
 
-    /// The listener the request came over, when it came over one.
+    /// The listener the request came over, when it came over one: none from the operator socket or another member.
     #[must_use]
     pub fn origin(&self) -> Option<&str> {
         match self {
             Self::User { origin, .. } => origin.as_deref(),
-            Self::Operator { .. } => None,
+            Self::Operator { .. } | Self::Member { .. } => None,
         }
     }
 
+    /// The user of this server who asked, for the Monitor annotation's `created_by`: none from the operator socket,
+    /// nor for another member's change, whose user is that member's claim (its text names them).
     fn user_id(&self) -> Option<&str> {
         match self {
             Self::User { user_id, .. } => user_id.as_deref(),
-            Self::Operator { .. } => None,
+            Self::Operator { .. } | Self::Member { .. } => None,
         }
     }
 
     /// Whether the lockout guard applies: not to the operator socket, which is itself a way back.
     fn lockout_applies(&self) -> bool {
-        matches!(self, Self::User { .. })
+        matches!(self, Self::User { .. } | Self::Member { .. })
+    }
+
+    /// Whether a port the change binds is checked before it is kept: not for a change from another member, which
+    /// keeps what every member was asked to and lets the pass record a port it cannot bind as Failed, its retry trying
+    /// again.
+    fn checks_ports(&self) -> bool {
+        !matches!(self, Self::Member { .. })
     }
 }
 
@@ -323,7 +354,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(kind: RefusalKind, message: impl Into<String>) -> Self {
+    pub(super) fn new(kind: RefusalKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -381,6 +412,8 @@ pub struct Answer {
     pub applied: Applied,
     /// What else the caller should know: a shared address, a part that waits for a restart.
     pub notes: Vec<String>,
+    /// What an `allMembers` change told the cluster; none for a change of this member alone.
+    pub published: Option<Published>,
 }
 
 impl Answer {
@@ -410,7 +443,9 @@ impl Answer {
     /// The answer as `set#Listener` gives it: `name`, `service` (null for the listener's own switch), `enabled`,
     /// `applied` ([`Applied::word`]), `message`,
     /// `settingList` (each `selector`, `envName`, `value`, `previous`, `kept`, `outrankedBy`, `applies` and `note`),
-    /// `outcomeList` (each listener's `name`, `action` and `detail`) and `noteList`.
+    /// `outcomeList` (each listener's `name`, `action` and `detail`), `noteList`, and for an `allMembers` change
+    /// `changeId` and `publishedTo` (the other members it was published to, as the cluster knows them: 0 when it went to
+    /// none; null for a change of this member alone, or when they could not be counted).
     #[must_use]
     pub fn to_json(&self) -> Json {
         let settings: Vec<Json> = self
@@ -447,6 +482,7 @@ impl Answer {
                 .collect(),
             Applied::Later | Applied::NoListeners | Applied::Failed(_) => Vec::new(),
         };
+        let published = self.published.as_ref();
         json!({
             "name": self.name,
             "service": self.service.map(|service| service.name),
@@ -456,6 +492,14 @@ impl Answer {
             "settingList": settings,
             "outcomeList": outcomes,
             "noteList": self.notes,
+            "changeId": published.map(|published| published.change_id.clone()).filter(|id| !id.is_empty()),
+            "publishedTo": published.and_then(|published| {
+                if published.problem.is_some() {
+                    Some(0)
+                } else {
+                    published.members
+                }
+            }),
         })
     }
 }
@@ -511,7 +555,7 @@ fn conf(factory: &ExecutionContextFactory, selector: &str) -> String {
 }
 
 /// The address setting of the listener `name`, when it has one.
-fn host_selector(name: &str) -> Option<&'static str> {
+pub(super) fn host_selector(name: &str) -> Option<&'static str> {
     HOSTS
         .iter()
         .find(|(listener, _)| *listener == name)
@@ -771,6 +815,17 @@ fn validate(change: &Change) -> Result<Plan, Refusal> {
         settings,
         service: None,
     })
+}
+
+/// Every setting `change` writes once checked, its switch (or its service's) first, whatever the running conf has:
+/// what an `allMembers` change carries to the other members, and what a member that receives one checks it would write
+/// ([`super::members`]).
+///
+/// # Errors
+///
+/// As [`validate`].
+pub(super) fn written(change: &Change) -> Result<Vec<(&'static str, String)>, Refusal> {
+    validate(change).map(|plan| plan.settings)
 }
 
 /// The settings a listener reads, by its name: its switch, ports, address and own settings, with those its row says
@@ -1324,9 +1379,25 @@ pub fn subject_of(name: &str, service: Option<&str>) -> String {
 
 /// [`change`] once it holds the factory's lock.
 fn apply(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &Actor) -> Result<Answer, Refusal> {
+    if change.all_members {
+        if let Some(refusal) = members::refused_before(&change.name, actor) {
+            return Err(refusal);
+        }
+    }
     let control = control(factory);
     let held = control.as_ref().map(|control| control.held()).unwrap_or_default();
-    let plan = validate(change)?.changed(factory, change.persist, &held);
+    let validated = validate(change)?;
+    // what an allMembers change carries: every setting it writes, whatever this member has already, as each member
+    // writes those that change for it
+    let for_all = change.all_members.then(|| validated.settings.clone());
+    if let Some(settings) = &for_all {
+        let refused = members::refused_for_all(validated.entry.name, settings, members::ssh_transport(factory))
+            .or_else(|| members::refused_unsigned(factory));
+        if let Some(refusal) = refused {
+            return Err(refusal);
+        }
+    }
+    let plan = validated.changed(factory, change.persist, &held);
     let name = plan.entry.name;
     let rows = control.as_ref().map(|control| control.listeners());
     let now = Now {
@@ -1342,10 +1413,21 @@ fn apply(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &Actor)
         ..change.clone()
     });
     let listener_change = as_listener.as_ref().unwrap_or(change);
-    if let Some(control) = &control {
+    if let Some(control) = control.as_ref().filter(|_| actor.checks_ports()) {
         check_ports(control.as_ref(), &now, &plan, listener_change, &affected)?;
     }
     guard(&now, &plan, listener_change, &affected, actor)?;
+    // every check here passed: published before it is kept and applied here (§3.6), so a refused change goes nowhere
+    let published = for_all.map(|settings| {
+        members::publish(
+            factory,
+            name,
+            plan.service.map(|service| service.name),
+            &settings,
+            change,
+            actor,
+        )
+    });
     let was_on = plan.service.map_or_else(|| now.on(name), |service| service.on(factory));
     let local_proxy = proxy_on_loopback(&conf(factory, TRUSTED_PROXIES));
     // what the change leaves, for its notes: no way in at all (a listener's change), or none an administrator signs in
@@ -1366,8 +1448,15 @@ fn apply(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &Actor)
     let outcomes = if written.is_empty() {
         Vec::new()
     } else {
-        conf_reload::set_many_holding(factory, &written, change.persist, Group::Listeners)
-            .map_err(|err| Refusal::new(RefusalKind::Failed, format!("{name} was not changed: {err}")))?
+        conf_reload::set_many_holding(factory, &written, change.persist, Group::Listeners).map_err(|err| {
+            let told = published
+                .as_ref()
+                .filter(|published| published.problem.is_none())
+                .map_or("", |_| {
+                    " (it was published to the cluster first: the other members apply it)"
+                });
+            Refusal::new(RefusalKind::Failed, format!("{name} was not changed: {err}{told}"))
+        })?
     };
     let settings: Vec<SettingSet> = plan
         .settings
@@ -1460,6 +1549,9 @@ fn apply(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &Actor)
         ways_back(name, &names, settings.first().map(|set| set.outcome.kept))
     });
     let mut notes = notes(&plan, spared, ways_back, after.as_ref());
+    if let Some(published) = &published {
+        notes.push(published.note());
+    }
     if left_no_admin {
         let names: Vec<String> = settings.iter().map(|set| set.outcome.env_name.clone()).collect();
         notes.push(format!(
@@ -1474,6 +1566,7 @@ fn apply(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &Actor)
         notes,
         settings,
         applied,
+        published,
     })
 }
 

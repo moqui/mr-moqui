@@ -677,6 +677,40 @@ switch has no timer: a listener turned off stays off until someone turns it on. 
 `moqui.monitor.audit` (who, the listener, from, to, the reason, `endNow`, `persist`), and so is each refusal, and the
 change as a `config` annotation on the Monitor charts.
 
+**A change on every member of a cluster** ([plan](../plans/Runtime-Config.md), §3.6). `set#Listener` with `allMembers`
+is checked on the member it is made on as any change is (the permission, the recent sign-in, the values, the port check,
+the guards), and a change refused there goes nowhere. Once it passes it is published on the cluster topic
+`listener-change`, over whatever transport the cluster uses, before it is kept and applied there. The message carries
+the settings the change writes as selectors and values (switches, ports, addresses, SSH's access, a carried service's
+switch: never a secret), the reason, the user, the member's id, the public HTTP and dependents confirmations given,
+`persist`, `endNow`, a change id and the time it was made, and is signed with an HMAC under a key derived from the
+cluster's shared `cluster-member@tls-key`, so only a holder of the cluster material makes one a member takes. Each other
+member takes it only with a good signature, made within the last two minutes by its clock (a minute ahead allowed for
+clocks that differ), from a live member of its own cluster by its row (the same session key and certificate
+fingerprints, so not another cluster's on the same database), and each change once, in the order they come (at most 64
+wait; more are dropped and logged). It applies it as a change of itself: it keeps the settings in its own
+`runtime/.env` (or until its restart, where its environment names one), its own registry applies them, and its own
+guards apply. A change that would leave a member no way in over the network is refused there always: `confirmLockout`
+answered the guard of the member it was made on and does not travel, so locking out every member takes a change on
+each. Plain HTTP in public, or a listener off under what depends on it, is refused unless the change carries that
+confirmation. A port a member cannot bind is a Failed listener there, which its 30-second retry tries again, not a
+refusal. Each member logs and audits the change or its refusal (`Listener SSH changed by alice on member 3f2a… (from
+the cluster): ...`, the user being the other member's claim), and what one member does never stops the others. The
+answer says the change was published and to how many other members of this cluster it went (`publishedTo`,
+`changeId`), not whether they applied it: a member of an older version, which does not know the topic, refuses the
+message and keeps its listeners, and one that joins later does not get it. `allMembers` is refused for the cluster
+listener, for SSH turned off or moved while the cluster's transport is SSH (either would cut the members off from each
+other and from the topic), for an address other than none, every address (`0.0.0.0`, `::`) or loopback (one machine's
+address, which every other member would keep and fail to bind, and boot with at its next start), from the operator
+socket, which is one server's way back, and on a member with no cluster key to sign with. Services and ports does not
+offer it yet; call the service (from the admin shell or a script). On a server in no cluster it applies there only and
+says so.
+
+Each member writes what its switched listeners are doing on its `ClusterMember` row with its heartbeat
+(`listenerSummary`, from its registry, every `service-facade@scheduled-job-check-time`, 60 seconds; for example `HTTPS
+on 8443; SSH on 2222; SMTP failed`, or `none on`), and System Home's members table shows it as the Listeners column
+(`HTTPS 8443 · SSH 2222 · SMTP Failed`), so a member that missed a change made for all members stands out.
+
 **The ways back** to a server with no way in over the network. First the operator socket, on the server itself, which
 needs no listener: `moqui operator listeners` lists them (`surface` is the same), and `moqui operator listener <name>
 on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key] [--no-persist]` switches one as
@@ -1650,7 +1684,10 @@ OpenSearch, and `podman/quadlet/` runs the single container as a systemd service
 
    `db/`, `.env`, `cert/` and `log/` are not in the archive, so they stay. `MoquiConf.xml` is replaced, which is why
    per-host settings belong in `.env`.
-4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns. New seed data is not
+4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
+   which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
+   since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
+   without which a member logs once that its listener summary is not written and goes on). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 

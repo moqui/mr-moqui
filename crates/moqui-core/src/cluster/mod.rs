@@ -148,6 +148,8 @@ pub(crate) struct ClusterState {
     rewrite: Mutex<()>,
     /// The row [`start`] wrote, which the heartbeat writes again when peers deleted it.
     member: Mutex<Option<Member>>,
+    /// The listener summary could not be written, and that was logged (`warn_summary_once`).
+    summary_warned: AtomicBool,
     /// The heartbeat's interval instead of the scheduler's, for tests.
     #[cfg(test)]
     heartbeat_every: Mutex<Option<Duration>>,
@@ -369,6 +371,7 @@ impl ClusterState {
             peer_backoff: Mutex::new(None),
             rewrite: Mutex::new(()),
             member: Mutex::new(None),
+            summary_warned: AtomicBool::new(false),
             #[cfg(test)]
             heartbeat_every: Mutex::new(None),
             direct: Mutex::new(direct::DirectQueue::default()),
@@ -484,6 +487,11 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
         edge_member_key: env::get_prop_or_env(EDGE_MEMBER_KEY_PROPERTY),
     };
     write_member(&facade, &member)?;
+    // a row a previous run of this member left says what its listeners did then: none until the first heartbeat
+    // (plans/Runtime-Config.md §3.6); a member table without the column is logged once and the start goes on
+    if let Err(err) = write_summary(&facade, &instance_id, None) {
+        warn_summary_once(&ClusterState::of(factory), &instance_id, &err);
+    }
     let state = ClusterState::of(factory);
     *lock(&state.member) = Some(member);
     *lock(&state.factory) = Arc::downgrade(factory);
@@ -531,8 +539,12 @@ pub(crate) fn wait_for_sends(factory: &ExecutionContextFactory, timeout: Duratio
     false
 }
 
-/// Clear the named entity's one-cache for `entity-cache-invalidate`, then publish `message` on this process's bus.
-/// It is not posted onward: only [`publish`] fans out.
+/// Clear the named entity's one-cache for `entity-cache-invalidate`, or hand a `listener-change` to this member's
+/// listeners (`crate::listeners::receive`, which applies it on a thread of its own, plans/Runtime-Config.md §3.6), then
+/// publish `message` on this process's bus. It is not posted onward: only [`publish`] fans out.
+///
+/// A listener change is taken by the factory that received it, whose fan-out `facade` is linked to, not by a
+/// subscriber of the process-wide bus, so two members in one process (the tests') each take only what reached it.
 ///
 /// # Errors
 ///
@@ -540,6 +552,14 @@ pub(crate) fn wait_for_sends(factory: &ExecutionContextFactory, timeout: Duratio
 pub fn apply_remote(facade: &EntityFacade, topic: &str, message: &TopicMessage) -> Result<(), Error> {
     if topic == ENTITY_CACHE_INVALIDATE {
         apply_invalidation(facade, &message.body)?;
+    } else if topic == notify::LISTENER_CHANGE {
+        let factory = linked_state(facade)
+            .and_then(|state| lock(&state.factory).upgrade())
+            .or_else(|| ExecutionContext::with_current(|ec| Arc::clone(ec.factory())));
+        match factory {
+            Some(factory) => crate::listeners::receive(&factory, &message.body),
+            None => tracing::error!("a listener change from the cluster was not applied: this member has no factory"),
+        }
     } else if !notify::TOPICS.contains(&topic) {
         return Err(Error::new(format!("unknown topic {topic}")));
     }
@@ -646,6 +666,47 @@ pub fn live_member_count(factory: &ExecutionContextFactory, facade: &EntityFacad
         .iter()
         .filter(|member| is_live(member.heartbeat, now, window))
         .count())
+}
+
+/// The members of this factory's cluster live by their rows, as its fan-out takes them: a heartbeat within the window
+/// and this member's own session key and certificate fingerprints ([`same_material`]), so the row of a member of another
+/// cluster on the same database is none. This member is among them once it started.
+fn live_cluster_members(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Result<Vec<LoadedMember>, Error> {
+    let now = db_now(facade);
+    let window = window_millis(factory);
+    let own = lock(&ClusterState::of(factory).member).clone();
+    Ok(load_members(facade)?
+        .into_iter()
+        .filter(|member| is_live(member.heartbeat, now, window) && same_material(member, own.as_ref()))
+        .collect())
+}
+
+/// How many members this factory's cluster has, live by their rows and of this member's material (another cluster's
+/// rows on the same database are not counted), this one among them: those a change for every member is published to
+/// (plans/Runtime-Config.md §3.6).
+///
+/// # Errors
+///
+/// When the member rows cannot be read.
+pub fn live_cluster_member_count(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Result<usize, Error> {
+    Ok(live_cluster_members(factory, facade)?.len())
+}
+
+/// Whether `instance_id` is a live member of this factory's own cluster: its heartbeat within the window and its row of
+/// this member's material, so a member of another cluster on the same database is not one. What a member checks before
+/// it takes a change made for every member (plans/Runtime-Config.md §3.6).
+///
+/// # Errors
+///
+/// When the member rows cannot be read.
+pub fn is_live_cluster_member(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    instance_id: &str,
+) -> Result<bool, Error> {
+    Ok(live_cluster_members(factory, facade)?
+        .iter()
+        .any(|member| member.instance_id == instance_id))
 }
 
 /// Whether this factory's cluster has other live members, as the heartbeat last read them (in memory, no database read).
@@ -1228,8 +1289,27 @@ pub fn heartbeat(factory: &ExecutionContextFactory) {
     }
     // The database's clock, so members whose clocks differ still see each other as live.
     let now = db_now(&facade);
-    match touch_member(&facade, &instance_id, now) {
-        Ok(0) => rejoin(&state, &facade, now),
+    // what its listeners are doing, from the registry's published snapshot (no port is probed), written in the update
+    // the heartbeat makes anyway, so a member that missed a change is seen on System Home (plans/Runtime-Config.md
+    // §3.6); a rewrite of the row leaves the column alone. A member table without the column (a datasource that adds
+    // none) is logged once, and the heartbeat goes on without it.
+    let summary = crate::listeners::summary(factory);
+    let touched = match touch_member(&facade, &instance_id, now, summary.as_deref()) {
+        Err(err) if summary.is_some() => {
+            warn_summary_once(&state, &instance_id, &err);
+            touch_member(&facade, &instance_id, now, None)
+        }
+        touched => touched,
+    };
+    match touched {
+        Ok(0) => {
+            rejoin(&state, &facade, now);
+            if let Some(summary) = &summary {
+                if let Err(err) = write_summary(&facade, &instance_id, Some(summary)) {
+                    warn_summary_once(&state, &instance_id, &err);
+                }
+            }
+        }
         Ok(_) => {}
         Err(err) => tracing::warn!("cluster heartbeat failed: {err}"),
     }
@@ -1806,18 +1886,52 @@ fn warn_loopback_peers(state: &ClusterState, factory: &ExecutionContextFactory) 
     }
 }
 
-/// Move this member's heartbeat. Out: the rows changed, zero when the row is gone.
-fn touch_member(facade: &EntityFacade, instance_id: &str, now: i64) -> Result<u64, Error> {
+/// Move this member's heartbeat, and with `summary` write its listener summary in the same update (the row is written
+/// anyway, so the summary rides on it). Out: the rows changed, zero when the row is gone.
+fn touch_member(facade: &EntityFacade, instance_id: &str, now: i64, summary: Option<&str>) -> Result<u64, Error> {
+    let _authz = entered_authz();
+    let condition = Condition::equals("instanceId", Value::string(instance_id));
+    let columns: &[&str] = if summary.is_some() {
+        &["heartbeat", "listenerSummary"]
+    } else {
+        &["heartbeat"]
+    };
+    let sql = facade
+        .with_entity(MEMBER, |entity, dialect, _| {
+            sql_update(entity, dialect, columns, Some(&condition)).map(|statement| statement.sql)
+        })
+        .map_err(Error::from)?;
+    let params: Vec<Value> = std::iter::once(millis_value(now))
+        .chain(summary.map(Value::string))
+        .chain(std::iter::once(Value::string(instance_id)))
+        .collect();
+    let tx = facade.transactions_for(MEMBER).map_err(Error::from)?;
+    with_reserve_tx(&tx, |conn| conn.execute(&sql, &params)).map_err(Error::from)
+}
+
+/// Write this member's listener summary alone (`None` clears it): at a start, and on a row written again by a rejoin.
+fn write_summary(facade: &EntityFacade, instance_id: &str, summary: Option<&str>) -> Result<u64, Error> {
     let _authz = entered_authz();
     let condition = Condition::equals("instanceId", Value::string(instance_id));
     let sql = facade
         .with_entity(MEMBER, |entity, dialect, _| {
-            sql_update(entity, dialect, &["heartbeat"], Some(&condition)).map(|statement| statement.sql)
+            sql_update(entity, dialect, &["listenerSummary"], Some(&condition)).map(|statement| statement.sql)
         })
         .map_err(Error::from)?;
-    let params = [millis_value(now), Value::string(instance_id)];
+    let params = [summary.map_or(Value::Null, Value::string), Value::string(instance_id)];
     let tx = facade.transactions_for(MEMBER).map_err(Error::from)?;
     with_reserve_tx(&tx, |conn| conn.execute(&sql, &params)).map_err(Error::from)
+}
+
+/// The listener summary could not be written (the member table has no `listener_summary` column: a datasource with
+/// `startup-add-missing` off, or a user without the right to add it): said once, as the member goes on without it.
+fn warn_summary_once(state: &ClusterState, instance_id: &str, err: &Error) {
+    if !state.summary_warned.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "cluster member {instance_id}: its listener summary was not written (is ClusterMember.listenerSummary's \
+             column, cluster_member.listener_summary, in the database?): {err}; System Home's members table shows none"
+        );
+    }
 }
 
 /// Keep a message too large for a NOTIFY payload, and answer the id the NOTIFY carries instead.

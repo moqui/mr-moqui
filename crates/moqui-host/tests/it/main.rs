@@ -44,6 +44,7 @@ mod assist;
 mod authz_revocation;
 mod backup;
 mod carried_live;
+mod cluster_listeners;
 mod cluster_notify;
 mod cluster_port;
 mod collab;

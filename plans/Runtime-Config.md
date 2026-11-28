@@ -1,9 +1,9 @@
 # Runtime Config: services and ports on and off while running
 
-Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
-with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC9 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP; RC9,
-the services carried on the web listeners).
+Status 2026-11-28: built, RC0 to RC10 in one run; the plan is complete. Its open points were decided with the user on
+2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8. Built: RC0 to RC10
+(RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP; RC9, the services carried on the
+web listeners; RC10, `allMembers` and the member listener summary, its As built in §3.6).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -324,6 +324,81 @@ Cluster: `allMembers` publishes the change on a cluster topic before applying it
 summary on its `ClusterMember` row at its heartbeat, and Home's members table shows it, so a member that missed the
 change is visible.
 
+As built (RC10): `Change::all_members` (`set#Listener`'s `allMembers`), in `moqui_core::listeners::members`. The member
+the change is made on checks it as any change (`validate`, the port check, the guards) and, once they pass, publishes it
+before `set_many_holding` keeps it, so a change refused there goes nowhere and a setting that then cannot be kept says
+the change went out first. It travels on a new topic of the existing bus and fan-out, `listener-change`
+(`notify::LISTENER_CHANGE`, in `TOPICS`, `cluster::publish`), so over the cluster port, the SSH channel or `NOTIFY`
+alike, authenticated only as that transport is (docs/security/Attack-Surface-Cluster-Edge.md). It is handled in
+`cluster::apply_remote`, on the factory whose fan-out the receiving facade is linked to, not by a subscriber of the
+process-wide bus, so two members in one process each take only what reached them. The message (`MemberChange`) is the
+checked settings as selectors and values, every one the change writes whatever the sending member had (`written`, its
+switch or its service's first), the reason, the user, the member id (`from`), the public HTTP and dependents
+confirmations (after review, not `confirmLockout`), `persist`, `endNow`, a change id and (after review) the time and an
+HMAC. No setting a change writes is a secret (switches, ports, addresses, SSH's access,
+the carried services' switches), which a test shows over every listener and service, and `allMembers` refuses one
+anyway (`refused_for_all`). It is refused (`invalid`) for the cluster listener (`Cluster`, before `validate`, which
+knows no such listener), from the operator socket (one server's way back; its peer's uid says nothing of the other
+members), and, beyond the plan, for SSH turned off or moved while the cluster's transport is SSH (`transport="ssh"` or
+an `ssh://` base URL), the cluster listener in effect. The answer adds `changeId` and `publishedTo` (the other members
+live by their rows at the time, `live_member_count` less one; 0 with a note on a server in no cluster, which applies it
+there only) and a note saying it was published, not that it was applied. A receiving member (`receive`) checks the
+body's shape and bounds, skips one it made (its own id) or has seen (the newest 256 ids, the sender's included), and
+applies the rest on a thread of its own so the sender is answered at once: only from a live member row (`from`, as
+`web-ban` takes a ban), taken back field by field to a `Change` (`MemberChange::to_change`), whose settings must be the
+message's and which `refused_for_all` refuses as the sender would, then made through `change()` as the new
+`Actor::Member` (`alice on member 3f2a… (from the cluster)` on the audit line, the rows' cause, the recent changes and
+the Monitor annotation's text). Its own lockout, public HTTP and dependents guards apply with the confirmations sent,
+and refuse and audit otherwise; its port check does not, so a port it cannot bind is the pass's
+Failed row, which the 30 s retry tries again ("reports Failed as usual"). It keeps the settings as `conf_reload::set`
+does here: its own `runtime/.env`, or a process property until the restart where its OS environment names one. A
+member's outcome, change or refusal, is logged with the change id and audited there; nothing goes back. A member of an
+older version answers the unknown topic 404, which the sender takes as a refusal, not a down peer.
+
+The summary (`members::summary_of`, `summary`): from `ListenerControl::listeners`, the switched listeners that are not
+off, in `SWITCHES` order, `NAME STATE[ PORT]` (`on` with its bound port, `failed`, `skipped`), joined by `; `, `none on`
+when all are off, at most 255 characters; time, cause, detail and connections do not change it. `ClusterMember` has
+`listenerSummary` (`text-medium`); the heartbeat writes it in the update it makes anyway (`touch_member`), a rewrite
+of the row (`refresh_member`) leaves the column alone and a rejoin writes it again; a start clears it, so a previous
+run's row says nothing stale, and a process with no listeners writes none. System Home's members table has a Listeners
+column (`HTTPS 8443 · SSH 2222 · SMTP Failed`, `Off` for `none on`, a dash before the first heartbeat), with words the
+catalog already has. Tests: `listeners/members_tests.rs` (the message both ways and back to the same change for every
+listener and service, its refusals, idempotence and the sender's own id, the refusals of `allMembers`, no secret, the
+summary, a change in no cluster), `manage_tests` (a member's change meets the guards with the confirmations it carries
+and skips the port check), `cluster/tests.rs` (the heartbeat writes the summary, a rejoin keeps it, a start clears it),
+`it/cluster_listeners.rs` (two members: SSH on for all members on the first, on the second with its own port, its
+`.env`, its row's cause and recent change naming the first member's user, and each row's summary after a heartbeat),
+`AdminListeners.spec.js` (refused for the cluster listener; applied here and published to none under `moqui test`) and
+`AdminOverview.spec.js` (the members table's Listeners column on Home's one render). Not done: Services and ports
+offers no "all members" control (the service takes it); the operator socket has no `--all-members` (refused there, by
+design); the summary names listeners, not the carried services, so a member that missed a service's change is seen on
+its own Services and ports and in its log, not in the members table.
+
+After review (RC10): the change is signed. `MemberChange` carries `issuedAt` and `signature`, an HMAC-SHA256 over a
+context of its own and every other field, each length-prefixed (`signed_bytes`), under a key derived from the shared
+`cluster-member@tls-key` with a label of its own (`signing_key`, as the SSH channel derives its keys); a member with no
+cluster key refuses `allMembers` (`refused_unsigned`) rather than send it unsigned. `receive` checks the shape, the
+sizes and that no field the audit line names holds a control character, then the signature in constant time, then the
+age (refused past `MAX_AGE_MS`, 120 s, or more than `MAX_AHEAD_MS`, 60 s, ahead of its clock), then skips its own and
+one seen (`decide`, which marks nothing); a refusal there is logged at the first and each power of two
+(`count_and_log`), so under `notify`, where Postgres checks no privilege for `NOTIFY`, a database role can no longer
+switch listeners. What passes waits on a bounded FIFO per factory (`Inbox`, `INBOX_MAX` 64, one worker drained in
+order, a full queue drops and logs), so changes apply in the order they came and no flood starts threads. The worker
+checks membership with `cluster::is_live_cluster_member` (live and of this member's material, `same_material`, so
+another cluster on the same database is none; `publishedTo` counts with `live_cluster_member_count` the same way); a
+read that fails is audited `membershipUnchecked` and leaves the id unseen, so the change can come again. `confirmLockout`
+no longer travels: it answered the sending member's guard, so a receiving member refuses a change that would lock it
+out whatever the message says, and the answer's note says that locking out every member takes a change on each.
+`refused_for_all` also refuses, on both sides, an address other than none, every address or loopback (an address of
+one machine would be kept in every member's `.env`, each rebind failing and kept on its old bind until the next restart
+left it with no way in). `Actor::Member` has no user id: the Monitor annotation is made by no user of the receiving
+member and names the claimed user in its text. The receiver logs where each setting is kept and the answer's notes
+with its outcome, and audits a refusal before the change with the state it asks for. The summary column is written in
+a write of its own at a start (cleared) and after a rejoin, and with the heartbeat's update otherwise; a member table
+without it (no rights to add the column) is logged once and the heartbeat and start go on; Run-Deploy's upgrade step
+says to add the column by hand there. The it test waits for the second member's recent change, set after its pass and
+its row.
+
 ### 3.7 Screens
 
 - **System Home**: the "Listeners and integrations" box gets a "Services and ports" button in its toolbar, shown to a
@@ -543,7 +618,7 @@ for gRPC with no gRPC URL.
 | RC7 | The defaults (§3.9) and the self-signed certificate (§3.3): confs, podman, `moq`, docs, fixtures, and the test that every optional listener is off by default (Sealed-Secrets S12) |
 | RC8 | SMTP, XMPP, SIP, call media, TURN and the edge conf tunnels live (TURN split out of call media and the conf tunnels out of `edge_link::start`; call media and SIP stop before they start again, as their engines are process-wide) |
 | RC9 | Services carried on a listener (§3.8); built, its As built in §3.8 |
-| RC10 | `allMembers` and the member listener summary (§3.6) |
+| RC10 | `allMembers` and the member listener summary (§3.6); built, its As built in §3.6 |
 
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's
 defaults. RC6 and RC7 change the defaults and wait for it, since a server that opens only 8443 and 2222 needs the

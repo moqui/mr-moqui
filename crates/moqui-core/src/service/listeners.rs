@@ -113,10 +113,12 @@ fn get_listeners(
 
 /// `set#Listener`: one listener turned on or off, with its port, host and own settings (`access` for SSH), or with
 /// `service` one service carried on it turned on or off in its place, as [`crate::listeners::change`] checks and applies
-/// it. Needs the `ADMIN` group, the sealed `LISTENER_CONTROL` and a
+/// it; with `allMembers` published for every member of the cluster once this member's checks pass, before it applies
+/// here (plans/Runtime-Config.md §3.6, RC10). Needs the `ADMIN` group, the sealed `LISTENER_CONTROL` and a
 /// recent sign-in, in that order; each refusal adds its error and answers `reasonCode` (`permission`,
 /// `reauthRequired`, or the change's own: `invalid`, `portBusy`, `lockout`, `publicHttp`, `dependents`, `failed`) and,
-/// for a guard, `confirm`. Out: `name`, `enabled`, `applied`, `message`, `settingList`, `outcomeList`, `noteList`.
+/// for a guard, `confirm`. Out: `name`, `enabled`, `applied`, `message`, `settingList`, `outcomeList`, `noteList`, and
+/// with `allMembers` `changeId` and `publishedTo`.
 fn set_listener(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -179,6 +181,7 @@ fn set_listener(
         confirm_dependents: flag(parameters, "confirmDependents", false),
         service,
         service_value: given(parameters, "serviceValue"),
+        all_members: flag(parameters, "allMembers", false),
         name,
     };
     match crate::listeners::change(&factory, &change, &actor) {
