@@ -38,6 +38,9 @@ pub struct SheetFormula {
 const MICROSOFT: &str = "COM.MICROSOFT.";
 /// What calamine writes for an xls formula it does not decode.
 const UNDECODED: &str = "Unrecognised formula";
+/// The most formulas of an xlsb sheet in a row that do not decode before the sheet's formulas are taken as unreadable
+/// (a damaged part fails at every record from there).
+const MAX_FAILURES_IN_A_ROW: usize = 64;
 /// The last column of a sheet, XFD.
 const LAST_COLUMN: u32 = 16_384;
 
@@ -109,7 +112,26 @@ pub(super) fn sheet_formulas<RS: std::io::Read + std::io::Seek>(
             let mut reader = xlsb.worksheet_cells_reader(name).map_err(|err| failed(&err))?;
             let mut formulas = Vec::new();
             let (mut first, mut last) = ((u32::MAX, u32::MAX), (0_u32, 0_u32));
-            while let Some(cell) = reader.next_formula().map_err(|err| failed(&err))? {
+            // a formula whose tokens calamine does not decode (an Excel token it lacks, PtgMemArea) is one cell's: its
+            // record is read past, it keeps its value and the next is read; a run of failures is a sheet that does not
+            // read (AGENTS.md failure tolerance)
+            let (mut skipped, mut in_a_row) = (0_usize, 0_usize);
+            let mut first_error = None;
+            loop {
+                let cell = match reader.next_formula() {
+                    Ok(Some(cell)) => cell,
+                    Ok(None) => break,
+                    Err(err) => {
+                        skipped += 1;
+                        in_a_row += 1;
+                        first_error.get_or_insert_with(|| err.to_string());
+                        if in_a_row >= MAX_FAILURES_IN_A_ROW {
+                            return Err(failed(&err));
+                        }
+                        continue;
+                    }
+                };
+                in_a_row = 0;
                 let (row, column) = cell.get_position();
                 first = (first.0.min(row), first.1.min(column));
                 last = (last.0.max(row), last.1.max(column));
@@ -127,6 +149,9 @@ pub(super) fn sheet_formulas<RS: std::io::Read + std::io::Seek>(
                         text: text.clone(),
                     });
                 }
+            }
+            if skipped > 0 {
+                tracing::warn!(sheet = name, skipped, error = ?first_error, "Formulas of an xlsb sheet calamine does not decode keep their values");
             }
             Ok(formulas)
         }
