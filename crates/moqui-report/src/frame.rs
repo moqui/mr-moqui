@@ -660,8 +660,14 @@ pub fn transform(mut frame: Frame, steps: &[Value]) -> Result<Frame, Error> {
                             calculations.iter().map(move |calculation| {
                                 let mut out = field.clone();
                                 out.values = vec![reduce(&field.values, calculation)];
-                                // a row's own text is not the reduction's
+                                // a row's own text is not the reduction's, nor is a count in the values' unit
                                 out.config.remove("texts");
+                                if calculation == "count" {
+                                    out.unit = None;
+                                    for key in ["unit", "units", "decimals"] {
+                                        out.config.remove(key);
+                                    }
+                                }
                                 if several {
                                     out.name = format!("{}.{calculation}", field.name);
                                 }
@@ -1204,9 +1210,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(filtered.fields[0].config["texts"], json!(["50%", "30%"]));
-        let reduced = transform(frame, &[json!({"type":"reduce","calculations":["sum"]})]).unwrap();
+        let reduced = transform(frame.clone(), &[json!({"type":"reduce","calculations":["sum"]})]).unwrap();
         assert!(!reduced.fields[0].config.contains_key("texts"));
         assert_eq!(reduced.fields[0].config["decimals"], json!(0));
+        // a count is of rows, in no unit of the values: three, not 300%
+        let mut percent = frame;
+        percent.fields[0]
+            .config
+            .insert("unit".to_string(), json!("percentunit"));
+        let counted = transform(percent, &[json!({"type":"reduce","calculations":["count", "max"]})]).unwrap();
+        assert_eq!(counted.fields[0].values, vec![json!(3)]);
+        assert!(counted.fields[0].config.is_empty(), "{:?}", counted.fields[0].config);
+        assert_eq!(counted.fields[1].config["unit"], json!("percentunit"));
     }
     #[test]
     fn negative_histogram_first_bucket_uses_its_nonpositive_upper_bound() {

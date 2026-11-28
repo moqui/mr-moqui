@@ -917,6 +917,17 @@ test('a CalcGrid range shows its numbers as their cells format them in a table, 
     const stat=await mount({title:'Share',visualization:'stat'});
     try {assert.equal(stat.target.querySelector('.m-report-stat-series .text-h4').textContent,'50%');}
     finally {stat.app.unmount();stat.target.remove();}
+    // a gauge's meter is of the percent, out of 100
+    const gauge=await mount({title:'Share',visualization:'gauge'});
+    try {assert.equal(gauge.target.querySelector('meter').getAttribute('value'),'50');}
+    finally {gauge.app.unmount();gauge.target.remove();}
+    // the panel's mappings, and its own unit or decimals, come before a row's text
+    const share={name:'share',type:'number',values:[0.25,0.5],config:{texts:['a quarter','a half'],decimals:0,unit:'percentunit'}};
+    assert.equal(report.cellText(0.25,share,0),'a quarter');
+    assert.equal(report.cellText(0.5,Object.assign({},share,{mappings:[{value:0.5,text:'half'}]}),1),'half');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{mappings:[{value:0.5,text:'half'}]}),0),'a quarter');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{decimals:1}),0),'25%');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{unit:'percent'}),0),'25%');
 });
 test('text panels substitute dashboard variables as escaped text',async()=>{
     assert.equal(report.substituteVariables('Orders for ${customer} in $region, ${missing} and $5',{customer:'**Acme** <b>',region:['EU','US']}),'Orders for \\*\\*Acme\\*\\* \\<b\\> in EU, US, ${missing} and $5');

@@ -363,7 +363,9 @@ What a person reads there is set in the authorization data, not in a document. A
   carries each cell's text as the format shows it (`config.texts`), which the table and stat panels show, in the
   browser and the terminal (`50%` for 0.5 in `0%`); when every number of it has one plain format (`0`, `#,##0.00`,
   `0.0%`) its `decimals` and, for a percent, the unit `percentunit` (the value times 100) format totals and
-  reductions too. A sort or filter of the panel keeps each row's text with its row.
+  reductions too (a gauge's meter is of the percent, out of 100; a count is of rows, in no unit). A panel's value
+  mappings, and a unit or decimals the panel sets for the field, come before a row's text. A sort or filter of the
+  panel keeps each row's text with its row.
   With `chart` (a chart's id) in place of `range` it answers one of the document's charts as a table: a column
   `Label` of its labels (a point past the last label is labelled by its place, from 1) and a column of numbers for each series, a row for
   each point, with the chart's type and title (`chartType`, `chartTitle`); the bar, line, area and pie panels draw

@@ -115,10 +115,15 @@ fn currency_text(value: f64, code: &str, decimals: Option<u64>) -> String {
 }
 
 /// The row's own text when the field has one per row (`texts`, a CalcGrid range's cells as their number formats show
-/// them), else [`formatted`] in the row's own unit, when the field has one per row (`units`, from a dataset field's
+/// them) and the panel neither maps the value nor sets another unit or decimals for the field (its `config`'s are the
+/// server's), else [`formatted`] in the row's own unit, when the field has one per row (`units`, from a dataset field's
 /// `unitField`).
 fn formatted_at(value: &Value, field: &Value, row: usize) -> String {
-    if let Some(text) = field["texts"][row].as_str().filter(|_| !value.is_null()) {
+    let own = field["unit"] == field["config"]["unit"] && field["decimals"] == field["config"]["decimals"];
+    if let Some(text) = field["texts"][row]
+        .as_str()
+        .filter(|_| own && !value.is_null() && mappings_for(value, field).next().is_none())
+    {
         return text.into();
     }
     match field["units"][row].as_str() {
@@ -518,10 +523,13 @@ fn trend_lines(frame: &Value, panel: &Value, width: usize, stat: bool) -> Vec<Li
     let mut lines = Vec::new();
     for series in trends.series {
         let value = if stat {
-            format!(
-                "{} ",
-                formatted(series.values.last().unwrap_or(&Value::Null), &series.field)
-            )
+            // the last point, with its row's own text when it has one, as the browser's stat shows it
+            let last = series.values.last().unwrap_or(&Value::Null);
+            let text = match series.rows.last().copied().flatten() {
+                Some(row) => formatted_at(last, &series.field, row),
+                None => formatted(last, &series.field),
+            };
+            format!("{text} ")
         } else {
             String::new()
         };
