@@ -131,7 +131,9 @@ fn form_single_with_every_field_type() {
     );
     assert!(
         // an ai-opt-out field's box is marked for the Assist client (design-people PE-21)
-        out.contains(r#"<div class="q-ma-sm invoice-idle" data-ai-opt-out="field" data-ai-field="bio"><m-text-area name="bio""#),
+        out.contains(
+            r#"<div class="q-ma-sm invoice-idle" data-ai-opt-out="field" data-ai-field="bio"><m-text-area name="bio""#
+        ),
         "{out}"
     );
     assert!(
@@ -964,7 +966,8 @@ module.exports = {
 /// (`webroot/test/client/pages/WebrootPublic.island.bundle.js`, `UPDATE_GOLDEN=1` writes it).
 #[test]
 fn a_qvue_asked_for_as_its_bundle_is_compiled_and_named_by_its_path() {
-    let pages = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/webroot/test/client/pages");
+    let pages =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/webroot/test/client/pages");
     let source = std::fs::read_to_string(pages.join("WebrootPublic.island.qvue")).unwrap();
     let dir = std::env::temp_dir().join(format!("moqui-qvue-bundle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1029,40 +1032,63 @@ fn a_qvue_asked_for_as_its_bundle_is_compiled_and_named_by_its_path() {
     let body = response.body_text();
     assert_eq!(response.status, 200, "{body}");
     assert!(
-        response.header("Content-Type").is_some_and(|kind| kind.starts_with("text/javascript")),
+        response
+            .header("Content-Type")
+            .is_some_and(|kind| kind.starts_with("text/javascript")),
         "{:?}",
         response.header("Content-Type")
     );
     assert_eq!(response.header("X-Moqui-Qvt"), Some("bundled-qvue"));
     assert!(
-        response.header("Cache-Control").is_some_and(|cache| cache.contains("public")),
+        response
+            .header("Cache-Control")
+            .is_some_and(|cache| cache.contains("public")),
         "a public island stays cacheable: {:?}",
         response.header("Cache-Control")
     );
     let tag = response.header("ETag").expect("an ETag").to_string();
-    assert!(body.contains("moqui.qvtBundled[name] = { make: function (Vue) {"), "{body}");
+    assert!(
+        body.contains("moqui.qvtBundled[name] = { make: function (Vue) {"),
+        "{body}"
+    );
     for banned in ["new Function", "eval(", "with ("] {
         assert!(!body.contains(banned), "{banned}: {body}");
     }
     // it registers under the public path it was loaded from, not the screen path the server resolved (a site route
     // answers /shop/Island.qvue with the screen at /Island), and under the name its loader gave when there is one
     assert_eq!(
-        made_bundle_in(&body, &["/shop/Island"], &loaded_from("https://site.example/shop/Island.qvue?_uiType=mobile&_qvt=bundle", None)),
+        made_bundle_in(
+            &body,
+            &["/shop/Island"],
+            &loaded_from("https://site.example/shop/Island.qvue?_uiType=mobile&_qvt=bundle", None)
+        ),
         Vec::<String>::new(),
         "{body}"
     );
     assert_eq!(
-        made_bundle_in(&body, &["/shop/Island"], &loaded_from("/shop/Island.qvue/extra?_qvt=bundle", None)),
+        made_bundle_in(
+            &body,
+            &["/shop/Island"],
+            &loaded_from("/shop/Island.qvue/extra?_qvt=bundle", None)
+        ),
         Vec::<String>::new()
     );
     assert_eq!(
-        made_bundle_in(&body, &["/forum/Compose"], &loaded_from("https://edge.example/x/Island.qvue?_qvt=bundle", Some("/forum/Compose"))),
+        made_bundle_in(
+            &body,
+            &["/forum/Compose"],
+            &loaded_from("https://edge.example/x/Island.qvue?_qvt=bundle", Some("/forum/Compose"))
+        ),
         Vec::<String>::new()
     );
     assert_eq!(bundle("/Island.qvue", Some(&tag)).status, 304);
     // the same text answers the same, from the definition's cache
     assert_eq!(bundle("/Island.qvue", None).body_text(), body);
-    assert_eq!(plain("/Island.qvue").body_text(), source, "the plain request is the file's text");
+    assert_eq!(
+        plain("/Island.qvue").body_text(),
+        source,
+        "the plain request is the file's text"
+    );
 
     let library = bundle("/Library.qvue", None);
     assert_eq!(library.status, 200, "{}", library.body_text());
@@ -1076,10 +1102,18 @@ fn a_qvue_asked_for_as_its_bundle_is_compiled_and_named_by_its_path() {
     assert_eq!(loose.status, 200, "{}", loose.body_text());
     assert_eq!(loose.header("X-Moqui-Qvt"), Some("bundled-qvue"));
     assert_eq!(
-        made_bundle_in(&loose.body_text(), &["/shop/Loose"], &loaded_from("/shop/Loose.qvue?_qvt=bundle", None)),
+        made_bundle_in(
+            &loose.body_text(),
+            &["/shop/Loose"],
+            &loaded_from("/shop/Loose.qvue?_qvt=bundle", None)
+        ),
         Vec::<String>::new()
     );
-    assert_eq!(loose.body_text(), body, "the same text, served for another path, is the same script");
+    assert_eq!(
+        loose.body_text(),
+        body,
+        "the same text, served for another path, is the same script"
+    );
     assert_eq!(loose.header("ETag"), Some(tag.as_str()));
     assert_eq!(plain("/Loose.qvue").body_text(), source);
 

@@ -696,6 +696,7 @@ fn md5(internal: bool) -> ServerSync {
         internal_send_ref: internal,
         mail_uncovered: Vec::new(),
         place_ref: true,
+        ..ServerSync::default()
     }
 }
 

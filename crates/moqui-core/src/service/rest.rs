@@ -125,9 +125,12 @@ pub fn resolve_service(path: &str, method: &str) -> Result<Value, Error> {
     let Operation::Service { name, .. } = operation else {
         return Err(Error::new("REST method is not backed by a service"));
     };
-    Ok(Value::Map(moqui_lib::object::ValueMap::from_iter([ 
+    Ok(Value::Map(moqui_lib::object::ValueMap::from_iter([
         ("serviceName".to_string(), Value::string(name)),
-        ("path".to_string(), Value::string(format!("/rest/s1/{}", parts.join("/")))),
+        (
+            "path".to_string(),
+            Value::string(format!("/rest/s1/{}", parts.join("/"))),
+        ),
         ("pathParameters".to_string(), Value::List(path_parameters)),
         ("method".to_string(), Value::string(method.to_ascii_lowercase())),
     ])))

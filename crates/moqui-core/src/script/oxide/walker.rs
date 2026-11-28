@@ -31,7 +31,7 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::key;
-use super::errors::{runtime_error, rquickjs_type_name};
+use super::errors::{rquickjs_type_name, runtime_error};
 use crate::context::Error;
 use crate::script::bounded::BoundedMap;
 use crate::script::run::{self, ScriptLimit, DEADLINE};
@@ -164,8 +164,8 @@ impl Host for GeneratorHost {
     fn interrupt(&mut self) -> bool {
         crate::script::run::interrupted()
             || DEADLINE
-            .with(std::cell::Cell::get)
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                .with(std::cell::Cell::get)
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
     }
 }
 
@@ -430,12 +430,16 @@ fn walk(
         let proxy = matches!(property(context, &result, "proxy")?, Value::Bool(true));
         let from = rquickjs_type_name(&mut context.clone(), &value, proxy);
         // as rquickjs's `FromJs` error for the macro or its value reads
-        return Err(Error::new(format!("Error converting from js '{from}' into type '{to}'")));
+        return Err(Error::new(format!(
+            "Error converting from js '{from}' into type '{to}'"
+        )));
     }
     if matches!(property(context, &result, "threw")?, Value::Bool(true)) {
         let thrown = property(context, &result, "thrown")?;
         // the text QuickJS's walker gives a macro's exception (`caught.to_string()`), not a script error of its own
-        return Err(Error::new(failed(context, RuntimeError::Exception(thrown)).message().to_string()));
+        return Err(Error::new(
+            failed(context, RuntimeError::Exception(thrown)).message().to_string(),
+        ));
     }
     text_property(context, &result, "source")?.ok_or_else(|| Error::new("the walker gave no source"))
 }
@@ -487,7 +491,11 @@ pub(crate) fn generator_starts() -> u64 {
 /// The macro sources kept compiled on this thread's generator. For tests.
 #[cfg(test)]
 pub(crate) fn compiled_count() -> usize {
-    GENERATOR.with(|cell| cell.borrow().as_ref().map_or(0, |generator| generator.compiled.borrow().len()))
+    GENERATOR.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(0, |generator| generator.compiled.borrow().len())
+    })
 }
 
 /// The trees of the XML actions generated here, for a test that asks which engine generated a text.

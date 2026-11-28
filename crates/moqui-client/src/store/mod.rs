@@ -233,7 +233,10 @@ impl Store {
         }
         let offset = server_ms - now_ms();
         if offset.abs() > SERVER_CLOCK_MAX_MS {
-            tracing::warn!("{}: the server's clock is {offset} ms from this device's; passed over", self.account);
+            tracing::warn!(
+                "{}: the server's clock is {offset} ms from this device's; passed over",
+                self.account
+            );
             return;
         }
         self.server_offset.set(offset);

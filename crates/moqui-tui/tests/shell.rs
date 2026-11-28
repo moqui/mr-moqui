@@ -958,7 +958,11 @@ fn a_drawer_row_with_a_query_is_shown_only_when_the_screen_holds_it() {
     let rows = vec![
         row("Accounting", "/apps/acct", 0),
         row("Find Invoice", "/apps/acct/Invoice/FindInvoice", 1),
-        row("AR Customer Statement", "/apps/acct/Invoice/FindInvoice?formListFindId=AR_STMT", 1),
+        row(
+            "AR Customer Statement",
+            "/apps/acct/Invoice/FindInvoice?formListFindId=AR_STMT",
+            1,
+        ),
         row("AP Due", "/apps/acct/Invoice/FindInvoice?formListFindId=AP_DUE", 1),
         row("Payments", "/apps/acct/Payment", 1),
         row("Home", "/apps", 0),
@@ -1054,7 +1058,11 @@ fn the_drawer_nests_the_deeper_levels_of_the_path() {
     assert_eq!(
         marked,
         // Payroll's row and its Runs row both go on to the default subscreen
-        ["/apps/people", "/apps/people/Payroll/Runs/Open", "/apps/people/Payroll/Runs/Open"],
+        [
+            "/apps/people",
+            "/apps/people/Payroll/Runs/Open",
+            "/apps/people/Payroll/Runs/Open"
+        ],
         "{rows:?}"
     );
     // F9 focuses the drawer; the arrows reach a nested row and Enter follows it

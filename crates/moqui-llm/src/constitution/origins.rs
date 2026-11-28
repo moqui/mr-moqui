@@ -43,7 +43,12 @@ pub struct Policy {
 impl Policy {
     fn of(origins: Vec<String>, customized: bool, problem: Option<String>) -> Self {
         let revision = moqui_lib::json::canonical_sha256(&json!({ "origins": origins }));
-        Self { origins, revision, customized, problem }
+        Self {
+            origins,
+            revision,
+            customized,
+            problem,
+        }
     }
 
     /// Whether `origin` (as [`super::document::check_url`] gives it) is trusted.
@@ -76,7 +81,10 @@ pub fn normalize_origin(text: &str) -> Result<String, String> {
     if parsed.path() != "/" || parsed.query().is_some() || parsed.fragment().is_some() {
         return Err(format!("{text}: an origin has no path, query or fragment"));
     }
-    let host = parsed.host_str().filter(|host| !host.is_empty()).ok_or_else(|| format!("{text}: no host"))?;
+    let host = parsed
+        .host_str()
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| format!("{text}: no host"))?;
     Ok(format!("https://{}", host.to_ascii_lowercase()))
 }
 
@@ -92,7 +100,11 @@ pub fn load(runtime_dir: &Path) -> Policy {
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Policy::of(DEFAULT_ORIGINS.iter().map(|origin| (*origin).to_string()).collect(), false, None);
+            return Policy::of(
+                DEFAULT_ORIGINS.iter().map(|origin| (*origin).to_string()).collect(),
+                false,
+                None,
+            );
         }
         Err(error) => return broken(&file, format!("it could not be read: {error}")),
     };
@@ -104,7 +116,11 @@ pub fn load(runtime_dir: &Path) -> Policy {
                 .and_then(Value::as_array)
                 .ok_or_else(|| "it has no origins list".to_string())?
                 .iter()
-                .map(|item| item.as_str().ok_or_else(|| "an origin is not text".to_string()).and_then(normalize_origin))
+                .map(|item| {
+                    item.as_str()
+                        .ok_or_else(|| "an origin is not text".to_string())
+                        .and_then(normalize_origin)
+                })
                 .collect::<Result<Vec<String>, String>>()
         });
     match origins {
@@ -114,7 +130,10 @@ pub fn load(runtime_dir: &Path) -> Policy {
 }
 
 fn broken(file: &Path, problem: String) -> Policy {
-    tracing::error!("the Constitution reference origins in {} trust nothing: {problem}", file.display());
+    tracing::error!(
+        "the Constitution reference origins in {} trust nothing: {problem}",
+        file.display()
+    );
     Policy::of(Vec::new(), true, Some(problem))
 }
 

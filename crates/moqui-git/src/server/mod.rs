@@ -347,7 +347,13 @@ pub(crate) fn copy_objects(
             )),
             None => scratch.join("quarantine"),
         };
-        let mut received = pack_in::receive(to, &mut input, &quarantine, pack_in::PackLimits::of(false), pack_threads())?;
+        let mut received = pack_in::receive(
+            to,
+            &mut input,
+            &quarantine,
+            pack_in::PackLimits::of(false),
+            pack_threads(),
+        )?;
         received.check_closure(&HashSet::new())?;
         received.accept()
     })();

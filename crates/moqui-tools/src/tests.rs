@@ -183,8 +183,7 @@ fn the_embedded_cluster_allows_everything_with_pg_stat_statements_loaded() {
     let read = crate::settings::read(&db, "WORK_MEM", Some(&conf)).unwrap();
     assert!(read.embedded);
     assert!(read.settings.len() >= 2);
-    let name =
-        |row: &moqui_lib::object::ValueMap| moqui_lib::object::to_plain_string(&row["name"]);
+    let name = |row: &moqui_lib::object::ValueMap| moqui_lib::object::to_plain_string(&row["name"]);
     assert!(read.settings.iter().all(|row| name(row).contains("work_mem")));
     let work_mem = read.settings.iter().find(|row| name(row) == "work_mem").unwrap();
     assert_eq!(

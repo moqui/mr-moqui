@@ -12,7 +12,6 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-
 //! The workers of a pool waiting for work, the one idle most recently on top (plans/Profiling3.md W13).
 //!
 //! A pool wakes the worker idle most recently for each item it queues, instead of every idle worker. Work then stays

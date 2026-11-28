@@ -40,22 +40,22 @@ pub(crate) mod spec;
 pub(crate) mod templates;
 mod tracked;
 pub(crate) mod units;
-pub(crate) mod web;
 pub(crate) mod walker;
+pub(crate) mod web;
 mod widget;
 
 pub(crate) use engine::{
-    engine_counters, engine_memory, eval_condition, heap_line, eval_map, eval_text, eval_value, is_lent, run_actions, run_script, stats,
-    heap_at_max, release_idle, thread_heap_peaks, Outcome, PreviewRuntime,
+    engine_counters, engine_memory, eval_condition, eval_map, eval_text, eval_value, heap_at_max, heap_line, is_lent,
+    release_idle, run_actions, run_script, stats, thread_heap_peaks, Outcome, PreviewRuntime,
 };
 
 #[cfg(test)]
 pub(crate) use engine::run_jobs_for_tests;
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 mod memory_tests;
 #[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
 mod release_tests;
+#[cfg(test)]
+mod tests;

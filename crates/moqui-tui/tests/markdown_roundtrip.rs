@@ -59,5 +59,9 @@ fn rich_text_editor_round_trip() {
         assert_eq!(back.trim_end(), text.trim_end(), "{name}");
     }
     let digits = "00:53 is the time. Then save.";
-    assert_eq!(round(digits).trim_end(), digits, "a digit line is taken for a numbered item again");
+    assert_eq!(
+        round(digits).trim_end(),
+        digits,
+        "a digit line is taken for a numbered item again"
+    );
 }

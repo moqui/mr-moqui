@@ -194,7 +194,10 @@ pub fn upgraded_page(mut body: Vec<u8>, policies: &[String]) -> Vec<u8> {
         if !(next == b'>' || next.is_ascii_whitespace()) {
             return None;
         }
-        lower[at..].iter().position(|&byte| byte == b'>').map(|end| at + end + 1)
+        lower[at..]
+            .iter()
+            .position(|&byte| byte == b'>')
+            .map(|end| at + end + 1)
     };
     let at = after_tag(b"<head")
         .or_else(|| after_tag(b"<html"))
@@ -441,7 +444,11 @@ pub fn answer(
         // the server's answer is data to the shell, never a script or style its origin would take
         response = response.header("X-Content-Type-Options", "nosniff");
     }
-    let body = if page { upgraded_page(body, &page_policies(&dropped)) } else { body };
+    let body = if page {
+        upgraded_page(body, &page_policies(&dropped))
+    } else {
+        body
+    };
     let response = response
         .body(body)
         .unwrap_or_else(|_| plain(StatusCode::BAD_GATEWAY, "The server's answer could not be passed on"));

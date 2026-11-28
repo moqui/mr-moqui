@@ -326,7 +326,10 @@ pub(crate) fn hook_machine_run(
     let ran = crate::lease::run_under(&lease.lease_id, body);
     if let Err(err) = registry.end(&facade, &lease.lease_id) {
         registry.forget(&lease.lease_id);
-        tracing::error!("Vault: the machine lease {} was not marked ended: {err}", lease.lease_id);
+        tracing::error!(
+            "Vault: the machine lease {} was not marked ended: {err}",
+            lease.lease_id
+        );
     }
     ran
 }

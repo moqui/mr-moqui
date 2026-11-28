@@ -1316,7 +1316,11 @@ impl Turn {
         let loaded = quietly(|| window::load(facade, &conversation_id))?;
         let (history, tail) = loaded.messages();
         let frozen = quietly(|| {
-            let constitution_key = self.run.constitution.as_ref().map(crate::constitution::snapshot::RunConstitution::key);
+            let constitution_key = self
+                .run
+                .constitution
+                .as_ref()
+                .map(crate::constitution::snapshot::RunConstitution::key);
             prompt::freeze(facade, &conversation_id, &tools, constitution_key.as_deref(), || {
                 let mut catalog = self.catalog(&tools, &history, tail.as_deref());
                 if let Some(size) = target

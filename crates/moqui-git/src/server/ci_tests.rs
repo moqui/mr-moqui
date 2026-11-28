@@ -660,7 +660,11 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
         // SEC-PSF-08: not shown, a job's XML is bytes with the sandbox, so no page of the origin loads it as a type
         if !shown {
             assert_eq!(header("Content-Type"), "application/octet-stream", "{headers:?}");
-            assert_eq!(header("Content-Security-Policy"), "default-src 'none'; sandbox", "{headers:?}");
+            assert_eq!(
+                header("Content-Security-Policy"),
+                "default-src 'none'; sandbox",
+                "{headers:?}"
+            );
         }
     }
     // the commit's pipelines, as the engine reads them, for the application
@@ -2350,7 +2354,11 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
             "moqui.resource.GitUpdateRef",
             &[("refName", "refs/heads/side"), ("newObjectId", &side_head)],
         ) {
-            with_user("moqui.resource.GitUpdate", &[("updateId", &text(&update, "updateId"))], user);
+            with_user(
+                "moqui.resource.GitUpdate",
+                &[("updateId", &text(&update, "updateId"))],
+                user,
+            );
         }
     };
     let bringer = |user: &str| {
@@ -2830,7 +2838,15 @@ fn a_runner_token_expires_rotates_and_comes_only_from_the_pools_addresses() {
     let set_runner = |runner_id: &str, fields: Vec<(&str, Value)>| {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
-        crate::ci::set_fields(&fixture.entity, "moqui.resource.GitRunner", "runnerId", runner_id, None, fields).unwrap();
+        crate::ci::set_fields(
+            &fixture.entity,
+            "moqui.resource.GitRunner",
+            "runnerId",
+            runner_id,
+            None,
+            fields,
+        )
+        .unwrap();
     };
     let day = 86_400_000_i64;
 
@@ -2847,19 +2863,31 @@ fn a_runner_token_expires_rotates_and_comes_only_from_the_pools_addresses() {
     let (status, rotated) = post("rotate", &first, "127.0.0.1");
     assert_eq!(status, 200, "{rotated}");
     let second = rotated["token"].as_str().unwrap().to_string();
-    assert!(rotated["expiresAt"].as_i64().is_some() && rotated["rotateAfter"].as_i64().is_some(), "{rotated}");
+    assert!(
+        rotated["expiresAt"].as_i64().is_some() && rotated["rotateAfter"].as_i64().is_some(),
+        "{rotated}"
+    );
     assert_eq!(post("claim", &first, "127.0.0.1").0, 401);
     assert_eq!(post("claim", &second, "127.0.0.1").0, 200);
 
     // past its expiry: refused, and the answer says so
-    set_runner(&runner_id, vec![("tokenExpireDate", moqui_core::user::stamp_value(crate::ci::now_millis() - 1_000))]);
+    set_runner(
+        &runner_id,
+        vec![(
+            "tokenExpireDate",
+            moqui_core::user::stamp_value(crate::ci::now_millis() - 1_000),
+        )],
+    );
     let (status, expired) = post("claim", &second, "127.0.0.1");
     assert_eq!(status, 401);
     assert!(expired["error"].as_str().unwrap_or("").contains("expired"), "{expired}");
     assert_eq!(post("rotate", &second, "127.0.0.1").0, 401);
     // a runner registered before tokens expired counts from its registration
     let registered_at = |days_ago: i64| moqui_core::user::stamp_value(crate::ci::now_millis() - days_ago * day);
-    set_runner(&runner_id, vec![("tokenExpireDate", Value::Null), ("registeredDate", registered_at(100))]);
+    set_runner(
+        &runner_id,
+        vec![("tokenExpireDate", Value::Null), ("registeredDate", registered_at(100))],
+    );
     assert_eq!(post("claim", &second, "127.0.0.1").0, 401);
     set_runner(&runner_id, vec![("registeredDate", registered_at(1))]);
     assert_eq!(post("claim", &second, "127.0.0.1").0, 200);
@@ -2869,14 +2897,20 @@ fn a_runner_token_expires_rotates_and_comes_only_from_the_pools_addresses() {
         &fixture,
         WRITER,
         &format!("{SERVICES}.store#RunnerPool"),
-        &[("runnerPoolId", s("P_TOK")), ("allowedAddresses", s("203.0.113.0/24, not-an-address"))],
+        &[
+            ("runnerPoolId", s("P_TOK")),
+            ("allowedAddresses", s("203.0.113.0/24, not-an-address")),
+        ],
     );
     assert!(errors.contains("not-an-address"), "{errors}");
     ok(
         &fixture,
         WRITER,
         &format!("{SERVICES}.store#RunnerPool"),
-        &[("runnerPoolId", s("P_TOK")), ("allowedAddresses", s("203.0.113.0/24, 2001:db8::/32"))],
+        &[
+            ("runnerPoolId", s("P_TOK")),
+            ("allowedAddresses", s("203.0.113.0/24, 2001:db8::/32")),
+        ],
     );
     assert_eq!(post("claim", &second, "127.0.0.1").0, 403);
     assert_eq!(post("rotate", &second, "198.51.100.7").0, 403);
@@ -2945,7 +2979,10 @@ fn a_registered_runner_registers_asks_for_a_job_and_runs_it() {
     // nothing to run yet, and when to rotate the token; a pool token is not a runner token
     let (status, nothing) = post("claim", &runner_token, "{}");
     assert_eq!(status, 200);
-    assert!(nothing.get("jobRunId").is_none() && nothing["rotateAfter"].as_i64().is_some(), "{nothing}");
+    assert!(
+        nothing.get("jobRunId").is_none() && nothing["rotateAfter"].as_i64().is_some(),
+        "{nothing}"
+    );
     assert_eq!(post("claim", &pool_token, "{}").0, 401);
 
     define(&fixture, "app", "db");

@@ -1284,13 +1284,14 @@ ec.makeNotificationMessage().topic("OrderApproved").userIds([salesRepUserId])
 
 Model calls of app code. `ec.llm` is there only in a build with the `llm` feature (`ec.factory.hasFeature("llm")`).
 A model call is refused while a transaction is open, unless its options give `allowInTransaction: true` (`complete`,
-`summarize`, `classify`, `extract` and `embed` take it), which suspends the transaction for the call and cuts the
+`stream`, `summarize`, `classify`, `extract` and `embed` take it), which suspends the transaction for the call and cuts the
 call to the time the transaction has left.
 
 | Member | |
 |---|---|
 | `isEnabled()` | Whether model calls are enabled |
 | `complete(options)` | One completion: `{prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput, timeoutSeconds, allowInTransaction}` gives `{text, json, modelId, finish, inputTokens, cachedInputTokens, outputTokens, cost, callIds}`. The model is `model`, else the binding of `feature`, else a model of `tier`. With `schema` (a JSON schema) the reply is parsed and checked into `json`. A call that ends without an answer throws |
+| `stream(options, onText)` | `complete` with the text as it comes: the same options and result, and `onText(textSoFar)` called on the calling thread each time the model sends more of the text. A retry, the nudge of an empty reply or the re-ask of a reply that does not follow the schema starts the text again. `onText` returning `false` stops the call: the result is the text so far, `finish: "canceled"` and `json: null`. `onText` throwing stops the call, and the error is thrown. With `allowInTransaction`, `onText` runs while the transaction is suspended, so what it writes is not in that transaction |
 | `embed(texts, options)` | One vector per text, in the order of `texts` (a list, or one string), from the model's `/v1/embeddings`: `{model, feature, allowInTransaction}` gives `{vectors, dimension, modelId, modelName}`. The model is `model`, else the binding of `feature`. A text that is blank, or not a string or a number, throws, naming its index. An empty list returns no vectors and does not call the model. A call that cannot embed throws |
 | `summarize(text, options)` | A summary; `options` `{maxWords, allowInTransaction}` |
 | `classify(text, labels, options)` | One of the labels; `options` `{allowInTransaction}` |

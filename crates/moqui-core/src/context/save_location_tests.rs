@@ -19,8 +19,14 @@ use super::{report_save_location_problem, DEFAULT_REPORT_SAVE_ROOTS};
 #[test]
 fn a_report_is_saved_only_under_a_save_root() {
     let roots = DEFAULT_REPORT_SAVE_ROOTS;
-    assert_eq!(report_save_location_problem("dbresource://report/daily.csv", roots), None);
-    assert_eq!(report_save_location_problem("dbresource://report/team/daily.csv", roots), None);
+    assert_eq!(
+        report_save_location_problem("dbresource://report/daily.csv", roots),
+        None
+    );
+    assert_eq!(
+        report_save_location_problem("dbresource://report/team/daily.csv", roots),
+        None
+    );
     for refused in [
         "",
         "dbresource://report",

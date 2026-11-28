@@ -50,7 +50,12 @@ fn both(context: &[(&str, Value)], sets: &str, names: &[&str]) -> (Vec<Option<Va
 }
 
 fn map(entries: &[(&str, Value)]) -> Value {
-    Value::Map(entries.iter().map(|(key, value)| ((*key).to_string(), value.clone())).collect())
+    Value::Map(
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), value.clone()))
+            .collect(),
+    )
 }
 
 #[test]
@@ -120,7 +125,10 @@ fn a_planned_set_keeps_host_types() {
         ("clock", Value::Time(jiff::civil::time(10, 30, 0, 0))),
         ("flag", Value::Bool(true)),
         ("items", Value::List(vec![Value::I64(1), Value::Timestamp(now)])),
-        ("entry", map(&[("when", Value::Timestamp(now)), ("count", Value::I64(2))])),
+        (
+            "entry",
+            map(&[("when", Value::Timestamp(now)), ("count", Value::I64(2))]),
+        ),
     ];
     let sets: String = values
         .iter()
@@ -155,7 +163,10 @@ fn planned_sets_answer_as_the_script_does() {
         ("flag", Value::Bool(false)),
         ("numberText", Value::string("12.34")),
         ("intText", Value::string("42")),
-        ("entry", map(&[("name", Value::string("bar")), ("inner", map(&[("n", Value::I32(1))]))])),
+        (
+            "entry",
+            map(&[("name", Value::string("bar")), ("inner", map(&[("n", Value::I32(1))]))]),
+        ),
         ("kept", Value::string("before")),
     ];
     let cases: &[(&str, &[&str])] = &[
@@ -202,7 +213,11 @@ fn planned_sets_answer_as_the_script_does() {
         assert_eq!(native, script, "{sets}");
     }
     // `set-if-empty="false"` with nothing to set leaves the name as it was
-    let (native, _) = both(&context, r#"<set field="kept" from="nothing" set-if-empty="false"/>"#, &["kept"]);
+    let (native, _) = both(
+        &context,
+        r#"<set field="kept" from="nothing" set-if-empty="false"/>"#,
+        &["kept"],
+    );
     assert_eq!(native, vec![Some(Value::string("before"))]);
 }
 
@@ -267,8 +282,10 @@ fn a_set_reads_and_writes_an_entity_value_field() {
 fn the_plans_globals_are_the_runtimes() {
     let ctx = ExecutionContextFactory::test_context();
     let _guard = ctx.enter();
-    let names = crate::script::eval_value("Object.getOwnPropertyNames(globalThis).filter((n) => /^[a-z_$]/.test(n) && !n.startsWith('__'))")
-        .unwrap();
+    let names = crate::script::eval_value(
+        "Object.getOwnPropertyNames(globalThis).filter((n) => /^[a-z_$]/.test(n) && !n.startsWith('__'))",
+    )
+    .unwrap();
     let Value::List(names) = names else {
         panic!("{names:?}");
     };
@@ -278,7 +295,10 @@ fn the_plans_globals_are_the_runtimes() {
         .filter(|name| !GLOBALS.contains(name))
         .map(str::to_string)
         .collect();
-    assert!(missing.is_empty(), "globals the plan would read from the context: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "globals the plan would read from the context: {missing:?}"
+    );
 }
 
 /// `org.moqui.impl.BasicServices.echo#Data`'s body is planned: its timestamp comes back a timestamp, as in Java.
@@ -291,18 +311,32 @@ fn echo_data_returns_its_timestamp_as_one() {
         .child_iter()
         .find(|node| node.attribute_is("verb", "echo") && node.attribute_is("noun", "Data"))
         .unwrap();
-    let actions = service.child_iter().find(|node| node.has_name("actions")).unwrap().write_string();
+    let actions = service
+        .child_iter()
+        .find(|node| node.has_name("actions"))
+        .unwrap()
+        .write_string();
     assert!(SetPlan::of(&actions).is_some(), "{actions}");
     let now = jiff::Timestamp::from_millisecond(1_762_000_000_123).unwrap();
     let amount = Value::Decimal("12.34".parse().unwrap());
     let (native, _) = both(
-        &[("textIn1", Value::string("foo")), ("textIn2", Value::string("ping")), ("numberIn", amount.clone()), ("timestampIn", Value::Timestamp(now))],
+        &[
+            ("textIn1", Value::string("foo")),
+            ("textIn2", Value::string("ping")),
+            ("numberIn", amount.clone()),
+            ("timestampIn", Value::Timestamp(now)),
+        ],
         &actions.replace("<actions>", "").replace("</actions>", ""),
         &["textOut1", "textOut2", "numberOut", "timestampOut"],
     );
     assert_eq!(
         native,
-        vec![Some(Value::string("foo")), Some(Value::string("ping")), Some(amount), Some(Value::Timestamp(now))]
+        vec![
+            Some(Value::string("foo")),
+            Some(Value::string("ping")),
+            Some(amount),
+            Some(Value::Timestamp(now))
+        ]
     );
 }
 
@@ -331,7 +365,11 @@ fn defaults_and_set_if_empty_follow_java() {
         ("noSet", map(&[("__set__", Value::List(Vec::new()))])),
         ("kept", Value::string("before")),
     ];
-    let names: Vec<&str> = context.iter().map(|(name, _)| *name).filter(|name| *name != "kept").collect();
+    let names: Vec<&str> = context
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name != "kept")
+        .collect();
     let defaults: String = names
         .iter()
         .map(|name| format!(r#"<set field="{name}Default" from="{name}" default-value="dflt"/>"#))
@@ -348,7 +386,18 @@ fn defaults_and_set_if_empty_follow_java() {
         .collect();
     assert_eq!(
         defaulted,
-        ["nothing", "empty", "falseFlag", "zeroInt", "zeroLong", "zeroDouble", "zeroDecimal", "noItems", "noEntries", "noSet"]
+        [
+            "nothing",
+            "empty",
+            "falseFlag",
+            "zeroInt",
+            "zeroLong",
+            "zeroDouble",
+            "zeroDecimal",
+            "noItems",
+            "noEntries",
+            "noSet"
+        ]
     );
     for name in names.iter().copied().filter(|name| *name != "noSet") {
         let skipped = matches!(name, "nothing" | "empty" | "noItems" | "noEntries");
@@ -368,8 +417,15 @@ fn defaults_and_set_if_empty_follow_java() {
         assert_eq!(native, vec![Some(expected)], "{name}");
     }
     // an empty Set is skipped too (it reads back as a list on the script's side)
-    let (native, script) = both(&context, r#"<set field="kept" from="noSet" set-if-empty="false"/>"#, &["kept"]);
-    assert_eq!((native, script), (vec![Some(Value::string("before"))], vec![Some(Value::string("before"))]));
+    let (native, script) = both(
+        &context,
+        r#"<set field="kept" from="noSet" set-if-empty="false"/>"#,
+        &["kept"],
+    );
+    assert_eq!(
+        (native, script),
+        (vec![Some(Value::string("before"))], vec![Some(Value::string("before"))])
+    );
     // values only a script makes: an empty array, a zero decimal, an empty object
     clear_context_stack();
     super::super::run_actions(

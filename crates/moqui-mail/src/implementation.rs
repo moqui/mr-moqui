@@ -1587,16 +1587,27 @@ fn deliver(
 /// off, as the decision is the node's; an account that cannot be read signs nothing.
 fn client_signs(facade: &EntityFacade, account_id: &str, from: &str) -> bool {
     let read = || -> Result<bool, LibError> {
-        let Some(account) = facade.find(ACCOUNT)?.eq("emailAccountId", Value::string(account_id)).disable_authz().one()?
+        let Some(account) = facade
+            .find(ACCOUNT)?
+            .eq("emailAccountId", Value::string(account_id))
+            .disable_authz()
+            .one()?
         else {
             return Ok(false);
         };
-        if !matches!(field_text(&account, "accountKindEnumId").as_str(), "EakHosted" | "EakShared") {
+        if !matches!(
+            field_text(&account, "accountKindEnumId").as_str(),
+            "EakHosted" | "EakShared"
+        ) {
             return Ok(false);
         }
         let server_id = field_text(&account, "emailServerId");
         if !server_id.is_empty() {
-            let server = facade.find(SERVER)?.eq("emailServerId", Value::string(&server_id)).disable_authz().one()?;
+            let server = facade
+                .find(SERVER)?
+                .eq("emailServerId", Value::string(&server_id))
+                .disable_authz()
+                .one()?;
             if server.is_some_and(|server| !field_text(&server, "storeHost").trim().is_empty()) {
                 return Ok(false);
             }
@@ -2118,10 +2129,7 @@ fn smtp_transport(server: &EntityValue, auth: &SmtpAuth, timeout: Option<Duratio
     let credentials = match auth {
         SmtpAuth::None => None,
         SmtpAuth::Password(user, password) => Some((Credentials::new(user.clone(), password.clone()), Vec::new())),
-        SmtpAuth::OAuth(user, token) => Some((
-            Credentials::new(user.clone(), token.clone()),
-            vec![Mechanism::Xoauth2],
-        )),
+        SmtpAuth::OAuth(user, token) => Some((Credentials::new(user.clone(), token.clone()), vec![Mechanism::Xoauth2])),
     };
     Ok(SmtpSession {
         host,
@@ -2164,7 +2172,9 @@ fn smtp_tls_mode(server: &EntityValue, signs_in: bool) -> SmtpTlsMode {
 fn loopback_host(host: &str) -> bool {
     let name = host.trim().trim_start_matches('[').trim_end_matches(']');
     name.eq_ignore_ascii_case("localhost")
-        || name.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// An error when `host` resolves to a link-local or cloud metadata address, which no mail server connection reaches.
@@ -2808,7 +2818,9 @@ fn may_send(message: &EntityValue) -> Result<bool, LibError> {
         return Ok(false);
     }
     Ok(match access.get("account") {
-        Some(Value::Map(account)) => account.get("canSend").is_some_and(|value| to_plain_string(value) == "true"),
+        Some(Value::Map(account)) => account
+            .get("canSend")
+            .is_some_and(|value| to_plain_string(value) == "true"),
         _ => false,
     })
 }

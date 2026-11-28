@@ -24,8 +24,14 @@ fn the_allowed_paths_are_the_table_and_its_members() {
     assert!(!path_allowed("ec.message.getAvailableLocales"));
     assert!(!path_allowed("ec.messages"));
     assert!(path_allowed("ec.entity.find"), "a function path");
-    assert!(path_allowed("ec.entity.conditionFactory.makeConditionWhere"), "a method of an object path");
-    assert!(!path_allowed("ec.entity.getEntityDefinition"), "what the tools shim adds on QuickJS only");
+    assert!(
+        path_allowed("ec.entity.conditionFactory.makeConditionWhere"),
+        "a method of an object path"
+    );
+    assert!(
+        !path_allowed("ec.entity.getEntityDefinition"),
+        "what the tools shim adds on QuickJS only"
+    );
     assert!(!path_allowed("ec"));
     assert!(path_allowed("ec.user.getPreferences"), "a shim's member");
     assert!(path_allowed("ec.user.context"));

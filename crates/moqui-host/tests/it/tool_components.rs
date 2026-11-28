@@ -166,7 +166,11 @@ fn xlsx_spreadsheets_images_and_ipp_printing() {
     }
     // the print servers are stubs on loopback, which a production instance never asks (get#ServerPrinters, SEC-OUT-02):
     // the test runs off production, as edge_chat's fake Telnyx does
-    let gate = start_with_properties("tool-components", Some(DATA), &[("moqui_conf__instance__purpose", "test")]);
+    let gate = start_with_properties(
+        "tool-components",
+        Some(DATA),
+        &[("moqui_conf__instance__purpose", "test")],
+    );
     let address = gate.server.address();
     let john = basic("john.doe", "moqui");
 

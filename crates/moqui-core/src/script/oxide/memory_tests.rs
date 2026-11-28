@@ -155,7 +155,11 @@ fn a_runtime_its_peak_left_fragmented_starts_fresh() -> Result<(), Error> {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(value("[].kept.length")?, Value::I32(450));
     assert!(shed() > before, "dropped as fragmented; other threads may also shed");
-    assert_eq!(value("typeof [].marker")?, Value::string("undefined"), "a fresh runtime");
+    assert_eq!(
+        value("typeof [].marker")?,
+        Value::string("undefined"),
+        "a fresh runtime"
+    );
     assert_eq!(value("3 * 3")?, Value::I32(9));
     let memory = super::engine_memory(true);
     assert!(memory.reserved_bytes < 8 * MIB, "reserved {}", memory.reserved_bytes);
@@ -175,7 +179,10 @@ fn an_idle_threads_runtime_is_let_go_and_starts_again() -> Result<(), Error> {
     assert!(!crate::script::release_idle_runtime(), "none is left to let go");
     assert!(super::engine::stats().released_idle > released);
     assert_eq!(crate::script::eval_value("6 * 7")?, Value::I32(42));
-    assert!(super::engine::stats().engines_started > started, "the next script started one");
+    assert!(
+        super::engine::stats().engines_started > started,
+        "the next script started one"
+    );
     // a script that tries to let its own runtime go keeps it
     let kept = std::cell::Cell::new(true);
     crate::script::with_screen_runner(|_| {

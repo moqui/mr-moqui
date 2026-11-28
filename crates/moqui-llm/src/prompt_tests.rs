@@ -331,7 +331,17 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
     let names: Vec<&str> = prefix.sections.iter().map(|section| section.name).collect();
     assert_eq!(
         names,
-        ["core", "addendum", "small", "constitution", "agent", "catalog", "facts", "memory", "language"]
+        [
+            "core",
+            "addendum",
+            "small",
+            "constitution",
+            "agent",
+            "catalog",
+            "facts",
+            "memory",
+            "language"
+        ]
     );
     assert_eq!(prefix.sections[3].text, constitution.trim());
     assert!(!prefix.sections[3].cut);
@@ -539,15 +549,32 @@ fn two_turns_send_byte_identical_prefixes() {
     // a run with another Constitution (an edit, an organization or a locale) rebuilds the prefix before its first call
     let rebuilt = freeze(&facade, "PROMPT_TWO_TURNS", &tools, Some("instance||h2|en"), || {
         built += 1;
-        let mut spec = spec(Surface::Drawer, PromptVariant::Standard, &second_vars, &catalog, &facts, &tools);
+        let mut spec = spec(
+            Surface::Drawer,
+            PromptVariant::Standard,
+            &second_vars,
+            &catalog,
+            &facts,
+            &tools,
+        );
         spec.constitution = "## Rules\n\nBe kind.";
         build_prefix(&texts, &spec)
     })
     .unwrap();
     assert_eq!(built, 2);
     assert!(rebuilt.system_text.contains("## Rules\n\nBe kind.") && rebuilt.system_text.contains("Johnny"));
-    let again = freeze(&facade, "PROMPT_TWO_TURNS", &tools, Some("instance||h2|en"), || unreachable!()).unwrap();
-    assert_eq!(again.system_text, rebuilt.system_text, "the same key keeps the same bytes");
+    let again = freeze(
+        &facade,
+        "PROMPT_TWO_TURNS",
+        &tools,
+        Some("instance||h2|en"),
+        || unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(
+        again.system_text, rebuilt.system_text,
+        "the same key keeps the same bytes"
+    );
 }
 
 /// Words that name Mantle or its data: none may appear in a framework prompt, skill or tool text.

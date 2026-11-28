@@ -135,7 +135,11 @@ fn a_rows_text_opens_the_row() {
     let none = agent.run("do NOT_A_ROW_ANYWHERE");
     assert!(none.text.contains("no element named"), "{}", none.text);
     assert_eq!(agent.session().path(), GALLERY_LIST_PATH);
-    assert!(none.text.contains("\noverlay none\n"), "the search is not left open: {}", none.text);
+    assert!(
+        none.text.contains("\noverlay none\n"),
+        "the search is not left open: {}",
+        none.text
+    );
 }
 
 #[test]
@@ -614,8 +618,16 @@ fn a_field_out_of_reach_says_how_to_reach_it_and_a_find_filters_with_its_operato
         Some("begins"),
         "the field's own operator"
     );
-    assert_eq!(parameters.get("owner").map(String::as_str), Some("ann"), "{parameters:?}");
-    assert_eq!(parameters.get("owner_op").map(String::as_str), Some("begins"), "{parameters:?}");
+    assert_eq!(
+        parameters.get("owner").map(String::as_str),
+        Some("ann"),
+        "{parameters:?}"
+    );
+    assert_eq!(
+        parameters.get("owner_op").map(String::as_str),
+        Some("begins"),
+        "{parameters:?}"
+    );
 }
 
 /// The review's Cancel event form: a scope radio, a Notify check whose label is only its option, and the submit.
@@ -665,7 +677,10 @@ fn a_name_is_whole_words_of_one_label_and_a_choice_is_never_pressed() {
     // The submit button goes by its text, not its title.
     let listed = agent.run("elements");
     assert!(
-        listed.text.lines().any(|line| line.contains("EventCancel.submitButton") && line.contains("Cancel event")),
+        listed
+            .text
+            .lines()
+            .any(|line| line.contains("EventCancel.submitButton") && line.contains("Cancel event")),
         "{}",
         listed.text
     );

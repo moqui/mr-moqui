@@ -647,7 +647,10 @@ fn a_call_that_names_no_repository_looks_in_so_many() {
         (vec!["Alpha".to_string()], "1".to_string())
     );
     // named, past the walk's bound; a page of one
-    assert_eq!(found(&[("repositoryId", s("beta"))]), (vec!["Beta".to_string()], "1".to_string()));
+    assert_eq!(
+        found(&[("repositoryId", s("beta"))]),
+        (vec!["Beta".to_string()], "1".to_string())
+    );
     let both = Value::List(vec![s("alpha"), s("beta")]);
     let (titles, count) = found(&[("repositoryIdList", both), ("pageSize", s("50"))]);
     assert_eq!((titles.len(), count.as_str()), (1, "2"));

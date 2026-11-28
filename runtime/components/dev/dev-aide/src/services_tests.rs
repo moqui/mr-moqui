@@ -117,12 +117,7 @@ fn context(pairs: &[(&str, Value)]) -> moqui_lib::object::ValueMap {
         .collect()
 }
 
-fn filter(
-    ref_pattern: Option<&str>,
-    ref_type: Option<&str>,
-    default_branch_only: bool,
-    source: &str,
-) -> GitRuleFilter {
+fn filter(ref_pattern: Option<&str>, ref_type: Option<&str>, default_branch_only: bool, source: &str) -> GitRuleFilter {
     GitRuleFilter {
         ref_pattern: ref_pattern.map(|pattern| moqui_lib::object::CompiledRegex::new(pattern).unwrap()),
         ref_type: ref_type.map(str::to_string),

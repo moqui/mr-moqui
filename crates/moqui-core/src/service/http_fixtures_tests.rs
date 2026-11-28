@@ -143,7 +143,10 @@ fn a_closed_test_run_refuses_all_but_loopback_and_opened_prefixes() {
         assert!(!is_loopback(url), "{url}");
     }
     let refused = refusal_of("https://api.sandbox.paytrace.com/v3/token?client_secret=x", true, false).unwrap();
-    assert!(refused.message().contains("https://api.sandbox.paytrace.com/v3/token"), "{refused}");
+    assert!(
+        refused.message().contains("https://api.sandbox.paytrace.com/v3/token"),
+        "{refused}"
+    );
     assert!(!refused.message().contains("client_secret"), "{refused}");
     // opened by a spec, or not a closed run (fixtures on, or not a test run)
     assert!(refusal_of("https://api.example.com/x", true, true).is_none());
@@ -219,7 +222,10 @@ fn a_ranged_fixture_answers_the_part_a_range_asks_for() {
     assert_eq!(ask(Some("bytes=10-12")).status, 416);
     assert_eq!(ask(Some("bytes=0-1,4-5")).status, 200);
     let backwards = ask(Some("bytes=5-3"));
-    assert_eq!((backwards.status, backwards.bytes.as_slice()), (200, b"0123456789".as_slice()));
+    assert_eq!(
+        (backwards.status, backwards.bytes.as_slice()),
+        (200, b"0123456789".as_slice())
+    );
     assert_eq!(ask(None).bytes, b"0123456789");
 }
 

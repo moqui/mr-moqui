@@ -78,7 +78,8 @@ fn login_elements(login: &crate::session::Login) -> &'static [(&'static str, &'s
 }
 
 /// The commands, for `help` and for an unknown command's answer.
-pub const AGENT_HELP: &str = "Commands (an element is its id, its number from `elements`, as #3, or whole words of its label):
+pub const AGENT_HELP: &str =
+    "Commands (an element is its id, its number from `elements`, as #3, or whole words of its label):
   look                     the screen again
   key <chord>...           keys: F10 Enter Esc Tab Shift+Tab Up Down PgDn Space Ctrl+K Alt+M F4 ...
   type <text>              characters as typed; \\r is Enter, \\t is Tab
@@ -486,10 +487,10 @@ impl<L: ScreenLink> Agent<L> {
         let pattern = value.trim().ends_with('%');
         if !pattern
             && index
-            .order
-            .iter()
-            .filter(named)
-            .any(|item| matches!(&item.scope, Scope::Dialog(id) if !dialogs.contains(&id.as_str())))
+                .order
+                .iter()
+                .filter(named)
+                .any(|item| matches!(&item.scope, Scope::Dialog(id) if !dialogs.contains(&id.as_str())))
         {
             return None;
         }
@@ -514,7 +515,9 @@ impl<L: ScreenLink> Agent<L> {
         }
         let op = if value.starts_with('%') { "contains" } else { "begins" };
         let field = key.split('#').next().unwrap_or(key);
-        self.view.session_mut().set_buffer(&format!("{field}#op"), op.to_string());
+        self.view
+            .session_mut()
+            .set_buffer(&format!("{field}#op"), op.to_string());
         inner.to_string()
     }
 
@@ -605,7 +608,10 @@ impl<L: ScreenLink> Agent<L> {
                 let kind = self.item(&key).map(|item| item.kind);
                 if let Some(kind @ (FocusKind::Check | FocusKind::Radio)) = kind {
                     // Enter on a check or a radio submits its form: never what `do` on a choice means.
-                    let label = self.item(&key).map(|item| self.label(item)).unwrap_or_else(|| key.clone());
+                    let label = self
+                        .item(&key)
+                        .map(|item| self.label(item))
+                        .unwrap_or_else(|| key.clone());
                     return Err(format!(
                         "{label} ({}) is a choice, not something to press; use set {key} <value>",
                         Self::kind_name(kind)
@@ -643,7 +649,11 @@ impl<L: ScreenLink> Agent<L> {
     /// False, with nothing pressed, when no list row holds it (the search is closed again).
     fn open_row(&mut self, text: &str) -> bool {
         let text = undecorated(text);
-        let lists = self.session().focus_order().iter().any(|item| item.kind == FocusKind::List);
+        let lists = self
+            .session()
+            .focus_order()
+            .iter()
+            .any(|item| item.kind == FocusKind::List);
         if text.is_empty() || !lists {
             return false;
         }
@@ -847,8 +857,10 @@ impl<L: ScreenLink> Agent<L> {
         {
             return Named::One(item.key.clone());
         }
-        let holding: Vec<&(&FocusItem, String)> =
-            labelled.iter().filter(|(_, label)| holds_words(label, &lower)).collect();
+        let holding: Vec<&(&FocusItem, String)> = labelled
+            .iter()
+            .filter(|(_, label)| holds_words(label, &lower))
+            .collect();
         match holding.as_slice() {
             [] => Named::None,
             [(item, _)] => Named::One(item.key.clone()),
@@ -891,13 +903,15 @@ impl<L: ScreenLink> Agent<L> {
                     }
                 })
             }
-            FocusKind::Link | FocusKind::Button => index.links.get(&item.key).map(|link| link.text.clone()).or_else(|| {
-                // A submit or reset field says its button's text, as it is drawn, not its title (often its name).
-                index.fields.get(&item.node).and_then(|field| match &field.widget {
-                    Widget::Submit { text, .. } | Widget::Reset { text } => Some(text.clone()),
-                    _ => None,
+            FocusKind::Link | FocusKind::Button => {
+                index.links.get(&item.key).map(|link| link.text.clone()).or_else(|| {
+                    // A submit or reset field says its button's text, as it is drawn, not its title (often its name).
+                    index.fields.get(&item.node).and_then(|field| match &field.widget {
+                        Widget::Submit { text, .. } | Widget::Reset { text } => Some(text.clone()),
+                        _ => None,
+                    })
                 })
-            }),
+            }
             FocusKind::Dialog => index.dialogs.get(&item.key).cloned(),
             FocusKind::Menu => index.menus.get(&item.key).map(|menu| menu.text.clone()),
             _ => None,

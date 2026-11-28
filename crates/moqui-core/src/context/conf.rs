@@ -433,6 +433,8 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "acme",
         // the offline clients' logs and uploads (plans/Mobile-Desktop.md MD5)
         "client-sync",
+        // the hosts the server's pages may reach through a client app (docs/ui/Mobile-Client.md)
+        "client-pages",
         // load runs from Tools (plans/archive/LoadRunner.md §10)
         "load-runner",
         // maps: the outside-request switch and the import and feature limits (plans/archive/Maps.md §4.2)

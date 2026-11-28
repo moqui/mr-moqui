@@ -96,5 +96,9 @@ pub fn prompt_section(document: &Value, requested: &str) -> Rendered {
     out.push('\n');
     out.push_str(hint(&locale));
     out.push('\n');
-    Rendered { text: out, locale, fallbacks }
+    Rendered {
+        text: out,
+        locale,
+        fallbacks,
+    }
 }

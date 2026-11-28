@@ -799,13 +799,19 @@ fn credentials_that_cannot_be_taken_are_answered_before_a_git_worker() {
     let (status, body, failure, _) = answer(Some("Digest abc"), None, true, true).expect("an LFS refusal");
     assert_eq!((status, failure), (401, true));
     assert!(body.starts_with('{') && body.contains("not credentials"), "{body}");
-    assert_eq!(answer(None, Some("  "), true, false).map(|a| (a.0, a.2)), Some((401, true)));
+    assert_eq!(
+        answer(None, Some("  "), true, false).map(|a| (a.0, a.2)),
+        Some((401, true))
+    );
     // what may be good goes to the pool, and so does a request with none
     for header in ["Bearer abc", "bearer abc", "Basic dXNlcjpwdw=="] {
         assert!(answer(Some(header), None, true, false).is_none(), "{header}");
     }
     assert!(answer(Some("MoquiLfs v1.x.y"), None, true, true).is_none());
-    assert!(answer(Some("MoquiLfs v1.x.y"), None, true, false).is_some(), "an LFS token is no git credential");
+    assert!(
+        answer(Some("MoquiLfs v1.x.y"), None, true, false).is_some(),
+        "an LFS token is no git credential"
+    );
     assert!(answer(None, Some("key"), true, false).is_none());
     assert!(answer(None, None, false, false).is_none());
 }

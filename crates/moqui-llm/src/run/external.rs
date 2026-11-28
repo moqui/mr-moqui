@@ -182,7 +182,9 @@ fn record_in_tx(
     run.set("cost", Value::Decimal(recorded.cost));
     // the caps as the native engine reads them: tokens are the input and output, and reaching a cap is passing it
     let used = recorded.input_tokens.saturating_add(recorded.output_tokens);
-    let max_tokens = int_of(&run, "maxTokens").and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0);
+    let max_tokens = int_of(&run, "maxTokens")
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n > 0);
     let max_cost = decimal_of(&run, "maxCost").filter(|cost| *cost > Decimal::ZERO);
     recorded.exhausted = if max_tokens.is_some_and(|max| used >= max) {
         Some(Exhausted::Tokens)

@@ -281,7 +281,10 @@ pub(crate) async fn handle(
     }
     let secure = secure(&state, over_tls, &parts, peer);
     let token_shaped = crate::guard::ci_credential(parts.uri.path(), &parts.headers).is_some();
-    let (authorization, api_key) = (header("authorization"), header("api_key").or_else(|| header("login_key")));
+    let (authorization, api_key) = (
+        header("authorization"),
+        header("api_key").or_else(|| header("login_key")),
+    );
     let early = (secure, false, token_shaped);
     if let Some(answer) = early_answer(&state, client, authorization.as_deref(), api_key.as_deref(), early) {
         return answer;
@@ -378,7 +381,10 @@ async fn handle_lfs(
     let Origin { peer, client, over_tls } = from;
     let secure = secure(&state, over_tls, &parts, peer);
     let token_shaped = crate::guard::ci_credential(parts.uri.path(), &parts.headers).is_some();
-    let (authorization, api_key) = (header("authorization"), header("api_key").or_else(|| header("login_key")));
+    let (authorization, api_key) = (
+        header("authorization"),
+        header("api_key").or_else(|| header("login_key")),
+    );
     let early = (secure, true, token_shaped);
     if let Some(answer) = early_answer(&state, client, authorization.as_deref(), api_key.as_deref(), early) {
         return answer;

@@ -87,7 +87,10 @@ fn text(parameters: &Parameters, key: &str) -> Option<String> {
 
 /// A parameter as given, empty text kept (an editor clears a translation with it); `None` when left out.
 fn raw(parameters: &Parameters, key: &str) -> Option<String> {
-    parameters.get(key).filter(|value| !value.is_null()).map(to_plain_string)
+    parameters
+        .get(key)
+        .filter(|value| !value.is_null())
+        .map(to_plain_string)
 }
 
 fn flag(parameters: &Parameters, key: &str) -> bool {
@@ -97,7 +100,12 @@ fn flag(parameters: &Parameters, key: &str) -> bool {
 /// A list parameter: a list, or text split on commas, white space and new lines.
 fn list(parameters: &Parameters, key: &str) -> Vec<String> {
     match parameters.get(key) {
-        Some(Value::List(items)) => items.iter().map(to_plain_string).map(|item| item.trim().to_string()).filter(|item| !item.is_empty()).collect(),
+        Some(Value::List(items)) => items
+            .iter()
+            .map(to_plain_string)
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect(),
         Some(value) if !is_empty(value) => to_plain_string(value)
             .split(|c: char| c == ',' || c.is_whitespace())
             .map(str::trim)
@@ -114,7 +122,10 @@ fn add_error(text: impl Into<String>) {
 }
 
 fn out(entries: impl IntoIterator<Item = (&'static str, Value)>) -> BTreeMap<String, Value> {
-    entries.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect()
 }
 
 fn map(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
@@ -143,7 +154,10 @@ fn factory() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 }
 
 fn user_id() -> Option<String> {
-    moqui_core::user::current_user_id().ok().flatten().filter(|id| !id.is_empty())
+    moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty())
 }
 
 fn signed_in() -> Option<String> {
@@ -321,12 +335,20 @@ fn global_hash(factory: &ExecutionContextFactory) -> Result<String, String> {
         Err(_) => {
             use sha2::Digest as _;
             let bytes = std::fs::read(&instance).unwrap_or_default();
-            Ok(format!("file:{}", moqui_lib::codec::hex_encode(&sha2::Sha256::digest(&bytes))))
+            Ok(format!(
+                "file:{}",
+                moqui_lib::codec::hex_encode(&sha2::Sha256::digest(&bytes))
+            ))
         }
     }
 }
 
-fn scope_of<'a>(parameters: &'a Parameters, user_id: &'a str, scope_text: Option<&'a str>, org: Option<&'a str>) -> Scope<'a> {
+fn scope_of<'a>(
+    parameters: &'a Parameters,
+    user_id: &'a str,
+    scope_text: Option<&'a str>,
+    org: Option<&'a str>,
+) -> Scope<'a> {
     let _ = parameters;
     match (scope_text, org) {
         (Some("shipped"), _) => Scope::Shipped,
@@ -342,7 +364,10 @@ fn resolved_fields(resolved: &Resolved) -> Vec<(&'static str, Value)> {
         ("organizationPartyId", opt(resolved.organization_id.as_deref())),
         ("organizationName", opt(resolved.organization_name.as_deref())),
         ("contentHash", Value::string(&resolved.hash)),
-        ("diagnosticList", Value::List(resolved.diagnostics.iter().map(Value::string).collect())),
+        (
+            "diagnosticList",
+            Value::List(resolved.diagnostics.iter().map(Value::string).collect()),
+        ),
     ]
 }
 
@@ -366,23 +391,36 @@ fn get_constitution(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         Ok(resolved) => {
             let requested = reading_locale(parameters);
             let mut result = reading_view(&resolved.document, &requested, &policy, can_edit);
-            result.extend(resolved_fields(&resolved).into_iter().map(|(key, value)| (key.to_string(), value)));
+            result.extend(
+                resolved_fields(&resolved)
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), value)),
+            );
             // the document is readable by whoever may read it here; editors start their changes from it
             if flag(parameters, "includeDocument") {
-                result.insert("documentText".to_string(), Value::string(document::to_pretty(&resolved.document)));
+                result.insert(
+                    "documentText".to_string(),
+                    Value::string(document::to_pretty(&resolved.document)),
+                );
             }
             result.insert("available".to_string(), yes(true));
             result
         }
         Err(diagnostics) => out([
             ("available", yes(false)),
-            ("diagnosticList", Value::List(diagnostics.into_iter().map(Value::string).collect())),
+            (
+                "diagnosticList",
+                Value::List(diagnostics.into_iter().map(Value::string).collect()),
+            ),
         ]),
     };
     result.insert("customized".to_string(), yes(customized));
     result.insert("canEdit".to_string(), yes(can_edit));
     result.insert("globalHash".to_string(), opt(global_hash(&factory).ok().as_deref()));
-    result.insert("originsTrusted".to_string(), Value::List(policy.origins.iter().map(Value::string).collect()));
+    result.insert(
+        "originsTrusted".to_string(),
+        Value::List(policy.origins.iter().map(Value::string).collect()),
+    );
     Ok(result)
 }
 
@@ -399,7 +437,11 @@ fn validate_constitution(parameters: &Parameters, _facade: &EntityFacade) -> Out
             content_hash = Some(document::hash(&doc));
             let mut errors = document::validate(&doc);
             let previous = text(parameters, "previousText").and_then(|text| document::parse(&text).ok());
-            errors.extend(origin_errors(&doc, previous.as_ref(), &origins::load(factory.runtime_dir())));
+            errors.extend(origin_errors(
+                &doc,
+                previous.as_ref(),
+                &origins::load(factory.runtime_dir()),
+            ));
             errors
         }
         Err(error) => vec![error],
@@ -463,7 +505,10 @@ fn preview_constitution_prompt(parameters: &Parameters, _facade: &EntityFacade) 
         None => {
             let scope_text = text(parameters, "scope");
             let org = text(parameters, "organizationPartyId");
-            match resolve::resolve(&factory, scope_of(parameters, &user_id, scope_text.as_deref(), org.as_deref())) {
+            match resolve::resolve(
+                &factory,
+                scope_of(parameters, &user_id, scope_text.as_deref(), org.as_deref()),
+            ) {
                 Ok(resolved) => resolved.document,
                 Err(diagnostics) => {
                     add_error(diagnostics.join(" "));
@@ -530,9 +575,15 @@ fn store_constitution(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("the Constitution changed since it was read; reload it and make the change again");
         return Ok(BTreeMap::new());
     }
-    let previous = resolve::resolve(&factory, Scope::Global).ok().map(|resolved| resolved.document);
+    let previous = resolve::resolve(&factory, Scope::Global)
+        .ok()
+        .map(|resolved| resolved.document);
     let mut errors = document::validate(&doc);
-    errors.extend(origin_errors(&doc, previous.as_deref(), &origins::load(factory.runtime_dir())));
+    errors.extend(origin_errors(
+        &doc,
+        previous.as_deref(),
+        &origins::load(factory.runtime_dir()),
+    ));
     if !errors.is_empty() {
         for error in &errors {
             add_error(error.describe());
@@ -604,32 +655,56 @@ fn reset_constitution(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("the instance Constitution could not be removed: {error}"));
         return Ok(BTreeMap::new());
     }
-    let after = resolve::read_file(&resolve::shipped_path(&factory)).ok().flatten().map(|(doc, _)| doc);
+    let after = resolve::read_file(&resolve::shipped_path(&factory))
+        .ok()
+        .flatten()
+        .map(|(doc, _)| doc);
     record(facade, "reset", "global", before.as_deref(), after.as_deref());
-    Ok(out([("contentHash", opt(after.map(|doc| document::hash(&doc)).as_deref()))]))
+    Ok(out([(
+        "contentHash",
+        opt(after.map(|doc| document::hash(&doc)).as_deref()),
+    )]))
 }
 
 /// `record#ConstitutionChange` (internal): what an organization's store or reset records (Mantle calls it after its
 /// write): `action`, `organizationPartyId`, and the documents `beforeText` and `afterText`.
 fn record_constitution_change(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let parse = |key: &str| text(parameters, key).and_then(|text| document::parse(&text).ok());
-    let scope = text(parameters, "organizationPartyId").map_or_else(|| "global".to_string(), |org| format!("organization {org}"));
+    let scope = text(parameters, "organizationPartyId")
+        .map_or_else(|| "global".to_string(), |org| format!("organization {org}"));
     let action = text(parameters, "action").unwrap_or_else(|| "change".to_string());
-    record(facade, &action, &scope, parse("beforeText").as_ref(), parse("afterText").as_ref());
+    record(
+        facade,
+        &action,
+        &scope,
+        parse("beforeText").as_ref(),
+        parse("afterText").as_ref(),
+    );
     Ok(BTreeMap::new())
 }
 
 /// The run's document: the run must be the user's (or the user an AgentAdmin), and its snapshot readable.
-fn run_document(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result<(RunConstitution, std::sync::Arc<Json>), String> {
-    let row = crate::run::quietly(|| facade.find("moqui.agent.AgentRun").and_then(|find| find.eq("runId", Value::string(run_id)).disable_authz().one()))
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("there is no run {run_id}"))?;
+fn run_document(
+    facade: &EntityFacade,
+    run_id: &str,
+    user_id: &str,
+) -> Result<(RunConstitution, std::sync::Arc<Json>), String> {
+    let row = crate::run::quietly(|| {
+        facade
+            .find("moqui.agent.AgentRun")
+            .and_then(|find| find.eq("runId", Value::string(run_id)).disable_authz().one())
+    })
+    .map_err(|error| error.to_string())?
+    .ok_or_else(|| format!("there is no run {run_id}"))?;
     let owner = crate::text_of(&row, "userId").unwrap_or_default();
     if owner != user_id && !has("AgentAdmin") {
         return Err(format!("run {run_id} is not yours"));
     }
     let picked = RunConstitution::of_run(&row).ok_or_else(|| format!("run {run_id} has no Constitution"))?;
-    let hash = picked.hash.clone().ok_or_else(|| format!("run {run_id} ran without a Constitution"))?;
+    let hash = picked
+        .hash
+        .clone()
+        .ok_or_else(|| format!("run {run_id} ran without a Constitution"))?;
     let doc = crate::run::quietly(|| snapshot::load(facade, &hash))
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("the Constitution of run {run_id} is no longer stored"))?;
@@ -660,7 +735,13 @@ fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -
         match run_document(facade, &run_id, &user_id) {
             Ok((picked, doc)) => {
                 let hash = picked.hash.clone().unwrap_or_default();
-                (doc, hash, picked.source.clone(), picked.organization_id.clone(), picked.locale.clone())
+                (
+                    doc,
+                    hash,
+                    picked.source.clone(),
+                    picked.organization_id.clone(),
+                    picked.locale.clone(),
+                )
             }
             Err(problem) => {
                 add_error(problem);
@@ -671,7 +752,13 @@ fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -
         match resolve::resolve(&factory, Scope::ActiveOf(&user_id)) {
             Ok(resolved) => {
                 let requested = reading_locale(parameters);
-                (resolved.document, resolved.hash, resolved.source.as_str().to_string(), resolved.organization_id, requested)
+                (
+                    resolved.document,
+                    resolved.hash,
+                    resolved.source.as_str().to_string(),
+                    resolved.organization_id,
+                    requested,
+                )
             }
             Err(diagnostics) => {
                 add_error(diagnostics.join(" "));
@@ -681,7 +768,10 @@ fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -
     };
     let wanted = list(parameters, "ruleIds");
     let rules = document::rules(&doc);
-    let unknown: Vec<&String> = wanted.iter().filter(|id| !rules.iter().any(|rule| document::id_of(rule) == id.as_str())).collect();
+    let unknown: Vec<&String> = wanted
+        .iter()
+        .filter(|id| !rules.iter().any(|rule| document::id_of(rule) == id.as_str()))
+        .collect();
     if !unknown.is_empty() {
         let names: Vec<&str> = unknown.iter().map(|id| id.as_str()).collect();
         add_error(format!("the Constitution has no rule {}", names.join(", ")));
@@ -692,19 +782,27 @@ fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -
         .iter()
         .filter(|rule| wanted.is_empty() || wanted.iter().any(|id| id == document::id_of(rule)))
         .map(|rule| {
-            let title = rule.get("title").and_then(|map| locale::text(map, &requested, &default_locale)).map(|(text, _)| text);
+            let title = rule
+                .get("title")
+                .and_then(|map| locale::text(map, &requested, &default_locale))
+                .map(|(text, _)| text);
             let references: Vec<Value> = document::references(rule)
                 .iter()
                 .map(|reference| {
                     let (ref_title, from) = reference
                         .get("title")
                         .and_then(|map| locale::text(map, &requested, &default_locale))
-                        .map_or((Value::Null, Value::Null), |(text, from)| (Value::string(text), Value::string(from)));
+                        .map_or((Value::Null, Value::Null), |(text, from)| {
+                            (Value::string(text), Value::string(from))
+                        });
                     map([
                         ("referenceId", Value::string(document::id_of(reference))),
                         ("title", ref_title),
                         ("titleLocale", from),
-                        ("url", Value::string(reference.get("url").and_then(Json::as_str).unwrap_or(""))),
+                        (
+                            "url",
+                            Value::string(reference.get("url").and_then(Json::as_str).unwrap_or("")),
+                        ),
                     ])
                 })
                 .collect();
@@ -752,7 +850,10 @@ fn get_constitution_snapshot(parameters: &Parameters, facade: &EntityFacade) -> 
     let mut result = reading_view(&doc, &requested, &origins::load(factory.runtime_dir()), false);
     result.insert("runId".to_string(), Value::string(&run_id));
     result.insert("source".to_string(), Value::string(&picked.source));
-    result.insert("organizationPartyId".to_string(), opt(picked.organization_id.as_deref()));
+    result.insert(
+        "organizationPartyId".to_string(),
+        opt(picked.organization_id.as_deref()),
+    );
     result.insert("contentHash".to_string(), opt(picked.hash.as_deref()));
     result.insert("runLocale".to_string(), Value::string(&picked.locale));
     result.insert("available".to_string(), yes(true));
@@ -770,7 +871,13 @@ fn resolve_constitution_reference(parameters: &Parameters, facade: &EntityFacade
     let Some(factory) = factory() else {
         return Ok(BTreeMap::new());
     };
-    let refused = |reason: &str, message: &str| out([("allowed", yes(false)), ("reasonCode", Value::string(reason)), ("message", Value::string(message))]);
+    let refused = |reason: &str, message: &str| {
+        out([
+            ("allowed", yes(false)),
+            ("reasonCode", Value::string(reason)),
+            ("message", Value::string(message)),
+        ])
+    };
     let Some(reference_id) = text(parameters, "referenceId") else {
         return Ok(refused("unknownReference", "No reference was named."));
     };
@@ -778,16 +885,27 @@ fn resolve_constitution_reference(parameters: &Parameters, facade: &EntityFacade
         match run_document(facade, &run_id, &user_id) {
             Ok((picked, doc)) => {
                 if !still_readable(&factory, &picked, &user_id) {
-                    return Ok(refused("notReadable", "You may no longer read the Constitution this reference is from."));
+                    return Ok(refused(
+                        "notReadable",
+                        "You may no longer read the Constitution this reference is from.",
+                    ));
                 }
                 doc
             }
-            Err(_) => return Ok(refused("notReadable", "The Constitution this reference is from cannot be read.")),
+            Err(_) => {
+                return Ok(refused(
+                    "notReadable",
+                    "The Constitution this reference is from cannot be read.",
+                ))
+            }
         }
     } else {
         let org = text(parameters, "organizationPartyId");
         let scope = match org.as_deref() {
-            Some(party_id) => Scope::Organization { user_id: &user_id, party_id },
+            Some(party_id) => Scope::Organization {
+                user_id: &user_id,
+                party_id,
+            },
             None => Scope::ActiveOf(&user_id),
         };
         match resolve::resolve(&factory, scope) {
@@ -802,17 +920,26 @@ fn resolve_constitution_reference(parameters: &Parameters, facade: &EntityFacade
             .map(|reference| (document::id_of(rule).to_string(), reference.clone()))
     });
     let Some((rule_id, reference)) = found else {
-        return Ok(refused("unknownReference", "This reference is not in the Constitution."));
+        return Ok(refused(
+            "unknownReference",
+            "This reference is not in the Constitution.",
+        ));
     };
     let url = reference.get("url").and_then(Json::as_str).unwrap_or("").to_string();
     let default_locale = document::default_locale(&doc);
     let requested = reading_locale(parameters);
-    let title = reference.get("title").and_then(|map| locale::text(map, &requested, &default_locale)).map(|(text, _)| text.to_string());
+    let title = reference
+        .get("title")
+        .and_then(|map| locale::text(map, &requested, &default_locale))
+        .map(|(text, _)| text.to_string());
     let (internal, origin) = match document::check_url(&url) {
         Ok(UrlKind::Internal) => (true, None),
         Ok(UrlKind::External { origin }) => {
             if !origins::load(factory.runtime_dir()).allows(&origin) {
-                return Ok(refused("originNotAllowed", &format!("{origin} is not trusted for reading in the app.")));
+                return Ok(refused(
+                    "originNotAllowed",
+                    &format!("{origin} is not trusted for reading in the app."),
+                ));
             }
             (false, Some(origin))
         }
@@ -839,7 +966,10 @@ fn get_reference_origins(_parameters: &Parameters, _facade: &EntityFacade) -> Ou
     };
     let policy = origins::load(factory.runtime_dir());
     Ok(out([
-        ("originList", Value::List(policy.origins.iter().map(Value::string).collect())),
+        (
+            "originList",
+            Value::List(policy.origins.iter().map(Value::string).collect()),
+        ),
         ("revision", Value::string(&policy.revision)),
         ("customized", yes(policy.customized)),
         ("problem", opt(policy.problem.as_deref())),
@@ -858,7 +988,11 @@ fn store_reference_origins(parameters: &Parameters, _facade: &EntityFacade) -> O
     };
     let before = origins::load(factory.runtime_dir());
     let wanted = list(parameters, "origins");
-    match origins::store(factory.runtime_dir(), &wanted, &text(parameters, "expectedRevision").unwrap_or_default()) {
+    match origins::store(
+        factory.runtime_dir(),
+        &wanted,
+        &text(parameters, "expectedRevision").unwrap_or_default(),
+    ) {
         Ok(policy) => {
             let actor = user_id().unwrap_or_default();
             tracing::warn!(

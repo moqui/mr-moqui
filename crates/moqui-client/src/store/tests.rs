@@ -1174,7 +1174,10 @@ fn each_accounts_store_keeps_its_own_servers_clock() {
     let hour = 60 * 60 * 1000;
     a.learn_server_time(now_ms() + hour);
     assert!((a.server_now() - now_ms() - hour).abs() < 5_000);
-    assert!((b.server_now() - now_ms()).abs() < 5_000, "the other account's server said nothing");
+    assert!(
+        (b.server_now() - now_ms()).abs() < 5_000,
+        "the other account's server said nothing"
+    );
     // a server a week out, or one that answers 1, is wrong, not this device
     b.learn_server_time(now_ms() + 7 * 24 * hour);
     b.learn_server_time(1);

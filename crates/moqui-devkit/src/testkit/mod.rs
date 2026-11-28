@@ -19,9 +19,9 @@
 
 mod host;
 mod lines;
-mod sandbox;
 pub mod rewrite;
 pub mod run;
+mod sandbox;
 
 pub use rewrite::{suite_matrix, suite_order, suite_server, SuiteServer};
 pub use run::{

@@ -28,13 +28,29 @@ fn request(peer: &str, via: RequestVia, headers: &[(&str, &str)]) -> WebRequest 
 /// SEC-WEB-08: only a loopback peer that reached the listener itself, through no proxy, is this machine.
 #[test]
 fn only_a_loopback_peer_with_no_proxy_header_is_local() {
-    assert!(request_is_local(&request("127.0.0.1", RequestVia::Direct, &[]), "", false));
+    assert!(request_is_local(
+        &request("127.0.0.1", RequestVia::Direct, &[]),
+        "",
+        false
+    ));
     assert!(request_is_local(&request("::1", RequestVia::Direct, &[]), "", false));
-    assert!(request_is_local(&request("127.0.0.1", RequestVia::InProcess, &[]), "", false));
-    assert!(!request_is_local(&request("10.0.0.5", RequestVia::Direct, &[]), "", false));
+    assert!(request_is_local(
+        &request("127.0.0.1", RequestVia::InProcess, &[]),
+        "",
+        false
+    ));
+    assert!(!request_is_local(
+        &request("10.0.0.5", RequestVia::Direct, &[]),
+        "",
+        false
+    ));
     assert!(!request_is_local(&request("", RequestVia::Direct, &[]), "", false));
     // the edge node's link and a proxy on this host carry other clients
-    assert!(!request_is_local(&request("127.0.0.1", RequestVia::Edge, &[]), "", false));
+    assert!(!request_is_local(
+        &request("127.0.0.1", RequestVia::Edge, &[]),
+        "",
+        false
+    ));
     assert!(!request_is_local(
         &request("127.0.0.1", RequestVia::Direct, &[("X-Forwarded-For", "203.0.113.9")]),
         "",
@@ -57,11 +73,23 @@ fn only_a_loopback_peer_with_no_proxy_header_is_local() {
 /// machine, and with no request only work with no address is (not a loopback SSH peer).
 #[test]
 fn in_process_only_a_request_of_the_servers_own_process_is_local() {
-    assert!(request_is_local(&request("127.0.0.1", RequestVia::InProcess, &[]), "", true));
-    assert!(!request_is_local(&request("127.0.0.1", RequestVia::Direct, &[]), "", true));
+    assert!(request_is_local(
+        &request("127.0.0.1", RequestVia::InProcess, &[]),
+        "",
+        true
+    ));
+    assert!(!request_is_local(
+        &request("127.0.0.1", RequestVia::Direct, &[]),
+        "",
+        true
+    ));
     assert!(!request_is_local(&request("::1", RequestVia::Direct, &[]), "", true));
     assert!(!request_is_local(
-        &request("127.0.0.1", RequestVia::InProcess, &[("X-Forwarded-For", "203.0.113.9")]),
+        &request(
+            "127.0.0.1",
+            RequestVia::InProcess,
+            &[("X-Forwarded-For", "203.0.113.9")]
+        ),
         "",
         true
     ));

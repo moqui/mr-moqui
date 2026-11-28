@@ -24,9 +24,9 @@ mod exponential;
 pub mod ingest;
 pub mod maintenance;
 pub mod operation;
-pub(crate) mod profile;
 #[cfg(feature = "http")]
 pub mod otlp;
+pub(crate) mod profile;
 pub mod received;
 pub mod scrape;
 
@@ -1209,25 +1209,35 @@ type FilesystemGauge = fn(&crate::context::resources::Filesystem) -> Option<f64>
 /// host and process metrics where there is one. Each collection reads the kept readings, so a minute's gauges share
 /// one read; a reading the platform does not report records nothing. Shares are 0 to 1.
 const RESOURCE_GAUGES: [(&str, ReadingGauge); 10] = [
-    ("system.cpu.load_average.1m", |readings| readings.load.map(|load| load[0])),
-    ("system.cpu.load_average.5m", |readings| readings.load.map(|load| load[1])),
+    ("system.cpu.load_average.1m", |readings| {
+        readings.load.map(|load| load[0])
+    }),
+    ("system.cpu.load_average.5m", |readings| {
+        readings.load.map(|load| load[1])
+    }),
     ("moqui.system.cpu.load.utilization", |readings| {
         readings.load_percent().map(|percent| percent / 100.0)
     }),
     ("process.cpu.utilization", |readings| readings.process_cpu),
-    ("process.memory.usage", |readings| readings.process_memory.map(|bytes| bytes as f64)),
+    ("process.memory.usage", |readings| {
+        readings.process_memory.map(|bytes| bytes as f64)
+    }),
     ("moqui.process.memory.utilization", |readings| {
         readings.process_memory_percent().map(|percent| percent / 100.0)
     }),
     ("system.linux.memory.available", |readings| {
         readings.memory_available.map(|bytes| bytes as f64)
     }),
-    ("process.thread.count", |readings| readings.threads.map(|count| count as f64)),
+    ("process.thread.count", |readings| {
+        readings.threads.map(|count| count as f64)
+    }),
     ("process.unix.file_descriptor.count", |readings| {
         readings.open_files.map(|count| count as f64)
     }),
     // the fewest days a listener certificate has left: nothing recorded with no certificate
-    ("moqui.tls.certificate.days_left", |readings| readings.certificate_days_left()),
+    ("moqui.tls.certificate.days_left", |readings| {
+        readings.certificate_days_left()
+    }),
 ];
 
 /// The attribute of the filesystem gauges' series: where the filesystem is mounted.
@@ -1682,7 +1692,9 @@ fn admit_spans(ready: &mut Vec<Document>, capacity: &Capacity, count: &mut usize
     let mut refused = HashMap::<String, u64>::new();
     let dropped = admit_ready(ready, true, capacity, count, bytes, |document| {
         if !is_root(document) {
-            *refused.entry(string_field(document, "trace_id").to_string()).or_default() += 1;
+            *refused
+                .entry(string_field(document, "trace_id").to_string())
+                .or_default() += 1;
         }
     });
     if !refused.is_empty() {
@@ -1762,7 +1774,10 @@ fn add_dropped_spans(document: &mut Document, dropped: u64) {
         .or_insert_with(|| Value::Map(Document::default()));
     if let Value::Map(attributes) = entry {
         let total = (number(attributes, DROPPED_SPANS) as u64).saturating_add(dropped);
-        attributes.insert(DROPPED_SPANS.into(), Value::I64(i64::try_from(total).unwrap_or(i64::MAX)));
+        attributes.insert(
+            DROPPED_SPANS.into(),
+            Value::I64(i64::try_from(total).unwrap_or(i64::MAX)),
+        );
     }
 }
 
@@ -1974,7 +1989,12 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                 }
                 if !ready.is_empty() {
                     let dropped = if local && index == "otel_spans" {
-                        admit_spans(&mut ready, &shared.config.capacity, &mut pending_count, &mut pending_bytes)
+                        admit_spans(
+                            &mut ready,
+                            &shared.config.capacity,
+                            &mut pending_count,
+                            &mut pending_bytes,
+                        )
                     } else {
                         admit_ready(
                             &mut ready,

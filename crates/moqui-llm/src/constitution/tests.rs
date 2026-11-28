@@ -52,15 +52,26 @@ fn the_shipped_default_is_complete_in_english_spanish_and_chinese() {
     let ids: Vec<&str> = document::rules(&doc).iter().map(document::id_of).collect();
     let expected: Vec<String> = (1..=13).map(|n| format!("C{n:02}")).collect();
     assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
-    let references: usize = document::rules(&doc).iter().map(|rule| document::references(rule).len()).sum();
+    let references: usize = document::rules(&doc)
+        .iter()
+        .map(|rule| document::references(rule).len())
+        .sum();
     assert_eq!(references, 37);
     for wanted in ["en", "es", "zh"] {
         let rendered = render::prompt_section(&doc, wanted);
-        assert!(rendered.fallbacks.is_empty(), "{wanted} falls back: {:?}", rendered.fallbacks);
+        assert!(
+            rendered.fallbacks.is_empty(),
+            "{wanted} falls back: {:?}",
+            rendered.fallbacks
+        );
         assert!(rendered.text.contains("get#ConstitutionReferences"));
         assert!(rendered.text.contains("C13 — "));
         // the measured sizes of §7.10, with room: never cut, but kept within a known budget
-        assert!(rendered.text.chars().count() < 9_000, "{wanted} is {} characters", rendered.text.chars().count());
+        assert!(
+            rendered.text.chars().count() < 9_000,
+            "{wanted} is {} characters",
+            rendered.text.chars().count()
+        );
     }
 }
 
@@ -74,22 +85,49 @@ fn validation_names_each_field_and_reason() {
     doc["rules"][0]["references"][0]["url"] = json!("http://example.org/");
     doc["title"]["EN"] = json!("Again");
     let codes: Vec<(String, &str)> = document::validate(&doc).into_iter().map(|e| (e.path, e.code)).collect();
-    assert!(codes.contains(&("schemaVersion".to_string(), "schemaVersion")), "{codes:?}");
+    assert!(
+        codes.contains(&("schemaVersion".to_string(), "schemaVersion")),
+        "{codes:?}"
+    );
     assert!(codes.contains(&("rules[1].id".to_string(), "duplicateId")), "{codes:?}");
-    assert!(codes.contains(&("rules[0].title".to_string(), "missingDefault")), "{codes:?}");
-    assert!(codes.contains(&("rules[0].description.es".to_string(), "emptyText")), "{codes:?}");
-    assert!(codes.contains(&("rules[0].references[0].url".to_string(), "urlScheme")), "{codes:?}");
-    assert!(codes.iter().any(|(path, code)| path.starts_with("title.") && *code == "duplicateLocale"), "{codes:?}");
+    assert!(
+        codes.contains(&("rules[0].title".to_string(), "missingDefault")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("rules[0].description.es".to_string(), "emptyText")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("rules[0].references[0].url".to_string(), "urlScheme")),
+        "{codes:?}"
+    );
+    assert!(
+        codes
+            .iter()
+            .any(|(path, code)| path.starts_with("title.") && *code == "duplicateLocale"),
+        "{codes:?}"
+    );
 }
 
 #[test]
 fn reference_urls_are_https_or_a_plain_path() {
     assert_eq!(
         document::check_url("https://grok-the-rock.org/rules#r1"),
-        Ok(UrlKind::External { origin: "https://grok-the-rock.org".to_string() })
+        Ok(UrlKind::External {
+            origin: "https://grok-the-rock.org".to_string()
+        })
     );
     assert_eq!(document::check_url("/apps/wiki/page"), Ok(UrlKind::Internal));
-    for bad in ["//evil.example/x", "/a/../b", "https://u:p@example.org/", "javascript:alert(1)", "https://a b/", "/a\\b", ""] {
+    for bad in [
+        "//evil.example/x",
+        "/a/../b",
+        "https://u:p@example.org/",
+        "javascript:alert(1)",
+        "https://a b/",
+        "/a\\b",
+        "",
+    ] {
         assert!(document::check_url(bad).is_err(), "{bad} passed");
     }
 }
@@ -117,7 +155,10 @@ fn the_prompt_section_is_deterministic_and_reports_fallbacks() {
     assert_eq!(rendered.text, expected);
     assert_eq!(rendered.locale, "es_ES");
     assert_eq!(rendered.fallbacks.get("rules[0].title").map(String::as_str), Some("en"));
-    assert!(!rendered.fallbacks.contains_key("title"), "es for es_ES is the language asked for");
+    assert!(
+        !rendered.fallbacks.contains_key("title"),
+        "es for es_ES is the language asked for"
+    );
     assert_eq!(render::hint("fr"), render::hint("en"));
     assert_eq!(render::prompt_section(&doc, "es_ES"), rendered);
 }
@@ -125,33 +166,80 @@ fn the_prompt_section_is_deterministic_and_reports_fallbacks() {
 #[test]
 fn edits_keep_ids_and_extension_keys() {
     let doc = small();
-    let added = edit::apply(&doc, &Edit::AddRule { title: "Three".into(), description: "Third.".into(), instructions: "Do three.".into() }).unwrap();
+    let added = edit::apply(
+        &doc,
+        &Edit::AddRule {
+            title: "Three".into(),
+            description: "Third.".into(),
+            instructions: "Do three.".into(),
+        },
+    )
+    .unwrap();
     assert_eq!(added.new_id.as_deref(), Some("C03"));
     let removed = edit::apply(&added.document, &Edit::RemoveRule { rule_id: "C02".into() }).unwrap();
-    let again = edit::apply(&removed.document, &Edit::AddRule { title: "Four".into(), description: "4".into(), instructions: "4".into() }).unwrap();
+    let again = edit::apply(
+        &removed.document,
+        &Edit::AddRule {
+            title: "Four".into(),
+            description: "4".into(),
+            instructions: "4".into(),
+        },
+    )
+    .unwrap();
     assert_eq!(again.new_id.as_deref(), Some("C04"));
-    let moved = edit::apply(&again.document, &Edit::MoveRule { rule_id: "C04".into(), direction: Direction::Up }).unwrap();
+    let moved = edit::apply(
+        &again.document,
+        &Edit::MoveRule {
+            rule_id: "C04".into(),
+            direction: Direction::Up,
+        },
+    )
+    .unwrap();
     let ids: Vec<&str> = document::rules(&moved.document).iter().map(document::id_of).collect();
     assert_eq!(ids, ["C01", "C04", "C03"]);
-    let reference = edit::apply(&moved.document, &Edit::AddReference { rule_id: "C01".into(), title: "More".into(), url: "/x".into() }).unwrap();
+    let reference = edit::apply(
+        &moved.document,
+        &Edit::AddReference {
+            rule_id: "C01".into(),
+            title: "More".into(),
+            url: "/x".into(),
+        },
+    )
+    .unwrap();
     assert_eq!(reference.new_id.as_deref(), Some("C01-R02"));
-    let translated = edit::apply(&reference.document, &Edit::SetRuleText {
-        rule_id: "C01".into(),
-        locale: "es".into(),
-        title: Some("Uno".into()),
-        description: None,
-        instructions: None,
-    })
+    let translated = edit::apply(
+        &reference.document,
+        &Edit::SetRuleText {
+            rule_id: "C01".into(),
+            locale: "es".into(),
+            title: Some("Uno".into()),
+            description: None,
+            instructions: None,
+        },
+    )
     .unwrap();
     assert_eq!(translated.document["rules"][0]["title"]["es"], json!("Uno"));
     assert_eq!(translated.document["x-note"], json!({"kept": true}));
     assert_eq!(translated.document["rules"][0]["x-rule"], json!(1));
     assert_eq!(document::validate(&translated.document), Vec::new());
     // the default locale's text cannot be cleared; another locale's can
-    let clear_default = Edit::SetDocumentText { locale: "en".into(), title: Some(String::new()), provenance: None, instructions: None };
+    let clear_default = Edit::SetDocumentText {
+        locale: "en".into(),
+        title: Some(String::new()),
+        provenance: None,
+        instructions: None,
+    };
     assert!(edit::apply(&doc, &clear_default).is_err());
-    let clear_es = Edit::SetDocumentText { locale: "es".into(), title: Some(String::new()), provenance: None, instructions: None };
-    assert_eq!(edit::apply(&doc, &clear_es).unwrap().document["title"], json!({"en": "Rules"}));
+    let clear_es = Edit::SetDocumentText {
+        locale: "es".into(),
+        title: Some(String::new()),
+        provenance: None,
+        instructions: None,
+    };
+    assert_eq!(
+        edit::apply(&doc, &clear_es).unwrap().document["title"],
+        json!({"en": "Rules"})
+    );
     assert!(Edit::from_parameters("renumber", &|_| None).is_err());
     assert!(edit::apply(&doc, &Edit::RemoveLocale { locale: "en".into() }).is_err());
 }
@@ -171,8 +259,17 @@ fn the_hash_ignores_key_order_and_the_written_text_reads_back() {
 
 #[test]
 fn trusted_origins_are_exact_https_origins() {
-    assert_eq!(origins::normalize_origin("https://Grok-The-Rock.org/").as_deref(), Ok("https://grok-the-rock.org"));
-    for bad in ["http://example.org", "https://*.example.org", "https://example.org:8443", "https://example.org/path", "https://u@example.org"] {
+    assert_eq!(
+        origins::normalize_origin("https://Grok-The-Rock.org/").as_deref(),
+        Ok("https://grok-the-rock.org")
+    );
+    for bad in [
+        "http://example.org",
+        "https://*.example.org",
+        "https://example.org:8443",
+        "https://example.org/path",
+        "https://u@example.org",
+    ] {
         assert!(origins::normalize_origin(bad).is_err(), "{bad} passed");
     }
     let dir = std::env::temp_dir().join(format!("constitution-origins-{}", std::process::id()));

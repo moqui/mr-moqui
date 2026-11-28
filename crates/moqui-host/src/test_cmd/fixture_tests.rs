@@ -201,7 +201,10 @@ fn a_snapshot_carries_the_loaders_runtime_env() {
     std::fs::write(loader.join(".env"), "entity_ds_crypt_pass=loader-key\n").unwrap();
     keep_runtime_env(&loader, &snapshot).unwrap();
     restore_runtime_env(&snapshot, &worker).unwrap();
-    assert_eq!(std::fs::read_to_string(worker.join(".env")).unwrap(), "entity_ds_crypt_pass=loader-key\n");
+    assert_eq!(
+        std::fs::read_to_string(worker.join(".env")).unwrap(),
+        "entity_ds_crypt_pass=loader-key\n"
+    );
     // a snapshot made before this kept no .env: nothing is written
     let older = root.join("save/test-0");
     std::fs::create_dir_all(&older).unwrap();

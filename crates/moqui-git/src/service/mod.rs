@@ -43,10 +43,10 @@ pub mod hosting;
 mod images_tests;
 #[cfg(test)]
 mod import_source_tests;
-mod repository;
 pub(crate) mod mirror;
 #[cfg(test)]
 mod read_limits_tests;
+mod repository;
 pub(crate) mod rest;
 pub mod review;
 #[cfg(test)]
@@ -432,15 +432,24 @@ fn import_source_allowed(id: &str, source: Option<&str>) -> Result<(), String> {
     }
     if source.starts_with("https://") || source.starts_with("http://") {
         let private = crate::mirror::private_network();
-        crate::server::smart_http::check_url(source, private)
-            .map_err(|why| format!("cannot import {id} from {}: {why}", moqui_core::outbound::redacted(source)))?;
+        crate::server::smart_http::check_url(source, private).map_err(|why| {
+            format!(
+                "cannot import {id} from {}: {why}",
+                moqui_core::outbound::redacted(source)
+            )
+        })?;
         if !private {
             let rest = source.split_once("://").map_or("", |(_, rest)| rest);
             let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
             let default_port = if source.starts_with("https://") { 443 } else { 80 };
-            let (host, port) = moqui_core::sftp::split_host_port(authority, default_port).map_err(|err| err.message().to_string())?;
-            moqui_lib::net::public_addresses(&host, port)
-                .map_err(|err| format!("cannot import {id} from {}: {err}", moqui_core::outbound::redacted(source)))?;
+            let (host, port) =
+                moqui_core::sftp::split_host_port(authority, default_port).map_err(|err| err.message().to_string())?;
+            moqui_lib::net::public_addresses(&host, port).map_err(|err| {
+                format!(
+                    "cannot import {id} from {}: {err}",
+                    moqui_core::outbound::redacted(source)
+                )
+            })?;
         }
         return Ok(());
     }

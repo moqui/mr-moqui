@@ -34,7 +34,10 @@ static FILE: LazyLock<Option<Mutex<File>>> = LazyLock::new(|| {
     match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(file) => Some(Mutex::new(file)),
         Err(err) => {
-            tracing::error!("Could not open the script sample file {}: {err}", path.to_string_lossy());
+            tracing::error!(
+                "Could not open the script sample file {}: {err}",
+                path.to_string_lossy()
+            );
             None
         }
     }

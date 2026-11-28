@@ -613,7 +613,9 @@ fn parse_autodoc_args(args: &[String]) -> Result<AutodocArgs, Error> {
             "--kinds" | "--kind" => {
                 for kind in comma_list(&value()?) {
                     let found = moqui_devkit::autodoc::DocKind::parse(&kind).ok_or_else(|| {
-                        Error::new(format!("moqui autodoc: no kind {kind}; the kinds are entity, service, screen, eca and rest"))
+                        Error::new(format!(
+                            "moqui autodoc: no kind {kind}; the kinds are entity, service, screen, eca and rest"
+                        ))
                     })?;
                     parsed.kinds.push(found);
                 }
@@ -657,7 +659,8 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     let previous = write::Manifest::read(&out);
     let mut template_dirs = Vec::new();
     for dir in &parsed.templates {
-        let absolute = std::fs::canonicalize(dir).map_err(|err| Error::new(format!("--templates {}: {err}", dir.display())))?;
+        let absolute =
+            std::fs::canonicalize(dir).map_err(|err| Error::new(format!("--templates {}: {err}", dir.display())))?;
         template_dirs.push(format!("file:{}", absolute.display()));
     }
     let options = autodoc::Options {
@@ -688,7 +691,9 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     }
     let failed = generated.failures.len() + report.failures.len();
     if failed > 0 {
-        return Err(Error::new(format!("moqui autodoc: {failed} docs were not made or written")));
+        return Err(Error::new(format!(
+            "moqui autodoc: {failed} docs were not made or written"
+        )));
     }
     Ok(())
 }

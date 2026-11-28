@@ -1325,7 +1325,12 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
         page.contains("moqui.basic.StatusType"),
         "Monitor Artifacts query missing the entity create: {page}"
     );
-    assert_page(address, &john, "/apps/system/Monitor/Artifacts", &["Artifact statistics"]);
+    assert_page(
+        address,
+        &john,
+        "/apps/system/Monitor/Artifacts",
+        &["Artifact statistics"],
+    );
     let (status, page) = rest_get(address, &john, "/rest/s1/moqui/basic/geos/USA");
     assert_eq!(status, 200, "{}", failure("geos/USA", status, &page));
     for text in ["United States", "Country"] {

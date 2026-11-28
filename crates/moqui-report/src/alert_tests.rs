@@ -169,7 +169,11 @@ fn notification_titles_distinguish_mixed_and_unknown_health() {
             "Error, No data, Pending, Recovering — Latency",
             "danger",
         ),
-        (json!(["Normal", "Recovering"]), "Recovering, Normal — Latency", "warning"),
+        (
+            json!(["Normal", "Recovering"]),
+            "Recovering, Normal — Latency",
+            "warning",
+        ),
         (json!(["Normal", null]), "Normal, Unknown — Latency", "warning"),
         (json!(["Normal", "FutureState"]), "Normal, Unknown — Latency", "warning"),
     ] {

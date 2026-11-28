@@ -394,21 +394,30 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
     let mut room = lock(&room);
     assert!(room.changed().is_none(), "a room just opened");
     assert!(room.memory_bytes() > 0);
-    room.edit("alice", &[
-        json!({"op": "addSheet"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B6)"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 2, "value": "=A1*2"}),
-    ])
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B6)"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 2, "value": "=A1*2"}),
+        ],
+    )
     .unwrap();
     assert!(room.changed().is_none(), "a sheet was added");
 
     // a cell nothing reads
-    room.edit("alice", &[json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"})],
+    )
+    .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 3, 1)]);
     // a formula, and what reads it
-    room.edit("alice", &[json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B5)"})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B5)"})],
+    )
+    .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 1, 1), cell_area(1, 1, 2)]);
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 2).unwrap(), "200");
     // a style may change how the cells around it are drawn
@@ -416,8 +425,11 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
         .unwrap();
     assert!(room.changed().is_none());
     // a fill writes cells the engine's changes leave out, and styles: the views read everything again
-    room.edit("alice", &[json!({"op": "fill", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "toRow": 6})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "fill", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "toRow": 6})],
+    )
+    .unwrap();
     assert!(room.changed().is_none(), "{:?}", room.changed());
     assert_eq!(room.cell_content(1, 6, 1).unwrap(), "5");
 }
@@ -438,11 +450,14 @@ fn a_refresh_with_rows_of_the_same_shape_replaces_them_in_place() {
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 5)).unwrap();
     let mut room = lock(&room);
-    room.edit("alice", &[
-        json!({"op": "addSheet"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
-        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTIF(Orders[region],\"Area 1\")"}),
-    ])
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+            json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTIF(Orders[region],\"Area 1\")"}),
+        ],
+    )
     .unwrap();
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "150");
 
@@ -453,7 +468,12 @@ fn a_refresh_with_rows_of_the_same_shape_replaces_them_in_place() {
     // in place: what the data and the formulas changed, the person's undo kept, the old texts gone
     let changed = room.changed().expect("in place");
     assert!(changed.contains(&cell_area(1, 1, 1)), "{changed:?}");
-    assert!(changed.iter().any(|area| area.sheet == 0 && area.row == 2 && area.height == 5), "{changed:?}");
+    assert!(
+        changed
+            .iter()
+            .any(|area| area.sheet == 0 && area.row == 2 && area.height == 5),
+        "{changed:?}"
+    );
     assert_eq!(room.undo_state("alice"), (true, false));
     assert!(room
         .model()
@@ -539,8 +559,14 @@ fn one_calls_edits_are_held_to_the_call_cell_bound() {
     let mut room = lock(&room);
     room.edit("alice", &[json!({"op": "addSheet"})]).unwrap();
     let clear = json!({"op": "clear", "sheet": 1, "row": 1, "column": 1, "width": 300, "height": 300});
-    let err = room.edit("alice", &vec![clear.clone(); 3]).expect_err("three areas of 90,000 cells");
-    assert!(err.message().contains("of one call change at most"), "{}", err.message());
+    let err = room
+        .edit("alice", &vec![clear.clone(); 3])
+        .expect_err("three areas of 90,000 cells");
+    assert!(
+        err.message().contains("of one call change at most"),
+        "{}",
+        err.message()
+    );
     room.edit("alice", &[clear.clone(), clear]).unwrap();
 }
 

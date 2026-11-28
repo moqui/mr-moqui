@@ -49,7 +49,11 @@ fn invoke(argv: &[String], input: &Json, timeout: Duration) -> Result<Json, Erro
     }
     let mut command = Command::new(executable);
     let passed = std::env::var("MOQUI_EXTERNAL_AGENT_ENV").unwrap_or_default();
-    let passed: Vec<&str> = passed.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
+    let passed: Vec<&str> = passed
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
     moqui_lib::env::limit_child_env(&mut command, &passed);
     let mut child = command
         .args(args)

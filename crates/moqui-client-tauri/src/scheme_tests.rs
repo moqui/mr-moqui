@@ -83,8 +83,14 @@ fn a_servers_page_has_its_loads_of_other_hosts_upgraded_in_its_head() {
         format!("<html><head data-x=\"1\">{meta}</head></html>")
     );
     // no head: after the html tag, else the doctype, else first; a <header> is not a head
-    assert_eq!(page("<html><body>x</body></html>"), format!("<html>{meta}<body>x</body></html>"));
-    assert_eq!(page("<!doctype html><header>x</header>"), format!("<!doctype html>{meta}<header>x</header>"));
+    assert_eq!(
+        page("<html><body>x</body></html>"),
+        format!("<html>{meta}<body>x</body></html>")
+    );
+    assert_eq!(
+        page("<!doctype html><header>x</header>"),
+        format!("<!doctype html>{meta}<header>x</header>")
+    );
     assert_eq!(page("<p>x</p>"), format!("{meta}<p>x</p>"));
 }
 
@@ -289,7 +295,10 @@ fn a_servers_policy_with_no_script_policy_is_kept_in_the_page() {
         ["form-action 'self'", "upgrade-insecure-requests"]
     );
     assert_eq!(
-        page_policies(&["form-action 'self'; img-src https:; report-uri /csp", "sandbox; frame-ancestors 'none'"]),
+        page_policies(&[
+            "form-action 'self'; img-src https:; report-uri /csp",
+            "sandbox; frame-ancestors 'none'"
+        ]),
         ["form-action 'self'; img-src https:", "upgrade-insecure-requests"]
     );
     let page = String::from_utf8(upgraded_page(

@@ -408,7 +408,11 @@ fn a_target_rule_lets_its_debug_lines_through_until_it_is_reverted() {
     tracing::info!(target: "rsipstack::transport", "settings-sip");
     assert_eq!(mine(&lines, "settings-during"), 1, "the rule's target takes DEBUG");
     assert_eq!(mine(&lines, "settings-trace"), 0);
-    assert_eq!(mine(&lines, "settings-elsewhere"), 0, "other targets stay at the global level");
+    assert_eq!(
+        mine(&lines, "settings-elsewhere"),
+        0,
+        "other targets stay at the global level"
+    );
     assert_eq!(mine(&lines, "settings-sip"), 0, "rsipstack is held at WARN");
 
     live_settings::revert(factory, &key, "admin").unwrap();

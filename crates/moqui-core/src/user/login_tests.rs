@@ -595,17 +595,28 @@ fn attempts_during_a_lock_window_do_not_restart_it_and_internal_logins_do_not_co
 
     for _ in 0..3 {
         assert_eq!(internal_login_user("ada").unwrap_err().to_string(), INVALID_LOGIN);
-        assert_eq!(internal_login_queued_user("ada").unwrap_err().to_string(), INVALID_LOGIN);
+        assert_eq!(
+            internal_login_queued_user("ada").unwrap_err().to_string(),
+            INVALID_LOGIN
+        );
         assert_eq!(login_user_key(&key).unwrap_err().to_string(), INVALID_LOGIN);
     }
-    assert!(!crate::web::take_auth_failure(), "a valid key is not a failed credential");
+    assert!(
+        !crate::web::take_auth_failure(),
+        "a valid key is not a failed credential"
+    );
     let after = load_user(&facade, "ada");
     assert_eq!(i64_field(&after, "successiveFailedLogins"), 5);
     assert_eq!(field_millis(&after, "disabledDateTime"), Some(locked_at));
     assert!(session::current_username().unwrap().is_none());
 
     // once the window is over, the next wrong password starts a new one
-    update_user(&facade, "ada", &[("disabledDateTime", stamp(now_millis() - 6 * 60_000))]).unwrap();
+    update_user(
+        &facade,
+        "ada",
+        &[("disabledDateTime", stamp(now_millis() - 6 * 60_000))],
+    )
+    .unwrap();
     assert_eq!(login_user("ada", "wrong").unwrap_err().to_string(), INVALID_LOGIN);
     let relocked = field_millis(&load_user(&facade, "ada"), "disabledDateTime").unwrap();
     assert!(relocked > now_millis() - 60_000);
@@ -627,12 +638,26 @@ fn credentials_name_their_user_without_a_login() {
         )
     };
     let right = basic("Secret1!");
-    assert_eq!(credential_user(None, None, Some(&right), true, None).unwrap().as_deref(), Some("ada"));
+    assert_eq!(
+        credential_user(None, None, Some(&right), true, None)
+            .unwrap()
+            .as_deref(),
+        Some("ada")
+    );
     assert_eq!(credential_user(None, None, Some(&right), false, None).unwrap(), None);
-    assert_eq!(credential_user(None, None, Some(&basic("wrong")), true, None).unwrap(), None);
-    assert!(crate::web::take_auth_failure(), "a wrong password counts, as a login with it would");
+    assert_eq!(
+        credential_user(None, None, Some(&basic("wrong")), true, None).unwrap(),
+        None
+    );
+    assert!(
+        crate::web::take_auth_failure(),
+        "a wrong password counts, as a login with it would"
+    );
     assert_eq!(credential_user(None, None, None, true, None).unwrap(), None);
-    assert_eq!(credential_user(Some("no-such-key"), None, None, true, None).unwrap(), None);
+    assert_eq!(
+        credential_user(Some("no-such-key"), None, None, true, None).unwrap(),
+        None
+    );
     assert!(session::current_username().unwrap().is_none(), "nobody is logged in");
 }
 
@@ -654,7 +679,10 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
     let locked = load_user(&facade, "ada");
     assert_eq!(text(&locked, "disabled"), "Y");
     assert_eq!(i64_field(&locked, "successiveFailedLogins"), 4);
-    assert!(!check_old_password("ada", "Secret1!").unwrap(), "the lock window refuses the right one");
+    assert!(
+        !check_old_password("ada", "Secret1!").unwrap(),
+        "the lock window refuses the right one"
+    );
     assert!(crate::web::take_auth_failure());
     assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 5);
 
@@ -668,7 +696,12 @@ fn the_old_password_of_a_change_is_behind_the_login_gate() {
         value.set("resetPasswordSetDate", stamp(now_millis()));
     });
     assert!(check_old_password("bob", "Reset-1234").unwrap());
-    update_user(&facade, "bob", &[("resetPasswordSetDate", stamp(now_millis() - 49 * 3_600_000))]).unwrap();
+    update_user(
+        &facade,
+        "bob",
+        &[("resetPasswordSetDate", stamp(now_millis() - 49 * 3_600_000))],
+    )
+    .unwrap();
     assert!(!check_old_password("bob", "Reset-1234").unwrap());
     assert_eq!(i64_field(&load_user(&facade, "bob"), "successiveFailedLogins"), 1);
     session::reset_session();

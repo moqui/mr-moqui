@@ -113,7 +113,9 @@ impl Upstream {
     ///
     /// Returns the transport's or the writer's error.
     pub fn copy_to(mut self, out: &mut dyn std::io::Write) -> Result<u64, Error> {
-        self.response.copy_to(out).map_err(|err| Error::new(crate::http::transport(err)))
+        self.response
+            .copy_to(out)
+            .map_err(|err| Error::new(crate::http::transport(err)))
     }
 
     /// The body as a stream, for a reader that bounds what it takes (an offline map's range, `crate::packages`).

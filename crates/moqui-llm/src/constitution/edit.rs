@@ -33,10 +33,21 @@ pub enum Direction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
     /// The document's title, provenance or shared instructions in a locale (`None` leaves a field as it is).
-    SetDocumentText { locale: String, title: Option<String>, provenance: Option<String>, instructions: Option<String> },
-    SetDefaultLocale { locale: String },
+    SetDocumentText {
+        locale: String,
+        title: Option<String>,
+        provenance: Option<String>,
+        instructions: Option<String>,
+    },
+    SetDefaultLocale {
+        locale: String,
+    },
     /// A new rule at the end, with its text in the default locale; out of `apply` with the new id.
-    AddRule { title: String, description: String, instructions: String },
+    AddRule {
+        title: String,
+        description: String,
+        instructions: String,
+    },
     SetRuleText {
         rule_id: String,
         locale: String,
@@ -44,15 +55,36 @@ pub enum Edit {
         description: Option<String>,
         instructions: Option<String>,
     },
-    RemoveRule { rule_id: String },
-    MoveRule { rule_id: String, direction: Direction },
+    RemoveRule {
+        rule_id: String,
+    },
+    MoveRule {
+        rule_id: String,
+        direction: Direction,
+    },
     /// A new reference at the end of a rule's list, its title in the default locale.
-    AddReference { rule_id: String, title: String, url: String },
-    SetReference { reference_id: String, locale: String, title: Option<String>, url: Option<String> },
-    RemoveReference { reference_id: String },
-    MoveReference { reference_id: String, direction: Direction },
+    AddReference {
+        rule_id: String,
+        title: String,
+        url: String,
+    },
+    SetReference {
+        reference_id: String,
+        locale: String,
+        title: Option<String>,
+        url: Option<String>,
+    },
+    RemoveReference {
+        reference_id: String,
+    },
+    MoveReference {
+        reference_id: String,
+        direction: Direction,
+    },
     /// Every translation in a locale other than the default.
-    RemoveLocale { locale: String },
+    RemoveLocale {
+        locale: String,
+    },
 }
 
 impl Edit {
@@ -77,7 +109,9 @@ impl Edit {
                 provenance: optional("provenance"),
                 instructions: optional("instructions"),
             },
-            "setDefaultLocale" => Self::SetDefaultLocale { locale: need("locale")? },
+            "setDefaultLocale" => Self::SetDefaultLocale {
+                locale: need("locale")?,
+            },
             "addRule" => Self::AddRule {
                 title: need("title")?,
                 description: need("description")?,
@@ -90,18 +124,34 @@ impl Edit {
                 description: optional("description"),
                 instructions: optional("instructions"),
             },
-            "removeRule" => Self::RemoveRule { rule_id: need("ruleId")? },
-            "moveRule" => Self::MoveRule { rule_id: need("ruleId")?, direction: direction()? },
-            "addReference" => Self::AddReference { rule_id: need("ruleId")?, title: need("title")?, url: need("url")? },
+            "removeRule" => Self::RemoveRule {
+                rule_id: need("ruleId")?,
+            },
+            "moveRule" => Self::MoveRule {
+                rule_id: need("ruleId")?,
+                direction: direction()?,
+            },
+            "addReference" => Self::AddReference {
+                rule_id: need("ruleId")?,
+                title: need("title")?,
+                url: need("url")?,
+            },
             "setReference" => Self::SetReference {
                 reference_id: need("referenceId")?,
                 locale: need("locale")?,
                 title: optional("title"),
                 url: optional("url"),
             },
-            "removeReference" => Self::RemoveReference { reference_id: need("referenceId")? },
-            "moveReference" => Self::MoveReference { reference_id: need("referenceId")?, direction: direction()? },
-            "removeLocale" => Self::RemoveLocale { locale: need("locale")? },
+            "removeReference" => Self::RemoveReference {
+                reference_id: need("referenceId")?,
+            },
+            "moveReference" => Self::MoveReference {
+                reference_id: need("referenceId")?,
+                direction: direction()?,
+            },
+            "removeLocale" => Self::RemoveLocale {
+                locale: need("locale")?,
+            },
             other => return Err(format!("unknown Constitution edit {other}")),
         })
     }
@@ -125,10 +175,19 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
     let default_locale = document::default_locale(&document);
     let mut new_id = None;
     match edit {
-        Edit::SetDocumentText { locale, title, provenance, instructions } => {
+        Edit::SetDocumentText {
+            locale,
+            title,
+            provenance,
+            instructions,
+        } => {
             let locale = normalized(locale)?;
             let root = object(&mut document)?;
-            for (field, text) in [("title", title), ("provenance", provenance), ("instructions", instructions)] {
+            for (field, text) in [
+                ("title", title),
+                ("provenance", provenance),
+                ("instructions", instructions),
+            ] {
                 if let Some(text) = text {
                     set_text(root, field, &locale, text, &default_locale)?;
                 }
@@ -138,7 +197,11 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
             let locale = normalized(locale)?;
             object(&mut document)?.insert("defaultLocale".to_string(), Value::String(locale));
         }
-        Edit::AddRule { title, description, instructions } => {
+        Edit::AddRule {
+            title,
+            description,
+            instructions,
+        } => {
             let id = next_rule_id(&document);
             let rule = json!({
                 "id": id,
@@ -150,10 +213,20 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
             rules_mut(&mut document)?.push(rule);
             new_id = Some(id);
         }
-        Edit::SetRuleText { rule_id, locale, title, description, instructions } => {
+        Edit::SetRuleText {
+            rule_id,
+            locale,
+            title,
+            description,
+            instructions,
+        } => {
             let locale = normalized(locale)?;
             let rule = rule_mut(&mut document, rule_id)?;
-            for (field, text) in [("title", title), ("description", description), ("instructions", instructions)] {
+            for (field, text) in [
+                ("title", title),
+                ("description", description),
+                ("instructions", instructions),
+            ] {
                 if let Some(text) = text {
                     set_text(rule, field, &locale, text, &default_locale)?;
                 }
@@ -161,12 +234,18 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
         }
         Edit::RemoveRule { rule_id } => {
             let rules = rules_mut(&mut document)?;
-            let index = rules.iter().position(|rule| document::id_of(rule) == rule_id).ok_or_else(|| no_rule(rule_id))?;
+            let index = rules
+                .iter()
+                .position(|rule| document::id_of(rule) == rule_id)
+                .ok_or_else(|| no_rule(rule_id))?;
             rules.remove(index);
         }
         Edit::MoveRule { rule_id, direction } => {
             let rules = rules_mut(&mut document)?;
-            let index = rules.iter().position(|rule| document::id_of(rule) == rule_id).ok_or_else(|| no_rule(rule_id))?;
+            let index = rules
+                .iter()
+                .position(|rule| document::id_of(rule) == rule_id)
+                .ok_or_else(|| no_rule(rule_id))?;
             move_in(rules, index, *direction);
         }
         Edit::AddReference { rule_id, title, url } => {
@@ -181,7 +260,12 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
             }
             new_id = Some(id);
         }
-        Edit::SetReference { reference_id, locale, title, url } => {
+        Edit::SetReference {
+            reference_id,
+            locale,
+            title,
+            url,
+        } => {
             let locale = normalized(locale)?;
             let (list, index) = reference_list(&mut document, reference_id)?;
             let reference = list[index].as_object_mut().ok_or_else(|| no_reference(reference_id))?;
@@ -196,14 +280,19 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
             let (list, index) = reference_list(&mut document, reference_id)?;
             list.remove(index);
         }
-        Edit::MoveReference { reference_id, direction } => {
+        Edit::MoveReference {
+            reference_id,
+            direction,
+        } => {
             let (list, index) = reference_list(&mut document, reference_id)?;
             move_in(list, index, *direction);
         }
         Edit::RemoveLocale { locale } => {
             let locale = normalized(locale)?;
             if locale == default_locale {
-                return Err(format!("{locale} is the default locale; choose another default locale first"));
+                return Err(format!(
+                    "{locale} is the default locale; choose another default locale first"
+                ));
             }
             remove_locale(&mut document, &locale);
         }
@@ -216,7 +305,9 @@ fn normalized(tag: &str) -> Result<String, String> {
 }
 
 fn object(value: &mut Value) -> Result<&mut Map<String, Value>, String> {
-    value.as_object_mut().ok_or_else(|| "the Constitution must be a JSON object".to_string())
+    value
+        .as_object_mut()
+        .ok_or_else(|| "the Constitution must be a JSON object".to_string())
 }
 
 fn rules_mut(document: &mut Value) -> Result<&mut Vec<Value>, String> {
@@ -241,7 +332,10 @@ fn rule_mut<'a>(document: &'a mut Value, rule_id: &str) -> Result<&'a mut Map<St
 fn reference_list<'a>(document: &'a mut Value, reference_id: &str) -> Result<(&'a mut Vec<Value>, usize), String> {
     for rule in rules_mut(document)? {
         if let Some(Value::Array(list)) = rule.get_mut("references") {
-            if let Some(index) = list.iter().position(|reference| document::id_of(reference) == reference_id) {
+            if let Some(index) = list
+                .iter()
+                .position(|reference| document::id_of(reference) == reference_id)
+            {
                 return Ok((list, index));
             }
         }
@@ -266,7 +360,13 @@ fn move_in(list: &mut [Value], index: usize, direction: Direction) {
 }
 
 /// Set (or with empty text, remove) the `locale` text of the locale map `field` of `owner`.
-fn set_text(owner: &mut Map<String, Value>, field: &str, locale: &str, text: &str, default_locale: &str) -> Result<(), String> {
+fn set_text(
+    owner: &mut Map<String, Value>,
+    field: &str,
+    locale: &str,
+    text: &str,
+    default_locale: &str,
+) -> Result<(), String> {
     let text = text.trim();
     if !matches!(owner.get(field), Some(Value::Object(_))) {
         owner.insert(field.to_string(), Value::Object(Map::new()));
@@ -274,10 +374,15 @@ fn set_text(owner: &mut Map<String, Value>, field: &str, locale: &str, text: &st
     let Some(Value::Object(map)) = owner.get_mut(field) else {
         return Err(format!("{field} is not a locale map"));
     };
-    let existing = map.keys().find(|key| locale::normalize(key).as_deref() == Some(locale)).cloned();
+    let existing = map
+        .keys()
+        .find(|key| locale::normalize(key).as_deref() == Some(locale))
+        .cloned();
     if text.is_empty() {
         if locale == default_locale {
-            return Err(format!("the {field} text in the default locale ({default_locale}) is required"));
+            return Err(format!(
+                "the {field} text in the default locale ({default_locale}) is required"
+            ));
         }
         if let Some(key) = existing {
             map.remove(&key);

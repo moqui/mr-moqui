@@ -419,8 +419,8 @@ fn an_entity_sync_push_and_a_pull_complete_with_a_history_row(gate: &crate::comm
 /// (plans/ui-review-system-ai-integrations.md AI-UI-002, where one run repeated 772 times).
 fn a_redirected_entity_sync_fails_once_and_names_the_redirect(gate: &crate::common::Gate) {
     use std::io::{Read, Write};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     let address = gate.server.address();
     let john = basic("john.doe", "moqui");

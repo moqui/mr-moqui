@@ -1314,7 +1314,11 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
         Some(id) => {
             let _authz = without_authz();
             let facade = entity_facade()?;
-            let Some(row) = facade.find(USER_APP_PASSWORD)?.eq("appPasswordId", Value::string(id)).one()? else {
+            let Some(row) = facade
+                .find(USER_APP_PASSWORD)?
+                .eq("appPasswordId", Value::string(id))
+                .one()?
+            else {
                 return Err(Error::new(INVALID_LOGIN));
             };
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;

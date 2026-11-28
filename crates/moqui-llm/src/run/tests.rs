@@ -2247,7 +2247,12 @@ fn a_step_reads_only_the_active_window_whatever_the_conversations_lifetime() {
 fn an_external_runs_reported_turns_are_priced_rolled_up_once_and_its_budget_requests_a_cancel() {
     let bed = bed("external-usage");
     for (run_id, harness) in [("external-usage", Some("steward-t3")), ("native-usage", None)] {
-        let mut fields = vec![("runId", run_id), ("userId", USER), ("statusId", "AgrWorking"), ("maxCost", "0.01")];
+        let mut fields = vec![
+            ("runId", run_id),
+            ("userId", USER),
+            ("statusId", "AgrWorking"),
+            ("maxCost", "0.01"),
+        ];
         if let Some(harness) = harness {
             fields.push(("externalHarnessId", harness));
         }

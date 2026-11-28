@@ -587,7 +587,8 @@ pub(crate) fn host_allowed(web: &WebApp, host: &str, via: moqui_core::web::Reque
     let Some(allowed) = web.allowed_hosts.as_deref() else {
         return true;
     };
-    !matches!(via, moqui_core::web::RequestVia::Direct) || allowed.iter().any(|name| name.eq_ignore_ascii_case(host.trim()))
+    !matches!(via, moqui_core::web::RequestVia::Direct)
+        || allowed.iter().any(|name| name.eq_ignore_ascii_case(host.trim()))
 }
 
 /// The host names of the webroot webapp's `allowed-hosts` (comma separated, each as a `Host` header gives it,

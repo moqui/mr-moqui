@@ -174,7 +174,9 @@ impl HttpFixtures {
 
     /// Whether a spec opened `url` to the network.
     fn network_open(&self, url: &str) -> bool {
-        lock(&self.network).iter().any(|prefix| url.starts_with(prefix.as_str()))
+        lock(&self.network)
+            .iter()
+            .any(|prefix| url.starts_with(prefix.as_str()))
     }
 
     /// Off, with no fixtures, requests or opened prefixes: in a test run the network stays closed.
@@ -380,7 +382,9 @@ pub fn refusal_of(url: &str, closed: bool, open: bool) -> Option<TransportError>
         return None;
     }
     let shown = crate::outbound::redacted(url);
-    tracing::warn!("Refused outbound HTTP to {shown}: a moqui test run sends nothing to the network while no HTTP fixtures are on");
+    tracing::warn!(
+        "Refused outbound HTTP to {shown}: a moqui test run sends nothing to the network while no HTTP fixtures are on"
+    );
     Some(TransportError::new(format!(
         "outbound HTTP to {shown} refused: a moqui test run sends nothing to the network (HttpFixtures, docs/Build-Test.md)"
     )))

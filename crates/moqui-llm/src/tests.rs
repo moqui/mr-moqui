@@ -712,7 +712,11 @@ fn cached_prompt_tokens_count_a_tenth_against_a_token_quota() {
     };
     assert_eq!(usage.quota_tokens(), 1_000 + 900 + 200);
     assert_eq!(usage.total(), 10_200, "the total stays the whole prompt and the output");
-    let odd = Usage { input: 5, cached_input: 5, ..Usage::default() };
+    let odd = Usage {
+        input: 5,
+        cached_input: 5,
+        ..Usage::default()
+    };
     assert_eq!(odd.quota_tokens(), 1, "a part of a token counts as one");
 
     let facade = facade();

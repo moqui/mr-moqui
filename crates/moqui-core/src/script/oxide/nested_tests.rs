@@ -96,9 +96,7 @@ fn a_nested_run_in_the_same_frame_reads_the_outer_runs_changes() -> Result<(), E
             }
         })
         .unwrap();
-    {
-        crate::script::run_script("items.push(5); sameFrame()")
-    }?;
+    { crate::script::run_script("items.push(5); sameFrame()") }?;
     assert_eq!(crate::script::context_value("seen"), Some(Value::I32(2)));
     assert_eq!(
         crate::script::context_value("items"),
@@ -127,25 +125,30 @@ fn a_unit_releases_the_callers_values_and_sets_them_aside() -> Result<(), Error>
     let context = super::engine::context_for_tests();
     let global = context.global_object().unwrap();
     context
-        .define_function(&global, "renderUnit", 1, move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let throws = matches!(scope.arg(0), JsValue::Bool(true));
-            let ran = super::bind::lend(scope, || {
-                Ok(if throws {
-                    super::units::RUNNER.run(&unit(
-                        u64::MAX - 2,
-                        "(function ($depth) { rows.push('unit'); throw new Error('unit failed') })",
-                    ))
-                } else {
-                    super::units::RUNNER.run(&unit(u64::MAX - 1, "(function ($depth) { rows.push('unit') })"))
-                })
-            })?;
-            match ran {
-                Ok(()) => Ok(JsValue::Undefined),
-                Err(err) => {
-                    Err(scope.throw_error(quickjs_oxide::engine::api::core::NativeErrorKind::Type, err.message()))
+        .define_function(
+            &global,
+            "renderUnit",
+            1,
+            move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let throws = matches!(scope.arg(0), JsValue::Bool(true));
+                let ran = super::bind::lend(scope, || {
+                    Ok(if throws {
+                        super::units::RUNNER.run(&unit(
+                            u64::MAX - 2,
+                            "(function ($depth) { rows.push('unit'); throw new Error('unit failed') })",
+                        ))
+                    } else {
+                        super::units::RUNNER.run(&unit(u64::MAX - 1, "(function ($depth) { rows.push('unit') })"))
+                    })
+                })?;
+                match ran {
+                    Ok(()) => Ok(JsValue::Undefined),
+                    Err(err) => {
+                        Err(scope.throw_error(quickjs_oxide::engine::api::core::NativeErrorKind::Type, err.message()))
+                    }
                 }
-            }
-        })
+            },
+        )
         .unwrap();
     {
         crate::script::run_script(
@@ -176,34 +179,39 @@ fn a_unit_reads_its_own_frame_not_the_callers_kept_values() -> Result<(), Error>
     let context = super::engine::context_for_tests();
     let global = context.global_object().unwrap();
     context
-        .define_function(&global, "renderPriced", 0, move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let ran = super::bind::lend(scope, || {
-                let _frame = crate::script::runtime::ContextFrame::push();
-                let ran = crate::script::set_context_name("price", decimal("2.5")).and_then(|()| {
-                    super::units::RUNNER.run(&crate::screen::generate::Unit {
-                        id: u64::MAX - 3,
-                        source: "(function ($depth) { unitPrice = price.toString() })".to_string(),
-                        runtime: std::sync::Arc::from(""),
-                        runtime_id: 0,
-                    })
-                });
-                Ok(ran.map(|()| crate::script::context_value("unitPrice")))
-            })?;
-            let text = match ran {
-                Ok(Some(value)) => moqui_lib::object::to_plain_string(&value),
-                Ok(None) => "none".to_string(),
-                Err(err) => err.message().to_string(),
-            };
-            Ok(JsValue::String(JsString::try_from_utf8(&text).unwrap()))
-        })
-        .unwrap();
-    {
-        crate::script::run_script(
-            "before = price.toString(); seen = renderPriced(); after = price.toString()",
+        .define_function(
+            &global,
+            "renderPriced",
+            0,
+            move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let ran = super::bind::lend(scope, || {
+                    let _frame = crate::script::runtime::ContextFrame::push();
+                    let ran = crate::script::set_context_name("price", decimal("2.5")).and_then(|()| {
+                        super::units::RUNNER.run(&crate::screen::generate::Unit {
+                            id: u64::MAX - 3,
+                            source: "(function ($depth) { unitPrice = price.toString() })".to_string(),
+                            runtime: std::sync::Arc::from(""),
+                            runtime_id: 0,
+                        })
+                    });
+                    Ok(ran.map(|()| crate::script::context_value("unitPrice")))
+                })?;
+                let text = match ran {
+                    Ok(Some(value)) => moqui_lib::object::to_plain_string(&value),
+                    Ok(None) => "none".to_string(),
+                    Err(err) => err.message().to_string(),
+                };
+                Ok(JsValue::String(JsString::try_from_utf8(&text).unwrap()))
+            },
         )
-    }?;
+        .unwrap();
+    { crate::script::run_script("before = price.toString(); seen = renderPriced(); after = price.toString()") }?;
     assert_eq!(crate::script::context_value("before"), Some(Value::string("1.5")));
-    assert_eq!(crate::script::context_value("seen"), Some(Value::string("2.5")), "the unit's frame");
+    assert_eq!(
+        crate::script::context_value("seen"),
+        Some(Value::string("2.5")),
+        "the unit's frame"
+    );
     assert_eq!(crate::script::context_value("after"), Some(Value::string("1.5")));
     Ok(())
 }

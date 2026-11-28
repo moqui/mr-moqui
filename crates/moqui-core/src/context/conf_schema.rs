@@ -387,6 +387,8 @@ pub static CATALOG: &[Unit] = &[
     ),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
+    // the hosts the server's pages may reach through a client app, read at each client config
+    single("client-pages", Class::Live),
     single("board", Class::Live),
     single("chat", Class::Live)
         .secrets(&[("store-key-secret", Secret::Generated)])

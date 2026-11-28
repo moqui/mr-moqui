@@ -273,10 +273,14 @@ pub(super) fn write_name<J: Js>(js: &mut J, name: &str, value: &Value) -> Result
     // a bound name written through `context`, or written back by a flush: the binding has the value, written
     let bound = {
         let mut values = values(&engine).borrow_mut();
-        values.bindings.iter_mut().find(|binding| binding.name == name).map(|binding| {
-            binding.synced = value.clone();
-            binding.key.clone()
-        })
+        values
+            .bindings
+            .iter_mut()
+            .find(|binding| binding.name == name)
+            .map(|binding| {
+                binding.synced = value.clone();
+                binding.key.clone()
+            })
     };
     if let Some(key) = bound {
         let global = js.global_object()?;
@@ -530,7 +534,10 @@ fn flush_values<J: Js>(js: &mut J, engine: &OxideEngine, mode: Flush) -> Result<
         match unchanged {
             Some(Ok(Some(written))) => {
                 if let Some(written) = written {
-                    values(engine).borrow_mut().released.insert(name, (value, fingerprint(&written)));
+                    values(engine)
+                        .borrow_mut()
+                        .released
+                        .insert(name, (value, fingerprint(&written)));
                 }
                 continue;
             }
@@ -544,7 +551,10 @@ fn flush_values<J: Js>(js: &mut J, engine: &OxideEngine, mode: Flush) -> Result<
             Ok(host) => {
                 if mode == Flush::Release {
                     let print = fingerprint(&host);
-                    values(engine).borrow_mut().released.insert(name.clone(), (value, print));
+                    values(engine)
+                        .borrow_mut()
+                        .released
+                        .insert(name.clone(), (value, print));
                 }
                 STACK.with(|stack| {
                     let _ = stack.borrow_mut().put_nearest(&name, host);
@@ -712,7 +722,8 @@ fn matches_host<J: Js>(
                 let Some((held_name, held_item)) = expected.next() else {
                     return Ok(false);
                 };
-                if !super::convert::text_is(&name, held_name) || !matches_host(js, engine, &item, held_item, depth + 1)? {
+                if !super::convert::text_is(&name, held_name) || !matches_host(js, engine, &item, held_item, depth + 1)?
+                {
                     return Ok(false);
                 }
             }
@@ -818,44 +829,43 @@ fn matches_in_place<J: Js>(
             let mut deferred = Vec::new();
             let mut expected = entries.iter();
             // each key's text compared where it lies too; an object with a symbol key is read as below
-            let visited =
-                js.visit_plain_own_text(object, Some(&engine.protos.object_prototype), &mut |property| {
-                    if !property.enumerable || matches!(property.value, DataRef::Callable) {
-                        return true;
-                    }
-                    let Some((held_name, held_item)) = expected.next() else {
-                        verdict = Some(false);
-                        return false;
-                    };
-                    if !property.key.eq_str(held_name) {
-                        verdict = Some(false);
-                        return false;
-                    }
-                    match (property.value, held_item) {
-                        (DataRef::Text(text), HostValue::String(held)) => {
-                            if !text.eq_str(held) {
-                                verdict = Some(false);
-                                return false;
-                            }
-                        }
-                        // text against a host value shown as text (a time stamp): compared as before
-                        (DataRef::Text(_), _) => {
-                            lifted = true;
+            let visited = js.visit_plain_own_text(object, Some(&engine.protos.object_prototype), &mut |property| {
+                if !property.enumerable || matches!(property.value, DataRef::Callable) {
+                    return true;
+                }
+                let Some((held_name, held_item)) = expected.next() else {
+                    verdict = Some(false);
+                    return false;
+                };
+                if !property.key.eq_str(held_name) {
+                    verdict = Some(false);
+                    return false;
+                }
+                match (property.value, held_item) {
+                    (DataRef::Text(text), HostValue::String(held)) => {
+                        if !text.eq_str(held) {
+                            verdict = Some(false);
                             return false;
                         }
-                        // a number, a flag or null compared here; an object after, walked
-                        (DataRef::Value(item), held_item) => match scalar_matches(&item, held_item) {
-                            Some(true) => {}
-                            Some(false) => {
-                                verdict = Some(false);
-                                return false;
-                            }
-                            None => deferred.push((item, held_item)),
-                        },
-                        (DataRef::Callable, _) => {}
                     }
-                    true
-                })?;
+                    // text against a host value shown as text (a time stamp): compared as before
+                    (DataRef::Text(_), _) => {
+                        lifted = true;
+                        return false;
+                    }
+                    // a number, a flag or null compared here; an object after, walked
+                    (DataRef::Value(item), held_item) => match scalar_matches(&item, held_item) {
+                        Some(true) => {}
+                        Some(false) => {
+                            verdict = Some(false);
+                            return false;
+                        }
+                        None => deferred.push((item, held_item)),
+                    },
+                    (DataRef::Callable, _) => {}
+                }
+                true
+            })?;
             match visited {
                 None => return matches_in_place_slow(js, engine, value, host, depth),
                 Some(false) if !lifted => return Ok(Some(verdict.unwrap_or(false))),

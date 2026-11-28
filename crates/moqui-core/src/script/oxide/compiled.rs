@@ -181,8 +181,11 @@ impl Compiled {
         if !fixed {
             self.compiles += 1;
             let compiled = context.compile_with_options(text, &CompileOptions::new(file_name).transient())?;
-            self.transient
-                .insert_sized(hash, (Arc::from(text), Arc::from(file_name), compiled.clone()), text.len());
+            self.transient.insert_sized(
+                hash,
+                (Arc::from(text), Arc::from(file_name), compiled.clone()),
+                text.len(),
+            );
             return Ok(compiled);
         }
         let (compiled, imaged) = match load(context, text, hash, file_name) {
@@ -224,7 +227,12 @@ impl Compiled {
 
     /// Static texts and their source bytes, transient texts and theirs, for the heap log.
     pub(super) fn split(&self) -> (usize, usize, usize, usize) {
-        (self.fixed.len(), self.fixed_bytes, self.transient.len(), self.transient.bytes())
+        (
+            self.fixed.len(),
+            self.fixed_bytes,
+            self.transient.len(),
+            self.transient.bytes(),
+        )
     }
 
     /// Texts compiled by this runtime (not those loaded from an image).

@@ -36,7 +36,11 @@ pub struct FieldError {
 
 impl FieldError {
     pub fn new(path: impl Into<String>, code: &'static str, message: impl Into<String>) -> Self {
-        Self { path: path.into(), code, message: message.into() }
+        Self {
+            path: path.into(),
+            code,
+            message: message.into(),
+        }
     }
 
     /// `path: message`, or the message alone for the whole document.
@@ -66,8 +70,16 @@ pub enum UrlKind {
 pub fn parse(text: &str) -> Result<Value, FieldError> {
     match serde_json::from_str::<Value>(text) {
         Ok(value @ Value::Object(_)) => Ok(value),
-        Ok(_) => Err(FieldError::new("", "notObject", "the Constitution must be a JSON object")),
-        Err(error) => Err(FieldError::new("", "json", format!("the Constitution is not valid JSON: {error}"))),
+        Ok(_) => Err(FieldError::new(
+            "",
+            "notObject",
+            "the Constitution must be a JSON object",
+        )),
+        Err(error) => Err(FieldError::new(
+            "",
+            "json",
+            format!("the Constitution is not valid JSON: {error}"),
+        )),
     }
 }
 
@@ -87,12 +99,17 @@ pub fn default_locale(document: &Value) -> String {
 
 /// The rules of the document, in order.
 pub fn rules(document: &Value) -> &[Value] {
-    document.get("rules").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    document
+        .get("rules")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 /// The references of a rule, in order.
 pub fn references(rule: &Value) -> &[Value] {
-    rule.get("references").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    rule.get("references")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 /// The `id` of a rule or reference.
@@ -134,11 +151,17 @@ pub fn check_url(text: &str) -> Result<UrlKind, (&'static str, String)> {
         return Err(("urlEmpty", "a reference needs a URL".to_string()));
     }
     if text.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
-        return Err(("urlCharacters", "the URL has white space, a control character or a backslash".to_string()));
+        return Err((
+            "urlCharacters",
+            "the URL has white space, a control character or a backslash".to_string(),
+        ));
     }
     if let Some(path) = text.strip_prefix('/') {
         if path.starts_with('/') {
-            return Err(("urlAmbiguous", "a URL starting with // names another host; use https://".to_string()));
+            return Err((
+                "urlAmbiguous",
+                "a URL starting with // names another host; use https://".to_string(),
+            ));
         }
         let path_part = text.split(['?', '#']).next().unwrap_or(text);
         if path_part.split('/').any(|segment| segment == ".." || segment == ".") {
@@ -148,10 +171,16 @@ pub fn check_url(text: &str) -> Result<UrlKind, (&'static str, String)> {
     }
     let parsed = url::Url::parse(text).map_err(|error| ("urlInvalid", format!("the URL is not valid: {error}")))?;
     if parsed.scheme() != "https" {
-        return Err(("urlScheme", "a reference URL is https:// or a path starting with /".to_string()));
+        return Err((
+            "urlScheme",
+            "a reference URL is https:// or a path starting with /".to_string(),
+        ));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(("urlCredentials", "a reference URL must not carry credentials".to_string()));
+        return Err((
+            "urlCredentials",
+            "a reference URL must not carry credentials".to_string(),
+        ));
     }
     let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) else {
         return Err(("urlInvalid", "the URL has no host".to_string()));
@@ -167,7 +196,11 @@ pub fn check_url(text: &str) -> Result<UrlKind, (&'static str, String)> {
 pub fn validate(document: &Value) -> Vec<FieldError> {
     let mut errors = Vec::new();
     let Some(root) = document.as_object() else {
-        errors.push(FieldError::new("", "notObject", "the Constitution must be a JSON object"));
+        errors.push(FieldError::new(
+            "",
+            "notObject",
+            "the Constitution must be a JSON object",
+        ));
         return errors;
     };
     match root.get("schemaVersion").and_then(Value::as_u64) {
@@ -177,12 +210,20 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
             "schemaVersion",
             format!("schema version {other} is not supported (this server reads {SCHEMA_VERSION})"),
         )),
-        None => errors.push(FieldError::new("schemaVersion", "schemaVersion", "schemaVersion must be 1")),
+        None => errors.push(FieldError::new(
+            "schemaVersion",
+            "schemaVersion",
+            "schemaVersion must be 1",
+        )),
     }
     let default_locale = match root.get("defaultLocale").and_then(Value::as_str).map(locale::normalize) {
         Some(Some(locale)) => locale,
         _ => {
-            errors.push(FieldError::new("defaultLocale", "locale", "defaultLocale must be a locale such as en"));
+            errors.push(FieldError::new(
+                "defaultLocale",
+                "locale",
+                "defaultLocale must be a locale such as en",
+            ));
             "en".to_string()
         }
     };
@@ -203,7 +244,12 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
         }
         check_id(rule, &path, &mut rule_ids, "rule", &mut errors);
         for field in ["title", "description", "instructions"] {
-            check_text_map(rule.get(field), &format!("{path}.{field}"), &default_locale, &mut errors);
+            check_text_map(
+                rule.get(field),
+                &format!("{path}.{field}"),
+                &default_locale,
+                &mut errors,
+            );
         }
         match rule.get("references") {
             None => {}
@@ -215,18 +261,31 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
                         continue;
                     }
                     check_id(reference, &ref_path, &mut reference_ids, "reference", &mut errors);
-                    check_text_map(reference.get("title"), &format!("{ref_path}.title"), &default_locale, &mut errors);
+                    check_text_map(
+                        reference.get("title"),
+                        &format!("{ref_path}.title"),
+                        &default_locale,
+                        &mut errors,
+                    );
                     match reference.get("url").and_then(Value::as_str) {
                         Some(url) => {
                             if let Err((code, message)) = check_url(url) {
                                 errors.push(FieldError::new(format!("{ref_path}.url"), code, message));
                             }
                         }
-                        None => errors.push(FieldError::new(format!("{ref_path}.url"), "urlEmpty", "a reference needs a URL")),
+                        None => errors.push(FieldError::new(
+                            format!("{ref_path}.url"),
+                            "urlEmpty",
+                            "a reference needs a URL",
+                        )),
                     }
                 }
             }
-            Some(_) => errors.push(FieldError::new(format!("{path}.references"), "references", "references must be a list")),
+            Some(_) => errors.push(FieldError::new(
+                format!("{path}.references"),
+                "references",
+                "references must be a list",
+            )),
         }
     }
     errors
@@ -236,25 +295,45 @@ fn check_id(value: &Value, path: &str, seen: &mut BTreeSet<String>, kind: &str, 
     match value.get("id").and_then(Value::as_str).map(str::trim) {
         Some(id) if !id.is_empty() => {
             if id.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                errors.push(FieldError::new(format!("{path}.id"), "id", format!("the {kind} id {id:?} has white space")));
+                errors.push(FieldError::new(
+                    format!("{path}.id"),
+                    "id",
+                    format!("the {kind} id {id:?} has white space"),
+                ));
             } else if !seen.insert(id.to_string()) {
-                errors.push(FieldError::new(format!("{path}.id"), "duplicateId", format!("the {kind} id {id} is used twice")));
+                errors.push(FieldError::new(
+                    format!("{path}.id"),
+                    "duplicateId",
+                    format!("the {kind} id {id} is used twice"),
+                ));
             }
         }
-        _ => errors.push(FieldError::new(format!("{path}.id"), "id", format!("a {kind} needs an id"))),
+        _ => errors.push(FieldError::new(
+            format!("{path}.id"),
+            "id",
+            format!("a {kind} needs an id"),
+        )),
     }
 }
 
 fn check_text_map(map: Option<&Value>, path: &str, default_locale: &str, errors: &mut Vec<FieldError>) {
     let Some(entries) = map.and_then(Value::as_object) else {
-        errors.push(FieldError::new(path, "textMap", "this text must be a map of locale to text"));
+        errors.push(FieldError::new(
+            path,
+            "textMap",
+            "this text must be a map of locale to text",
+        ));
         return;
     };
     let mut seen: BTreeMap<String, &str> = BTreeMap::new();
     let mut has_default = false;
     for (key, value) in entries {
         let Some(normalized) = locale::normalize(key) else {
-            errors.push(FieldError::new(format!("{path}.{key}"), "locale", format!("{key:?} is not a locale")));
+            errors.push(FieldError::new(
+                format!("{path}.{key}"),
+                "locale",
+                format!("{key:?} is not a locale"),
+            ));
             continue;
         };
         if let Some(previous) = seen.insert(normalized.clone(), key) {
@@ -277,7 +356,11 @@ fn check_text_map(map: Option<&Value>, path: &str, default_locale: &str, errors:
             )),
         }
     }
-    if !has_default && !errors.iter().any(|error| error.path.starts_with(path) && error.code == "emptyText") {
+    if !has_default
+        && !errors
+            .iter()
+            .any(|error| error.path.starts_with(path) && error.code == "emptyText")
+    {
         errors.push(FieldError::new(
             path,
             "missingDefault",
@@ -305,7 +388,14 @@ enum Level {
     Other,
 }
 
-const DOCUMENT_KEYS: &[&str] = &["schemaVersion", "defaultLocale", "title", "provenance", "instructions", "rules"];
+const DOCUMENT_KEYS: &[&str] = &[
+    "schemaVersion",
+    "defaultLocale",
+    "title",
+    "provenance",
+    "instructions",
+    "rules",
+];
 const RULE_KEYS: &[&str] = &["id", "title", "description", "instructions", "references"];
 const REFERENCE_KEYS: &[&str] = &["id", "title", "url"];
 
@@ -332,7 +422,10 @@ fn ordered_keys<'a>(map: &'a Map<String, Value>, level: Level, default_locale: &
         }
     }
     if matches!(level, Level::TextMap) {
-        if let Some(key) = map.keys().find(|key| locale::normalize(key).as_deref() == Some(default_locale)) {
+        if let Some(key) = map
+            .keys()
+            .find(|key| locale::normalize(key).as_deref() == Some(default_locale))
+        {
             keys.push(key);
         }
     }

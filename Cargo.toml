@@ -482,5 +482,6 @@ stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d0
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at
 # most 128 levels, which decoded by a recursion once a level with no limit (plans/archive/Security-Review-Medium.md SEC-TLS-95),
-# and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117)
-yrs = { git = "https://github.com/moqui/y-crdt", rev = "6ad5c94af9c4b50ac9c05dec67c3b96a8e8fd782" }
+# and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117); with upstream's #780 cherry-picked,
+# so an update applied out of order no longer stays pending for good
+yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00bb164a0d366fd5a6" }
