@@ -19,7 +19,8 @@
  *     dragged on the grid (on any sheet; a data sheet's as its table's columns), a cell's editor on a double click,
  *     Delete, a paste of rows of
  *     cells, a column's width and a row's height, the fill handle dragged down, up or across (the engine's autofill),
- *     cells merged and unmerged (a merged cell drawn as one box, each row its own slice of it), and sheets added,
+ *     cells merged and unmerged (a merged cell drawn as one box, each row its own slice of it; a text runs on into the
+ *     empty cells after it, runWidth and runNode), and sheets added,
  *     renamed and deleted. Each edit is sent to the server, which answers the
  *     room's new state (emitted as changed, for the holder of room to take); the cells are then asked again. A data
  *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
@@ -207,6 +208,34 @@
         return slice;
     };
 
+    /**
+     * How wide a cell's text is drawn (plans/IronCalc-DB2.md CG7.5): a text that is left or generally aligned and not
+     * wrapped, with no conditional format's decoration, runs on into the empty cells after it in its row (`cells`, of
+     * calc.blockRows), up to the first with content or in a merged cell (`boxes`) and at most to the column `last`; the
+     * width of its own cell and those, from the table's column `widths`, in pixels. 0 when it keeps to its cell: a number,
+     * a text aligned right or centred, or one with nothing empty after it.
+     */
+    calc.runWidth = (cells, row, column, widths, boxes, last) => {
+        const found = (cells || [])[column - 1], css = (found && found.css) || {};
+        if (!found || !found.text || found.number || found.decor || css["white-space"] === "normal" || (css["text-align"] && css["text-align"] !== "left")) return 0;
+        const width = (c) => widths[c - 1] || 90;
+        let total = width(column), more = false;
+        for (let c = column + 1; c <= last; c++) {
+            const next = cells[c - 1];
+            if ((next && (next.text || next.decor)) || calc.boxAt(boxes, row, c)) break;
+            total += width(c); more = true;
+        }
+        return more ? total : 0;
+    };
+    /** A text run on over `width` pixels (calc.runWidth): its cell's padding taken off, the rest cut with an ellipsis. */
+    calc.runNode = (found, width) => {
+        const run = root.document.createElement("span");
+        run.className = "m-calc-run";
+        run.style.maxWidth = Math.max(0, width - 8) + "px";
+        run.textContent = found.text;
+        return run;
+    };
+
     /** The kinds of rule the conditional formats dialog makes (calc.ruleOf), and a cell value rule's comparisons. */
     calc.RULE_KINDS = [{ label: "The value is", value: "cellIs" }, { label: "The text contains", value: "text" }, { label: "In the top", value: "top" },
         { label: "In the bottom", value: "bottom" }, { label: "A colour scale", value: "scale" }, { label: "A data bar", value: "bar" }];
@@ -290,6 +319,8 @@
                 const extended = (block.styles || [])[(block.style_indices || [])[r * width + c]];
                 const css = calc.cellCss(extended, fills.get(key), text ? text.cell_type : 0), decor = calc.decoration(extended);
                 if (text || css || decor) cells[c] = decor ? { text: text ? text.text : "", css, decor } : { text: text ? text.text : "", css };
+                // a number (a date is one) keeps to its cell, as a text runs on into empty ones (calc.runWidth)
+                if (text && Number(text.cell_type) === 1) cells[c].number = true;
             }
             rows.set(top + r, cells);
         }
@@ -880,7 +911,10 @@
                     element.classList.toggle("m-calc-picked", !!picked && row >= picked.row && row <= picked.lastRow && column >= picked.column && column <= picked.lastColumn);
                     const box = vm.boxes.length ? calc.boxAt(vm.boxes, row, column) : null;
                     element.classList.toggle("m-calc-merged", !!box);
-                    return box ? vm.boxSlice(box, row, column) : calc.cellNode(found);
+                    // a text runs on into the empty cells after it, a frozen column's no further than the frozen ones
+                    const run = box ? 0 : calc.runWidth(cells, row, column, vm.widthsBuilt, vm.boxes, column <= vm.built.frozenColumns ? vm.built.frozenColumns : vm.columnCount);
+                    element.classList.toggle("m-calc-overflow", run > 0);
+                    return box ? vm.boxSlice(box, row, column) : run ? calc.runNode(found, run) : calc.cellNode(found);
                 };
                 // a copy takes the texts on screen: the table holds no data of its own
                 const accessorClipboard = (value, data, type, params, column) => {
@@ -908,9 +942,13 @@
                 this.table.on("tableBuilt", () => {
                     vm.table.on("scrollVertical", () => vm.load());
                     vm.table.on("rangeChanged", (range) => vm.rangeChanged(range));
-                    if (vm.editable) vm.table.on("columnResized", (column) => {
+                    vm.table.on("columnResized", (column) => {
                         const at = column.getDefinition().calcColumn;
-                        if (at) vm.edit([{ op: "width", sheet: vm.sheetIndex, column: at, width: Math.round(column.getWidth()) }]);
+                        if (!at) return;
+                        // the texts that run on are drawn again over the new width; an author's width is the workbook's
+                        vm.widthsBuilt[at - 1] = Math.max(30, Math.round(column.getWidth()));
+                        vm.redrawRows();
+                        if (vm.editable) vm.edit([{ op: "width", sheet: vm.sheetIndex, column: at, width: Math.round(column.getWidth()) }]);
                     });
                     if (vm.editable) vm.table.on("rowResized", (row) => {
                         const at = row.getData().id, height = calc.rowHeight(row);
@@ -930,6 +968,15 @@
                     }
                     if (topRow && topRow > 1) vm.table.scrollToRow(Math.min(topRow, rowCount), "top", false).then(() => vm.load(), () => vm.load()); else vm.load();
                 });
+            },
+            // the rows in view drawn again, and the frozen rows in the table's header
+            redrawRows() {
+                const table = this.table;
+                if (!table) return;
+                try {
+                    for (const row of table.getRows("visible")) row.reformat();
+                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                } catch (_) { /* rebuilt meanwhile */ }
             },
             // the first and last sheet rows in view
             visible() {
@@ -978,6 +1025,9 @@
 
             // ---- the selection and the formula bar ----
             rangeChanged(range) {
+                // Tabulator 6.7 lays a new range out a moment after it is made: one of a table taken away meanwhile (the
+                // sheet built again, or closed) has no cells, and asked for its bounds Tabulator warns
+                if (range && range._range && (range._range.destroyed || range._range.table !== this.table)) return;
                 let bounds = null;
                 try { bounds = range.getBounds(); } catch (_) { bounds = null; }
                 if (!bounds || !bounds.start || !bounds.end) return;

@@ -36,7 +36,7 @@ test("a block is rows of cells by column, with the fills of its runs", () => {
     assert.deepEqual(rows.get(5)[0], { text: "Name", css: { "font-weight": "600", "background-color": "#EEEEEE" } });
     assert.deepEqual(rows.get(5)[1], { text: "", css: { "background-color": "#EEEEEE" } });
     assert.equal(rows.get(5)[2], undefined);
-    assert.deepEqual(rows.get(6)[2], { text: "12.5", css: { "text-align": "right" } });
+    assert.deepEqual(rows.get(6)[2], { text: "12.5", css: { "text-align": "right" }, number: true });
     assert.equal(rows.get(6)[0], undefined);
 });
 test("the rows asked for are the ones in view and a margin that are not loaded", () => {
@@ -427,5 +427,50 @@ test("a frozen row's cell is selected itself, not the row below it, and outlined
         await until(() => vm.active.row === 3, "the cell pressed is selected");
         assert.ok(!grid.querySelector(".m-calc-picked") && !grid.classList.contains("m-calc-frozen-pick"));
         assert.deepEqual([vm.active.row, vm.active.column], [3, 1]);
+    } finally { done(); }
+});
+
+test("a text runs on into the empty cells after it, up to content or a merge; a number, a wrapped or a right-aligned text does not", () => {
+    const widths = [100, 60, 70, 80, 90];
+    const text = (value, css) => ({ text: value, css: css || null });
+    // over the empty cells to the first with content
+    assert.equal(calc.runWidth([text("A long title"), undefined, undefined, text("x")], 1, 1, widths, [], 5), 230);
+    // a cell with a fill only is empty; to the last column the table has
+    assert.equal(calc.runWidth([text("A long title"), { text: "", css: { "background-color": "#EEEEEE" } }], 1, 1, widths, [], 5), 400);
+    assert.equal(calc.runWidth([text("A long title")], 1, 1, widths, [], 3), 230, "no further than the last column given");
+    // a merged cell stops it
+    assert.equal(calc.runWidth([text("A long title")], 4, 1, widths, [{ row: 3, column: 3, width: 2, height: 2 }], 5), 160);
+    assert.equal(calc.runWidth([text("A long title")], 6, 1, widths, [{ row: 3, column: 3, width: 2, height: 2 }], 5), 400, "a merge in other rows");
+    // a decoration (a data bar with its value hidden) is content
+    assert.equal(calc.runWidth([text("A long title"), { text: "", css: null, decor: { bar: {}, hide: true } }], 1, 1, widths, [], 5), 0);
+    // what keeps to its cell
+    assert.equal(calc.runWidth([{ text: "12345678901", css: { "text-align": "left" }, number: true }], 1, 1, widths, [], 5), 0, "a number");
+    assert.equal(calc.runWidth([text("A long title", { "white-space": "normal" })], 1, 1, widths, [], 5), 0, "wrapped");
+    assert.equal(calc.runWidth([text("A long title", { "text-align": "right" })], 1, 1, widths, [], 5), 0, "right-aligned");
+    assert.equal(calc.runWidth([text("A long title", { "text-align": "center" })], 1, 1, widths, [], 5), 0, "centred");
+    assert.equal(calc.runWidth([text("A long title", { "text-align": "left", "font-weight": "600" })], 1, 1, widths, [], 5), 400, "left-aligned runs on");
+    assert.equal(calc.runWidth([text("Next to"), text("content")], 1, 1, widths, [], 5), 0, "nothing empty after it");
+    assert.equal(calc.runWidth([undefined, text("")], 1, 2, widths, [], 5), 0, "no text");
+    // the run's text, its cell's padding off, as a text node
+    const run = calc.runNode(text("<b>A long title</b>"), 230);
+    assert.deepEqual([run.className, run.style.maxWidth, run.textContent, run.children.length], ["m-calc-run", "222px", "<b>A long title</b>", 0]);
+});
+
+test("a text drawn running on over the empty cells after it, over their lines and under the selection, and again when one is filled", async () => {
+    const long = "A title much longer than its cell is wide";
+    const { vm, cell, done } = await mountSheet({}, { "1:1": long, "1:4": "x", "2:1": 1234567890123, "3:1": "short", "3:2": "next" });
+    try {
+        const first = cell(1, 1), run = first.querySelector(".m-calc-run");
+        assert.ok(first.classList.contains("m-calc-overflow") && run, "the cell runs on");
+        assert.equal(run.style.maxWidth, (3 * 90 - 8) + "px", "over B1 and C1, to D1's content");
+        assert.equal(getComputedStyle(first).overflow, "visible");
+        assert.equal(getComputedStyle(run).zIndex, "1");
+        assert.ok(run.getBoundingClientRect().right > cell(1, 2).getBoundingClientRect().left, "drawn over B1");
+        assert.ok(!cell(2, 1).classList.contains("m-calc-overflow") && !cell(3, 1).classList.contains("m-calc-overflow"), "a number, and a text with content after it");
+        // B1 filled: A1 keeps to its cell
+        vm.rows().get(1)[1] = { text: "b", css: null };
+        vm.redrawRows();
+        assert.ok(!cell(1, 1).classList.contains("m-calc-overflow") && !cell(1, 1).querySelector(".m-calc-run"));
+        assert.equal(cell(1, 1).textContent, long);
     } finally { done(); }
 });

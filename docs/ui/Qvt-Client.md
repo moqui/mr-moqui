@@ -1532,6 +1532,12 @@ grid's mousedown in the capture phase and prevents its default), and a row's hei
 `rowFormatter`, as the row resize does). A merged cell (the layout's `merges`, and a block's) is drawn by each of its
 cells as its slice of the box: the anchor's content over the whole box, shifted by the cell's place, reaching a pixel
 into the grid lines inside it; a selection meeting one takes it whole. A cell's text is a text node, never HTML.
+A text left or generally aligned, not wrapped and with no conditional format's decoration runs on over the empty cells
+after it in its row (`calc.runWidth`, from the widths the table was built with and those a column's resize gave since),
+up to a cell with content or a merged cell, a frozen column's no further than the frozen ones: its cell's overflow is
+visible and the text is a span of that width at `z-index: 1`, over the cells' grid lines, fills and others' outlines
+(drawn as their backgrounds), under the frozen columns, the selection's outline and a cell being typed into. Rows are
+drawn again when a block of cells comes in, so a cell filled stops it.
 Tabulator moves frozen rows into its header and gives the first the place of the first row below them, so its range
 selection would take that row: a press on a frozen row's cell is the sheet's (the capture-phase mousedown, not passed
 on), which selects the cell (its row's number, the row), outlines it and hides Tabulator's outline until the next press
