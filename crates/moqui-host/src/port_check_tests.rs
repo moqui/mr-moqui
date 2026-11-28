@@ -258,11 +258,10 @@ fn http_listens_on_its_own_port_when_its_switch_is_on() {
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 #[test]
 fn the_cluster_port_is_an_optional_target_only_when_it_is_on() {
-    let runtime = std::env::temp_dir().join(format!("moqui-port-check-{}", std::process::id()));
     let cluster = |attributes: &str, bind: &ListenBind| -> Vec<Target> {
         let text = format!("<moqui-conf><cluster-member {attributes}/></moqui-conf>");
         let conf = MNode::parse_text("conf", &text).unwrap();
-        targets(bind, &runtime, &conf)
+        targets(bind, &conf)
             .unwrap()
             .into_iter()
             .filter(|target| target.listener == "Cluster")

@@ -20,10 +20,11 @@
 //! on, at boot as later (§6), except HTTP on an address its caller named (`start_server`, `moqui test --serve`), which
 //! stops the start as before.
 //!
-//! HTTPS is wanted while its switch is on and either a certificate loads (it serves) or ACME wants it (it answers the
-//! challenges alone until one is there); which of the two applies in place, with no new bind. gRPC builds its routes at
-//! each start from the services that are on; the services' own switches (`telemetry/receiver@grpc-enabled`,
-//! `pass-authority@grpc-enabled`) are read but wait for a restart (RC9), so they are not among its selectors.
+//! HTTPS is wanted while its switch is on and either a certificate loads (it serves, the self-signed one alone while no
+//! other does) or ACME wants it (it answers the challenges alone until one is there); which of these applies in place,
+//! with no new bind. gRPC builds its routes at each start from the services that are on; the services' own switches
+//! (`telemetry/receiver@grpc-enabled`, `pass-authority@grpc-enabled`) are read but wait for a restart (RC9), so they are
+//! not among its selectors.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -48,6 +49,9 @@ pub(crate) const GRPC: &str = moqui_core::listeners::GRPC_SWITCH.name;
 
 /// The row of a web listener of a node reached in process only.
 const IN_PROCESS: &str = "no port, reached in process only";
+
+/// What HTTPS's row says while it serves the self-signed certificate alone (plans/Runtime-Config.md §3.3).
+const SELF_SIGNED_NOTE: &str = "the self-signed certificate until one is installed or set up with ACME";
 
 /// The web listeners' switches, ports and address (plans/Runtime-Config.md §3.2), from
 /// [`moqui_core::listeners::SWITCHES`]: the Off rows name the switches.
@@ -329,22 +333,25 @@ impl Listener for Http {
     }
 }
 
-/// How HTTPS serves, which changes in place: with a certificate, or with none, answering only ACME's challenges.
+/// How HTTPS serves, which changes in place: with a certificate of its own, with the self-signed one alone (every name
+/// gets it, plans/Runtime-Config.md §3.3), or with none, answering only ACME's challenges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HttpsMode {
     Serving,
+    SelfSigned,
     AcmeOnly,
 }
 
 /// What HTTPS wants: off for a node reached in process only (no `ip`), or while its switch is off (`listen`); on at
-/// `ip` and its port while a certificate loads (`certificate`, none when its TLS material did not build) or ACME
-/// wants it; otherwise off, standing by.
+/// `ip` and its port while a certificate loads (`serves`, none when its TLS material did not build), its own or the
+/// self-signed one, or ACME wants it; otherwise off, standing by.
 pub(super) fn https_wanted(
     ip: Result<Option<IpAddr>, String>,
     listen: &crate::tls::Listen,
-    certificate: Option<bool>,
+    serves: Option<crate::tls::Serves>,
     acme_wanted: bool,
 ) -> Wanted<SocketAddr, HttpsMode> {
+    use crate::tls::Serves;
     let ip = match ip {
         Ok(Some(ip)) => ip,
         Ok(None) => return Wanted::Off(IN_PROCESS.to_string()),
@@ -355,11 +362,12 @@ pub(super) fn https_wanted(
         Ok(None) => return Wanted::Off(format!("{HTTPS_ENABLED} is false")),
         Err(err) => return Wanted::Off(err.to_string()),
     };
-    let mode = match certificate {
+    let mode = match serves {
         None => return Wanted::Off("its TLS settings did not build at the start (the log says why)".to_string()),
-        Some(true) => HttpsMode::Serving,
-        Some(false) if acme_wanted => HttpsMode::AcmeOnly,
-        Some(false) => return Wanted::Off(crate::http::STANDBY.to_string()),
+        Some(Serves::Certificates) => HttpsMode::Serving,
+        Some(Serves::SelfSigned) => HttpsMode::SelfSigned,
+        Some(Serves::Nothing) if acme_wanted => HttpsMode::AcmeOnly,
+        Some(Serves::Nothing) => return Wanted::Off(crate::http::STANDBY.to_string()),
     };
     Wanted::On {
         bind: SocketAddr::new(ip, port),
@@ -382,6 +390,7 @@ impl HttpsRun {
         let shown = local.map_or_else(String::new, |local| local.to_string());
         match mode {
             HttpsMode::Serving => State::On(format!("tcp {shown} TLS{serving_note}")),
+            HttpsMode::SelfSigned => State::On(format!("tcp {shown} TLS, {SELF_SIGNED_NOTE}{serving_note}")),
             HttpsMode::AcmeOnly => State::On(format!("tcp {shown} TLS, started for ACME")),
         }
     }
@@ -396,7 +405,8 @@ impl Running<HttpsMode> for HttpsRun {
         self.run.address
     }
 
-    /// A certificate came, or the last one went: the same socket serves, or answers ACME's challenges alone.
+    /// A certificate came, or the last one went: the same socket serves, with the self-signed certificate while it has
+    /// none of its own, or answers ACME's challenges alone.
     fn apply(&mut self, mode: &HttpsMode) {
         self.mode = *mode;
         self.run.state = self.state();
@@ -467,8 +477,11 @@ impl Listener for Https {
         let holds = held(ctx, web, &settings)[2];
         let ip = web_ip(&ctx.boot.bind, holds, &settings[2]);
         let listen = crate::tls::Listen::of(&|name: &str| setting(ctx, &format!("webapp-list/webapp[webroot]@{name}")));
+        // switched on (at boot or later), the self-signed certificate is made first when there is none, so this pass
+        // serves it (plans/Runtime-Config.md §3.3); switched off, none is made
+        web.https_switch(matches!(ip, Ok(Some(_))) && matches!(listen.port(), Ok(Some(_))));
         let acme_wanted = *crate::acme::Acme::of(ctx.factory).wanted().borrow();
-        https_wanted(ip, &listen, web.has_certificate(), acme_wanted)
+        https_wanted(ip, &listen, web.serves(), acme_wanted)
     }
 
     fn start(&self, ctx: &Ctx, address: &SocketAddr, mode: &HttpsMode) -> Result<Option<HttpsRun>, Error> {
@@ -483,7 +496,8 @@ impl Listener for Https {
             .map(|names| format!(", gRPC over HTTP/2: {names}"))
             .unwrap_or_default();
         if web.edge_links_wait() {
-            serving_note.push_str("; edge links are taken after a restart");
+            serving_note
+                .push_str("; edge links are taken after a restart, with a certificate other than the self-signed one");
         }
         let run = WebRun {
             task: web.serve(listener, true, HTTPS),
@@ -511,6 +525,7 @@ impl Listener for Https {
         use crate::acme::HttpsState;
         let state = match now {
             Now::Running(HttpsMode::Serving) => HttpsState::Serving,
+            Now::Running(HttpsMode::SelfSigned) => HttpsState::SelfSigned,
             Now::Running(HttpsMode::AcmeOnly) => HttpsState::AcmeOnly,
             Now::Off(reason) if reason == crate::http::STANDBY => HttpsState::StandingBy,
             Now::Off(_) | Now::NotYet => HttpsState::Off,
@@ -534,7 +549,8 @@ pub(crate) struct GrpcBind {
 
 /// gRPC: the services' switches as the boot read them, which wait for a restart, and its TLS, which follows HTTPS's
 /// switch and a certificate but changes only with its own settings or that switch, so a certificate coming or going
-/// does not bind it again and drop its h2c clients.
+/// does not bind it again and drop its h2c clients. The self-signed certificate does not count: a gRPC client checks
+/// the certificate it is served, so gRPC stays h2c as it was with none (plans/Runtime-Config.md §3.3).
 #[cfg(feature = "grpc")]
 #[derive(Default)]
 pub(crate) struct Grpc {
@@ -559,8 +575,8 @@ type GrpcSettings = [String; 5];
 
 #[cfg(feature = "grpc")]
 impl Grpc {
-    /// Whether gRPC serves TLS: with the HTTPS listener's settings while HTTPS's switch is on and a certificate loads,
-    /// as decided when `settings` last changed.
+    /// Whether gRPC serves TLS: with the HTTPS listener's settings while HTTPS's switch is on and a certificate of its
+    /// own loads, as decided when `settings` last changed.
     fn tls(&self, settings: GrpcSettings, https_on: bool, web: &WebContext) -> bool {
         let mut decided = moqui_lib::sync::lock(&self.tls);
         if let Some((seen, tls)) = decided.as_ref() {
@@ -568,7 +584,7 @@ impl Grpc {
                 return *tls;
             }
         }
-        let tls = https_on && web.grpc_tls().is_some() && web.has_certificate() == Some(true);
+        let tls = https_on && web.grpc_tls().is_some() && web.serves() == Some(crate::tls::Serves::Certificates);
         *decided = Some((settings, tls));
         tls
     }

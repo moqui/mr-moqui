@@ -27,10 +27,13 @@ along with this software (see the LICENSE.md file). If not, see
             while running (HTTPS and HTTP off or on loopback with no proxy on this machine believed, and SSH off or on
             loopback; a server that started so is not listed), each linked to Conf › Services and ports (the last two
             from org.moqui.admin.ListenerServices.get#Listeners, whose reachable and plainPublic are the listener
-            guards' rules, for a user who may call it, while listeners run in this process), a draining
-            instance, saturated workers or database pool, the readiness checks that are not ready, system messages
-            in error, open incidents, firing alerts, failing checks and scrape targets, new error groups and agent
-            approvals waiting. The readiness checks are those of org.moqui.admin.ReadinessServices.get#Readiness, the
+            guards' rules, for a user who may call it, while listeners run in this process), the self-signed
+            certificate HTTPS serves while runtime/cert has none of its own (plans/Runtime-Config.md §3.3: from
+            org.moqui.admin.CertificateServices.get#SelfSignedCertificate, for a user who may call it, while listeners
+            run in this process; linked to Certificates), a draining instance, saturated workers or database pool, the
+            readiness checks that are not ready, system messages in error, open incidents, firing alerts, failing
+            checks and scrape targets, new error groups and agent approvals waiting. The readiness checks are those of
+            org.moqui.admin.ReadinessServices.get#Readiness, the
             one source Health reads too, asked for the instance's own (a provider whose registration names a scope,
             such as an organization, is left to Health): the framework's own (no outgoing mail server, a paused or unmirrored backup,
             report delivery, an administrator without a second factor, failed job runs of the last day, a silent
@@ -53,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
             const OPEN_INCIDENT = ['Open', 'Mitigating', 'Monitoring', 'Reopened']
             const READINESS = 'org.moqui.admin.ReadinessServices.get#Readiness'
             const LISTENERS = 'org.moqui.admin.ListenerServices.get#Listeners'
+            const SELF_SIGNED = 'org.moqui.admin.CertificateServices.get#SelfSignedCertificate'
             // where a listener is switched and its settings shown
             const SERVICES_PORTS = '/apps/system/Conf/ServicesPorts'
             const READINESS_SHOWN = 10
@@ -205,6 +209,13 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ways.length && !ways.some((row) => row.reachable === true) && ways.some(changedLive))
                     item(others, {key: 'noWayIn', severity: 'critical', link: SERVICES_PORTS,
                         text: say('No way in reaches this server over the network: HTTPS and HTTP are off or on this machine only, and so is SSH. The operator socket on the server is the way back (moqui operator listener HTTPS on)')})
+            })
+            // the self-signed certificate an instance makes for want of one of its own, while HTTPS serves it to every name
+            // (plans/Runtime-Config.md §3.3): it gives way to a certificate installed or set up with ACME, on Certificates
+            check('selfSignedCertificate', () => {
+                if (!Array.from(report.listeners || []).length || !mayCall(SELF_SIGNED, 'view')) return
+                if (call(SELF_SIGNED).inUse === true) item(others, {key: 'selfSignedCertificate', severity: 'warning', link: '/apps/system/Certificates',
+                    text: say('HTTPS serves the self-signed certificate this server made, which browsers warn of: put a certificate in runtime/cert, or set a name up with ACME')})
             })
             check('draining', () => {
                 if (status.Draining === true) item(others, {key: 'draining', severity: 'warning', link: '/apps/system/Monitor/Recovery',

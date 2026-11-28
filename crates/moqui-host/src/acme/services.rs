@@ -38,6 +38,7 @@ moqui_core::extension::submit! {
 
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, get_certificates)?;
+    moqui_core::rust_service!(map, get_self_signed_certificate)?;
     moqui_core::rust_service!(map, setup_acme_name)?;
     moqui_core::rust_service!(map, renew_acme_name)?;
     moqui_core::rust_service!(map, update_acme_name)?;
@@ -160,7 +161,7 @@ fn terminate_hosts(factory: &ExecutionContextFactory) -> Result<Vec<(String, Str
         .collect())
 }
 
-/// The layout a pair's files are in (`crate::tls`), from their paths.
+/// The layout a pair's files are in (`crate::tls`), from their paths; `self-signed` for the one this server made.
 fn layout(served: &crate::tls::Served) -> &'static str {
     let file = |path: &std::path::Path| {
         path.file_name()
@@ -168,7 +169,9 @@ fn layout(served: &crate::tls::Served) -> &'static str {
             .unwrap_or_default()
             .to_string()
     };
-    if ["fullchain.pem", "cert.pem"].contains(&file(&served.cert).as_str()) {
+    if served.pair == crate::tls::SELF_SIGNED {
+        "self-signed"
+    } else if ["fullchain.pem", "cert.pem"].contains(&file(&served.cert).as_str()) {
         "certbot"
     } else if file(&served.key).ends_with("-key.pem") {
         "mkcert"
@@ -177,35 +180,76 @@ fn layout(served: &crate::tls::Served) -> &'static str {
     }
 }
 
-/// `get#Certificates`: the names this node answers and the certificate each is served, with the names set up here.
+/// What the HTTPS listener does, as the screen reads it.
+fn https_word(state: HttpsState) -> &'static str {
+    match state {
+        HttpsState::Off => "off",
+        HttpsState::StandingBy => "standingBy",
+        HttpsState::AcmeOnly => "acmeOnly",
+        HttpsState::SelfSigned => "selfSigned",
+        HttpsState::Serving => "serving",
+        HttpsState::Failed => "failed",
+    }
+}
+
+/// A file's path under the runtime directory, for the screen.
+fn under_runtime(factory: &ExecutionContextFactory, path: &std::path::Path) -> String {
+    path.strip_prefix(factory.runtime_dir())
+        .map_or_else(|_| path.display().to_string(), |path| path.display().to_string())
+}
+
+/// The leaf's `notAfter` in milliseconds, when it has one this reads.
+fn not_after_millis(served: &crate::tls::Served) -> Option<i64> {
+    served
+        .leaf
+        .as_ref()
+        .and_then(|leaf| moqui_lib::certificate::not_after(leaf))
+        .map(|seconds| seconds.saturating_mul(1000))
+}
+
+/// `get#Certificates`: the names this node answers and the certificate each is served, with the names set up here and
+/// the self-signed certificate (plans/Runtime-Config.md §3.3), which a name with none of its own is served while no
+/// other certificate loads.
 fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     let set_up = store::names(&factory)?;
     let locked = store::live_locks(&factory)?;
     let dir = store::cert_dir(&factory);
     let now = moqui_core::user::now_millis();
+    // the self-signed certificate is in use while the HTTPS listener serves it (bound, with no other certificate as
+    // the registry last told it) and the files say so now: a file just added takes its place at once here, and with
+    // HTTPS off or failed it serves nobody
+    let https = Acme::of(&factory).https();
+    let own_loads = crate::tls::own_pair_loads(&dir);
+    let self_signed = crate::tls::self_signed_for(&dir);
+    let in_use = https == HttpsState::SelfSigned
+        && !own_loads
+        && self_signed.as_ref().is_some_and(|found| found.problem.is_none());
+    let fallback = self_signed.clone().filter(|_| in_use);
     let mut list = Vec::new();
     for (name, reasons) in answered_names(&factory, &set_up) {
         let acme = set_up.iter().find(|row| row.host == name);
-        let served = crate::tls::served_for(&dir, &name);
+        let served = crate::tls::served_for(&dir, &name).or_else(|| fallback.clone());
         let mut entry = json!({
             "hostName": name,
             "reasons": reasons.into_iter().collect::<Vec<_>>(),
             "found": served.is_some(),
         });
         if let Some(served) = served {
-            let relative = served
-                .cert
-                .strip_prefix(factory.runtime_dir())
-                .map_or_else(|_| served.cert.display().to_string(), |path| path.display().to_string());
-            let not_after = served
-                .leaf
-                .as_ref()
-                .and_then(|leaf| moqui_lib::certificate::not_after(leaf))
-                .map(|seconds| seconds.saturating_mul(1000));
+            let relative = under_runtime(&factory, &served.cert);
+            let not_after = not_after_millis(&served);
+            let match_kind = if served.pair == crate::tls::SELF_SIGNED {
+                "selfSigned"
+            } else if served.pair == name {
+                "exact"
+            } else if served.pair == "default" {
+                "default"
+            } else {
+                "wildcard"
+            };
             entry["certificate"] = json!({
                 "pair": served.pair,
-                "matchKind": if served.pair == name { "exact" } else if served.pair == "default" { "default" } else { "wildcard" },
+                "matchKind": match_kind,
                 "file": relative,
                 "layout": layout(&served),
                 "acmeWritten": served.cert.parent().is_some_and(|parent| parent.join(store::MARKER).is_file()),
@@ -244,11 +288,28 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
         list.push(entry);
     }
     let listening = Acme::of(&factory).listening().map(|address| address.port());
+    let self_signed = self_signed.map_or(serde_json::Value::Null, |served| {
+        let not_after = not_after_millis(&served);
+        json!({
+            "file": under_runtime(&factory, &served.cert),
+            "notAfter": not_after,
+            "daysLeft": not_after.map(|until| (until - now) / 86_400_000),
+            "inUse": in_use,
+            "problem": served.problem,
+        })
+    });
     Ok(BTreeMap::from([
         (
             "certificateList".to_string(),
             from_json(&serde_json::Value::Array(list)),
         ),
+        ("selfSigned".to_string(), from_json(&self_signed)),
+        ("httpsState".to_string(), Value::string(https_word(https))),
+        (
+            "certificateFiles".to_string(),
+            Value::Bool(crate::tls::has_certificate_file(&dir)),
+        ),
+        ("ownCertificateLoads".to_string(), Value::Bool(own_loads)),
         (
             "listenPort".to_string(),
             listening.map_or(Value::Null, |port| Value::I64(i64::from(port))),
@@ -265,13 +326,44 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
     ]))
 }
 
+/// `get#SelfSignedCertificate`: whether the HTTPS listener serves the self-signed certificate now, to every name, as it
+/// does until a certificate is installed or set up with ACME (plans/Runtime-Config.md §3.3), with its file and expiry
+/// when there is one. Read for the System home's Needs attention: no key is read.
+fn get_self_signed_certificate(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
+    let factory = factory()?;
+    let in_use = Acme::of(&factory).https() == HttpsState::SelfSigned;
+    let dir = store::cert_dir(&factory);
+    let cert = dir.join(format!("{}.crt", crate::tls::SELF_SIGNED));
+    let not_after = std::fs::read(&cert).ok().and_then(|bytes| {
+        use rustls::pki_types::pem::PemObject as _;
+        let leaf = rustls::pki_types::CertificateDer::pem_slice_iter(&bytes).next()?.ok()?;
+        moqui_lib::certificate::not_after(&leaf)
+    });
+    let found = cert.is_file();
+    Ok(BTreeMap::from([
+        ("inUse".to_string(), Value::Bool(in_use)),
+        (
+            "file".to_string(),
+            if found {
+                Value::string(under_runtime(&factory, &cert))
+            } else {
+                Value::Null
+            },
+        ),
+        (
+            "notAfter".to_string(),
+            not_after.map_or(Value::Null, |seconds| Value::I64(seconds.saturating_mul(1000))),
+        ),
+    ]))
+}
+
 /// `setup#AcmeName`: check the name reaches this node (unless `skipCheck`), save it, and start its order.
 fn setup_acme_name(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     // what the HTTPS listener does, as the listener registry told it: bound, or waiting for ACME with no certificate
     // yet, answers the challenge (plans/Runtime-Config.md §3.3)
     match Acme::of(&factory).https() {
-        HttpsState::Serving | HttpsState::AcmeOnly | HttpsState::StandingBy => {}
+        HttpsState::Serving | HttpsState::SelfSigned | HttpsState::AcmeOnly | HttpsState::StandingBy => {}
         HttpsState::Failed => {
             return refuse(
                 "httpsFailed",

@@ -166,7 +166,8 @@ whether Dev AIDE is mounted (`devMounted`): then an entity's and a service's pag
 ([plans/archive/Tools-Fancy.md](../../../../plans/archive/Tools-Fancy.md) §3.4): the resource readings past their
 `resource-watch` thresholds and the live state it reads itself (a listener that failed at the start or after a change,
 plain HTTP on a public address with no proxy believed in front, no way in over the network left by a change while
-running, each linked to Conf › Services and ports; a draining instance, saturated workers or pool), the counts of work
+running, each linked to Conf › Services and ports; the self-signed certificate HTTPS serves while `runtime/cert` has
+none of its own, linked to Certificates; a draining instance, saturated workers or pool), the counts of work
 that waits (system messages in error, incidents, alerts, checks, approvals), and
 the readiness checks that are not ready, from `org.moqui.admin.ReadinessServices.get#Readiness`, the source Health
 reads too: the framework's own (mail, backup, report delivery, administrator factors, failed job runs, the cluster,

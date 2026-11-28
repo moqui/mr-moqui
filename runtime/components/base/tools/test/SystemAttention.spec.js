@@ -10,7 +10,9 @@
 // failed after a change is apart from the start's failures, plain HTTP in public with no proxy is a warning, and no
 // way in over the network is critical when a change while running left it so, not for a server that started that way
 // (the desktop node); where each way in reaches is get#Listeners' own (reachable, plainPublic: the listener guards'
-// rules), and each item links to Conf › Services and ports.
+// rules), and each item links to Conf › Services and ports. The self-signed certificate (plans/Runtime-Config.md §3.3)
+// is a warning linked to Certificates while CertificateServices.get#SelfSignedCertificate says HTTPS serves it, and
+// nothing once it gave way.
 // Run: ./moq test tools --spec SystemAttention
 const SERVICE = "moqui.tools.SystemHomeServices.get#SystemAttention"
 const USER = "SYSTEM_ATTENTION_SPEC"
@@ -167,10 +169,11 @@ feature("a resource at warning is listed with its number, resources first, then 
             const find = {condition: () => find, limit: () => find, disableAuthz: () => find, list: () => rows[entityName] || []}
             return find
         }
-        // the service's script over a startup report's listeners and get#Listeners' answer
-        const run = (reported, listeners) => {
+        // the service's script over a startup report's listeners, get#Listeners' answer and get#SelfSignedCertificate's
+        const run = (reported, listeners, selfSigned) => {
             const answer = (name) => name === "org.moqui.admin.ReadinessServices.get#Readiness" ? readiness
-                : name === "org.moqui.admin.ListenerServices.get#Listeners" ? listeners : {}
+                : name === "org.moqui.admin.ListenerServices.get#Listeners" ? listeners
+                : name === "org.moqui.admin.CertificateServices.get#SelfSignedCertificate" ? (selfSigned || {inUse: false}) : {}
             const state = {
                 ec: {
                     factory: {
@@ -209,10 +212,16 @@ feature("a resource at warning is listed with its number, resources first, then 
             listener("SSH", null)]}))
         const notRunning = listenerKeys(run(up, {running: false, listenerList: [listener("HTTP", null), listener("HTTPS", null, null, incident),
             listener("SSH", null)]}))
+        // HTTPS serving the self-signed certificate, and that certificate given way to one installed
+        const served = [{name: "HTTPS", state: "on", detail: "tcp 0.0.0.0:8443 TLS, the self-signed certificate until one is installed or set up with ACME", cause: "boot"}]
+        const httpsOn = {running: true, listenerList: [listener("HTTP", null), listener("HTTPS", "0.0.0.0:8443", null, {reachable: true}), listener("SSH", null)]}
+        const selfSignedKeys = (result) => Array.from(result.items || []).filter((item) => item.key === "selfSignedCertificate")
+        const selfSigned = selfSignedKeys(run(served, httpsOn, {inUse: true, file: "cert/self-signed.crt", notAfter: Date.now() + 300 * 86400000}))
+        const gaveWay = selfSignedKeys(run(served, httpsOn, {inUse: false, file: "cert/self-signed.crt"}))
         return {items, keys: items.map((item) => item.key).join(","), logged: firstLogged, checkedDate: state.checkedDate,
-            acmeUntil: ec.l10n.format(acmeExpiry, "yyyy-MM-dd"), sshOnly, proxied, desktop, notRunning}
+            acmeUntil: ec.l10n.format(acmeExpiry, "yyyy-MM-dd"), sshOnly, proxied, desktop, notRunning, selfSigned, gaveWay}
     },
-    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, notRunning}) {
+    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, notRunning, selfSigned, gaveWay}) {
         // the resources first, the critical one before the warning; then the others, the critical one first
         keys == "disk,memory,certificates,acmeRenewal,startup,listenerFailed,spec.failed,publicHttp,spec.owner,spec.warning"
         items[0].severity == "critical"
@@ -268,6 +277,12 @@ feature("a resource at warning is listed with its number, resources first, then 
         proxied.length == 0
         desktop.length == 0
         notRunning.length == 0
+        // the self-signed certificate HTTPS serves is a warning linked to Certificates; once it gave way, nothing
+        selfSigned.length == 1
+        selfSigned[0].severity == "warning"
+        selfSigned[0].link == "/apps/system/Certificates"
+        selfSigned[0].text.startsWith("HTTPS serves the self-signed certificate this server made")
+        gaveWay.length == 0
         // the item that failed is named in the log and the rest came back
         logged == "System attention item systemMessages failed: Error: the spec's failure"
         checkedDate != null

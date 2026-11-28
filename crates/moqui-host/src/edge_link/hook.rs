@@ -141,9 +141,9 @@ pub(crate) struct Started {
 }
 
 /// Install the edge link of this process: the hook, the dialer when this node is paired (its down connection serves
-/// `down`), and on an edge node the listener's hand-off (`resolver` is the HTTPS listener's certificates; `None` when
-/// it has none), the web front and the SSH tunnel port. Called from `http::listen` on its runtime; [`stopped`] undoes
-/// what holds the app.
+/// `down`), and on an edge node the listener's hand-off (`resolver` is the HTTPS listener's certificates without the
+/// self-signed one; `None` when it has no other), the web front and the SSH tunnel port. Called from `http::listen` on
+/// its runtime; [`stopped`] undoes what holds the app.
 pub(crate) fn start(
     factory: &Arc<ExecutionContextFactory>,
     resolver: Option<Arc<dyn rustls::server::ResolvesServerCert>>,
@@ -193,10 +193,13 @@ pub(crate) fn start(
                 }
             }
         }
+        // the self-signed certificate an instance makes for want of one does not count: nothing to pair with
+        // (plans/Runtime-Config.md §3.3)
         (true, None) => {
             tracing::error!(
-                "instance@node-role is {}, but the HTTPS listener is off (no certificate in runtime/cert, or \
-                 webapp-list/webapp[webroot]@https-listen-enabled is false): this node takes no links",
+                "instance@node-role is {}, but the HTTPS listener has no certificate to pair with (none in runtime/cert \
+                 but the self-signed one, or webapp-list/webapp[webroot]@https-listen-enabled is false): this node takes \
+                 no links until it restarts with one",
                 role.as_str()
             );
             None

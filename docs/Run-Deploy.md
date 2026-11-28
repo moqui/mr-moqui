@@ -75,7 +75,8 @@ On the server:
 2. Put the certificate for your host in `/opt/moqui/cert/`, for example certbot's `cert/erp.example.com/fullchain.pem`
    and `privkey.pem` ([certificates](#certificates)), or set a name up with ACME once the server runs. A key file
    there works and is named in a warning; once unsealed, `moqui operator secret put tls-key/<name> --file <key>` keeps
-   it in the database instead ([where secrets live](#where-secrets-live)).
+   it in the database instead ([where secrets live](#where-secrets-live)). With none there, the first start makes a
+   self-signed certificate so that 8443 answers at once (browsers warn of it); it gives way to yours.
 3. Write the host's settings to `/opt/moqui/.env`. Secrets do not go there: the server makes its own into `seal.json`
    and the database ([where secrets live](#where-secrets-live)).
    `webapp-list/webapp[webroot]@https-port` is the port clients use; leave it out when they reach the server on 443.
@@ -232,7 +233,8 @@ what is not built ([Edge-Node2 §3](../plans/Edge-Node2.md#3-topologies)).
   the recovery bundle (`seal.json`) the encrypted fields cannot be read.
 - **Data**: no demo data, so no `john.doe` with password `moqui` ([first start](#data-and-the-first-start)).
 - **HTTPS**: a certificate in `runtime/cert`, or a proxy in front with `webapp-list/webapp[webroot]@trusted-proxies` set
-  ([HTTPS](#https-ports-and-proxies)).
+  ([HTTPS](#https-ports-and-proxies)). Until one is there HTTPS serves a self-signed certificate, which the System
+  home lists under Needs attention ([certificates](#certificates)).
 - **Ports**: firewall 8080. `webapp-list/webapp[webroot]@http-bind` sets the address of both HTTP and HTTPS, so `127.0.0.1` suits only a
   server behind a proxy on the same machine. The cluster listener (8444) opens only while another cluster member is
   live in the database (`cluster-member@listen="auto"`), on every address; firewall it to the members, or set
@@ -456,9 +458,10 @@ before the old one closes (on the same port, the old one closes first); one that
 it was, and its row on System Home says so, and a Failed one is tried again every 30 seconds. A web port that cannot
 bind at the start is a Failed row there, and the server starts without it: the HTTP and HTTPS ports are no longer
 required by the start's port check (a server started on an address it was given, as `moqui test --serve` is, still
-refuses to start without it). HTTPS with no
-certificate binds while ACME wants it and serves once one is added, without a restart; the TLS settings are made at the
-start even with HTTPS off, so it can be turned on later. An edge node takes edge links on HTTPS turned on after the
+refuses to start without it). An instance that is not a dev one with no
+certificate makes a self-signed one when HTTPS is on, at its start or when it is turned on, so HTTPS serves at once, and
+serves a certificate added or set up with ACME in its place, without a restart ([certificates](#certificates)); with no
+certificate at all HTTPS binds while ACME wants it. The TLS settings are made at the start even with HTTPS off, so it can be turned on later. An edge node takes edge links on HTTPS turned on after the
 start only after a restart. The gRPC services' own switches (`telemetry/receiver@grpc-enabled`,
 `pass-authority@grpc-enabled`) still wait for a restart.
 
@@ -693,7 +696,8 @@ Operations › Health lists in full). With telemetry on, the readings are also r
 as gauges ([Monitoring](tools/Monitoring.md)), and four alert rule templates in the System folder of Dashboards ›
 Alerts (low disk space, high memory use, high CPU load, a certificate expiring) send a notification once an
 administrator saves a copy with its contact points. The certificates are those in `runtime/cert`, read again as the
-readings are, so a renewed one is seen without a restart. Linux reports every reading; macOS the filesystems only; Windows none, and a reading that is not
+readings are, so a renewed one is seen without a restart; the self-signed one is not among them, since the server
+renews it itself. Linux reports every reading; macOS the filesystems only; Windows none, and a reading that is not
 reported has no level.
 
 ## Command line
@@ -1047,7 +1051,7 @@ local or the shared runtime. Windows supports checkout-local operation.
 | Port | Listener | Default | Properties |
 |---|---|---|---|
 | 8080 | HTTP | Off in dev (`http-listen-enabled` false), otherwise on every address | `webapp-list/webapp[webroot]@http-listen-enabled`, `webapp-list/webapp[webroot]@http-listen-port`, `webapp-list/webapp[webroot]@http-bind` |
-| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On when there is a certificate (dev makes one) or a name set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
+| 8443 | HTTPS, certificates from `runtime/cert`; HTTP/2 or HTTP/1.1 by ALPN, and gRPC over HTTP/2 when a gRPC service is on | On, every address: dev makes its own certificate, any other instance a self-signed one until a certificate is installed or set up with ACME | `webapp-list/webapp[webroot]@https-listen-enabled`, `webapp-list/webapp[webroot]@https-listen-port`, `webapp-list/webapp[webroot]@http2` |
 | 4317 | Dedicated gRPC | Off in dev, otherwise opened when a gRPC service is enabled | Webroot `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind` |
 | 8444 | Cluster: TLS with the cluster certificate, client certificate required; gRPC on HTTP/2, or HTTP/1.1 | `auto`: open only while another member with the same session key and cluster certificate is live in the member table, every address | `cluster-member@listen` (`auto`, `on`, `off`), `cluster-member@https-port`, `cluster-member@bind-address`, `cluster-member@protocol` |
 | 2222 (`ssh-server@port`) | SSH: SFTP, git, admin shell, the apps (`ssh -p 2222 john.doe@localhost` in dev) | Off (`ssh-server@enabled`); on 127.0.0.1 in the dev conf | `ssh-server@enabled`, `ssh-server@port`, `ssh-server@host` |
@@ -1132,14 +1136,32 @@ new leaves; run `./moq trust-dev-cert` again to trust the new root (it removes t
 `cert/localhost.*` (an unmanaged localhost or default identity) keeps serving it, and `./moq trust-dev-cert` stops
 naming the fix: `moqui dev-cert --replace` (`./moq moqui dev-cert --replace` in a checkout) moves the pair aside into
 `cert/replaced-<time>` and issues a managed leaf; a key the seal held for that pair is replaced at the server's next
-renewal. Outside dev with no
-certificate, the HTTPS listener does not start until a name is set up with ACME (below) or a certificate is added to
-`runtime/cert` (seen within seconds, without a restart). HTTPS switched on (`webapp-list/webapp[webroot]@https-listen-enabled`,
-the default) with no certificate does not fail the start: the listener waits the same way.
+renewal.
+
+**The self-signed certificate** ([plan](../plans/Runtime-Config.md), §3.3). Outside dev, with HTTPS switched on and
+no certificate in `runtime/cert`, the server makes a self-signed one there, `self-signed.crt` and `self-signed.key` (a
+new P-256 key, mode 0600), at the start or when HTTPS is turned on while it runs; with HTTPS off it makes none. It
+names `localhost`, 127.0.0.1, ::1 and the webroot webapp's `http-host` and `https-host` (not the machine's own name),
+is valid a year, and is made again within 30 days of its end, and again if its files are deleted, by a check once a day
+while HTTPS stays on. The HTTPS listener serves it at once, for every name and for a client that sends none, so setup
+and health checks need no HTTP port; browsers warn of it, and the System home lists it under Needs attention with a
+link to Certificates. Put a certificate in `runtime/cert`, or set a name up with ACME (below), and it gives way within
+seconds, without a restart: each name then gets its own certificate and a name with none gets a refused handshake, as
+before. Its files stay, unused and no longer renewed, and serve again if the other certificate goes; delete them if
+you like. A server behind a proxy that ends TLS sets `webapp-list/webapp[webroot]@https-listen-enabled` to `false`,
+and so makes none. Two production instances on one host now both try 8443: the second gets a Failed HTTPS row on
+System Home until its `https-listen-port` is changed or its HTTPS turned off. It is not made where a certificate file is there (one whose key the seal or an ACME row
+holds counts), it is never served by XMPP, TURN or SMTP, it is not in the certificate expiry readings and alert, gRPC
+stays plain h2c beside it as with no certificate, and an edge node does not pair with it: an edge node whose only
+certificate is the self-signed one takes no links until it restarts with another. With no certificate at all (the
+self-signed one could not be written, or a certificate there does not load) the HTTPS listener does not start until a
+name is set up with ACME or a certificate is added (seen within seconds, without a restart); HTTPS switched on
+(`webapp-list/webapp[webroot]@https-listen-enabled`, the default) with no certificate does not fail the start.
 
 **System › Certificates** lists the names this node answers (its own host, its sites' hosts, the SMTP host, the XMPP
 domain, an edge node's terminate hosts, the files in `runtime/cert`) and the certificate each is served: its issuer,
-its expiry and its file. A name with none gets no HTTPS.
+its expiry and its file. A name with none gets the self-signed certificate while it is in use, marked as such, and no
+HTTPS once a certificate is there; the screen says whether the self-signed one is in use.
 
 **From ACME.** Set up with ACME, on that screen, gets a name's certificate from an ACME authority: Let's Encrypt
 (`acme@directory-url`), its staging directory for a first try, or any other authority's directory URL. Nothing is ever
@@ -1150,10 +1172,12 @@ asked for a name nobody set up there.
   Set up first checks that the name's DNS has an address and that 443 there reaches this node; a router that cannot
   connect to its own public address fails the check, and the screen offers to order without it. The check takes up
   to about 20 seconds, and the screen waits for it.
-- **The first certificate.** A node with no certificate at all starts its HTTPS listener when a name is set up (on any
-  member of its cluster), and for the length of a check. Until a certificate is there it answers only the challenges
-  of names set up and refuses every other handshake, and serves once one is there. An edge node that started with no
-  certificate, or with HTTPS off, takes no links either: restart it once it has one.
+- **The first certificate.** A node that serves the self-signed certificate answers the challenges with it running,
+  and serves the name's own certificate in its place once the order has written it. A node with no certificate at all
+  starts its HTTPS listener when a name is set up (on any member of its cluster), and for the length of a check. Until
+  a certificate is there it answers only the challenges of names set up and refuses every other handshake, and serves
+  once one is there. An edge node that started with no certificate but the self-signed one, or with HTTPS off, takes
+  no links either: restart it once it has one.
 - **Behind an edge node.** For a passthrough host the challenge goes down the tunnel untouched, so the local node sets
   the name up on its own Certificates screen and gets its own certificate. For a terminate host the edge node sets it
   up on its own screen.
@@ -1960,9 +1984,9 @@ cluster as in [An edge cluster](#an-edge-cluster).
   refused. The front is then a single point for the links as well as the web: while it is down the local nodes'
   queue, delegated calls and replication stop too. Set an edge member's `edge@link-url` to a name at its own address
   instead (443 open on it) to keep the links up without the front.
-- **The edge members' first certificate.** An edge member with no certificate starts no link server (no EdgeServer,
-  no relay down), and an ACME standby listener takes no links, so a link name's first certificate cannot come through
-  the front. Give the edge cluster's own name (`webapp-list/webapp[webroot]@http-host`, its System app, with address records at the
+- **The edge members' first certificate.** An edge member with no certificate, or only the self-signed one it makes
+  for want of one, starts no link server (no EdgeServer, no relay down), and an ACME standby listener takes no links,
+  so a link name's first certificate cannot come through the front. Give the edge cluster's own name (`webapp-list/webapp[webroot]@http-host`, its System app, with address records at the
   members' own addresses) a certificate first: System › Certificates with ACME at a member, which answers the
   challenge on its own 443, or a copied one in `runtime/cert`. The `AcmeCertificate` rows are shared, so every member
   writes it. Pair the local nodes there, or at a link name once its certificate is set up the same way.

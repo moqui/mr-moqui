@@ -12,14 +12,19 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Certificates by ACME (plans/Edge-Node2.md §4.8, E15), on real servers in the test's own process.
+//! Certificates by ACME (plans/Edge-Node2.md §4.8, E15), on real servers in the test's own process, and the self-signed
+//! certificate of a server with none of its own (plans/Runtime-Config.md §3.3).
 //!
-//! A node with no certificate and no name set up has no HTTPS listener and asks no authority for anything. A name set
-//! up on System › Certificates starts the listener, which answers `acme-tls/1` only for a name with a challenge open
-//! (with its digest) and refuses every other handshake; the order goes to the authority (a stand-in that only takes
-//! the connection, so it fails) and its failure shows on the System home. A file put in `runtime/cert` shows on the
-//! screen beside the name set up. Through an edge node, a local node's passthrough name's challenge goes down the
-//! tunnel to the local node, which answers it, while the edge node answers its own terminate host's.
+//! A production server with nothing in `runtime/cert` makes a self-signed certificate when its HTTPS switch is on, at
+//! the start or when it is turned on, and its HTTPS listener serves it for any name at once; the System home lists it
+//! under Needs attention and System › Certificates marks it, and turned off it serves nobody. A node with a certificate
+//! whose key is not there yet (an ACME certificate before its row is read) makes none, has no HTTPS listener and asks
+//! no authority for anything. A name set up on System › Certificates starts the listener, which answers `acme-tls/1`
+//! only for a name with a challenge open (with its digest) and refuses every other handshake; the order goes to the
+//! authority (a stand-in that only takes the connection, so it fails) and its failure shows on the System home. A file
+//! put in `runtime/cert` shows on the screen beside the name set up. An edge node with only the self-signed certificate
+//! takes no links. Through an edge node, a local node's passthrough name's challenge goes down the tunnel to the local
+//! node, which answers it, while the edge node answers its own terminate host's.
 //!
 //! Real issuance (Let's Encrypt staging, then production) is a hand check (plans/Edge-Node2.md §2.1).
 
@@ -227,8 +232,68 @@ fn served(rt: &tokio::runtime::Runtime, address: SocketAddr, host: &str, alpn: &
     })
 }
 
+/// A PEM block of `label` around `der`.
+fn pem(label: &str, der: &[u8]) -> String {
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = text
+        .as_bytes()
+        .chunks(64)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect();
+    format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+/// A self-signed certificate for `name` and its key, PEM.
+fn certificate_for(name: &str) -> (String, String) {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec![name.to_string()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    (pem("CERTIFICATE", cert.der()), pem("PRIVATE KEY", &key.serialize_der()))
+}
+
 fn carries(cert: &[u8], digest: &[u8; 32]) -> bool {
     cert.windows(digest.len()).any(|window| window == digest)
+}
+
+/// Whether `cert` is the self-signed certificate a server makes for want of one, by its subject.
+fn self_signed(cert: &[u8]) -> bool {
+    const SUBJECT: &[u8] = b"MR Moqui self-signed certificate";
+    cert.windows(SUBJECT.len()).any(|window| window == SUBJECT)
+}
+
+/// The items of the System home's Needs attention on `gate`, as john.doe.
+fn attention(gate: &Gate) -> Vec<BTreeMap<String, Value>> {
+    let (attention, _) = call(gate, "moqui.tools.SystemHomeServices.get#SystemAttention", &[]);
+    let Some(Value::List(items)) = attention.get("items") else {
+        panic!("{attention:?}")
+    };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Value::Map(item) => Some(item.iter().map(|(key, value)| (key.clone(), value.clone())).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The item of `key` among `items`.
+fn item<'a>(items: &'a [BTreeMap<String, Value>], key: &str) -> Option<&'a BTreeMap<String, Value>> {
+    items
+        .iter()
+        .find(|item| item.get("key").map(to_plain_string).as_deref() == Some(key))
+}
+
+/// The HTTPS listener's row on `gate`'s System home.
+fn https_row(gate: &Gate) -> moqui_core::startup::State {
+    moqui_core::startup::report(gate.server.factory())
+        .entries()
+        .into_iter()
+        .find(|row| row.section == moqui_core::startup::Section::Listener && row.name == "HTTPS")
+        .expect("HTTPS's row")
+        .state
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -263,7 +328,10 @@ fn https_starts_for_a_name_set_up_with_acme_and_answers_only_its_challenge() {
     let (authority_port, asked) = stand_in_authority();
     let directory = format!("https://127.0.0.1:{authority_port}/directory");
     let https_port_text = https_port.to_string();
-    let gate = crate::common::start_with_conf_properties(
+    // a certificate whose key is not there, as an ACME certificate's is until its row is read: no self-signed one is
+    // made, and nothing loads
+    let (held_cert, _) = certificate_for("held.example.test");
+    let gate = crate::common::start_with_conf_files(
         "acme",
         None,
         "",
@@ -277,14 +345,19 @@ fn https_starts_for_a_name_set_up_with_acme_and_answers_only_its_challenge() {
             // the reachability check connects where the authority would, here the node's own HTTPS port
             ("moqui_conf__acme__challenge_port", &https_port_text),
         ],
+        &[("cert/held.example.test.crt", &held_cert)],
     );
     let https = SocketAddr::from(([127, 0, 0, 1], https_port));
     let rt = runtime();
 
-    // no certificate and no name set up: no listener, and nobody is asked for anything
+    // no certificate that loads and no name set up: no listener (it stands by), no self-signed certificate, and nobody
+    // is asked for anything
     assert!(gate.server.https_address().is_none());
     std::thread::sleep(Duration::from_millis(300));
     assert!(std::net::TcpStream::connect(https).is_err(), "no HTTPS listener");
+    assert!(!gate.runtime.join("cert/self-signed.crt").exists());
+    let row = https_row(&gate);
+    assert!(row.detail().contains("standing by"), "{row:?}");
     assert_eq!(asked.load(Ordering::SeqCst), 0, "no request to the authority");
 
     // a name that is not a DNS name, and terms not agreed, are refused
@@ -400,43 +473,19 @@ fn https_starts_for_a_name_set_up_with_acme_and_answers_only_its_challenge() {
         "no certificate yet, so no HTTPS for the name"
     );
 
-    // the failure shows on the System home
-    let (attention, _) = call(&gate, "moqui.tools.SystemHomeServices.get#SystemAttention", &[]);
-    let Some(Value::List(items)) = attention.get("items") else {
-        panic!("{attention:?}")
-    };
-    let acme_item = items.iter().find_map(|item| match item {
-        Value::Map(item) if item.get("key").map(to_plain_string).as_deref() == Some("acmeRenewal") => Some(item),
-        _ => None,
-    });
-    let acme_item = acme_item.unwrap_or_else(|| panic!("{items:?}"));
+    // the failure shows on the System home, and no self-signed certificate does
+    let items = attention(&gate);
+    let acme_item = item(&items, "acmeRenewal").unwrap_or_else(|| panic!("{items:?}"));
     assert_eq!(to_plain_string(&acme_item["severity"]), "critical");
     assert!(to_plain_string(&acme_item["text"]).contains("acme.example.test"));
+    assert!(item(&items, "selfSignedCertificate").is_none(), "{items:?}");
 
     // a file put in runtime/cert shows on the screen beside the name set up
-    let key = rcgen::KeyPair::generate().unwrap();
-    let cert = rcgen::CertificateParams::new(vec!["files.example.test".to_string()])
-        .unwrap()
-        .self_signed(&key)
-        .unwrap();
-    let pem = |label: &str, der: &[u8]| {
-        use base64::Engine as _;
-        let text = base64::engine::general_purpose::STANDARD.encode(der);
-        let lines: Vec<&str> = text
-            .as_bytes()
-            .chunks(64)
-            .map(|line| std::str::from_utf8(line).unwrap())
-            .collect();
-        format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
-    };
+    let (files_cert, files_key) = certificate_for("files.example.test");
     let dir = gate.runtime.join("cert");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("files.example.test.crt"), pem("CERTIFICATE", cert.der())).unwrap();
-    std::fs::write(
-        dir.join("files.example.test.key"),
-        pem("PRIVATE KEY", &key.serialize_der()),
-    )
-    .unwrap();
+    std::fs::write(dir.join("files.example.test.crt"), files_cert).unwrap();
+    std::fs::write(dir.join("files.example.test.key"), files_key).unwrap();
     let admin = crate::common::sign_in(gate.server.address(), "john.doe", "moqui");
     let request = crate::common::http_request("GET", "/System/Certificates", &[("Cookie", &admin)], "");
     let (status, _, page) = crate::common::exchange(gate.server.address(), &request);
@@ -453,6 +502,138 @@ fn https_starts_for_a_name_set_up_with_acme_and_answers_only_its_challenge() {
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
+}
+
+/// The answer of `CertificateServices.get#Certificates` on `gate`, as JSON.
+fn certificates(gate: &Gate) -> serde_json::Value {
+    let (out, errors) = call(gate, &format!("{SERVICES}.get#Certificates"), &[]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let fields: serde_json::Map<String, serde_json::Value> = out
+        .iter()
+        .map(|(name, value)| (name.clone(), moqui_lib::json::to_json(value)))
+        .collect();
+    serde_json::Value::Object(fields)
+}
+
+/// The self-signed certificate of a production server with nothing in `runtime/cert` (plans/Runtime-Config.md §3.3):
+/// none while HTTPS is off; HTTPS turned on while the server runs makes it, and serves it for any name at once, naming
+/// the configured host and not the machine's; its row, Needs attention and System › Certificates say so. Turned off
+/// again, HTTPS serves nobody, and neither Needs attention nor the screen says it is in use.
+#[test]
+fn the_self_signed_certificate_is_made_when_https_turns_on() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const HTTPS_ENABLED: &str = "webapp-list/webapp[webroot]@https-listen-enabled";
+    let https_port = crate::common::free_port();
+    let https_port_text = https_port.to_string();
+    // HTTPS off, as a test server's is unless the test names it
+    let gate = crate::common::start_with_conf_properties(
+        "acme-self-signed",
+        None,
+        "",
+        &[
+            (
+                "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port",
+                &https_port_text,
+            ),
+            (
+                "moqui_conf__webapp_list__webapp__WEBROOT__http_host",
+                "erp.example.test",
+            ),
+        ],
+    );
+    let https = SocketAddr::from(([127, 0, 0, 1], https_port));
+    let rt = runtime();
+    let file = gate.runtime.join("cert/self-signed.crt");
+    assert!(gate.server.https_address().is_none());
+    assert!(!file.exists(), "no key is made while HTTPS is off");
+    assert_eq!(certificates(&gate)["httpsState"], "off");
+
+    // turned on: made by that pass, and served at once
+    let factory = gate.server.factory();
+    factory.set_conf_value(HTTPS_ENABLED, Some("true"), false).unwrap();
+    wait_until(Duration::from_secs(10), "HTTPS on", || {
+        gate.server.https_address().is_some()
+    });
+    assert!(file.is_file() && gate.runtime.join("cert/self-signed.key").is_file());
+    for host in ["anything.example.test", "127.0.0.1"] {
+        let leaf = served(&rt, https, host, b"http/1.1").unwrap_or_else(|err| panic!("{host}: {err}"));
+        assert!(self_signed(&leaf), "{host}");
+        assert!(
+            leaf.windows(16).any(|window| window == b"erp.example.test"),
+            "the configured host"
+        );
+        let machine = moqui_host::logging::host_name();
+        assert!(
+            machine == "localhost" || !leaf.windows(machine.len()).any(|window| window == machine.as_bytes()),
+            "not the machine's name"
+        );
+    }
+    let row = https_row(&gate);
+    assert!(row.detail().contains("the self-signed certificate"), "{row:?}");
+    let items = attention(&gate);
+    let flagged = item(&items, "selfSignedCertificate").unwrap_or_else(|| panic!("{items:?}"));
+    assert_eq!(to_plain_string(&flagged["link"]), "/apps/system/Certificates");
+    let listed = certificates(&gate);
+    assert_eq!(listed["httpsState"], "selfSigned", "{listed}");
+    assert_eq!(listed["selfSigned"]["inUse"], true, "{listed}");
+    assert_eq!(listed["selfSigned"]["file"], "cert/self-signed.crt", "{listed}");
+    let host = listed["certificateList"]
+        .as_array()
+        .and_then(|list| list.iter().find(|entry| entry["hostName"] == "erp.example.test"))
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(host["certificate"]["matchKind"], "selfSigned", "{host}");
+
+    // turned off: it serves nobody, and nothing says it is in use
+    factory.set_conf_value(HTTPS_ENABLED, Some("false"), false).unwrap();
+    wait_until(Duration::from_secs(10), "HTTPS off", || {
+        gate.server.https_address().is_none()
+    });
+    let listed = certificates(&gate);
+    assert_eq!(listed["httpsState"], "off", "{listed}");
+    assert_eq!(listed["selfSigned"]["inUse"], false, "{listed}");
+    assert!(item(&attention(&gate), "selfSignedCertificate").is_none());
+}
+
+/// An edge node whose only certificate is the self-signed one it made (plans/Runtime-Config.md §3.3): its HTTPS
+/// listener serves the web with it, but the node takes no links, as with no certificate: a pairing handshake is refused
+/// and its row says the links wait for a restart with another certificate.
+#[cfg(feature = "edge")]
+#[test]
+fn an_edge_node_with_only_the_self_signed_certificate_takes_no_links() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let https_port = crate::common::free_port();
+    let https_port_text = https_port.to_string();
+    let gate = crate::common::start_with_conf_properties(
+        "acme-edge-self-signed",
+        None,
+        "",
+        &[
+            ("moqui_conf__instance__node_role", "front_edge"),
+            (
+                "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port",
+                &https_port_text,
+            ),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
+        ],
+    );
+    let https = SocketAddr::from(([127, 0, 0, 1], https_port));
+    let rt = runtime();
+    assert!(served(&rt, https, "localhost", b"http/1.1").is_ok_and(|leaf| self_signed(&leaf)));
+    let refused = served(&rt, https, "localhost", b"moqui-edge-pair/1");
+    assert!(
+        refused.is_err(),
+        "no pairing on the self-signed certificate: {refused:?}"
+    );
+    let row = https_row(&gate);
+    assert!(
+        row.detail()
+            .contains("edge links are taken after a restart, with a certificate other than the self-signed one"),
+        "{row:?}"
+    );
 }
 
 /// An order against an authority that checks the challenge as a real one does: the certificate is stored and written
@@ -658,7 +839,7 @@ fn the_edge_node_passes_a_passthrough_names_challenge_down_the_tunnel() {
     let (root, edge_cert, edge_key) = issued(&["localhost", TERM]);
     let local_port = crate::common::free_port().to_string();
     let edge_port = crate::common::free_port();
-    // the local node has no certificate at all
+    // the local node has no certificate of its own: it serves the self-signed one it made
     let local = crate::common::start_with_conf_properties(
         "acme-local",
         None,
@@ -735,8 +916,8 @@ fn the_edge_node_passes_a_passthrough_names_challenge_down_the_tunnel() {
         "the edge node answers its terminate host itself"
     );
     assert!(
-        served(&rt, edge_https, PASS, b"http/1.1").is_err(),
-        "the local node has no certificate for the name"
+        served(&rt, edge_https, PASS, b"http/1.1").is_ok_and(|leaf| self_signed(&leaf)),
+        "the local node has no certificate for the name: it answers with its self-signed one"
     );
     drop(dialer);
 }
@@ -835,7 +1016,7 @@ fn acceptance_certificates_for_an_edge_node_and_its_local_node() {
         ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
     ];
     local_properties.extend(acme);
-    // the local node has no certificate at all
+    // the local node has no certificate of its own: it serves the self-signed one it made
     let local = crate::common::start_with_conf_files(
         "acme-accept-local",
         None,
@@ -888,8 +1069,8 @@ fn acceptance_certificates_for_an_edge_node_and_its_local_node() {
         crate::edge_web::down(&edge, "local-e15")
     });
 
-    // a name with no certificate gets no HTTPS, and nobody is asked for one
-    assert!(served(&rt, edge_https, PASS, b"http/1.1").is_err());
+    // a passthrough name with no certificate gets the local node's self-signed one, and nobody is asked for one
+    assert!(served(&rt, edge_https, PASS, b"http/1.1").is_ok_and(|leaf| self_signed(&leaf)));
     assert_eq!(authority.orders.load(Ordering::SeqCst), 0);
 
     // from the screen: the edge node for its terminate host, the local node for its passthrough name

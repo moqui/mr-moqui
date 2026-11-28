@@ -153,6 +153,38 @@ certificate of its own, and is no longer used once one is installed or set up wi
 Needs attention with a link to Certificates. A self-signed certificate does not count as one for an edge node's
 pairing: that node still takes no links until it has a real certificate, as standby means today.
 
+As built (RC7-a): `tls::ensure_self_signed` writes `runtime/cert/self-signed.crt` and `self-signed.key` (a new P-256
+key, staged and renamed, mode 0600, never logged) when the directory has no certificate file of its own in any layout,
+and again when it does not load, is gone or is within 30 days of its end; it names `localhost`, 127.0.0.1, ::1 and the
+webroot webapp's `http-host` and `https-host` (not the machine's name, which a scanner would read), for a year. It runs
+only while HTTPS's switch is on: `CertStore::switch`, which the HTTPS entry's `wanted` calls before it asks what the
+store serves, makes it on the pass that finds the switch on (at boot or turned on live) or finds nothing to serve while
+it is on, and starts the daily check then, which acts only while the switch stays on; `tls::material` makes nothing,
+so the desktop node, a server behind a proxy and the test servers, with HTTPS off, write no key. A dev instance's
+store is `CertStore::new`, with no self-signed certificate. A certificate file whose key is not there counts as one, so an
+ACME certificate, whose key is held from its row only after the material is built, never causes a self-signed one; a
+file that holds no PEM certificate (`dhparam.pem`) does not count. `pair_names` leaves the pair out, so it is no name's
+own, is not in `certificate_expiries` (no expiry reading, gauge or alert), not in `pairs_in` (System › Certificates'
+names, ACME's "a file is there") and not named in the S4 key-file warning. Only the HTTPS listener's store
+(`CertStore::serving`; XMPP, TURN and SMTP keep `CertStore::new`) serves it, for every name and for a client that sends
+none, while no other pair loads; `CertStore::serves` (`Nothing`, `SelfSigned`, `Certificates`) replaces `is_empty`.
+HTTPS gets a third in-place mode, `HttpsMode::SelfSigned`, so a first start serves at once rather than stand by, and
+the certificate watch asks a pass whenever what the store serves changes, so the self-signed one gives way to a pair
+installed or written by ACME (its key held) within seconds and comes back if that pair goes. Its files are kept when it
+gives way, unused and not renewed: it then answers again if the other certificate goes, rather than leave the listener
+standing by, and the server never deletes files in `runtime/cert`; an operator may delete them. The edge link is given
+the store only when it serves a certificate of its own at boot, and then through `CertStore::without_self_signed`, so
+the pairing never resolves the self-signed one; its row adds that links are taken after a restart with another
+certificate. gRPC's own port serves TLS only with a certificate of its own (h2c beside the self-signed one, as with
+none), since a gRPC client checks what it is served. The port check plans HTTPS whenever it is on. `HttpsState` gets
+`SelfSigned`, which `setup#AcmeName` accepts and the new `CertificateServices.get#SelfSignedCertificate` reads (no key
+read) for the `selfSignedCertificate` warning of `get#SystemAttention`, linked to Certificates; `get#Certificates`
+answers `selfSigned` (file, expiry, `inUse`: the listener serves it, `HttpsState::SelfSigned`, and no other pair loads
+now), `httpsState`, `certificateFiles` and `ownCertificateLoads`, and serves a name with none of its own the self-signed
+pair while it is in use (`matchKind` `selfSigned`); the screen marks it as self-signed, says whether it is in use, not
+used (a certificate of its own loads) or not served (HTTPS not running), and says why the listener is not running:
+switched off, failed, a certificate there that does not load, or none.
+
 Turning HTTP on with a public bind and no proxy believed asks for a confirmation that names the risk (the dialog,
 the terminal and the operator socket), then starts, and stays under Needs attention while it is so. Set in the conf
 or the environment it starts with the same warning. Whether a boot refuses it is
