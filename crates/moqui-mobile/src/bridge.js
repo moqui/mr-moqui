@@ -356,22 +356,22 @@
                 return () => { const i = mediaListeners.indexOf(fn); if (i >= 0) mediaListeners.splice(i, 1); };
             }
         });
-        // the media relay (src/media.rs): the URL a media element of this page plays for a stream on one of `hosts`,
-        // so the app asks the host for bounded ranges (full speed) for it
-        const mediaRelay = (url, hosts) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || "")) +
-            "&hosts=" + encodeURIComponent((Array.isArray(hosts) ? hosts : [hosts]).map(String).join(","));
+        // the media relay (src/media.rs): the URL a media element of this page plays for a stream on one of the media
+        // hosts the account's server publishes, so the app asks the host for bounded ranges (full speed) for it
+        const mediaRelay = (url) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || ""));
         // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/Comms-Messaging.md §7.2 rule 7)
         window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, pushDelivers: true, location,
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
-            // a request to the web through the app (src/web.rs): https to the hosts named only, no cookies, no CORS;
-            // {status, headers: [[name, value]], body (text), url}. For a page that relays a sandboxed script's requests.
+            // a request to the web through the app (src/web.rs): https to the hosts the account's server publishes,
+            // no cookies, no CORS; {status, headers: [[name, value]], body (text), bodyBase64 (not text), url}. For a
+            // page that relays a sandboxed script's requests.
             webRequest: (given) => {
                 const req = given || {};
                 const headers = Object.entries(req.headers || {}).map(([name, value]) => [String(name), String(value)]);
                 return ask("web_request", { method: String(req.method || "GET"), url: String(req.url || ""), headers,
-                    body: req.body == null ? null : String(req.body), hosts: (Array.isArray(req.hosts) ? req.hosts : []).map(String) });
+                    body: req.body == null ? null : String(req.body) });
             },
             backToShell });
         // the way back to the shell: a small button over the server's page, but in a build with a start screen (its home)

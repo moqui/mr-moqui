@@ -778,27 +778,37 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
 }
 
 /// A server page's request to the web (`moquiDesktop.webRequest`): see the module's text. The main webview's server
-/// pages only (`moqui-app`), not the shell and not a frame (the host takes no IPC from frames).
+/// pages only (`moqui-app`), not the shell and not a frame (the host takes no IPC from frames), and the current
+/// account's page only: the hosts are those its server publishes (`ServerSync::web_hosts`), and an answer that comes
+/// after the page's account changed is dropped.
 /// The request is blocking (reqwest's blocking client has its own runtime), so it runs on a blocking thread: in an
 /// async worker that runtime would panic when it is dropped.
 #[tauri::command]
 pub(crate) async fn web_request(
+    app: AppHandle,
     webview: tauri::Webview,
     method: Option<String>,
     url: String,
     headers: Option<Vec<(String, String)>>,
     body: Option<String>,
-    hosts: Vec<String>,
 ) -> Result<crate::web::WebAnswer, String> {
     let page = webview.url().map_err(|err| err.to_string())?;
     if webview.label() != crate::host::MAIN || page.origin().ascii_serialization() != moqui_client_tauri::APP_ORIGIN {
         return Err("Not a server page".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let account = page_account(&app, &webview)?;
+    let (asking, handle) = (account.clone(), app.clone());
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        let hosts = moqui_client_tauri::state(&handle)?.core.server_sync_of(&asking).web_hosts;
         crate::web::request(method.as_deref().unwrap_or("GET"), &url, &headers.unwrap_or_default(), body.as_deref(), &hosts)
     })
     .await
-    .map_err(|err| format!("The web request stopped: {err}"))?
+    .map_err(|err| format!("The web request stopped: {err}"))??;
+    // the page went on to another account (a switch, a sign-out) while the request ran: not its answer
+    if page_account(&app, &webview).ok().as_deref() != Some(account.as_str()) {
+        return Err("The page's account changed".to_string());
+    }
+    Ok(answer)
 }
 
 /// A server page's media in the background (`moquiDesktop.media`, src/media.rs): `start`, `update` or `stop` the

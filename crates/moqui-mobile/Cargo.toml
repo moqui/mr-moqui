@@ -20,7 +20,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # The client of a remote server, as the desktop app's client mode, and the Tauri glue the desktop app shares.
 moqui-client = { path = "../moqui-client" }
 moqui-client-tauri = { path = "../moqui-client-tauri" }
-moqui-lib = { path = "../moqui-lib" }
+# http: PublicOnly, the resolver of the web request and the media relay (src/web.rs)
+moqui-lib = { path = "../moqui-lib", features = ["http"] }
 # The same Tauri as the desktop app; here on the wry runtime (the platform WebView), which tauri::mobile_entry_point
 # names.
 tauri = { version = "=3.0.0-alpha.6", features = ["unstable"] }

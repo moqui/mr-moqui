@@ -688,6 +688,50 @@ desktop app's (`bridge.rs` `secure_screen`) keeps the window out of screenshots 
 Windows, and a Linux desktop has no such member, where the viewer says a screenshot cannot be stopped (SEC-CLI-117). The app's store deletes
 disappearing messages at their time as the desktop's does ([Desktop-Client](Desktop-Client.md)).
 
+## Web requests and media of a server page
+
+A server page has four more members on `moquiDesktop` (`src/bridge.js`), checked in Rust and not in the page.
+
+- `webRequest({method, url, headers, body})` (the `web_request` command, `src/web.rs`): a request to the web through
+  the app, for a page that relays a sandboxed script's requests to an API that sends no CORS headers. It answers
+  `{status, headers: [[name, value]], body, bodyBase64, url}`: the body is text when its type is text, JSON or XML
+  and it is UTF-8, else `bodyBase64`. The host must be on the list the page's account's server publishes
+  (`server.features.webHosts` of `/qapps/clientConfig`, from the conf's `client-pages@web-hosts`). The page names
+  none, and an empty list allows nothing. The app keeps the list with the client config it last read for the account
+  (`ServerSync::web_hosts`, `moqui_client::sync::feeds::server_of`), so a conf change reaches a phone at its next read.
+  `*.example.com` takes the subdomains of example.com, not example.com
+  itself. Other limits:
+  - https on port 443, with no user or password in the URL;
+  - a name that resolves to an address that is not public is refused (loopback, private, link-local, CGNAT, ULA and
+    their IPv4-mapped forms; `moqui_lib::http::PublicOnly`), on every redirect too, and no proxy is used;
+  - GET, HEAD and POST only; no cookies either way, and no `Accept-Encoding`;
+  - each redirect is checked against the list again, at most 5. One to another host drops `Authorization` and the
+    page's own headers;
+  - 8 MiB each way, 30 s for the whole request, and at most 4 requests at once;
+  - the request is the account's (`page_account`): it is refused while a navigation is under way or when the page is
+    not the current account's, and its answer is dropped when the account changed while it ran.
+- `media.start(info)`, `media.update(info)`, `media.stop()` and `media.on(fn)` (the `media_session` command,
+  `src/media.rs`, `MediaPlayback.kt`): what plays, with `{title, artist, artworkUrl, playing, position, duration,
+  rate, hasNext, hasPrevious}`. `start` starts a foreground service of type `mediaPlayback`, with a `MediaSession` and
+  a media notification (artwork, title, artist, seek bar, play and pause, back and forward 10 s, and Next and Previous
+  for a page that plays a list). While it runs the activity does not pause the webview, so the audio and the page's
+  timers go on with the app in the background or the screen off. The notification's and the session's buttons come
+  back to `on(fn)` as `{action, position}` (`play`, `pause`, `stop`, `seekto`, `seekforward`, `seekbackward`,
+  `nexttrack`, `previoustrack`). The service stops at `stop()`, when the page goes, or when the app is swiped away.
+- `mediaRelay(url)`: the URL a media element of the page plays, `/__moqui-app/media?url=…` on the page's own origin.
+  Some media hosts send an open-ended range (`bytes=N-`) at about the media's own bit rate. The relay asks for at most
+  2 MiB of each range, which such a host sends at full speed. The host must be on the account's
+  `server.features.mediaHosts` (`client-pages@media-hosts`), with the web request's other checks: public addresses,
+  https on 443, each redirect checked, no cookies. The relay is same-origin to the page, so it hands on only media
+  (`audio/*`, `video/*`, an HLS or DASH list), and an answer that is not a success comes back as its status with no
+  body. It relays at most 4 ranges at once, and one more waits up to 5 s.
+- `openExternal(url)` also opens another app's own scheme (letters, digits, `+` and `-`, as `notes-app:`), never the
+  phone's files, scripts or intents. Its promise rejects when no app on the phone opens the link, so the page can
+  offer another way.
+
+A page's fullscreen (a video's fullscreen button, or `requestFullscreen`) shows over the activity in landscape with the
+system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClient.kt`).
+
 ## Known gaps (MT1)
 
 What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/Mobile-Desktop.md#android-track-md6)).
@@ -704,12 +748,18 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   for a server with one.
 - The emulator image's WebView (133) is below the 141 encrypted calls need: the ring screen says so, and the page
   refuses such a call.
+- A media notification's artwork is fetched from any https host the page names (`MediaPlayback.kt`), not only the
+  account's media hosts and with no address check. The fetch is blind (the page never reads it) and bounded (4 MiB,
+  10 s, no redirects), but it reaches the phone's network.
+- `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
+  scheme would in a browser that asks no question.
 
 ## Tests
 
 - `cd crates/moqui-mobile && cargo test`: the page check, where a navigation goes, the
-  sealed key store, the schemes' redirect and `fetch` handling, the build's conf, the bridge's split by origin, and live
-  location's ask from the page and its reports through a stand-in poster (`location_tests.rs`).
+  sealed key store, the schemes' redirect and `fetch` handling, the build's conf, the bridge's split by origin, live
+  location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
+  and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
 - `scripts/check-android.sh`: clippy for both Android targets.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests

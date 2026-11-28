@@ -30,16 +30,21 @@
 //! control characters; the artwork is an https URL with a host and no user or password, else none; the numbers are
 //! finite and not negative. Only a server page (`moqui-app`) in the main webview may ask (`commands::media_session`).
 //!
-//! **The media relay** ([`RELAY_PATH`], `moquiDesktop.mediaRelay(url, hosts)`): some media hosts send an open-ended
+//! **The media relay** ([`RELAY_PATH`], `moquiDesktop.mediaRelay(url)`): some media hosts send an open-ended
 //! range (`Range: bytes=N-`, what `<video>` and `<audio>` ask) at about the media's own bit rate, too slow for a
 //! faster speed or a deep buffer, and a bounded one at full speed. A media element of the server page plays
-//! `/__moqui-app/media?url=…&hosts=…` instead: the app asks the host for at most [`RELAY_CHUNK`] bytes of each range
-//! and answers 206 with that part; the element asks again for the rest. The checks are the web request's
-//! (src/web.rs): https on 443, a DNS host on the page's allow-list, each redirect checked again, no cookies either way.
-//! Only the `Range` header goes to the host, and only the media headers come back.
+//! `/__moqui-app/media?url=…` instead: the app asks the host for at most [`RELAY_CHUNK`] bytes of each range and
+//! answers 206 with that part; the element asks again for the rest. The checks are the web request's (src/web.rs):
+//! a host on the list the page's account's server publishes (`server.features.mediaHosts`, the conf's
+//! `client-pages@media-hosts`), public addresses only, https on 443, each redirect checked again, no cookies either
+//! way, one deadline for each range. The relay is on the page's own origin, so the page could read what it answers:
+//! it answers only media (an `audio/` or `video/` type, an HLS or DASH list), so it is not a reader of the hosts'
+//! other pages, and an answer that is not a success comes back with its status and no body. Only the `Range` header
+//! goes to the host, and only the media headers come back. At most [`RELAY_AT_ONCE`] ranges are asked at a time; one
+//! more waits up to [`RELAY_WAIT`] for its turn, then is refused (503).
 
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::http::{Response, StatusCode};
@@ -106,7 +111,9 @@ pub(crate) fn action(given: &str) -> Result<&'static str, String> {
 
 /// A text the notification shows: no control characters, at most [`TEXT_MAX`]; none when empty.
 fn text(given: Option<&str>) -> Option<String> {
-    given.map(|t| crate::commands::clip(t, TEXT_MAX)).filter(|t| !t.is_empty())
+    given
+        .map(|t| crate::commands::clip(t, TEXT_MAX))
+        .filter(|t| !t.is_empty())
 }
 
 /// The artwork's URL, if it is https with a host and no user or password.
@@ -116,7 +123,11 @@ pub(crate) fn artwork(given: Option<&str>) -> Option<String> {
         return None;
     }
     let url = Url::parse(given).ok()?;
-    if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() || url.password().is_some() {
+    if url.scheme() != "https"
+        || url.host_str().is_none_or(str::is_empty)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return None;
     }
     Some(url.to_string())
@@ -146,56 +157,112 @@ pub(crate) fn state(info: &MediaInfo) -> MediaState {
 /// What a notification's or the session's button tells the page: the script for `moquiDesktop.media.on`'s listeners,
 /// or none for an action that is not one. `position` is in seconds, for `seekto`.
 pub(crate) fn action_script(what: &str, position: Option<f64>) -> Option<String> {
-    const PAGE_ACTIONS: &[&str] = &["play", "pause", "stop", "seekto", "seekforward", "seekbackward", "nexttrack", "previoustrack"];
+    const PAGE_ACTIONS: &[&str] = &[
+        "play",
+        "pause",
+        "stop",
+        "seekto",
+        "seekforward",
+        "seekbackward",
+        "nexttrack",
+        "previoustrack",
+    ];
     if !PAGE_ACTIONS.contains(&what) {
         return None;
     }
     let position = position.filter(|n| n.is_finite() && *n >= 0.0);
     let event = serde_json::json!({ "action": what, "position": position });
-    Some(format!("window.__moquiMediaAction && window.__moquiMediaAction({event})"))
+    Some(format!(
+        "window.__moquiMediaAction && window.__moquiMediaAction({event})"
+    ))
 }
 
 /// The path on the app origin of the media relay, the host's own, never forwarded to the server.
 pub(crate) const RELAY_PATH: &str = "/__moqui-app/media";
 /// The most bytes of one relayed range.
 pub(crate) const RELAY_CHUNK: u64 = 2 * 1024 * 1024;
+/// The most ranges relayed at a time.
+pub(crate) const RELAY_AT_ONCE: usize = 4;
+/// How long a range waits for its turn when [`RELAY_AT_ONCE`] are under way.
+pub(crate) const RELAY_WAIT: Duration = Duration::from_secs(5);
 const RELAY_TIMEOUT_SECONDS: u64 = 30;
 
+static RELAY_SLOTS: crate::web::Slots = crate::web::Slots::new(RELAY_AT_ONCE);
+
+/// The range asked of the host for an element's `Range` header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Range {
+    /// `bytes=A-B`: from A to B, both in.
+    From(u64, u64),
+    /// `bytes=-N`: the last N bytes.
+    Last(u64),
+}
+
+impl Range {
+    /// The `Range` header for the host.
+    pub(crate) fn header(self) -> String {
+        match self {
+            Self::From(from, to) => format!("bytes={from}-{to}"),
+            Self::Last(count) => format!("bytes=-{count}"),
+        }
+    }
+
+    /// The most bytes of the answer.
+    pub(crate) fn most(self) -> u64 {
+        match self {
+            Self::From(from, to) => to - from + 1,
+            Self::Last(count) => count,
+        }
+    }
+}
+
 /// The range to ask the host for, from the element's `Range` header: `bytes=A-B` or `bytes=A-`, at most
-/// [`RELAY_CHUNK`] bytes from A; from 0 for no header, a suffix range or more than one range.
-pub(crate) fn bounded_range(header: Option<&str>) -> (u64, u64) {
+/// [`RELAY_CHUNK`] bytes from A; `bytes=-N`, the last N, at most [`RELAY_CHUNK`]; from 0 for no header, a header
+/// that is not one of these, or more than one range.
+pub(crate) fn bounded_range(header: Option<&str>) -> Range {
     let asked = header
         .and_then(|h| h.trim().strip_prefix("bytes="))
         .filter(|r| !r.contains(','))
         .and_then(|r| {
             let (from, to) = r.split_once('-')?;
+            if from.trim().is_empty() {
+                let count: u64 = to.trim().parse().ok().filter(|count| *count > 0)?;
+                return Some(Range::Last(count.min(RELAY_CHUNK)));
+            }
             let from: u64 = from.trim().parse().ok()?;
             let to = match to.trim() {
                 "" => None,
                 to => Some(to.parse::<u64>().ok().filter(|to| *to >= from)?),
             };
-            Some((from, to))
+            let last = from.saturating_add(RELAY_CHUNK - 1);
+            Some(Range::From(from, to.map_or(last, |to| to.min(last))))
         });
-    let (from, to) = asked.unwrap_or((0, None));
-    let last = from.saturating_add(RELAY_CHUNK - 1);
-    (from, to.map_or(last, |to| to.min(last)))
+    asked.unwrap_or(Range::From(0, RELAY_CHUNK - 1))
 }
 
-/// The relay's target from its query: `url` on a host of `hosts` (comma-separated), checked as a web request's; and
-/// the checked hosts, for the redirects.
-pub(crate) fn relay_target(query: &str) -> Result<(Url, Vec<String>), String> {
-    let mut url = None;
-    let mut hosts = Vec::new();
-    for (name, value) in tauri::Url::parse(&format!("http://x/?{query}")).map_err(|err| err.to_string())?.query_pairs() {
-        match name.as_ref() {
-            "url" => url = Some(value.into_owned()),
-            "hosts" => hosts.extend(value.split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty())),
-            _ => {}
-        }
-    }
-    let allowed = crate::web::host_list(&hosts)?;
-    let url = crate::web::allowed_url(&url.ok_or("No url")?, &allowed)?;
-    Ok((url, allowed))
+/// Whether an answer of the content type `content_type` is media the relay hands on: audio, video, or an HLS or DASH
+/// list.
+pub(crate) fn media_type(content_type: Option<&str>) -> bool {
+    let Some(given) = content_type else { return false };
+    let essence = given.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    essence.starts_with("audio/")
+        || essence.starts_with("video/")
+        || matches!(
+            essence.as_str(),
+            "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "application/dash+xml" | "application/mp4"
+        )
+}
+
+/// The relay's target from its query's `url`, checked as a web request's against `allowed`, the account's checked
+/// media hosts.
+pub(crate) fn relay_target(query: &str, allowed: &[String]) -> Result<Url, String> {
+    let url = tauri::Url::parse(&format!("http://x/?{query}"))
+        .map_err(|err| err.to_string())?
+        .query_pairs()
+        .find(|(name, _)| name == "url")
+        .map(|(_, value)| value.into_owned())
+        .ok_or("No url")?;
+    crate::web::allowed_url(&url, allowed)
 }
 
 fn relay_plain(status: StatusCode, text: &str) -> Response<Vec<u8>> {
@@ -207,15 +274,20 @@ fn relay_plain(status: StatusCode, text: &str) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-/// The relay's answer to a media element's request (blocking: the scheme answers off the main thread).
-pub(crate) fn relay(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let (target, allowed) = match relay_target(request.uri().query().unwrap_or("")) {
+/// The relay's answer to a media element's request, for the page's account's media hosts `hosts` (blocking: the
+/// scheme answers off the main thread).
+pub(crate) fn relay(request: &tauri::http::Request<Vec<u8>>, hosts: &[String]) -> Response<Vec<u8>> {
+    let target = crate::web::host_list(hosts)
+        .and_then(|allowed| relay_target(request.uri().query().unwrap_or(""), &allowed).map(|url| (url, allowed)));
+    let (target, allowed) = match target {
         Ok(target) => target,
         Err(err) => return relay_plain(StatusCode::BAD_REQUEST, &err),
     };
-    let range = request.headers().get("range").and_then(|v| v.to_str().ok());
-    let (from, to) = bounded_range(range);
-    match relay_fetch(target, &allowed, from, to) {
+    let Some(_slot) = RELAY_SLOTS.take_within(RELAY_WAIT) else {
+        return relay_plain(StatusCode::SERVICE_UNAVAILABLE, "The relay is busy");
+    };
+    let range = bounded_range(request.headers().get("range").and_then(|v| v.to_str().ok()));
+    match relay_fetch(target, &allowed, range) {
         Ok(response) => response,
         Err(err) => {
             log::debug!("Media relay: {err}");
@@ -224,27 +296,16 @@ pub(crate) fn relay(request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>
     }
 }
 
-fn relay_fetch(mut url: Url, allowed: &[String], from: u64, to: u64) -> Result<Response<Vec<u8>>, String> {
-    // one client for every range: its connections stay open, so a range does not wait for a new TLS handshake.
-    // An idle connection closes after a few seconds: after a network change an old one can be dead, and a
-    // request on it waits for the full timeout.
-    static CLIENT: std::sync::OnceLock<Result<reqwest::blocking::Client, String>> = std::sync::OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            reqwest::blocking::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(RELAY_TIMEOUT_SECONDS))
-                .connect_timeout(Duration::from_secs(10))
-                .pool_idle_timeout(Duration::from_secs(5))
-                .build()
-                .map_err(|err| format!("HTTP client: {err}"))
-        })
-        .as_ref()
-        .map_err(Clone::clone)?;
+fn relay_fetch(mut url: Url, allowed: &[String], range: Range) -> Result<Response<Vec<u8>>, String> {
+    // one client for every range (the web request's): its connections stay open, so a range does not wait for a new
+    // TLS handshake
+    let client = crate::web::client()?;
+    let deadline = Instant::now() + Duration::from_secs(RELAY_TIMEOUT_SECONDS);
     for _ in 0..=crate::web::REDIRECTS_MAX {
         let response = client
             .get(url.clone())
-            .header("range", format!("bytes={from}-{to}"))
+            .header("range", range.header())
+            .timeout(crate::web::time_left(deadline, Instant::now())?)
             .send()
             .map_err(|err| err.without_url().to_string())?;
         let status = response.status();
@@ -254,14 +315,33 @@ fn relay_fetch(mut url: Url, allowed: &[String], from: u64, to: u64) -> Result<R
                 .get(reqwest::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
                 .ok_or("A redirect with no location")?;
-            let next = url.join(location).map_err(|err| format!("A redirect to no URL: {err}"))?;
+            let next = url
+                .join(location)
+                .map_err(|err| format!("A redirect to no URL: {err}"))?;
             url = crate::web::allowed_url(next.as_str(), allowed)?;
             continue;
         }
-        let header = |name: reqwest::header::HeaderName| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        // an answer that is not media is not handed on: its status only
+        if !status.is_success() {
+            return Response::builder()
+                .status(status.as_u16())
+                .header("Cache-Control", "no-store")
+                .body(Vec::new())
+                .map_err(|err| err.to_string());
+        }
+        let header = |name: reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
         let content_type = header(reqwest::header::CONTENT_TYPE);
+        if !media_type(content_type.as_deref()) {
+            return Ok(relay_plain(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Not media"));
+        }
         let content_range = header(reqwest::header::CONTENT_RANGE);
-        let limit = to - from + 1;
+        let limit = range.most();
         let mut bytes = Vec::new();
         response
             .take(limit + 1)
