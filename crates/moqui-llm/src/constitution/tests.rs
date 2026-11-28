@@ -152,6 +152,52 @@ fn the_shipped_default_is_complete_in_english_spanish_and_chinese() {
 }
 
 #[test]
+fn the_reading_view_has_the_groups_and_levels_and_the_notes_only_for_editors() {
+    let doc = shipped();
+    let dir = std::env::temp_dir().join(format!("constitution-reading-{}", std::process::id()));
+    let policy = origins::load(&dir);
+    let as_json = |view: std::collections::BTreeMap<String, moqui_lib::object::Value>| -> Value {
+        view.into_iter()
+            .map(|(key, value)| (key, moqui_lib::json::to_json(&value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let reader = as_json(super::services::reading_view(&doc, "es", &policy, false));
+    let groups: Vec<(&str, &str)> = reader["groupList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| (group["groupId"].as_str().unwrap(), group["title"].as_str().unwrap()))
+        .collect();
+    assert_eq!(groups[0], ("standing", "Igualdad y libre elección"));
+    assert_eq!(groups.len(), 4);
+    let rules = reader["ruleList"].as_array().unwrap();
+    assert_eq!(
+        (rules[1]["ruleId"].as_str(), rules[1]["groupId"].as_str()),
+        (Some("C02"), Some("standing"))
+    );
+    assert_eq!(rules[1]["enforcement"], json!("hold"));
+    assert_eq!(rules[0]["enforcement"], json!("note"));
+    assert_eq!(reader["fallbackCount"], json!(0));
+    // a reader gets neither the agent instructions nor the application notes
+    assert!(rules
+        .iter()
+        .all(|rule| rule.get("instructions").is_none() && rule.get("applicationList").is_none()));
+    let editor = as_json(super::services::reading_view(&doc, "en", &policy, true));
+    let notes = &editor["ruleList"][6]["applicationList"];
+    assert_eq!(editor["ruleList"][6]["ruleId"], json!("C07"));
+    assert_eq!(notes[0]["domain"], json!("dev"));
+    assert_eq!(
+        notes[0]["text"],
+        json!("Run the build and tests before saying a change works.")
+    );
+    // a rule that names no level reads as it holds, as an agent reads it
+    let unnamed = as_json(super::services::reading_view(&small(), "en", &policy, false));
+    assert_eq!(unnamed["ruleList"][0]["enforcement"], json!("hold"));
+    assert_eq!(unnamed["groupList"], json!([]));
+}
+
+#[test]
 fn validation_names_each_field_and_reason() {
     let mut doc = small();
     doc["schemaVersion"] = json!(2);

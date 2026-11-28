@@ -73,8 +73,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="provenanceLocale"/>
             <parameter name="instructions"/>
             <parameter name="instructionsLocale"/>
+            <parameter name="groupList" type="List"><description>The document's groups in order: groupId, title,
+                titleLocale; a rule names its group by groupId</description></parameter>
             <parameter name="ruleCount" type="Integer"/>
-            <parameter name="ruleList" type="List"/>
+            <parameter name="ruleList" type="List"><description>Each rule: ruleId, groupId, enforcement (hold or note;
+                hold when the rule names none), title, description, their locales and referenceList; for an editor also
+                instructions and applicationList (domain, text, textLocale)</description></parameter>
             <parameter name="fallbackCount" type="Integer"/>
             <parameter name="originsTrusted" type="List"/>
             <parameter name="documentText"/>
@@ -233,6 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="titleLocale"/>
             <parameter name="provenance"/>
             <parameter name="provenanceLocale"/>
+            <parameter name="groupList" type="List"/>
             <parameter name="ruleCount" type="Integer"/>
             <parameter name="ruleList" type="List"/>
             <parameter name="fallbackCount" type="Integer"/>

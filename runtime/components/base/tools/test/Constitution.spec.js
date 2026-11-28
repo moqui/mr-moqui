@@ -118,11 +118,16 @@ feature("the trusted origins take exact https origins with the revision they wer
     }
 })
 
-feature("System › Constitution › Rules renders the rules in qvt and in tui", {
+feature("System › Constitution › Rules renders the rules under their groups, with their levels, in qvt and in tui", {
     when() { return {qvt: render("Constitution/Rules", "qvt"), tui: render("Constitution/Rules", "tui")} },
     then({qvt, tui}) {
         qvt.errors == "" && tui.errors == ""
         qvt.output.includes("m-constitution-view") && qvt.output.includes("C13")
-        tui.output.includes("C01 — ")
+        // the view gets the groups and each rule's group and level, never the agent instructions
+        qvt.output.includes("&quot;groupId&quot;:&quot;standing&quot;") && qvt.output.includes("&quot;enforcement&quot;:&quot;hold&quot;")
+        !qvt.output.includes("&quot;instructions&quot;")
+        tui.output.includes("C01 — ") && tui.output.includes("Equal standing and choice")
+        tui.output.includes("C02 — Protect free and informed choice. [Hold]") && tui.output.includes("C01 — Meet every person as an equal. [Note]")
+        tui.output.includes("Hold: An agent leaves an action that goes against this rule undone")
     }
 })

@@ -71,3 +71,32 @@ test("a chat link opens the dialog only when it is exactly one of its run's trus
     await constitution.runReferences("R9");
     assert.equal(calls.length, before, "a run's references are read once");
 });
+
+test("the rules read in runs under their groups' headings, in rule order, and each level has its meaning", () => {
+    const doc = {
+        groupList: [{ groupId: "standing", title: "Equal standing" }, { groupId: "truth", title: "Truth", titleLocale: "en" }],
+        ruleList: [
+            { ruleId: "C01", groupId: "standing", enforcement: "note" },
+            { ruleId: "C02", groupId: "standing", enforcement: "hold" },
+            { ruleId: "C03", groupId: "truth", enforcement: "hold" },
+            { ruleId: "C04" },
+            { ruleId: "C05", groupId: "gone" },
+            { ruleId: "C06", groupId: "standing" },
+        ],
+    };
+    const sections = constitution.sections(doc);
+    assert.deepEqual(sections.map((section) => [section.title, section.rules.map((rule) => rule.ruleId)]), [
+        ["Equal standing", ["C01", "C02"]],
+        ["Truth", ["C03"]],
+        // a rule with no group, or one the document does not have, is under no heading
+        [null, ["C04", "C05"]],
+        // a group named again after another is a heading again, where its rule is
+        ["Equal standing", ["C06"]],
+    ]);
+    assert.equal(sections[1].titleLocale, "en");
+    assert.deepEqual(constitution.sections({ ruleList: [{ ruleId: "C01" }] }).map((section) => section.title), [null]);
+    assert.deepEqual(constitution.sections(null), []);
+    assert.deepEqual(Object.keys(constitution.levels), ["hold", "note"]);
+    assert.ok(constitution.levels.hold.meaning.includes("name the rule"));
+    assert.match(constitution.levels.note.label, /^Note##/);
+});
