@@ -411,6 +411,8 @@ pub static CATALOG: &[Unit] = &[
     // the settings of basic-comms and demo, set in their MoquiConf.xml (plans/archive/Conf-Paths.md §6.27)
     single("comms", Class::Live),
     single("demo", Class::Live),
+    // Agent Code's node settings, set in its MoquiConf.xml (plans/agent-code/10-Web-UI.md §9.5)
+    single("agent-code", Class::Live),
     single("pass-authority", Class::Live)
         .attrs(&[("grpc-enabled", LISTENER), ("grpc-insecure", LISTENER)])
         .children(&[keyed("client", &["id"], Class::Live).secrets(&[("secret", Secret::Kept)])]),

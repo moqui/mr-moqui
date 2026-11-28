@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{capabilities, new_id, read_file, valid, write_file};
+use super::{capabilities, machine_of, new_id, read_file, valid, write_file};
 
 #[test]
 fn a_new_id_is_valid_and_the_cache_file_round_trips() {
@@ -32,4 +32,11 @@ fn only_built_capabilities_answer_true() {
     let caps = capabilities();
     assert_eq!(caps.get("shellStream"), Some(&serde_json::json!(true)));
     assert_eq!(caps.get("pullRequests"), Some(&serde_json::json!(false)));
+}
+
+#[test]
+fn the_machine_kind_is_one_of_four_and_empty_is_server() {
+    assert_eq!(machine_of(""), Some("server"));
+    assert_eq!(machine_of(" laptop "), Some("laptop"));
+    assert_eq!(machine_of("mainframe"), None);
 }

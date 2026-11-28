@@ -181,12 +181,29 @@ pub fn capabilities() -> Map<String, serde_json::Value> {
         .collect()
 }
 
-/// The machine kind: `MOQUI_AGENT_CODE_MACHINE` (server, cloud, desktop, laptop), else server.
-fn machine() -> String {
-    std::env::var("MOQUI_AGENT_CODE_MACHINE")
-        .ok()
-        .filter(|kind| matches!(kind.as_str(), "server" | "cloud" | "desktop" | "laptop"))
-        .unwrap_or_else(|| "server".to_string())
+/// The conf setting of the machine kind (the component's MoquiConf.xml).
+pub const MACHINE_KIND: &str = "agent-code@machine-kind";
+
+/// The machine kind of a `machine-kind` value: server, cloud, desktop or laptop; empty is server, and another value
+/// `None`.
+#[must_use]
+pub fn machine_of(value: &str) -> Option<&'static str> {
+    match value.trim() {
+        "" | "server" => Some("server"),
+        "cloud" => Some("cloud"),
+        "desktop" => Some("desktop"),
+        "laptop" => Some("laptop"),
+        _ => None,
+    }
+}
+
+/// The machine kind: [`MACHINE_KIND`], else server; a value that is not a kind is logged as an error.
+fn machine() -> &'static str {
+    let value = moqui_core::context::conf_env::setting(MACHINE_KIND);
+    machine_of(&value).unwrap_or_else(|| {
+        tracing::error!("{MACHINE_KIND} is \"{value}\", not server, cloud, desktop or laptop; read as server");
+        "server"
+    })
 }
 
 fn arch() -> &'static str {

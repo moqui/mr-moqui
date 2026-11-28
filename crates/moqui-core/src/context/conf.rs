@@ -450,6 +450,8 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         // the settings of basic-comms and demo, from their MoquiConf.xml
         "comms",
         "demo",
+        // Agent Code's node settings, from its MoquiConf.xml (plans/agent-code/10-Web-UI.md §9.5)
+        "agent-code",
         "ssh-server",
         "terminal",
         "git-server",

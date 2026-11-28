@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="seal"/>
                 <xs:element minOccurs="0" ref="comms"/>
                 <xs:element minOccurs="0" ref="demo"/>
+                <xs:element minOccurs="0" ref="agent-code"/>
                 <xs:element minOccurs="0" ref="acme"/>
                 <xs:element minOccurs="0" ref="client-sync"/>
                 <xs:element minOccurs="0" ref="client-pages"/>
@@ -2725,6 +2726,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="app-root" type="xs:string" default="/qapps/BasicComms"><xs:annotation><xs:documentation>Where
                 links to the Comms screens go in notifications, mail and push: an app that mounts the BasicComms screens
                 under its own root (IronStone BOSS: /qapps/Comms) sets it to that root.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="agent-code">
+        <xs:annotation><xs:documentation>The agent-code component's settings for a node, set in its MoquiConf.xml
+            (plans/agent-code/10-Web-UI.md section 9.5). Its on and off switch is not here: it is the webroot's /agentws
+            endpoint.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="machine-kind" type="xs:string" default=""><xs:annotation><xs:documentation>What this
+                node is, as the descriptor's platform.machine tells a client: server, cloud, desktop or laptop; empty is
+                server. Another value is logged as an error and read as server.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="demo">
