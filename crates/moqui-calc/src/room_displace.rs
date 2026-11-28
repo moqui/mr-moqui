@@ -59,28 +59,34 @@ fn moves(sheet: u32, before: usize, after: usize) -> Vec<DisplaceData> {
     steps
 }
 
-/// A parser over the room's workbook as it is now, and the displacements to put the taken formulas through.
+/// A parser over the room's workbook as it is now, with a sheet of its own to read the formulas on, and the
+/// displacements to put the taken formulas through.
 struct Mover<'a> {
     parser: Parser<'a>,
     steps: Vec<DisplaceData>,
-    /// The sheets' names, each a data sheet or not.
-    sheets: Vec<(String, bool)>,
+    /// The sheet the formulas are read on: none of the workbook's (`scratch_sheet`).
+    scratch: String,
+}
+
+/// A sheet name none of `names` is, which a formula is read on: an unqualified reference is then on no data sheet, as
+/// a restored cell's never is, and the displacement leaves it; a reference to a data sheet names it.
+fn scratch_sheet(names: &[String]) -> String {
+    let taken = |name: &str| names.iter().any(|found| found.eq_ignore_ascii_case(name));
+    (0..)
+        .map(|at| format!("CalcGridUndo{at}"))
+        .find(|name| !taken(name))
+        .expect("an unbounded range holds a name no sheet has")
 }
 
 impl Mover<'_> {
-    /// `text` (a cell's content as typed) at a cell of sheet `sheet`, moved, or None when it is no formula, moves
-    /// nothing, or is not one the parser gives back as it was taken.
-    fn moved(&mut self, text: &str, sheet: u32, row: i32, column: i32) -> Option<String> {
+    /// `text` (a cell's content as typed) at a cell, moved, or None when it is no formula, moves nothing, or is not
+    /// one the parser gives back as it was taken. It is read on the scratch sheet, not the step's: the step's place
+    /// may hold another sheet now (a deleted sheet's steps, its place since taken by a data sheet or by none), and an
+    /// unqualified reference is on the restored cell's own sheet, never a data sheet, whichever that is.
+    fn moved(&mut self, text: &str, row: i32, column: i32) -> Option<String> {
         let body = text.strip_prefix('=')?;
-        // the cell's own sheet, which an unqualified reference is on: a data sheet's cells are never restored, and a
-        // place no sheet has now (a deleted sheet's steps) is read on any other sheet, whose cells no step moves
-        let name = match self.sheets.get(sheet as usize) {
-            Some((_, true)) => return None,
-            Some((name, false)) => name.clone(),
-            None => self.sheets.iter().find(|(_, data)| !data)?.0.clone(),
-        };
         let context = CellReferenceRC {
-            sheet: name,
+            sheet: self.scratch.clone(),
             row,
             column,
         };
@@ -100,17 +106,12 @@ impl Mover<'_> {
     /// Move the formulas of one undo step, in place.
     fn step(&mut self, step: &mut Json) {
         let int = |key: &str| step[key].as_i64().and_then(|at| i32::try_from(at).ok());
-        let Some(sheet) = step["sheet"].as_u64().and_then(|sheet| u32::try_from(sheet).ok()) else {
-            return;
-        };
         match step["op"].as_str().unwrap_or_default() {
             "input" => {
                 let (Some(row), Some(column)) = (int("row"), int("column")) else {
                     return;
                 };
-                let moved = step["value"]
-                    .as_str()
-                    .and_then(|text| self.moved(text, sheet, row, column));
+                let moved = step["value"].as_str().and_then(|text| self.moved(text, row, column));
                 if let Some(moved) = moved {
                     step["value"] = Json::String(moved);
                 }
@@ -128,9 +129,7 @@ impl Mover<'_> {
                         let (Ok(r), Ok(c)) = (i32::try_from(r), i32::try_from(c)) else {
                             continue;
                         };
-                        let moved = cell
-                            .as_str()
-                            .and_then(|text| self.moved(text, sheet, top + r, left + c));
+                        let moved = cell.as_str().and_then(|text| self.moved(text, top + r, left + c));
                         if let Some(moved) = moved {
                             *cell = Json::String(moved);
                         }
@@ -164,20 +163,16 @@ impl Room {
         if steps.is_empty() || self.inverses.is_empty() {
             return;
         }
-        let sheets: Vec<(String, bool)> = names
-            .iter()
-            .map(|name| {
-                let data = self.data_rows.iter().any(|(data, _)| data.eq_ignore_ascii_case(name));
-                (name.clone(), data)
-            })
-            .collect();
+        let scratch = scratch_sheet(&names);
+        let mut sheets = names;
+        sheets.push(scratch.clone());
         let mut parser = new_parser_english(
-            names,
+            sheets,
             model.workbook.get_defined_names_with_scope(),
             model.workbook.tables.clone(),
         );
         parser.set_named_functions(model.workbook.get_named_functions_with_scope());
-        let mut mover = Mover { parser, steps, sheets };
+        let mut mover = Mover { parser, steps, scratch };
         for inverse in self.inverses.values_mut() {
             for step in inverse.iter_mut() {
                 mover.step(step);

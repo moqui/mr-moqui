@@ -641,3 +641,31 @@ fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now
     assert_eq!(room.cell_content(1, 3, 1).unwrap(), "=A1+A2");
     assert_eq!(room.model().get_formatted_cell_value(1, 3, 1).unwrap(), "650");
 }
+
+/// A deleted sheet's steps move with the data too, though its place now holds the data sheet and no other sheet is
+/// left: Report, before Orders, is deleted, the data grows, and its undo types Report's formula back over the rows of
+/// now (CG5 review).
+#[test]
+fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Report"}),
+            json!({"op": "moveSheet", "sheet": 1, "to": 0}),
+            json!({"op": "input", "sheet": 0, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
+    room.edit("alice", &[json!({"op": "deleteSheet", "sheet": 0})]).unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders"]);
+    room.refresh(vec![rows(8)]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
+    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$9)");
+    assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
+}
