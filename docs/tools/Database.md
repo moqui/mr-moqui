@@ -119,6 +119,8 @@ The grid has two modes over the same source. Records is the grid above. Calc sho
 workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../plans/archive/IronCalc-DB.md)), over
 `org.moqui.calc.CalcServices` (`crates/moqui-calc`). The data sheet is read only; the workbook beside it is edited.
 
+![Calc mode in Tools › Data › Grid: a Summary sheet of formulas over the WorkEffort data sheet, with a merged title, borders, a conditional format and data bars, and the document's chart below the sheet tabs](../images/calcgrid-calc-mode.png)
+
 - **The data sheet** is the source with the columns shown and the sort and filters set when Calc is opened: a header
   row of the columns' names, then a row for each record, typed (numbers, dates and times by their formats, text as it
   is), read through the grid's reader as the user, with its refusals, in one pass (`grid::each_row`: an entity through
@@ -153,13 +155,16 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
   and the screen opens the document again, on whichever server it reached.
 - **Editing.** Sheets are added beside the data sheet (the + by the tabs; a right click renames or deletes one), and
-  their cells are edited: a double click opens a cell, the formula bar shows what was typed into the cell selected and
-  takes its new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The
-  bar completes function names and the data sheets' table names (`Enumeration[`), and while a formula is typed a click
-  or a drag on the grid (after its `=`, an operator, a parenthesis, a comma or a colon) puts the reference into it, on
-  any sheet: a data sheet's as its table's columns (`Enumeration[enumId]`, `Enumeration[[enumId]:[description]]`), never
-  as its cells, since the log replays the formula in rooms whose data has other row counts. The fill handle at the
-  selection's corner, dragged down, up or across, fills as the engine's autofill does (series, copies, formulas). A
+  their cells are edited: a double click opens a cell, the formula bar shows the selected cell's content and takes its
+  new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
+  formula as the engine keeps it, a table's columns as their cells (`=COUNTA(Enumeration!$A$2:$A$15)` for
+  `=COUNTA(Enumeration[enumId])`), so a formula over a data sheet changed in the bar names the table's columns again
+  (typed or pointed at) rather than keep those cells. The bar completes function names and the data sheets' table
+  names (`Enumeration[`), and while a formula is typed in the bar a click or a drag on the grid (after its `=`, an
+  operator, a parenthesis, a comma or a colon) puts the reference into it, on any sheet: a data sheet's as its table's
+  columns (`Enumeration[enumId]`, `Enumeration[[enumId]:[description]]`), never as its cells, since the log replays
+  the formula in rooms whose data has other row counts. The fill handle at the selection's corner, dragged down, up
+  or across, fills as the engine's autofill does (series, copies, formulas). A
   column's or a row's edge is dragged to its width or height. The toolbar has undo and redo (Ctrl+Z, Ctrl+Y), bold,
   italic, underline, text and fill colour, borders (all, outside, inside, one side or none, in a line and a colour),
   alignment, number formats, rows and columns (insert, delete, freeze, fill down, merge and unmerge), conditional
@@ -188,6 +193,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   The others who have it open are shown by name below the sheet, with an outline in their colour where they are; an
   edit by one is drawn in the others' sheets at once (the notification socket tells them, `calc:` frames, see
   [Qvt-Client](../ui/Qvt-Client.md#calcgrid-rooms)). An author edits a document they read; its owner saves it.
+
+  ![Dashboards › CalcGrid as John Doe sees it while Hannah Okafor has the document open: her selection outlined in her colour, her name by the sheet tabs, and her unsaved edit in G3](../images/calcgrid-together.png)
 - **Undo is each person's own** (Ctrl+Z, Ctrl+Y): it takes back the person's own last edit since the document was
   saved, whoever edited after it, with what the room took of the cells before the edit (their contents as typed and
   their own styles, the widths and heights, the sheet; for a border, the ring of cells around it too, whose facing
@@ -222,11 +229,11 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 - **Formulas over a data sheet** name its columns (`=SUM(Enumeration[sequenceNum])`): the sheet is a table named for
   it. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
-  server's memory the open workbook takes, and an author a warning with the time when the last calculation took
-  longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line naming the
-  document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others it follows,
-  are applied under the log's lock and calculated once after it, so no editor waits on another's edit's calculation;
-  a save still calculates the stored form under the lock.
+  server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
+  calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
+  naming the document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others
+  it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
+  calculation; a save still calculates the stored form under the lock.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,
@@ -248,9 +255,10 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 
 Dashboards › CalcGrid (`Dashboards/CalcGrid.xml`, `CalcGrid.qvue`, `template/CalcGrid.js`) is the same workbook for
 people who are not administrators: a list of the documents the viewer reads, one opened as a sheet, refreshed and
-exported, and for an author a new document over an entity or view, saved, shared with a group of their own and
-deleted. Its sources are entities and views, and search datasets: no SQL, no file as a source. Another app shows the screen under its own root
-([Mounting the report screens](Monitoring.md#mounting-the-report-screens)); BOSS shows it under Insights.
+exported, and for an author a new document over an entity, a view or a search dataset, saved, shared with a group of
+their own and deleted. Its sources are entities and views, and search datasets: no SQL, no file as a source. Another
+app shows the screen under its own root ([Mounting the report screens](Monitoring.md#mounting-the-report-screens));
+BOSS shows it under Insights.
 
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
 
@@ -286,9 +294,10 @@ What a person reads there is set in the authorization data, not in a document. A
   a window holds, and a window with no document is a sheet of its header. A page after the first that does not read
   ends the sheet there, its rows kept, marked as cut and the opener told. A dataset a service makes (`calcgrid`
   itself) is refused, as is an `index:` alias. Its scope is the reader's effective row filter: `get#DatasetScope`
-  answers its fingerprint, so readers with other row filters have other scopes and rooms of one document. The New
+  answers its fingerprint, so readers with other row filters have other scopes and rooms of one document (an app whose
+  root denies `ReportServices.*` grants it to its CalcGrid users, as BOSS does to its Insights groups). The New
   dialog (`find#CalcEntities` `datasets`) and the Tools grid's chooser offer the datasets; in the Tools grid a
-  dataset opens in Calc only.
+  dataset opens in Calc only. The terminal starts no document over a dataset.
 - **Checked on every call**, in the engine: opening, each viewport, a refresh, an export and a save each run as the
   caller under the profile named, authorization on whatever the caller disabled, and a room is read only under the
   profile it was opened under. Naming a profile gives no right.
@@ -305,7 +314,7 @@ What a person reads there is set in the authorization data, not in a document. A
   and the entity is its data sheet, added after them and read as the author (`calcUpload`, `open#CalcDocument`
   `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the entity's table
   (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it. Under a profile it is
-  an author's, and always over an entity; with the Tools app's own access a workbook alone opens as a file does. A
+  an author's, and always over a source; with the Tools app's own access a workbook alone opens as a file does. A
   workbook with a sheet named as the data sheet, or a table or name of the data sheet's table name, is refused (rename it
   first), and so is a tab that differs from it only by what a name may hold unseen (a trailing space, a zero-width,
   bidirectional or other ignorable mark, an accent written apart); one of other letters that look alike is another
@@ -353,6 +362,8 @@ What a person reads there is set in the authorization data, not in a document. A
   its data read anew when over a minute old. A reader of the dataset holds `org.moqui.report.dataset.calcgrid` and
   `get#CalcFrame` as their own grant (both members of `CALC_GRID`; BOSS grants both to its Insights groups), and
   `check#DefinitionRead`, which CalcGrid asks of a saved document on every call.
+
+  ![A dashboard with two panels of one CalcGrid document: its column chart, drawn as the chart is, and a range of its Summary sheet as a table](../images/calcgrid-dashboard.png)
 
 The profiles that ship are Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.xml`, group `CALC_PROFILE_SALES`):
 orders by their part (`OrderPart`, `OrderHeaderAndPart`, `OrderHeaderAndPartSummary`, `OrderItemAndPartSummary`),
