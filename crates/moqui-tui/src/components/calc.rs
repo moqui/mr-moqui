@@ -151,9 +151,12 @@ struct View {
     /// The terminal's rows, as the session last gave them (0 before it has), which bound the frozen rows drawn.
     #[serde(skip)]
     terminal_rows: u16,
-    /// The others who have the document open: `name`, `sheet`, `area`.
+    /// The others who have the document open: `client`, `userId`, `name`, `sheet`, `area`.
     peers: Vec<Value>,
     client: String,
+    /// The view's own user, as the server said it (`joined`, a poll's `userId`): a peer of that user is the user's own
+    /// other client.
+    user_id: String,
     need_state: bool,
     need_cells: bool,
     need_frozen: bool,
@@ -968,6 +971,9 @@ impl Component for CalcGrid {
             if let Some(peers) = value["peers"].as_array() {
                 view.peers.clone_from(peers);
             }
+            if let Some(user) = value["userId"].as_str() {
+                view.user_id = user.to_string();
+            }
             if value["unchanged"] != true {
                 let (frozen_rows, _) = view.frozen_counts();
                 if view.need_frozen
@@ -1305,6 +1311,9 @@ impl Component for CalcGrid {
             "joined" if client == view.client => {
                 view.live = true;
                 view.peers = frame["peers"].as_array().cloned().unwrap_or_default();
+                if let Some(user) = frame["userId"].as_str() {
+                    view.user_id = user.to_string();
+                }
                 // the place it had before the join, for the others
                 acts.push(Act::Frame(view.frame("select")));
             }
@@ -1712,16 +1721,24 @@ fn status_line(view: &View, props: &Value, lines: &mut Vec<Line>) {
         ));
     }
     for peer in &view.peers {
-        let name = peer["name"].as_str().unwrap_or("Someone");
         let sheet = view
             .sheets()
             .into_iter()
             .find(|sheet| sheet["index"].as_u64() == peer["sheet"].as_u64())
             .and_then(|sheet| sheet["name"].as_str().map(str::to_string));
         let area = &peer["area"];
-        parts.push(match (sheet, int(&area["row"])) {
-            (Some(sheet), row) if row > 0 => format!("{name} at {sheet}!{}{row}", column_name(int(&area["column"]))),
-            _ => format!("{name} has it open"),
+        let at = match (sheet, int(&area["row"])) {
+            (Some(sheet), row) if row > 0 => Some(format!("{sheet}!{}{row}", column_name(int(&area["column"])))),
+            _ => None,
+        };
+        // the user's own other client (another terminal, a browser tab) is named as theirs
+        let own = !view.user_id.is_empty() && peer["userId"].as_str() == Some(view.user_id.as_str());
+        let name = peer["name"].as_str().unwrap_or("Someone");
+        parts.push(match (own, at) {
+            (true, Some(at)) => format!("You, in another tab, at {at}"),
+            (true, None) => "You, in another tab".to_string(),
+            (false, Some(at)) => format!("{name} at {at}"),
+            (false, None) => format!("{name} has it open"),
         });
     }
     let mut line = vec![Span::new(parts.join(" · "), Role::Muted)];

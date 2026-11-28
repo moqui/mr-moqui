@@ -147,6 +147,9 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
   is drawn with its style, its borders and its conditional formats (a fill, a font, a data bar, an icon or a rating),
   and its text as text, never as HTML; a row with a height of its own is drawn at it, and a merged cell as one box.
+  A text aligned left (or not aligned) and not wrapped runs on over the empty cells to its right, up to a cell with
+  content or a merged cell; a number, a date, a text aligned right, centred, justified or in a frozen column, and a
+  text in a right-to-left script keep to their cell. A formula whose value is empty does not stop a run.
 - **A room** is the open workbook in the server's memory. A saved document has a room for each scope of its readers:
   the people who read the same rows (the same access, and the same entity filters with the same values: `get#CalcScope`,
   `crates/moqui-calc/src/scope.rs`) share one, and the others get their own, filled as themselves. A workbook not saved
@@ -198,7 +201,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   the document's edit log (`moqui.calc.CalcDocumentEdit`), written under a lock of its head row, so the edits of every
   room and server are one order; every room of the document applies them in it, each over its own data (a formula
   that names `Orders[amount]` sums the rows of the room it is in). The log holds the edits as typed and never a value.
-  The others who have it open are shown by name below the sheet, with an outline in their colour where they are; an
+  The others who have it open are shown by name below the sheet, with an outline in their colour where they are (one's
+  own other tabs as "You, in another tab", and an edit there as "You edited in another tab"); an
   edit by one is drawn in the others' sheets at once (the notification socket tells them, `calc:` frames, see
   [Qvt-Client](../ui/Qvt-Client.md#calcgrid-rooms)). An author edits a document they read; its owner saves it.
 

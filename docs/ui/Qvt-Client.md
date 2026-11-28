@@ -1501,11 +1501,13 @@ listener on `calc:<roomId>` and sends, as JSON frames with `calc`:
 | `{calc: "select", room, client, sheet, area: {row, column, width, height}}` | The selection settled (200 ms after it moves) |
 | `{calc: "leave", room, client}` | The sheet is closed or shows another room |
 
-It gets, on its room's topic: `joined` (`peers`: who has the document open, each `client`, `userId`, `name`, `sheet`,
+It gets, on its room's topic: `joined` (`userId`, the socket's own user, whose other clients among the peers the sheet
+names "You, in another tab"; `peers`: who has the document open, each `client`, `userId`, `name`, `sheet`,
 `area`), `peer` (one came or went, `joined`), `select` (where one is now), and `changed` (`seq`, `userId`, `name`,
 `kind`: `edit`, `undo`, `redo`, `save`, `refresh` or `revert`) after this server's rooms of the document applied an edit
 made on any server. A `changed` past the sheet's own edit (or a save or refresh) reads the room's state (`calcState`)
-and its cells again, after a cell being typed in is set; one with `reopen` means the room could not follow and was
+and its cells again, after a cell being typed in is set, and says who (`You edited in another tab` for its own user's,
+unless one of its own edits is unanswered then); one with `reopen` means the room could not follow and was
 dropped, and the screen opens the document again. Presence is by document, across the rooms of every scope and server
 (cluster topic `calc-presence`); it carries names and places, never a value. The frames and the cluster topic
 `calc-update` carry no cell. The terminal's `calcgrid` component ([TUI](TUI.md#components)) sends and takes the same
@@ -1519,7 +1521,7 @@ it joined as: at most 256 of the rooms' frames a second, in bursts of 256, the r
 and goes to the component that joined it, never to the counters; on a socket, one is told from a notification by having
 no `message`. The component then reads the room's state on a `changed`, and its cells only when the edit changed one it
 holds, and polls every 15 seconds as a fallback; a link that cannot push (an agent's screens) reads with `calcCells`'s
-`since`, `client` and `selection` every second and a half instead.
+`since`, `client` and `selection` every second and a half instead (answered with the `peers` and its own `userId`).
 
 The sheet takes over three parts of Tabulator 6.7 (the vendored full build), pinned by `webroot/test/client/WebrootCalc.spec.js`
 (plans/IronCalc-DB2.md CG2): the fill handle's drop (`selectRange.fillHandle.handleMouseUp`, replaced so that it sends
@@ -1530,6 +1532,32 @@ grid's mousedown in the capture phase and prevents its default), and a row's hei
 `rowFormatter`, as the row resize does). A merged cell (the layout's `merges`, and a block's) is drawn by each of its
 cells as its slice of the box: the anchor's content over the whole box, shifted by the cell's place, reaching a pixel
 into the grid lines inside it; a selection meeting one takes it whole. A cell's text is a text node, never HTML.
+A text left or generally aligned, not wrapped and with no conditional format's decoration runs on over the empty cells
+after it in its row (`calc.runWidth`, from the widths the table was built with and those a column's resize gave since),
+up to a cell with content or a merged cell: its cell's overflow is visible and the text is a span of that width at
+`z-index: 1`, with the cell's underline and strikethrough (an inline block does not take them), over the cells' grid
+lines, fills and others' outlines (drawn as their backgrounds), under the frozen columns, the selection's outline and a
+cell being typed into. Rows are drawn again when a block of cells comes in, so a cell filled stops it. A text keeps to
+its cell in a frozen column (the next frozen column, sticky and opaque, would cover it), when it is justified, filled or
+distributed, and in general alignment when its first letter is of a script written right to left. A formula whose value
+is the empty text does not stop a run: the engine's block leaves out a cell with no text.
+Tabulator moves frozen rows into its header and gives the first the place of the first row below them, so its range
+selection would take that row: a press on a frozen row's cell is the sheet's (the capture-phase mousedown, not passed
+on), which selects the cell (its row's number, the row; a merged cell whole; with Shift, from the cell picked first, within
+the frozen rows), draws one outline over it in the frozen rows' holder (over merged cells' slices and frozen columns) and
+hides Tabulator's outline. While a frozen cell is picked the grid's keys are the sheet's, taken in the capture phase
+before Tabulator's (which would act on the range it had): the arrows and Tab move within the frozen rows (Shift with an
+arrow reaches from the first cell, no further than the frozen rows), and ArrowDown from the last frozen row goes to the
+first row below them, which Tabulator selects and takes the keys of again; ArrowUp from that row picks the frozen cell
+above. Enter opens the picked cell's editor (Enter and Tab in it step as the arrows do), Delete clears it, and Ctrl+C
+copies its texts (the clipboard API, or the browser's copy event). A change of Tabulator's range gives the pick up, but
+not the one Tabulator makes when a frozen cell is opened for typing (it moves its range to the row below). A Shift press
+below the frozen rows reaches from Tabulator's range, not from the frozen cell picked: a range does not span the header
+and the rows. A table built anew (an edit that changed the sheet's shape, such as a column's width, or another sheet)
+draws the selection again in place of the default range Tabulator gives it: a frozen pick picked again, any other as
+Tabulator's range, so that what is drawn is what an edit acts on. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
+the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`): a Vue class binding there would set
+`className` and take Tabulator's away.
 
 ## Mail sign-in popup
 

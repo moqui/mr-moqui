@@ -82,6 +82,7 @@
             <parameter name="seq" type="Long"/>
             <parameter name="unchanged" type="Boolean"><description>With since at the room's last edit: nothing changed, and no block.</description></parameter>
             <parameter name="peers" type="List"><description>With a client: the others who have the document open (client, userId, name, sheet, area).</description></parameter>
+            <parameter name="userId"><description>With a client: the view's own user, whose other clients (another tab) are among the peers.</description></parameter>
         </out-parameters>
     </service>
     <service verb="refresh" noun="CalcDocument" type="rust" location="moqui_calc::service::refresh_calc_document" transaction="ignore">

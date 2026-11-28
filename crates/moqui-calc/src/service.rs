@@ -1002,6 +1002,8 @@ fn get_calc_cells(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
                 "peers".to_string(),
                 Value::List(presence.peers(&key, &client).iter().map(from_json).collect()),
             );
+            // the view's own user, to tell its user's other clients among the peers
+            out.insert("userId".to_string(), Value::String(user));
         }
     }
     let since = text(parameters, "since");
