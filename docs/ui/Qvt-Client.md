@@ -1534,10 +1534,13 @@ cells as its slice of the box: the anchor's content over the whole box, shifted 
 into the grid lines inside it; a selection meeting one takes it whole. A cell's text is a text node, never HTML.
 A text left or generally aligned, not wrapped and with no conditional format's decoration runs on over the empty cells
 after it in its row (`calc.runWidth`, from the widths the table was built with and those a column's resize gave since),
-up to a cell with content or a merged cell, a frozen column's no further than the frozen ones: its cell's overflow is
-visible and the text is a span of that width at `z-index: 1`, over the cells' grid lines, fills and others' outlines
-(drawn as their backgrounds), under the frozen columns, the selection's outline and a cell being typed into. Rows are
-drawn again when a block of cells comes in, so a cell filled stops it.
+up to a cell with content or a merged cell: its cell's overflow is visible and the text is a span of that width at
+`z-index: 1`, with the cell's underline and strikethrough (an inline block does not take them), over the cells' grid
+lines, fills and others' outlines (drawn as their backgrounds), under the frozen columns, the selection's outline and a
+cell being typed into. Rows are drawn again when a block of cells comes in, so a cell filled stops it. A text keeps to
+its cell in a frozen column (the next frozen column, sticky and opaque, would cover it), when it is justified, filled or
+distributed, and in general alignment when its first letter is of a script written right to left. A formula whose value
+is the empty text does not stop a run: the engine's block leaves out a cell with no text.
 Tabulator moves frozen rows into its header and gives the first the place of the first row below them, so its range
 selection would take that row: a press on a frozen row's cell is the sheet's (the capture-phase mousedown, not passed
 on), which selects the cell (its row's number, the row), outlines it and hides Tabulator's outline until the next press

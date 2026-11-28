@@ -213,11 +213,14 @@
      * wrapped, with no conditional format's decoration, runs on into the empty cells after it in its row (`cells`, of
      * calc.blockRows), up to the first with content or in a merged cell (`boxes`) and at most to the column `last`; the
      * width of its own cell and those, from the table's column `widths`, in pixels. 0 when it keeps to its cell: a number,
-     * a text aligned right or centred, or one with nothing empty after it.
+     * a text aligned right or centred, justified, filled or distributed (`keep`, of calc.blockRows), one in general
+     * alignment that reads right to left, or one with nothing empty after it. A formula whose value is the empty text
+     * does not stop it: the engine's block leaves out a cell with no text.
      */
     calc.runWidth = (cells, row, column, widths, boxes, last) => {
         const found = (cells || [])[column - 1], css = (found && found.css) || {};
-        if (!found || !found.text || found.number || found.decor || css["white-space"] === "normal" || (css["text-align"] && css["text-align"] !== "left")) return 0;
+        if (!found || !found.text || found.number || found.keep || found.decor || css["white-space"] === "normal" || (css["text-align"] && css["text-align"] !== "left")) return 0;
+        if (!css["text-align"] && calc.RTL_START.test(found.text)) return 0;
         const width = (c) => widths[c - 1] || 90;
         let total = width(column), more = false;
         for (let c = column + 1; c <= last; c++) {
@@ -227,11 +230,20 @@
         }
         return more ? total : 0;
     };
-    /** A text run on over `width` pixels (calc.runWidth): its cell's padding taken off, the rest cut with an ellipsis. */
+    /** A text whose first letter is of a script written right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko). */
+    calc.RTL_START = /^\P{L}*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+    /** The horizontal alignments (as the engine names them) that keep a text to its cell however long it is. */
+    calc.KEEP_ALIGNMENTS = ["justify", "fill", "distributed", "centercontinuous"];
+    /**
+     * A text run on over `width` pixels (calc.runWidth): its cell's padding taken off, the rest cut with an ellipsis. Its
+     * underline and strikethrough are its own, as an inline block does not take its cell's.
+     */
     calc.runNode = (found, width) => {
         const run = root.document.createElement("span");
         run.className = "m-calc-run";
         run.style.maxWidth = Math.max(0, width - 8) + "px";
+        const decoration = found.css && found.css["text-decoration"];
+        if (decoration) run.style.textDecoration = decoration;
         run.textContent = found.text;
         return run;
     };
@@ -321,6 +333,9 @@
                 if (text || css || decor) cells[c] = decor ? { text: text ? text.text : "", css, decor } : { text: text ? text.text : "", css };
                 // a number (a date is one) keeps to its cell, as a text runs on into empty ones (calc.runWidth)
                 if (text && Number(text.cell_type) === 1) cells[c].number = true;
+                // and so does a text justified, filled or distributed
+                const horizontal = extended && extended.style && extended.style.alignment && extended.style.alignment.horizontal;
+                if (text && calc.KEEP_ALIGNMENTS.includes(horizontal)) cells[c].keep = true;
             }
             rows.set(top + r, cells);
         }
@@ -911,8 +926,9 @@
                     element.classList.toggle("m-calc-picked", !!picked && row >= picked.row && row <= picked.lastRow && column >= picked.column && column <= picked.lastColumn);
                     const box = vm.boxes.length ? calc.boxAt(vm.boxes, row, column) : null;
                     element.classList.toggle("m-calc-merged", !!box);
-                    // a text runs on into the empty cells after it, a frozen column's no further than the frozen ones
-                    const run = box ? 0 : calc.runWidth(cells, row, column, vm.widthsBuilt, vm.boxes, column <= vm.built.frozenColumns ? vm.built.frozenColumns : vm.columnCount);
+                    // a text runs on into the empty cells after it; a frozen column's keeps to its cell, as the next frozen
+                    // column (sticky, over the rest) would cover it
+                    const run = box ? 0 : calc.runWidth(cells, row, column, vm.widthsBuilt, vm.boxes, column <= vm.built.frozenColumns ? column : vm.columnCount);
                     element.classList.toggle("m-calc-overflow", run > 0);
                     return box ? vm.boxSlice(box, row, column) : run ? calc.runNode(found, run) : calc.cellNode(found);
                 };

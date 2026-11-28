@@ -451,9 +451,18 @@ test("a text runs on into the empty cells after it, up to content or a merge; a 
     assert.equal(calc.runWidth([text("A long title", { "text-align": "left", "font-weight": "600" })], 1, 1, widths, [], 5), 400, "left-aligned runs on");
     assert.equal(calc.runWidth([text("Next to"), text("content")], 1, 1, widths, [], 5), 0, "nothing empty after it");
     assert.equal(calc.runWidth([undefined, text("")], 1, 2, widths, [], 5), 0, "no text");
-    // the run's text, its cell's padding off, as a text node
+    assert.equal(calc.runWidth([{ text: "A justified title", css: null, keep: true }], 1, 1, widths, [], 5), 0, "justified, filled or distributed");
+    assert.equal(calc.runWidth([text("שלום עולם long")], 1, 1, widths, [], 5), 0, "right to left, in general alignment");
+    assert.equal(calc.runWidth([text("שלום", { "text-align": "left" })], 1, 1, widths, [], 5), 400, "right to left, aligned left");
+    assert.equal(calc.runWidth([text("12 مرحبا")], 1, 1, widths, [], 5), 0, "its first letter decides");
+    // a block's justified, filled or distributed text is kept to its cell
+    const kept = calc.blockRows({ row: 1, column: 1, width: 2, height: 1, styles: [{ style: { alignment: { horizontal: "justify" }, font: {}, border: {} } }, { style: { font: {}, border: {} } }],
+        style_indices: [0, 1], texts: [{ row: 1, column: 1, text: "Justified", cell_type: 2 }, { row: 1, column: 2, text: "Plain", cell_type: 2 }] }).get(1);
+    assert.deepEqual([kept[0].keep, kept[1].keep], [true, undefined]);
+    // the run's text, its cell's padding off, as a text node, with its own underline and strikethrough
     const run = calc.runNode(text("<b>A long title</b>"), 230);
-    assert.deepEqual([run.className, run.style.maxWidth, run.textContent, run.children.length], ["m-calc-run", "222px", "<b>A long title</b>", 0]);
+    assert.deepEqual([run.className, run.style.maxWidth, run.textContent, run.children.length, run.style.textDecoration], ["m-calc-run", "222px", "<b>A long title</b>", 0, ""]);
+    assert.equal(calc.runNode(text("Struck", { "text-decoration": "underline line-through" }), 230).style.textDecoration, "underline line-through");
 });
 
 test("a text drawn running on over the empty cells after it, over their lines and under the selection, and again when one is filled", async () => {
@@ -472,5 +481,18 @@ test("a text drawn running on over the empty cells after it, over their lines an
         vm.redrawRows();
         assert.ok(!cell(1, 1).classList.contains("m-calc-overflow") && !cell(1, 1).querySelector(".m-calc-run"));
         assert.equal(cell(1, 1).textContent, long);
+    } finally { done(); }
+});
+
+test("a frozen column's text keeps to its cell, which the next frozen column would cover", async () => {
+    // Tabulator warns of frozen columns beside its range selection, as it does in the sheet
+    const warn = console.warn;
+    console.warn = (...args) => { if (!String(args[0]).includes("frozen columns")) warn.apply(console, args); };
+    let mounted;
+    try { mounted = await mountSheet({ frozenColumns: 2 }, { "1:1": "A title much longer than its cell is wide", "1:3": "A title much longer than its cell is wide" }); } finally { console.warn = warn; }
+    const { cell, done } = mounted;
+    try {
+        assert.ok(!cell(1, 1).classList.contains("m-calc-overflow"), "frozen: kept");
+        assert.ok(cell(1, 3).classList.contains("m-calc-overflow"), "not frozen: runs on");
     } finally { done(); }
 });

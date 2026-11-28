@@ -148,7 +148,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   is drawn with its style, its borders and its conditional formats (a fill, a font, a data bar, an icon or a rating),
   and its text as text, never as HTML; a row with a height of its own is drawn at it, and a merged cell as one box.
   A text aligned left (or not aligned) and not wrapped runs on over the empty cells to its right, up to a cell with
-  content or a merged cell; a number, a date and a text aligned right or centred keep to their cell.
+  content or a merged cell; a number, a date, a text aligned right, centred, justified or in a frozen column, and a
+  text in a right-to-left script keep to their cell. A formula whose value is empty does not stop a run.
 - **A room** is the open workbook in the server's memory. A saved document has a room for each scope of its readers:
   the people who read the same rows (the same access, and the same entity filters with the same values: `get#CalcScope`,
   `crates/moqui-calc/src/scope.rs`) share one, and the others get their own, filled as themselves. A workbook not saved
