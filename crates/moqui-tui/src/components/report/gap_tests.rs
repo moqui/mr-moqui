@@ -435,6 +435,39 @@ fn currency_units_format_as_the_browser_does() {
     );
     assert_eq!(formatted(&json!(5), &field("usd")), "5", "not a currency code");
 }
+/// plans/archive/IronCalc-DB2.md CG7.2: a CalcGrid range's numbers show as their cells' formats do, and a total of them
+/// in the format's decimals and unit.
+#[test]
+fn a_rows_own_text_and_a_percent_unit_format_as_the_browser_does() {
+    // a field as the panel configures it: the server's config merged in, and kept as it was
+    let config = json!({"texts":["50%", "12.5%"],"decimals":0,"unit":"percentunit"});
+    let mut field = config.clone();
+    field["type"] = json!("number");
+    field["config"] = config;
+    assert_eq!(formatted_at(&json!(0.5), &field, 0), "50%");
+    assert_eq!(formatted_at(&json!(0.125), &field, 1), "12.5%");
+    assert_eq!(formatted_at(&Value::Null, &field, 0), "—");
+    assert_eq!(formatted(&json!(0.626), &field), "63%");
+    // the panel's mappings and its own unit or decimals come first
+    let mut mapped = field.clone();
+    mapped["mappings"] = json!([{"value": 0.5, "text": "half"}]);
+    assert_eq!(formatted_at(&json!(0.5), &mapped, 0), "half");
+    assert_eq!(formatted_at(&json!(0.125), &mapped, 1), "12.5%");
+    let mut decimals = field.clone();
+    decimals["decimals"] = json!(2);
+    assert_eq!(formatted_at(&json!(0.125), &decimals, 1), "12.50%");
+    let mut unit = field;
+    unit["unit"] = json!("percent");
+    assert_eq!(formatted_at(&json!(0.25), &unit, 0), "0%");
+    // a stat's last point shows its row's text
+    let frame = json!({"fields":[{"name":"share","type":"number","values":[0.25, 0.5],
+        "config":{"texts":["25%", "50%"],"decimals":0,"unit":"percentunit"}}]});
+    let lines: Vec<String> = trend_lines(&frame, &json!({"visualization":"stat"}), 40, true)
+        .iter()
+        .map(super::super::line_text)
+        .collect();
+    assert!(lines.iter().any(|line| line.starts_with("share 50% ")), "{lines:?}");
+}
 #[test]
 fn dashboard_charts_replace_the_table_except_in_table_mode() {
     let props = json!({"dashboard":{"definitionId":"d","panels":{"p":{"title":"By status","visualization":"bar"}}},

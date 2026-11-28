@@ -221,9 +221,9 @@ impl Theme {
         }
     }
 
-    /// A document's own colors (a sheet's font color and fill, plans/IronCalc-DB2.md CG3.1) as this terminal draws
-    /// them in place of `role`'s: the text color, and the fill (None for none), at the terminal's depth; (None, None)
-    /// in monochrome. The rule, so a sheet made on white paper reads on a dark terminal and the other way:
+    /// A document's own colors (a sheet's font color and fill, plans/archive/IronCalc-DB2.md CG3.1) as this terminal
+    /// draws them in place of `role`'s: the text color, and the fill (None for none), at the terminal's depth; (None,
+    /// None) in monochrome. The rule, so a sheet made on white paper reads on a dark terminal and the other way:
     ///
     /// - A fill is drawn, unless it is within [`SAME_AS_PAPER`] of the theme's background, where it would show nothing.
     /// - The text color (the document's, else the role's) is drawn when it has [`READABLE`] contrast with what is behind

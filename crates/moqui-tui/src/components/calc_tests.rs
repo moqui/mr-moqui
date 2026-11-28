@@ -270,6 +270,20 @@ fn the_menu_and_the_charts() {
         completions("=SUM(B2", 7, &["B2X".to_string()], &[]).1.is_empty(),
         "a cell's name is not completed"
     );
+    // a data sheet's table as the server names it (moqui-calc structured_tests.rs), when the layout gives none
+    for (sheet, table) in [
+        ("2026", "_2026"),
+        ("Q1", "_Q1"),
+        ("q1", "_q1"),
+        ("FY2026", "_FY2026"),
+        ("TRUE", "_TRUE"),
+        ("false", "_false"),
+        ("R1C1", "_R1C1"),
+        ("Ärger", "_Ärger"),
+        ("Open orders", "Open_orders"),
+    ] {
+        assert_eq!(table_name(sheet), table, "{sheet}");
+    }
 }
 
 /// SEC-CLI-83: a sheet's frozen counts are the workbook's, which an xlsx file sets to any number; the grid draws and
@@ -469,6 +483,43 @@ fn a_pushed_sheet_reads_again_only_what_anothers_edit_changed() {
         &json!({"type": "peer", "client": "b1", "joined": false}),
     );
     assert!(View::of(&props, &state).peers.is_empty());
+}
+
+/// CG7.6: the view learns its own user from `joined` (or a poll's `userId`), and names its user's other client as
+/// theirs, not by their name.
+#[test]
+fn the_users_own_other_tab_is_named_as_theirs() {
+    let (props, mut state) = loaded(true);
+    let tab = json!({"client": "t2", "userId": "ann", "name": "Ann", "sheet": 0, "area": {"row": 3, "column": 2, "width": 1, "height": 1}});
+    let bea = json!({"client": "b1", "userId": "bea", "name": "Bea"});
+    // polled: the answer's userId is the view's user
+    CalcGrid.receive(
+        &props,
+        &mut state,
+        json!({"unchanged": true, "seq": 3, "userId": "ann", "peers": [tab, bea]}),
+    );
+    let status = texts(&props, &state, 120).join("\n");
+    assert!(status.contains("You, in another tab, at Orders!B3"), "{status}");
+    assert!(
+        status.contains("Bea has it open") && !status.contains("Ann at"),
+        "{status}"
+    );
+    // pushed: the joined frame's
+    let (props, mut state) = loaded(true);
+    state.pushed = true;
+    CalcGrid.topics(&props, &state);
+    let client = View::of(&props, &state).client;
+    let other = json!({"client": "t3", "userId": "otto", "name": "Otto"});
+    CalcGrid.push(
+        &props,
+        &mut state,
+        &json!({"type": "joined", "client": client, "userId": "otto", "peers": [other]}),
+    );
+    let status = texts(&props, &state, 120).join("\n");
+    assert!(
+        status.contains("You, in another tab") && !status.contains("Otto has it open"),
+        "{status}"
+    );
 }
 
 /// The menu's item `at` chosen.

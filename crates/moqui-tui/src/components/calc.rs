@@ -151,9 +151,12 @@ struct View {
     /// The terminal's rows, as the session last gave them (0 before it has), which bound the frozen rows drawn.
     #[serde(skip)]
     terminal_rows: u16,
-    /// The others who have the document open: `name`, `sheet`, `area`.
+    /// The others who have the document open: `client`, `userId`, `name`, `sheet`, `area`.
     peers: Vec<Value>,
     client: String,
+    /// The view's own user, as the server said it (`joined`, a poll's `userId`): a peer of that user is the user's own
+    /// other client.
+    user_id: String,
     need_state: bool,
     need_cells: bool,
     need_frozen: bool,
@@ -238,16 +241,30 @@ fn column_name(number: i32) -> String {
     name
 }
 
-/// The table a data sheet gives formulas, as the server names it: the sheet's name as an identifier.
+/// The table a data sheet gives formulas when the layout does not name it (`table`, the server's
+/// `moqui_calc::fill::table_name`): the sheet's name as an identifier, with `_` before one the engine reads as other
+/// than a table's (a cell's name such as `Q1` or `R1C1`, `TRUE`, one that starts with other than a letter A to Z).
 fn table_name(sheet_name: &str) -> String {
     let name: String = sheet_name
         .chars()
         .map(|ch| if ch.is_alphanumeric() { ch } else { '_' })
         .collect();
-    if name.chars().next().is_some_and(char::is_alphabetic) {
-        name
+    let upper = name.to_ascii_uppercase();
+    let letters = upper.chars().take_while(char::is_ascii_uppercase).count();
+    let cell =
+        (1..=3).contains(&letters) && upper.len() > letters && upper[letters..].chars().all(|ch| ch.is_ascii_digit());
+    let r1c1 = upper
+        .strip_prefix('R')
+        .and_then(|rest| rest.split_once('C'))
+        .is_some_and(|(row, column)| {
+            !row.is_empty() && !column.is_empty() && row.chars().chain(column.chars()).all(|ch| ch.is_ascii_digit())
+        });
+    let other =
+        !name.starts_with(|ch: char| ch.is_ascii_alphabetic()) || upper == "TRUE" || upper == "FALSE" || cell || r1c1;
+    if other {
+        format!("_{name}")
     } else {
-        format!("T{name}")
+        name
     }
 }
 
@@ -574,7 +591,12 @@ impl View {
         self.sheets()
             .iter()
             .filter(|sheet| sheet["data"] == true)
-            .filter_map(|sheet| sheet["name"].as_str().map(table_name))
+            .filter_map(|sheet| {
+                sheet["table"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| sheet["name"].as_str().map(table_name))
+            })
             .collect()
     }
 
@@ -949,6 +971,9 @@ impl Component for CalcGrid {
             if let Some(peers) = value["peers"].as_array() {
                 view.peers.clone_from(peers);
             }
+            if let Some(user) = value["userId"].as_str() {
+                view.user_id = user.to_string();
+            }
             if value["unchanged"] != true {
                 let (frozen_rows, _) = view.frozen_counts();
                 if view.need_frozen
@@ -1286,6 +1311,9 @@ impl Component for CalcGrid {
             "joined" if client == view.client => {
                 view.live = true;
                 view.peers = frame["peers"].as_array().cloned().unwrap_or_default();
+                if let Some(user) = frame["userId"].as_str() {
+                    view.user_id = user.to_string();
+                }
                 // the place it had before the join, for the others
                 acts.push(Act::Frame(view.frame("select")));
             }
@@ -1693,16 +1721,24 @@ fn status_line(view: &View, props: &Value, lines: &mut Vec<Line>) {
         ));
     }
     for peer in &view.peers {
-        let name = peer["name"].as_str().unwrap_or("Someone");
         let sheet = view
             .sheets()
             .into_iter()
             .find(|sheet| sheet["index"].as_u64() == peer["sheet"].as_u64())
             .and_then(|sheet| sheet["name"].as_str().map(str::to_string));
         let area = &peer["area"];
-        parts.push(match (sheet, int(&area["row"])) {
-            (Some(sheet), row) if row > 0 => format!("{name} at {sheet}!{}{row}", column_name(int(&area["column"]))),
-            _ => format!("{name} has it open"),
+        let at = match (sheet, int(&area["row"])) {
+            (Some(sheet), row) if row > 0 => Some(format!("{sheet}!{}{row}", column_name(int(&area["column"])))),
+            _ => None,
+        };
+        // the user's own other client (another terminal, a browser tab) is named as theirs
+        let own = !view.user_id.is_empty() && peer["userId"].as_str() == Some(view.user_id.as_str());
+        let name = peer["name"].as_str().unwrap_or("Someone");
+        parts.push(match (own, at) {
+            (true, Some(at)) => format!("You, in another tab, at {at}"),
+            (true, None) => "You, in another tab".to_string(),
+            (false, Some(at)) => format!("{name} at {at}"),
+            (false, None) => format!("{name} has it open"),
         });
     }
     let mut line = vec![Span::new(parts.join(" · "), Role::Muted)];

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A workbook file opened as a CalcGrid workbook (plans/IronCalc-DB2.md CG1.5, CG5.3): the engine's reader for an xlsx it
-//! takes, else calamine's values with the formulas of an xls, xlsb or ods typed over them.
+//! A workbook file opened as a CalcGrid workbook (plans/archive/IronCalc-DB2.md CG1.5, CG5.3): the engine's reader for
+//! an xlsx it takes, else calamine's values with the formulas of an xls, xlsb or ods typed over them.
 
 use moqui_core::context::Error;
 use moqui_core::workbook;

@@ -1,11 +1,11 @@
-// A search dataset's query as a CalcGrid data sheet (plans/IronCalc-DB2.md CG5.5; docs/tools/Database.md, CalcGrid and access
-// profiles; crates/moqui-calc/src/dataset.rs), through org.moqui.calc.CalcServices as a screen would call them, with authorization
-// on: a profile that offers a dataset reads its documents as the reader, under the dataset's own row filter (the framework's
-// ReportUserGroups policy: the documents whose enumCode is one of the reader's groups), so two readers of other groups read
-// other rows and are of other scopes and rooms of one document; a new document keeps its sheet's columns (the dataset's
-// declared fields), and a window with no document is a sheet of its header; a dataset made by a service, one the profile does
-// not offer, and under a scoped profile one whose policy filters no row are refused; the New dialog's listing offers the
-// dataset. Run: ./moq test tools --spec CalcGridDataset
+// A search dataset's query as a CalcGrid data sheet (plans/archive/IronCalc-DB2.md CG5.5; docs/tools/Database.md,
+// CalcGrid and access profiles; crates/moqui-calc/src/dataset.rs), through org.moqui.calc.CalcServices as a screen
+// would call them, with authorization on: a profile that offers a dataset reads its documents as the reader, under the
+// dataset's own row filter (the framework's ReportUserGroups policy: the documents whose enumCode is one of the
+// reader's groups), so two readers of other groups read other rows and are of other scopes and rooms of one document; a
+// new document keeps its sheet's columns (the dataset's declared fields), and a window with no document is a sheet of
+// its header; a dataset made by a service, one the profile does not offer, and under a scoped profile one whose policy
+// filters no row are refused; the New dialog's listing offers the dataset. Run: ./moq test tools --spec CalcGridDataset
 const CALC = "org.moqui.calc.CalcServices."
 const R = "org.moqui.report.ReportServices."
 const PROFILE = "cgds"

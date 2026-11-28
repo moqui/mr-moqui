@@ -70,7 +70,7 @@ fn xlsx_without_styles(sheets: &[(&str, &str)]) -> Vec<u8> {
 }
 
 /// A sheet whose first used cell is not A1 opens with each value in its own cell: calamine's range starts at the first
-/// used row and column, and the fallback places the values from there (plans/IronCalc-DB2.md CG1.5).
+/// used row and column, and the fallback places the values from there (plans/archive/IronCalc-DB2.md CG1.5).
 #[test]
 fn a_sheet_the_engine_refuses_keeps_its_cells_where_they_are_when_it_starts_past_a1() {
     let bytes = xlsx_without_styles(&[
@@ -151,9 +151,10 @@ fn evaluated(bytes: &[u8], name: &str) -> moqui_core::workbook::ironcalc::base::
     model
 }
 
-/// plans/IronCalc-DB2.md CG5.3: an xls and an ods (`testdata/formulas.xls` and `.ods`, made from `formulas.fods` by
-/// `soffice --headless --convert-to xls formulas.fods` and `--convert-to ods`) open with their formulas, calculated by the
-/// engine: over the sheet, from another sheet, with a text; the ods's OpenFormula translated.
+/// plans/archive/IronCalc-DB2.md CG5.3: an xls and an ods (`testdata/formulas.xls` and `.ods`, made from
+/// `formulas.fods` by `soffice --headless --convert-to xls formulas.fods` and `--convert-to ods`) open with their
+/// formulas, calculated by the engine: over the sheet, from another sheet, with a text; the ods's OpenFormula
+/// translated.
 #[test]
 fn an_xls_and_an_ods_open_with_their_formulas() {
     for (name, bytes) in [

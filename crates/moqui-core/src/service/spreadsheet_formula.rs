@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The formulas of an xls, xlsb or ods sheet, as Excel's text (plans/IronCalc-DB2.md CG5.3), for a workbook the engine's
-//! own reader does not open (CalcGrid opens it as values, `moqui-calc` `workbook_model`, and types these over them).
+//! The formulas of an xls, xlsb or ods sheet, as Excel's text (plans/archive/IronCalc-DB2.md CG5.3), for a workbook the
+//! engine's own reader does not open (CalcGrid opens it as values, `moqui-calc` `workbook_model`, and types these over
+//! them).
 //!
 //! calamine decodes an xls's and an xlsb's formulas to Excel's syntax; an xls formula it cannot decode comes back as a
 //! text that says so, and one it decodes wrongly (a reference to another sheet, an xlsb area's relative columns:

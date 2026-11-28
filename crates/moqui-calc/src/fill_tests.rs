@@ -76,7 +76,7 @@ fn a_data_sheet_is_a_typed_table_a_formula_names_by_column() {
     assert_eq!(text(&model, 0, 3, 1), "1");
     assert_eq!(text(&model, 0, 4, 1), "20");
     assert_eq!(table_name("Open orders 2026"), "Open_orders_2026");
-    assert_eq!(table_name("2026"), "T2026");
+    assert_eq!(table_name("2026"), "_2026");
 
     let sheets = layout(&model, &[("Orders".to_string(), 5)]);
     assert_eq!(sheets[0]["name"], "Summary");
@@ -93,7 +93,7 @@ fn a_data_sheet_is_a_typed_table_a_formula_names_by_column() {
     assert_eq!(sheets[0]["headers"], json!([]));
 }
 
-/// plans/IronCalc-DB2.md CG2.3: a view is sent the rows that have a height of their own, in pixels.
+/// plans/archive/IronCalc-DB2.md CG2.3: a view is sent the rows that have a height of their own, in pixels.
 #[test]
 fn the_layout_has_the_rows_of_their_own_height() {
     let mut model = workbook();

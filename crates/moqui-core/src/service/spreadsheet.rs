@@ -156,9 +156,9 @@ impl BookSheets {
         &self.names
     }
 
-    /// The formulas of sheet `name` in Excel's syntax, a pass of their own over the sheet (plans/IronCalc-DB2.md CG5.3):
-    /// an xls's that calamine decodes, an xlsb's, an ods's translated from OpenFormula ([`open_formula_to_excel`]); none
-    /// for an xlsx, which the engine reads itself.
+    /// The formulas of sheet `name` in Excel's syntax, a pass of their own over the sheet
+    /// (plans/archive/IronCalc-DB2.md CG5.3): an xls's that calamine decodes, an xlsb's, an ods's translated from
+    /// OpenFormula ([`open_formula_to_excel`]); none for an xlsx, which the engine reads itself.
     ///
     /// # Errors
     ///

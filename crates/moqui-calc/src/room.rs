@@ -26,6 +26,7 @@
 //! cells as typed and their styles, the widths, the sheet), and an undo applies that. The taken edits stay with the room
 //! that took them, as a formula over a data sheet is held there with that room's own rows.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -40,6 +41,7 @@ use serde_json::{json, Value as Json};
 
 use crate::fill::{self, SheetRows};
 use crate::log::{self, LogRow};
+use crate::structured;
 
 #[path = "room_displace.rs"]
 mod displace;
@@ -83,8 +85,8 @@ const VALUE_EDITS: [&str; 3] = ["input", "paste", "clear"];
 const DEFAULT_SLOW_MS: f64 = 250.0;
 
 /// The evaluation time past which an evaluation is slow, in milliseconds: the conf setting `calc@slow-ms`, read each
-/// time, or 250 when it is not a positive number (plans/IronCalc-DB2.md CG1.4). An author is shown a warning past it,
-/// and the server logs the evaluation.
+/// time, or 250 when it is not a positive number (plans/archive/IronCalc-DB2.md CG1.4). An author is shown a warning
+/// past it, and the server logs the evaluation.
 #[must_use]
 pub fn slow_ms() -> f64 {
     let set = moqui_core::context::conf_env::setting("calc@slow-ms");
@@ -101,6 +103,68 @@ fn user_model(model: Model<'static>) -> UserModel<'static> {
     model.set_keeps_history(false);
     model.set_keeps_send_queue(false);
     model
+}
+
+/// How a frame's column of numbers from row `first` down is shown (plans/archive/IronCalc-DB2.md CG7.2): when any of
+/// its cells has a number format, `texts`, each row's text as the engine formats it (null for an empty cell); and when
+/// every number has the same plain format (`0`, `#,##0.00`, `0.0%`), its `decimals` and for a percent the unit
+/// `percentunit` (the value times 100), so a panel's totals and reductions of the column are shown as its cells are.
+/// Nothing for a column in the General format.
+fn number_config(
+    model: &Model<'_>,
+    sheet: u32,
+    column: i32,
+    first: i32,
+    values: &[Json],
+) -> serde_json::Map<String, Json> {
+    let mut config = serde_json::Map::new();
+    let mut formats: Vec<String> = Vec::new();
+    let mut texts = Vec::with_capacity(values.len());
+    for (row, value) in (first..).zip(values) {
+        if value.is_null() {
+            texts.push(Json::Null);
+            continue;
+        }
+        let format = model
+            .get_style_for_cell(sheet, row, column)
+            .map(|style| style.num_fmt)
+            .unwrap_or_default();
+        if !formats.contains(&format) {
+            formats.push(format);
+        }
+        texts.push(
+            model
+                .get_formatted_cell_value(sheet, row, column)
+                .map_or(Json::Null, Json::String),
+        );
+    }
+    if formats
+        .iter()
+        .all(|format| format.is_empty() || format.eq_ignore_ascii_case("general"))
+    {
+        return config;
+    }
+    config.insert("texts".to_string(), Json::Array(texts));
+    if let [format] = formats.as_slice() {
+        if let Some((decimals, percent)) = plain_format(format) {
+            config.insert("decimals".to_string(), json!(decimals));
+            if percent {
+                config.insert("unit".to_string(), json!("percentunit"));
+            }
+        }
+    }
+    config
+}
+
+/// The decimals of a plain number format (`0`, `0.00`, `#,##0.0`, each optionally a percent), and whether it is a
+/// percent; none for any other.
+fn plain_format(format: &str) -> Option<(usize, bool)> {
+    let (body, percent) = format.strip_suffix('%').map_or((format, false), |body| (body, true));
+    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
+    (whole.ends_with('0')
+        && whole.chars().all(|ch| matches!(ch, '#' | ',' | '0'))
+        && fraction.chars().all(|ch| ch == '0'))
+    .then_some((fraction.len(), percent))
 }
 
 /// The milliseconds since `started`.
@@ -396,13 +460,92 @@ impl Room {
         log::undo_state(&self.own_log, user_id, 0)
     }
 
-    /// What was typed into a cell: a formula with its `=`, a number or a text as entered.
+    /// What was typed into a cell: a formula with its `=`, a number or a text as entered. A range of a formula over a
+    /// data sheet's table is named by the table again (`Orders[amount]`, [`crate::structured`]), as the engine keeps it
+    /// as a fixed range.
     ///
     /// # Errors
     ///
     /// Returns the engine's error for a cell outside the workbook.
     pub fn cell_content(&self, sheet: u32, row: i32, column: i32) -> Result<String, Error> {
-        self.model.get_cell_content(sheet, row, column).map_err(engine)
+        let content = self.model.get_cell_content(sheet, row, column).map_err(engine)?;
+        if !content.starts_with('=') {
+            return Ok(content);
+        }
+        let context = self.sheet_name(sheet).unwrap_or_default();
+        Ok(structured::table_references(&self.data_tables(), &context, &content).into_owned())
+    }
+
+    /// The name of the sheet at `sheet`.
+    fn sheet_name(&self, sheet: u32) -> Option<String> {
+        Some(self.model().workbook.worksheets.get(sheet as usize)?.get_name())
+    }
+
+    /// The tables of the data sheets, as a range over one is named ([`crate::structured`]).
+    fn data_tables(&self) -> Vec<structured::DataTable> {
+        structured::data_tables(self.model(), self.data_rows.iter().map(|(name, _)| name.as_str()))
+    }
+
+    /// The ops of a new edit with the formulas they type (an input's value, a paste's texts) naming a data sheet's
+    /// ranges by its table ([`crate::structured`]): what [`Room::apply_ops`] is given for an edit of a person, so the
+    /// edit log keeps the table, which its rooms of other scopes (other row counts) replay over their own rows. A row of
+    /// the log (another's edit, a redo) is applied as it was logged, never named again over this room's rows. The ops
+    /// are named against the sheets as they are before the edit, so from an op that adds, moves, renames or deletes a
+    /// sheet on, the rest are left as they are: a sheet's place would no longer be the one the ops name.
+    #[must_use]
+    pub fn with_table_references(&self, ops: &[Json]) -> Vec<Json> {
+        let tables = self.data_tables();
+        let mut sheets_move = false;
+        ops.iter()
+            .map(|op| {
+                sheets_move |= matches!(
+                    op["op"].as_str(),
+                    Some("addSheet" | "moveSheet" | "deleteSheet" | "renameSheet")
+                );
+                if sheets_move {
+                    return op.clone();
+                }
+                self.op_with_table_references(op, &tables).unwrap_or_else(|| op.clone())
+            })
+            .collect()
+    }
+
+    /// `op` as [`Room::with_table_references`] names it, or None when it types no formula it changes.
+    fn op_with_table_references(&self, op: &Json, tables: &[structured::DataTable]) -> Option<Json> {
+        let kind = op["op"].as_str().unwrap_or_default();
+        if tables.is_empty() || (kind != "input" && kind != "paste") {
+            return None;
+        }
+        let sheet = op["sheet"]
+            .as_u64()
+            .and_then(|sheet| u32::try_from(sheet).ok())
+            .unwrap_or(0);
+        let context = self.sheet_name(sheet).unwrap_or_default();
+        let named = |text: &Json| match text.as_str() {
+            Some(formula) if formula.starts_with('=') => {
+                match structured::table_references(tables, &context, formula) {
+                    Cow::Owned(named) => Some(Json::String(named)),
+                    Cow::Borrowed(_) => None,
+                }
+            }
+            _ => None,
+        };
+        let mut changed = op.clone();
+        let mut any = false;
+        if kind == "input" {
+            if let Some(value) = named(&op["value"]) {
+                changed["value"] = value;
+                any = true;
+            }
+        } else if let Some(rows) = changed["rows"].as_array_mut() {
+            for cell in rows.iter_mut().filter_map(Json::as_array_mut).flatten() {
+                if let Some(value) = named(cell) {
+                    *cell = value;
+                    any = true;
+                }
+            }
+        }
+        any.then_some(changed)
     }
 
     /// Apply edits of `user_id` in order to this scratch room, then evaluate once (plans/archive/IronCalc-DB.md, Phase
@@ -423,7 +566,8 @@ impl Room {
     /// - `addSheet`, `renameSheet` (`sheet`, `name`), `moveSheet` (`sheet`, `to`), `deleteSheet` (`sheet`).
     /// - `charts` (`charts`: the document's charts, replaced).
     /// - `border` (an area, `kind`, `style`, `color`), `merge` and `unmerge` (an area), and the conditional formats'
-    ///   `addRule`, `changeRule`, `deleteRule`, `moveRule` and `rules` ([`formats`], plans/IronCalc-DB2.md CG2.4 to
+    ///   `addRule`, `changeRule`, `deleteRule`, `moveRule` and `rules` ([`formats`], plans/archive/IronCalc-DB2.md
+    ///   CG2.4 to
     ///   CG2.6).
     /// - `undo`, `redo`, each alone: the person's own last edit taken back, or their last undo.
     ///
@@ -471,7 +615,8 @@ impl Room {
                 refused.map_or(Ok(()), Err)
             }
             _ => {
-                let (applied, inverse, refused) = self.apply_ops(ops);
+                let ops = self.with_table_references(ops);
+                let (applied, inverse, refused) = self.apply_ops(&ops);
                 if !applied.is_empty() {
                     let seq = self.push_own(user_id, log::EDIT, applied, None);
                     self.inverses.insert(seq, inverse);
@@ -523,7 +668,8 @@ impl Room {
     }
 
     /// Apply `ops` in order, each after taking what it changes: the ops applied, the edits that take them all back (the
-    /// last applied first), and the refusal that stopped them.
+    /// last applied first), and the refusal that stopped them. The ops are applied as given: a new edit's are named
+    /// first ([`Room::with_table_references`]).
     pub fn apply_ops(&mut self, ops: &[Json]) -> (Vec<Json>, Vec<Json>, Option<Error>) {
         let mut applied = Vec::new();
         let mut parts: Vec<Vec<Json>> = Vec::new();
@@ -1340,7 +1486,8 @@ impl Room {
     }
 
     /// A range as a table for a report: its first row the columns' names, each row below a record. Every value is as
-    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows.
+    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows. A column of numbers shown in a
+    /// number format has its texts ([`number_config`]), which a panel shows.
     ///
     /// # Errors
     ///
@@ -1368,7 +1515,16 @@ impl Room {
             let values: Vec<Json> = ((area.row + 1)..=last_row).map(|row| value(row, column)).collect();
             let number =
                 values.iter().any(Json::is_number) && values.iter().all(|value| value.is_number() || value.is_null());
-            fields.push(json!({"name": name, "type": if number { "number" } else { "string" }, "values": values}));
+            let config = if number {
+                number_config(model, area.sheet, column, area.row + 1, &values)
+            } else {
+                serde_json::Map::new()
+            };
+            let mut field = json!({"name": name, "type": if number { "number" } else { "string" }, "values": values});
+            if !config.is_empty() {
+                field["config"] = Json::Object(config);
+            }
+            fields.push(field);
         }
         Ok(json!({ "fields": fields }))
     }

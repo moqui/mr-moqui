@@ -151,8 +151,9 @@ Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide
 
 ## IronCalc and CalcGrid
 
-From [IronCalc-DB](archive/IronCalc-DB.md), archived 2026-11-27; what is for the first release is
-[IronCalc-DB2](IronCalc-DB2.md). Guide [Calc mode](../docs/tools/Database.md#calc-mode). After v0.1.0:
+From [IronCalc-DB](archive/IronCalc-DB.md), archived 2026-11-27, and [IronCalc-DB2](archive/IronCalc-DB2.md), its
+first-release batches CG1 to CG7, archived 2026-11-28. Guide [Calc mode](../docs/tools/Database.md#calc-mode). After
+v0.1.0:
 
 **The engine in the browser.** The IronCalc engine as WASM in the browser, as a local copy fed by the room's edits, for
 offline spreadsheets: viewing, and editing merged on IronCalc's CRDT layer when upstream has one. With it the
@@ -190,6 +191,29 @@ bindings' own tests and `ironcalc_base` on `wasm32-wasip2`, which upstream's CI 
   CG1.4 (the slow warning) prove not enough; measure an edit at 100,000 rows with two rooms after them. An edit would
   apply with evaluation paused and answer at once, a worker evaluate under the room's lock and push `changed`, a read
   meanwhile answer busy or the values before, and a scratch room (which has no socket) poll. About 3 to 5 days.
+
+**Left open by IronCalc-DB2** (each batch's Built note in the archived plan has the detail):
+- **Editing in the browser:** pointing at references from the in-cell editor (the formula bar has it); a data sheet's
+  row heights are kept by row number, so they apply to other rows in other scopes and after a refresh; each rule undo
+  adds dxfs the engine never removes; a merged box's text is bottom-aligned and drawn only once its anchor row is
+  loaded; a Shift press below the frozen rows extends from Tabulator's range rather than the picked frozen cell; a
+  formula whose value is empty text does not stop a run-on text (the engine's cell block leaves such cells out, a fork
+  change); right- and centre-aligned text does not run into empty cells; a sheet with frozen columns gets Tabulator's
+  console warning about frozen columns with range selection.
+- **The terminal:** no dataset source when starting a document; a range panel does not `watch` its room; the others'
+  selections are named and their cells marked but not outlined; no "X edited" notice; the cursor does not keep its
+  column through a merged box, and a box's text is top-aligned where the browser bottom-aligns it.
+- **Formulas and data:** a range written as cells before IronCalc-DB2 CG7 can show as a table reference in a room
+  where it happens to match the data rows; a CalcGrid read of a function view with no columns chosen selects and
+  groups by every alias, so InvoiceSummary is one row per `invoiceDate`, and `payrollOrigin` null and `'N'` would be
+  two rows (no code writes `'N'`; a COALESCE alias makes the entity filter, which matches plain aliases only, fail
+  closed) — a marker for condition-only aliases in the entity definition, or CalcGrid defaulting a function view's
+  columns to its aggregates and chosen dimensions; homoglyph sheet names from other scripts are not taken for
+  lookalikes of a data sheet (harmless: such a sheet is never taken for the data sheet).
+- **Panels:** a panel's own unit or decimals do not show in the browser where the server's field sets one (the
+  terminal lets the panel win).
+- **Code size:** `crates/moqui-calc/src/service.rs` (about 1,700 lines) and `room.rs` (about 1,960) are past
+  Practices-Rust's split point.
 
 ## Messaging — runtime-reflective FlatBuffers ([Messaging.md](proposals/Messaging.md), 1286 lines)
 Binary request/response and WebSocket document subscriptions using FlatBuffers `.bfbs` schemas generated at runtime from service, screen-transition and Data Document definitions, with a Rust reflective reader, a browser reader/writer on Emscripten WASM, shared message buffers and large-scale fan-out. JSON and other contracts stay. Status: roadmap shows 0 of 6 phases done. Today `moqui-browser` speaks JSON ([`crates/moqui-browser/src/api.rs`](../crates/moqui-browser/src/api.rs)) and cites this plan for the binary forms. Prerequisites in place: Wasm browser build, cached QuickJS service functions, committed-update path. Go/no-go gates are in §19; capacity model in §12–13.

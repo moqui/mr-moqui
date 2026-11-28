@@ -76,12 +76,11 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [Dogfood.md](Dogfood.md): the Moqui project's own infrastructure on mr-moqui at moqui.org, in place of GitHub (repositories, issues, pull requests), Discourse, Google Groups and the `moqui-site` web site: Smithy, a git hosting app in mr-pass with groups, public and private repositories, forks, issues as Mantle work items and merge requests, over the framework's git hosting; the forum inside it and the mailing lists as categories; CI with pipelines in the repository and runners started through a container API; the GitHub push mirror and importer; the contributor agreement as a check; and the phases to cutover. General, so a dev shop runs the same as its group server. Research and plan; nothing built.
 
 **Spreadsheets**
-- [IronCalc-DB2.md](IronCalc-DB2.md): finishing CalcGrid for the first release (plan, Nov 27, 2026, not built): the
-  wrap-up batches CG1 to CG6, from BOSS dataset grants and scheduling from the document to the fill handle, merged cells,
-  the terminal, chart panels, undo after a refresh and the guide's screenshots. It follows
-  [IronCalc-DB](archive/IronCalc-DB.md) (database-driven spreadsheets on the IronCalc engine in the server: Calc mode of
-  Tools › Data › Grid and CalcGrid in Dashboards under access profiles, Phases 0 to 4 built Nov 13, 2026, the fork
-  merged with upstream and the plan archived Nov 27; guide [Calc mode](../docs/tools/Database.md#calc-mode)).
+- Database-driven spreadsheets on the IronCalc engine in the server (Calc mode of Tools › Data › Grid and CalcGrid in
+  Dashboards under access profiles) are built: [IronCalc-DB](archive/IronCalc-DB.md) (Phases 0 to 4, Nov 13, 2026)
+  and [IronCalc-DB2](archive/IronCalc-DB2.md) (CG1 to CG7 for the first release, Nov 28), both archived; what is
+  after them is in [Future-Plans](Future-Plans.md#ironcalc-and-calcgrid). Guide
+  [Calc mode](../docs/tools/Database.md#calc-mode).
 
 **Maps**
 

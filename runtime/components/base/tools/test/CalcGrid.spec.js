@@ -254,6 +254,10 @@ feature("a range of a saved document is a report dataset: a panel query answers 
     when() {
         const opened = call("calcOpen", {sourceJson: JSON.stringify(source), columnsJson: JSON.stringify(["enumId", "description", "enumTypeId"]),
             sortJson: JSON.stringify([{field: "enumId", dir: "asc"}])}, "post")
+        // a sheet beside the data with a number in a percent format, which a panel shows as the cell does (CG7.2)
+        call("calcEdit", {roomId: opened.json.roomId, opsJson: JSON.stringify([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Shares"},
+            {op: "paste", sheet: 1, row: 1, column: 1, rows: [["share"], ["0.5"]]},
+            {op: "style", sheet: 1, row: 2, column: 1, width: 1, height: 1, path: "num_fmt", value: "0%"}])}, "post")
         const saved = call("calcSave", {roomId: opened.json.roomId, title: "Frame types", definitionId: "spec-calcgrid-frame"}, "post")
         call("calcClose", {roomId: opened.json.roomId}, "post")
         const run = (parameters) => {
@@ -265,6 +269,7 @@ feature("a range of a saved document is a report dataset: a panel query answers 
         const answered = run({definitionId: "spec-calcgrid-frame", range: "Enumeration!A1:C3"})
         const fields = Array.from(answered.frame.fields || [])
         const again = run({definitionId: "spec-calcgrid-frame", range: "Enumeration!A1:A2"})
+        const shares = Array.from(run({definitionId: "spec-calcgrid-frame", range: "Shares!A1:A2"}).frame.fields || [])[0] || {}
         const badRange = run({definitionId: "spec-calcgrid-frame", range: "Nowhere!A1:B2"})
         const missing = run({definitionId: "spec-calcgrid-none", range: "A1:B2"})
         // the access chosen is kept only when it is one the user has
@@ -275,9 +280,11 @@ feature("a range of a saved document is a report dataset: a panel query answers 
         ec.user.setPreference("calc.profile", "")
         return {saved, answered, names: fields.map(field => field.name), types: fields.map(field => field.type),
             first: fields.map(field => Array.from(field.values || [])[0]), rows: fields.length ? Array.from(fields[0].values || []).length : 0,
-            againNames: Array.from(again.frame.fields || []).map(field => field.name), badRange, missing, chosen, refusedChoice, kept}
+            againNames: Array.from(again.frame.fields || []).map(field => field.name), badRange, missing, chosen, refusedChoice, kept,
+            share: {type: shares.type, values: Array.from(shares.values || []), texts: Array.from((shares.config || {}).texts || []),
+                decimals: (shares.config || {}).decimals, unit: (shares.config || {}).unit}}
     },
-    then({saved, answered, names, types, first, rows, againNames, badRange, missing, chosen, refusedChoice, kept}) {
+    then({saved, answered, names, types, first, rows, againNames, badRange, missing, chosen, refusedChoice, kept, share}) {
         !saved.json.errors
         answered.errors == ""
         names.join(",") == "enumId,description,enumTypeId"
@@ -286,6 +293,12 @@ feature("a range of a saved document is a report dataset: a panel query answers 
         first[2] == "ArtifactType"
         rows == 2
         againNames.join(",") == "enumId"
+        // the value as the cell holds it, with the text its format shows and the format's decimals and unit
+        share.type == "number"
+        share.values.join(",") == "0.5"
+        share.texts.join(",") == "50%"
+        share.decimals == 0
+        share.unit == "percentunit"
         badRange.errors.includes("no sheet named Nowhere")
         !!missing.errors
         !chosen.json.errors
@@ -336,7 +349,8 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
         edited.json.canUndo === true
         texts.includes("1:1=" + dataRows)
         texts.includes("2:1=Artifact types")
-        content.json.content.startsWith("=COUNTA(Enumeration!$A$2:$A$")
+        // the bar shows the table's column, though the engine keeps the cells of this room's rows
+        content.json.content == "=COUNTA(Enumeration[enumId])"
         String(dataEdit.json.errors).includes("is a data sheet")
         // a refused edit still answers the room's state
         dataEdit.json.sheets.length == 2
@@ -601,10 +615,11 @@ feature("the calcgrid dataset's parameters are listed with their choices for the
     },
 })
 
-// A document's chart as a panel (plans/IronCalc-DB2.md CG4.2): the server gives each chart of a charts edit an id and
-// keeps the ones the view sends back; get#CalcFrame with chart answers it as a table (a label column and a column for each
-// series) with its type and title, and Add to dashboard draws it as the chart is (a bar chart's bars across). A document
-// saved before charts had ids gives them by place when opened, and a chart is also found by its index.
+// A document's chart as a panel (plans/archive/IronCalc-DB2.md CG4.2): the server gives each chart of a charts edit an
+// id and keeps the ones the view sends back; get#CalcFrame with chart answers it as a table (a label column and a
+// column for each series) with its type and title, and Add to dashboard draws it as the chart is (a bar chart's bars
+// across). A document saved before charts had ids gives them by place when opened, and a chart is also found by its
+// index.
 feature("a document's chart is a dashboard panel by its stable id: its labels and a column for each series, drawn as the chart is", {
     when() {
         const definitionId = "spec-calcgrid-charts", board = "spec-calcgrid-charts-board"
@@ -681,10 +696,11 @@ feature("a document's chart is a dashboard panel by its stable id: its labels an
     },
 })
 
-// A workbook uploaded under a profile (plans/IronCalc-DB2.md CG4.4): the workbook its sheets and formulas, an entity the
-// profile offers its data sheet, filled as the author reads it; its formulas over the data (a table it did not have, a
-// sheet it did not have) read those rows, and so does the saved document opened again. A workbook with a sheet of the data
-// sheet's name is refused (its rows would stand below the data), and under a profile a workbook comes with a source.
+// A workbook uploaded under a profile (plans/archive/IronCalc-DB2.md CG4.4): the workbook its sheets and formulas, an
+// entity the profile offers its data sheet, filled as the author reads it; its formulas over the data (a table it did
+// not have, a sheet it did not have) read those rows, and so does the saved document opened again. A workbook with a
+// sheet of the data sheet's name is refused (its rows would stand below the data), and under a profile a workbook comes
+// with a source.
 feature("a workbook uploaded under a profile is the overlay of a new document over an offered entity, its formulas over the data sheet", {
     when() {
         const CALC = "org.moqui.calc.CalcServices."

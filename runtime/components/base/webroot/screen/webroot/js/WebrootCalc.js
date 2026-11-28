@@ -19,21 +19,24 @@
  *     dragged on the grid (on any sheet; a data sheet's as its table's columns), a cell's editor on a double click,
  *     Delete, a paste of rows of
  *     cells, a column's width and a row's height, the fill handle dragged down, up or across (the engine's autofill),
- *     cells merged and unmerged (a merged cell drawn as one box, each row its own slice of it), and sheets added,
+ *     cells merged and unmerged (a merged cell drawn as one box, each row its own slice of it; a text runs on into the
+ *     empty cells after it, runWidth and runNode), and sheets added,
  *     renamed and deleted. Each edit is sent to the server, which answers the
  *     room's new state (emitted as changed, for the holder of room to take); the cells are then asked again. A data
  *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
  *     A saved document's room (room.shared) is edited together: the sheet joins it on the notification socket
  *     ($root.notificationClient, frames with calc: join, select, leave; docs/ui/Qvt-Client.md, CalcGrid rooms), shows
- *     the others' places (a coloured outline and their names), sends its own, and on another's edit reads the room's
- *     state again (stateUrl) and its cells; with revertUrl an author discards everyone's unsaved edits.
- *   - the pure helpers: columnName(n), cellCss(style, fill, cellType) and applyCss(element, css), blockRows(block),
- *     neededRange(have, first, last, rows, margin), chartConfig(chart), completions(text, caret, tables, functions),
- *     rangeName(range, sheetName), pasteRows(text), tableName(sheetName), peerColor(index), receive(peers, seq, frame)
- *     and peerCells(peers, sheet), fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret),
- *     referenceText(range, target, from), putReference(text, from, to, reference); and takeFillHandle(table, onFill),
- *     holdFocus(table, holding), rowHeight(row) and setRowHeight(row, height), which take Tabulator 6.7's fill handle,
- *     focus and rows (its internals, pinned by the spec).
+ *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
+ *     its own, and on another's edit reads the room's state again (stateUrl) and its cells; with revertUrl an author
+ *     discards everyone's unsaved edits.
+ *   - the pure helpers: columnName(n), columnOf(definition), cellCss(style, fill, cellType) and applyCss(element, css),
+ *     blockRows(block), neededRange(have, first, last, rows, margin), chartConfig(chart),
+ *     completions(text, caret, tables, functions), rangeName(range, sheetName), pasteRows(text), copyText(rows, range),
+ *     tableName(sheetName), peerColor(index), receive(peers, seq, frame), peerCells(peers, sheet), isOwn, peerLabel, peerTitle and changedText (a peer as the view's user names it),
+ *     fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret), referenceText(range, target, from),
+ *     putReference(text, from, to, reference); and takeFillHandle(table, onFill), holdFocus(table, holding), rowHeight(row),
+ *     setRowHeight(row, height) and frozenAt(target), which take Tabulator 6.7's fill handle, focus, rows and frozen rows
+ *     (its internals, pinned by the spec).
  */
 (function (root) {
     "use strict";
@@ -50,6 +53,8 @@
     calc.MIN_ROWS = 40;
     calc.MIN_COLUMNS = 12;
 
+    /** The sheet column (1 is A) of a table column's definition, from its field (c1, c2, ...); 0 for the row numbers. */
+    calc.columnOf = (definition) => { const found = /^c(\d+)$/.exec((definition && definition.field) || ""); return found ? Number(found[1]) : 0; };
     /** 1 is A, 27 is AA. */
     calc.columnName = (number) => {
         let name = "";
@@ -98,7 +103,8 @@
         element.calcProperties = css ? Object.keys(css) : null;
     };
 
-    /** What a cell's conditional format draws beside its text (from its extended style, plans/IronCalc-DB2.md CG2.5): a
+    /** What a cell's conditional format draws beside its text (from its extended style, plans/archive/IronCalc-DB2.md
+     * CG2.5): a
      * data bar, an icon, a rating; and whether its value is hidden. Null when none. */
     calc.decoration = (extended) => {
         if (!extended) return null;
@@ -183,11 +189,11 @@
         return out;
     };
     /**
-     * What a cell of a merged cell draws (plans/IronCalc-DB2.md CG2.6): its slice of the box, the anchor's content (a
-     * cell of the cache, calc.blockRows) laid over the whole box and shifted by the cell's place in it (`x`, `y`, pixels),
-     * the box `width` and `height` wide and high. The slice reaches a pixel into the cell's right border and the row's
-     * lower one where the box goes on (`right`, `below`), so no grid line crosses it. Each row draws its own, as the
-     * table draws the rows as they come into view.
+     * What a cell of a merged cell draws (plans/archive/IronCalc-DB2.md CG2.6): its slice of the box, the anchor's
+     * content (a cell of the cache, calc.blockRows) laid over the whole box and shifted by the cell's place in it (`x`,
+     * `y`, pixels), the box `width` and `height` wide and high. The slice reaches a pixel into the cell's right border
+     * and the row's lower one where the box goes on (`right`, `below`), so no grid line crosses it. Each row draws its
+     * own, as the table draws the rows as they come into view.
      */
     calc.sliceNode = (anchor, place) => {
         const doc = root.document, css = (anchor && anchor.css) || {};
@@ -203,6 +209,46 @@
         content.appendChild(calc.cellNode(anchor));
         slice.appendChild(content);
         return slice;
+    };
+
+    /**
+     * How wide a cell's text is drawn (plans/archive/IronCalc-DB2.md CG7.5): a text that is left or generally aligned
+     * and not wrapped, with no conditional format's decoration, runs on into the empty cells after it in its row
+     * (`cells`, of calc.blockRows), up to the first with content or in a merged cell (`boxes`) and at most to the
+     * column `last`; the width of its own cell and those, from the table's column `widths`, in pixels. 0 when it keeps
+     * to its cell: a number, a text aligned right or centred, justified, filled or distributed (`keep`, of
+     * calc.blockRows), one in general alignment that reads right to left, or one with nothing empty after it. A formula
+     * whose value is the empty text does not stop it: the engine's block leaves out a cell with no text.
+     */
+    calc.runWidth = (cells, row, column, widths, boxes, last) => {
+        const found = (cells || [])[column - 1], css = (found && found.css) || {};
+        if (!found || !found.text || found.number || found.keep || found.decor || css["white-space"] === "normal" || (css["text-align"] && css["text-align"] !== "left")) return 0;
+        if (!css["text-align"] && calc.RTL_START.test(found.text)) return 0;
+        const width = (c) => widths[c - 1] || 90;
+        let total = width(column), more = false;
+        for (let c = column + 1; c <= last; c++) {
+            const next = cells[c - 1];
+            if ((next && (next.text || next.decor)) || calc.boxAt(boxes, row, c)) break;
+            total += width(c); more = true;
+        }
+        return more ? total : 0;
+    };
+    /** A text whose first letter is of a script written right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko). */
+    calc.RTL_START = /^\P{L}*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+    /** The horizontal alignments (as the engine names them) that keep a text to its cell however long it is. */
+    calc.KEEP_ALIGNMENTS = ["justify", "fill", "distributed", "centercontinuous"];
+    /**
+     * A text run on over `width` pixels (calc.runWidth): its cell's padding taken off, the rest cut with an ellipsis. Its
+     * underline and strikethrough are its own, as an inline block does not take its cell's.
+     */
+    calc.runNode = (found, width) => {
+        const run = root.document.createElement("span");
+        run.className = "m-calc-run";
+        run.style.maxWidth = Math.max(0, width - 8) + "px";
+        const decoration = found.css && found.css["text-decoration"];
+        if (decoration) run.style.textDecoration = decoration;
+        run.textContent = found.text;
+        return run;
     };
 
     /** The kinds of rule the conditional formats dialog makes (calc.ruleOf), and a cell value rule's comparisons. */
@@ -288,6 +334,11 @@
                 const extended = (block.styles || [])[(block.style_indices || [])[r * width + c]];
                 const css = calc.cellCss(extended, fills.get(key), text ? text.cell_type : 0), decor = calc.decoration(extended);
                 if (text || css || decor) cells[c] = decor ? { text: text ? text.text : "", css, decor } : { text: text ? text.text : "", css };
+                // a number (a date is one) keeps to its cell, as a text runs on into empty ones (calc.runWidth)
+                if (text && Number(text.cell_type) === 1) cells[c].number = true;
+                // and so does a text justified, filled or distributed
+                const horizontal = extended && extended.style && extended.style.alignment && extended.style.alignment.horizontal;
+                if (text && calc.KEEP_ALIGNMENTS.includes(horizontal)) cells[c].keep = true;
             }
             rows.set(top + r, cells);
         }
@@ -367,7 +418,7 @@
     };
     /**
      * Whether a click on the grid while `text` is in the formula bar, its caret at `caret`, puts a reference into it
-     * (plans/IronCalc-DB2.md CG2.2): the text is a formula and the caret follows its =, an operator, an opening
+     * (plans/archive/IronCalc-DB2.md CG2.2): the text is a formula and the caret follows its =, an operator, an opening
      * parenthesis, a comma or a colon, with spaces between.
      */
     calc.canPoint = (text, caret) => typeof text === "string" && text[0] === "=" && /[=(,:;+\-*/^&<>]\s*$/.test(text.slice(0, caret));
@@ -382,7 +433,7 @@
         if (target && target.data) {
             const headers = target.headers || [], first = headers[range.column - 1], last = headers[range.lastColumn - 1];
             if (!first) return null;
-            const table = calc.tableName(target.name), column = calc.columnReference;
+            const table = calc.tableName(target.name, target.table), column = calc.columnReference;
             return range.lastColumn > range.column && last ? table + "[[" + column(first) + "]:[" + column(last) + "]]" : table + "[" + column(first) + "]";
         }
         return calc.rangeName(range, target && target.index !== from ? target.name : "");
@@ -404,14 +455,34 @@
         ranges.initializeFocus = (cell) => (holding() ? null : own(cell));
         return true;
     };
+    /** The texts of `range` (row, column, lastRow, lastColumn) of the loaded rows (calc.blockRows) as a copy gives them:
+     * a line for each row, tabs between its cells. */
+    calc.copyText = (rows, range) => {
+        const lines = [];
+        for (let r = range.row; r <= range.lastRow; r++) {
+            const cells = (rows && rows.get(r)) || [], line = [];
+            for (let c = range.column; c <= range.lastColumn; c++) line.push((cells[c - 1] && cells[c - 1].text) || "");
+            lines.push(line.join("\t"));
+        }
+        return lines.join("\n");
+    };
     /** Clipboard text as rows of cells: lines of tab-separated values, a last empty line dropped. */
     calc.pasteRows = (text) => {
         const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
         if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
         return lines.map((line) => line.split("\t"));
     };
-    /** The table a sheet gives its formulas, as the server names it: the sheet's name as an identifier. */
-    calc.tableName = (sheetName) => { const name = String(sheetName).replace(/[^\p{L}\p{N}]/gu, "_"); return /^\p{L}/u.test(name) ? name : "T" + name; };
+    /**
+     * The table a data sheet gives its formulas: the layout's (`table`, the server's name), else as the server names it,
+     * the sheet's name as an identifier with "_" before one the engine would read as other than a table's (a cell's name
+     * such as Q1 or R1C1, TRUE or FALSE, one that starts with other than a letter A to Z).
+     */
+    calc.tableName = (sheetName, table) => {
+        if (table) return String(table);
+        const name = String(sheetName).replace(/[^\p{L}\p{N}]/gu, "_");
+        const other = !/^[A-Za-z]/.test(name) || /^(TRUE|FALSE)$/i.test(name) || /^[A-Za-z]{1,3}[0-9]+$/.test(name) || /^R[0-9]+C[0-9]+$/i.test(name);
+        return other ? "_" + name : name;
+    };
 
     /** The colours the others' places are drawn in, by their order. */
     calc.PEER_COLORS = ["#e67c00", "#1e88e5", "#8e24aa", "#00897b", "#d81b60", "#6d4c41"];
@@ -427,7 +498,8 @@
         const list = (peers || []).slice();
         const at = list.findIndex((peer) => peer.client === frame.client);
         const out = { peers: list, reread: false, reopen: false };
-        if (frame.type === "joined") out.peers = (frame.peers || []).map((peer) => Object.assign({}, peer));
+        // joined: the others, and the view's own user, whose other clients (another tab) are among them
+        if (frame.type === "joined") { out.peers = (frame.peers || []).map((peer) => Object.assign({}, peer)); if (frame.userId) out.userId = String(frame.userId); }
         else if (frame.type === "peer" && frame.joined === false) { if (at >= 0) list.splice(at, 1); }
         else if (frame.type === "peer" || frame.type === "select") {
             const peer = Object.assign(at >= 0 ? list[at] : {}, { client: frame.client, userId: frame.userId, name: frame.name });
@@ -438,6 +510,19 @@
             out.reread = !out.reopen && (frame.kind === "refresh" || frame.kind === "save" || Number(frame.seq) > Number(seq || 0));
         }
         return out;
+    };
+    /** Whether a peer (or a `changed` frame) is of the view's own user (`userId`, of the joined frame): another tab of theirs. */
+    calc.isOwn = (peer, userId) => !!(userId && peer && peer.userId != null && String(peer.userId) === String(userId));
+    /** A peer's chip: their name, or the view's own user's other client as theirs. */
+    calc.peerLabel = (peer, userId) => (calc.isOwn(peer, userId) ? "You, in another tab" : String((peer && peer.name) || "Someone"));
+    /** A peer's chip's tooltip, `place` where they are (calc.rangeName) or empty. */
+    calc.peerTitle = (peer, userId, place) => (calc.isOwn(peer, userId) ? (place ? "You, in another tab, at " + place : "You have the document open in another tab")
+        : calc.peerLabel(peer, userId) + (place ? " is at " + place : " has the document open"));
+    /** What the sheet says of a `changed` frame (another's edit, save or refresh), the view's own user's as theirs. */
+    calc.changedText = (frame, userId) => {
+        const own = calc.isOwn(frame, userId), who = own ? "You" : frame.name;
+        const what = frame.kind === "save" ? " saved the document" : frame.kind === "refresh" ? " read the data again" : " edited";
+        return who + what + (own ? " in another tab" : "");
     };
     /** The rows that hold changed cells, dropped from the cache of loaded rows (sheet to row to cells), so that the next
      * load asks for them again and keeps the rest. `changed` is the areas an edit and its evaluation changed (sheet,
@@ -465,10 +550,10 @@
     };
 
     /**
-     * The `fill` edit of a drag of the fill handle (plans/IronCalc-DB2.md CG2.1): `source` the range dragged from and
-     * `target` the range it was stretched to along one axis, both as Tabulator's range rects (top, bottom, left, right:
-     * positions among the table's rows and columns, from 0); `rowAt` and `columnAt` give a position's sheet row and
-     * column. Null when the range did not grow.
+     * The `fill` edit of a drag of the fill handle (plans/archive/IronCalc-DB2.md CG2.1): `source` the range dragged
+     * from and `target` the range it was stretched to along one axis, both as Tabulator's range rects (top, bottom,
+     * left, right: positions among the table's rows and columns, from 0); `rowAt` and `columnAt` give a position's
+     * sheet row and column. Null when the range did not grow.
      */
     calc.fillOp = (sheet, source, target, rowAt, columnAt) => {
         const top = rowAt(source.top), bottom = rowAt(source.bottom), left = columnAt(source.left), right = columnAt(source.right);
@@ -515,6 +600,18 @@
             onFill(source, target);
         }.bind(handle);
         return true;
+    };
+    /**
+     * The frozen row's cell a press on the table was on: {row, column}, column 0 for the row's number (the whole row);
+     * null for a press elsewhere. Tabulator 6.7 moves frozen rows into its header and gives the first of them the place
+     * of the first row below them, so its range selection takes that row: the sheet picks a frozen cell itself. The row
+     * and column are on the elements, as the sheet's row formatter and cell formatter put them.
+     */
+    calc.frozenAt = (target) => {
+        const cell = target && target.closest ? target.closest(".tabulator-cell") : null;
+        const row = cell && cell.closest(".tabulator-frozen-rows-holder .tabulator-row");
+        if (!row || !row.dataset.calcRow) return null;
+        return { row: Number(row.dataset.calcRow), column: Number(cell.dataset.calcColumn) || 0 };
     };
     /** The cells of `sheet` the others are on: "row:column" to the colour of whoever is there. */
     calc.peerCells = (peers, sheet) => {
@@ -589,7 +686,9 @@
             + '<div v-if="suggestions" class="m-calc-suggest shadow-2"><div v-for="(name, index) in suggestions.names" :key="name" class="m-calc-suggest-item"'
             + ' :class="{\'m-calc-suggest-on\': index === suggestionIndex}" @mousedown.prevent="takeSuggestion(name)">{{name}}</div></div>'
             + '</div></div>'
-            + '<div ref="grid" class="m-data-grid m-calc-grid" :class="{\'m-calc-pointing\': pointingOn}" tabindex="0" @keydown="gridKey" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
+            // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
+            // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
+            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
             + '<div class="row items-center no-wrap q-mt-xs">'
             + '<q-tabs dense no-caps inline-label align="left" class="col" :model-value="sheetIndex" @update:model-value="showSheet" @mousedown.capture="tabDown">'
             + '<q-tab v-for="sheet in visibleSheets" :key="sheet.index" :name="sheet.index" :label="sheet.name" :icon="sheet.data ? \'table_rows\' : undefined">'
@@ -599,8 +698,8 @@
             + '<q-item clickable v-close-popup @click="deleteSheet(sheet)"><q-item-section>Delete</q-item-section></q-item></q-list></q-menu></q-tab>'
             + '</q-tabs>'
             + '<q-btn v-if="editable" flat dense round size="sm" icon="add" aria-label="Add a sheet" @click="addSheet"><q-tooltip>Add a sheet. Right-click a sheet to rename or delete it</q-tooltip></q-btn>'
-            + '<q-chip v-for="(peer, index) in peers" :key="peer.client" dense square size="sm" text-color="white" :style="{backgroundColor: peerColor(index)}">{{peer.name}}'
-            + '<q-tooltip>{{peer.name}}{{peer.area ? " is at " + peerPlace(peer) : " has the document open"}}</q-tooltip></q-chip>'
+            + '<q-chip v-for="(peer, index) in peers" :key="peer.client" dense square size="sm" text-color="white" :style="{backgroundColor: peerColor(index)}">{{peerLabel(peer)}}'
+            + '<q-tooltip>{{peerTitle(peer)}}</q-tooltip></q-chip>'
             + '<div v-if="room.unsaved" class="col-auto text-caption q-px-xs" :class="mutedClass">{{room.unsaved}} unsaved {{room.unsaved === 1 ? "edit" : "edits"}}</div>'
             + '<q-btn v-if="editable && revertUrl && room.unsaved" flat dense no-caps size="sm" label="Discard" @click="discard"><q-tooltip>Discard every unsaved edit, everyone\'s, back to the saved document</q-tooltip></q-btn>'
             + '<div class="col-auto text-caption q-px-sm" :class="mutedClass">{{notice || status}}</div>'
@@ -660,7 +759,7 @@
             + '</div>',
         data() {
             return { sheetIndex: 0, status: "", notice: "", active: { row: 1, column: 1, lastRow: 1, lastColumn: 1 }, barText: "", barOriginal: "", suggestions: null, suggestionIndex: 0,
-                chartOpen: false, chart: { title: "", type: "column", categories: "", values: "" }, peers: [], borderStyle: "thin", borderColor: "#000000",
+                chartOpen: false, chart: { title: "", type: "column", categories: "", values: "" }, peers: [], userId: "", borderStyle: "thin", borderColor: "#000000",
                 pointingOn: false, rulesOpen: false, rule: calc.ruleForm(""), ruleIndex: null };
         },
         computed: {
@@ -682,7 +781,7 @@
             ruleFormats() { return ["cellIs", "text", "top", "bottom"].includes(this.rule.kind); },
             ruleReady() { return !!(String(this.rule.range || "").trim() && calc.ruleOf(this.rule)); },
             borderStyles() { return calc.BORDER_STYLES; },
-            tableNames() { return this.sheets.filter((sheet) => sheet.data).map((sheet) => calc.tableName(sheet.name)); }
+            tableNames() { return this.sheets.filter((sheet) => sheet.data).map((sheet) => calc.tableName(sheet.name, sheet.table)); }
         },
         watch: {
             // another room (a document opened, or opened again after a refresh): every sheet is drawn anew
@@ -692,14 +791,16 @@
                 this.build(); this.connect();
             },
             // a scratch workbook saved is the document's room, under a new id
-            "room.roomId"() { this.connect(); }
+            "room.roomId"() { this.connect(); },
+            // the grid's class while a reference is pointed at, beside Tabulator's own classes
+            pointingOn(on) { if (this.$refs.grid) this.$refs.grid.classList.toggle("m-calc-pointing", !!on); }
         },
         created() {
             this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
-            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false;
+            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false; this.editsOut = 0;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
-            this.pointing = null; this.reselect = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
+            this.pointing = null; this.reselect = null; this.frozenPick = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
             this.clientId = "calc-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
         },
         mounted() {
@@ -712,6 +813,8 @@
         methods: {
             chartConfig(chart) { return calc.chartConfig(chart); },
             peerColor(index) { return calc.peerColor(index); },
+            peerLabel(peer) { return calc.peerLabel(peer, this.userId); },
+            peerTitle(peer) { return calc.peerTitle(peer, this.userId, peer.area ? this.peerPlace(peer) : ""); },
             peerPlace(peer) {
                 const sheet = this.sheets.find((one) => one.index === Number(peer.sheet));
                 const area = peer.area || {};
@@ -742,10 +845,13 @@
             frame(frame) {
                 if (!frame || !frame.type) return;
                 const taken = calc.receive(this.peers, this.seq, frame);
+                if (taken.userId) this.userId = taken.userId;
                 if (taken.peers !== this.peers) { this.peers = taken.peers; this.markPeers(); }
                 if (taken.reopen) { this.$emit("gone"); return; }
                 if (taken.reread) {
-                    if (frame.name && frame.userId) this.tell(frame.kind === "save" ? frame.name + " saved the document" : frame.kind === "refresh" ? frame.name + " read the data again" : frame.name + " edited");
+                    // the user's own edit told before this view's edit answered is this view's, not another tab's
+                    const ownHere = calc.isOwn(frame, this.userId) && this.editsOut > 0;
+                    if (frame.name && frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
                     // the cells it changed, when this view held the room's state just before it
                     this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null);
                 }
@@ -826,8 +932,10 @@
                 this.boxes = (sheet.merges || []).slice(); this.boxKeys = new Set(this.boxes.map((box) => box.row + ":" + box.column));
                 this.widthsBuilt = [];
                 for (let c = 1; c <= columnCount; c++) this.widthsBuilt.push(Math.max(30, Number((sheet.widths || [])[c - 1]) || 90));
+                // a frozen row's cell picked on another table is not this one's
+                this.frozenPick = null; element.classList.remove("m-calc-frozen-pick");
                 const formatter = (cell) => {
-                    const row = cell.getRow().getData().id, column = cell.getColumn().getDefinition().calcColumn;
+                    const row = cell.getRow().getData().id, column = calc.columnOf(cell.getColumn().getDefinition());
                     const cells = vm.rows().get(row);
                     const found = cells ? cells[column - 1] : null;
                     const element = cell.getElement();
@@ -835,18 +943,24 @@
                     // another's place: an outline in their colour
                     const peer = vm.peerMap.get(row + ":" + column);
                     element.style.boxShadow = peer ? "inset 0 0 0 2px " + peer : "";
+                    // the column, for a press on a frozen row (calc.frozenAt)
+                    element.dataset.calcColumn = column;
                     const box = vm.boxes.length ? calc.boxAt(vm.boxes, row, column) : null;
                     element.classList.toggle("m-calc-merged", !!box);
-                    return box ? vm.boxSlice(box, row, column) : calc.cellNode(found);
+                    // a text runs on into the empty cells after it; a frozen column's keeps to its cell, as the next frozen
+                    // column (sticky, over the rest) would cover it
+                    const run = box ? 0 : calc.runWidth(cells, row, column, vm.widthsBuilt, vm.boxes, column <= vm.built.frozenColumns ? column : vm.columnCount);
+                    element.classList.toggle("m-calc-overflow", run > 0);
+                    return box ? vm.boxSlice(box, row, column) : run ? calc.runNode(found, run) : calc.cellNode(found);
                 };
                 // a copy takes the texts on screen: the table holds no data of its own
                 const accessorClipboard = (value, data, type, params, column) => {
-                    const cells = vm.rows().get(data.id), at = column && column.getDefinition().calcColumn;
+                    const cells = vm.rows().get(data.id), at = column && calc.columnOf(column.getDefinition());
                     return cells && at && cells[at - 1] ? cells[at - 1].text : "";
                 };
                 const cellEdits = this.editable && !sheet.data;
                 const columns = [{ title: "", field: "id", width: 56, frozen: true, headerSort: false, resizable: false, hozAlign: "right", cssClass: "m-calc-row-header" }];
-                for (let c = 1; c <= columnCount; c++) columns.push({ title: calc.columnName(c), field: "c" + c, calcColumn: c, headerSort: false, resizable: true,
+                for (let c = 1; c <= columnCount; c++) columns.push({ title: calc.columnName(c), field: "c" + c, headerSort: false, resizable: true,
                     headerHozAlign: "center", width: Math.max(30, Number((sheet.widths || [])[c - 1]) || 90), frozen: c <= Number(sheet.frozenColumns || 0), formatter, accessorClipboard,
                     editor: cellEdits ? vm.cellEditor : undefined, editable: cellEdits ? () => !vm.pointing : undefined });
                 const data = new Array(rowCount);
@@ -854,17 +968,24 @@
                 this.table = new root.Tabulator(element, { data, columns, index: "id", height: this.height, layout: "fitData", placeholder: "",
                     frozenRows: Number(sheet.frozenRows || 0), columnDefaults: { tooltip: false }, editTriggerEvent: "dblclick",
                     // a row's own height, after Tabulator measured it; a row is resized by dragging its lower edge
-                    rowFormatter: (row) => calc.setRowHeight(row, vm.heights.get(row.getData().id)), resizableRows: this.editable,
+                    // and its number on its element, for a press on a frozen row (calc.frozenAt)
+                    rowFormatter: (row) => { row.getElement().dataset.calcRow = row.getData().id; calc.setRowHeight(row, vm.heights.get(row.getData().id)); }, resizableRows: this.editable,
                     selectableRange: 1, selectableRangeColumns: true, selectableRangeRows: true, selectableRangeClearCells: false, selectableRangeFill: cellEdits,
                     // a table built while pointing (another sheet chosen) leaves the focus in the formula bar
                     selectableRangeAutoFocus: !this.pointing,
                     clipboard: "copy", clipboardCopyStyled: false, clipboardCopyRowRange: "range", clipboardCopyConfig: { rowHeaders: false, columnHeaders: false } });
                 this.table.on("tableBuilt", () => {
                     vm.table.on("scrollVertical", () => vm.load());
+                    // a frozen column's cell is stuck in place as the rest scroll: a frozen pick's outline follows it
+                    vm.table.on("scrollHorizontal", () => { if (vm.frozenPick) vm.outlineFrozen(); });
                     vm.table.on("rangeChanged", (range) => vm.rangeChanged(range));
-                    if (vm.editable) vm.table.on("columnResized", (column) => {
-                        const at = column.getDefinition().calcColumn;
-                        if (at) vm.edit([{ op: "width", sheet: vm.sheetIndex, column: at, width: Math.round(column.getWidth()) }]);
+                    vm.table.on("columnResized", (column) => {
+                        const at = calc.columnOf(column.getDefinition());
+                        if (!at) return;
+                        // the texts that run on are drawn again over the new width; an author's width is the workbook's
+                        vm.widthsBuilt[at - 1] = Math.max(30, Math.round(column.getWidth()));
+                        vm.redrawRows();
+                        if (vm.editable) vm.edit([{ op: "width", sheet: vm.sheetIndex, column: at, width: Math.round(column.getWidth()) }]);
                     });
                     if (vm.editable) vm.table.on("rowResized", (row) => {
                         const at = row.getData().id, height = calc.rowHeight(row);
@@ -872,7 +993,9 @@
                     });
                     // a click on a cell keeps the formula bar's focus while a reference is pointed at
                     if (vm.editable) calc.holdFocus(vm.table, () => !!vm.pointing);
-                    if (vm.reselect) vm.selectAgain();
+                    // the selection drawn again on the new table (a rebuild after an edit changed its shape), or the cell
+                    // typed into after pointing
+                    if (vm.reselect) vm.selectAgain(); else vm.restoreSelection();
                     // the height a row is drawn at, for the merged cells over rows not drawn yet
                     try { const first = vm.table.getRows()[0]; vm.rowDrawn = (first && first._row && first._row.getHeight()) || vm.rowDrawn; } catch (_) { /* no rows */ }
                     // the fill handle's drop is the engine's autofill, as Fill down is
@@ -884,6 +1007,17 @@
                     }
                     if (topRow && topRow > 1) vm.table.scrollToRow(Math.min(topRow, rowCount), "top", false).then(() => vm.load(), () => vm.load()); else vm.load();
                 });
+            },
+            // the rows in view drawn again, and the frozen rows in the table's header
+            redrawRows() {
+                const table = this.table;
+                if (!table) return;
+                try {
+                    for (const row of table.getRows("visible")) row.reformat();
+                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                } catch (_) { /* rebuilt meanwhile */ }
+                // a frozen pick's outline, over cells that may have moved (a column's resize)
+                if (this.frozenPick) this.outlineFrozen();
             },
             // the first and last sheet rows in view
             visible() {
@@ -932,14 +1066,26 @@
 
             // ---- the selection and the formula bar ----
             rangeChanged(range) {
+                // Tabulator 6.7 lays a new range out a moment after it is made: one of a table taken away meanwhile (the
+                // sheet built again, or closed) has no cells, and asked for its bounds Tabulator warns
+                if (range && range._range && (range._range.destroyed || range._range.table !== this.table)) return;
+                // a frozen row's cell opened for typing: Tabulator moves its range to the row below it (the place it gives
+                // a frozen row), which is not the selection; any other change of its range is, and the frozen pick goes
+                const editing = this.table && this.table.modules.edit && this.table.modules.edit.currentCell;
+                if (editing && editing.row && editing.row.data && editing.row.data.id <= this.frozenRows()) return;
+                if (this.frozenPick) this.unpickFrozen(true);
                 let bounds = null;
                 try { bounds = range.getBounds(); } catch (_) { bounds = null; }
                 if (!bounds || !bounds.start || !bounds.end) return;
                 // the bounds are the table's own cells, not components: a row's data and a column's definition are on them
                 const rowOf = (cell) => (cell.getRow ? cell.getRow().getData() : cell.row.data).id;
-                const columnOf = (cell) => (cell.getColumn ? cell.getColumn().getDefinition() : cell.column.definition).calcColumn || 1;
+                const columnOf = (cell) => calc.columnOf(cell.getColumn ? cell.getColumn().getDefinition() : cell.column.definition) || 1;
                 const next = { row: Math.min(rowOf(bounds.start), rowOf(bounds.end)), column: Math.min(columnOf(bounds.start), columnOf(bounds.end)),
                     lastRow: Math.max(rowOf(bounds.start), rowOf(bounds.end)), lastColumn: Math.max(columnOf(bounds.start), columnOf(bounds.end)) };
+                this.select(next);
+            },
+            // the selection is `next` (row, column, lastRow, lastColumn): Tabulator's range, or a frozen row's cell
+            select(next) {
                 if (this.pointing) { this.pointAt(next); return; }
                 // a merged cell is selected whole, its anchor the cell typed into
                 if (this.boxes && this.boxes.length) Object.assign(next, calc.expandToMerges(next, this.boxes));
@@ -999,7 +1145,7 @@
                 this.edit([Object.assign({ op: "input", value: this.barText }, at)]);
             },
 
-            // ---- pointing at references while a formula is typed (plans/IronCalc-DB2.md CG2.2) ----
+            // ---- pointing at references while a formula is typed (plans/archive/IronCalc-DB2.md CG2.2) ----
             // where in the bar a click on the grid puts a reference: the caret, or the reference just put there, which the
             // click replaces; null when a click is not a pointing one
             pointPlace() {
@@ -1014,17 +1160,145 @@
             // the grid pressed (in the capture phase, before Tabulator): a pointing press keeps the bar's focus and pins the
             // cell typed into, and the range Tabulator then selects is put into the bar
             pointDown(event) {
+                // a frozen row is in the table's header, where Tabulator's selection would take the row below it: the
+                // sheet selects its cell itself, and Tabulator is not given the press
+                const frozen = calc.frozenAt(event.target);
+                if (frozen) event.stopPropagation(); else this.unpickFrozen();
                 const place = this.pointPlace();
                 if (!place) {
                     // a press elsewhere than at an operator ends the formula as Enter does; on another sheet than the
                     // cell's, which is shown again, the press goes no further
-                    if (!this.pointing) return;
-                    if (this.pointing.sheet !== this.sheetIndex) { event.preventDefault(); event.stopPropagation(); }
-                    this.commitBar();
+                    if (this.pointing) {
+                        const other = this.pointing.sheet !== this.sheetIndex;
+                        if (other) { event.preventDefault(); event.stopPropagation(); }
+                        this.commitBar();
+                        if (other) return;
+                    }
+                    if (frozen) this.pickFrozen(frozen, event.shiftKey);
                     return;
                 }
                 event.preventDefault();
                 this.startPointing(place, true);
+                if (frozen) this.pickFrozen(frozen);
+            },
+            frozenRows() { return Number((this.sheet() || {}).frozenRows || 0); },
+            // a frozen row's cell selected (calc.frozenAt): outlined by the sheet, Tabulator's outline hidden meanwhile, and
+            // the keys taken by the sheet (frozenKey); `extend` (Shift) reaches from the cell picked first, within the
+            // frozen rows. The row's number (column 0) is the whole row.
+            pickFrozen(at, extend) {
+                const cursor = { row: Math.min(Math.max(1, at.row), Math.max(1, this.frozenRows())), column: at.column || 1 };
+                const anchor = extend && this.frozenPick && this.frozenAnchor ? this.frozenAnchor : cursor;
+                const next = { row: Math.min(anchor.row, cursor.row), column: Math.min(anchor.column, cursor.column),
+                    lastRow: Math.max(anchor.row, cursor.row), lastColumn: Math.max(anchor.column, cursor.column) };
+                if (!at.column) { next.column = 1; next.lastColumn = this.columnCount || 1; }
+                if (this.pointing) { this.select(next); return; }
+                // a merged cell is picked whole, before it is outlined
+                if (this.boxes && this.boxes.length) Object.assign(next, calc.expandToMerges(next, this.boxes));
+                this.frozenPick = next; this.frozenAnchor = anchor; this.frozenCursor = cursor;
+                this.markFrozen();
+                this.select(Object.assign({}, next));
+            },
+            // the frozen pick given up: for a change of Tabulator's range (`now`), or for a press below the frozen rows,
+            // which Tabulator then selects (a range it does not change is read again)
+            unpickFrozen(now) {
+                if (!this.frozenPick) return;
+                this.frozenPick = null; this.frozenAnchor = null; this.frozenCursor = null; this.markFrozen();
+                if (!now) setTimeout(() => { try { const range = this.table && this.table.initialized && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
+            },
+            // the grid's class while a frozen cell is picked, its column headers, and its outline
+            markFrozen() {
+                const grid = this.$refs.grid, table = this.table, picked = this.frozenPick;
+                if (grid) grid.classList.toggle("m-calc-frozen-pick", !!picked);
+                if (!table) return;
+                // Tabulator's highlights of its range give way to the picked cell's column (it draws them again on its next selection)
+                if (picked && grid) {
+                    for (const element of grid.querySelectorAll(".tabulator-range-highlight, .tabulator-range-selected")) element.classList.remove("tabulator-range-highlight", "tabulator-range-selected");
+                    for (let c = picked.column; c <= picked.lastColumn; c++) { try { const column = table.getColumn("c" + c); if (column) column.getElement().classList.add("tabulator-range-highlight"); } catch (_) { /* no column */ } }
+                }
+                this.outlineFrozen();
+            },
+            // one outline over the frozen cells picked, in the frozen rows' holder: over a merged cell's slice and the
+            // frozen columns, as each cell's own would not be
+            outlineFrozen() {
+                const grid = this.$refs.grid, picked = this.frozenPick, table = this.table;
+                const holder = grid && grid.querySelector(".tabulator-frozen-rows-holder");
+                let outline = holder && holder.querySelector(".m-calc-frozen-outline");
+                const cell = (r, c) => { try { const row = table && table.getRow(r), found = row && row.getCell("c" + c); return found ? found.getElement() : null; } catch (_) { return null; } };
+                const first = picked && cell(picked.row, picked.column), last = picked && cell(picked.lastRow, picked.lastColumn);
+                if (!first || !last) { if (outline) outline.remove(); return; }
+                if (!outline) { outline = root.document.createElement("div"); outline.className = "m-calc-frozen-outline"; holder.appendChild(outline); }
+                const box = holder.getBoundingClientRect(), from = first.getBoundingClientRect(), to = last.getBoundingClientRect();
+                Object.assign(outline.style, { left: (from.left - box.left) + "px", top: (from.top - box.top) + "px",
+                    width: Math.max(0, to.right - from.left) + "px", height: Math.max(0, to.bottom - from.top) + "px" });
+            },
+            // keys on the grid, before Tabulator's: while a frozen cell is picked they are the sheet's, as Tabulator's
+            // would act on its own range (the cell it had before); ArrowUp from the first row below the frozen ones picks
+            // the last frozen row's cell
+            frozenKey(event) {
+                const picked = this.frozenPick, table = this.table, frozenRows = this.frozenRows();
+                if (!table || !frozenRows || this.pointing || (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
+                // Ctrl or Cmd (Alt+C is not a copy), and `plain` a key with none of Ctrl, Cmd and Alt
+                const command = event.ctrlKey || event.metaKey, plain = !command && !event.altKey;
+                const take = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+                if (!picked) {
+                    const at = this.active;
+                    if (event.key === "ArrowUp" && plain && !event.shiftKey && at.row === frozenRows + 1 && at.lastRow === at.row) { take(); this.pickFrozen({ row: frozenRows, column: at.column }); }
+                    return;
+                }
+                const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+                const step = event.key === "Tab" ? [0, event.shiftKey ? -1 : 1] : steps[event.key];
+                if (step && plain) { take(); this.stepFrozen(step, event.shiftKey && event.key !== "Tab"); }
+                else if (event.key === "Enter" && plain) { take(); this.editFrozen(); }
+                else if ((event.key === "Delete" || event.key === "Backspace") && plain) { take(); if (this.editable) this.clearSelection(); }
+                else if (command && !event.altKey && (event.key === "c" || event.key === "C")) { take(); this.copyText(calc.copyText(this.rows(), this.active)); }
+            },
+            // a step of the frozen pick ([rows, columns]): within the frozen rows, or down out of them; a move steps past a
+            // merged cell from its edge, and `extend` (Shift) reaches from the cursor, no further than the frozen rows
+            stepFrozen(step, extend) {
+                const picked = this.frozenPick, frozenRows = this.frozenRows(), columns = this.columnCount || 1;
+                if (!picked) return;
+                const cursor = this.frozenCursor || { row: picked.row, column: picked.column };
+                const box = !extend && calc.boxAt(this.boxes, cursor.row, cursor.column);
+                const edge = box ? { row: box.row, column: box.column, lastRow: box.row + box.height - 1, lastColumn: box.column + box.width - 1 }
+                    : { row: cursor.row, column: cursor.column, lastRow: cursor.row, lastColumn: cursor.column };
+                const row = step[0] < 0 ? edge.row - 1 : step[0] > 0 ? edge.lastRow + 1 : cursor.row;
+                const column = Math.min(columns, Math.max(1, step[1] < 0 ? edge.column - 1 : step[1] > 0 ? edge.lastColumn + 1 : cursor.column));
+                if (row > frozenRows && !extend) this.leaveFrozen(column);
+                else this.pickFrozen({ row: Math.max(1, row), column }, extend);
+            },
+            // out of the frozen rows into the first row below them, which Tabulator selects and takes the keys of again
+            leaveFrozen(column) {
+                const table = this.table, row = this.frozenRows() + 1;
+                this.unpickFrozen(true);
+                try {
+                    const target = table.getRow(row), cell = target && target.getCell("c" + column);
+                    if (!cell) return;
+                    table.scrollToRow(row, "nearest", false).catch(() => null);
+                    // a range added is told as added, not changed: the selection is set here
+                    table.addRange(cell, cell);
+                    this.select({ row, column, lastRow: row, lastColumn: column });
+                    const ranges = table.modules.selectRange;
+                    if (ranges && typeof ranges.restoreFocus === "function") ranges.restoreFocus();
+                } catch (_) { /* the row is not in the table */ }
+            },
+            // the frozen cell picked opened for typing (its merged cell's anchor), as a double click opens it
+            editFrozen() {
+                const cursor = this.frozenCursor, sheet = this.sheet();
+                if (!cursor || !this.editable || !sheet || sheet.data) return;
+                const box = calc.boxAt(this.boxes, cursor.row, cursor.column), at = box ? { row: box.row, column: box.column } : cursor;
+                try { const row = this.table.getRow(at.row), cell = row && row.getCell("c" + at.column); if (cell) cell.edit(true); } catch (_) { /* not a cell */ }
+            },
+            // a copy of the frozen cells picked (Ctrl+C), as Tabulator's copy would take its own range
+            frozenCopy(event) {
+                if (!this.frozenPick || !event.clipboardData || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
+                event.clipboardData.setData("text/plain", calc.copyText(this.rows(), this.active));
+                event.preventDefault(); event.stopImmediatePropagation();
+            },
+            copyText(text) {
+                const clipboard = root.navigator && root.navigator.clipboard;
+                if (clipboard && typeof clipboard.writeText === "function") { clipboard.writeText(text).catch(() => null); return; }
+                // no clipboard API (not a secure page): the browser's copy, which frozenCopy answers
+                try { root.document.execCommand("copy"); } catch (_) { /* no copy */ }
             },
             // a sheet's tab pressed while pointing: the bar keeps its focus, and the sheet chosen is pointed into
             tabDown(event) {
@@ -1062,10 +1336,28 @@
                 } else this.selectAgain();
                 return session;
             },
+            // the selection (`active`) drawn on a table built anew, in place of the default range Tabulator gives it: a
+            // frozen row's cells picked again, others as Tabulator's range, so that what is drawn is what an edit acts on
+            restoreSelection() {
+                const at = this.active, table = this.table;
+                if (!table || !at || this.pointing) return;
+                if (at.row <= this.frozenRows()) {
+                    this.pickFrozen({ row: at.row, column: at.column });
+                    if (at.lastRow > at.row || at.lastColumn > at.column) this.pickFrozen({ row: at.lastRow, column: at.lastColumn }, true);
+                    return;
+                }
+                try {
+                    const first = table.getRow(at.row), last = table.getRow(at.lastRow);
+                    const start = first && first.getCell("c" + at.column), end = last && last.getCell("c" + at.lastColumn);
+                    if (start && end) table.addRange(start, end);
+                } catch (_) { /* the rows are not in the table */ }
+            },
             selectAgain() {
                 const at = this.reselect, table = this.table;
                 this.reselect = null;
                 if (!at || !table) return;
+                // a frozen row's cell is picked by the sheet: Tabulator's range would take the row below it
+                if (at.row <= Number((this.sheet() || {}).frozenRows || 0)) { this.pickFrozen(at); return; }
                 try {
                     const row = table.getRow(at.row), cell = row && row.getCell("c" + at.column);
                     if (cell) table.addRange(cell, cell);
@@ -1077,7 +1369,10 @@
             edit(ops) {
                 if (!this.editUrl) return Promise.resolve(null);
                 const before = this.seq;
+                this.editsOut = (this.editsOut || 0) + 1;
+                const answered = () => { this.editsOut = Math.max(0, this.editsOut - 1); };
                 return moqui.request(this.editUrl, { method: "POST", params: Object.assign({}, this.params, { roomId: this.room.roomId, opsJson: JSON.stringify(ops) }) }).then((result) => {
+                    answered();
                     const json = result.json || {};
                     if (json.errors) {
                         if (String(json.errors).includes("ROOM_GONE")) { this.$emit("gone"); return null; }
@@ -1088,7 +1383,7 @@
                     // an undo passed by what another changed or deleted since: said, not an error
                     if (Number(json.rulesPassed) > 0) this.tell(calc.passedText(Number(json.rulesPassed)));
                     return json;
-                }, (err) => { moqui.handleAjaxError(err); return null; });
+                }, (err) => { answered(); moqui.handleAjaxError(err); return null; });
             },
             // after an edit: the holder of the room takes its new state, the cells are asked again (the rows `changed`
             // names when the edit changed values only, else every sheet's, since a formula anywhere may have changed), and
@@ -1158,14 +1453,14 @@
                 const ranges = table.modules.selectRange, rows = ranges.getTableRows(), columns = ranges.getTableColumns();
                 const rowAt = (at) => (rows[at] && rows[at].getData().id) || null;
                 // the row numbers' column is the first: a drag onto it stops at column A
-                const columnAt = (at) => (columns[at] ? columns[at].getDefinition().calcColumn || 1 : null);
+                const columnAt = (at) => (columns[at] ? calc.columnOf(columns[at].getDefinition()) || 1 : null);
                 const op = calc.fillOp(this.sheetIndex, source, target, rowAt, columnAt);
                 return op ? this.edit([op]) : null;
             },
             clearSelection() { return this.edit([Object.assign({ op: "clear" }, this.selection())]); },
             // a cell's editor: what was typed into it (asked when it opens), set on Enter, Tab or leaving it
             cellEditor(cell, onRendered, success, cancel) {
-                const vm = this, at = { sheet: this.sheetIndex, row: cell.getRow().getData().id, column: cell.getColumn().getDefinition().calcColumn };
+                const vm = this, at = { sheet: this.sheetIndex, row: cell.getRow().getData().id, column: calc.columnOf(cell.getColumn().getDefinition()) };
                 // a merged cell is typed into at its anchor
                 const box = calc.boxAt(this.boxes, at.row, at.column);
                 if (box) { at.row = box.row; at.column = box.column; }
@@ -1189,8 +1484,14 @@
                 };
                 input.addEventListener("input", () => { typed = true; });
                 input.addEventListener("blur", () => finish(true));
+                // a frozen row's cell: Enter and Tab step from it as the sheet steps a frozen pick, not from Tabulator's
+                // range (the row below the frozen ones, where it puts a frozen cell being typed into)
+                const frozen = cell.getRow().getData().id <= vm.frozenRows();
                 input.addEventListener("keydown", (event) => {
-                    if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); finish(true); }
+                    if ((event.key === "Enter" || event.key === "Tab") && frozen) {
+                        event.preventDefault(); event.stopImmediatePropagation(); finish(true);
+                        vm.stepFrozen(event.key === "Tab" ? [0, event.shiftKey ? -1 : 1] : [event.shiftKey ? -1 : 1, 0], false);
+                    } else if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); finish(true); }
                     else if (event.key === "Escape") finish(false);
                     event.stopPropagation();
                 });
@@ -1224,7 +1525,7 @@
                 this.$q.dialog({ title: "Delete the sheet", message: "Delete " + sheet.name + " and everything on it?", cancel: true, persistent: true })
                     .onOk(() => this.edit([{ op: "deleteSheet", sheet: sheet.index }]).then(() => { if (!this.sheet()) { this.sheetIndex = this.firstSheet(); this.build(); } }));
             },
-            // ---- conditional formats (plans/IronCalc-DB2.md CG2.5) ----
+            // ---- conditional formats (plans/archive/IronCalc-DB2.md CG2.5) ----
             ruleLabel(rule) { return calc.ruleLabel(rule || {}); },
             formOf(one) { return calc.formOf(one.range, one.rule || {}); },
             // the sheet's rules, and a new one for the selection

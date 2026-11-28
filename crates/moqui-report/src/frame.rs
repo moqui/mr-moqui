@@ -74,16 +74,26 @@ impl Frame {
                 .collect(),
         }
     }
+    /// Keep the rows at `indices`, in their order, with what a field has for each row: its bucket's filters and
+    /// labels, its texts (a CalcGrid range's cells as their formats show them) and its units.
     fn select_rows(&mut self, indices: &[usize]) {
+        let pick = |values: &mut Vec<Value>| {
+            *values = indices
+                .iter()
+                .map(|index| values.get(*index).cloned().unwrap_or(Value::Null))
+                .collect();
+        };
         for field in &mut self.fields {
             field.values = indices.iter().map(|i| field.values[*i].clone()).collect();
+            for key in ["texts", "units"] {
+                if let Some(values) = field.config.get_mut(key).and_then(Value::as_array_mut) {
+                    pick(values);
+                }
+            }
             if let Some(bucket) = field.config.get_mut("bucket").and_then(Value::as_object_mut) {
                 for key in ["filters", "labels"] {
                     if let Some(values) = bucket.get_mut(key).and_then(Value::as_array_mut) {
-                        *values = indices
-                            .iter()
-                            .map(|index| values.get(*index).cloned().unwrap_or(Value::Null))
-                            .collect();
+                        pick(values);
                     }
                 }
             }
@@ -650,6 +660,14 @@ pub fn transform(mut frame: Frame, steps: &[Value]) -> Result<Frame, Error> {
                             calculations.iter().map(move |calculation| {
                                 let mut out = field.clone();
                                 out.values = vec![reduce(&field.values, calculation)];
+                                // a row's own text is not the reduction's, nor is a count in the values' unit
+                                out.config.remove("texts");
+                                if calculation == "count" {
+                                    out.unit = None;
+                                    for key in ["unit", "units", "decimals"] {
+                                        out.config.remove(key);
+                                    }
+                                }
                                 if several {
                                     out.name = format!("{}.{calculation}", field.name);
                                 }
@@ -1163,6 +1181,48 @@ pub fn transform_inspected(mut frames: Vec<Frame>, steps: &[Value]) -> Result<(V
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// plans/archive/IronCalc-DB2.md CG7.2: a sort or a filter keeps each row's text and unit with its row, and a
+    /// reduction has none of a row's texts.
+    #[test]
+    fn rows_selected_keep_their_texts_and_units_and_a_reduction_drops_the_texts() {
+        let frame = Frame {
+            fields: vec![Field {
+                name: "share".into(),
+                kind: "number".into(),
+                unit: None,
+                labels: BTreeMap::new(),
+                config: BTreeMap::from([
+                    ("texts".to_string(), json!(["50%", "10%", "30%"])),
+                    ("units".to_string(), json!(["A", "B", "C"])),
+                    ("decimals".to_string(), json!(0)),
+                ]),
+                values: vec![json!(0.5), json!(0.1), json!(0.3)],
+            }],
+        };
+        let sorted = transform(frame.clone(), &[json!({"type":"sort","field":"share"})]).unwrap();
+        let field = &sorted.fields[0];
+        assert_eq!(field.values, vec![json!(0.1), json!(0.3), json!(0.5)]);
+        assert_eq!(field.config["texts"], json!(["10%", "30%", "50%"]));
+        assert_eq!(field.config["units"], json!(["B", "C", "A"]));
+        let filtered = transform(
+            frame.clone(),
+            &[json!({"type":"filter","field":"share","operator":"gt","value":0.2})],
+        )
+        .unwrap();
+        assert_eq!(filtered.fields[0].config["texts"], json!(["50%", "30%"]));
+        let reduced = transform(frame.clone(), &[json!({"type":"reduce","calculations":["sum"]})]).unwrap();
+        assert!(!reduced.fields[0].config.contains_key("texts"));
+        assert_eq!(reduced.fields[0].config["decimals"], json!(0));
+        // a count is of rows, in no unit of the values: three, not 300%
+        let mut percent = frame;
+        percent.fields[0]
+            .config
+            .insert("unit".to_string(), json!("percentunit"));
+        let counted = transform(percent, &[json!({"type":"reduce","calculations":["count", "max"]})]).unwrap();
+        assert_eq!(counted.fields[0].values, vec![json!(3)]);
+        assert!(counted.fields[0].config.is_empty(), "{:?}", counted.fields[0].config);
+        assert_eq!(counted.fields[1].config["unit"], json!("percentunit"));
+    }
     #[test]
     fn negative_histogram_first_bucket_uses_its_nonpositive_upper_bound() {
         let frame = tabify(&json!({"distribution":{"bounds":[-5,5],"buckets":[2,2,0]}}));

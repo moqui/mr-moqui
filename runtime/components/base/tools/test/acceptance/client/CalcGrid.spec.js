@@ -2,8 +2,8 @@
 // The Calc mode walks of plans/archive/IronCalc-DB.md, in the browser on the qvt shell (./moq accept tools --spec
 // CalcGrid): an entity's rows in the grid, then as the data sheet of a workbook drawn from the server's cells; the
 // document saved, listed, exported as XLSX and deleted; and Records again as it was. The editing of
-// plans/IronCalc-DB2.md CG2: the fill handle, pointing, merges, borders and conditional formats. And a share taken away while the
-// other person has the document open and a range of it on a dashboard (CalcShareFixtures).
+// plans/archive/IronCalc-DB2.md CG2: the fill handle, pointing, merges, borders and conditional formats. And a share
+// taken away while the other person has the document open and a range of it on a dashboard (CalcShareFixtures).
 spec({ timeout: 120 })
 
 function gridPage() {
@@ -168,7 +168,7 @@ feature("in Calc a sheet is added, a formula over the data is typed in the bar, 
             return true
         })
         page.waitFor(() => window.walkTexts()[0][1] == window.walkCount)
-        page.evaluate(() => document.querySelector(".m-calc-formula").value).startsWith("=COUNTA(Enumeration!$A$2:$A$")
+        page.evaluate(() => document.querySelector(".m-calc-formula").value) == "=COUNTA(Enumeration[enumId])"
         // bold from the toolbar, then Undo
         page.evaluate(() => { document.querySelector('.m-calc-toolbar button[aria-label="Bold"]').click(); return true })
         page.waitFor(() => Number(getComputedStyle(document.querySelectorAll(".m-calc-grid .tabulator-row")[0].querySelectorAll(".tabulator-cell")[1]).fontWeight) >= 600)
@@ -179,9 +179,9 @@ feature("in Calc a sheet is added, a formula over the data is typed in the bar, 
     },
 })
 
-// Editing in the browser (plans/IronCalc-DB2.md CG2): on a sheet beside the data, the fill handle dragged down fills a
-// series, a reference is pointed into the formula bar from the data sheet's tab (as its table's column), a range is
-// merged and drawn as one box, a border and a conditional format are set, and Undo takes the format back.
+// Editing in the browser (plans/archive/IronCalc-DB2.md CG2): on a sheet beside the data, the fill handle dragged down
+// fills a series, a reference is pointed into the formula bar from the data sheet's tab (as its table's column), a
+// range is merged and drawn as one box, a border and a conditional format are set, and Undo takes the format back.
 feature("in Calc the fill handle fills down, a reference is pointed in from the data sheet, and cells are merged, bordered and formatted", {
     expect() {
         const page = gridPage()

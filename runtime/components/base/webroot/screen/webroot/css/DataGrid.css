@@ -178,5 +178,16 @@ body.body--light .m-calc-suggest { background: #fff; }
 .m-calc-slice { position: absolute; left: 0; top: 0; overflow: hidden; background-color: var(--m-panel-bg); }
 .m-calc-box { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; padding: 4px; box-sizing: border-box; overflow: hidden;
     white-space: nowrap; text-overflow: ellipsis; }
+/* a text running on into the empty cells after it (calc.runWidth, calc.runNode): over their grid lines and fills, under
+   the frozen columns and the selection */
+.m-data-grid.tabulator .tabulator-row .tabulator-cell.m-calc-overflow { overflow: visible; text-overflow: clip; }
+.m-calc-run { position: relative; z-index: 1; display: inline-block; vertical-align: top; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* a cell typed into is over a text run on into it */
+.m-data-grid.tabulator .tabulator-row .tabulator-cell.tabulator-editing:not(.tabulator-frozen) { z-index: 2; }
+/* a frozen row's cell picked (calc.frozenAt): outlined by the sheet, one outline in the frozen rows' holder over the cells,
+   their merged cells' slices and the frozen columns, as Tabulator's outline is not drawn over its header */
+.m-calc-grid.m-calc-frozen-pick .tabulator-range-overlay { display: none; }
+.m-calc-grid .tabulator-frozen-rows-holder { position: relative; }
+.m-calc-frozen-outline { position: absolute; z-index: 12; box-sizing: border-box; border: 2px solid var(--q-primary); pointer-events: none; }
 /* pointing at a reference for the formula bar */
 .m-calc-pointing .tabulator-cell { cursor: cell; }

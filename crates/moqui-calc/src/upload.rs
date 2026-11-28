@@ -13,11 +13,11 @@
  */
 
 //! The workbook of a document beside its data sheets, its overlay, wherever it came from: one an author uploads as a
-//! new document's (plans/IronCalc-DB2.md CG4.4; docs/tools/Database.md, CalcGrid and access profiles), and a saved
-//! document's stored overlay, which a definition written without CalcGrid (the definition editor's JSON, an import, a
-//! git pull, the report REST resources) may hold too. Its sheets, formulas and styles are the author's, and each data
-//! sheet is filled from the source's rows as the reader may read them ([`crate::fill::fill`], which adds a sheet the
-//! workbook lacks).
+//! new document's (plans/archive/IronCalc-DB2.md CG4.4; docs/tools/Database.md, CalcGrid and access profiles), and a
+//! saved document's stored overlay, which a definition written without CalcGrid (the definition editor's JSON, an
+//! import, a git pull, the report REST resources) may hold too. Its sheets, formulas and styles are the author's, and
+//! each data sheet is filled from the source's rows as the reader may read them ([`crate::fill::fill`], which adds a
+//! sheet the workbook lacks).
 //!
 //! The overlay must not name what a data sheet is. A sheet of a data sheet's name is taken as the stored data sheet,
 //! and rows of it below the data would stay in it and be read by the formulas over the data as if they were the
@@ -42,7 +42,7 @@ use moqui_core::workbook::ironcalc::base::{
     Model, COLUMN_WIDTH_FACTOR, DEFAULT_COLUMN_WIDTH, DEFAULT_ROW_HEIGHT, ROW_HEIGHT_FACTOR,
 };
 
-use crate::fill::{self, table_name, SheetRows};
+use crate::fill::{self, SheetRows};
 use crate::service::{MAX_OVERLAY_BYTES, MAX_WORKBOOK_BYTES};
 
 /// Whether `ch` is one a name may hold without showing it: Unicode's Default_Ignorable_Code_Point set (the soft hyphen,
@@ -83,8 +83,7 @@ pub(crate) fn same(left: &str, right: &str) -> bool {
 /// a data sheet are renamed, not refused ([`saved_overlay`]); else an upload, which holds none.
 fn refusal(model: &Model<'_>, data_sheets: &[String], saved: bool) -> Option<String> {
     let workbook = &model.workbook;
-    for sheet in data_sheets {
-        let table = table_name(sheet);
+    for (sheet, table) in data_sheets.iter().zip(fill::table_names(data_sheets)) {
         // the sheet a fill takes as the data sheet's, which a saved overlay holds
         let own = |name: &str| saved && name.eq_ignore_ascii_case(sheet);
         if let Some(found) = workbook
@@ -122,7 +121,7 @@ fn refusal(model: &Model<'_>, data_sheets: &[String], saved: bool) -> Option<Str
 
 /// Why `model`, an uploaded workbook, may not be the overlay of a document whose data sheets are `data_sheets`, or
 /// None: a sheet named as a data sheet, or a table, a defined name or a named function named as a data sheet's table
-/// ([`table_name`]), compared as [`name_key`] does.
+/// ([`fill::table_names`]), compared as [`name_key`] does.
 #[must_use]
 pub fn overlay_refusal(model: &Model<'_>, data_sheets: &[String]) -> Option<String> {
     refusal(model, data_sheets, false)
@@ -268,11 +267,11 @@ fn rename_to_first(
     None
 }
 
-/// A saved document's overlay as a room opens it, whatever wrote it (plans/IronCalc-DB2.md CG4 review): refused for a
-/// table, defined name or named function of a data sheet's table name that is not on the data sheet; a sheet that only
-/// looks like a data sheet ([`same`]) renamed, with a warning to the opener, so no document is past opening for a tab
-/// name; and each data sheet that holds more than its stored form ([`holds_more`]) set back to it, so a fill keeps no
-/// row and draws nothing the overlay brought. The cells are taken out and no row is deleted, so no formula's range
+/// A saved document's overlay as a room opens it, whatever wrote it (plans/archive/IronCalc-DB2.md CG4 review): refused
+/// for a table, defined name or named function of a data sheet's table name that is not on the data sheet; a sheet that
+/// only looks like a data sheet ([`same`]) renamed, with a warning to the opener, so no document is past opening for a
+/// tab name; and each data sheet that holds more than its stored form ([`holds_more`]) set back to it, so a fill keeps
+/// no row and draws nothing the overlay brought. The cells are taken out and no row is deleted, so no formula's range
 /// moves. A stored form CalcGrid wrote holds none, and is answered as it is.
 ///
 /// # Errors

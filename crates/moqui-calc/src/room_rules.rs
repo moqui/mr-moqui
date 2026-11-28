@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The conditional formats of a room's sheets (plans/IronCalc-DB2.md CG2.5): their edits, each applied through the
-//! engine's own call and taken back by what the room takes before it, as [`Room::inverse`] does for the others.
+//! The conditional formats of a room's sheets (plans/archive/IronCalc-DB2.md CG2.5): their edits, each applied through
+//! the engine's own call and taken back by what the room takes before it, as [`Room::inverse`] does for the others.
 //!
 //! - The room keeps an id for each rule beside the engine's list of each sheet ([`Room::rule_ids`]): a rule keeps it
 //!   whatever is added, deleted or moved around it, and an undo finds its rule by it. The ids are the room's own and

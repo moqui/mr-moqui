@@ -832,8 +832,8 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         let title = definition["title"].as_str().unwrap_or(&definition_id).to_string();
         (base, data_sheets(body), charts, title, definition["version"].as_i64())
     } else if let Some(bytes) = workbook_bytes {
-        // an uploaded workbook: alone, the Tools app's file; with a source, the overlay of a new document whose data sheet
-        // is the source, read as the caller (plans/IronCalc-DB2.md CG4.4)
+        // an uploaded workbook: alone, the Tools app's file; with a source, the overlay of a new document whose data
+        // sheet is the source, read as the caller (plans/archive/IronCalc-DB2.md CG4.4)
         let sheet = new_data_sheet(parameters);
         if let Access::Profile(_) = access {
             if !profile::may_author() {
@@ -1002,6 +1002,8 @@ fn get_calc_cells(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
                 "peers".to_string(),
                 Value::List(presence.peers(&key, &client).iter().map(from_json).collect()),
             );
+            // the view's own user, to tell its user's other clients among the peers
+            out.insert("userId".to_string(), Value::String(user));
         }
     }
     let since = text(parameters, "since");
@@ -1410,7 +1412,7 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         return refused(format!("At most {MAX_EDIT_OPS} edits in one call"));
     }
     // each chart of a charts edit keeps the id the view read, and a new one is given one, before the edit is in the
-    // log, so every room of the document names it alike (plans/IronCalc-DB2.md CG4.2)
+    // log, so every room of the document names it alike (plans/archive/IronCalc-DB2.md CG4.2)
     for op in ops.iter_mut().filter(|op| op["op"] == "charts") {
         if let Some(charts) = op["charts"].as_array_mut() {
             *charts = crate::charts::with_ids(std::mem::take(charts));
@@ -1484,7 +1486,7 @@ fn get_calc_cell_content(parameters: &BTreeMap<String, Value>, facade: &EntityFa
 /// they may read it; a room the caller already has for the document is read again, its data read anew when it is
 /// over a minute old. With `chart` (a chart's id, or its index for one saved before charts had ids) in place of a
 /// range, the document's chart as a table ([`crate::charts::frame_of`]: a label column and a column for each series)
-/// with its `chartType` and `chartTitle` (plans/IronCalc-DB2.md CG4.2).
+/// with its `chartType` and `chartTitle` (plans/archive/IronCalc-DB2.md CG4.2).
 fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = access_or_current(parameters, facade) else {
         return Ok(BTreeMap::new());

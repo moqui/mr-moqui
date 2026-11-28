@@ -213,7 +213,12 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
     let cell = |room: &Room, sheet, row, column| room.model().get_formatted_cell_value(sheet, row, column).unwrap();
     assert_eq!(cell(&room, 1, 1, 1), "150.00");
     assert_eq!(cell(&room, 1, 5, 1), "3");
-    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$6)");
+    // read as the table's column, though the engine keeps it as this room's cells
+    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    assert_eq!(
+        room.model().get_localized_cell_content(1, 1, 1).unwrap(),
+        "=SUM(Orders!$B$2:$B$6)"
+    );
     assert_eq!(room.cell_content(1, 2, 1).unwrap(), "Total above");
     let layout = room.layout();
     assert_eq!(layout[1]["name"], "Summary");
@@ -570,16 +575,17 @@ fn one_calls_edits_are_held_to_the_call_cell_bound() {
     room.edit("alice", &[clear.clone(), clear]).unwrap();
 }
 
-/// plans/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the data, and
-/// moves the formulas the room took for undo the same way, so an undo after it types back ranges over the data as it is
-/// now: a range stretched or shrunk with the rows, a cell of the last row followed, a cell of a deleted row `#REF!` as
-/// the workbook's own is.
+/// plans/archive/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the
+/// data, and moves the formulas the room took for undo the same way, so an undo after it types back ranges over the
+/// data as it is now: a range stretched or shrunk with the rows, a cell of the last row followed, a cell of a deleted
+/// row `#REF!` as the workbook's own is.
 #[test]
 fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data_as_it_is_now() {
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 5)).unwrap();
     let mut room = lock(&room);
-    let content = |room: &Room, row: i32| room.cell_content(1, row, 1).unwrap();
+    // as the engine keeps a formula: the cells of this room's rows
+    let content = |room: &Room, row: i32| room.model().get_localized_cell_content(1, row, 1).unwrap();
     room.edit(
         "alice",
         &[
@@ -662,7 +668,8 @@ fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now
     .unwrap();
     room.refresh(vec![rows(10)]).unwrap();
     room.edit("alice", &[json!({"op": "undo"})]).unwrap();
-    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$11)");
+    // both over the rows of now: the table's column, and the relative range typed, which stays cells
+    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
     assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders!B2:B11)");
     assert_eq!(room.cell_content(1, 3, 1).unwrap(), "=A1+A2");
     assert_eq!(room.model().get_formatted_cell_value(1, 3, 1).unwrap(), "650");
@@ -692,6 +699,103 @@ fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now
     room.refresh(vec![rows(8)]).unwrap();
     room.edit("alice", &[json!({"op": "undo"})]).unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
-    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$9)");
+    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    assert_eq!(
+        room.model().get_localized_cell_content(0, 1, 1).unwrap(),
+        "=SUM(Orders!$B$2:$B$9)"
+    );
     assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
+}
+
+/// plans/archive/IronCalc-DB2.md CG7.2: a range as a frame keeps each number as the cell holds it, with the texts its
+/// number format shows; one plain format for a whole column gives its decimals, and a percent its unit too.
+#[test]
+fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 2)).unwrap();
+    let mut room = lock(&room);
+    let style = |column: i32, height: i32, format: &str| json!({"op": "style", "sheet": 1, "row": 2, "column": column, "width": 1, "height": height, "path": "num_fmt", "value": format});
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+            json!({"op": "paste", "sheet": 1, "row": 1, "column": 1, "rows": [
+                ["name", "share", "amount", "plain", "mixed"],
+                ["a", "0.5", "1234.5", "3", "0.25"],
+                ["b", "0.125", "2", "4", "7"],
+            ]}),
+            style(2, 2, "0.0%"),
+            style(3, 2, "#,##0.00"),
+            style(5, 1, "0%"),
+        ],
+    )
+    .unwrap();
+    let frame = room.frame("Summary!A1:E3", 100).unwrap();
+    let field = |name: &str| {
+        frame["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let share = field("share");
+    assert_eq!(share["values"], json!([0.5, 0.125]));
+    assert_eq!(
+        share["config"],
+        json!({"texts": ["50.0%", "12.5%"], "decimals": 1, "unit": "percentunit"})
+    );
+    assert_eq!(
+        field("amount")["config"],
+        json!({"texts": ["1,234.50", "2.00"], "decimals": 2})
+    );
+    // a format on one cell only: its texts, and no decimals for the column
+    assert_eq!(field("mixed")["config"], json!({"texts": ["25%", "7"]}));
+    assert!(field("plain")["config"].is_null(), "the General format adds nothing");
+    assert!(field("name")["config"].is_null());
+}
+
+/// plans/archive/IronCalc-DB2.md CG7.1 review: an edit's ops are named against the sheets before it, so once one moves
+/// a sheet the rest are left: an input on the Summary sheet moved to where the data sheet was keeps its own cells.
+#[test]
+fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_it() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+            json!({"op": "moveSheet", "sheet": 1, "to": 0}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Summary", "Orders"]);
+    // sheet 1 is Orders before the edit and Summary after its move
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "moveSheet", "sheet": 0, "to": 1}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM($B$2:$B$6)"}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders", "Summary"]);
+    assert_eq!(
+        room.model().get_localized_cell_content(1, 1, 1).unwrap(),
+        "=SUM($B$2:$B$6)"
+    );
+    assert_eq!(
+        room.own_log.last().unwrap().ops[1]["value"],
+        "=SUM($B$2:$B$6)",
+        "logged as typed"
+    );
+    // without a sheet op, an input over the data sheet's own cells from another sheet is named
+    let named = room.with_table_references(&[
+        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=SUM(Orders!$B$2:$B$6)"}),
+    ]);
+    assert_eq!(named[0]["value"], "=SUM(Orders[amount])");
 }

@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A search dataset's query as a data sheet (plans/IronCalc-DB2.md CG5.5): the source `{type: "dataset", datasetId,
-//! query}`, read by calling `org.moqui.report.ReportServices.run#Query` by name as the reader, so the dataset's own policy
-//! decides the rows (its grant, its documents' groups, its row filter); this crate does not depend on moqui-report. A
-//! dataset whose rows a service makes (`calcgrid` itself) is not a source. The scope of such a sheet is the reader's
-//! effective row filter, which `get#DatasetScope` answers as a fingerprint ([`row_scope`]), so readers of other rows do
-//! not share a room.
+//! A search dataset's query as a data sheet (plans/archive/IronCalc-DB2.md CG5.5): the source `{type: "dataset",
+//! datasetId, query}`, read by calling `org.moqui.report.ReportServices.run#Query` by name as the reader, so the
+//! dataset's own policy decides the rows (its grant, its documents' groups, its row filter); this crate does not depend
+//! on moqui-report. A dataset whose rows a service makes (`calcgrid` itself) is not a source. The scope of such a sheet
+//! is the reader's effective row filter, which `get#DatasetScope` answers as a fingerprint ([`row_scope`]), so readers
+//! of other rows do not share a room.
 //!
 //! The documents are read in pages of 1,000 (`mode: documents`, the report engine's largest page) through the search's
 //! cursor, up to the sheet's row cap and one more; the columns are the first page's frame's fields (but its `_id` and

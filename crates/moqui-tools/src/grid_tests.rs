@@ -170,9 +170,9 @@ fn tabulator_sorts_filters_and_stamps_are_read() {
     assert!(!stamp_matches(Some(&Value::Timestamp(stored)), "2026-11-05T10:00:00Z"));
 }
 
-/// plans/IronCalc-DB2.md CG5.1: an entity source is read a row at a time through the find's cursor, in the order of
-/// its sort and then its key, with its conditions and filters, at most the rows asked for; a CalcGrid data sheet asks
-/// for one more than it keeps, to tell a source that has more.
+/// plans/archive/IronCalc-DB2.md CG5.1: an entity source is read a row at a time through the find's cursor, in the
+/// order of its sort and then its key, with its conditions and filters, at most the rows asked for; a CalcGrid data
+/// sheet asks for one more than it keeps, to tell a source that has more.
 #[test]
 fn each_row_reads_the_source_in_order_up_to_its_limit() {
     use moqui_core::context::ExecutionContextFactory;

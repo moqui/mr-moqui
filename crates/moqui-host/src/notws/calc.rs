@@ -233,7 +233,7 @@ fn join(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, room: String, 
 }
 
 /// The rest of a join, once the room was looked at for `user_id`: refused (403) unless the user has it open, else the
-/// member is in as that user, is told who is there, and the others are told of it.
+/// member is in as that user, is told who is there and its own `userId`, and the others are told of it.
 fn joined(
     factory: &ExecutionContextFactory,
     out: &Arc<dyn Out>,
@@ -263,13 +263,15 @@ fn joined(
     }
     if watch {
         // a watcher is told of changes only: no place of its own, and the others are not told of it
-        out.send(&json!({"topic": topic(&room), "type": "joined", "client": client, "peers": []}));
+        out.send(&json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id, "peers": []}));
         return;
     }
     let presence = Presence::of(factory);
     presence.set(&doc, &client, user_id, &name, None, Json::Null);
+    // the member's own user, so that its view tells its user's other clients (another tab) from the others
     out.send(
-        &json!({"topic": topic(&room), "type": "joined", "client": client, "peers": presence.peers(&doc, &client)}),
+        &json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id,
+        "peers": presence.peers(&doc, &client)}),
     );
     let peer = json!({"type": "peer", "client": client, "userId": user_id, "name": name, "joined": true});
     broadcast(&doc, Some(&client), None, &peer);
@@ -817,6 +819,63 @@ mod tests {
         );
         assert!(Presence::of(&factory).peers(doc, "o1").is_empty());
         socket_closed(&factory, otto.id);
+    }
+
+    /// CG7.6: a join is answered with the member's own `userId`, and its user's other clients (another tab) are among
+    /// the peers with that same `userId`, so the view tells them from the others.
+    #[test]
+    fn a_join_is_told_its_own_user_and_its_users_other_tab_is_a_peer() {
+        let context = ExecutionContextFactory::test_context();
+        let factory = Arc::clone(context.factory());
+        let (ann, mut ann_rx) = slot("ann-self");
+        let doc = "calc-self-regression";
+        // the user's other tab, as the document's presence has it
+        Presence::of(&factory).set(doc, "a2", "ann-self", "Ann", Some(0), Json::Null);
+        let out: Arc<dyn Out> = Arc::clone(&ann) as Arc<dyn Out>;
+        let found = || Ok((Some(doc.to_string()), "Ann".to_string()));
+        joined(
+            &factory,
+            &out,
+            found(),
+            "ann-self",
+            "self-room".into(),
+            "a1".into(),
+            false,
+        );
+        let frame: Json = serde_json::from_str(&ann_rx.try_recv().unwrap().text).unwrap();
+        assert_eq!(
+            (
+                frame["type"].as_str(),
+                frame["client"].as_str(),
+                frame["userId"].as_str()
+            ),
+            (Some("joined"), Some("a1"), Some("ann-self"))
+        );
+        let peers = frame["peers"].as_array().unwrap();
+        assert_eq!(
+            peers
+                .iter()
+                .map(|peer| (peer["client"].as_str(), peer["userId"].as_str()))
+                .collect::<Vec<_>>(),
+            [(Some("a2"), Some("ann-self"))]
+        );
+        // a watcher is told its user too
+        joined(
+            &factory,
+            &out,
+            found(),
+            "ann-self",
+            "self-room".into(),
+            "w1".into(),
+            true,
+        );
+        let watched: Json = serde_json::from_str(&ann_rx.try_recv().unwrap().text).unwrap();
+        assert_eq!(
+            (watched["client"].as_str(), watched["userId"].as_str()),
+            (Some("w1"), Some("ann-self"))
+        );
+        socket_closed(&factory, ann.id);
+        Presence::of(&factory).leave(doc, "a2");
     }
 
     /// DASH-UI-008: a watcher (a dashboard's range panel) is told of the document's changes on its room's topic, but

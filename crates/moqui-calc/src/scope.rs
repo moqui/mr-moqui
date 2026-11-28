@@ -21,7 +21,7 @@
 //! and for each data sheet whether the reader may read it, its source, the columns shown and the condition the entity
 //! filters add to its finds, with the values the reader's context gives them (the organizations of `sales`); for a
 //! search dataset's sheet, the fingerprint of the row filter its policy gives the reader (`get#DatasetScope`,
-//! plans/IronCalc-DB2.md CG5.5).
+//! plans/archive/IronCalc-DB2.md CG5.5).
 
 use std::fmt::Write as _;
 
