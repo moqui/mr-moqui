@@ -69,8 +69,8 @@ fn follow(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Erro
 
 /// Apply `rows` (the log after the room's last edit) to the room with its evaluation paused, as [`edit`] and [`save`]
 /// do under the log's lock: when there were rows, the caller evaluates ([`Room::evaluate`]) once the lock is let go,
-/// whether this failed or not (plans/IronCalc-DB2.md, CG1.3). What an edit takes for its undo is read as typed, never
-/// as a value, so it is the same before an evaluation as after one.
+/// whether this failed or not (plans/archive/IronCalc-DB2.md, CG1.3). What an edit takes for its undo is read as typed,
+/// never as a value, so it is the same before an evaluation as after one.
 fn follow_paused(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(), Error> {
     if rows.is_empty() {
         return Ok(());

@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A dataset's parameters (docs/tools/Monitoring.md, A dataset's parameters; plans/IronCalc-DB2.md CG4.1): the values a
-//! panel query over a service dataset passes to its service (`parameters`), declared in the dataset's body so that the
-//! panel editors (the browser's `m-report-definition-editor`, the terminal's report editor) show a field for each, a
-//! select where the declaration names its choices. A declaration is presentation: the dataset's service still checks
-//! every value it is given, as the viewer, and a dataset without `parameters` is read as before.
+//! A dataset's parameters (docs/tools/Monitoring.md, A dataset's parameters; plans/archive/IronCalc-DB2.md CG4.1): the
+//! values a panel query over a service dataset passes to its service (`parameters`), declared in the dataset's body so
+//! that the panel editors (the browser's `m-report-definition-editor`, the terminal's report editor) show a field for
+//! each, a select where the declaration names its choices. A declaration is presentation: the dataset's service still
+//! checks every value it is given, as the viewer, and a dataset without `parameters` is read as before.
 //!
 //! A declaration is `{name, label, kind, optional, choices}`: `kind` is `text` (the default) or `number`, and `choices`
 //! names a service the viewer calls for them, `{service, parameters, list, value, label}` (the out-parameter that holds

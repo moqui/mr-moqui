@@ -179,8 +179,9 @@ fn log_context() -> (moqui_core::context::ExecutionContext, EntityFacade) {
     (ctx, facade)
 }
 
-/// plans/IronCalc-DB2.md CG1.3: under the log's lock the rows a room had not followed, and its own edit, are applied
-/// with evaluation paused; the room evaluates them once, after the lock. Every room still ends with the same sheets.
+/// plans/archive/IronCalc-DB2.md CG1.3: under the log's lock the rows a room had not followed, and its own edit, are
+/// applied with evaluation paused; the room evaluates them once, after the lock. Every room still ends with the same
+/// sheets.
 #[test]
 fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it() {
     let (_ctx, facade) = log_context();
@@ -260,8 +261,9 @@ fn an_edit_and_a_save_follow_the_log_under_its_lock_and_evaluate_once_after_it()
     assert!(covers(4) && covers(5), "{changed:?}");
 }
 
-/// plans/IronCalc-DB2.md CG2.4 to CG2.6: a border, a merge and a conditional format are edits of the document's log,
-/// written by one room and followed by another scope's over its own rows, and taken back by their writer's undo in both.
+/// plans/archive/IronCalc-DB2.md CG2.4 to CG2.6: a border, a merge and a conditional format are edits of the document's
+/// log, written by one room and followed by another scope's over its own rows, and taken back by their writer's undo in
+/// both.
 #[test]
 fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room() {
     let (_ctx, facade) = log_context();
@@ -314,10 +316,11 @@ fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room
     assert!(fill(&east).is_null());
 }
 
-/// plans/IronCalc-DB2.md CG7.1: a formula over a data sheet reads back as its table's columns, and one typed or pasted
-/// with the absolute range of the writer's rows is logged as the table's columns, so another scope's room, with another
-/// row count, reads its own rows; the redo of an undo logs them too. A relative range, or one that is not the writer's
-/// rows, is logged as typed, and a room that replays it applies it as logged, though there it is exactly its rows.
+/// plans/archive/IronCalc-DB2.md CG7.1: a formula over a data sheet reads back as its table's columns, and one typed or
+/// pasted with the absolute range of the writer's rows is logged as the table's columns, so another scope's room, with
+/// another row count, reads its own rows; the redo of an undo logs them too. A relative range, or one that is not the
+/// writer's rows, is logged as typed, and a room that replays it applies it as logged, though there it is exactly its
+/// rows.
 #[test]
 fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over_each_rooms_rows() {
     let (_ctx, facade) = log_context();

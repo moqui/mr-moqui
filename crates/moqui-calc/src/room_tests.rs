@@ -575,10 +575,10 @@ fn one_calls_edits_are_held_to_the_call_cell_bound() {
     room.edit("alice", &[clear.clone(), clear]).unwrap();
 }
 
-/// plans/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the data, and
-/// moves the formulas the room took for undo the same way, so an undo after it types back ranges over the data as it is
-/// now: a range stretched or shrunk with the rows, a cell of the last row followed, a cell of a deleted row `#REF!` as
-/// the workbook's own is.
+/// plans/archive/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the
+/// data, and moves the formulas the room took for undo the same way, so an undo after it types back ranges over the
+/// data as it is now: a range stretched or shrunk with the rows, a cell of the last row followed, a cell of a deleted
+/// row `#REF!` as the workbook's own is.
 #[test]
 fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data_as_it_is_now() {
     let rooms = Rooms::default();
@@ -707,8 +707,8 @@ fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now
     assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
 }
 
-/// plans/IronCalc-DB2.md CG7.2: a range as a frame keeps each number as the cell holds it, with the texts its number
-/// format shows; one plain format for a whole column gives its decimals, and a percent its unit too.
+/// plans/archive/IronCalc-DB2.md CG7.2: a range as a frame keeps each number as the cell holds it, with the texts its
+/// number format shows; one plain format for a whole column gives its decimals, and a percent its unit too.
 #[test]
 fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
     let rooms = Rooms::default();
@@ -757,8 +757,8 @@ fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
     assert!(field("name")["config"].is_null());
 }
 
-/// plans/IronCalc-DB2.md CG7.1 review: an edit's ops are named against the sheets before it, so once one moves a sheet
-/// the rest are left: an input on the Summary sheet moved to where the data sheet was keeps its own cells.
+/// plans/archive/IronCalc-DB2.md CG7.1 review: an edit's ops are named against the sheets before it, so once one moves
+/// a sheet the rest are left: an input on the Summary sheet moved to where the data sheet was keeps its own cells.
 #[test]
 fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_it() {
     let rooms = Rooms::default();

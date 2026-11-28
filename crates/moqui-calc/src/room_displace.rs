@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The formulas a room took for undo, moved with the data (plans/IronCalc-DB2.md CG5.2). A refresh that changes a data
-//! sheet's number of rows makes the workbook again from its stored form ([`Room::refresh`]): the engine deletes the
-//! data rows past the stub and inserts the new ones, and every formula over the data moves with them
+//! The formulas a room took for undo, moved with the data (plans/archive/IronCalc-DB2.md CG5.2). A refresh that changes
+//! a data sheet's number of rows makes the workbook again from its stored form ([`Room::refresh`]): the engine deletes
+//! the data rows past the stub and inserts the new ones, and every formula over the data moves with them
 //! (`=SUM(Orders!B2:B101)` becomes `=SUM(Orders!B2:B151)`). The formulas an undo would type again were taken before,
 //! over the old rows; here each goes through the same two steps of the engine's displacement, so an undo restores
 //! ranges over the data as it is now.

@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Table references kept in formulas (plans/IronCalc-DB2.md CG7.1). The engine turns `Orders[amount]` into a fixed
-//! range (`Orders!$B$2:$B$1001`) when it parses a formula and keeps no text of it, so a formula over a data sheet reads
-//! back as fixed ranges, and an edit of it would log ranges that read other rows in the rooms of other scopes, whose
-//! data has other row counts. [`table_references`] names such a range by its table again: exactly the data rows of a
-//! column, `Orders[amount]`; of several columns, `Orders[[region]:[amount]]`; the header and the data,
+//! Table references kept in formulas (plans/archive/IronCalc-DB2.md CG7.1). The engine turns `Orders[amount]` into a
+//! fixed range (`Orders!$B$2:$B$1001`) when it parses a formula and keeps no text of it, so a formula over a data sheet
+//! reads back as fixed ranges, and an edit of it would log ranges that read other rows in the rooms of other scopes,
+//! whose data has other row counts. [`table_references`] names such a range by its table again: exactly the data rows
+//! of a column, `Orders[amount]`; of several columns, `Orders[[region]:[amount]]`; the header and the data,
 //! `Orders[[#All],[amount]]`. Only a range absolute at both ends (`Orders!$B$2:$B$1001`, as the engine shows a table
 //! reference) is named: one typed with relative or mixed ends stays cells, which a fill across moves as it does any
 //! range. Anything else is left as it is too: a single cell, part of the rows, whole columns or rows, more than the

@@ -103,7 +103,8 @@
         element.calcProperties = css ? Object.keys(css) : null;
     };
 
-    /** What a cell's conditional format draws beside its text (from its extended style, plans/IronCalc-DB2.md CG2.5): a
+    /** What a cell's conditional format draws beside its text (from its extended style, plans/archive/IronCalc-DB2.md
+     * CG2.5): a
      * data bar, an icon, a rating; and whether its value is hidden. Null when none. */
     calc.decoration = (extended) => {
         if (!extended) return null;
@@ -188,11 +189,11 @@
         return out;
     };
     /**
-     * What a cell of a merged cell draws (plans/IronCalc-DB2.md CG2.6): its slice of the box, the anchor's content (a
-     * cell of the cache, calc.blockRows) laid over the whole box and shifted by the cell's place in it (`x`, `y`, pixels),
-     * the box `width` and `height` wide and high. The slice reaches a pixel into the cell's right border and the row's
-     * lower one where the box goes on (`right`, `below`), so no grid line crosses it. Each row draws its own, as the
-     * table draws the rows as they come into view.
+     * What a cell of a merged cell draws (plans/archive/IronCalc-DB2.md CG2.6): its slice of the box, the anchor's
+     * content (a cell of the cache, calc.blockRows) laid over the whole box and shifted by the cell's place in it (`x`,
+     * `y`, pixels), the box `width` and `height` wide and high. The slice reaches a pixel into the cell's right border
+     * and the row's lower one where the box goes on (`right`, `below`), so no grid line crosses it. Each row draws its
+     * own, as the table draws the rows as they come into view.
      */
     calc.sliceNode = (anchor, place) => {
         const doc = root.document, css = (anchor && anchor.css) || {};
@@ -211,13 +212,13 @@
     };
 
     /**
-     * How wide a cell's text is drawn (plans/IronCalc-DB2.md CG7.5): a text that is left or generally aligned and not
-     * wrapped, with no conditional format's decoration, runs on into the empty cells after it in its row (`cells`, of
-     * calc.blockRows), up to the first with content or in a merged cell (`boxes`) and at most to the column `last`; the
-     * width of its own cell and those, from the table's column `widths`, in pixels. 0 when it keeps to its cell: a number,
-     * a text aligned right or centred, justified, filled or distributed (`keep`, of calc.blockRows), one in general
-     * alignment that reads right to left, or one with nothing empty after it. A formula whose value is the empty text
-     * does not stop it: the engine's block leaves out a cell with no text.
+     * How wide a cell's text is drawn (plans/archive/IronCalc-DB2.md CG7.5): a text that is left or generally aligned
+     * and not wrapped, with no conditional format's decoration, runs on into the empty cells after it in its row
+     * (`cells`, of calc.blockRows), up to the first with content or in a merged cell (`boxes`) and at most to the
+     * column `last`; the width of its own cell and those, from the table's column `widths`, in pixels. 0 when it keeps
+     * to its cell: a number, a text aligned right or centred, justified, filled or distributed (`keep`, of
+     * calc.blockRows), one in general alignment that reads right to left, or one with nothing empty after it. A formula
+     * whose value is the empty text does not stop it: the engine's block leaves out a cell with no text.
      */
     calc.runWidth = (cells, row, column, widths, boxes, last) => {
         const found = (cells || [])[column - 1], css = (found && found.css) || {};
@@ -417,7 +418,7 @@
     };
     /**
      * Whether a click on the grid while `text` is in the formula bar, its caret at `caret`, puts a reference into it
-     * (plans/IronCalc-DB2.md CG2.2): the text is a formula and the caret follows its =, an operator, an opening
+     * (plans/archive/IronCalc-DB2.md CG2.2): the text is a formula and the caret follows its =, an operator, an opening
      * parenthesis, a comma or a colon, with spaces between.
      */
     calc.canPoint = (text, caret) => typeof text === "string" && text[0] === "=" && /[=(,:;+\-*/^&<>]\s*$/.test(text.slice(0, caret));
@@ -549,10 +550,10 @@
     };
 
     /**
-     * The `fill` edit of a drag of the fill handle (plans/IronCalc-DB2.md CG2.1): `source` the range dragged from and
-     * `target` the range it was stretched to along one axis, both as Tabulator's range rects (top, bottom, left, right:
-     * positions among the table's rows and columns, from 0); `rowAt` and `columnAt` give a position's sheet row and
-     * column. Null when the range did not grow.
+     * The `fill` edit of a drag of the fill handle (plans/archive/IronCalc-DB2.md CG2.1): `source` the range dragged
+     * from and `target` the range it was stretched to along one axis, both as Tabulator's range rects (top, bottom,
+     * left, right: positions among the table's rows and columns, from 0); `rowAt` and `columnAt` give a position's
+     * sheet row and column. Null when the range did not grow.
      */
     calc.fillOp = (sheet, source, target, rowAt, columnAt) => {
         const top = rowAt(source.top), bottom = rowAt(source.bottom), left = columnAt(source.left), right = columnAt(source.right);
@@ -1144,7 +1145,7 @@
                 this.edit([Object.assign({ op: "input", value: this.barText }, at)]);
             },
 
-            // ---- pointing at references while a formula is typed (plans/IronCalc-DB2.md CG2.2) ----
+            // ---- pointing at references while a formula is typed (plans/archive/IronCalc-DB2.md CG2.2) ----
             // where in the bar a click on the grid puts a reference: the caret, or the reference just put there, which the
             // click replaces; null when a click is not a pointing one
             pointPlace() {
@@ -1524,7 +1525,7 @@
                 this.$q.dialog({ title: "Delete the sheet", message: "Delete " + sheet.name + " and everything on it?", cancel: true, persistent: true })
                     .onOk(() => this.edit([{ op: "deleteSheet", sheet: sheet.index }]).then(() => { if (!this.sheet()) { this.sheetIndex = this.firstSheet(); this.build(); } }));
             },
-            // ---- conditional formats (plans/IronCalc-DB2.md CG2.5) ----
+            // ---- conditional formats (plans/archive/IronCalc-DB2.md CG2.5) ----
             ruleLabel(rule) { return calc.ruleLabel(rule || {}); },
             formOf(one) { return calc.formOf(one.range, one.rule || {}); },
             // the sheet's rules, and a new one for the selection

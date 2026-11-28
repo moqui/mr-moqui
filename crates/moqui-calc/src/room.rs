@@ -85,8 +85,8 @@ const VALUE_EDITS: [&str; 3] = ["input", "paste", "clear"];
 const DEFAULT_SLOW_MS: f64 = 250.0;
 
 /// The evaluation time past which an evaluation is slow, in milliseconds: the conf setting `calc@slow-ms`, read each
-/// time, or 250 when it is not a positive number (plans/IronCalc-DB2.md CG1.4). An author is shown a warning past it,
-/// and the server logs the evaluation.
+/// time, or 250 when it is not a positive number (plans/archive/IronCalc-DB2.md CG1.4). An author is shown a warning
+/// past it, and the server logs the evaluation.
 #[must_use]
 pub fn slow_ms() -> f64 {
     let set = moqui_core::context::conf_env::setting("calc@slow-ms");
@@ -105,9 +105,9 @@ fn user_model(model: Model<'static>) -> UserModel<'static> {
     model
 }
 
-/// How a frame's column of numbers from row `first` down is shown (plans/IronCalc-DB2.md CG7.2): when any of its cells
-/// has a number format, `texts`, each row's text as the engine formats it (null for an empty cell); and when every
-/// number has the same plain format (`0`, `#,##0.00`, `0.0%`), its `decimals` and for a percent the unit
+/// How a frame's column of numbers from row `first` down is shown (plans/archive/IronCalc-DB2.md CG7.2): when any of
+/// its cells has a number format, `texts`, each row's text as the engine formats it (null for an empty cell); and when
+/// every number has the same plain format (`0`, `#,##0.00`, `0.0%`), its `decimals` and for a percent the unit
 /// `percentunit` (the value times 100), so a panel's totals and reductions of the column are shown as its cells are.
 /// Nothing for a column in the General format.
 fn number_config(
@@ -566,7 +566,8 @@ impl Room {
     /// - `addSheet`, `renameSheet` (`sheet`, `name`), `moveSheet` (`sheet`, `to`), `deleteSheet` (`sheet`).
     /// - `charts` (`charts`: the document's charts, replaced).
     /// - `border` (an area, `kind`, `style`, `color`), `merge` and `unmerge` (an area), and the conditional formats'
-    ///   `addRule`, `changeRule`, `deleteRule`, `moveRule` and `rules` ([`formats`], plans/IronCalc-DB2.md CG2.4 to
+    ///   `addRule`, `changeRule`, `deleteRule`, `moveRule` and `rules` ([`formats`], plans/archive/IronCalc-DB2.md
+    ///   CG2.4 to
     ///   CG2.6).
     /// - `undo`, `redo`, each alone: the person's own last edit taken back, or their last undo.
     ///

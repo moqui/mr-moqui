@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The edits of a room that format cells beyond a style (plans/IronCalc-DB2.md CG2.4 to CG2.6): borders, merged cells
-//! and conditional formats, each applied through the engine's own call and taken back by what the room takes before
-//! it, as [`Room::inverse`] does for the others.
+//! The edits of a room that format cells beyond a style (plans/archive/IronCalc-DB2.md CG2.4 to CG2.6): borders, merged
+//! cells and conditional formats, each applied through the engine's own call and taken back by what the room takes
+//! before it, as [`Room::inverse`] does for the others.
 //!
 //! - A `border` changes the cells of its area and the ring of cells around it (the engine takes a neighbour's facing
 //!   side off when the new border is heavier), so its undo restores both.

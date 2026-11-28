@@ -501,7 +501,7 @@ pub static CATALOG: &[Unit] = &[
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
     ),
     single("report", Class::Live),
-    // CalcGrid: slow-ms is read at each evaluation (plans/IronCalc-DB2.md CG1.4)
+    // CalcGrid: slow-ms is read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),
     single("resource-watch", Class::Live),
     // the artifact index reads index-writers at each write

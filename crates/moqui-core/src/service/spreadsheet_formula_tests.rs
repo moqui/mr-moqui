@@ -14,8 +14,8 @@
 
 use super::*;
 
-/// plans/IronCalc-DB2.md CG5.3: an ods formula in OpenFormula is written as Excel writes it: its references out of
-/// their brackets, the sheet before `!`, `;` between arguments, an inline array's rows by `;`, a text as it is.
+/// plans/archive/IronCalc-DB2.md CG5.3: an ods formula in OpenFormula is written as Excel writes it: its references out
+/// of their brackets, the sheet before `!`, `;` between arguments, an inline array's rows by `;`, a text as it is.
 #[test]
 fn an_open_formula_is_translated_to_excels_syntax() {
     let cases = [

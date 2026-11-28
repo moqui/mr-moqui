@@ -1181,8 +1181,8 @@ pub fn transform_inspected(mut frames: Vec<Frame>, steps: &[Value]) -> Result<(V
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// plans/IronCalc-DB2.md CG7.2: a sort or a filter keeps each row's text and unit with its row, and a reduction
-    /// has none of a row's texts.
+    /// plans/archive/IronCalc-DB2.md CG7.2: a sort or a filter keeps each row's text and unit with its row, and a
+    /// reduction has none of a row's texts.
     #[test]
     fn rows_selected_keep_their_texts_and_units_and_a_reduction_drops_the_texts() {
         let frame = Frame {

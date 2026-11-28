@@ -44,7 +44,7 @@ function parse(name, fallback) {
 // The schedules screen a saved document is scheduled from (Tools' Schedules, or the mount's: the report link schedules,
 // to which ?definitionId= preselects the document), when the viewer may schedule for themselves there (list#Schedules
 // and store#Schedule, as the delivery screens offer it), else null. A link and not a dialog here, so that what the
-// mount's schedules area adds to its policy (Insights' recipient cap) holds (plans/IronCalc-DB2.md CG1.2).
+// mount's schedules area adds to its policy (Insights' recipient cap) holds (plans/archive/IronCalc-DB2.md CG1.2).
 function schedulesPath(mount) {
     if (!mount.links.schedules || !(offered("list#Schedules") && offered("store#Schedule"))) return null
     // a screen the request's root does not reach is no link
@@ -108,9 +108,9 @@ function documents() {
         }))
     }
 }
-// The source of a new document: an entity the viewer chose (entityName), or a search dataset's documents of a time range
-// (datasetId, from: as a report query's, the last 30 days when none), read as the viewer under the dataset's own policy
-// (plans/IronCalc-DB2.md CG5.5).
+// The source of a new document: an entity the viewer chose (entityName), or a search dataset's documents of a time
+// range (datasetId, from: as a report query's, the last 30 days when none), read as the viewer under the dataset's own
+// policy (plans/archive/IronCalc-DB2.md CG5.5).
 function newSource() {
     const entityName = text(ec.context.get("entityName"))
     if (entityName) return {type: "entity", entityName, conditions: parse("conditionsJson", {})}
@@ -127,9 +127,10 @@ function open() {
         title: text(ec.context.get("title")) || null
     })
 }
-// A new document from an uploaded workbook (the request's file) over an entity the viewer chose: the workbook its sheets
-// and formulas, the entity its data sheet (plans/IronCalc-DB2.md CG4.4). The file is held to 32 MB before it is read; the
-// engine checks the rest (an author only under a profile, the inflated size, the data sheet's names, the stored size).
+// A new document from an uploaded workbook (the request's file) over an entity the viewer chose: the workbook its
+// sheets and formulas, the entity its data sheet (plans/archive/IronCalc-DB2.md CG4.4). The file is held to 32 MB
+// before it is read; the engine checks the rest (an author only under a profile, the inflated size, the data sheet's
+// names, the stored size).
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 function upload() {
     const file = ec.context.get("file")
@@ -211,10 +212,11 @@ function dashboards() {
     }
 }
 // Add a range of a saved document to a dashboard of the viewer's own as a panel over the dataset calcgrid: the report
-// engine's table, bar or pie panel of the range, read by each viewer of the dashboard under their own current access, or
-// under the access profile chosen (panelProfileId, one the viewer holds), which the panel's query then names. The
+// engine's table, bar or pie panel of the range, read by each viewer of the dashboard under their own current access,
+// or under the access profile chosen (panelProfileId, one the viewer holds), which the panel's query then names. The
 // engine's save holds the dashboard to its owner. With a chart (its id) in place of a range, the document's chart as a
-// panel drawn as the chart is (CHART_PANELS: a bar chart's bars across), read the same way (plans/IronCalc-DB2.md CG4.2).
+// panel drawn as the chart is (CHART_PANELS: a bar chart's bars across), read the same way
+// (plans/archive/IronCalc-DB2.md CG4.2).
 const VISUALIZATIONS = ["table", "bar", "pie", "stat"]
 const CHART_PANELS = {column: {visualization: "bar"}, bar: {visualization: "bar", horizontal: true}, line: {visualization: "line"},
     area: {visualization: "area"}, pie: {visualization: "pie"}}

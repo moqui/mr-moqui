@@ -272,7 +272,7 @@ module.exports = {
             if (!term || term.length < 2) { update(() => { this.entityOptions = []; }); return; }
             moqui.request(this.url('gridInfo'), { params: { term } }).then((result) => {
                 const out = result.json || {};
-                // a search dataset is offered too, as the data sheet of a workbook: Calc only (plans/IronCalc-DB2.md CG5.5)
+                // a search dataset is offered too, as the data sheet of a workbook: Calc only (plans/archive/IronCalc-DB2.md CG5.5)
                 const datasets = (out.datasets || []).map((found) => ({ value: 'dataset:' + found.datasetId, label: 'Dataset: ' + (found.title || found.datasetId) }));
                 update(() => { this.entityOptions = (out.entityNames || []).map((name) => ({ value: name, label: name })).concat(datasets); });
             }, () => update(() => { this.entityOptions = []; }));

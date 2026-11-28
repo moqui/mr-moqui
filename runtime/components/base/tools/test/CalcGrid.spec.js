@@ -615,10 +615,11 @@ feature("the calcgrid dataset's parameters are listed with their choices for the
     },
 })
 
-// A document's chart as a panel (plans/IronCalc-DB2.md CG4.2): the server gives each chart of a charts edit an id and
-// keeps the ones the view sends back; get#CalcFrame with chart answers it as a table (a label column and a column for each
-// series) with its type and title, and Add to dashboard draws it as the chart is (a bar chart's bars across). A document
-// saved before charts had ids gives them by place when opened, and a chart is also found by its index.
+// A document's chart as a panel (plans/archive/IronCalc-DB2.md CG4.2): the server gives each chart of a charts edit an
+// id and keeps the ones the view sends back; get#CalcFrame with chart answers it as a table (a label column and a
+// column for each series) with its type and title, and Add to dashboard draws it as the chart is (a bar chart's bars
+// across). A document saved before charts had ids gives them by place when opened, and a chart is also found by its
+// index.
 feature("a document's chart is a dashboard panel by its stable id: its labels and a column for each series, drawn as the chart is", {
     when() {
         const definitionId = "spec-calcgrid-charts", board = "spec-calcgrid-charts-board"
@@ -695,10 +696,11 @@ feature("a document's chart is a dashboard panel by its stable id: its labels an
     },
 })
 
-// A workbook uploaded under a profile (plans/IronCalc-DB2.md CG4.4): the workbook its sheets and formulas, an entity the
-// profile offers its data sheet, filled as the author reads it; its formulas over the data (a table it did not have, a
-// sheet it did not have) read those rows, and so does the saved document opened again. A workbook with a sheet of the data
-// sheet's name is refused (its rows would stand below the data), and under a profile a workbook comes with a source.
+// A workbook uploaded under a profile (plans/archive/IronCalc-DB2.md CG4.4): the workbook its sheets and formulas, an
+// entity the profile offers its data sheet, filled as the author reads it; its formulas over the data (a table it did
+// not have, a sheet it did not have) read those rows, and so does the saved document opened again. A workbook with a
+// sheet of the data sheet's name is refused (its rows would stand below the data), and under a profile a workbook comes
+// with a source.
 feature("a workbook uploaded under a profile is the overlay of a new document over an offered entity, its formulas over the data sheet", {
     when() {
         const CALC = "org.moqui.calc.CalcServices."

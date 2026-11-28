@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The merged cells of the terminal sheet (plans/IronCalc-DB2.md CG3.2), as the browser's `calc.boxAt` and
+//! The merged cells of the terminal sheet (plans/archive/IronCalc-DB2.md CG3.2), as the browser's `calc.boxAt` and
 //! `calc.expandToMerges` take them: a box is drawn as one cell with its anchor's text and style, the cursor stands on
 //! its anchor and steps past it, a selection that meets one takes all of it, and an author merges and unmerges the
 //! selection from the menu with the `merge` and `unmerge` edits the browser sends.

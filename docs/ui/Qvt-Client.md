@@ -1524,7 +1524,7 @@ holds, and polls every 15 seconds as a fallback; a link that cannot push (an age
 `since`, `client` and `selection` every second and a half instead (answered with the `peers` and its own `userId`).
 
 The sheet takes over three parts of Tabulator 6.7 (the vendored full build), pinned by `webroot/test/client/WebrootCalc.spec.js`
-(plans/IronCalc-DB2.md CG2): the fill handle's drop (`selectRange.fillHandle.handleMouseUp`, replaced so that it sends
+(plans/archive/IronCalc-DB2.md CG2): the fill handle's drop (`selectRange.fillHandle.handleMouseUp`, replaced so that it sends
 the `fill` edit and selects the range reached, in place of setting the cells' data; a handle of another shape is taken
 away, with a warning in the console), a cell's click taking the focus
 (`selectRange.initializeFocus`, held while a reference is pointed at, so the formula bar keeps it; the sheet takes the

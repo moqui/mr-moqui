@@ -15,7 +15,7 @@
 //! (a title, a type of bar, column, line, area or pie, a categories range and series of a name and a values range,
 //! drawn on the screen with Chart.js) as charts of the engine, on a sheet of their own, which Excel and LibreOffice
 //! draw from the cells as the screen does. Each chart has a stable `id` ([`with_ids`]), by which a dashboard panel
-//! reads it as a table ([`frame_of`], `get#CalcFrame`'s `chart`; plans/IronCalc-DB2.md CG4.2).
+//! reads it as a table ([`frame_of`], `get#CalcFrame`'s `chart`; plans/archive/IronCalc-DB2.md CG4.2).
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -169,10 +169,10 @@ fn new_id() -> String {
     format!("c{millis:x}{:03x}", ID_SEQ.fetch_add(1, Ordering::Relaxed) % 0x1000)
 }
 
-/// The charts of a `charts` edit, each with a stable `id` (plans/IronCalc-DB2.md CG4.2): the one the view sent with
-/// it, a chart of the list it read, else a new one, as the edit arrives and before it is in the document's log, so
-/// every room that follows the log gives a chart the same id. A dashboard panel names a chart by it
-/// (`get#CalcFrame`'s `chart`). An id sent twice is kept the first time.
+/// The charts of a `charts` edit, each with a stable `id` (plans/archive/IronCalc-DB2.md CG4.2): the one the view sent
+/// with it, a chart of the list it read, else a new one, as the edit arrives and before it is in the document's log, so
+/// every room that follows the log gives a chart the same id. A dashboard panel names a chart by it (`get#CalcFrame`'s
+/// `chart`). An id sent twice is kept the first time.
 #[must_use]
 pub fn with_ids(charts: Vec<Json>) -> Vec<Json> {
     let mut seen = BTreeSet::new();

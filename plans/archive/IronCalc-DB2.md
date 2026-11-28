@@ -1,13 +1,17 @@
 # IronCalc DB 2: finishing CalcGrid for the first release
 
-Status 2026-11-28: CG1 to CG5 built; CG6 (the guide's screenshots and a last pass of the guides) not yet. It follows [IronCalc-DB](archive/IronCalc-DB.md), built Nov 13, 2026 (Phases 0
+**Archived Nov 28, 2026.** Built: CG1 to CG7 (CG6 in `2d4d9fab3`). What is left, and what waits on IronCalc upstream,
+is in [Future-Plans](../Future-Plans.md#ironcalc-and-calcgrid). Item texts below are as planned on Nov 27; each batch's
+Built note says what was built and what differed.
+
+It follows [IronCalc-DB](IronCalc-DB.md), built Nov 13, 2026 (Phases 0
 to 4) and archived the same day as this plan was written. The IronCalc fork was merged with upstream on 2026-11-27
-(`a0e66946`, [Working with upstream](archive/IronCalc-DB.md#working-with-upstream)). This plan takes the items that
+(`a0e66946`, [Working with upstream](IronCalc-DB.md#working-with-upstream)). This plan takes the items that
 plan left open and that the user chose to finish on Nov 27, 2026. What waits on IronCalc upstream, the larger engine
 changes, the WASM engine in the browser and the three items moved out at review are in
-[Future-Plans](Future-Plans.md#ironcalc-and-calcgrid). The guides are [Calc mode](../docs/tools/Database.md#calc-mode),
-[CalcGrid and access profiles](../docs/tools/Database.md#calcgrid-and-access-profiles) and
-[CalcGrid rooms](../docs/ui/Qvt-Client.md#calcgrid-rooms).
+[Future-Plans](../Future-Plans.md#ironcalc-and-calcgrid). The guides are [Calc mode](../../docs/tools/Database.md#calc-mode),
+[CalcGrid and access profiles](../../docs/tools/Database.md#calcgrid-and-access-profiles) and
+[CalcGrid rooms](../../docs/ui/Qvt-Client.md#calcgrid-rooms).
 
 Paths: `calc/` is `crates/moqui-calc/src/`, `tui/` is `crates/moqui-tui/src/`, `report/` is `crates/moqui-report/src/`,
 `js/` is `runtime/components/base/webroot/screen/webroot/js/`, `tools/` is `runtime/components/base/tools/`,
@@ -21,11 +25,12 @@ Read against the code on Nov 27, 2026:
   `webroot/build/libs/refresh.mjs`) is the full UMD build with all modules registered; `Tabulator.moduleBindings`
   reaches them once a table is built. It has a fill handle (`selectableRangeFill`).
 - **Conditional formatting results and borders are already drawn**: `get_cells_block` returns each cell's extended
-  style. Row heights are not drawn (`fill::layout` sends widths only), and neither are data bars, icons or merges.
+  style. Row heights were not drawn (`fill::layout` sent widths only), nor data bars, icons or merges (CG2.3, CG2.5
+  and CG2.6 added them).
 - **The edits are mostly there**: `height`, `fill` in every direction, and the engine's border, conditional formatting
   and merge calls (`IronCalc/base/src/user_model/{border,conditional_formatting,merged_cells}.rs`).
 - **The evaluation that holds everyone up** is the one inside the edit log's row lock (`calc/together.rs`), not the
-  room's own: CG1.3 moves it out before anything moves to a thread.
+  room's own: CG1.3 moved it out (built).
 
 ## 2. Batches
 
@@ -37,8 +42,9 @@ Read against the code on Nov 27, 2026:
 | CG4 | Dashboards | M |
 | CG5 | Data, sources and undo | S to L |
 | CG6 | Docs and screenshots | S |
+| CG7 | The formula bar, range panels and small view items (added Nov 28) | S to M |
 
-The large items are CG2.6 merged cells, CG3.4 the push to the terminal and CG5.7 a search dataset as a data sheet.
+The large items are CG2.6 merged cells, CG3.4 the push to the terminal and CG5.5 a search dataset as a data sheet.
 
 ### 2.1 CG1: small wiring and fixes
 
@@ -79,10 +85,10 @@ The large items are CG2.6 merged cells, CG3.4 the push to the terminal and CG5.7
    an author sees a warning with the time, and the server logs one line naming the document and the time. The
    terminal's part is in CG3.
 5. **The calamine fallback.** Check, and fix, a sheet whose first used column is not A opening shifted left
-   (`calc/service.rs` `workbook_model` places values at `column + 1` without the range's start); read the file once,
+   (`calc/service.rs` `workbook_model`, now `calc/book.rs`, places values at `column + 1` without the range's start); read the file once,
    not once per sheet. A test with a sheet that starts at C3.
 6. **`sales` for the other sales roles.** Read grants of the profile to `BOSS_SALES_MANAGER` and `BOSS_SALES_READ`
-   beside `BOSS_SALES_ADMIN` (mr-boss `BossSetupData01GroupsAndLaunchers.xml`). Authoring stays with
+   beside `BOSS_SALES_ADMIN` (mr-boss `BossSetupData01GroupsAndLaunchers.xml`; built in `BossSetupSalesData.xml`). Authoring stays with
    `CALC_GRID_AUTHOR`.
 
 ### 2.2 CG2: editing in the browser
@@ -117,8 +123,8 @@ In `js/WebrootCalc.js` and `calc/room.rs`, both screens.
    (`calc.rangeName`): a capture-phase `mousedown` keeps the bar's focus, `selectRange.initializeFocus` is overridden
    for each table, the cell being edited is pinned so `readContent` does not overwrite the text, and another sheet's
    tab can be chosen. **A reference into a data sheet is inserted as `Table[column]`** (`calc.tableName`): the log
-   replays the text as typed in rooms of other scopes, whose data has other row counts. The formula bar first; the
-   in-cell editor after.
+   replays the text as typed in rooms of other scopes, whose data has other row counts. The formula bar was built; the
+   in-cell editor is open (Future-Plans).
 3. **Row heights (S to M).** `fill::layout` sends each sheet's custom heights; the view sets them on its rows;
    `resizableRows` with `rowResized` sends the `height` edit, as `columnResized` sends `width`.
 4. **Borders (S to M).** A `border` edit over an area through `UserModel::set_area_with_border` (`BorderArea`: all,
@@ -160,7 +166,7 @@ In `tui/components/calc.rs` unless named.
 3. **Editing a chart (M).** A chart target in the editing menu: add from the selection, change its type, title and
    series, remove; sent as the `charts` edit, as the browser does.
 4. **A push to the terminal (L).** A component says which topics it wants (`calc:<room>`) and is given their frames;
-   the session routes a push by topic (`tui/session_loop.rs`, `shell.rs` `on_push`). The link sends `join`, `select`
+   the session routes a push by topic (`tui/session/structure.rs`, `tui/session/shell.rs` `on_push`). The link sends `join`, `select`
    and `leave`: the remote link through a channel into its push loop (`moqui-host/src/tui_remote.rs`), joining again
    after it reconnects; the in-process link through a sink beside the socket's for a member of the room
    (`moqui-host/src/notws/calc.rs`). The 1.5 s poll stays for links that cannot push.
@@ -169,7 +175,7 @@ In `tui/components/calc.rs` unless named.
 
 ### 2.4 CG4: dashboards
 
-**Built 2026-11-28**, but CG4.3, deferred (merge `829f77d67`, mr-boss `ef19386b`, mr-mantle `6582835a`). What it
+**Built 2026-11-28**, but CG4.3 (the styled range panel), deferred to Future-Plans (merge `829f77d67`, mr-boss `ef19386b`, mr-mantle `6582835a`). What it
 records:
 - **Parameters:** a dataset body declares `parameters` (up to 16 of name, label, kind, optional, choices); a choices
   service is called as the viewer under their own grant, once per listing for each service and its parameters, and a
@@ -184,7 +190,7 @@ records:
   workbook redefines are dropped, and dates go in the workbook's date system.
 - **An upload** under a profile is an author's, over a source the profile offers; `upload::prepare` re-types
   formulas whose table references the file could not resolve.
-- **Open:** `crates/moqui-calc/src/service.rs` is about 1,560 lines; homoglyphs from other scripts are not taken for
+- **Open:** `crates/moqui-calc/src/service.rs` is about 1,700 lines (and `room.rs` about 1,960); homoglyphs from other scripts are not taken for
   lookalikes (harmless: such a sheet is never taken for the data sheet).
 
 1. **A dataset's parameters in the panel editor (M).** A dataset's body declares its `parameters`; `calcgrid.json`
@@ -194,7 +200,8 @@ records:
 2. **A document's chart as a panel (M).** Each chart in the body gets a stable `id`. `get#CalcFrame` takes `chart` and
    answers the chart as a frame (its labels and a column for each series, from `Room::charts`) with its type and title,
    which the bar, line, area and pie panels draw; a bar chart across (`indexAxis: "y"`) is an option there.
-3. **A workbook uploaded under a profile (M).** A `calcUpload` transition in `Dashboards/CalcGrid.xml` and
+3. **A range as a styled panel:** deferred at review to [Future-Plans](../Future-Plans.md#ironcalc-and-calcgrid).
+4. **A workbook uploaded under a profile (M).** A `calcUpload` transition in `Dashboards/CalcGrid.xml` and
    `workbookBytes` on `open#CalcDocument`, which takes a workbook together with a `source`: the workbook is the
    overlay and the offered entity the data sheet (`fill::fill` adds a sheet the workbook lacks). An author only; the
    32 MB file and 64 MiB inflated limits; a sheet or table named as a data sheet is refused; the 8 MB overlay limit
@@ -214,12 +221,13 @@ what it records:
   `$A1` and `A$1` swapped), so a formula naming another sheet, or with a mixed reference, keeps the file's value; so
   does one with a function or name the engine does not know. An xls formula that returned text reads as 0.
 - **Profiles:** `accounting` (Invoice, InvoiceSummary, Payment, FinancialAccount, AcctgTrans, AcctgTransAndEntry,
+  AcctgTransEntry only as a member of that view,
   TimePeriod) and `marketing` (campaigns, contact lists, segments), with new filter sets `CALC_NO_PAYROLL` and
   `CALC_NO_MAILBOX`. **The shipped `sales` profile read payroll-origin invoices and payments** (net pay): its grants
   now carry `CALC_NO_PAYROLL`, and InvoiceSummary has a `payrollOrigin` alias. These readers reach CalcGrid only as
   Insights users.
 - **A dataset as a data sheet** is read as the reader under the dataset's own policy (not the profile's entity
-  filters), in pages of 1,000 to 100,000 rows, its columns kept in the document; a profile offers datasets as
+  filters), in pages of 1,000, up to 100,000 rows, its columns kept in the document; a profile offers datasets as
   `org.moqui.calc.dataset.<id>`, and under a profile whose grant has filter sets a dataset must scope its rows (a
   `rowFilterService` or `contextFilters`). `get#DatasetScope` puts the reader's documents and row filter in the scope
   fingerprint; an app that denies `ReportServices.*` grants it too. A query with no `from`/`thru` reads the last 7
@@ -255,6 +263,45 @@ what it records:
 The guides change with each batch. Screenshots for the guide are taken by hand (a `page.screenshot` in a run on demo
 data, never a kept spec) and saved to `docs/images/`: Calc mode, CalcGrid with two people editing, a chart panel.
 
+**Built 2026-11-28** (`2d4d9fab3`): `docs/images/calcgrid-calc-mode.png`, `calcgrid-together.png` and
+`calcgrid-dashboard.png` in `docs/tools/Database.md`, and the guides read again against CG1 to CG5. It found what CG7
+then fixed.
+
+### 2.7 CG7: the formula bar, range panels and small view items
+
+Added Nov 28, 2026 from what CG6's pass found. **Built 2026-11-28** (merges `932372ca8` and `395d25684`).
+
+1. **Table references kept in formulas.** The engine resolves `Orders[amount]` to `Orders!$J$2:$J$1001` when it
+   parses and keeps no original text, so the formula bar showed fixed ranges and an edit of one logged rows that read
+   wrong in other scopes. `calc/structured.rs` names a **fully absolute** range over exactly a data sheet table's data
+   rows (or its header and data rows) by the table again (`T[c]`, `T[[a]:[b]]`, `T[[#All],[c]]`), checked by the
+   engine's lexer reading it back; a relative or mixed range stays as cells and shifts on a fill across, as the user
+   chose. `Room::cell_content` answers that form, and only fresh edits are named (`Room::with_table_references`, not
+   past an add, move, rename or delete of a sheet in the same edit); logged rows and redos apply as logged.
+   `fill::table_name` puts `_` before a name the lexer would not read as a table's (`_Q1`, `_TRUE`, `_2026`, where a
+   leading digit gave `T2026` before), and `fill::table_names` gives `_2`, `_3` to names that collide, in document order;
+   the layout's `table` is what the browser and the terminal use.
+2. **Number formats in range panels.** `Room::frame` keeps raw values and adds `config.texts` (each row's formatted
+   text), and `config.decimals` with the unit `percentunit` for one plain format per column; the browser's
+   `report.cellText` and the terminal's `formatted_at` use them after a panel's value mappings and its own unit or
+   decimals; `frame.rs` reorders texts and units with the rows, and a count carries no unit.
+3. **"1 annotation"**, singular.
+4. **The own selection outlined, and frozen-row picks.** A Vue class binding on the grid replaced Tabulator's own
+   classes when pointing started, losing the outline. A press on a frozen row's cell picks that cell (Tabulator had
+   selected the row below): one outline over it, and while it is picked the keys act on it (arrows and Tab within the
+   frozen rows and across into the body, Enter, Delete, Ctrl+C); a rebuilt table draws the selection again.
+5. **Text running into empty cells.** Left or general, unwrapped text runs on to the next cell with content or a merge,
+   keeping its decoration; frozen columns, justified, right-to-left, numeric, right and centred texts keep to their cell.
+6. **"You, in another tab".** `joined` and the polled presence carry the member's own `userId`; one's own other tabs
+   show as "You, in another tab" (and "You edited in another tab") in the browser, and by name in the terminal's status
+   line.
+
+**Open:** a formula whose value is empty text does not stop a run-on text (the engine's cell block leaves such cells
+out, a fork change); a Shift press below the frozen rows extends from Tabulator's range, not the picked cell; the
+terminal shows no "X edited" notice; a sheet with frozen columns gets Tabulator's console warning about frozen columns
+with range selection; a range written as cells before CG7 can show as a table reference in a room where it happens to
+match the data rows; a panel's own unit or decimals do not show in the browser where the server sets one.
+
 ## 3. Tests
 
 | Batch | Tests |
@@ -263,7 +310,8 @@ data, never a kept spec) and saved to `docs/images/`: Calc mode, CalcGrid with t
 | CG2 | `cargo test -p moqui-calc` (border, rules and merge edits and their undo), `WebrootCalc.spec.js` (fill handle, pointing), the CalcGrid acceptance walk where it changes |
 | CG3 | `cargo test -p moqui-tui` (`calc_tests.rs`), `moqui-host` `notws::calc` and `monitor_tui` |
 | CG4 | `cargo test -p moqui-report`, `tools/test/CalcGrid.spec.js` (chart frame, upload under a profile) |
-| CG5 | `cargo test -p moqui-calc` and `-p moqui-tools`, `CalcGridSales.spec.js` and a spec for each new profile |
+| CG5 | `cargo test -p moqui-calc`, `-p moqui-tools` and `-p moqui-core` (formulas from files), `CalcGridSales.spec.js`, `CalcGridAccounting.spec.js`, `CalcGridMarketing.spec.js`, `tools/test/CalcGridDataset.spec.js` |
+| CG7 | `structured_tests.rs`, `room_tests.rs`, `together_tests.rs`, `frame.rs` and `report/gap_tests.rs` tests, `WebrootCalc.spec.js` and `WebrootReport.spec.js`, `notws::calc`, `tools/test/CalcGrid.spec.js` |
 
 Focused tests before each batch's commits; `./moq test-framework` and `./moq test-apps` once when the batches are in.
 
@@ -271,4 +319,5 @@ Focused tests before each batch's commits; `./moq test-framework` and `./moq tes
 
 `docs/tools/Database.md` (Calc mode, CalcGrid and access profiles), `docs/ui/Qvt-Client.md#calcgrid-rooms`,
 `docs/ui/TUI.md#components`, `docs/tools/Monitoring.md` (the dataset's parameters, chart panels),
-`docs/security/Attack-Surface-Tools.md` (the upload), and this plan's status as each batch lands.
+`docs/security/Attack-Surface-Tools.md` (the upload), and this plan's status as each batch lands. CG7 changed
+`docs/tools/Database.md`, `docs/ui/Qvt-Client.md` and `docs/ui/TUI.md`.

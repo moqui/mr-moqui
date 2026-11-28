@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The charts of the terminal sheet (plans/IronCalc-DB2.md CG3.3): drawn below it, and an author's edits of them from
-//! the menu, each the `charts` edit of the document's whole list, as the browser's toolbar and chart dialog send it.
+//! The charts of the terminal sheet (plans/archive/IronCalc-DB2.md CG3.3): drawn below it, and an author's edits of
+//! them from the menu, each the `charts` edit of the document's whole list, as the browser's toolbar and chart dialog
+//! send it.
 
 use serde_json::{json, Value};
 

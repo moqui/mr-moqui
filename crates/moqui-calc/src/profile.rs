@@ -41,7 +41,7 @@ use moqui_lib::object::{to_plain_string, Value};
 pub const PROFILE_PREFIX: &str = "org.moqui.calc.profile.";
 /// The artifact name of an offered entity is this and the entity's full name.
 pub const ENTITY_PREFIX: &str = "org.moqui.calc.entity.";
-/// The artifact name of an offered search dataset is this and the dataset's id (plans/IronCalc-DB2.md CG5.5).
+/// The artifact name of an offered search dataset is this and the dataset's id (plans/archive/IronCalc-DB2.md CG5.5).
 pub const DATASET_PREFIX: &str = "org.moqui.calc.dataset.";
 /// Who holds update on this artifact authors documents: makes one over a source and saves it. Without it a holder of a
 /// profile opens the documents shared with them.

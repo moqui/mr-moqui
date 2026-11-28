@@ -293,7 +293,7 @@ What a person reads there is set in the authorization data, not in a document. A
 - **Refused, not read whole.** Under a grant that has a filter set, an offered entity that no filter of the sets
   applies to is refused ("Not available"). So the plain members a view needs (an order's header has no organization;
   its part has) are offered without being readable on their own.
-- **A search dataset as a data sheet** (plans/IronCalc-DB2.md CG5.5): the source `{type: "dataset", datasetId,
+- **A search dataset as a data sheet** (plans/archive/IronCalc-DB2.md CG5.5): the source `{type: "dataset", datasetId,
   query}` is a dataset's documents (`query`: a report query's `from`, `thru`, `query`, `queryString`, `filters` and
   `sort`; the New dialog and the Tools grid ask for the last 7, 30 or 90 days or year, 30 by default), read by calling
   `org.moqui.report.ReportServices.run#Query` as the reader (`crates/moqui-calc/src/dataset.rs`) in pages of 1,000

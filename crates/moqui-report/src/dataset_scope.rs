@@ -1,6 +1,6 @@
-//! `get#DatasetScope`: what rows of a dataset the caller reads, as a stable fingerprint (plans/IronCalc-DB2.md CG5.5).
-//! CalcGrid fills a data sheet from a dataset's documents read as its reader (`run#Query`), so two readers share a
-//! document's room only when the same rows reach both: it takes this into its scope (`moqui-calc` `scope.rs`).
+//! `get#DatasetScope`: what rows of a dataset the caller reads, as a stable fingerprint (plans/archive/IronCalc-DB2.md
+//! CG5.5). CalcGrid fills a data sheet from a dataset's documents read as its reader (`run#Query`), so two readers
+//! share a document's room only when the same rows reach both: it takes this into its scope (`moqui-calc` `scope.rs`).
 //!
 //! The rows a reader gets are decided by the dataset's own policy as [`super::resolve_dataset`] builds it for them: the
 //! documents of the dataset their groups read (`DataDocumentUserGroup`), and the row filter of its `rowFilter`, its

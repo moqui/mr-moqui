@@ -291,7 +291,7 @@ impl Styles {
 /// A workbook's own number formats made sound: an id given twice keeps its first format, and a built-in id (below the
 /// engine's first custom one) keeps the built-in format. The engine reads a workbook's format before its built-in
 /// one, so an overlay that gave id 0 (`general`) the format `;;;`, or an id twice, would draw the plain and date
-/// styles of the data cells as that (plans/IronCalc-DB2.md CG4 review).
+/// styles of the data cells as that (plans/archive/IronCalc-DB2.md CG4 review).
 pub(crate) fn sound_num_fmts(num_fmts: &mut Vec<NumFmt>) {
     let first_custom = get_new_num_fmt_index(&[]);
     let mut seen = std::collections::HashSet::new();
@@ -613,8 +613,8 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
 /// height.
 pub const MAX_LAYOUT_HEIGHTS: usize = 5_000;
 
-/// The rows of a sheet with a height of their own, as `[row, pixels]` (plans/IronCalc-DB2.md CG2.3), in row order, at
-/// most [`MAX_LAYOUT_HEIGHTS`]. A hidden row is drawn at its height: CalcGrid does not hide rows.
+/// The rows of a sheet with a height of their own, as `[row, pixels]` (plans/archive/IronCalc-DB2.md CG2.3), in row
+/// order, at most [`MAX_LAYOUT_HEIGHTS`]. A hidden row is drawn at its height: CalcGrid does not hide rows.
 fn row_heights(worksheet: &moqui_core::workbook::ironcalc::base::types::Worksheet) -> Vec<Json> {
     let mut rows: Vec<(i32, f64)> = worksheet
         .rows

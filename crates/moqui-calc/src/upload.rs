@@ -13,11 +13,11 @@
  */
 
 //! The workbook of a document beside its data sheets, its overlay, wherever it came from: one an author uploads as a
-//! new document's (plans/IronCalc-DB2.md CG4.4; docs/tools/Database.md, CalcGrid and access profiles), and a saved
-//! document's stored overlay, which a definition written without CalcGrid (the definition editor's JSON, an import, a
-//! git pull, the report REST resources) may hold too. Its sheets, formulas and styles are the author's, and each data
-//! sheet is filled from the source's rows as the reader may read them ([`crate::fill::fill`], which adds a sheet the
-//! workbook lacks).
+//! new document's (plans/archive/IronCalc-DB2.md CG4.4; docs/tools/Database.md, CalcGrid and access profiles), and a
+//! saved document's stored overlay, which a definition written without CalcGrid (the definition editor's JSON, an
+//! import, a git pull, the report REST resources) may hold too. Its sheets, formulas and styles are the author's, and
+//! each data sheet is filled from the source's rows as the reader may read them ([`crate::fill::fill`], which adds a
+//! sheet the workbook lacks).
 //!
 //! The overlay must not name what a data sheet is. A sheet of a data sheet's name is taken as the stored data sheet,
 //! and rows of it below the data would stay in it and be read by the formulas over the data as if they were the
@@ -267,11 +267,11 @@ fn rename_to_first(
     None
 }
 
-/// A saved document's overlay as a room opens it, whatever wrote it (plans/IronCalc-DB2.md CG4 review): refused for a
-/// table, defined name or named function of a data sheet's table name that is not on the data sheet; a sheet that only
-/// looks like a data sheet ([`same`]) renamed, with a warning to the opener, so no document is past opening for a tab
-/// name; and each data sheet that holds more than its stored form ([`holds_more`]) set back to it, so a fill keeps no
-/// row and draws nothing the overlay brought. The cells are taken out and no row is deleted, so no formula's range
+/// A saved document's overlay as a room opens it, whatever wrote it (plans/archive/IronCalc-DB2.md CG4 review): refused
+/// for a table, defined name or named function of a data sheet's table name that is not on the data sheet; a sheet that
+/// only looks like a data sheet ([`same`]) renamed, with a warning to the opener, so no document is past opening for a
+/// tab name; and each data sheet that holds more than its stored form ([`holds_more`]) set back to it, so a fill keeps
+/// no row and draws nothing the overlay brought. The cells are taken out and no row is deleted, so no formula's range
 /// moves. A stored form CalcGrid wrote holds none, and is answered as it is.
 ///
 /// # Errors

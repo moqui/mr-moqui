@@ -435,8 +435,8 @@ fn currency_units_format_as_the_browser_does() {
     );
     assert_eq!(formatted(&json!(5), &field("usd")), "5", "not a currency code");
 }
-/// plans/IronCalc-DB2.md CG7.2: a CalcGrid range's numbers show as their cells' formats do, and a total of them in the
-/// format's decimals and unit.
+/// plans/archive/IronCalc-DB2.md CG7.2: a CalcGrid range's numbers show as their cells' formats do, and a total of them
+/// in the format's decimals and unit.
 #[test]
 fn a_rows_own_text_and_a_percent_unit_format_as_the_browser_does() {
     // a field as the panel configures it: the server's config merged in, and kept as it was
