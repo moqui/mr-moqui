@@ -243,6 +243,15 @@ test("annotations map to chart positions while out-of-range markers stay outside
     assert.equal(markers[0].end, 2);
     assert.equal(report.chart(frame, { annotations }).plugins[0].id, "moquiAnnotations");
 });
+test("a panel counts its annotations in the singular for one (CG7.3)", async () => {
+    const frame = { fields: [{ name: "time", type: "time", values: [1000, 2000] }, { name: "requests", type: "number", values: [1, 2] }] };
+    for (const [annotations, summary] of [[[{ time: 1000, text: "Deployment" }], "1 annotation"], [[{ time: 1000, text: "a" }, { time: 2000, text: "b" }], "2 annotations"]]) {
+        const target = document.createElement("div"); document.body.appendChild(target);
+        const app = Vue.createApp(moqui.qvtComponents["m-report-panel"], { frame, panel: { title: "Requests", visualization: "table", annotations } });
+        try { app.mount(target); await Vue.nextTick(); assert.equal(target.querySelector("details summary").textContent, summary); }
+        finally { app.unmount(); target.remove(); }
+    }
+});
 test("panel export keeps exact range and variables and decodes server XLSX bytes", async () => {
     const target=document.createElement('div');document.body.appendChild(target);
     const previousFetch=window.fetch,previousCreate=URL.createObjectURL,previousRevoke=URL.revokeObjectURL,previousClick=HTMLAnchorElement.prototype.click;
