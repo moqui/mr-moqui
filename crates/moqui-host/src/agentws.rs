@@ -391,7 +391,21 @@ async fn run_socket(
                     Step::Close("no frames for 60 seconds".to_string())
                 } else {
                     pings += 1;
-                    Step::Frames(vec![serde_json::json!({"ping": pings}).to_string()])
+                    let ping = serde_json::json!({"ping": pings}).to_string();
+                    // another node's commits wake no one here: the ping reads the feed of the open streams too
+                    // (moqui_code::change), so they arrive within PING_SECONDS; a session busy on a call counts as open
+                    let streams = session.try_lock().map_or(true, |session| session.stream_count() > 0);
+                    if streams {
+                        match as_user(&factory, &session, |session, env| Step::Frames(session.on_wake(env))).await {
+                            Step::Frames(mut frames) => {
+                                frames.insert(0, ping);
+                                Step::Frames(frames)
+                            }
+                            close @ Step::Close(_) => close,
+                        }
+                    } else {
+                        Step::Frames(vec![ping])
+                    }
                 }
             }
             _ = session_check.tick() => {

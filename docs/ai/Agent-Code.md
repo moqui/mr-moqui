@@ -82,7 +82,8 @@ Methods: `server.getConfig`, `server.getDescriptor`, `orchestration.dispatchComm
 `settings.updateClient`, `settings.getServer`, `settings.updateServer` and `settings.getSchema`.
 
 `orchestration.subscribeShell` sends a snapshot item (`{"kind":"snapshot"}`) and then a `{"kind":"change"}` item for each
-change. With `afterSequence` it sends only the changes after that number.
+change. With `afterSequence` it sends only the changes after that number. A commit on this node sends its changes at
+once; another node's arrive with the next ping (25 seconds at most).
 
 Limits: a frame is at most 1 MiB, a socket holds at most 64 streams, and a socket silent for 60 seconds is closed. The
 server sends a ping each 25 seconds. A user holds at most 16 sockets on a node (the next upgrade is 429), and sends at
