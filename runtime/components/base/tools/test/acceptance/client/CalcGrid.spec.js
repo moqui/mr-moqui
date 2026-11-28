@@ -168,7 +168,7 @@ feature("in Calc a sheet is added, a formula over the data is typed in the bar, 
             return true
         })
         page.waitFor(() => window.walkTexts()[0][1] == window.walkCount)
-        page.evaluate(() => document.querySelector(".m-calc-formula").value).startsWith("=COUNTA(Enumeration!$A$2:$A$")
+        page.evaluate(() => document.querySelector(".m-calc-formula").value) == "=COUNTA(Enumeration[enumId])"
         // bold from the toolbar, then Undo
         page.evaluate(() => { document.querySelector('.m-calc-toolbar button[aria-label="Bold"]').click(); return true })
         page.waitFor(() => Number(getComputedStyle(document.querySelectorAll(".m-calc-grid .tabulator-row")[0].querySelectorAll(".tabulator-cell")[1]).fontWeight) >= 600)

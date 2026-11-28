@@ -225,7 +225,9 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
             }
             _ => {
                 touched = true;
-                let (applied, inverse, refused) = room.apply_ops(ops);
+                // named over this room's rows, now it has followed the log; the log keeps the table
+                let ops = room.with_table_references(ops);
+                let (applied, inverse, refused) = room.apply_ops(&ops);
                 if applied.is_empty() {
                     return Ok(Edited {
                         seq: room.seq,

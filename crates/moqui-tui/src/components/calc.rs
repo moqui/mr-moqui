@@ -238,16 +238,30 @@ fn column_name(number: i32) -> String {
     name
 }
 
-/// The table a data sheet gives formulas, as the server names it: the sheet's name as an identifier.
+/// The table a data sheet gives formulas when the layout does not name it (`table`, the server's
+/// `moqui_calc::fill::table_name`): the sheet's name as an identifier, with `_` before one the engine reads as other
+/// than a table's (a cell's name such as `Q1` or `R1C1`, `TRUE`, one that starts with other than a letter A to Z).
 fn table_name(sheet_name: &str) -> String {
     let name: String = sheet_name
         .chars()
         .map(|ch| if ch.is_alphanumeric() { ch } else { '_' })
         .collect();
-    if name.chars().next().is_some_and(char::is_alphabetic) {
-        name
+    let upper = name.to_ascii_uppercase();
+    let letters = upper.chars().take_while(char::is_ascii_uppercase).count();
+    let cell =
+        (1..=3).contains(&letters) && upper.len() > letters && upper[letters..].chars().all(|ch| ch.is_ascii_digit());
+    let r1c1 = upper
+        .strip_prefix('R')
+        .and_then(|rest| rest.split_once('C'))
+        .is_some_and(|(row, column)| {
+            !row.is_empty() && !column.is_empty() && row.chars().chain(column.chars()).all(|ch| ch.is_ascii_digit())
+        });
+    let other =
+        !name.starts_with(|ch: char| ch.is_ascii_alphabetic()) || upper == "TRUE" || upper == "FALSE" || cell || r1c1;
+    if other {
+        format!("_{name}")
     } else {
-        format!("T{name}")
+        name
     }
 }
 
@@ -574,7 +588,12 @@ impl View {
         self.sheets()
             .iter()
             .filter(|sheet| sheet["data"] == true)
-            .filter_map(|sheet| sheet["name"].as_str().map(table_name))
+            .filter_map(|sheet| {
+                sheet["table"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| sheet["name"].as_str().map(table_name))
+            })
             .collect()
     }
 

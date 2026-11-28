@@ -157,9 +157,17 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 - **Editing.** Sheets are added beside the data sheet (the + by the tabs; a right click renames or deletes one), and
   their cells are edited: a double click opens a cell, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
-  formula as the engine keeps it, a table's columns as their cells (`=COUNTA(Enumeration!$A$2:$A$15)` for
-  `=COUNTA(Enumeration[enumId])`), so a formula over a data sheet changed in the bar names the table's columns again
-  (typed or pointed at) rather than keep those cells. The bar completes function names and the data sheets' table
+  formula over a data sheet by its table's columns (`=COUNTA(Enumeration[enumId])`,
+  `Enumeration[[enumId]:[description]]`, `Enumeration[[#All],[enumId]]` with the header row), though the engine keeps
+  them as the cells of this room's rows (`Enumeration!$A$2:$A$15`), and an edit that types such an absolute range, of
+  exactly a table's data rows (or its header and data rows) of one or more of its columns, from the bar, the terminal
+  or a call, is applied and logged as the table's columns (`crates/moqui-calc/src/structured.rs`), so the log replays
+  it over each room's own rows. A range the author types with relative or mixed ends (`Enumeration!A2:A15`,
+  `$A2:$A15`) stays cells as typed: a fill across moves it as it moves any range, and in rooms of other scopes it reads
+  the same rows, not theirs. A table reference typed or pointed in is absolute in the engine, so a fill across does
+  not move it. A range of part of the rows, a single cell, or a column whose header is empty or named twice stays
+  cells too. A row of the log (another's edit, a redo) is applied as it was logged. The bar completes function names
+  and the data sheets' table
   names (`Enumeration[`), and while a formula is typed in the bar a click or a drag on the grid (after its `=`, an
   operator, a parenthesis, a comma or a colon) puts the reference into it, on any sheet: a data sheet's as its table's
   columns (`Enumeration[enumId]`, `Enumeration[[enumId]:[description]]`), never as its cells, since the log replays
@@ -227,7 +235,11 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   none of the data's texts; opening reads the data again as the user who opens it. Its versions and sharing are the
   definitions' ([Monitoring](Monitoring.md#the-dashboards-app)); it is at most 8 MB.
 - **Formulas over a data sheet** name its columns (`=SUM(Enumeration[sequenceNum])`): the sheet is a table named for
-  it. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
+  it, its name with `_` for each character other than a letter or a digit, and `_` before a name the engine would read
+  as other than a table's (a cell's name such as `Q1`, `FY2026` or `R1C1`, `TRUE`, one that starts with a digit or a
+  letter other than A to Z: a sheet `Q1` gives `_Q1[amount]`). A data sheet whose name gives a table name an earlier
+  one's took (`a b` and `a_b`) has `_2` after it (`a_b_2`), in the document's order of its data sheets. The layout
+  gives each data sheet's (`table`), which the views complete and point with. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
@@ -348,6 +360,13 @@ What a person reads there is set in the authorization data, not in a document. A
   `datasetId: "calcgrid"` and the parameters `definitionId` and `range` (as in a formula, `Summary!A1:D20`; the first
   row names the columns), which the dataset declares, so the panel editors offer the documents and the profiles as
   choices ([A dataset's parameters](Monitoring.md#the-dashboards-app)), and the table, chart and stat panels draw it.
+  A column's values are the cells' own (a number stays a number), and a column of numbers in a number format also
+  carries each cell's text as the format shows it (`config.texts`), which the table and stat panels show, in the
+  browser and the terminal (`50%` for 0.5 in `0%`); when every number of it has one plain format (`0`, `#,##0.00`,
+  `0.0%`) its `decimals` and, for a percent, the unit `percentunit` (the value times 100) format totals and
+  reductions too (a gauge's meter is of the percent, out of 100; a count is of rows, in no unit). A panel's value
+  mappings, and a unit or decimals the panel sets for the field, come before a row's text. A sort or filter of the
+  panel keeps each row's text with its row.
   With `chart` (a chart's id) in place of `range` it answers one of the document's charts as a table: a column
   `Label` of its labels (a point past the last label is labelled by its place, from 1) and a column of numbers for each series, a row for
   each point, with the chart's type and title (`chartType`, `chartTitle`); the bar, line, area and pie panels draw
