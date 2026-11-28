@@ -121,14 +121,25 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 
 - **The data sheet** is the source with the columns shown and the sort and filters set when Calc is opened: a header
   row of the columns' names, then a row for each record, typed (numbers, dates and times by their formats, text as it
-  is), read through the grid's reader as the user, with its refusals. It takes at most 100,000 rows and says so when a
-  source has more. Encrypted and binary columns are left out.
+  is), read through the grid's reader as the user, with its refusals, in one pass (`grid::each_row`: an entity through
+  the find's cursor, SQL as one query capped at the sheet's rows, a file as its query). It takes at most 100,000 rows
+  and says so when a source has more (it asks for one more to know). Encrypted and binary columns are left out. A
+  data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
+  profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods, and an xlsx the engine does not
-  take, open as values; a sheet of one that cannot be read (or spans more than 10 million cells) is left out, logged
-  and named to the opener, and the file is refused only when no sheet can be read. The sheets are written into the
-  workbook one at a time; an xlsx or xlsb sheet is also read from the file only then, while an xls or ods file is
-  parsed whole when it opens.
+  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods opens as its values with its formulas
+  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xls's and an xlsb's where
+  calamine decodes them as the file has them (not one it cannot decode, which on an xlsb sheet is passed by and the
+  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an xlsb area with
+  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
+  OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
+  name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
+  value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be
+  `#NAME?`: an ods's `ORG.OPENOFFICE.` functions, any defined name), counted in the log. An xlsx the engine does not take opens as values. A
+  sheet that cannot be read (or spans more than 10 million cells) is left out, logged and named to the opener, and the
+  file is refused only when no sheet can be read; a sheet whose formulas cannot be read opens with its values. The
+  sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
+  while an xls or ods file is parsed whole when it opens.
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
@@ -189,13 +200,19 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   deletion or addition is taken back on that sheet, wherever others' sheets put it, and a rule an undo leaves past the
   bounds (rows put back inside a rule added since) is taken off, as a room opened anew would trim it. An added rule is taken back when no one changed it since, wherever another's rows
   moved it; a changed rule only while it is as the change left it (a formula another's rows rewrote counts as
-  changed), and a rule a deletion of rows moved only while it is as the deletion left it.
+  changed), and a rule a deletion of rows moved only while it is as the deletion left it. A refresh that changes a data
+  sheet's number of rows moves the formulas the room took for undo as it moves the workbook's own, through the engine's
+  displacement (`crates/moqui-calc/src/room_displace.rs`): an undo after it types back `=SUM(Orders!B2:B151)` where it
+  took `=SUM(Orders!B2:B101)`, and a cell of a row the refresh took away as `#REF!`, as the workbook's own formula would
+  be. A conditional format's formulas stay as taken, as the live rules do: the engine moves only the rules of the sheet
+  whose rows move, and a data sheet holds none.
 - **Unsaved edits are kept** in the log until the document is saved: they outlast a restart and everyone leaving, and
   the status line says how many there are. Save document makes a version of everything up to then; Discard takes
   every unsaved edit back, everyone's. A version saved outside CalcGrid (a definition restored, a git pull) begins the
   log again from it.
 - **Refresh** reads the data sheets again and calculates. When a data sheet has as many rows as before, its rows are
-  replaced in the open workbook and only what reads them is calculated again. **XLSX** downloads the workbook as it
+  replaced in the open workbook and only what reads them is calculated again; with another number, the workbook is made
+  again from its stored form and every formula over the data moves with the rows. **XLSX** downloads the workbook as it
   is, data and calculated values, with the document's charts as Excel charts on a sheet named Charts; a scheduled
   export holds them too.
 - **A document** (Save document, Documents) is a report definition of type `calcgrid`: the data sheets' sources,
@@ -232,7 +249,7 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 Dashboards › CalcGrid (`Dashboards/CalcGrid.xml`, `CalcGrid.qvue`, `template/CalcGrid.js`) is the same workbook for
 people who are not administrators: a list of the documents the viewer reads, one opened as a sheet, refreshed and
 exported, and for an author a new document over an entity or view, saved, shared with a group of their own and
-deleted. Its sources are entities and views only: no SQL, no file as a source. Another app shows the screen under its own root
+deleted. Its sources are entities and views, and search datasets: no SQL, no file as a source. Another app shows the screen under its own root
 ([Mounting the report screens](Monitoring.md#mounting-the-report-screens)); BOSS shows it under Insights.
 
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
@@ -245,12 +262,33 @@ What a person reads there is set in the authorization data, not in a document. A
 |---|---|
 | Profile artifact | `org.moqui.calc.profile.<profileId>`, a service-type member with `inheritAuthz` Y. CalcGrid enters it before it reads a source, so every find below is authorized by the profile's grant and gets that grant's entity filters, whatever other grants the user holds |
 | Offered entities | A service-type member `org.moqui.calc.entity.<entityName>` (or a pattern) for each entity and view. An offer is CalcGrid's own name, as a report dataset's artifact is: it grants nothing on the entity anywhere else. A view is read only with every member entity offered too |
+| Offered datasets | A service-type member `org.moqui.calc.dataset.<datasetId>` (or a pattern) for each search dataset a data sheet may be over. It grants nothing on the dataset: the dataset is read under its own policy, as the reader (below) |
 | Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view |
 | Row scope | `ArtifactAuthzFilter` rows on that grant, naming `EntityFilterSet`s. The Entity Facade applies them on each find, through a view's aliases too; a filter that cannot be applied fails closed |
 
 - **Refused, not read whole.** Under a grant that has a filter set, an offered entity that no filter of the sets
   applies to is refused ("Not available"). So the plain members a view needs (an order's header has no organization;
   its part has) are offered without being readable on their own.
+- **A search dataset as a data sheet** (plans/IronCalc-DB2.md CG5.5): the source `{type: "dataset", datasetId,
+  query}` is a dataset's documents (`query`: a report query's `from`, `thru`, `query`, `queryString`, `filters` and
+  `sort`; the New dialog and the Tools grid ask for the last 7, 30 or 90 days or year, 30 by default), read by calling
+  `org.moqui.report.ReportServices.run#Query` as the reader (`crates/moqui-calc/src/dataset.rs`) in pages of 1,000
+  through the search's cursor, up to the sheet's 100,000 rows. The dataset's own policy decides the rows: the reader's
+  own grant of `org.moqui.report.dataset.<id>`, its documents' groups and its row filter ([The Dashboards
+  app](Monitoring.md#the-dashboards-app)); the profile is not entered, and only says the dataset is offered
+  (`org.moqui.calc.dataset.<id>`); the Tools app's own access offers every dataset its holder reads. Under a profile
+  whose grant has filter sets, a dataset whose definition does not scope its rows to each reader is refused, as an
+  offered entity no filter applies to is: it needs a `rowFilterService` or `contextFilters`, and a `rowFilter` alone
+  (the same rows for everyone) is not enough (`get#DatasetScope` `rowFiltered`, decided from the definition whatever
+  the caller). The columns are the sheet's `columns`, else the fields the dataset declares
+  (`get#Dataset`), else its first page's, but `_id`, `_type` and `_timestamp`; a new document keeps the columns its
+  first read found in its spec, so every later read, room and the saved document have the same ones whatever documents
+  a window holds, and a window with no document is a sheet of its header. A page after the first that does not read
+  ends the sheet there, its rows kept, marked as cut and the opener told. A dataset a service makes (`calcgrid`
+  itself) is refused, as is an `index:` alias. Its scope is the reader's effective row filter: `get#DatasetScope`
+  answers its fingerprint, so readers with other row filters have other scopes and rooms of one document. The New
+  dialog (`find#CalcEntities` `datasets`) and the Tools grid's chooser offer the datasets; in the Tools grid a
+  dataset opens in Calc only.
 - **Checked on every call**, in the engine: opening, each viewport, a refresh, an export and a save each run as the
   caller under the profile named, authorization on whatever the caller disabled, and a room is read only under the
   profile it was opened under. Naming a profile gives no right.
@@ -316,15 +354,28 @@ What a person reads there is set in the authorization data, not in a document. A
   `get#CalcFrame` as their own grant (both members of `CALC_GRID`; BOSS grants both to its Insights groups), and
   `check#DefinitionRead`, which CalcGrid asks of a saved document on every call.
 
-The profile that ships is Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.xml`, group `CALC_PROFILE_SALES`):
+The profiles that ship are Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.xml`, group `CALC_PROFILE_SALES`):
 orders by their part (`OrderPart`, `OrderHeaderAndPart`, `OrderHeaderAndPartSummary`, `OrderItemAndPartSummary`),
 returns, invoices (`Invoice`, `InvoiceSummary`), payments, parties (`Party`, `PartyDetail`), products, categories and
 stores. It ships with no grant. BOSS grants it to its Sales administrators, managers and readers with
-`MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `MANTLE_PRIVATE_CONTACT`, and `CALC_GRID_AUTHOR` to the administrators
-alone; each reaches CalcGrid as an Insights user. Another profile is data in the
-application that owns its entities: the group, its offers, and a grant with its filter sets.
+`MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG`, `MANTLE_PRIVATE_CONTACT` and `CALC_NO_PAYROLL` (below: no invoice or payment
+of a person's pay; `InvoiceSummary` aliases `payrollOrigin` for it, and a find that names its fields groups by none of
+it), and `CALC_GRID_AUTHOR` to the administrators alone; each reaches CalcGrid as an Insights user. Mantle's **`accounting`** (`10-seed/Accounting.xml`,
+`CALC_PROFILE_ACCOUNTING`): invoices, payments, financial accounts, ledger transactions (with their entries, through
+`AcctgTransAndEntry`) and time periods; beside it the filter set `CALC_NO_PAYROLL`, which keeps a payroll-origin invoice,
+payment or transaction (a person's pay, `PAYROLL_VIEW`'s alone) off the sheet and refuses a view of them without the
+`payrollOrigin` alias (`InvoiceSummary` has it, and is offered). BOSS grants it to the groups that read the books
+(`BOSS_ACCOUNTING_ADMIN`, `_GL`, `_READ`) with `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `CALC_NO_PAYROLL`. Mantle's
+**`marketing`** (`10-seed/MarketingAndCommerce.xml`, `CALC_PROFILE_MARKETING`): campaigns, contact lists and market
+segments; beside it `CALC_NO_MAILBOX`, since the organization filters let every mailbox list through to the Inbox's own
+rules. BOSS grants it to `BOSS_MARKETING_ADMIN`, `_ANALYST` and `_READ` with `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and
+`CALC_NO_MAILBOX`. The administrators of each author documents, and each reaches CalcGrid as an Insights user. Another
+profile is data in the application that owns its entities: the group, its offers, and a grant with its filter sets.
 
-Specs: `mr-mantle/test/order/CalcGridSales.spec.js` (the profile's rules: own organization only, an entity not
+Specs: `mr-mantle/test/account/CalcGridAccounting.spec.js` and `test/marketing/CalcGridMarketing.spec.js` (each
+organization's own rows, no payroll invoice, no other organization's mailbox, an entity not offered),
+`tools/test/CalcGridDataset.spec.js` (a dataset's sheet under a profile, two readers' row filters and rooms, a service
+dataset and one not offered refused), `mr-mantle/test/order/CalcGridSales.spec.js` (the profile's rules: own organization only, an entity not
 offered, one no filter applies to, no organization, an author and a viewer, a shared document, the scope a scheduled
 export may go to, two organizations editing one document, an author's uploaded workbook), `tools/test/CalcGrid.spec.js`
 (the Dashboards screen, the edit log, undo and discard, a scheduled export, the dataset's parameters, a chart panel, an

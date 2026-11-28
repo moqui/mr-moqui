@@ -33,13 +33,13 @@ along with this software (see the LICENSE.md file). If not, see
     <div class="row items-center q-col-gutter-sm q-mb-sm">
         <div class="col-12 col-sm-5 col-md-4">
             <q-select dense outlined use-input fill-input hide-selected input-debounce="250" v-model="chosenEntity" :options="entityOptions"
-                    label="Entity" @filter="filterEntities" @update:model-value="openEntity" :hint="sourceLabel"></q-select>
+                    emit-value map-options label="Entity" @filter="filterEntities" @update:model-value="openEntity" :hint="sourceLabel"></q-select>
         </div>
         <div class="col-auto row items-center q-gutter-xs">
             <q-btn flat dense no-caps icon="upload_file" label="File" @click="fileOpen = true"><q-tooltip>Open a CSV or spreadsheet: upload one, or one at a location</q-tooltip></q-btn>
             <q-btn v-if="source && source.type === 'file' && mode === 'records'" unelevated dense no-caps color="primary" icon="move_down" label="Load into…" @click="openLoad"></q-btn>
             <q-btn-toggle dense no-caps unelevated toggle-color="primary" :model-value="mode" @update:model-value="setMode"
-                    :options="[{label: 'Records', value: 'records'}, {label: 'Calc', value: 'calc'}]">
+                    :options="[{label: 'Records', value: 'records', disable: !!(source && source.type === 'dataset')}, {label: 'Calc', value: 'calc'}]">
                 <q-tooltip>Records edits the rows. Calc shows them as the data sheet of a workbook, with formulas and charts beside them</q-tooltip></q-btn-toggle>
         </div>
         <q-space></q-space>
@@ -271,14 +271,29 @@ module.exports = {
         filterEntities(term, update) {
             if (!term || term.length < 2) { update(() => { this.entityOptions = []; }); return; }
             moqui.request(this.url('gridInfo'), { params: { term } }).then((result) => {
-                update(() => { this.entityOptions = (result.json && result.json.entityNames) || []; });
+                const out = result.json || {};
+                // a search dataset is offered too, as the data sheet of a workbook: Calc only (plans/IronCalc-DB2.md CG5.5)
+                const datasets = (out.datasets || []).map((found) => ({ value: 'dataset:' + found.datasetId, label: 'Dataset: ' + (found.title || found.datasetId) }));
+                update(() => { this.entityOptions = (out.entityNames || []).map((name) => ({ value: name, label: name })).concat(datasets); });
             }, () => update(() => { this.entityOptions = []; }));
         },
         openEntity(name) {
             if (!name) return;
             if (!this.mayLeave('Open ' + name)) return;
             this.viewId = null;
-            this.open({ type: 'entity', entityName: String(name) });
+            const chosen = String(name);
+            if (chosen.startsWith('dataset:')) { this.openDataset(chosen.slice(8)); return; }
+            this.open({ type: 'entity', entityName: chosen });
+        },
+        // a search dataset's documents of the last 30 days, read as the user under the dataset's own policy, as the data
+        // sheet of a workbook: the grid's Records do not read a dataset
+        openDataset(datasetId) {
+            this.calcClose();
+            this.source = { type: 'dataset', datasetId, query: { from: 'now-30d', thru: 'now' } };
+            this.sourceLabel = 'Dataset ' + datasetId + ', the last 30 days';
+            this.chosenEntity = null;
+            this.columnMeta = []; this.saveEntity = null; this.readOnlyReason = 'a dataset is read in Calc'; this.countText = '';
+            if (this.mode === 'calc') this.calcOpenSource(); else this.setMode('calc');
         },
         // the source of the page's parameters: a saved view, a SQL result handed over, or an entity and its conditions
         initialSource() {
@@ -360,6 +375,7 @@ module.exports = {
         },
         calcOpenSource() {
             if (!this.source) return Promise.resolve(null);
+            if (this.source.type === 'dataset') return this.calcOpenWith(this.sourceParams({ title: this.sourceLabel }));
             const visible = this.grid ? this.grid.getColumns().filter((column) => column.isVisible() && column.getField() && !String(column.getField()).startsWith('_'))
                 .map((column) => column.getField()) : [];
             return this.calcOpenWith(this.sourceParams({ columnsJson: JSON.stringify(visible), sortJson: JSON.stringify(this.currentSort()),

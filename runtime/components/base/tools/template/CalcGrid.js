@@ -92,7 +92,7 @@ function access() {
 // Keep the access the viewer chose (a profile, or the Tools app's own) as their current one: what a dashboard panel and
 // a scheduled report over a CalcGrid document read under.
 const choose = () => ask(CALC + ".set#CalcProfile", {profileId: text(ec.context.get("profileId")) || "tools"})
-// The entities and views a new document may be over, by a term.
+// The entities and views a new document may be over, by a term, and the search datasets (datasets: id and title).
 const entities = () => ask(CALC + ".find#CalcEntities", {profileId: profileId(), term: text(ec.context.get("term"))})
 // The documents the viewer reads: id, title, owner, group and version, never a body.
 function documents() {
@@ -108,13 +108,22 @@ function documents() {
         }))
     }
 }
-// Open a saved document (definitionId) or a new one over an entity the viewer chose (entityName).
-function open() {
+// The source of a new document: an entity the viewer chose (entityName), or a search dataset's documents of a time range
+// (datasetId, from: as a report query's, the last 30 days when none), read as the viewer under the dataset's own policy
+// (plans/IronCalc-DB2.md CG5.5).
+function newSource() {
     const entityName = text(ec.context.get("entityName"))
+    if (entityName) return {type: "entity", entityName, conditions: parse("conditionsJson", {})}
+    const datasetId = text(ec.context.get("datasetId"))
+    if (datasetId) return {type: "dataset", datasetId, query: {from: text(ec.context.get("from")) || "now-30d", thru: "now"}}
+    return null
+}
+// Open a saved document (definitionId) or a new one over a source the viewer chose (newSource).
+function open() {
     return ask(CALC + ".open#CalcDocument", {
         profileId: profileId(),
         definitionId: text(ec.context.get("definitionId")) || null,
-        source: entityName ? {type: "entity", entityName, conditions: parse("conditionsJson", {})} : null,
+        source: newSource(),
         title: text(ec.context.get("title")) || null
     })
 }
@@ -126,12 +135,11 @@ function upload() {
     const file = ec.context.get("file")
     if (!file || typeof file.getSize !== "function") return {errors: ec.l10n.localize("Choose a workbook file")}
     if (Number(file.getSize()) > MAX_UPLOAD_BYTES) return {errors: ec.l10n.localize("A workbook to open has at most 32 MB")}
-    const entityName = text(ec.context.get("entityName"))
     return ask(CALC + ".open#CalcDocument", {
         profileId: profileId(),
         workbookBytes: file.getInputStream().readAllBytes(),
         workbookName: String(file.getName() || ""),
-        source: entityName ? {type: "entity", entityName, conditions: parse("conditionsJson", {})} : null,
+        source: newSource(),
         title: text(ec.context.get("title")) || null
     })
 }

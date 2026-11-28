@@ -169,3 +169,63 @@ fn tabulator_sorts_filters_and_stamps_are_read() {
     ));
     assert!(!stamp_matches(Some(&Value::Timestamp(stored)), "2026-11-05T10:00:00Z"));
 }
+
+/// plans/IronCalc-DB2.md CG5.1: an entity source is read a row at a time through the find's cursor, in the order of
+/// its sort and then its key, with its conditions and filters, at most the rows asked for; a CalcGrid data sheet asks
+/// for one more than it keeps, to tell a source that has more.
+#[test]
+fn each_row_reads_the_source_in_order_up_to_its_limit() {
+    use moqui_core::context::ExecutionContextFactory;
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut kind = facade.make_value("moqui.basic.EnumerationType").unwrap();
+    kind.set("enumTypeId", Value::string("EachRow"));
+    kind.create(&facade).unwrap();
+    for at in 1..=5 {
+        let mut row = facade.make_value("moqui.basic.Enumeration").unwrap();
+        row.set("enumId", Value::string(format!("EACH{at}")));
+        row.set("enumTypeId", Value::string("EachRow"));
+        row.set("description", Value::string(format!("Row {at}")));
+        row.create(&facade).unwrap();
+    }
+    let source = super::Source::Entity {
+        entity_name: "moqui.basic.Enumeration".to_string(),
+        conditions: std::collections::BTreeMap::from([("enumTypeId".to_string(), Value::string("EachRow"))]),
+    };
+    let columns = ["enumId".to_string(), "description".to_string()];
+    let actor = Actor::current();
+    let read = |sort: &[Sort], filters: &[Filter], limit: usize| {
+        let mut ids = Vec::new();
+        let given = super::each_row(&facade, &source, &columns, sort, filters, limit, &actor, |row| {
+            ids.push(
+                row.get("enumId")
+                    .map(moqui_lib::object::to_plain_string)
+                    .unwrap_or_default(),
+            );
+        })
+        .unwrap();
+        assert_eq!(given, ids.len());
+        ids
+    };
+    assert_eq!(read(&[], &[], 100), ["EACH1", "EACH2", "EACH3", "EACH4", "EACH5"]);
+    assert_eq!(
+        read(&[], &[], 3),
+        ["EACH1", "EACH2", "EACH3"],
+        "at most the rows asked for"
+    );
+    let descending = [Sort {
+        field: "description".to_string(),
+        descending: true,
+    }];
+    assert_eq!(read(&descending, &[], 2), ["EACH5", "EACH4"]);
+    let not_three = [filter("enumId", "!=", Value::string("EACH3"))];
+    assert_eq!(read(&[], &not_three, 100), ["EACH1", "EACH2", "EACH4", "EACH5"]);
+}

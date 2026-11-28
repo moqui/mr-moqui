@@ -68,6 +68,17 @@
     <service verb="get" noun="Dataset" type="rust" location="moqui_core::report::get_dataset">
         <in-parameters><parameter name="datasetId" required="true"/></in-parameters><out-parameters><parameter name="dataset" type="Map"/></out-parameters>
     </service>
+    <!-- Which rows of a dataset the caller reads, as a fingerprint (crates/moqui-report/src/dataset_scope.rs): the SHA-256 of
+        the documents their groups read and the row filter the dataset's policy builds for them (rowFilter, contextFilters,
+        rowFilterService), written canonically. Two callers with the same scope read the same rows; nothing of the filter is
+        answered but rowFiltered, whether the dataset's definition scopes its rows to each reader (a rowFilterService or
+        contextFilters; a rowFilter alone does not), whatever the caller. serviceDataset, and no scope, for a dataset whose
+        rows a service makes. CalcGrid takes it into the scope of a data sheet over the dataset, and refuses one that filters
+        no row under a scoped profile (docs/tools/Database.md, CalcGrid and access profiles). -->
+    <service verb="get" noun="DatasetScope" type="rust" location="moqui_core::report::get_dataset_scope">
+        <in-parameters><parameter name="datasetId" required="true"/></in-parameters>
+        <out-parameters><parameter name="scope"/><parameter name="rowFiltered" type="Boolean"/><parameter name="serviceDataset" type="Boolean"/></out-parameters>
+    </service>
     <service verb="render" noun="Dashboard" type="rust" location="moqui_core::report::render_dashboard">
         <in-parameters><parameter name="definitionId" required="true"/><parameter name="variables" type="Map"/><parameter name="filters" type="List"/><parameter name="from"/><parameter name="thru"/><parameter name="inspect" type="Boolean"/><parameter name="panelId"/></in-parameters><out-parameters><parameter name="dashboard" type="Map"/></out-parameters>
     </service>

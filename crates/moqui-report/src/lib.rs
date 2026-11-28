@@ -42,6 +42,7 @@ mod alias;
 pub mod annotations;
 pub mod browser;
 pub mod business;
+pub mod dataset_scope;
 pub mod definitions;
 pub mod delivery;
 pub mod drill;
@@ -2842,6 +2843,7 @@ pub fn register(registry: &mut moqui_core::native::NativeRegistry) -> Result<(),
         ("run_query", run_query),
         ("list_datasets", list_datasets),
         ("get_dataset", get_dataset),
+        ("get_dataset_scope", dataset_scope::get_dataset_scope),
         ("get_definition", get_definition),
         ("check_definition_read", check_definition_read),
         ("list_definitions", list_definitions),

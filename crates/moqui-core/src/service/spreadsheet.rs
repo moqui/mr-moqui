@@ -26,6 +26,9 @@
 
 #[path = "spreadsheet_calc.rs"]
 mod calc;
+#[path = "spreadsheet_formula.rs"]
+mod formula;
+pub use formula::{open_formula_to_excel, SheetFormula};
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -151,6 +154,17 @@ impl BookSheets {
     #[must_use]
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+
+    /// The formulas of sheet `name` in Excel's syntax, a pass of their own over the sheet (plans/IronCalc-DB2.md CG5.3):
+    /// an xls's that calamine decodes, an xlsb's, an ods's translated from OpenFormula ([`open_formula_to_excel`]); none
+    /// for an xlsx, which the engine reads itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sheet's formulas cannot be read, or span more than the cell cap.
+    pub fn formulas(&mut self, name: &str) -> Result<Vec<SheetFormula>, LibError> {
+        formula::sheet_formulas(&mut self.book, name)
     }
 }
 

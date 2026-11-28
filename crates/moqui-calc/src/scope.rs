@@ -19,7 +19,9 @@
 //!
 //! It is made of the access (a profile or the Tools app's own), the reader's time zone (a time stamp is a cell in it),
 //! and for each data sheet whether the reader may read it, its source, the columns shown and the condition the entity
-//! filters add to its finds, with the values the reader's context gives them (the organizations of `sales`).
+//! filters add to its finds, with the values the reader's context gives them (the organizations of `sales`); for a
+//! search dataset's sheet, the fingerprint of the row filter its policy gives the reader (`get#DatasetScope`,
+//! plans/IronCalc-DB2.md CG5.5).
 
 use std::fmt::Write as _;
 
@@ -76,9 +78,11 @@ pub(crate) fn fingerprint(facade: &EntityFacade, sheets: &[DataSheet], access: &
                     .and_then(|entity| moqui_core::user::apply_entity_filters(entity, None))
                     .map(|condition| canonical(&condition))
                     .unwrap_or_default();
+                // a dataset's rows are its policy's for the reader: their row filter's fingerprint (dataset.rs)
+                let rows = checked.row_scope.as_deref().unwrap_or_default();
                 let _ = write!(
                     text,
-                    "\u{1e}sheet {} source {source} columns [{}] filter [{filter}]",
+                    "\u{1e}sheet {} source {source} columns [{}] filter [{filter}] rows [{rows}]",
                     sheet.name,
                     checked.columns.join(",")
                 );

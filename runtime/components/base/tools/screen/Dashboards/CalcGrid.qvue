@@ -47,7 +47,9 @@
             <q-card-section><div class="text-h6">New document</div></q-card-section>
             <q-card-section class="q-pt-none q-gutter-sm">
                 <q-select dense outlined use-input fill-input hide-selected input-debounce="250" v-model="newEntity" :options="entityOptions" label="Data"
-                        hint="An entity or a view; type part of its name" @filter="filterEntities"></q-select>
+                        emit-value map-options hint="An entity, a view or a search dataset; type part of its name" @filter="filterEntities"></q-select>
+                <q-select v-if="newDataset" dense outlined v-model="newFrom" :options="rangeOptions" emit-value map-options label="Documents of"
+                        hint="The dataset's documents of this time, as you may read them"></q-select>
                 <q-input dense outlined v-model="newTitle" label="Title"></q-input>
                 <q-file dense outlined clearable v-model="newFile" accept=".xlsx,.xls,.xlsb,.ods" :max-file-size="32 * 1024 * 1024" label="Start from a workbook (optional)"
                         hint="Its sheets and formulas beside the data sheet, which a formula names by the entity: OrderPart[partTotal]. At most 32 MB" @rejected="newFileRejected"></q-file>
@@ -98,7 +100,9 @@ module.exports = {
             access: { tools: false, profiles: [], canAuthor: false, canShare: false, canSchedule: false, schedulesPath: null, fixedProfile: null, userId: '' },
             // the access a call is made under: a profile's id, or '' for the Tools app's own
             profileId: '', documents: [], documentId: null, room: null, opened: null, selected: null, unavailable: '',
-            newOpen: false, newEntity: null, newTitle: '', newFile: null, entityOptions: [],
+            newOpen: false, newEntity: null, newTitle: '', newFile: null, entityOptions: [], newFrom: 'now-30d',
+            rangeOptions: [{ value: 'now-7d', label: 'The last 7 days' }, { value: 'now-30d', label: 'The last 30 days' },
+                { value: 'now-90d', label: 'The last 90 days' }, { value: 'now-1y', label: 'The last year' }],
             saveOpen: false, saveTitle: '', saveGroup: null, shareGroups: [],
             panelOpen: false, dashboardOptions: [], panel: { dashboardId: null, what: 'range', range: '', chart: null, title: '', visualization: 'table', profileId: '' }
         };
@@ -113,6 +117,8 @@ module.exports = {
             return options;
         },
         documentOptions() { return this.documents.map((doc) => ({ value: doc.definitionId, label: doc.title })); },
+        // a dataset chosen as the new document's data is "dataset:<id>"; an entity is its name
+        newDataset() { const chosen = String(this.newEntity || ''); return chosen.startsWith('dataset:') ? chosen.slice(8) : ''; },
         // the document's charts a panel may draw: each by the id the server gave it
         chartOptions() {
             return ((this.room && this.room.charts) || []).filter((chart) => chart.id).map((chart, at) => ({ value: chart.id, label: chart.title || 'Chart ' + (at + 1) }));
@@ -181,23 +187,29 @@ module.exports = {
         },
         filterEntities(term, update) {
             if (!term || term.length < 2) { update(() => { this.entityOptions = []; }); return; }
-            this.call('calcEntities', { term }).then((out) => update(() => { this.entityOptions = (out && out.entityNames) || []; }));
+            this.call('calcEntities', { term }).then((out) => update(() => {
+                const entities = ((out && out.entityNames) || []).map((name) => ({ value: name, label: name }));
+                const datasets = ((out && out.datasets) || []).map((found) => ({ value: 'dataset:' + found.datasetId, label: 'Dataset: ' + (found.title || found.datasetId) }));
+                this.entityOptions = entities.concat(datasets);
+            }));
         },
         openNew() {
-            const entityName = String(this.newEntity || '');
+            const datasetId = this.newDataset;
+            const entityName = datasetId ? '' : String(this.newEntity || '');
             const file = this.newFile;
-            if (!entityName && !file) return;
+            if (!entityName && !datasetId && !file) return;
             this.newOpen = false;
             this.closeRoom();
-            if (file) { this.newFile = null; this.openUpload(file, entityName); return; }
-            this.openWith({ entityName, title: this.newTitle || entityName.split('.').pop() });
+            const source = datasetId ? { datasetId, from: this.newFrom } : { entityName };
+            if (file) { this.newFile = null; this.openUpload(file, source); return; }
+            this.openWith(Object.assign(source, { title: this.newTitle || datasetId || entityName.split('.').pop() }));
         },
         newFileRejected() { moqui.notifyMessages(null, 'A workbook to open is an xlsx, xls, xlsb or ods file of at most 32 MB'); },
         // a new document from the workbook chosen, over the entity chosen (calcUpload, multipart): opened as calcOpen opens one
-        openUpload(file, entityName) {
+        openUpload(file, source) {
             const form = new FormData();
             form.append('file', file, file.name);
-            if (entityName) form.append('entityName', entityName);
+            for (const [key, value] of Object.entries(source || {})) if (value) form.append(key, value);
             if (this.newTitle) form.append('title', this.newTitle);
             if (this.profileId) form.append('profileId', this.profileId);
             this.busy = true;
