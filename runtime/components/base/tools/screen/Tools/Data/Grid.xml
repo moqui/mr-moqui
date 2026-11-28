@@ -264,7 +264,14 @@ along with this software (see the LICENSE.md file). If not, see
                     related = {entityName: relatedName, pkFieldNames: ec.entity.getEntityDefinition(relatedName).getPkFieldNames()}
             } catch (e) { related = null }
             ec.message.clearErrors()
-            ec.web.sendJsonResponse({entityNames: names, userId: ec.user.userId, canSql: ec.user.hasPermission('SQL_RUNNER_WEB'), related})
+            // the search datasets of the term the user reads, as data sheets in Calc (CalcServices find#CalcEntities)
+            let datasets = []
+            if (term) {
+                const found = ec.service.sync().name('org.moqui.calc.CalcServices.find#CalcEntities').parameters({term: context.term}).call() || {}
+                datasets = Array.from(found.datasets || [])
+                ec.message.clearErrors()
+            }
+            ec.web.sendJsonResponse({entityNames: names, datasets, userId: ec.user.userId, canSql: ec.user.hasPermission('SQL_RUNNER_WEB'), related})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

@@ -153,9 +153,12 @@
     </service>
     <service verb="find" noun="CalcEntities" type="rust" location="moqui_calc::service::find_calc_entities" transaction="ignore">
         <description>The entities and views a new document may be over whose name holds term, fifty at most: the ones the
-            profile offers (a view only with every member entity offered), or with no profile every entity.</description>
+            profile offers (a view only with every member entity offered), or with no profile every entity. And datasets
+            (each datasetId and title): the search datasets the caller reads (list#Datasets) whose id or title holds term,
+            the ones the profile offers (org.moqui.calc.dataset.[datasetId]) or with no profile each, but those a service
+            makes; a data sheet over one is the source {type: dataset, datasetId, query}.</description>
         <in-parameters><parameter name="profileId"/><parameter name="term"/></in-parameters>
-        <out-parameters><parameter name="entityNames" type="List"/></out-parameters>
+        <out-parameters><parameter name="entityNames" type="List"/><parameter name="datasets" type="List"/></out-parameters>
     </service>
     <service verb="edit" noun="CalcDocument" type="rust" location="moqui_calc::service::edit_calc_document" transaction="ignore">
         <description>Apply edits to the room's workbook in order and evaluate once. Each of ops is a map with op: input

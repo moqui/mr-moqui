@@ -247,7 +247,7 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 Dashboards › CalcGrid (`Dashboards/CalcGrid.xml`, `CalcGrid.qvue`, `template/CalcGrid.js`) is the same workbook for
 people who are not administrators: a list of the documents the viewer reads, one opened as a sheet, refreshed and
 exported, and for an author a new document over an entity or view, saved, shared with a group of their own and
-deleted. Its sources are entities and views only: no SQL, no file as a source. Another app shows the screen under its own root
+deleted. Its sources are entities and views, and search datasets: no SQL, no file as a source. Another app shows the screen under its own root
 ([Mounting the report screens](Monitoring.md#mounting-the-report-screens)); BOSS shows it under Insights.
 
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
@@ -260,12 +260,26 @@ What a person reads there is set in the authorization data, not in a document. A
 |---|---|
 | Profile artifact | `org.moqui.calc.profile.<profileId>`, a service-type member with `inheritAuthz` Y. CalcGrid enters it before it reads a source, so every find below is authorized by the profile's grant and gets that grant's entity filters, whatever other grants the user holds |
 | Offered entities | A service-type member `org.moqui.calc.entity.<entityName>` (or a pattern) for each entity and view. An offer is CalcGrid's own name, as a report dataset's artifact is: it grants nothing on the entity anywhere else. A view is read only with every member entity offered too |
+| Offered datasets | A service-type member `org.moqui.calc.dataset.<datasetId>` (or a pattern) for each search dataset a data sheet may be over. It grants nothing on the dataset: the dataset is read under its own policy, as the reader (below) |
 | Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view |
 | Row scope | `ArtifactAuthzFilter` rows on that grant, naming `EntityFilterSet`s. The Entity Facade applies them on each find, through a view's aliases too; a filter that cannot be applied fails closed |
 
 - **Refused, not read whole.** Under a grant that has a filter set, an offered entity that no filter of the sets
   applies to is refused ("Not available"). So the plain members a view needs (an order's header has no organization;
   its part has) are offered without being readable on their own.
+- **A search dataset as a data sheet** (plans/IronCalc-DB2.md CG5.5): the source `{type: "dataset", datasetId,
+  query}` is a dataset's documents (`query`: a report query's `from`, `thru`, `query`, `queryString`, `filters` and
+  `sort`; the New dialog and the Tools grid ask for the last 7, 30 or 90 days or year, 30 by default), read by calling
+  `org.moqui.report.ReportServices.run#Query` as the reader (`crates/moqui-calc/src/dataset.rs`) in pages of 1,000
+  through the search's cursor, up to the sheet's 100,000 rows. The dataset's own policy decides the rows: the reader's
+  own grant of `org.moqui.report.dataset.<id>`, its documents' groups and its row filter ([The Dashboards
+  app](Monitoring.md#the-dashboards-app)); the profile is not entered, and only says the dataset is offered
+  (`org.moqui.calc.dataset.<id>`); the Tools app's own access offers every dataset its holder reads. The columns are
+  the sheet's `columns`, or the first page's fields but `_id` and `_type`. A dataset a service makes (`calcgrid`
+  itself) is refused, as is an `index:` alias. Its scope is the reader's effective row filter: `get#DatasetScope`
+  answers its fingerprint, so readers with other row filters have other scopes and rooms of one document. The New
+  dialog (`find#CalcEntities` `datasets`) and the Tools grid's chooser offer the datasets; in the Tools grid a
+  dataset opens in Calc only.
 - **Checked on every call**, in the engine: opening, each viewport, a refresh, an export and a save each run as the
   caller under the profile named, authorization on whatever the caller disabled, and a room is read only under the
   profile it was opened under. Naming a profile gives no right.
@@ -331,7 +345,7 @@ What a person reads there is set in the authorization data, not in a document. A
   `get#CalcFrame` as their own grant (both members of `CALC_GRID`; BOSS grants both to its Insights groups), and
   `check#DefinitionRead`, which CalcGrid asks of a saved document on every call.
 
-The profile that ships is Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.xml`, group `CALC_PROFILE_SALES`):
+The profiles that ship are Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.xml`, group `CALC_PROFILE_SALES`):
 orders by their part (`OrderPart`, `OrderHeaderAndPart`, `OrderHeaderAndPartSummary`, `OrderItemAndPartSummary`),
 returns, invoices (`Invoice`, `InvoiceSummary`), payments, parties (`Party`, `PartyDetail`), products, categories and
 stores. It ships with no grant. BOSS grants it to its Sales administrators, managers and readers with

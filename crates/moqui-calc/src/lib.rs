@@ -16,6 +16,7 @@
 //! ([`moqui_core::workbook`]) whose data sheets are filled from the data grid's sources, with a saved overlay of
 //! formulas and charts on top. The engine and the workbook are in the server; a view gets the cells on its screen.
 //!
+//! - [`dataset`]: a search dataset's query as a data sheet, read through the report engine as the reader.
 //! - [`fill`]: the engine work, with no `ExecutionContext`: a data sheet filled with rows, the stored form.
 //! - [`log`]: a saved document's edit log, which every room of it follows, and each person's undo and redo.
 //! - [`profile`]: the access profiles, which say what a person who is not an administrator may read.
@@ -30,6 +31,7 @@
 //! built in.
 
 pub mod charts;
+pub mod dataset;
 pub mod fill;
 pub mod log;
 pub mod profile;

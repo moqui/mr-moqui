@@ -362,6 +362,13 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   `currencyUomId`, with `USD` as the fallback `unit`): one currency in the frame is the field's unit, several give each
   row its own, and an aggregation without the column asks the same documents for their currencies, so a sum in one
   currency shows it and a sum across currencies shows a plain number.
+- **A dataset's scope for a reader.** `get#DatasetScope` (`datasetId`) answers `scope`, a fingerprint of the rows of
+  the dataset the caller reads: the SHA-256 of the documents their groups read and the row filter the dataset's policy
+  builds for them (its `rowFilter`, its `contextFilters`, its `rowFilterService`'s answer), written canonically, so two
+  callers with the same scope read the same rows (`crates/moqui-report/src/dataset_scope.rs`). Nothing of the filter is
+  answered; a dataset a service makes answers `serviceDataset` and no scope, and one the caller may not read is
+  refused as a query is. CalcGrid takes it into the scope of a data sheet over a dataset, which decides who shares a
+  document's room ([CalcGrid and access profiles](Database.md#calcgrid-and-access-profiles)).
 - **A dataset's parameters.** A service dataset (one whose `serviceName` answers a query with frames) is given the
   values a panel query names in `parameters`. Its body declares them in `parameters`, a list of at most 16, each
   `{name, label, kind, optional, choices}`: `kind` is `text` (the default) or `number`, `optional` true lets it be left

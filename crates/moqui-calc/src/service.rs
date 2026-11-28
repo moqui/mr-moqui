@@ -227,7 +227,7 @@ fn excel_time(time: jiff::civil::Time) -> f64 {
 }
 
 /// A value of a grid row as a cell: typed, a time stamp in the user's time zone.
-fn cell_data(value: &Value, zone: &jiff::tz::TimeZone) -> CellData {
+pub(crate) fn cell_data(value: &Value, zone: &jiff::tz::TimeZone) -> CellData {
     match value {
         Value::Null => CellData::Empty,
         Value::String(text) if text.is_empty() => CellData::Empty,
@@ -324,15 +324,95 @@ const FRAME_DATA_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 /// The most rows of a range a report takes (the report engine's own limit for a service's rows).
 const MAX_FRAME_ROWS: usize = 10_000;
 
-/// What a data sheet reads, checked as the caller ([`sheet_access`]): the source, the columns shown, its sort and
-/// filter, the entity's full name when the source is an entity or view, and the profile entered while it is read.
+/// What a data sheet reads: one of the data grid's sources with its sort and filter, or a search dataset's query
+/// ([`crate::dataset`]).
+pub(crate) enum SheetSource {
+    Grid {
+        source: Source,
+        sort: Vec<grid::Sort>,
+        filter: Vec<grid::Filter>,
+    },
+    Dataset {
+        id: String,
+        query: Json,
+    },
+}
+
+/// What a data sheet reads, checked as the caller ([`sheet_access`]): the source, the columns shown (for a dataset the
+/// ones the sheet names, or none: its first page's), the entity's full name when the source is an entity or view, a
+/// dataset's row scope for the caller, and the profile entered while it is read.
 pub(crate) struct SheetAccess {
-    pub(crate) source: Source,
+    pub(crate) source: SheetSource,
     pub(crate) columns: Vec<String>,
     pub(crate) entity: Option<String>,
-    sort: Vec<grid::Sort>,
-    filter: Vec<grid::Filter>,
+    /// The fingerprint of a dataset's row filter for the caller ([`crate::dataset::row_scope`]).
+    pub(crate) row_scope: Option<String>,
     _entered: Option<profile::Entered>,
+}
+
+/// The columns a sheet's spec names, in order.
+fn requested_columns(columns: Option<Value>) -> Vec<String> {
+    match columns {
+        Some(Value::List(names)) => names
+            .iter()
+            .map(to_plain_string)
+            .filter(|name| !name.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// [`sheet_access`] for a dataset's query: the Tools app's own access, or a profile that offers the dataset
+/// (`org.moqui.calc.dataset.<id>`). The profile is not entered: the dataset's own policy decides its rows, read as the
+/// caller, and its row scope is the sheet's. A dataset whose rows a service makes is refused.
+fn dataset_access(sheet: &DataSheet, access: &Access, id: &str, spec: &Value) -> Result<SheetAccess, String> {
+    let not_available = || format!("{}: Not available", sheet.name);
+    if !crate::dataset::plain_id(id) {
+        return Err(not_available());
+    }
+    match access {
+        Access::Tools if !moqui_tools::service::may_view_tools() => {
+            return Err(format!("The source of {} is not available", sheet.name));
+        }
+        Access::Tools => {}
+        Access::Profile(profile) => {
+            if !profile.offers_dataset(id) {
+                tracing::info!(profile = %profile.id, dataset = id, "Refused a dataset a CalcGrid profile does not offer");
+                return Err(not_available());
+            }
+        }
+    }
+    let row_scope = match crate::dataset::row_scope(id) {
+        Ok(crate::dataset::RowScope::Rows(scope)) => scope,
+        Ok(crate::dataset::RowScope::Service) => {
+            return Err(format!(
+                "{}: a dataset made by a service is not a data sheet's source",
+                sheet.name
+            ));
+        }
+        Err(reason) => {
+            tracing::info!(sheet = %sheet.name, dataset = id, reason = %reason, "A CalcGrid dataset sheet is not available to its reader");
+            return Err(not_available());
+        }
+    };
+    let part = |key: &str| match spec {
+        Value::Map(map) => map.get(key).cloned(),
+        _ => None,
+    };
+    let query = match part("source") {
+        Some(Value::Map(source)) => source.get("query").map(to_json).unwrap_or(Json::Null),
+        _ => Json::Null,
+    };
+    Ok(SheetAccess {
+        source: SheetSource::Dataset {
+            id: id.to_string(),
+            query,
+        },
+        columns: requested_columns(part("columns")),
+        entity: None,
+        row_scope: Some(row_scope),
+        _entered: None,
+    })
 }
 
 /// Whether the caller may read `sheet` under `access`, and what it reads: every check [`read_sheet`] makes before it
@@ -344,6 +424,9 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         Value::Map(map) => map.get(key).cloned(),
         _ => None,
     };
+    if let Some(id) = crate::dataset::source_id(part("source").as_ref()) {
+        return dataset_access(sheet, access, &id, &spec);
+    }
     let source = Source::parse(part("source").as_ref(), facade).map_err(|refusal| refusal.0)?;
     let entity = match &source {
         Source::Entity { entity_name, .. } => moqui_core::entity::info::entity_full_name(facade, entity_name),
@@ -373,14 +456,7 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
             Some(entered)
         }
     };
-    let requested: Vec<String> = match part("columns") {
-        Some(Value::List(names)) => names
-            .iter()
-            .map(to_plain_string)
-            .filter(|name| !name.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    };
+    let requested = requested_columns(part("columns"));
     let sort = grid::parse_sort(part("sort").as_ref());
     let filter = grid::parse_filter(part("filter").as_ref());
     let actor = Actor::current();
@@ -395,11 +471,10 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         return Err(format!("The source of {} has no column to show", sheet.name));
     }
     Ok(SheetAccess {
-        source,
+        source: SheetSource::Grid { source, sort, filter },
         columns,
         entity,
-        sort,
-        filter,
+        row_scope: None,
         _entered: entered,
     })
 }
@@ -409,7 +484,24 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
 /// [`sheet_access`]. One row more is asked for, to tell a source that has more (the sheet is then marked).
 fn read_sheet(facade: &EntityFacade, sheet: &DataSheet, access: &Access) -> Result<SheetRows, String> {
     let checked = sheet_access(facade, sheet, access)?;
-    let (source, columns, sort, filter) = (&checked.source, &checked.columns, &checked.sort, &checked.filter);
+    let (source, sort, filter) = match &checked.source {
+        SheetSource::Grid { source, sort, filter } => (source, sort, filter),
+        SheetSource::Dataset { id, query } => {
+            let (columns, mut rows) = crate::dataset::read(id, query, &checked.columns, MAX_DATA_ROWS + 1)?;
+            if columns.is_empty() {
+                return Err(format!("The source of {} has no column to show", sheet.name));
+            }
+            let truncated = rows.len() > MAX_DATA_ROWS;
+            rows.truncate(MAX_DATA_ROWS);
+            return Ok(SheetRows {
+                name: sheet.name.clone(),
+                columns,
+                rows,
+                truncated,
+            });
+        }
+    };
+    let columns = &checked.columns;
     let actor = Actor::current();
     let zone = moqui_core::l10n::time_zone();
     let mut rows: Vec<Vec<CellData>> = Vec::new();
@@ -488,6 +580,7 @@ fn source_sheet_name(spec: &Json) -> String {
     let source = &spec["source"];
     let name = match source["type"].as_str() {
         Some("sql") => "Data",
+        Some("dataset") => source["datasetId"].as_str().unwrap_or("Data"),
         Some("file") => source["sheet"]
             .as_str()
             .filter(|sheet| !sheet.is_empty())
@@ -1398,7 +1491,9 @@ fn get_calc_profiles(_parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 }
 
 /// `find#CalcEntities`: the entities and views a new document may be over, whose name holds `term`, fifty at most:
-/// the ones the profile offers, or with no profile every entity of the model.
+/// the ones the profile offers, or with no profile every entity of the model; and `datasets` (each `datasetId` and
+/// `title`), the search datasets the caller reads whose id or title holds `term`, the ones the profile offers
+/// (`org.moqui.calc.dataset.<id>`) or with no profile each one the caller reads, but those a service makes.
 fn find_calc_entities(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1415,11 +1510,30 @@ fn find_calc_entities(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
                 .collect()
         }
     };
+    let term = term.to_lowercase();
+    // a listing that does not read is no dataset offered, and the entities are still answered
+    let readable = crate::dataset::readable().unwrap_or_else(|reason| {
+        tracing::info!(reason = %reason, "The search datasets of a CalcGrid reader could not be listed");
+        Vec::new()
+    });
+    let datasets: Vec<Value> = readable
+        .into_iter()
+        .filter(|(id, _)| match &access {
+            Access::Profile(held) => held.offers_dataset(id),
+            Access::Tools => true,
+        })
+        .filter(|(id, title)| {
+            term.is_empty() || id.to_lowercase().contains(&term) || title.to_lowercase().contains(&term)
+        })
+        .take(50)
+        .map(|(id, title)| from_json(&json!({"datasetId": id, "title": title})))
+        .collect();
     let mut out = BTreeMap::new();
     out.insert(
         "entityNames".to_string(),
         Value::List(names.into_iter().map(Value::String).collect()),
     );
+    out.insert("datasets".to_string(), Value::List(datasets));
     Ok(out)
 }
 
