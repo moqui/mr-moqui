@@ -104,6 +104,23 @@ test("the socket's frames are the others in the room and when to read it again",
     const dropped = calc.receive(peers, 5, { type: "changed", seq: 6, kind: "revert", reopen: true });
     assert.deepEqual([dropped.reopen, dropped.reread], [true, false]);
 });
+test("the view's own user's other tab is named as theirs, in its chip and in what it edited", () => {
+    const joined = calc.receive([], 4, { type: "joined", client: "c0", userId: "ann", peers: [{ client: "c1", userId: "ann", name: "Ann" }, { client: "c2", userId: "otto", name: "Otto" }] });
+    assert.equal(joined.userId, "ann");
+    assert.equal(calc.receive([], 4, { type: "peer", client: "c3", userId: "bea", name: "Bea" }).userId, undefined, "only joined says whose the view is");
+    const [own, otto] = joined.peers;
+    assert.deepEqual([calc.peerLabel(own, "ann"), calc.peerLabel(otto, "ann")], ["You, in another tab", "Otto"]);
+    assert.equal(calc.peerLabel(own, ""), "Ann", "before the join is answered");
+    assert.deepEqual([calc.peerTitle(own, "ann", "Orders!B3"), calc.peerTitle(own, "ann", "")],
+        ["You, in another tab, at Orders!B3", "You have the document open in another tab"]);
+    assert.deepEqual([calc.peerTitle(otto, "ann", "B3"), calc.peerTitle(otto, "ann", "")], ["Otto is at B3", "Otto has the document open"]);
+    assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "ann", name: "Ann" }, "ann"), "You edited in another tab");
+    assert.equal(calc.changedText({ type: "changed", kind: "save", userId: "ann", name: "Ann" }, "ann"), "You saved the document in another tab");
+    assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "otto", name: "Otto" }, "ann"), "Otto edited");
+    assert.equal(calc.changedText({ type: "changed", kind: "refresh", userId: "otto", name: "Otto" }, "ann"), "Otto read the data again");
+    // their outline is drawn as another's is
+    assert.equal(calc.peerCells([Object.assign({ sheet: 0, area: { row: 2, column: 2 } }, own)], 0).get("2:2"), calc.peerColor(0));
+});
 test("an edit that changed values drops only the rows it changed from the cache", () => {
     const cache = new Map([[0, new Map([[1, ["a"]], [2, ["b"]], [3, ["c"]], [9, ["z"]]])], [1, new Map([[2, ["x"]]])]]);
     assert.equal(calc.forgetRows(cache, [{ sheet: 0, row: 2, column: 1, width: 3, height: 2 }, { sheet: 4, row: 1, column: 1, width: 1, height: 1 }]), true);

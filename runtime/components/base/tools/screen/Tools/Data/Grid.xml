@@ -316,6 +316,8 @@ along with this software (see the LICENSE.md file). If not, see
             // the block's JSON text with the room's last edit and the others beside its fields (the text is not parsed again), or
             // only those when nothing changed since the view's edit
             const head = {seq: out.seq == null ? null : Number(out.seq), peers: out.peers || []}
+            // the view's own user beside the others, to tell its user's other tabs
+            if (out.userId) head.userId = String(out.userId)
             if (out.unchanged) ec.web.sendJsonResponse(Object.assign(head, {unchanged: true}))
             else if (out.errors || !out.blockJson) ec.web.sendJsonResponse({errors: out.errors || 'No cells'})
             else ec.web.sendTextResponse(JSON.stringify(head).slice(0, -1) + ',' + String(out.blockJson).slice(1), 'application/json', null)

@@ -25,15 +25,17 @@
  *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
  *     A saved document's room (room.shared) is edited together: the sheet joins it on the notification socket
  *     ($root.notificationClient, frames with calc: join, select, leave; docs/ui/Qvt-Client.md, CalcGrid rooms), shows
- *     the others' places (a coloured outline and their names), sends its own, and on another's edit reads the room's
- *     state again (stateUrl) and its cells; with revertUrl an author discards everyone's unsaved edits.
+ *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
+ *     its own, and on another's edit reads the room's state again (stateUrl) and its cells; with revertUrl an author
+ *     discards everyone's unsaved edits.
  *   - the pure helpers: columnName(n), cellCss(style, fill, cellType) and applyCss(element, css), blockRows(block),
  *     neededRange(have, first, last, rows, margin), chartConfig(chart), completions(text, caret, tables, functions),
- *     rangeName(range, sheetName), pasteRows(text), tableName(sheetName), peerColor(index), receive(peers, seq, frame)
- *     and peerCells(peers, sheet), fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret),
- *     referenceText(range, target, from), putReference(text, from, to, reference); and takeFillHandle(table, onFill),
- *     holdFocus(table, holding), rowHeight(row) and setRowHeight(row, height), which take Tabulator 6.7's fill handle,
- *     focus and rows (its internals, pinned by the spec).
+ *     rangeName(range, sheetName), pasteRows(text), tableName(sheetName), peerColor(index), receive(peers, seq, frame),
+ *     peerCells(peers, sheet), isOwn, peerLabel, peerTitle and changedText (a peer as the view's user names it),
+ *     fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret), referenceText(range, target, from),
+ *     putReference(text, from, to, reference); and takeFillHandle(table, onFill), holdFocus(table, holding), rowHeight(row),
+ *     setRowHeight(row, height) and frozenAt(target), which take Tabulator 6.7's fill handle, focus, rows and frozen rows
+ *     (its internals, pinned by the spec).
  */
 (function (root) {
     "use strict";
@@ -427,7 +429,8 @@
         const list = (peers || []).slice();
         const at = list.findIndex((peer) => peer.client === frame.client);
         const out = { peers: list, reread: false, reopen: false };
-        if (frame.type === "joined") out.peers = (frame.peers || []).map((peer) => Object.assign({}, peer));
+        // joined: the others, and the view's own user, whose other clients (another tab) are among them
+        if (frame.type === "joined") { out.peers = (frame.peers || []).map((peer) => Object.assign({}, peer)); if (frame.userId) out.userId = String(frame.userId); }
         else if (frame.type === "peer" && frame.joined === false) { if (at >= 0) list.splice(at, 1); }
         else if (frame.type === "peer" || frame.type === "select") {
             const peer = Object.assign(at >= 0 ? list[at] : {}, { client: frame.client, userId: frame.userId, name: frame.name });
@@ -438,6 +441,19 @@
             out.reread = !out.reopen && (frame.kind === "refresh" || frame.kind === "save" || Number(frame.seq) > Number(seq || 0));
         }
         return out;
+    };
+    /** Whether a peer (or a `changed` frame) is of the view's own user (`userId`, of the joined frame): another tab of theirs. */
+    calc.isOwn = (peer, userId) => !!(userId && peer && peer.userId != null && String(peer.userId) === String(userId));
+    /** A peer's chip: their name, or the view's own user's other client as theirs. */
+    calc.peerLabel = (peer, userId) => (calc.isOwn(peer, userId) ? "You, in another tab" : String((peer && peer.name) || "Someone"));
+    /** A peer's chip's tooltip, `place` where they are (calc.rangeName) or empty. */
+    calc.peerTitle = (peer, userId, place) => (calc.isOwn(peer, userId) ? (place ? "You, in another tab, at " + place : "You have the document open in another tab")
+        : calc.peerLabel(peer, userId) + (place ? " is at " + place : " has the document open"));
+    /** What the sheet says of a `changed` frame (another's edit, save or refresh), the view's own user's as theirs. */
+    calc.changedText = (frame, userId) => {
+        const own = calc.isOwn(frame, userId), who = own ? "You" : frame.name;
+        const what = frame.kind === "save" ? " saved the document" : frame.kind === "refresh" ? " read the data again" : " edited";
+        return who + what + (own ? " in another tab" : "");
     };
     /** The rows that hold changed cells, dropped from the cache of loaded rows (sheet to row to cells), so that the next
      * load asks for them again and keeps the rest. `changed` is the areas an edit and its evaluation changed (sheet,
@@ -613,8 +629,8 @@
             + '<q-item clickable v-close-popup @click="deleteSheet(sheet)"><q-item-section>Delete</q-item-section></q-item></q-list></q-menu></q-tab>'
             + '</q-tabs>'
             + '<q-btn v-if="editable" flat dense round size="sm" icon="add" aria-label="Add a sheet" @click="addSheet"><q-tooltip>Add a sheet. Right-click a sheet to rename or delete it</q-tooltip></q-btn>'
-            + '<q-chip v-for="(peer, index) in peers" :key="peer.client" dense square size="sm" text-color="white" :style="{backgroundColor: peerColor(index)}">{{peer.name}}'
-            + '<q-tooltip>{{peer.name}}{{peer.area ? " is at " + peerPlace(peer) : " has the document open"}}</q-tooltip></q-chip>'
+            + '<q-chip v-for="(peer, index) in peers" :key="peer.client" dense square size="sm" text-color="white" :style="{backgroundColor: peerColor(index)}">{{peerLabel(peer)}}'
+            + '<q-tooltip>{{peerTitle(peer)}}</q-tooltip></q-chip>'
             + '<div v-if="room.unsaved" class="col-auto text-caption q-px-xs" :class="mutedClass">{{room.unsaved}} unsaved {{room.unsaved === 1 ? "edit" : "edits"}}</div>'
             + '<q-btn v-if="editable && revertUrl && room.unsaved" flat dense no-caps size="sm" label="Discard" @click="discard"><q-tooltip>Discard every unsaved edit, everyone\'s, back to the saved document</q-tooltip></q-btn>'
             + '<div class="col-auto text-caption q-px-sm" :class="mutedClass">{{notice || status}}</div>'
@@ -674,7 +690,7 @@
             + '</div>',
         data() {
             return { sheetIndex: 0, status: "", notice: "", active: { row: 1, column: 1, lastRow: 1, lastColumn: 1 }, barText: "", barOriginal: "", suggestions: null, suggestionIndex: 0,
-                chartOpen: false, chart: { title: "", type: "column", categories: "", values: "" }, peers: [], borderStyle: "thin", borderColor: "#000000",
+                chartOpen: false, chart: { title: "", type: "column", categories: "", values: "" }, peers: [], userId: "", borderStyle: "thin", borderColor: "#000000",
                 pointingOn: false, rulesOpen: false, rule: calc.ruleForm(""), ruleIndex: null };
         },
         computed: {
@@ -712,7 +728,7 @@
         },
         created() {
             this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
-            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false;
+            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false; this.editsOut = 0;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
             this.pointing = null; this.reselect = null; this.frozenPick = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
@@ -728,6 +744,8 @@
         methods: {
             chartConfig(chart) { return calc.chartConfig(chart); },
             peerColor(index) { return calc.peerColor(index); },
+            peerLabel(peer) { return calc.peerLabel(peer, this.userId); },
+            peerTitle(peer) { return calc.peerTitle(peer, this.userId, peer.area ? this.peerPlace(peer) : ""); },
             peerPlace(peer) {
                 const sheet = this.sheets.find((one) => one.index === Number(peer.sheet));
                 const area = peer.area || {};
@@ -758,10 +776,13 @@
             frame(frame) {
                 if (!frame || !frame.type) return;
                 const taken = calc.receive(this.peers, this.seq, frame);
+                if (taken.userId) this.userId = taken.userId;
                 if (taken.peers !== this.peers) { this.peers = taken.peers; this.markPeers(); }
                 if (taken.reopen) { this.$emit("gone"); return; }
                 if (taken.reread) {
-                    if (frame.name && frame.userId) this.tell(frame.kind === "save" ? frame.name + " saved the document" : frame.kind === "refresh" ? frame.name + " read the data again" : frame.name + " edited");
+                    // the user's own edit told before this view's edit answered is this view's, not another tab's
+                    const ownHere = calc.isOwn(frame, this.userId) && this.editsOut > 0;
+                    if (frame.name && frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
                     // the cells it changed, when this view held the room's state just before it
                     this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null);
                 }
@@ -1141,7 +1162,10 @@
             edit(ops) {
                 if (!this.editUrl) return Promise.resolve(null);
                 const before = this.seq;
+                this.editsOut = (this.editsOut || 0) + 1;
+                const answered = () => { this.editsOut = Math.max(0, this.editsOut - 1); };
                 return moqui.request(this.editUrl, { method: "POST", params: Object.assign({}, this.params, { roomId: this.room.roomId, opsJson: JSON.stringify(ops) }) }).then((result) => {
+                    answered();
                     const json = result.json || {};
                     if (json.errors) {
                         if (String(json.errors).includes("ROOM_GONE")) { this.$emit("gone"); return null; }
@@ -1152,7 +1176,7 @@
                     // an undo passed by what another changed or deleted since: said, not an error
                     if (Number(json.rulesPassed) > 0) this.tell(calc.passedText(Number(json.rulesPassed)));
                     return json;
-                }, (err) => { moqui.handleAjaxError(err); return null; });
+                }, (err) => { answered(); moqui.handleAjaxError(err); return null; });
             },
             // after an edit: the holder of the room takes its new state, the cells are asked again (the rows `changed`
             // names when the edit changed values only, else every sheet's, since a formula anywhere may have changed), and

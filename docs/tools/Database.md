@@ -190,7 +190,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   the document's edit log (`moqui.calc.CalcDocumentEdit`), written under a lock of its head row, so the edits of every
   room and server are one order; every room of the document applies them in it, each over its own data (a formula
   that names `Orders[amount]` sums the rows of the room it is in). The log holds the edits as typed and never a value.
-  The others who have it open are shown by name below the sheet, with an outline in their colour where they are; an
+  The others who have it open are shown by name below the sheet, with an outline in their colour where they are (one's
+  own other tabs as "You, in another tab", and an edit there as "You edited in another tab"); an
   edit by one is drawn in the others' sheets at once (the notification socket tells them, `calc:` frames, see
   [Qvt-Client](../ui/Qvt-Client.md#calcgrid-rooms)). An author edits a document they read; its owner saves it.
 
