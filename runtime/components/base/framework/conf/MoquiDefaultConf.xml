@@ -1287,7 +1287,7 @@
         login dialog counts toward the first only. A kept apps session with no window ends after detach-seconds, a
         command or host session after host-detach-hours; a command or host session keeps replay-kb of its output for a
         window that comes back, and its screen as text, once a program reads it, keeps screen-scrollback lines above
-        what it shows (plans/Terminal-Fancy2.md §4.2). A host session's MOQUI_TERMINAL_TOKEN, with which moqui term in
+        what it shows (plans/archive/Terminal-Fancy2.md §4.2). A host session's MOQUI_TERMINAL_TOKEN, with which moqui term in
         it reads and drives the user's command lines and shells from this machine (§4.3), is signed with token-key,
         generated into runtime/.env as moqui_conf__terminal__token_key. A session's recording (§4.5: what it shows,
         never what is typed) is offered to its owner (recording="offer", and a host-profile's record="true" starts its

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host sessions as another OS account, live (plans/Terminal-Fancy2.md §4.6), in a throw-away Linux container so this
+# Host sessions as another OS account, live (plans/archive/Terminal-Fancy2.md §4.6), in a throw-away Linux container so this
 # machine's sudoers and accounts are left alone. On the host it builds the moqui binary and the host's `it` test binary,
 # then runs an Ubuntu container of this host's release with the repository mounted at its own path. Inside, as root, it
 # makes the server's user (`srv`, this host's uid, so the mounted target/ stays writable and the embedded Postgres does

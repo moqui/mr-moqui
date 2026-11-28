@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A host session as another OS account (plans/Terminal-Fancy2.md §4.6, D1): a person's own account on a shared dev
+//! A host session as another OS account (plans/archive/Terminal-Fancy2.md §4.6, D1): a person's own account on a shared dev
 //! server, or Agent Code's `run-as` account, by one mechanism. The server starts `sudo -n -- <moqui> term-exec --run-as
 //! <account> --spec <b64>` under a sudoers line the administrator installs (`moqui term-exec --print-setup`). As root,
 //! `term-exec` reads [`CONF_PATH`] (root's, written by no one else): the group whose members may be used, accounts named

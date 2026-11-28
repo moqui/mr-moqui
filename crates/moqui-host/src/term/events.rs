@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's last events, numbered (plans/Terminal-Fancy2.md §4.3): what a program driving it reads to know what
+//! A session's last events, numbered (plans/archive/Terminal-Fancy2.md §4.3): what a program driving it reads to know what
 //! happened since it last looked (`find#TerminalEvents`) and what it waits on (`wait#TerminalSession`). They are kept
 //! beside the session's `Info`, which is cloned for every list and state message.
 

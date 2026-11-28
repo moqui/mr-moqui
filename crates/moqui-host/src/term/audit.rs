@@ -14,7 +14,7 @@
 
 //! The terminal's audit (plans/archive/Terminal-Fancy.md §5.7): a `moqui.terminal.TerminalSession` row for each command
 //! line and host session, written when it is opened and when it ends, with an INFO line each. What is typed and shown
-//! is never recorded here; what a session shows is recorded only as plans/Terminal-Fancy2.md §4.5 says (opt-in, shown,
+//! is never recorded here; what a session shows is recorded only as plans/archive/Terminal-Fancy2.md §4.5 says (opt-in, shown,
 //! bounded, its owner's to play: [`super::recording`]). A row that cannot be written is logged and the session goes on.
 
 use std::sync::Weak;
@@ -101,7 +101,7 @@ pub(crate) fn record_open(opened: &Opened<'_>) {
 }
 
 /// A thread terminal's opening row gets its conversation, its client's id of it, what its component keeps, and where
-/// its history is (plans/Terminal-Fancy2.md §4.7). A row that cannot be written is logged.
+/// its history is (plans/archive/Terminal-Fancy2.md §4.7). A row that cannot be written is logged.
 #[cfg(unix)]
 pub(crate) fn record_thread(id: &str, meta: &super::session::ThreadMeta) {
     let written = ExecutionContext::with_current(|ec| -> Result<(), moqui_core::context::Error> {
@@ -136,7 +136,7 @@ pub(crate) fn record_thread(id: &str, meta: &super::session::ThreadMeta) {
 /// What writes the ending of session `id` when it ends: its exit status and the reason, on the request pool.
 pub(crate) fn on_end(factory: Weak<ExecutionContextFactory>, id: String) -> Box<dyn FnOnce(u32, String) + Send> {
     Box::new(move |status, reason| {
-        // its shares end with it (plans/Terminal-Fancy2.md §4.4)
+        // its shares end with it (plans/archive/Terminal-Fancy2.md §4.4)
         super::share::close_on_end(factory.clone(), id.clone());
         #[cfg(unix)]
         super::recording::close_on_end(factory.clone(), id.clone());

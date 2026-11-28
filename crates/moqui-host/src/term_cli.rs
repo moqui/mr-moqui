@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui term` (plans/Terminal-Fancy2.md §4.3): list, read, type into, wait on and read the events of the user's
+//! `moqui term` (plans/archive/Terminal-Fancy2.md §4.3): list, read, type into, wait on and read the events of the user's
 //! terminal sessions on a running server, over its REST (`/rest/s1/moqui/terminal`). Inside one of the user's shells it
 //! takes that session's `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`; with `--server URL` the login key
 //! `moqui tui --server` keeps for that server, or `MOQUI_LOGIN_KEY`, and `--ticket` for the recent sign-in a command

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sharing a session (plans/Terminal-Fancy2.md §4.4, D3, D15): its owner lets named users watch a command line or a
+//! Sharing a session (plans/archive/Terminal-Fancy2.md §4.4, D3, D15): its owner lets named users watch a command line or a
 //! shell, and lets one type only when that user holds the kind's own permission (`SSH_SHELL`, `TERMINAL_HOST`). A
 //! share is a `moqui.terminal.TerminalSessionShare` row and is kept on the running session; revoked, its user's windows
 //! are let go; ended, the session's rows are closed; a held session taken back after a restart reads its open rows

@@ -92,7 +92,7 @@ pub fn term_exec() -> i32 {
     if !rustix::termios::isatty(stdin.as_fd()) {
         return fail("term-exec runs a program on a terminal; its stdin is not one".to_string());
     }
-    // as root through sudo: check the account, and start and supervise the program as it (plans/Terminal-Fancy2.md §4.6)
+    // as root through sudo: check the account, and start and supervise the program as it (plans/archive/Terminal-Fancy2.md §4.6)
     if args.iter().any(|arg| arg == "--run-as") {
         return super::runas::supervise(&args);
     }
@@ -245,7 +245,7 @@ pub(crate) fn resize(master: &AsyncFd<OwnedFd>, cols: u16, rows: u16) {
 }
 
 /// A signal to the program's process group (it is its session's leader, so its group is its pid). A program started as
-/// another account (plans/Terminal-Fancy2.md §4.6) is `sudo`'s pid, with no group of its own: it is signalled itself,
+/// another account (plans/archive/Terminal-Fancy2.md §4.6) is `sudo`'s pid, with no group of its own: it is signalled itself,
 /// and sudo relays the signal to the root supervisor; a SIGKILL there is a SIGTERM, which sudo can relay (it cannot a
 /// SIGKILL), and the supervisor kills the program itself 5 seconds after.
 pub(crate) fn signal(pid: Option<Pid>, signal: Signal) {

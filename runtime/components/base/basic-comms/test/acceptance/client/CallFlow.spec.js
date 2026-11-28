@@ -2,7 +2,7 @@
 // calls calls.client.b from the page's call store, the callee's tab rings and is answered from its ring bar, both pages
 // connect their media through the server's SFU and receive the other's audio and video, john.doe's raised hand reaches the
 // other page and the speaker view lays out the call, the call shows in the side panel of a desktop's width and, off its
-// screen and panel, in a window of the float layer whose videos play (plans/Terminal-Fancy2.md §4.8), and play again
+// screen and panel, in a window of the float layer whose videos play (plans/archive/Terminal-Fancy2.md §4.8), and play again
 // once the window is minimized by its Close and shown from its chip, and leaving from its title bar ends the call on
 // the other page. Chromium's fake
 // camera and microphone stand in for devices. Needs a binary with the rtc feature and a server holding call media (the

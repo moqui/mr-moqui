@@ -240,7 +240,7 @@ Preview tools are classed W but are allowed in every runtime mode. They act on a
 
 ### 2.8a Terminals
 
-Reading and driving a thread terminal is the framework's ([Terminal-Fancy2](../Terminal-Fancy2.md) TF3): the services
+Reading and driving a thread terminal is the framework's ([Terminal-Fancy2](../archive/Terminal-Fancy2.md) TF3): the services
 `get#TerminalScreen`, `find#TerminalEvents`, `send#TerminalInput` and `wait#TerminalSession`, and the dev tools'
 `terminal` tool with one approval per session per run. Agent Code offers them under its scopes, not as tools of its
 own:

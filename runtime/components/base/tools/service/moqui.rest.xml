@@ -366,7 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
         <resource name="keyRevoke" key-scope="git tasks gateway terminal"><method type="post"><service name="org.moqui.impl.UserServices.revoke#UserHeldKey"/></method></resource>
     </resource>
 
-    <!-- Terminal sessions driven by a program (plans/Terminal-Fancy2.md §4.3, docs/ui/Terminal.md): moqui term, signed
+    <!-- Terminal sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3, docs/ui/Terminal.md): moqui term, signed
         in by a login key or a key made for the terminal alone (key-scope), or inside one of the user's shells by that
         session's token (the x-moqui-terminal-token header, from this machine only). Each service checks who may drive
         which session itself, so the paths ask for no sign-in (a token's program has none): an attach's checks for the

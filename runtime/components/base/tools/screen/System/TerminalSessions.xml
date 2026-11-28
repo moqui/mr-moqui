@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     server, the apps, the moqui> command line and programs on the operating system, with their state and when they last
     wrote; never what they show. End ends one (org.moqui.terminal.TerminalServices.end#TerminalSessionOf), and another
     user's is an audit row. The opening and the end of each command line and host session are also in the audit
-    entity moqui.terminal.TerminalSession. Recordings (plans/Terminal-Fancy2.md §4.5) are listed and deleted here, never
+    entity moqui.terminal.TerminalSession. Recordings (plans/archive/Terminal-Fancy2.md §4.5) are listed and deleted here, never
     played: only their owner plays one, in the Terminal. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="24" default-menu-group="Server" default-menu-title="Terminal Sessions" menu-image="sym_o_terminal" menu-image-type="icon">
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions><script><![CDATA[
-        // the OS accounts of run-as="person" (plans/Terminal-Fancy2.md §4.6), for an administrator with TERMINAL_HOST
+        // the OS accounts of run-as="person" (plans/archive/Terminal-Fancy2.md §4.6), for an administrator with TERMINAL_HOST
         osAccountList = []
         runAsPerson = ec.factory.getConfValue('terminal@run-as') === 'person'
         if (runAsPerson && ec.user.hasPermission('TERMINAL_HOST')) {

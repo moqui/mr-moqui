@@ -42,7 +42,7 @@ impl Ring {
     }
 
     /// An empty ring whose first byte will be count `start`: a held session taken back goes on in the holder's count
-    /// (plans/Terminal-Fancy2.md D17).
+    /// (plans/archive/Terminal-Fancy2.md D17).
     pub fn starting_at(capacity: usize, start: u64) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -58,7 +58,7 @@ impl Ring {
     }
 
     /// The ring from its first point at rest no more than `max` bytes before `count` (a window that wants at most that
-    /// much history, plans/Terminal-Fancy2.md §4.7); as [`Self::replay_from_rest`] when it holds less.
+    /// much history, plans/archive/Terminal-Fancy2.md §4.7); as [`Self::replay_from_rest`] when it holds less.
     pub fn replay_within(&self, count: u64, current: Modes, max: u64) -> (u64, Vec<u8>, Modes) {
         match self.rests.iter().find(|(at, _)| count.saturating_sub(*at) <= max) {
             Some((from, modes)) => (*from, self.since(*from, count).unwrap_or_default(), *modes),

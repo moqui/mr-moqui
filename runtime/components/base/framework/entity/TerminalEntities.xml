@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="thruDate" type="date-time"/>
         <field name="exitStatus" type="number-integer"/>
         <field name="endReason" type="text-long"/>
-        <!-- a thread terminal's (plans/Terminal-Fancy2.md §4.7): its agent conversation, the client's own id of it, what
+        <!-- a thread terminal's (plans/archive/Terminal-Fancy2.md §4.7): its agent conversation, the client's own id of it, what
             its component keeps, and where its history is -->
         <field name="conversationId" type="id"/>
         <field name="clientTerminalId" type="text-medium"/>
@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_SESS_FROM"><index-field name="fromDate"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
-    <!-- A session its owner shared with another user (plans/Terminal-Fancy2.md §4.4): to watch it, or with writeAllowed Y
+    <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it, or with writeAllowed Y
         (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; a
         held session taken back after a restart reads its open rows again. -->
     <entity entity-name="TerminalSessionShare" package="moqui.terminal" use="transactional" cache="never">
@@ -62,11 +62,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="writeAllowed" type="text-indicator"/>
         <index name="TERM_SHARE_USER"><index-field name="username"/></index>
     </entity>
-    <!-- A session's recording (plans/Terminal-Fancy2.md §4.5): an asciicast file of what it showed, never what was typed,
+    <!-- A session's recording (plans/archive/Terminal-Fancy2.md §4.5): an asciicast file of what it showed, never what was typed,
         at location under runtime/terminal/recordings/<username>/. Only its owner plays it (get#TerminalRecording); an
         administrator lists and deletes recordings. forced Y when the conf's recording="always" made it. Removed, file and
         row, after terminal@recording-days. -->
-    <!-- The OS account a user's host sessions run as where terminal@run-as is person (plans/Terminal-Fancy2.md §4.6),
+    <!-- The OS account a user's host sessions run as where terminal@run-as is person (plans/archive/Terminal-Fancy2.md §4.6),
         kept by an administrator with TERMINAL_HOST. Whether the server may start programs as it is the root-owned
         /etc/moqui/run-as.conf's to say. -->
     <entity entity-name="TerminalOsAccount" package="moqui.terminal" use="transactional" cache="never">

@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Open a session at cols by rows (20 by 10 to 1000 by 500) and answer its sessionId and the session
             as find#TerminalSessions lists it. kind is apps (the default), command, host or thread; profileName and
-            directory are a host session's. A thread terminal (plans/Terminal-Fancy2.md §4.7) is an agent conversation's:
+            directory are a host session's. A thread terminal (plans/archive/Terminal-Fancy2.md §4.7) is an agent conversation's:
             conversationId and clientTerminalId (1 to 128 characters each) name it, and an open of a live one of the
             same user, conversation and client id answers it; label, workRootId, providerInstanceId and stopOnSettle are
             kept for its component; directory is checked by the policy a crate gives (none given: notAvailable); env is a
@@ -89,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="clear" noun="TerminalSession" type="rust" location="moqui_host::term::services::clear_terminal_session"
             allow-remote="false" transaction="ignore">
-        <description>Empty one of the caller's own thread terminals' kept output and history (plans/Terminal-Fancy2.md
+        <description>Empty one of the caller's own thread terminals' kept output and history (plans/archive/Terminal-Fancy2.md
             §4.7); its windows are sent cleared and clear theirs.</description>
         <in-parameters><parameter name="sessionId" required="true"/></in-parameters>
         <out-parameters><parameter name="session" type="Map"/><parameter name="reasonCode"/></out-parameters>
@@ -147,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
-    <!-- Sessions driven by a program (plans/Terminal-Fancy2.md §4.3): a command line or a host session, never an apps
+    <!-- Sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3): a command line or a host session, never an apps
         session. The caller is the signed-in user, with an attach's checks for the kind and the place (from another
         machine a sign-in within remote-reauth-minutes, or a ticket of confirm#TerminalUser for a program signed in by a
         login key), or a program in one of the user's command lines or shells with that session's MOQUI_TERMINAL_TOKEN in
@@ -243,12 +243,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lastEvent" type="Long"/><parameter name="reasonCode"/>
         </out-parameters>
     </service>
-    <!-- Sharing (plans/Terminal-Fancy2.md §4.4): the owner of a command line or a shell lets another user watch it
+    <!-- Sharing (plans/archive/Terminal-Fancy2.md §4.4): the owner of a command line or a shell lets another user watch it
         (/termws?session=<id>&observe=1, get#TerminalScreen and the other reads), or type in it too when that user holds
         the kind's permission (SSH_SHELL for a command line, TERMINAL_HOST for a shell). Each share is a
         moqui.terminal.TerminalSessionShare row; revoked, the user's windows on it are let go; the session's end closes
         its shares. -->
-    <!-- Recordings (plans/Terminal-Fancy2.md §4.5): update#TerminalSession's record starts and stops one; these list,
+    <!-- Recordings (plans/archive/Terminal-Fancy2.md §4.5): update#TerminalSession's record starts and stops one; these list,
         locate, delete and expire them. Only a recording's owner plays it; an administrator lists and deletes. -->
     <service verb="find" noun="TerminalRecordings" type="rust" location="moqui_host::term::recording::find_terminal_recordings"
             allow-remote="false" transaction="ignore">
@@ -281,7 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
             clean#TerminalSessions each day.</description>
         <out-parameters><parameter name="removed" type="Integer"/></out-parameters>
     </service>
-    <!-- OS accounts (plans/Terminal-Fancy2.md §4.6): where terminal@run-as is person, the account each user's host
+    <!-- OS accounts (plans/archive/Terminal-Fancy2.md §4.6): where terminal@run-as is person, the account each user's host
         sessions run as. Kept by an administrator (the System app) who holds TERMINAL_HOST. -->
     <service verb="find" noun="TerminalOsAccounts" type="rust" location="moqui_host::term::accounts::find_terminal_os_accounts"
             allow-remote="false" transaction="ignore">

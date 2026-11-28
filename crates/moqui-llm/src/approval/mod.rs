@@ -672,7 +672,7 @@ pub fn load_for_owner(facade: &EntityFacade, approval_id: &str, user_id: &str) -
 }
 
 /// Whether the run being made has an executed approval of `target_name`: a grant that covers the rest of the run, as
-/// the dev tools' `terminal` tool's first read of a session covers its later ones (plans/Terminal-Fancy2.md D4). False
+/// the dev tools' `terminal` tool's first read of a session covers its later ones (plans/archive/Terminal-Fancy2.md D4). False
 /// with no run, and when the rows cannot be read.
 #[must_use]
 pub fn executed_in_run(ctx: &TurnContext<'_>, target_name: &str) -> bool {

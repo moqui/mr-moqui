@@ -49,7 +49,7 @@ use super::track::Tracker;
 
 /// The holder's protocol. A server speaks to the holder of its own version; one of another is an earlier build's. 2:
 /// `open` takes `record`, a `record` request starts and stops a recording, and `attach` answers where its replay starts
-/// (plans/Terminal-Fancy2.md §4.5, D17).
+/// (plans/archive/Terminal-Fancy2.md §4.5, D17).
 pub(crate) const PROTOCOL: u32 = 2;
 /// Where the holder's runtime directory is named for it.
 pub(crate) const HOLD_ENV: &str = "MOQUI_TERM_HOLD";

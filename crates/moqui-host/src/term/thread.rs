@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `thread` kind (plans/Terminal-Fancy2.md §4.7, D9, D10): a host session in every way (a pty, the ring, the
+//! The `thread` kind (plans/archive/Terminal-Fancy2.md §4.7, D9, D10): a host session in every way (a pty, the ring, the
 //! holder, the tracker, viewers, the audit) that is also opened, attached and listed by its agent conversation. Who may
 //! open one, in which directory, as which account and with what environment is the policy a crate gives
 //! ([`moqui_core::terminal`]); with none, `thread` is not available. An opening of a live terminal of the same user,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Recording a session (plans/Terminal-Fancy2.md §4.5, D2): the one exception to "what is shown is never recorded",
+//! Recording a session (plans/archive/Terminal-Fancy2.md §4.5, D2): the one exception to "what is shown is never recorded",
 //! so it is opt-in, always shown and bounded. `terminal@recording` is `offer` (the owner starts and stops it, or a
 //! profile's `record="true"` starts its sessions recorded), `always` (every host session from its start, which the owner
 //! cannot stop) or `off`. A recording is an asciicast file under `runtime/terminal/recordings/<username>/`, `0600` in a

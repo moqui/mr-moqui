@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's output kept as an asciicast v2 file (plans/Terminal-Fancy2.md §4.5, D2): a header line, then an `"o"`
+//! A session's output kept as an asciicast v2 file (plans/archive/Terminal-Fancy2.md §4.5, D2): a header line, then an `"o"`
 //! event for each piece of output and an `"r"` for each resize, with its time. What is typed is never recorded, and the
 //! terminal's queries (device attributes, cursor and status reports, the color queries) are left out, so a playback
 //! answers nothing. The server's pump writes a session in process, the holder a held one, so a restart of the server

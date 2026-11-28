@@ -5,7 +5,7 @@ environment: many sessions at once in tabs and splits, sessions that outlive the
 and other programs on the server's operating system, floating terminals that stay across screens, and a status for each
 session that tells you when an agent in it needs you. The plan and its decisions are in
 [Terminal-Fancy](../../plans/archive/Terminal-Fancy.md), and the next batch in
-[Terminal-Fancy2](../../plans/Terminal-Fancy2.md); the terminal client itself (the apps in a terminal) is [TUI](TUI.md).
+[Terminal-Fancy2](../../plans/archive/Terminal-Fancy2.md); the terminal client itself (the apps in a terminal) is [TUI](TUI.md).
 
 Contents: [kinds](#kinds-of-session) · [the screen](#the-terminal-screen) · [keys](#keys) ·
 [floating](#floating-terminals) · [sessions](#sessions-that-outlive-the-page) · [host sessions](#host-sessions) ·
@@ -171,7 +171,7 @@ permission hooks: start the server outside it, or `claude` with those variables 
 
 ## Watching and sharing
 
-Any number of windows may watch a command line or a shell beside the one that types (plans/Terminal-Fancy2.md §4.4):
+Any number of windows may watch a command line or a shell beside the one that types (plans/archive/Terminal-Fancy2.md §4.4):
 your other windows and devices, and the users you share it with. A watching window shows the session at the session's
 own size, scrolled in its box; it never pauses the program or changes its size, and what is typed in it is dropped. One
 far behind is let go and comes back by what it drew. Only your own watching windows keep a session from its
@@ -188,7 +188,7 @@ far behind is let go and comes back by what it drew. Only your own watching wind
 
 ## Thread terminals
 
-The `thread` kind is a host session of an agent conversation (plans/Terminal-Fancy2.md §4.7): Agent Code's terminal
+The `thread` kind is a host session of an agent conversation (plans/archive/Terminal-Fancy2.md §4.7): Agent Code's terminal
 drawer. It is a host session in every way (a pty, the holder, viewers, sharing, driving, the audit row), and it is
 also opened and listed by its conversation:
 
@@ -209,7 +209,7 @@ also opened and listed by its conversation:
 ## OS accounts
 
 A host session runs as the server's OS user (`terminal@run-as="server"`, the default). On a shared Linux dev server,
-`run-as="person"` runs each user's as their own OS account (plans/Terminal-Fancy2.md §4.6): an administrator with
+`run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
 sessions (`noOsAccount`). The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
@@ -226,7 +226,7 @@ path.
 
 ## Recording
 
-A session's output can be kept as an asciicast file (plans/Terminal-Fancy2.md §4.5): what it showed, with its timing
+A session's output can be kept as an asciicast file (plans/archive/Terminal-Fancy2.md §4.5): what it showed, with its timing
 and resizes, never what was typed, and without the terminal's queries, so a playback answers nothing. It is the one
 exception to "what is shown is never recorded", so it is visible and bounded:
 
@@ -244,7 +244,7 @@ exception to "what is shown is never recorded", so it is visible and bounded:
 
 ## Driving a session
 
-A program or an agent can read a command line or a shell and type into it (plans/Terminal-Fancy2.md §4.2, §4.3); an
+A program or an agent can read a command line or a shell and type into it (plans/archive/Terminal-Fancy2.md §4.2, §4.3); an
 apps session cannot be driven.
 
 - **The screen as text.** The server keeps what a session shows as text once something reads it: made from the output

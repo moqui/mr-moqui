@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `capture`, `send` and `wait` at the `moqui>` prompt (plans/Terminal-Fancy2.md §4.3): the user's other sessions
+//! `capture`, `send` and `wait` at the `moqui>` prompt (plans/archive/Terminal-Fancy2.md §4.3): the user's other sessions
 //! read, typed into and waited on from the prompt, as `moqui term` does from a shell, with what attaching asks (the
 //! kind's permission, the place, a recent sign-in).
 

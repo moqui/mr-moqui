@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which OS account each user's host sessions run as, where `terminal@run-as` is `person` (plans/Terminal-Fancy2.md
+//! Which OS account each user's host sessions run as, where `terminal@run-as` is `person` (plans/archive/Terminal-Fancy2.md
 //! §4.6): a `moqui.terminal.TerminalOsAccount` row each, kept on System › Terminal Sessions by an administrator (the
 //! System app's update) who also holds `TERMINAL_HOST`. The row only names the account: whether the server may start
 //! programs as it is the root-owned `/etc/moqui/run-as.conf`'s to say ([`super::runas`]).

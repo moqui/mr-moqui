@@ -1562,7 +1562,7 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             .any(|line| line.contains(&id) && line.contains("running")),
         "the session goes on after the detach: {attached}"
     );
-    // the browser's window watches on when SSH took the session (plans/Terminal-Fancy2.md D7): told so, and it saw what
+    // the browser's window watches on when SSH took the session (plans/archive/Terminal-Fancy2.md D7): told so, and it saw what
     // was typed over SSH
     let (texts, _) = crate::termws::read_messages_until(&mut browser, "y-9").unwrap();
     assert!(

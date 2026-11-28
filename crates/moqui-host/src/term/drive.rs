@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sessions driven by a program (plans/Terminal-Fancy2.md §4.3): `get#TerminalScreen`, `send#TerminalInput`,
+//! Sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3): `get#TerminalScreen`, `send#TerminalInput`,
 //! `wait#TerminalSession` and `find#TerminalEvents`, for a command line or a host session, never an apps session. The
 //! caller is the signed-in user, with an attach's checks for the kind and the place (a program signed in by a login key
 //! from another machine brings a ticket of `confirm#TerminalUser`), or a program inside one of the user's sessions with

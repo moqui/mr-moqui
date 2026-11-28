@@ -73,7 +73,7 @@ pub(super) async fn may_attach(access: &HostAccess, kind: Kind) -> Result<(), St
 }
 
 /// [`may_attach`], for a window that only watches when `viewer`: the place, the switch and a recent sign-in, but not
-/// the kind's own permission, which is for typing (plans/Terminal-Fancy2.md D3).
+/// the kind's own permission, which is for typing (plans/archive/Terminal-Fancy2.md D3).
 pub(super) async fn may_join(access: &HostAccess, kind: Kind, viewer: bool) -> Result<(), String> {
     if kind == Kind::Apps {
         return Ok(());
