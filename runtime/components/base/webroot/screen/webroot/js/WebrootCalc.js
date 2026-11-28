@@ -29,10 +29,10 @@
  *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
  *     its own, and on another's edit reads the room's state again (stateUrl) and its cells; with revertUrl an author
  *     discards everyone's unsaved edits.
- *   - the pure helpers: columnName(n), cellCss(style, fill, cellType) and applyCss(element, css), blockRows(block),
- *     neededRange(have, first, last, rows, margin), chartConfig(chart), completions(text, caret, tables, functions),
- *     rangeName(range, sheetName), pasteRows(text), tableName(sheetName), peerColor(index), receive(peers, seq, frame),
- *     peerCells(peers, sheet), isOwn, peerLabel, peerTitle and changedText (a peer as the view's user names it),
+ *   - the pure helpers: columnName(n), columnOf(definition), cellCss(style, fill, cellType) and applyCss(element, css),
+ *     blockRows(block), neededRange(have, first, last, rows, margin), chartConfig(chart),
+ *     completions(text, caret, tables, functions), rangeName(range, sheetName), pasteRows(text), copyText(rows, range),
+ *     tableName(sheetName), peerColor(index), receive(peers, seq, frame), peerCells(peers, sheet), isOwn, peerLabel, peerTitle and changedText (a peer as the view's user names it),
  *     fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret), referenceText(range, target, from),
  *     putReference(text, from, to, reference); and takeFillHandle(table, onFill), holdFocus(table, holding), rowHeight(row),
  *     setRowHeight(row, height) and frozenAt(target), which take Tabulator 6.7's fill handle, focus, rows and frozen rows
@@ -455,6 +455,17 @@
         return true;
     };
     /** Clipboard text as rows of cells: lines of tab-separated values, a last empty line dropped. */
+    /** The texts of `range` (row, column, lastRow, lastColumn) of the loaded rows (calc.blockRows) as a copy gives them:
+     * a line for each row, tabs between its cells. */
+    calc.copyText = (rows, range) => {
+        const lines = [];
+        for (let r = range.row; r <= range.lastRow; r++) {
+            const cells = (rows && rows.get(r)) || [], line = [];
+            for (let c = range.column; c <= range.lastColumn; c++) line.push((cells[c - 1] && cells[c - 1].text) || "");
+            lines.push(line.join("\t"));
+        }
+        return lines.join("\n");
+    };
     calc.pasteRows = (text) => {
         const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
         if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -667,7 +678,7 @@
             + '</div></div>'
             // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
             // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
-            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
+            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
             + '<div class="row items-center no-wrap q-mt-xs">'
             + '<q-tabs dense no-caps inline-label align="left" class="col" :model-value="sheetIndex" @update:model-value="showSheet" @mousedown.capture="tabDown">'
             + '<q-tab v-for="sheet in visibleSheets" :key="sheet.index" :name="sheet.index" :label="sheet.name" :icon="sheet.data ? \'table_rows\' : undefined">'
@@ -922,10 +933,8 @@
                     // another's place: an outline in their colour
                     const peer = vm.peerMap.get(row + ":" + column);
                     element.style.boxShadow = peer ? "inset 0 0 0 2px " + peer : "";
-                    // the column, for a press on a frozen row (calc.frozenAt), and the frozen cell picked
+                    // the column, for a press on a frozen row (calc.frozenAt)
                     element.dataset.calcColumn = column;
-                    const picked = vm.frozenPick;
-                    element.classList.toggle("m-calc-picked", !!picked && row >= picked.row && row <= picked.lastRow && column >= picked.column && column <= picked.lastColumn);
                     const box = vm.boxes.length ? calc.boxAt(vm.boxes, row, column) : null;
                     element.classList.toggle("m-calc-merged", !!box);
                     // a text runs on into the empty cells after it; a frozen column's keeps to its cell, as the next frozen
@@ -957,6 +966,8 @@
                     clipboard: "copy", clipboardCopyStyled: false, clipboardCopyRowRange: "range", clipboardCopyConfig: { rowHeaders: false, columnHeaders: false } });
                 this.table.on("tableBuilt", () => {
                     vm.table.on("scrollVertical", () => vm.load());
+                    // a frozen column's cell is stuck in place as the rest scroll: a frozen pick's outline follows it
+                    vm.table.on("scrollHorizontal", () => { if (vm.frozenPick) vm.outlineFrozen(); });
                     vm.table.on("rangeChanged", (range) => vm.rangeChanged(range));
                     vm.table.on("columnResized", (column) => {
                         const at = calc.columnOf(column.getDefinition());
@@ -993,6 +1004,8 @@
                     for (const row of table.getRows("visible")) row.reformat();
                     for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
                 } catch (_) { /* rebuilt meanwhile */ }
+                // a frozen pick's outline, over cells that may have moved (a column's resize)
+                if (this.frozenPick) this.outlineFrozen();
             },
             // the first and last sheet rows in view
             visible() {
@@ -1044,6 +1057,11 @@
                 // Tabulator 6.7 lays a new range out a moment after it is made: one of a table taken away meanwhile (the
                 // sheet built again, or closed) has no cells, and asked for its bounds Tabulator warns
                 if (range && range._range && (range._range.destroyed || range._range.table !== this.table)) return;
+                // a frozen row's cell opened for typing: Tabulator moves its range to the row below it (the place it gives
+                // a frozen row), which is not the selection; any other change of its range is, and the frozen pick goes
+                const editing = this.table && this.table.modules.edit && this.table.modules.edit.currentCell;
+                if (editing && editing.row && editing.row.data && editing.row.data.id <= this.frozenRows()) return;
+                if (this.frozenPick) this.unpickFrozen(true);
                 let bounds = null;
                 try { bounds = range.getBounds(); } catch (_) { bounds = null; }
                 if (!bounds || !bounds.start || !bounds.end) return;
@@ -1144,26 +1162,38 @@
                         this.commitBar();
                         if (other) return;
                     }
-                    if (frozen) this.pickFrozen(frozen);
+                    if (frozen) this.pickFrozen(frozen, event.shiftKey);
                     return;
                 }
                 event.preventDefault();
                 this.startPointing(place, true);
                 if (frozen) this.pickFrozen(frozen);
             },
-            // a frozen row's cell selected (calc.frozenAt): outlined by the sheet, Tabulator's outline hidden meanwhile
-            pickFrozen(at) {
-                const next = { row: at.row, column: at.column || 1, lastRow: at.row, lastColumn: at.column || this.columnCount || 1 };
-                if (!this.pointing) { this.frozenPick = next; this.markFrozen(); }
-                this.select(next);
+            frozenRows() { return Number((this.sheet() || {}).frozenRows || 0); },
+            // a frozen row's cell selected (calc.frozenAt): outlined by the sheet, Tabulator's outline hidden meanwhile, and
+            // the keys taken by the sheet (frozenKey); `extend` (Shift) reaches from the cell picked first, within the
+            // frozen rows. The row's number (column 0) is the whole row.
+            pickFrozen(at, extend) {
+                const cursor = { row: Math.min(Math.max(1, at.row), Math.max(1, this.frozenRows())), column: at.column || 1 };
+                const anchor = extend && this.frozenPick && this.frozenAnchor ? this.frozenAnchor : cursor;
+                const next = { row: Math.min(anchor.row, cursor.row), column: Math.min(anchor.column, cursor.column),
+                    lastRow: Math.max(anchor.row, cursor.row), lastColumn: Math.max(anchor.column, cursor.column) };
+                if (!at.column) { next.column = 1; next.lastColumn = this.columnCount || 1; }
+                if (this.pointing) { this.select(next); return; }
+                // a merged cell is picked whole, before it is outlined
+                if (this.boxes && this.boxes.length) Object.assign(next, calc.expandToMerges(next, this.boxes));
+                this.frozenPick = next; this.frozenAnchor = anchor; this.frozenCursor = cursor;
+                this.markFrozen();
+                this.select(Object.assign({}, next));
             },
-            unpickFrozen() {
+            // the frozen pick given up: for a change of Tabulator's range (`now`), or for a press below the frozen rows,
+            // which Tabulator then selects (a range it does not change is read again)
+            unpickFrozen(now) {
                 if (!this.frozenPick) return;
-                this.frozenPick = null; this.markFrozen();
-                // the press goes on to Tabulator, which selects its cell; a range it does not change is read again
-                setTimeout(() => { try { const range = this.table && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
+                this.frozenPick = null; this.frozenAnchor = null; this.frozenCursor = null; this.markFrozen();
+                if (!now) setTimeout(() => { try { const range = this.table && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
             },
-            // the grid's class while a frozen cell is picked, and its rows drawn again for the cell's outline
+            // the grid's class while a frozen cell is picked, its column headers, and its outline
             markFrozen() {
                 const grid = this.$refs.grid, table = this.table, picked = this.frozenPick;
                 if (grid) grid.classList.toggle("m-calc-frozen-pick", !!picked);
@@ -1173,7 +1203,89 @@
                     for (const element of grid.querySelectorAll(".tabulator-range-highlight, .tabulator-range-selected")) element.classList.remove("tabulator-range-highlight", "tabulator-range-selected");
                     for (let c = picked.column; c <= picked.lastColumn; c++) { try { const column = table.getColumn("c" + c); if (column) column.getElement().classList.add("tabulator-range-highlight"); } catch (_) { /* no column */ } }
                 }
-                for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { try { const row = table.getRow(r); if (row) row.reformat(); } catch (_) { /* not a row */ } }
+                this.outlineFrozen();
+            },
+            // one outline over the frozen cells picked, in the frozen rows' holder: over a merged cell's slice and the
+            // frozen columns, as each cell's own would not be
+            outlineFrozen() {
+                const grid = this.$refs.grid, picked = this.frozenPick, table = this.table;
+                const holder = grid && grid.querySelector(".tabulator-frozen-rows-holder");
+                let outline = holder && holder.querySelector(".m-calc-frozen-outline");
+                const cell = (r, c) => { try { const row = table && table.getRow(r), found = row && row.getCell("c" + c); return found ? found.getElement() : null; } catch (_) { return null; } };
+                const first = picked && cell(picked.row, picked.column), last = picked && cell(picked.lastRow, picked.lastColumn);
+                if (!first || !last) { if (outline) outline.remove(); return; }
+                if (!outline) { outline = root.document.createElement("div"); outline.className = "m-calc-frozen-outline"; holder.appendChild(outline); }
+                const box = holder.getBoundingClientRect(), from = first.getBoundingClientRect(), to = last.getBoundingClientRect();
+                Object.assign(outline.style, { left: (from.left - box.left) + "px", top: (from.top - box.top) + "px",
+                    width: Math.max(0, to.right - from.left) + "px", height: Math.max(0, to.bottom - from.top) + "px" });
+            },
+            // keys on the grid, before Tabulator's: while a frozen cell is picked they are the sheet's, as Tabulator's
+            // would act on its own range (the cell it had before); ArrowUp from the first row below the frozen ones picks
+            // the last frozen row's cell
+            frozenKey(event) {
+                const picked = this.frozenPick, table = this.table, frozenRows = this.frozenRows();
+                if (!table || !frozenRows || this.pointing || (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
+                const command = event.ctrlKey || event.metaKey || event.altKey;
+                const take = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+                if (!picked) {
+                    const at = this.active;
+                    if (event.key === "ArrowUp" && !command && !event.shiftKey && at.row === frozenRows + 1 && at.lastRow === at.row) { take(); this.pickFrozen({ row: frozenRows, column: at.column }); }
+                    return;
+                }
+                const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+                const step = event.key === "Tab" ? [0, event.shiftKey ? -1 : 1] : steps[event.key];
+                if (step && !command) { take(); this.stepFrozen(step, event.shiftKey && event.key !== "Tab"); }
+                else if (event.key === "Enter" && !command) { take(); this.editFrozen(); }
+                else if ((event.key === "Delete" || event.key === "Backspace") && !command) { take(); if (this.editable) this.clearSelection(); }
+                else if (command && (event.key === "c" || event.key === "C")) { take(); this.copyText(calc.copyText(this.rows(), this.active)); }
+            },
+            // a step of the frozen pick ([rows, columns]): within the frozen rows, or down out of them; a move steps past a
+            // merged cell from its edge, and `extend` (Shift) reaches from the cursor, no further than the frozen rows
+            stepFrozen(step, extend) {
+                const picked = this.frozenPick, frozenRows = this.frozenRows(), columns = this.columnCount || 1;
+                if (!picked) return;
+                const cursor = this.frozenCursor || { row: picked.row, column: picked.column };
+                const box = !extend && calc.boxAt(this.boxes, cursor.row, cursor.column);
+                const edge = box ? { row: box.row, column: box.column, lastRow: box.row + box.height - 1, lastColumn: box.column + box.width - 1 }
+                    : { row: cursor.row, column: cursor.column, lastRow: cursor.row, lastColumn: cursor.column };
+                const row = step[0] < 0 ? edge.row - 1 : step[0] > 0 ? edge.lastRow + 1 : cursor.row;
+                const column = Math.min(columns, Math.max(1, step[1] < 0 ? edge.column - 1 : step[1] > 0 ? edge.lastColumn + 1 : cursor.column));
+                if (row > frozenRows && !extend) this.leaveFrozen(column);
+                else this.pickFrozen({ row: Math.max(1, row), column }, extend);
+            },
+            // out of the frozen rows into the first row below them, which Tabulator selects and takes the keys of again
+            leaveFrozen(column) {
+                const table = this.table, row = this.frozenRows() + 1;
+                this.unpickFrozen(true);
+                try {
+                    const target = table.getRow(row), cell = target && target.getCell("c" + column);
+                    if (!cell) return;
+                    table.scrollToRow(row, "nearest", false).catch(() => null);
+                    // a range added is told as added, not changed: the selection is set here
+                    table.addRange(cell, cell);
+                    this.select({ row, column, lastRow: row, lastColumn: column });
+                    const ranges = table.modules.selectRange;
+                    if (ranges && typeof ranges.restoreFocus === "function") ranges.restoreFocus();
+                } catch (_) { /* the row is not in the table */ }
+            },
+            // the frozen cell picked opened for typing (its merged cell's anchor), as a double click opens it
+            editFrozen() {
+                const cursor = this.frozenCursor, sheet = this.sheet();
+                if (!cursor || !this.editable || !sheet || sheet.data) return;
+                const box = calc.boxAt(this.boxes, cursor.row, cursor.column), at = box ? { row: box.row, column: box.column } : cursor;
+                try { const row = this.table.getRow(at.row), cell = row && row.getCell("c" + at.column); if (cell) cell.edit(true); } catch (_) { /* not a cell */ }
+            },
+            // a copy of the frozen cells picked (Ctrl+C), as Tabulator's copy would take its own range
+            frozenCopy(event) {
+                if (!this.frozenPick || !event.clipboardData || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
+                event.clipboardData.setData("text/plain", calc.copyText(this.rows(), this.active));
+                event.preventDefault(); event.stopImmediatePropagation();
+            },
+            copyText(text) {
+                const clipboard = root.navigator && root.navigator.clipboard;
+                if (clipboard && typeof clipboard.writeText === "function") { clipboard.writeText(text).catch(() => null); return; }
+                // no clipboard API (not a secure page): the browser's copy, which frozenCopy answers
+                try { root.document.execCommand("copy"); } catch (_) { /* no copy */ }
             },
             // a sheet's tab pressed while pointing: the bar keeps its focus, and the sheet chosen is pointed into
             tabDown(event) {
@@ -1343,8 +1455,14 @@
                 };
                 input.addEventListener("input", () => { typed = true; });
                 input.addEventListener("blur", () => finish(true));
+                // a frozen row's cell: Enter and Tab step from it as the sheet steps a frozen pick, not from Tabulator's
+                // range (the row below the frozen ones, where it puts a frozen cell being typed into)
+                const frozen = cell.getRow().getData().id <= vm.frozenRows();
                 input.addEventListener("keydown", (event) => {
-                    if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); finish(true); }
+                    if ((event.key === "Enter" || event.key === "Tab") && frozen) {
+                        event.preventDefault(); event.stopImmediatePropagation(); finish(true);
+                        vm.stepFrozen(event.key === "Tab" ? [0, event.shiftKey ? -1 : 1] : [event.shiftKey ? -1 : 1, 0], false);
+                    } else if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); finish(true); }
                     else if (event.key === "Escape") finish(false);
                     event.stopPropagation();
                 });

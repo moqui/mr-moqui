@@ -376,8 +376,10 @@ async function mountSheet(sheet, texts) {
     const own = { request: moqui.request, loadScript: moqui.loadScript, loadStylesheet: moqui.loadStylesheet };
     moqui.loadScript = () => Promise.resolve();
     moqui.loadStylesheet = () => null;
+    const sent = [];
     moqui.request = (url, options) => {
         const p = (options && options.params) || {};
+        if (url === "edit") sent.push(...JSON.parse(p.opsJson));
         if (url !== "cells") return Promise.resolve({ json: {} });
         const row = Number(p.row), height = Number(p.height), width = Number(p.width), out = [];
         for (const [key, text] of Object.entries(texts || {})) {
@@ -393,7 +395,7 @@ async function mountSheet(sheet, texts) {
     const vm = app.mount(element).$refs.sheet;
     await until(() => vm.table && vm.table.initialized && vm.rows().size > 0, "the sheet's table is built and its rows loaded");
     await new Promise((resolve) => setTimeout(resolve, 20));
-    return { vm, grid: vm.$refs.grid, cell: (r, c) => vm.table.getRow(r).getCell("c" + c).getElement(),
+    return { vm, sent, grid: vm.$refs.grid, cell: (r, c) => vm.table.getRow(r).getCell("c" + c).getElement(),
         done: () => { app.unmount(); element.remove(); Object.assign(moqui, own); } };
 }
 const press = (element) => { for (const type of ["mousedown", "mouseup", "click"]) element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "mousedown" ? 1 : 0 })); };
@@ -421,14 +423,86 @@ test("a frozen row's cell is selected itself, not the row below it, and outlined
         assert.equal(calc.frozenAt(cell(3, 1)), null);
         press(cell(1, 2));
         assert.deepEqual(vm.active, { row: 1, column: 2, lastRow: 1, lastColumn: 2 });
-        assert.ok(cell(1, 2).classList.contains("m-calc-picked") && grid.classList.contains("m-calc-frozen-pick"));
+        assert.ok(grid.classList.contains("m-calc-frozen-pick"));
+        assert.deepEqual(outlined(grid, cell(1, 2), cell(1, 2)), [0, 0, 0, 0], "outlined over the cell");
         assert.equal(getComputedStyle(grid.querySelector(".tabulator-range-overlay")).display, "none", "Tabulator's outline, on another cell, is hidden");
+        // Shift and a press: from the cell picked, within the frozen rows
+        cell(1, 1).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, shiftKey: true }));
+        assert.deepEqual(vm.active, { row: 1, column: 1, lastRow: 1, lastColumn: 2 });
+        assert.deepEqual(outlined(grid, cell(1, 1), cell(1, 2)), [0, 0, 0, 0], "one outline over both");
         // a cell below: Tabulator's selection again
         press(cell(3, 1));
         await until(() => vm.active.row === 3, "the cell pressed is selected");
-        assert.ok(!grid.querySelector(".m-calc-picked") && !grid.classList.contains("m-calc-frozen-pick"));
+        assert.ok(!grid.querySelector(".m-calc-frozen-outline") && !grid.classList.contains("m-calc-frozen-pick"));
         assert.deepEqual([vm.active.row, vm.active.column], [3, 1]);
     } finally { done(); }
+});
+
+/** How far the frozen pick's outline is from covering `first` to `last` (left, top, right, bottom, pixels, rounded). */
+function outlined(grid, first, last) {
+    const outline = grid.querySelector(".m-calc-frozen-outline");
+    assert.ok(outline, "the frozen pick is outlined");
+    const box = outline.getBoundingClientRect(), from = first.getBoundingClientRect(), to = last.getBoundingClientRect();
+    return [box.left - from.left, box.top - from.top, box.right - to.right, box.bottom - to.bottom].map(Math.round);
+}
+const key = (target, name, options) => target.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: name, bubbles: true, cancelable: true }, options)));
+
+test("while a frozen cell is picked the keys are the sheet's: arrows, Tab, Enter, Delete and Ctrl+C act on it, not on Tabulator's range", async () => {
+    const { vm, sent, grid, cell, done } = await mountSheet({ frozenRows: 2, merges: [{ row: 1, column: 3, width: 2, height: 1 }] },
+        { "1:1": "name", "1:2": "amount", "1:3": "Both", "2:1": "x", "2:2": "y", "5:1": "a" });
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let copied = null;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (text) => { copied = text; return Promise.resolve(); } } });
+    try {
+        // A5 selected by Tabulator, then B1 picked
+        press(cell(5, 1));
+        await until(() => vm.active.row === 5, "A5 is selected");
+        press(cell(1, 2));
+        assert.deepEqual(vm.active, { row: 1, column: 2, lastRow: 1, lastColumn: 2 });
+        // ArrowDown: B2, still frozen; Tabulator's range (A5) does not move
+        key(grid, "ArrowDown");
+        assert.deepEqual(vm.active, { row: 2, column: 2, lastRow: 2, lastColumn: 2 });
+        assert.equal(vm.activeName, "B2");
+        assert.deepEqual(outlined(grid, cell(2, 2), cell(2, 2)), [0, 0, 0, 0]);
+        // Ctrl+C copies the cells picked; Shift+ArrowLeft reaches A2
+        key(grid, "ArrowLeft", { shiftKey: true });
+        assert.deepEqual(vm.active, { row: 2, column: 1, lastRow: 2, lastColumn: 2 });
+        key(grid, "c", { ctrlKey: true });
+        assert.equal(copied, "x\ty");
+        // Delete clears the cells picked
+        key(grid, "Delete");
+        assert.deepEqual(sent.pop(), { op: "clear", sheet: 0, row: 2, column: 1, width: 2, height: 1 });
+        // up to B1, then Tab into the merged C1:D1, picked and outlined whole
+        key(grid, "ArrowUp"); key(grid, "ArrowRight"); key(grid, "Tab");
+        assert.deepEqual(vm.active, { row: 1, column: 3, lastRow: 1, lastColumn: 4 });
+        assert.deepEqual(outlined(grid, cell(1, 3), cell(1, 4)), [0, 0, 0, 0], "over the merged cell's slices");
+        // Enter opens the picked cell's own editor, and Tabulator's range moving under it is not the selection
+        key(grid, "Enter");
+        await until(() => !!grid.querySelector(".m-calc-cell-editor"), "the editor opens");
+        const editor = grid.querySelector(".m-calc-cell-editor");
+        assert.ok(cell(1, 3).contains(editor), "on C1, the merged cell's anchor");
+        assert.deepEqual(vm.active, { row: 1, column: 3, lastRow: 1, lastColumn: 4 });
+        key(editor, "Escape");
+        // ArrowDown twice: C2, then out of the frozen rows into C3, Tabulator's again
+        key(grid, "ArrowDown");
+        assert.deepEqual([vm.active.row, vm.active.column], [2, 3]);
+        key(grid, "ArrowDown");
+        await until(() => vm.active.row === 3, "the first row below the frozen ones");
+        assert.deepEqual([vm.active.row, vm.active.column], [3, 3]);
+        assert.ok(!grid.querySelector(".m-calc-frozen-outline") && !grid.classList.contains("m-calc-frozen-pick"));
+        // and ArrowUp from it picks C2 again
+        key(grid, "ArrowUp");
+        assert.deepEqual([vm.active.row, vm.active.column], [2, 3]);
+        assert.ok(grid.classList.contains("m-calc-frozen-pick"));
+    } finally {
+        if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete navigator.clipboard;
+        done();
+    }
+});
+
+test("a copy is the texts of the cells, a line for each row and tabs between", () => {
+    const rows = new Map([[1, [{ text: "a" }, undefined, { text: "c" }]], [2, [{ text: "d", css: null }]]]);
+    assert.equal(calc.copyText(rows, { row: 1, column: 1, lastRow: 3, lastColumn: 3 }), "a\t\tc\nd\t\t\n\t\t");
 });
 
 test("a text runs on into the empty cells after it, up to content or a merge; a number, a wrapped or a right-aligned text does not", () => {

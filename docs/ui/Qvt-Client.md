@@ -1543,8 +1543,17 @@ distributed, and in general alignment when its first letter is of a script writt
 is the empty text does not stop a run: the engine's block leaves out a cell with no text.
 Tabulator moves frozen rows into its header and gives the first the place of the first row below them, so its range
 selection would take that row: a press on a frozen row's cell is the sheet's (the capture-phase mousedown, not passed
-on), which selects the cell (its row's number, the row), outlines it and hides Tabulator's outline until the next press
-below. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
+on), which selects the cell (its row's number, the row; a merged cell whole; with Shift, from the cell picked first, within
+the frozen rows), draws one outline over it in the frozen rows' holder (over merged cells' slices and frozen columns) and
+hides Tabulator's outline. While a frozen cell is picked the grid's keys are the sheet's, taken in the capture phase
+before Tabulator's (which would act on the range it had): the arrows and Tab move within the frozen rows (Shift with an
+arrow reaches from the first cell, no further than the frozen rows), and ArrowDown from the last frozen row goes to the
+first row below them, which Tabulator selects and takes the keys of again; ArrowUp from that row picks the frozen cell
+above. Enter opens the picked cell's editor (Enter and Tab in it step as the arrows do), Delete clears it, and Ctrl+C
+copies its texts (the clipboard API, or the browser's copy event). A change of Tabulator's range gives the pick up, but
+not the one Tabulator makes when a frozen cell is opened for typing (it moves its range to the row below). A Shift press
+below the frozen rows reaches from Tabulator's range, not from the frozen cell picked: a range does not span the header
+and the rows. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
 the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`): a Vue class binding there would set
 `className` and take Tabulator's away.
 
