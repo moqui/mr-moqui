@@ -21,6 +21,8 @@
 //! fails answers 451 and the gateway's retry does not double the account that took it. In LMTP mode (with DSN) each
 //! recipient gets its own reply: a store that fails for one account is 451 for its recipient only. Internal mail, a
 //! hosted account's send to another through the listener, is DKIM-signed and verified with an Authentication-Results.
+//! The listener turns on, moves and turns off while the server runs, telling its sessions 421 (plans/Runtime-Config.md
+//! RC8).
 
 #![cfg(all(
     unix,
@@ -36,6 +38,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use moqui_core::entity::EntityValue;
+use moqui_core::listeners::{Action, Cause, Outcome, ReconcileRequest};
 use moqui_lib::object::{to_plain_string, Value};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
@@ -126,6 +129,11 @@ impl Client {
 
     fn connect(address: SocketAddr) -> Self {
         Self::new(TcpStream::connect(address).unwrap())
+    }
+
+    /// The server's port this client is connected to.
+    fn server_port(&self) -> u16 {
+        self.writer.peer_addr().unwrap().port()
     }
 
     fn reply(&mut self) -> String {
@@ -580,4 +588,189 @@ fn the_lmtp_listener_answers_each_recipient_by_its_account() {
     assert!(rows(&[("emailAccountId", &broken)]).is_empty());
     assert_eq!(gateway.command("QUIT"), "221 2.0.0 Bye");
     assert_eq!(gateway.reply(), "");
+}
+
+/// One pass of the server's listener registry, as a person's change asks it (the settings set with its hook held), with
+/// `end_now`'s connections ended at once, and the SMTP listener's outcome.
+fn smtp_pass(factory: &moqui_core::context::ExecutionContextFactory, end_now: &[&str]) -> Outcome {
+    let asked = Cause::Request {
+        user: "smtp-live".to_string(),
+        reason: "the test".to_string(),
+        selectors: Vec::new(),
+    };
+    smtp_pass_for(factory, asked, end_now)
+}
+
+/// One pass of the server's listener registry for `cause`, and the SMTP listener's outcome.
+fn smtp_pass_for(factory: &moqui_core::context::ExecutionContextFactory, cause: Cause, end_now: &[&str]) -> Outcome {
+    let control = moqui_core::listeners::control(factory).expect("the server's listener control");
+    let request = ReconcileRequest {
+        cause,
+        end_now: end_now.iter().map(ToString::to_string).collect(),
+    };
+    let outcomes = control.reconcile(request, Duration::from_secs(10)).unwrap();
+    outcomes
+        .into_iter()
+        .find(|outcome| outcome.name == "SMTP")
+        .expect("SMTP's outcome")
+}
+
+/// Set `settings` on the running server with the listeners' hook held, as the listener services do, so the pass that
+/// applies them is the test's own ([`smtp_pass`]).
+fn smtp_set(factory: &moqui_core::context::ExecutionContextFactory, settings: &[(&str, &str)]) {
+    let settings: Vec<(&str, Option<&str>)> = settings
+        .iter()
+        .map(|(selector, value)| (*selector, Some(*value)))
+        .collect();
+    moqui_core::context::conf_reload::set_many_holding(
+        factory,
+        &settings,
+        false,
+        moqui_core::context::conf_schema::Group::Listeners,
+    )
+    .unwrap();
+}
+
+/// Whether a connection to `port` on loopback is refused.
+fn refused(port: u16) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(1)).is_err()
+}
+
+/// The SMTP listener switched while the server runs (plans/Runtime-Config.md RC8): off at the start, turned on it
+/// answers; its hostname applies to the next session while an open one keeps its own; moved to another port with "end
+/// connections now" the open session is told 421 at once and the old port refuses; turned off, an open session keeps
+/// working through the grace and is then told 421, and the port refuses at once; on but lacking its allowed addresses it
+/// is Failed; and a STARTTLS certificate that does not load keeps the bind it had, which takes mail with no 530 and which
+/// the retry leaves alone.
+#[test]
+fn the_smtp_listener_turns_on_moves_and_off_while_the_server_runs() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let (first, second) = (crate::common::free_port(), crate::common::free_port());
+    let first_text = first.to_string();
+    let gate = crate::common::start_with_conf_files(
+        "smtp-live",
+        None,
+        r#"<email-client idle-enabled="false"/>"#,
+        &[
+            ("moqui_conf__smtp_server__listen_port", &first_text),
+            ("moqui_conf__smtp_server__enabled", "false"),
+            ("moqui_conf__smtp_server__allowed_addresses", "127.0.0.1"),
+            ("moqui_conf__smtp_server__hostname", "mx.gate.test"),
+        ],
+        &[],
+    );
+    let factory = std::sync::Arc::clone(gate.server.factory());
+    assert_eq!(gate.server.smtp_address(), None, "off at the start");
+    assert!(refused(first));
+
+    smtp_set(&factory, &[("smtp-server@enabled", "true")]);
+    assert_eq!(smtp_pass(&factory, &[]).action, Action::Started);
+    assert_eq!(gate.server.smtp_address().map(|address| address.port()), Some(first));
+    let mut open = Client::connect(SocketAddr::from(([127, 0, 0, 1], first)));
+    assert_eq!(open.reply(), "220 mx.gate.test ESMTP mr-moqui");
+    assert!(open.command("EHLO gw.example.com").starts_with("250-mx.gate.test"));
+
+    // in place: the next session greets with the new hostname, the open one keeps its own
+    smtp_set(&factory, &[("smtp-server@hostname", "mx2.gate.test")]);
+    assert_eq!(smtp_pass(&factory, &[]).action, Action::Applied);
+    let mut next = Client::connect(SocketAddr::from(([127, 0, 0, 1], first)));
+    assert_eq!(next.reply(), "220 mx2.gate.test ESMTP mr-moqui");
+    assert_eq!(next.command("QUIT"), "221 2.0.0 Bye");
+    assert!(open.command("EHLO gw.example.com").starts_with("250-mx.gate.test"));
+
+    // moved, ending the old port's sessions now: the open one is told 421, the old port refuses, the new one answers
+    smtp_set(&factory, &[("smtp-server@listen-port", &second.to_string())]);
+    assert_eq!(smtp_pass(&factory, &["SMTP"]).action, Action::Rebound);
+    assert_eq!(open.reply(), "421 4.3.2 Server stopping, try again later");
+    assert!(refused(first), "the old port is let go");
+    assert_eq!(gate.server.smtp_address().map(|address| address.port()), Some(second));
+    let mut open = Client::connect(SocketAddr::from(([127, 0, 0, 1], second)));
+    assert_eq!(open.reply(), "220 mx2.gate.test ESMTP mr-moqui");
+
+    // off with the grace, set as System › Conf sets it (its hook asks for a pass, which drains in the background): the
+    // port refuses at once, the open session works on, then is told 421
+    let turned_off = std::time::Instant::now();
+    factory
+        .set_conf_value("smtp-server@enabled", Some("false"), false)
+        .unwrap();
+    let closed = |check: &dyn Fn() -> bool, what: &str| {
+        while !check() {
+            assert!(turned_off.elapsed() < Duration::from_secs(4), "{what} within the grace");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    closed(&|| refused(second), "the port refuses");
+    closed(&|| gate.server.smtp_address().is_none(), "no SMTP address");
+    assert_eq!(open.command("NOOP"), "250 2.0.0 Ok", "within the grace");
+    assert_eq!(open.reply(), "421 4.3.2 Server stopping, try again later");
+    assert!(
+        turned_off.elapsed() >= Duration::from_secs(4),
+        "{:?}",
+        turned_off.elapsed()
+    );
+    let row = moqui_core::startup::report(&factory)
+        .entries()
+        .into_iter()
+        .find(|row| row.name == "SMTP")
+        .expect("SMTP's row");
+    assert_eq!(
+        row.state,
+        moqui_core::startup::State::off("smtp-server@enabled is false")
+    );
+
+    // on but with no allowed address it cannot run: a Failed row naming it, and nothing listens
+    smtp_set(
+        &factory,
+        &[("smtp-server@allowed-addresses", ""), ("smtp-server@enabled", "true")],
+    );
+    let outcome = smtp_pass(&factory, &[]);
+    assert_eq!(outcome.action, Action::Failed);
+    assert!(
+        outcome.detail.contains("smtp-server@allowed-addresses is empty"),
+        "{}",
+        outcome.detail
+    );
+    assert!(refused(second));
+
+    // on again, then STARTTLS with require-tls and a certificate that does not load: the bind it had is kept, and takes
+    // mail with no 530, as require-tls is not in force on a bind with no STARTTLS; the retry leaves it alone
+    smtp_set(&factory, &[("smtp-server@allowed-addresses", "127.0.0.1")]);
+    assert_eq!(smtp_pass(&factory, &[]).action, Action::Started);
+    smtp_set(
+        &factory,
+        &[
+            ("smtp-server@starttls", "true"),
+            ("smtp-server@require-tls", "true"),
+            ("smtp-server@tls-cert-file", "cert/none.crt"),
+            ("smtp-server@tls-key-file", "cert/none.key"),
+        ],
+    );
+    let kept = smtp_pass(&factory, &[]);
+    assert_eq!(kept.action, Action::Failed);
+    assert!(
+        kept.detail.starts_with(&format!("kept on 127.0.0.1:{second}")),
+        "{}",
+        kept.detail
+    );
+    let mut gateway = Client::connect(SocketAddr::from(([127, 0, 0, 1], second)));
+    assert_eq!(gateway.reply(), "220 mx2.gate.test ESMTP mr-moqui");
+    let hello = gateway.command("EHLO gw.example.com");
+    assert!(!hello.contains("STARTTLS"), "{hello}");
+    assert_eq!(gateway.command("MAIL FROM:<carol@example.org>"), "250 2.1.0 Ok");
+    let retried = smtp_pass_for(&factory, Cause::Signal("retry"), &[]);
+    assert_eq!(retried.action, Action::Failed);
+    assert!(retried.detail.starts_with("kept on"), "{}", retried.detail);
+    assert_eq!(gateway.command("RSET"), "250 2.0.0 Ok", "the session goes on");
+    assert_eq!(gateway.server_port(), second);
+    let row = moqui_core::startup::report(&factory)
+        .entries()
+        .into_iter()
+        .find(|row| row.name == "SMTP")
+        .expect("SMTP's row");
+    let detail = row.state.detail().to_string();
+    assert!(detail.contains("require-tls is not in force"), "{detail}");
+    assert!(detail.contains("the new settings did not bind"), "{detail}");
+    assert_eq!(gateway.command("QUIT"), "221 2.0.0 Bye");
 }

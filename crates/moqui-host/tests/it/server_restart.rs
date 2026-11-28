@@ -190,6 +190,8 @@ fn start(label: &str) -> Running {
         .env(setting("webapp-list/webapp[webroot]@http-listen-enabled"), "true")
         .env(setting("webapp-list/webapp[webroot]@http-bind"), "127.0.0.1")
         .env(setting("webapp-list/webapp[webroot]@https-listen-enabled"), "false")
+        // SSH, on by default on every address at 2222 (plans/Runtime-Config.md §3.9), closed as in the other tests
+        .env(setting("ssh-server@enabled"), "false")
         .env(setting("cluster-member@https-port"), "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

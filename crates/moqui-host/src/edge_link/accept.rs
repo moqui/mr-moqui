@@ -882,20 +882,42 @@ impl EdgeServer {
             &self.config.public_names,
         );
         // a media node of its local nodes' calls (plans/archive/Edge-Node.md §5.4, E7): its media address and TURN URLs, and
-        // its area (§5.7, E10 calls) as the media socket is now, not as it was when the areas were read at start
-        hello
-            .capabilities
-            .retain(|area| area != super::offer::CALLS_AREA && area != super::offer::SIP_AREA);
+        // its area (§5.7, E10 calls) as the media socket is now, not as it was when the areas were read at start; its mail
+        // and XMPP as the SMTP listener and the conf tunnel ports are now, which are turned on and off while the server
+        // runs (plans/Runtime-Config.md RC8)
+        let now = [
+            super::offer::CALLS_AREA,
+            super::offer::SIP_AREA,
+            super::offer::MAIL_AREA,
+            super::offer::XMPP_AREA,
+        ];
+        hello.capabilities.retain(|area| !now.contains(&area.as_str()));
+        let factory = self.factory.upgrade();
+        let role = factory.as_ref().map(|factory| moqui_core::edge::settings(factory).role);
         // so a node pairing with a front keeps it as its front pairing, and a front pairing reaches a front
         // (plans/Edge-Node2.md §4.7)
-        if let Some(factory) = self.factory.upgrade() {
-            hello.node_role = moqui_core::edge::settings(&factory).role.as_str().to_string();
+        if let Some(role) = role {
+            hello.node_role = role.as_str().to_string();
         }
-        // the media node and SIP are the edge set's (plans/Edge-Node2.md §4.3): a front node offers neither
-        let edge_set = self
-            .factory
-            .upgrade()
-            .is_some_and(|factory| moqui_core::edge::settings(&factory).role.has_edge());
+        // mail, the media node and SIP are the edge set's, XMPP's ports the front set's (plans/Edge-Node2.md §4.3)
+        let edge_set = role.is_some_and(moqui_core::edge::NodeRole::has_edge);
+        let front_set = role.is_some_and(moqui_core::edge::NodeRole::has_front);
+        let mail = edge_set
+            && factory
+                .as_ref()
+                .is_some_and(|factory| super::offer::smtp_running(factory));
+        let xmpp = front_set
+            && factory
+                .as_ref()
+                .is_some_and(|factory| super::offer::xmpp_tunnels_running(factory));
+        // each in its place among the areas, as `offer::areas` orders them
+        super::offer::put_area(&mut hello.capabilities, super::offer::MAIL_AREA, mail, &["web"]);
+        super::offer::put_area(
+            &mut hello.capabilities,
+            super::offer::XMPP_AREA,
+            xmpp,
+            &["web", super::offer::MAIL_AREA, "chat", "pass"],
+        );
         if let Some(advert) = self.media().filter(|_| edge_set) {
             hello.media_address = advert.media_address;
             hello.turn_urls = advert.turn_urls;
@@ -904,11 +926,10 @@ impl EdgeServer {
         }
         // its SIP engine's addresses, from which the local node keeps its SipNode row (E8), and its area (E10 phones)
         // as the engine is now
-        if let Some(sip) = self
-            .factory
-            .upgrade()
+        if let Some(sip) = factory
+            .as_ref()
             .filter(|_| edge_set)
-            .and_then(|factory| moqui_core::edge::media::sip_advert(&factory))
+            .and_then(|factory| moqui_core::edge::media::sip_advert(factory))
         {
             hello.sip_address = sip.sip_address;
             hello.sip_tls_address = sip.tls_address;

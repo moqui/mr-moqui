@@ -1349,6 +1349,17 @@ fn a_login_that_wants_a_code_keeps_the_password_and_asks_for_the_code() {
     assert!(login.code_wanted);
     assert_eq!(login.password, "pw", "the password is kept for the try with the code");
     assert_eq!(login.error, "Enter the code from your authenticator app");
+    // the username and password are kept as they were right: typing in them does nothing while the code is wanted
+    press(&mut session, &link, Key::Up);
+    typed(&mut session, &link, "x");
+    press(&mut session, &link, Key::Up);
+    typed(&mut session, &link, "mallory");
+    let Some(Overlay::Login(login)) = session.top_overlay() else {
+        panic!("the dialog stays");
+    };
+    assert_eq!((login.username.as_str(), login.password.as_str()), ("john", "pw"));
+    press(&mut session, &link, Key::Down);
+    press(&mut session, &link, Key::Down);
     session.press(&KeyPress::with_alt(Key::Char('s')), &link);
     let Some(Overlay::Login(login)) = session.top_overlay() else {
         panic!("the dialog stays");

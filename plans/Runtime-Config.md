@@ -1,8 +1,8 @@
 # Runtime Config: services and ports on and off while running
 
-Status 2026-11-27: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
-with the user the same day (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC6.
+Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
+with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
+Built so far: RC0 to RC7; RC8 in progress (RC8-a, SMTP and the edge conf tunnels, built; RC8-b and RC8-c to come).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -152,6 +152,39 @@ instance does, so 8443 answers at once. The certificate is told apart by its fil
 certificate of its own, and is no longer used once one is installed or set up with ACME. System Home shows it under
 Needs attention with a link to Certificates. A self-signed certificate does not count as one for an edge node's
 pairing: that node still takes no links until it has a real certificate, as standby means today.
+
+As built (RC7-a): `tls::ensure_self_signed` writes `runtime/cert/self-signed.crt` and `self-signed.key` (a new P-256
+key, staged and renamed, mode 0600, never logged) when the directory has no certificate file of its own in any layout,
+and again when it does not load, is gone or is within 30 days of its end; it names `localhost`, 127.0.0.1, ::1 and the
+webroot webapp's `http-host` and `https-host` (not the machine's name, which a scanner would read), for a year (after the
+RC7-b review: `localhost` and the loopback addresses alone, since it now answers probes by address). It runs
+only while HTTPS's switch is on: `CertStore::switch`, which the HTTPS entry's `wanted` calls before it asks what the
+store serves, makes it on the pass that finds the switch on (at boot or turned on live) or finds nothing to serve while
+it is on, and starts the daily check then, which acts only while the switch stays on; `tls::material` makes nothing,
+so the desktop node, a server behind a proxy and the test servers, with HTTPS off, write no key. A dev instance's
+store is `CertStore::new`, with no self-signed certificate. A certificate file whose key is not there counts as one, so an
+ACME certificate, whose key is held from its row only after the material is built, never causes a self-signed one; a
+file that holds no PEM certificate (`dhparam.pem`) does not count. `pair_names` leaves the pair out, so it is no name's
+own, is not in `certificate_expiries` (no expiry reading, gauge or alert), not in `pairs_in` (System › Certificates'
+names, ACME's "a file is there") and not named in the S4 key-file warning. Only the HTTPS listener's store
+(`CertStore::serving`; XMPP, TURN and SMTP keep `CertStore::new`) serves it, for every name and for a client that sends
+none, while no other pair loads; `CertStore::serves` (`Nothing`, `SelfSigned`, `Certificates`) replaces `is_empty`.
+HTTPS gets a third in-place mode, `HttpsMode::SelfSigned`, so a first start serves at once rather than stand by, and
+the certificate watch asks a pass whenever what the store serves changes, so the self-signed one gives way to a pair
+installed or written by ACME (its key held) within seconds and comes back if that pair goes. Its files are kept when it
+gives way, unused and not renewed: it then answers again if the other certificate goes, rather than leave the listener
+standing by, and the server never deletes files in `runtime/cert`; an operator may delete them. The edge link is given
+the store only when it serves a certificate of its own at boot, and then through `CertStore::without_self_signed`, so
+the pairing never resolves the self-signed one; its row adds that links are taken after a restart with another
+certificate. gRPC's own port serves TLS only with a certificate of its own (h2c beside the self-signed one, as with
+none), since a gRPC client checks what it is served. The port check plans HTTPS whenever it is on. `HttpsState` gets
+`SelfSigned`, which `setup#AcmeName` accepts and the new `CertificateServices.get#SelfSignedCertificate` reads (no key
+read) for the `selfSignedCertificate` warning of `get#SystemAttention`, linked to Certificates; `get#Certificates`
+answers `selfSigned` (file, expiry, `inUse`: the listener serves it, `HttpsState::SelfSigned`, and no other pair loads
+now), `httpsState`, `certificateFiles` and `ownCertificateLoads`, and serves a name with none of its own the self-signed
+pair while it is in use (`matchKind` `selfSigned`); the screen marks it as self-signed, says whether it is in use, not
+used (a certificate of its own loads) or not served (HTTPS not running), and says why the listener is not running:
+switched off, failed, a certificate there that does not load, or none.
 
 Turning HTTP on with a public bind and no proxy believed asks for a confirmation that names the risk (the dialog,
 the terminal and the operator socket), then starts, and stays under Needs attention while it is so. Set in the conf
@@ -364,6 +397,53 @@ checks ask `https://127.0.0.1:8443/health`; `scripts/moq` port flags; `docs/Run-
 firewall and cluster steps), `docs/security/Attack-Surface.md` and `Attack-Surface-Cluster-Edge.md`,
 `docs/tools/Component-Deploy.md` (the classes); and the test fixtures that assume 8080 or 8444.
 
+As built (RC7-b): `MoquiDefaultConf.xml` and the XSD write `http-listen-enabled` and `grpc-listen-enabled` false and
+`ssh-server enabled="true" host="0.0.0.0"`; the test `the_default_conf_opens_only_https_and_ssh`
+(`crates/moqui-devkit/src/runtime_conf_tests.rs`, Sealed-Secrets S12) reads the default conf and holds every
+`SWITCHES` entry off but HTTPS and SSH, `cluster-member@listen` at `auto`, the edge conf tunnel ports empty and the two
+gRPC services off. An empty `ssh-server@host` is still `127.0.0.1`. The confs: the dev conf keeps only
+`<ssh-server host="127.0.0.1"/>` of its listener lines; the load-test conf drops `enabled` and keeps SSH on
+`127.0.0.1` too (the demo data's users have known passwords); the dev-group conf drops its `ssh-server` line, all of
+whose values are now the defaults; the demo conf and the demo component keep `enabled="false"`, which the component's
+line now does on its own (the dev conf no longer sets the switch), so `moq test-all` and `moq accept` no longer pass
+the demo `-D moqui_conf__ssh_server__enabled=false`. Per topology, HTTP is turned on only where a node takes plain HTTP
+from a load balancer or front node: `local-cluster/MoquiLocalConf.xml` (members behind your own load balancer, which
+reaches them on 8080, or on 8443 with `http_listen_enabled=false`). It stays off on the pooled members, the edge,
+edge-cluster, front, full-stack, multi-domain, all-in-one and local-failover nodes (their traffic comes over edge links
+or straight over HTTPS), and on the PASS server and the authority (HTTPS). The PASS authority keeps 4317 closed: its
+PASS servers name the HTTPS port (`grpcs://boss.example.com:443`), and its comment says how to open the dedicated port.
+Edge nodes keep their own SSH on (the edge confs say a tunnel port must not take 2222). The desktop node sets
+`ssh_server__enabled=false` and `http_listen_enabled=true`. Test servers: `TEST_LISTENERS_OFF` turns SSH off,
+`moqui test --serve` keeps HTTPS and SSH closed unless the user names a switch or port of each (a client suite that
+needs SSH declares its switch in its server's properties), and the spawned servers of `server_restart.rs` and the CLI's
+`skeleton.rs` turn it off. podman exposes and publishes 8443 and 2222 and checks `https://127.0.0.1:8443/health`
+with `curl -k`.
+
+After review: the local node and pooled member confs behind an edge or front node (`edge`, `front`, `full-stack`,
+`multi-domain`, `local-failover` `MoquiLocalConf.xml`, `local-cluster/MoquiPooledConf.xml`) keep SSH on `127.0.0.1`,
+since the edge SSH tunnel is served in process, so such a node opens no inbound port. The self-signed certificate is
+made and renewed while HTTPS is on beside certificates of its own too (not while a certificate file is there and none
+loads, for which the listener stands by), and answers a client that sends no name (a health check or monitor by IP
+address) unless a `default` pair does, never a name with no certificate of its own once one loads; gRPC's own port gets
+the store without it (`Material::grpc_config`); System › Certificates answers `noName` and says when it answers only
+such clients, and `inUse` and Needs attention keep their meaning (it serves every name). SSH where clients reach it
+with access `open` is a Needs attention warning (`get#Listeners` `openPublic`, `publicOpenSsh`), and two more boot
+notices join the upgrade warning for one release: SSH made public by the new default (the deployment wrote neither its
+switch nor its host), and `trusted-proxies` or `client-ip-header` set while HTTP is off and its switch never written.
+SSH goes through web protection by client address (`guard::of`, published by `http::listen`, read at each accept):
+refused at accept when denied or banned, each password login and login dialog sign-in or code request counted toward the
+rate limits of a POST of the web sign-in form, and one refused for invalid credentials toward `auth-failure`'s ban;
+these run unless `web-protection@enabled` is written `false` (`GuardConf::ssh`), never on a trusted proxy's address, and
+no ban starts on a trusted address from the web either. The dialog keeps the username and password fixed once a code is
+wanted. The self-signed certificate names `localhost` and the loopback addresses alone, and a read-only certificate
+directory is tried once and logged once. Generated URLs follow the listeners while `https-enabled`
+is false (`ExecutionContextFactory::webapp_link_https`): https at `https-host`, else `http-host`, on `https-port`, else
+`https-listen-port`, while the HTTPS switch is on and plain HTTP off (its switch and its running row); a link made
+outside a request with no scheme asked follows them too, while the redirect to https and the refusal of a writing
+transition over http follow `https-enabled` alone, so a test server on plain HTTP is unchanged. `moqui test --serve` with
+SSH named on binds `127.0.0.1` unless the host is named. mr-pass dials an `https://` backend's own port (443 when none)
+for gRPC with no gRPC URL.
+
 ## 4 Phases
 
 | Phase | Deliverable |
@@ -383,6 +463,70 @@ firewall and cluster steps), `docs/security/Attack-Surface.md` and `Attack-Surfa
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's
 defaults. RC6 and RC7 change the defaults and wait for it, since a server that opens only 8443 and 2222 needs the
 switches to be set up. RC8 to RC10 can follow in any order.
+
+As built (RC8-a): **SMTP** is live (`listeners/smtp.rs`). Its bind is `SmtpBind { host, port, lmtp, tls }`, `tls` the
+STARTTLS certificate's files or, with none, the hostname `runtime/cert` is searched by: `tls::smtp_server_config` builds
+its resolver when the listener binds, and a failure there is a failed start, so it is a bind setting (a hostname change
+binds again only with STARTTLS from `runtime/cert`; internet mode turning STARTTLS's default on binds again too). The
+protocol is a bind setting as §3.1 says, though a session reads it. Everything else of `smtp-server` is the in-place
+`SmtpConfig`, kept in an `ArcSwap` and taken by each session as it starts (allowed addresses, hostname, internet mode,
+authserv-id, the limits and timeouts, PROXY, `require-tls`, chunking, DSN, the internet limits and Rspamd); the
+plus separator and what the listener trusts (authserv-id, spam fields) go to the backend with each lookup and message
+(`Message::delimiters`, `options`) rather than being fixed in it at start. A stop ends the accept loop and lets the port
+go at once, and tells the sessions, the front link's tunneled ones too, `421 4.3.2` at their next read after
+`LIVE_STOP_GRACE` (at once for "end connections now" and the process stop); `held.rs` counts the loop and the sessions
+for `released` and `finished`, shared with the edge tunnels. On but lacking what it needs (no allowed addresses outside
+internet mode, an entry or protocol that is none, `require-tls` without `starttls`, a port that is not one) is the
+registry's new `Wanted::Failed`: what runs stops, the row is Failed naming it, `last_error` is set, and the 30 s retry
+asks again. A front node is Off (`FRONT_ONLY`), and a port busy at the start check Skipped at boot. The webroot
+`http-host`, the hostname while `hostname` is empty, is read at each pass but is not a selector (it is `Live`). A build
+without `inbound-smtp` has `listeners/smtp_off.rs`, live too, whose row says not built. With nothing running the entry's
+`published` lets go of the address and the front link's tunnel taker (`smtp::now_off`); `smtp::running` is what the edge
+node's offer (`base_offer`'s mail `listener` and `available`), its Hello's mail area (made at each Hello, as calls and sip
+are) and core's `mailIn` echo check (the registry's SMTP row where the listeners are the registry's, else the switch)
+read, so a change reaches a local node at its next offer (each wizard page reads it fresh) and its next link; a link
+already up keeps its Hello. The `smtp-server` unit is `Apply(Listeners)`, `arc-trusted-sealers` `Live`; its
+`InstanceSetting` rows lost `restartRequired`, so Protocols › Server configuration says "While it runs".
+
+**The edge conf tunnels** are the live entry "Edge tunnels" (`listeners/edge.rs`), added at boot on a node whose role
+takes links, in the web stage and stop phase (`edge_link::start` makes `tunnel::ConfTunnels`, which `WebContext` carries).
+Its bind is the ports that are set, `(kind, address)` each, and its in-place settings the notes on the ports left off (a
+port or host that is not one, an all-in-one node's port that is the server's own XMPP port). Each port is a `PortRun`
+with its own accept stop, connection stop and counts: a start takes over each port whose kind and address did not change
+(a `Weak` table on the entry, never a stopping one), and the old run's stop stops only the ports no newer run holds, so
+turning one port on or off, or moving it, leaves the others' connections alone; a new port on an address an old one
+holds overlaps, and then the old ports stop first. A node without the front set is Off, one that takes no links (no
+certificate to pair with) too, and a busy port at the start check skips them all at boot, as before. The offer names the
+ports that run (`tunnel::conf_port`, set by the start, cleared when off) instead of `EdgeConfig`'s fields, now gone, and
+the Hello's xmpp area is made at each Hello. `edge@ssh-tunnel-port`, `ssh-tunnel-host`, `xmpp-port`, `xmpp-tls-port`
+and `xmpp-host` are `Apply(Listeners)`; the rest of `edge` stays restart-class. The `EdgePort` rows' ports are unchanged
+(`watch_rows`). Tests: `listeners/smtp_tests.rs`, `edge_tests.rs`, a registry test of `Wanted::Failed`,
+`conf_schema_tests`, `it/smtp.rs` (on, in place, moved with "end connections now", off with the grace, Failed) and
+`it/edge_web.rs` (ports on, off and moved, one taken over). The RC7 Certificates and Needs attention sentences got their
+Spanish and Chinese rows in mr-l10n.
+
+After review (RC8-a): `require-tls` is in force only on a bind that offers STARTTLS, so a bind kept after a certificate
+that did not load refuses no mail with 530, and its row says so. The registry remembers the bind an overlapping
+rebind could not take (`Slot::held_back`, for every entry, SSH's included): the retry, and any pass a person did not
+ask for (`Pass::asked`, a `Cause::Request`), leaves the kept bind alone rather than close it to try again every 30 s,
+and applies the change's in-place settings to it; another bind, or a person's request, tries again. A failed new-first
+rebind, which never closed the old, is still retried. `Running::incomplete` lets a run say what of its bind did not
+open: it is the entry's last error, and a pass that wants the same bind starts it again, the new run first
+(`Slot::refill`), recording the row only when it changed. `Listener::stop_for` lets an overlapping rebind stop only
+what the new bind does not take over. The edge tunnels use both: each port opens on its own, one that does not is
+logged once per reason and named on the row, the start fails only when none opens, and the retry opens only the
+missing ports; a port that collides with one before it in the set is left out and named; an overlapping move stops
+only the old ports the new set does not keep. The entry is added first in the web stage, by the same
+`edge::node_role_kind` the edge link starts with. The `EdgePort` rows' ports are served whatever the conf ports do and
+bind again on a changed `edge@ssh-tunnel-host`, `edge@smtp-tunnel-host` (now `Live`) or `edge@xmpp-host` within
+seconds. An SMTP bind that stops forgets its port as this node's own (`moqui_mail::auth::forget_own_listener`; the list
+counts each bind). A front node's refusal is logged when the switch turns on, not at each pass. The build without
+`inbound-smtp` logs a switch turned on while running too. `grace_of` and `host_overlaps` are the registry's, shared by
+SSH, SMTP and the tunnels; the services' port pre-check takes SMTP's empty host as `127.0.0.1`, as it binds. Tests:
+`listeners/tests.rs` (a kept bind a retry leaves alone, a partial run refilled, the shared rules, the tunnels' selectors
+in `live_matches_the_conf_schema`), `held_tests.rs`, moqui-mail's `auth_tests.rs`, `it/smtp.rs` (the kept bind takes mail
+with no 530 and a retry leaves it alone) and `it/edge_web.rs` (a busy port named while the others open, opened alone by
+the retry; a connection on a port taken over stays open).
 
 ## 5 Tests
 

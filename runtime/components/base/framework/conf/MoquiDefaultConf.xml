@@ -343,8 +343,9 @@
     <voicemail max-seconds="120" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
             pin-min-digits="6"/>
 
-    <!-- The PASS authority (mr-pass's deployments, docs in that component): grpc-enabled turns on its gRPC listener on
-        the webroot grpc-listen-bind and grpc-listen-port (4317), plain HTTP/2 only with grpc-insecure true;
+    <!-- The PASS authority (mr-pass's deployments, docs in that component): grpc-enabled turns on its gRPC service, over
+        HTTP/2 on the HTTPS listener, and on the webroot grpc-listen-bind and grpc-listen-port (4317) too when
+        grpc-listen-enabled is true, plain HTTP/2 there only with grpc-insecure true;
         service is the service that answers a call (Mantle's by default). verification-template is the email template of
         an account's verification, sso-flows the auth flows a client may start, comma separated. A client is a client
         child by its id: sites (its site ids, comma separated), callback (its SSO callback URL) and secret (a secret,
@@ -553,16 +554,26 @@
             (moqui_conf__webapp_list__webapp__WEBROOT__http_port):
             http-host: this server's public host name, for generated URLs; an empty https-host takes it.
             http-port, https-port: the ports clients see in generated URLs (they differ from the listeners' behind a
-                reverse proxy).
-            The listeners (plans/Runtime-Config.md 3.2): each has a switch and a port written here; turning one off
-                keeps its port. http-listen-enabled and http-listen-port: the plain HTTP listener, on 8080.
-                https-listen-enabled and https-listen-port: the built-in HTTPS listener, on 8443, with the certificates
-                in runtime/cert (with none it stands by until a name is set up with ACME). grpc-listen-enabled and
-                grpc-listen-port: the dedicated gRPC port, 4317, opened only when the OTLP receiver or the PASS
-                authority serves gRPC; grpc-listen-bind defaults to http-bind. A switch is true or false; a port is
-                digits (0 is a port of the kernel's choosing). "off" or an empty port is refused: write the switch.
-            http-bind: the address the HTTP listener binds, every address when empty; 127.0.0.1 keeps it local (a dev
-                instance with the dev-aide gives code execution to its users: plans/archive/design-dev-aide.md 15).
+                reverse proxy). https-enabled: true makes the URLs https (on https-port, 443 when empty), redirects a
+                screen asked for over http to https and refuses a writing transition over http. Left false, the URLs
+                still follow the listeners (plans/Runtime-Config.md 3.9): while plain HTTP is off and HTTPS on, as by
+                default, they are https on https-port, else on https-listen-port, since no http:// URL would reach the
+                server.
+            The listeners (plans/Runtime-Config.md 3.2, 3.9): each has a switch and a port written here; turning one off
+                keeps its port. Of the web listeners only HTTPS is on by default (with SSH, the server opens nothing
+                else), and each switch applies while the server runs. https-listen-enabled and https-listen-port: the
+                built-in HTTPS listener, on 8443, with the certificates in runtime/cert; with none of its own a
+                production server makes a self-signed one there, so 8443 answers at once, until one is installed or set
+                up with ACME (a dev instance makes its own development certificate). http-listen-enabled and
+                http-listen-port: the plain HTTP listener, 8080, off: turn it on behind a reverse proxy or load
+                balancer that reaches this server over plain HTTP (name it in trusted-proxies). grpc-listen-enabled and
+                grpc-listen-port: the dedicated gRPC port, 4317, off: the OTLP receiver and the PASS authority answer
+                gRPC over HTTP/2 on the HTTPS listener; on, it opens only while one of them serves gRPC.
+                grpc-listen-bind defaults to http-bind. A switch is true or false; a port is digits (0 is a port of the
+                kernel's choosing). "off" or an empty port is refused: write the switch.
+            http-bind: the address the HTTP and HTTPS listeners bind, every address when empty; 127.0.0.1 keeps them
+                local (a dev instance with the dev-aide gives code execution to its users:
+                plans/archive/design-dev-aide.md 15).
             allowed-hosts: the Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a
                 listener must name, comma separated, or it is answered 421; empty takes any. The Desktop app's node sets
                 its own loopback names, against DNS rebinding.
@@ -586,8 +597,8 @@
                 whole policy where none is set; empty adds none. The Desktop app's sidecar sets upgrade-insecure-requests,
                 so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
-                http-listen-enabled="true" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="true" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" csp-append=""
+                http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" csp-append=""
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 dev-marker-color="#2196f3" qvt-static-only="false" transfer-workers="4"
@@ -725,7 +736,10 @@
                 quotas; both apply, this first. See plans/proposals/Web-Protection.md.
             -->
             <!-- enabled: true or false turns the per-client web-protection on or off whatever the proxies; empty follows
-                trusted-proxies. max-upload: the largest multipart/form-data request body, in bytes or with a k, m or g
+                trusted-proxies. The same rules, rate limits and bans apply to the SSH server by client address (refused
+                at accept when denied or banned, its password sign-ins counted as a POST of /Login and a refused one as an
+                auth-failure; plans/Runtime-Config.md 3.9) unless enabled is written false, since an SSH peer is the
+                client itself; a trusted proxy's address is never limited or banned. max-upload: the largest multipart/form-data request body, in bytes or with a k, m or g
                 suffix (other request bodies stop at max-body). An upload is read as it arrives, a file over 256 KiB (or
                 any file once the upload's files hold 4 MiB in memory) into a file in runtime/tmp/upload, its text fields
                 at most max-body together, and is cut off when nothing arrives for upload-idle-timeout seconds, or when
@@ -1232,9 +1246,11 @@
 
     <!--
         The built-in SSH server: the terminal client for every user, SFTP, git and the admin shell. enabled: the switch,
-        true or false (plans/Runtime-Config.md 3.2); off by default, and turning it off keeps the port. port: the port it
+        true or false (plans/Runtime-Config.md 3.2, 3.9); on by default, beside HTTPS the one other way in, so an
+        administrator can reach a server whose HTTPS is off, and turning it off keeps the port. port: the port it
         binds when on, 2222 (0 is a port of the kernel's choosing; an empty port is refused: write enabled="false"). host:
-        the address to bind, this machine only by default. host-key: the base64 of a 32-byte Ed25519 seed (generated into runtime/.env as
+        the address to bind, every address by default (0.0.0.0; the dev conf keeps a dev instance on 127.0.0.1). The
+        access below decides who gets in; each user's SSH_* permissions decide what they may do. host-key: the base64 of a 32-byte Ed25519 seed (generated into runtime/.env as
         moqui_conf__ssh_server__host_key) or an OpenSSH private key. public-host and public-port: the SSH host and port
         git clone URLs show; the webroot webapp's http-host and port when empty. sftp-root: the resource location SFTP serves
         (runtime, file, component or dbresource); sftp-max-file: the largest file it takes, in bytes. max-sessions: the
@@ -1261,7 +1277,7 @@
         applies to the next connection, login or channel. The host key is read again at each bind, sftp-root at
         the first start.
     -->
-    <ssh-server enabled="false" port="2222" host="127.0.0.1" host-key="CHANGEME" public-host=""
+    <ssh-server enabled="true" port="2222" host="0.0.0.0" host-key="CHANGEME" public-host=""
             public-port="" sftp-root="runtime://sftp" sftp-max-file="268435456" max-sessions="8"
             max-sessions-per-user="4" max-sessions-per-source="4" max-dialog-sessions="4"
             max-dialog-sessions-per-source="2" git-password-auth="false" git-any-account="false" access="open"

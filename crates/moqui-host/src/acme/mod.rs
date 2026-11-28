@@ -33,7 +33,9 @@
 //! **The challenge-only listener.** A node with no certificate at all does not start its HTTPS listener (a name with no
 //! certificate gets no HTTPS). Once a name is set up here, the listener starts ([`Acme::want`], `crate::http`'s late
 //! bind): it answers `acme-tls/1` for a name with a challenge open and refuses every other handshake until a certificate
-//! is there.
+//! is there. An instance that is not a dev one has a certificate from its first start, the self-signed one it makes
+//! (plans/Runtime-Config.md §3.3), so its listener serves from the start, answers the challenges the same way, and
+//! serves a name's own certificate in place of the self-signed one once the order has written it.
 
 mod challenge;
 pub(crate) mod check;
@@ -92,6 +94,8 @@ pub(crate) enum HttpsState {
     StandingBy,
     /// Bound, answering ACME's challenges alone until a certificate is there.
     AcmeOnly,
+    /// Bound and serving the self-signed certificate alone, to every name, until one is installed or set up with ACME.
+    SelfSigned,
     /// Bound and serving.
     Serving,
     /// On, but its start failed (its port held by another, say).

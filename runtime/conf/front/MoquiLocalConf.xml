@@ -56,6 +56,12 @@
         Edge Node (This node's cluster) or on the front's Edge Clients › Clients; the front sends it no new work and its
         /health answers 503. Draining the only live member takes the pairing's names offline at the front. -->
 
+    <!-- SSH on this machine only (the default conf binds every address, plans/Runtime-Config.md §3.9): the SSH tunnel
+        from the front and its edge members is served in process, so a member opens no inbound port for it (plans/Sealed-Secrets.md §3.9). A
+        member on cluster-member@transport="ssh" sets ssh-server@host in .env to its private address, which the other
+        members reach. -->
+    <ssh-server host="127.0.0.1"/>
+
     <!-- XMPP clients come through the front's ports and the WebSocket (plans/Runtime-Config.md §3.2: with
         xmpp-server@enabled true, 5222 and 5223 open unless written empty). To open a member's own ports, set them to the
         front's numbers, which Chat apps shows. -->

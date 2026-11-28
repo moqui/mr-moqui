@@ -26,9 +26,22 @@ The listener starts with the server when `smtp-server@enabled` is true. The sett
 in the environment or `runtime/.env`), and the others are changed in a runtime or component conf, such as
 `<smtp-server max-message-size="52428800"/>`.
 
+They apply while the server runs (plans/Runtime-Config.md RC8): from System › Conf › Services and ports, System › Conf,
+`systemctl reload moqui` or a setting a service sets. The switch starts and stops the listener; a new `listen-port`,
+`listen-host`, `protocol` or STARTTLS certificate (`starttls`, the `tls-cert-file` pair, or the `runtime/cert` one found
+by `hostname`) binds it again; every other setting applies to the next connection, and a session keeps the settings it
+started with. Turned off or moved, the listener takes no new connection at once and answers its open sessions
+`421 4.3.2` 5 seconds later (at once with "end connections now"), so the gateway queues the mail and sends it again. On
+but missing what it needs (no `allowed-addresses` outside internet mode, a `protocol` that is neither, `require-tls`
+without `starttls`), it is a Failed row on System Home naming it. A STARTTLS certificate that does not load fails the
+start: with nothing running the row is Failed; with a bind running, that bind is kept, taking the settings that apply
+in place, and its row says the new one did not bind, that STARTTLS is not offered there and that `require-tls` is not
+in force, so no mail is refused with `530`. The kept bind is not closed to try the certificate again every 30 seconds:
+that waits for another change of the settings that bind, or a turn on or change asked from Services and ports.
+
 | Property or attribute | Default | |
 | --- | --- | --- |
-| `smtp-server@enabled` | `false` | The listener's switch: `true` starts it with the server, on its port. |
+| `smtp-server@enabled` | `false` | The listener's switch: `true` starts it, on its port, with the server or while it runs; `false` stops it. |
 | `smtp-server@listen-port` | `2525` | The port the gateway delivers to. Use a port above 1024: the gateway, not mr-moqui, has port 25. |
 | `smtp-server@listen-host` | `127.0.0.1` | The address to listen on: loopback for a gateway on the same host, the WireGuard or private address for a remote one. |
 | `smtp-server@allowed-addresses` | empty | The gateway's addresses, IPs and CIDRs separated by commas (`127.0.0.1`, `10.8.0.1`, `fd00::/8`). Every other address gets `554` at connect. **Empty does not start the listener**, so it never takes mail from everyone. |
@@ -43,7 +56,7 @@ in the environment or `runtime/.env`), and the others are changed in a runtime o
 | `smtp-server` `command-timeout` | `300` | Seconds for each command line and each chunk of data. |
 | `smtp-server` `session-timeout` | `1800` | Seconds for a whole connection. |
 | `smtp-server` `protocol` | `smtp` | `lmtp` for LMTP (RFC 2033): the gateway says `LHLO`, and after the data the listener answers once for each recipient, so a store that fails for one account is retried for that recipient only (see below). |
-| `smtp-server` `starttls` | `false` | Offer STARTTLS (RFC 3207). The certificate is the `smtp-server@tls-cert-file` pair, else the one in `runtime/cert` for the name the gateway asks for (SNI), else for `smtp-server@hostname`, else `default` (the layouts of the HTTPS listener: `<domain>.crt` and `.key`, certbot's `<domain>/fullchain.pem` and `privkey.pem`, mkcert's; renewals picked up without a restart). **With no certificate the listener does not start.** |
+| `smtp-server` `starttls` | `false` | Offer STARTTLS (RFC 3207). The certificate is the `smtp-server@tls-cert-file` pair, else the one in `runtime/cert` for the name the gateway asks for (SNI), else for `smtp-server@hostname`, else `default` (the layouts of the HTTPS listener: `<domain>.crt` and `.key`, certbot's `<domain>/fullchain.pem` and `privkey.pem`, mkcert's; renewals picked up without a restart). **With no certificate the listener does not start**; asked for while it runs, the bind it had is kept, with no STARTTLS (see above). |
 | `smtp-server` `require-tls` | `false` | Refuse `MAIL` before STARTTLS with `530 5.7.0`, so mail never crosses the link in the clear. Needs `starttls`. |
 | `smtp-server@tls-cert-file`, `smtp-server@tls-key-file` | empty | The certificate (with its chain) and private key PEM files, absolute or under the runtime directory (`runtime://` works too); both or neither. Read again when they change. |
 | `smtp-server` `chunking` | `true` | CHUNKING (RFC 3030): `BDAT n [LAST]`, the chunk taken as it is (no dot-stuffing). |
@@ -183,7 +196,9 @@ A local server behind a firewall gets its mail through its edge node ([Run-Deplo
 [plan](../../plans/archive/Edge-Node.md) §5.4). The local node then runs no listener of its own for the internet: the edge node
 takes the mail and queues each message for it over the link, and the local node delivers it as this listener would.
 `RCPT TO` is answered on the edge node from the local node's accounts, replicated to it, so an unknown address is refused
-while the local node is away too.
+while the local node is away too. The edge node's offer, its Hello at each new link and the wizard's mail check say
+whether it takes mail as its listener runs now, so turning the listener on or off there reaches the local node without
+a restart (a link made before keeps its Hello's areas until it links again).
 
 - **The MTA in moqui** (E5b, the default on an edge node: `moqui_conf__mail_delivery__mta=moqui` in
   [`conf/edge/MoquiEdgeConf.xml`](../../runtime/conf/edge/MoquiEdgeConf.xml)). The edge node takes port 25 itself and

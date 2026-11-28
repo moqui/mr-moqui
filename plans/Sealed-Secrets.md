@@ -424,8 +424,10 @@ On every instance, start refuses an empty `crypt-pass` while an entity has `encr
   `entity-facade@crypt-pass-old` keeps its sentinel on purpose, and S1 skips such an alternate;
 - the tarpits off for screens, transitions, services or REST paths (entities and Git repositories ship with theirs
   off);
-- a public bind with no TLS and no believed proxy, judged from what is bound and which certificates are loaded, since
-  the HTTPS listener stands by while `runtime/cert` is empty.
+- a public bind with no TLS and no believed proxy, judged from what is bound and which certificates are loaded: plain
+  HTTP is off by default and HTTPS serves a self-signed certificate while `runtime/cert` has none of its own
+  (Runtime-Config §3.3, §3.9), so this is plain HTTP turned on at a public address with no proxy believed, which
+  System Home lists under Needs attention today.
 
 On a production instance `create#InitialAdminAccount` answers only a loopback caller. That is a check in the service,
 not at start: today it is `anonymous-all`, guarded only by "no account yet".
@@ -438,7 +440,9 @@ What is not built, not bound or not reachable cannot be attacked. Apply these in
    BOSS node without phones, chat or mail hosting leaves out `ssh`, `sip`, `xmpp`, `rtc`, `inbound-smtp`, `channels`
    and `devtools`.
 2. **Bind less.** Every optional listener stays off until it is enabled (its `enabled` switch, plans/Runtime-Config.md
-   §3.2). This is the default now; a test keeps it so.
+   §3.2). This is the default now: a server opens HTTPS (8443) and SSH (2222) and nothing else, plain HTTP and the
+   dedicated gRPC port included, and the cluster port opens only while there is a cluster (Runtime-Config §3.9). The
+   test `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
 3. **Split by role.** Only PASS or the edge node faces the internet. BOSS dials out to it and opens no inbound port
    ([Edge-Node](archive/Edge-Node.md)).
 4. **One public port.** A reverse proxy on 443, with `webapp-list/webapp[webroot]@trusted-proxies` set. The cluster port stays on a private
@@ -589,7 +593,7 @@ Each phase is done when its regression tests pass, `./moq test-framework` passes
 | **S9** | Unsafe production starts (§3.8); an empty `crypt-pass` while an entity has `encrypt="true"` fields is refused on every instance | Unsafe settings | One test for each refusal; a default production start, with `entity-facade@crypt-pass-old` at its sentinel, is not refused (regression) |
 | **S10** | Outside review of the design and of `crypto.rs`, the keyring and the seal code; publish the result in `docs/security/` | Trust you can check | – |
 | **S11** | `kms` and `transit` methods, with a manager's transit for the instances it manages ([Vault-Instances](archive/Vault-Instances.md) M6) | Root key held on the host | Unseal by each method against a stub (regression) |
-| **S12** | Less attack surface (§3.9): `moqui operator surface`; a test that every optional listener is off by default | Unneeded surface | The default conf binds no optional listener; the report names each bound listener (regression) |
+| **S12** | Less attack surface (§3.9): `moqui operator surface`; a test that every optional listener is off by default | Unneeded surface | The default conf binds no optional listener; the report names each bound listener (regression). Built in part with [Runtime-Config](Runtime-Config.md) RC4 and RC7: the listener part of the report (`moqui operator listeners`, `surface` the same until the rest is added) and the test `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) |
 | **S13** | Access (§3.10): the secret access map, the dated authorization history, the decrypt log with HMAC'd values, the use log of secret handles, fail-closed `audit="required"`, the Access report screen | Not knowing who can read or did read a secret | A decrypt writes one line with no value, and two users who read one cached row write two lines; a hot-path field is counted, not logged line by line; a handle use is counted; with the log store down an `audit="required"` decrypt fails and other decrypts leave a gap row; an artifact rule changed with no change of membership shows on its date; the map names a user who gains the permission and drops one who loses it, as of each date; a user without `ADMIN_ACCESS_VIEW` is refused (regression) |
 | **S14** | Key inventory and rotation (§3.11): current and previous for every generated key, `operator rotate`, the Keys screen with its write counts, emergency rotation | Keys that cannot be rotated without an outage | For each signing key: a value signed by the previous version is accepted until it expires; emergency rotation refuses it at once and ends every session. For each encryption key: emergency rotation leaves every row readable; a device store opens after `chat@store-key-secret` rotates; a backup made before a rotation restores and reads (regression) |
 | **S15** | Incident response (§3.12): `revoke#AllAccess`, the alerts, the runbook | No way to contain and scope a breach | `revoke#AllAccess` ends every credential kind of §3.12 and pauses jobs (regression). A tabletop run of the runbook on a scratch server (acceptance, by hand) |

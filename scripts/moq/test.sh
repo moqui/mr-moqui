@@ -197,9 +197,8 @@ framework_suites() {
     if [ ${#server[@]} -gt 0 ]; then
         suite "moqui test (framework)" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" -- "${server[@]}" --workers "$TEST_WORKERS"
     fi
-    # SSH off as on a demo server: the dev conf turns it on, and a runtime conf outranks the demo component's own
-    suite "moqui test demo" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false \
-        -D moqui_conf__ssh_server__enabled=false demo
+    # SSH off as on a demo server: the demo component turns it off, and the dev conf sets only its host
+    suite "moqui test demo" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false demo
     # the binary is built by now. Offline specs open no server; --serve runs the suites that declare one.
     suite "moqui test-client webroot --offline" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- webroot --offline
     suite "moqui test-client runtime/$DEV_SET/dev-aide --offline" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" \
@@ -377,7 +376,7 @@ accept_suites() {
         in_names "$name" || continue
         [ -z "$ACCEPT_SPECS" ] || has_spec_file test/acceptance "$name" || continue
         server+=("$name")
-        [ "$name" != demo ] || demo=(-D demo_disabled=false -D moqui_conf__ssh_server__enabled=false)
+        [ "$name" != demo ] || demo=(-D demo_disabled=false)
     done < <(spec_components test/acceptance "${COMPONENT_SETS[@]}")
     while IFS= read -r name; do
         in_names "$name" || continue

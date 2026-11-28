@@ -27,6 +27,8 @@
 //!   STARTTLS port; that node's `xmpp-server@domain` while its `xmpp-server@enabled` is true), which ends the TLS (§5.4). The edge node reads only that, sees no stanza,
 //!   and channel binding works as on the local node's own ports. An all-in-one node's own XMPP ports do the same for
 //!   its pairings' domains ([`xmpp_to_pairing`]), so one pair of ports serves every domain.
+//! - The conf's ports above are the listener registry's "Edge tunnels" entry's, opened, closed and moved while the
+//!   server runs, each with a stop of its own ([`ConfTunnels`], `crate::listeners`, plans/Runtime-Config.md RC8).
 //! - **A port per pairing** ([`watch_rows`], E16): each `moqui.edge.EdgePort` row, an SSH or XMPP port whose
 //!   connections go to its pairing only, opened and closed as the System app sets the rows.
 //! - **SMTP on a front node** ([`super::TUNNEL_SMTP`], plans/Edge-Node2.md §4.7, E19): an `EdgePort` row of kind `smtp`,
@@ -63,7 +65,7 @@ use super::{
 const MAX_SMTP_TUNNELS: usize = 128;
 /// XMPP client connections piped at once, STARTTLS and direct TLS together. Clients stay connected, so this is a good
 /// part of what a link may hold (768 tunnels and WebSockets); the local node's own limits apply behind it.
-const MAX_XMPP_TUNNELS: usize = 256;
+pub(crate) const MAX_XMPP_TUNNELS: usize = 256;
 
 /// Open a tunnel of `kind` down `node`'s link for `client`, to the member of its pool the client's address chooses, or
 /// to `member` alone (an edge member's link name, plans/Edge-Node2.md §4.7).
@@ -377,35 +379,38 @@ pub(crate) struct TunnelPort {
     pub(crate) permits: Arc<tokio::sync::Semaphore>,
 }
 
-/// The edge node's tunnel ports from its settings: SSH to the one active pairing (at most `max_ssh_tunnels` at once),
-/// and XMPP's STARTTLS and direct TLS ports, each connection by the XMPP domain it names (at most [`MAX_XMPP_TUNNELS`]
-/// at once, the two together). All of them also count toward the link's own limit of tunnels
-/// (`accept::MAX_TUNNELS_PER_NODE`). The ports of one pairing each are `EdgePort` rows ([`watch_rows`]).
-pub(crate) fn ports(config: &super::EdgeConfig) -> Vec<TunnelPort> {
-    let mut ports = Vec::new();
-    if let Some(bind) = config.ssh_tunnel {
-        ports.push(TunnelPort {
-            kind: TUNNEL_SSH,
-            bind,
-            route: PortRoute::OnlyPairing,
-            permits: Arc::new(tokio::sync::Semaphore::new(config.max_ssh_tunnels.max(1))),
-        });
-    }
-    let xmpp_permits = Arc::new(tokio::sync::Semaphore::new(MAX_XMPP_TUNNELS));
-    for (kind, bind) in [
-        (TUNNEL_XMPP, config.xmpp_tunnel),
-        (TUNNEL_XMPPS, config.xmpp_tls_tunnel),
-    ] {
-        if let Some(bind) = bind {
-            ports.push(TunnelPort {
-                kind,
-                bind,
-                route: PortRoute::ByDomain,
-                permits: Arc::clone(&xmpp_permits),
-            });
-        }
-    }
+/// What the edge node's conf tunnel ports are opened with (plans/Runtime-Config.md RC8): [`super::start`] makes it on a
+/// node that takes links, and the listener registry's "Edge tunnels" entry opens and closes each port with it while the
+/// server runs: SSH to the one active pairing (at most `max_ssh_tunnels` at once), and XMPP's STARTTLS and direct TLS
+/// ports, each connection by the XMPP domain it names (at most [`MAX_XMPP_TUNNELS`] at once, the two together). All of
+/// them also count toward the link's own limit of tunnels (`accept::MAX_TUNNELS_PER_NODE`). The ports of one pairing
+/// each are `EdgePort` rows ([`watch_rows`]).
+#[derive(Clone)]
+pub(crate) struct ConfTunnels {
+    pub(crate) server: Arc<EdgeServer>,
+    /// The web protection, which admits each connection first.
+    pub(crate) guard: Arc<crate::guard::Guard>,
+    pub(crate) factory: Weak<ExecutionContextFactory>,
+}
+
+/// The conf tunnel ports that run now, by kind, as the listener registry's entry last opened them: what the offer names
+/// ([`conf_port`]). A factory extension.
+#[derive(Default)]
+struct ConfPorts(std::sync::Mutex<Vec<(&'static str, SocketAddr)>>);
+
+/// Keep the conf tunnel ports that run now on `factory`, for the offer.
+pub(crate) fn set_conf_ports(factory: &ExecutionContextFactory, ports: Vec<(&'static str, SocketAddr)>) {
+    *moqui_lib::sync::lock(&factory.extension(|_| ConfPorts::default()).0) = ports;
+}
+
+/// The conf tunnel port of `kind` that runs now on `factory`, none while it is off.
+pub(crate) fn conf_port(factory: &ExecutionContextFactory, kind: &str) -> Option<SocketAddr> {
+    let ports = factory.extension_if_present::<ConfPorts>()?;
+    let ports = moqui_lib::sync::lock(&ports.0);
     ports
+        .iter()
+        .find(|(running, _)| *running == kind)
+        .map(|(_, address)| *address)
 }
 
 /// The tunnel kind of a row's `tunnelKind`.
@@ -415,13 +420,24 @@ fn row_kind(kind: &str) -> Option<&'static str> {
         .find(|known| *known == kind)
 }
 
+/// The hosts a row's port listens on, by its kind ([`row_bind`]).
+const ROW_HOSTS: [&str; 3] = ["edge@ssh-tunnel-host", "edge@smtp-tunnel-host", "edge@xmpp-host"];
+
+/// The hosts the rows' ports listen on now: a change of one, while the server runs, binds those ports again there.
+fn row_hosts() -> Vec<String> {
+    ROW_HOSTS
+        .iter()
+        .map(|name| moqui_core::context::conf_env::setting_or_property(name))
+        .collect()
+}
+
 /// Where a row's port listens: on `edge@ssh-tunnel-host` for SSH, `edge@smtp-tunnel-host` for SMTP and
 /// `edge@xmpp-host` for XMPP, every address while it is empty.
 fn row_bind(kind: &str, port: u16) -> Result<SocketAddr, String> {
     let host_name = match kind {
-        TUNNEL_SSH => "edge@ssh-tunnel-host",
-        TUNNEL_SMTP => "edge@smtp-tunnel-host",
-        _ => "edge@xmpp-host",
+        TUNNEL_SSH => ROW_HOSTS[0],
+        TUNNEL_SMTP => ROW_HOSTS[1],
+        _ => ROW_HOSTS[2],
     };
     let host = moqui_core::context::conf_env::setting_or_property(host_name);
     let ip = match host.trim() {
@@ -439,9 +455,11 @@ const ROWS_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The `EdgePort` rows' listeners (plans/Edge-Node2.md §4.10 Ports, E16), until the listeners stop: read at start,
 /// again within a second of a change on this node (`moqui_core::edge::ports::changed`, and once more two seconds
-/// after, for the change's commit), when the host table's active pairings change, and every [`ROWS_EVERY`]. A row's
-/// port listens while the row is there and its pairing is active, and goes down that pairing's link only; a row
-/// removed or changed, or its pairing revoked, closes its listener and its connections (the row stays, for a re-pair).
+/// after, for the change's commit), when the host table's active pairings change, when a host the ports listen on
+/// changes (`edge@ssh-tunnel-host`, `edge@smtp-tunnel-host`, `edge@xmpp-host`, which apply while the server runs), and
+/// every [`ROWS_EVERY`]. A row's port listens while the row is there and its pairing is active, and goes down that
+/// pairing's link only; a row removed or changed, or its pairing revoked, closes its listener and its connections (the
+/// row stays, for a re-pair), and a port whose host changed binds again on the new one.
 /// A port that does not bind is logged and tried again at the next read; what each does is reported for
 /// `get#EdgePorts`.
 pub(crate) fn watch_rows(
@@ -451,10 +469,11 @@ pub(crate) fn watch_rows(
 ) {
     let server = Arc::clone(server);
     tokio::spawn(async move {
-        let mut running: HashMap<u16, (EdgePort, tokio::sync::watch::Sender<bool>)> = HashMap::new();
+        let mut running: HashMap<u16, RowPort> = HashMap::new();
         let mut states: BTreeMap<u16, PortState> = BTreeMap::new();
         let mut seen = None;
         let mut last_active: Vec<String> = Vec::new();
+        let mut last_hosts = row_hosts();
         let mut again: Option<std::time::Instant> = None;
         let mut read_at: Option<std::time::Instant> = None;
         let mut failing = false;
@@ -466,11 +485,14 @@ pub(crate) fn watch_rows(
             let now = std::time::Instant::now();
             // the host table's active pairings, which pairing, revoking and unpairing load again
             let active = server.hosts.active();
+            let hosts = row_hosts();
             let due = seen != Some(generation)
                 || active != last_active
+                || hosts != last_hosts
                 || again.is_some_and(|at| now >= at)
                 || read_at.is_none_or(|at| now.duration_since(at) >= ROWS_EVERY);
             if due {
+                last_hosts = hosts;
                 again = (seen.is_some() && seen != Some(generation)).then(|| now + std::time::Duration::from_secs(2));
                 seen = Some(generation);
                 read_at = Some(now);
@@ -508,6 +530,10 @@ pub(crate) fn watch_rows(
     });
 }
 
+/// A row's port while it listens: its row, the address its host gave it, and its stop, which closes it and its
+/// connections when it drops.
+type RowPort = (EdgePort, SocketAddr, tokio::sync::watch::Sender<bool>);
+
 /// Open and close the row listeners to match `rows`, keeping what each does in `states`.
 fn reconcile(
     server: &Arc<EdgeServer>,
@@ -515,22 +541,32 @@ fn reconcile(
     factory: &Weak<ExecutionContextFactory>,
     rows: Vec<EdgePort>,
     active: &[String],
-    running: &mut HashMap<u16, (EdgePort, tokio::sync::watch::Sender<bool>)>,
+    running: &mut HashMap<u16, RowPort>,
     states: &mut BTreeMap<u16, PortState>,
 ) {
     // a revoked pairing's rows stay, for a re-pair, but take no connection
     let (rows, idle): (Vec<EdgePort>, Vec<EdgePort>) =
         rows.into_iter().partition(|row| active.contains(&row.paired_node_id));
-    running.retain(|port, (row, _)| {
-        let kept = rows.contains(row);
-        if !kept {
+    running.retain(|port, (row, bound, _)| {
+        if !rows.contains(row) {
             tracing::info!(
                 "Edge port {port} ({}, local node {}) is closed",
                 row.tunnel_kind,
                 row.paired_node_id
             );
+            return false;
         }
-        kept
+        // its host changed while the server runs: it binds again on the new one below
+        let now = row_kind(&row.tunnel_kind).map(|kind| row_bind(kind, *port));
+        let same = matches!(now, Some(Ok(now)) if now == *bound);
+        if !same {
+            tracing::info!(
+                "Edge port {port} ({}, local node {}) is closed to bind again: its host changed",
+                row.tunnel_kind,
+                row.paired_node_id
+            );
+        }
+        same
     });
     states.retain(|port, _| rows.iter().any(|row| row.port == *port));
     for row in idle {
@@ -570,11 +606,17 @@ fn reconcile(
                     route: PortRoute::Pairing(Arc::from(row.paired_node_id.as_str())),
                     permits: Arc::new(tokio::sync::Semaphore::new(max)),
                 };
-                let address = listen(server, port, Arc::clone(guard), factory.clone(), Some(stopped))?;
-                Ok((address, stop))
+                let address = listen(
+                    server,
+                    port,
+                    Arc::clone(guard),
+                    factory.clone(),
+                    PortStop::both(stopped),
+                )?;
+                Ok((bind, address, stop))
             });
         match started {
-            Ok((address, stop)) => {
+            Ok((bind, address, stop)) => {
                 tracing::info!(
                     "Edge port {address} ({}) goes to local node {}",
                     row.tunnel_kind,
@@ -587,7 +629,7 @@ fn reconcile(
                         error: String::new(),
                     },
                 );
-                running.insert(row.port, (row, stop));
+                running.insert(row.port, (row, bind, stop));
             }
             Err(error) => {
                 if states.get(&row.port).is_none_or(|state| state.error != error) {
@@ -662,38 +704,81 @@ pub(super) async fn stopped(
     }
 }
 
+/// What stops a tunnel port (plans/Runtime-Config.md RC8): its accept loop when `accept` turns true (or the listeners
+/// stop), its connections when `connections` does; with `held`, what counts them while they last, for a stop that
+/// waits for them (a conf port's, which the listener registry drains).
+pub(crate) struct PortStop {
+    pub(crate) accept: tokio::sync::watch::Receiver<bool>,
+    pub(crate) connections: tokio::sync::watch::Receiver<bool>,
+    pub(crate) held: Option<Arc<crate::held::Held>>,
+}
+
+impl PortStop {
+    /// One signal for the loop and its connections: an `EdgePort` row's port, closed at once with its row.
+    fn both(stop: tokio::sync::watch::Receiver<bool>) -> Self {
+        Self {
+            accept: stop.clone(),
+            connections: stop,
+            held: None,
+        }
+    }
+}
+
 /// Listen on `port`'s address and pipe each connection down a linked node's tunnel of its kind, until the listeners
-/// stop (or, with `stop`, the port's row goes). `guard`, the web protection, admits each connection first (its deny
-/// and exempt rules, bans and per-client limit), and refuses it once its node is known when that node banned the
-/// client ([`banned_by_node`]). The node is the port's route's: the one active pairing, the pairing
-/// whose XMPP domain the connection names (what was read for it goes first, then both ways; an all-in-one node's own
-/// domain is served by its own XMPP server), or the row's pairing. The bound address, or why it did not bind.
+/// stop or `stop` says so. `guard`, the web protection, admits each connection first (its deny and exempt rules, bans
+/// and per-client limit), and refuses it once its node is known when that node banned the client ([`banned_by_node`]).
+/// The node is the port's route's: the one active pairing, the pairing whose XMPP domain the connection names (what was
+/// read for it goes first, then both ways; an all-in-one node's own domain is served by its own XMPP server), or the
+/// row's pairing. The bound address, or why it did not bind. Called within a runtime, whose task it spawns.
 pub(crate) fn listen(
     server: &Arc<EdgeServer>,
     port: TunnelPort,
     guard: Arc<crate::guard::Guard>,
     factory: Weak<ExecutionContextFactory>,
-    stop: Option<tokio::sync::watch::Receiver<bool>>,
+    stop: PortStop,
 ) -> Result<SocketAddr, String> {
+    let listener = bind_port(port.bind)
+        .map_err(|err| format!("the edge {} tunnel could not bind {}: {err}", port.kind, port.bind))?;
+    Ok(serve_port(server, listener, port, guard, factory, stop))
+}
+
+/// Bind a tunnel port's address, within a runtime.
+pub(crate) fn bind_port(bind: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    std::net::TcpListener::bind(bind)
+        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+        .and_then(tokio::net::TcpListener::from_std)
+}
+
+/// [`listen`] on `listener`, bound already to `port`'s address: the address it is bound to.
+pub(crate) fn serve_port(
+    server: &Arc<EdgeServer>,
+    listener: tokio::net::TcpListener,
+    port: TunnelPort,
+    guard: Arc<crate::guard::Guard>,
+    factory: Weak<ExecutionContextFactory>,
+    stop: PortStop,
+) -> SocketAddr {
     let TunnelPort {
         kind,
         bind,
         route,
         permits,
     } = port;
-    let listener = std::net::TcpListener::bind(bind)
-        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
-        .and_then(tokio::net::TcpListener::from_std)
-        .map_err(|err| format!("the edge {kind} tunnel could not bind {bind}: {err}"))?;
     let address = listener.local_addr().unwrap_or(bind);
     let server = Arc::clone(server);
+    let PortStop {
+        accept,
+        connections,
+        held,
+    } = stop;
+    let looping = held.as_ref().map(|held| held.hold_loop());
     tokio::spawn(async move {
-        let ended = stopped(server.shutdown(), stop.clone());
+        let ended = stopped(server.shutdown(), Some(accept));
         tokio::pin!(ended);
         loop {
             let accepted = tokio::select! {
                 accepted = listener.accept() => accepted,
-                () = &mut ended => return,
+                () = &mut ended => break,
             };
             let (stream, remote) = match accepted {
                 Ok(pair) => pair,
@@ -712,9 +797,11 @@ pub(crate) fn listen(
                 tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
                 continue;
             };
-            let (server, route, factory, stop) = (Arc::clone(&server), route.clone(), factory.clone(), stop.clone());
+            let (server, route, factory) = (Arc::clone(&server), route.clone(), factory.clone());
+            let (stop, hold) = (connections.clone(), held.as_ref().map(|held| held.hold_connection()));
             let guard = Arc::clone(&guard);
             tokio::spawn(async move {
+                let _hold = hold;
                 let port = Port {
                     server: &server,
                     guard: &guard,
@@ -722,12 +809,15 @@ pub(crate) fn listen(
                     route: &route,
                     factory: &factory,
                 };
-                port.connection(stream, remote, stop).await;
+                port.connection(stream, remote, Some(stop)).await;
                 drop((permit, admitted));
             });
         }
+        // the port goes before the loop says it has
+        drop(listener);
+        drop(looping);
     });
-    Ok(address)
+    address
 }
 
 /// How long a client has to name its XMPP domain on a port of every domain.

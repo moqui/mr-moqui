@@ -12,19 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The entries of the Comms stage (plans/Runtime-Config.md §8.1, RC0): call media (with its TURN server), SIP, XMPP and
-//! SMTP, after the cluster so they register under its instance id, in that order. Each wraps today's start, which reads
-//! the conf, records its own startup report rows (off, skipped or failed included) and answers none when it does not
-//! run; a build without its feature has an `_off` start that records it as not built (SMTP's, here). None stops the
-//! boot. They stop
-//! as `ServeProcess` stopped them: XMPP, SIP, then call media before the factory (SIP's legs are in call media), and
-//! SMTP first after it.
+//! The entries of the Comms stage (plans/Runtime-Config.md §8.1, RC0): call media (with its TURN server), SIP and XMPP,
+//! after the cluster so they register under its instance id, in that order; SMTP, last of the stage, is live and has its
+//! own entry (`super::smtp`, RC8). Each here wraps today's start, which reads the conf, records its own startup report
+//! rows (off, skipped or failed included) and answers none when it does not run; a build without its feature has an
+//! `_off` start that records it as not built. None stops the boot. They stop as `ServeProcess` stopped them: XMPP, SIP,
+//! then call media before the factory (SIP's legs are in call media).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::startup::State;
 use moqui_lib::error::Error;
 
 use super::{Ctx, Listener, Stage, StopPhase, Wanted, Wrapped};
@@ -35,7 +32,6 @@ const CALL_MEDIA: &str = "Call media";
 const TURN: &str = "TURN";
 const SIP: &str = "SIP";
 const XMPP: &str = "XMPP";
-const SMTP: &str = "SMTP";
 
 /// Each wrapped start reads the conf and finds itself off.
 fn on() -> Wanted<(), ()> {
@@ -240,127 +236,5 @@ fn xmpp_address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
 
 #[cfg(not(feature = "xmpp"))]
 fn xmpp_address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
-    None
-}
-
-pub(crate) struct Smtp;
-
-impl Listener for Smtp {
-    type Bind = ();
-    type InPlace = ();
-    type Run = Wrapped<SmtpServer>;
-
-    fn name(&self) -> &'static str {
-        SMTP
-    }
-
-    fn stage(&self) -> Stage {
-        Stage::Comms
-    }
-
-    fn stop_phase(&self) -> StopPhase {
-        StopPhase::AfterFactory
-    }
-
-    /// First after the factory, before SSH and the cluster port, as today.
-    fn stop_rank(&self) -> u8 {
-        0
-    }
-
-    fn selectors(&self) -> &'static [&'static str] {
-        &[
-            "smtp-server@enabled",
-            "smtp-server@listen-port",
-            "smtp-server@allowed-addresses",
-        ]
-    }
-
-    fn wanted(&self, _ctx: &Ctx) -> Wanted<(), ()> {
-        on()
-    }
-
-    fn start(&self, ctx: &Ctx, _bind: &(), _in_place: &()) -> Result<Option<Self::Run>, Error> {
-        Ok(wrapped(ctx.factory, SMTP, start_smtp(ctx.factory), smtp_address))
-    }
-
-    fn overlaps(&self, _old: &(), _new: &()) -> bool {
-        true
-    }
-
-    fn target(&self, _bind: &()) -> Option<Target> {
-        None
-    }
-}
-
-#[cfg(feature = "inbound-smtp")]
-type SmtpServer = crate::smtp::SmtpServer;
-
-/// No SMTP listener in this build: never made.
-#[cfg(not(feature = "inbound-smtp"))]
-type SmtpServer = std::convert::Infallible;
-
-#[cfg(feature = "inbound-smtp")]
-fn smtp_address(server: &SmtpServer) -> Option<SocketAddr> {
-    Some(server.address())
-}
-
-#[cfg(not(feature = "inbound-smtp"))]
-fn smtp_address(server: &SmtpServer) -> Option<SocketAddr> {
-    match *server {}
-}
-
-/// The inbound SMTP listener while `smtp-server@enabled` is true. A listener that cannot start is logged and the server
-/// starts without it; an empty or bad `smtp-server@allowed-addresses` never starts one.
-#[cfg(feature = "inbound-smtp")]
-fn start_smtp(factory: &Arc<ExecutionContextFactory>) -> Option<SmtpServer> {
-    use moqui_core::startup::listener;
-    if let Some(busy) = crate::port_check::busy(crate::smtp::LISTENER) {
-        listener(factory, crate::smtp::LISTENER, State::Skipped(busy));
-        return None;
-    }
-    // a front node's port 25 is a TCP port to its pool, never this listener (plans/Edge-Node2.md §4.7)
-    let configured = moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        "smtp-server@enabled",
-    ));
-    if moqui_core::edge::front_refuses(factory, "smtp-server@enabled", configured) {
-        listener(factory, crate::smtp::LISTENER, State::off(moqui_core::edge::FRONT_ONLY));
-        return None;
-    }
-    match crate::smtp::start(factory) {
-        Ok(Some(server)) => {
-            listener(
-                factory,
-                crate::smtp::LISTENER,
-                State::On(format!("tcp {}", server.address())),
-            );
-            Some(server)
-        }
-        Ok(None) => {
-            listener(
-                factory,
-                crate::smtp::LISTENER,
-                State::off("smtp-server@enabled is false"),
-            );
-            None
-        }
-        Err(err) => {
-            tracing::error!("The SMTP listener did not start, the server starts without it: {err}");
-            listener(factory, crate::smtp::LISTENER, State::failed(err.message()));
-            None
-        }
-    }
-}
-
-/// No SMTP listener in this build: recorded as not built, as the other comms' `_off` starts record theirs.
-#[cfg(not(feature = "inbound-smtp"))]
-fn start_smtp(factory: &Arc<ExecutionContextFactory>) -> Option<SmtpServer> {
-    if moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        "smtp-server@enabled",
-    )) {
-        tracing::error!("smtp-server@enabled is true but this build has no SMTP listener (the inbound-smtp feature)");
-    }
-    moqui_core::startup::listener(factory, SMTP, State::NotBuilt);
     None
 }

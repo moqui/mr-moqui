@@ -140,6 +140,7 @@ async fn read_v1<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<SocketAd
 }
 
 /// A v2 PROXY header for a TCP connection from `source` to `destination`. A pair of mixed families is sent as IPv6.
+#[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn v2(source: SocketAddr, destination: SocketAddr) -> Vec<u8> {
     let mut header = V2_SIGNATURE.to_vec();
     // version 2, PROXY command

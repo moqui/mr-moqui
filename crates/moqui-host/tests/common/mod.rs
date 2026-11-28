@@ -483,11 +483,15 @@ pub fn start_with_conf_files_and_links(
 
 /// The listeners a test's server keeps closed unless the test names them (plans/Runtime-Config.md §8.2), by
 /// environment name and value: HTTPS, which the conf turns on at 8443, a port a running server holds, while a test
-/// binds HTTP on an address of its own.
-pub const TEST_LISTENERS_OFF: [(&str, &str); 1] = [(
-    "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
-    "false",
-)];
+/// binds HTTP on an address of its own; and SSH, which the conf turns on at 2222 on every address (§3.9), so parallel
+/// test servers would contend for it and each would open a port to the network.
+pub const TEST_LISTENERS_OFF: [(&str, &str); 2] = [
+    (
+        "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
+        "false",
+    ),
+    ("moqui_conf__ssh_server__enabled", "false"),
+];
 
 /// The cluster port of a test's server, unless the test names `cluster-member@listen` (plans/Runtime-Config.md §8.2,
 /// RC6): on, as before the switch, so a gate and the members a test starts beside it post to each other from their
@@ -495,10 +499,18 @@ pub const TEST_LISTENERS_OFF: [(&str, &str); 1] = [(
 /// The one test of `auto` names it (`it/cluster_port.rs`).
 pub const TEST_CLUSTER_LISTEN: (&str, &str) = ("moqui_conf__cluster_member__listen", "on");
 
-/// Set each of [`TEST_LISTENERS_OFF`], and [`TEST_CLUSTER_LISTEN`], the test has not set itself, by the properties it
-/// gave the gate or set before: called before each boot, after the test's own properties.
+/// The address of a test's SSH server, unless the test names `ssh-server@host` (plans/Runtime-Config.md §3.9): loopback,
+/// as the conf's default was before it became every address, so a test that turns SSH on is reached at an address its
+/// client trusts as this machine's and opens no port to the network.
+pub const TEST_SSH_HOST: (&str, &str) = ("moqui_conf__ssh_server__host", "127.0.0.1");
+
+/// Set each of [`TEST_LISTENERS_OFF`], [`TEST_CLUSTER_LISTEN`] and [`TEST_SSH_HOST`] the test has not set itself, by the
+/// properties it gave the gate or set before: called before each boot, after the test's own properties.
 pub fn listeners_off() {
-    for (name, value) in TEST_LISTENERS_OFF.into_iter().chain([TEST_CLUSTER_LISTEN]) {
+    let defaults = TEST_LISTENERS_OFF
+        .into_iter()
+        .chain([TEST_CLUSTER_LISTEN, TEST_SSH_HOST]);
+    for (name, value) in defaults {
         if moqui_lib::env::get_property(name).is_none() {
             moqui_lib::env::set_property(name, value);
         }

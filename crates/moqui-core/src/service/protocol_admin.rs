@@ -155,7 +155,12 @@ const TARGETS: [Target; 9] = [
     Target {
         key: "web.public",
         external: true,
-        hosts: &["webapp-list/webapp[webroot]@http-host"],
+        // the links' host: https-host first while they are https, as ExecutionContextFactory::webapp_link_https takes
+        // it, else http-host (target_address_by)
+        hosts: &[
+            "webapp-list/webapp[webroot]@https-host",
+            "webapp-list/webapp[webroot]@http-host",
+        ],
         ports: &[],
         default_port: "",
         enabled: None,
@@ -408,12 +413,23 @@ fn target_address_by(target: &Target, property: &dyn Fn(&str) -> String) -> Resu
     };
     let mut host = first_property(target.hosts);
     let port_text = if target.key == "web.public" {
-        let https = property("webapp-list/webapp[webroot]@https-enabled") == "true";
+        // the links' scheme: https-enabled, or https while the HTTPS listener is on and plain HTTP off, on its own port
+        // when the URLs name none (ExecutionContextFactory::webapp_link_https, plans/Runtime-Config.md §3.9)
+        let enabled = property("webapp-list/webapp[webroot]@https-enabled") == "true";
+        let switch = |name: &str| crate::context::conf_env::switch_on(&property(name));
+        let by_listeners = !enabled
+            && switch("webapp-list/webapp[webroot]@https-listen-enabled")
+            && !switch("webapp-list/webapp[webroot]@http-listen-enabled");
+        let https = enabled || by_listeners;
+        if !https {
+            host = property("webapp-list/webapp[webroot]@http-host");
+        }
         match first_property(if https {
             &["webapp-list/webapp[webroot]@https-port"]
         } else {
             &["webapp-list/webapp[webroot]@http-port"]
         }) {
+            port if port.is_empty() && by_listeners => property("webapp-list/webapp[webroot]@https-listen-port"),
             port if port.is_empty() => if https { "443" } else { "80" }.to_string(),
             port => port,
         }
@@ -617,6 +633,72 @@ mod tests {
         );
         let smtp = TARGETS.iter().find(|target| target.key == "smtp.listener").unwrap();
         assert_eq!(target_address_by(smtp, &conf("true")), Err("notConfigured"));
+    }
+
+    /// The public web address is where the links point (plans/Runtime-Config.md §3.9): https on its URL port when
+    /// `https-enabled` says so; https on the HTTPS listener's own port when the server listens only on HTTPS; http on
+    /// its URL port while plain HTTP is on.
+    #[test]
+    fn the_public_web_address_follows_the_links() {
+        let web = TARGETS.iter().find(|target| target.key == "web.public").unwrap();
+        let conf = |values: &[(&'static str, &'static str)]| {
+            let values = values.to_vec();
+            move |name: &str| {
+                values
+                    .iter()
+                    .find(|(selector, _)| name.ends_with(&format!("@{selector}")))
+                    .map_or_else(String::new, |(_, value)| (*value).to_string())
+            }
+        };
+        let host = ("http-host", "erp.example.test");
+        // https-host first while the links are https, http-host while they are http
+        let both = [
+            ("https-host", "secure.example.test"),
+            host,
+            ("https-listen-enabled", "true"),
+            ("http-listen-enabled", "false"),
+            ("https-listen-port", "8443"),
+        ];
+        assert_eq!(target_address_by(web, &conf(&both)).unwrap().0, "secure.example.test");
+        let both_plain = [
+            ("https-host", "secure.example.test"),
+            host,
+            ("http-listen-enabled", "true"),
+        ];
+        assert_eq!(
+            target_address_by(web, &conf(&both_plain)).unwrap().0,
+            "erp.example.test"
+        );
+        let only_https = [
+            host,
+            ("https-listen-enabled", "true"),
+            ("http-listen-enabled", "false"),
+            ("https-listen-port", "8443"),
+        ];
+        assert_eq!(
+            target_address_by(web, &conf(&only_https)),
+            Ok(("erp.example.test".to_string(), 8443))
+        );
+        let enabled = [
+            host,
+            ("https-enabled", "true"),
+            ("https-listen-enabled", "true"),
+            ("https-listen-port", "8443"),
+        ];
+        assert_eq!(
+            target_address_by(web, &conf(&enabled)),
+            Ok(("erp.example.test".to_string(), 443))
+        );
+        let plain = [
+            host,
+            ("https-listen-enabled", "true"),
+            ("http-listen-enabled", "true"),
+            ("http-port", "8080"),
+        ];
+        assert_eq!(
+            target_address_by(web, &conf(&plain)),
+            Ok(("erp.example.test".to_string(), 8080))
+        );
     }
 
     #[test]

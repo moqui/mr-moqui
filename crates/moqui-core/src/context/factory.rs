@@ -813,15 +813,16 @@ impl ExecutionContextFactory {
     }
 
     /// The root URL of a conf `webapp` for a render with no request: Java's `makeWebappHost` with no
-    /// web facade. `https://` and the https host and port when `https-enabled` is `true`, else `http://` and
-    /// the http ones; an empty host is `localhost`, and the default port is left out. Empty when the
+    /// web facade. `https://` and the https host and port when its links are https ([`Self::webapp_link_https`]), else
+    /// `http://` and the http ones; an empty host is `localhost`, and the default port is left out. Empty when the
     /// conf has no such webapp.
     pub fn webapp_root_url(&self, webapp_name: &str) -> String {
         self.webapp_root_url_for(webapp_name, None)
     }
 
-    /// [`webapp_root_url`](Self::webapp_root_url) with the scheme asked for: `Some(true)` is https when the webapp has
-    /// `https-enabled`, else http as Java's `makeWebappHost`; `Some(false)` is http; `None` follows `https-enabled`.
+    /// [`webapp_root_url`](Self::webapp_root_url) with the scheme asked for: `Some(true)` is https when the webapp's
+    /// links are https ([`Self::webapp_link_https`]), else http as Java's `makeWebappHost`; `Some(false)` is http;
+    /// `None` follows the links'.
     pub fn webapp_root_url_for(&self, webapp_name: &str, secure: Option<bool>) -> String {
         let conf = self.conf();
         let attr = |name: &str| {
@@ -832,16 +833,19 @@ impl ExecutionContextFactory {
         if conf.webapp_attr(webapp_name, "name").is_none() {
             return String::new();
         }
-        let https = attr("https-enabled") == "true" && secure != Some(false);
-        let (scheme, host, port, default_port) = if https {
-            ("https", attr("https-host"), attr("https-port"), "443")
+        let https = if secure == Some(false) {
+            None
         } else {
-            (
+            self.webapp_link_https(webapp_name)
+        };
+        let (scheme, host, port, default_port) = match https {
+            Some((host, port)) => ("https", host, port, "443"),
+            None => (
                 "http",
                 attr("http-host"),
                 crate::web::http_url_port(&attr("http-port")),
                 "80",
-            )
+            ),
         };
         let host = if host.is_empty() { "localhost".to_string() } else { host };
         if port.is_empty() || port == default_port {
@@ -849,6 +853,53 @@ impl ExecutionContextFactory {
         } else {
             format!("{scheme}://{host}:{port}")
         }
+    }
+
+    /// The https host and port of the links of a conf `webapp` when they are https (plans/Runtime-Config.md §3.9):
+    /// `https-enabled` true, with its `https-host` (else `http-host`) and `https-port` (empty for 443); or, when the
+    /// deployment left `https-enabled` false, the webroot webapp's listeners as they are now: its HTTPS listener's switch
+    /// on and its plain HTTP listener off (its switch, and while listeners run here its row), so an http:// link would
+    /// reach nothing, and the links are https on `https-port`, else the HTTPS listener's own port
+    /// (`https-listen-port`, 8443). None when they are http. Only the links: the redirect to https and the refusal of a
+    /// writing transition over http follow `https-enabled` alone ([`Self::webapp_https`]).
+    pub fn webapp_link_https(&self, webapp_name: &str) -> Option<(String, String)> {
+        let conf = self.conf();
+        let attr = |name: &str| {
+            conf.webapp_attr(webapp_name, name)
+                .map(|value| value.trim().to_string())
+                .unwrap_or_default()
+        };
+        let host = || {
+            let host = attr("https-host");
+            if host.is_empty() {
+                attr("http-host")
+            } else {
+                host
+            }
+        };
+        if attr("https-enabled") == "true" {
+            return Some((host(), attr("https-port")));
+        }
+        let switch = |name: &str| crate::context::conf_env::switch_on(&attr(name));
+        let http_running = || {
+            crate::listeners::control(self).is_some_and(|control| {
+                control.listeners().iter().any(|row| {
+                    row.name == crate::listeners::HTTP_SWITCH.name && matches!(row.state, crate::startup::State::On(_))
+                })
+            })
+        };
+        let follows_listeners = webapp_name == "webroot"
+            && switch("https-listen-enabled")
+            && !switch("http-listen-enabled")
+            && !http_running();
+        if !follows_listeners {
+            return None;
+        }
+        let port = match attr("https-port") {
+            port if port.is_empty() => attr("https-listen-port"),
+            port => port,
+        };
+        Some((host(), port))
     }
 
     /// The https host and port of a conf `webapp` whose `https-enabled` is `true`, either empty when the conf leaves

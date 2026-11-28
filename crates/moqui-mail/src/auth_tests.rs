@@ -486,3 +486,21 @@ fn a_dmarc_dns_error_is_a_temporary_error() {
     assert!(key_down("reject").temp_error);
     assert!(key_down("quarantine").temp_error);
 }
+
+/// A port is this node's own SMTP listener's while a bind of it is noted: a second bind of the same port (made before
+/// the first stops) keeps it noted when the first is forgotten, and once both are, a send there is mail elsewhere.
+#[test]
+fn a_listener_port_is_own_while_a_bind_of_it_is_noted() {
+    // a port no test binds, so the process-wide list is this test's for it
+    let port = 64_999;
+    assert!(!is_own_listener(port));
+    note_own_listener(port);
+    note_own_listener(port);
+    forget_own_listener(port);
+    assert!(is_own_listener(port), "the second bind still holds it");
+    forget_own_listener(port);
+    assert!(!is_own_listener(port));
+    // forgetting a port not noted changes nothing
+    forget_own_listener(port);
+    assert!(!is_own_listener(port));
+}

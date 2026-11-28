@@ -29,7 +29,8 @@ claimed it first. Isolation is reasonable, not multi-tenant: one operator, relat
   `xmpp-server@domain` and a `sip-server@domain` of its own, and a certificate in `cert/` for
   each passthrough name. Pairing and the wizard write the rest.
 
-Each conf's comments say what each setting does.
+Each conf's comments say what each setting does. A local node's conf keeps its SSH server on `127.0.0.1` (on every
+address by default): the edge node's SSH tunnel is served in process, so the node opens no inbound port.
 
 ## Commands
 

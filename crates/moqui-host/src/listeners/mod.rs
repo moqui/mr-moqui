@@ -27,7 +27,14 @@
 mod cluster;
 mod comms;
 pub(crate) mod control;
+#[cfg(feature = "edge")]
+mod edge;
 mod entry;
+#[cfg(feature = "inbound-smtp")]
+mod smtp;
+#[cfg(not(feature = "inbound-smtp"))]
+#[path = "smtp_off.rs"]
+mod smtp;
 #[cfg(feature = "ssh")]
 mod ssh;
 mod web;
@@ -68,6 +75,32 @@ const RETRY: &str = "retry";
 /// What ends a stopping listener's connections now, also once its stop has begun with a grace
 /// ([`Running::end_now`]).
 pub(crate) type EndNow = Arc<dyn Fn() + Send + Sync>;
+
+/// How long a stop the registry begins gives the connections: none for the process stop and "end connections now",
+/// as before the registry, a live stop its grace.
+#[cfg_attr(
+    not(any(test, feature = "ssh", feature = "inbound-smtp", feature = "edge")),
+    allow(dead_code)
+)]
+pub(crate) fn grace_of(how: StopHow) -> Option<Duration> {
+    match how {
+        StopHow::Process | StopHow::Now => None,
+        StopHow::Grace(grace) => Some(grace),
+    }
+}
+
+/// Whether a bind of `new` (a host and port) would collide with `old` while it is bound: the same port, not one of the
+/// kernel's choosing, on the same host or with either on every address; a host that is a name is taken to collide.
+#[cfg_attr(not(any(test, feature = "ssh", feature = "inbound-smtp")), allow(dead_code))]
+pub(crate) fn host_overlaps(old: (&str, u16), new: (&str, u16)) -> bool {
+    if old.1 != new.1 || old.1 == 0 {
+        return false;
+    }
+    match (old.0.parse::<std::net::IpAddr>(), new.0.parse::<std::net::IpAddr>()) {
+        (Ok(old), Ok(new)) => old == new || old.is_unspecified() || new.is_unspecified(),
+        _ => true,
+    }
+}
 
 /// The boot pass a listener starts in: other boot work sits between them (plans/Runtime-Config.md §3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +163,10 @@ pub(crate) enum Wanted<B, P> {
     On { bind: B, in_place: P },
     /// Off, with the setting that keeps it off.
     Off(String),
+    /// On, but missing or wrong in something it needs (plans/Runtime-Config.md §3.2: SMTP with no allowed addresses):
+    /// nothing runs, and its row is Failed naming it.
+    #[cfg_attr(not(any(test, feature = "inbound-smtp")), allow(dead_code))]
+    Failed(String),
     /// Configured but not tried: its port was busy at the start check. RC0's wrapped starts record it themselves.
     #[cfg_attr(not(test), allow(dead_code))]
     Skipped(String),
@@ -182,6 +219,12 @@ pub(crate) trait Listener: Send + 'static {
     /// Whether `new` would collide with `old` while both are bound (the same port, a wildcard and a specific address),
     /// so the old must stop before the new binds.
     fn overlaps(&self, old: &Self::Bind, new: &Self::Bind) -> bool;
+    /// Begin to stop `run` before `next` binds where they overlap ([`Listener::overlaps`]): all of it by default. A
+    /// listener of several ports stops only those `next` collides with, and its start takes over the rest (the edge
+    /// tunnels).
+    fn stop_for(&self, run: &mut Self::Run, how: StopHow, _next: &Self::Bind) {
+        run.begin_stop(how);
+    }
     /// What depends on it while it runs (the edge SSH tunnel, the cluster's SSH transport): turned off, it ends them
     /// too, which a pass after the start logs.
     fn dependents(&self, _ctx: &Ctx) -> Vec<String> {
@@ -231,6 +274,12 @@ pub(crate) trait Running<P>: Send {
     fn connections(&self) -> Option<usize> {
         None
     }
+    /// What of its bind did not open, when it runs with part of it (the edge tunnels, a port each): the registry keeps
+    /// it as its last error, and a later pass starts it again with the same bind, which takes over what runs and opens
+    /// the rest. None when all of it runs.
+    fn incomplete(&self) -> Option<String> {
+        None
+    }
     /// Whether it records its own startup report row as its state changes (HTTPS standing by, which binds and closes
     /// as ACME wants it): the registry then sets only the row's cause and never records [`Running::state`] over it.
     fn records_own_row(&self) -> bool {
@@ -274,8 +323,8 @@ impl<T: Send, P> Running<P> for Wrapped<T> {
 }
 
 /// The entries the boot starts through the registry, in their fixed order: SSH, the cluster port, call media (with
-/// TURN), SIP, XMPP and SMTP in the order they started before the registry, then HTTP, HTTPS and gRPC. The edge conf
-/// tunnels stay inside `edge_link::start` until RC8. HTTP on an address the caller named (`start_server`,
+/// TURN), SIP, XMPP and SMTP in the order they started before the registry, then on a node that takes edge links its
+/// conf tunnel ports (RC8), HTTP, HTTPS and gRPC. HTTP on an address the caller named (`start_server`,
 /// `moqui test --serve`) stops the start when it does not bind, as that caller asked for that port.
 pub(crate) fn add_boot_entries(registry: &Registry) {
     let named = matches!(registry.0.boot.bind, ListenBind::Address(_));
@@ -285,7 +334,13 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
     registry.add(comms::CallMedia);
     registry.add(comms::Sip);
     registry.add(comms::Xmpp);
-    registry.add(comms::Smtp);
+    registry.add(smtp::Smtp::new());
+    // the edge node's own ports, which only a node that takes links has (plans/Edge-Node2.md §4.3), by the role the
+    // edge link starts with (`edge_link::start`); first in the web stage, so a link HTTPS takes is told of them
+    #[cfg(feature = "edge")]
+    if moqui_core::edge::node_role_kind().takes_links() {
+        registry.add(edge::EdgeTunnels::default());
+    }
     registry.add(web::Http { named });
     registry.add(web::Https);
     #[cfg(feature = "grpc")]
@@ -367,6 +422,9 @@ pub(crate) struct Pass<'a> {
     may_start: bool,
     /// The listeners whose connections end at once when they stop.
     end_now: &'a [String],
+    /// A person asked for it (`Cause::Request`): it tries again a bind an overlapping rebind could not take
+    /// ([`entry`]), which another pass leaves alone so as not to close the bind kept in its place.
+    asked: bool,
     /// The text recorded as each changed row's cause: the pass's causes, joined.
     cause: String,
 }
@@ -568,6 +626,7 @@ impl Registry {
             boot: false,
             may_start: false,
             end_now: &[],
+            asked: false,
             cause: cause.to_string(),
         };
         let mut ranked: Vec<(u8, usize)> = entries
@@ -703,6 +762,7 @@ impl Inner {
             boot,
             may_start: !self.shutting_down.load(Ordering::SeqCst),
             end_now,
+            asked: causes.iter().any(|cause| matches!(cause, Cause::Request { .. })),
             cause: cause_text(causes),
         };
         let web = self.web();

@@ -588,6 +588,43 @@ fn a_live_agent_run_carries_only_the_llm_settings_of_the_dotenv() {
     );
 }
 
+/// `--serve` keeps HTTPS and SSH, which the conf turns on, closed unless the user named the switch or a port of each
+/// (plans/Runtime-Config.md §3.9): a named port or switch leaves that listener to the conf.
+#[cfg(feature = "embedded-postgres")]
+#[test]
+fn serve_closes_https_and_ssh_unless_named() {
+    let https = "webapp-list/webapp[webroot]@https-listen-enabled";
+    let ssh = "ssh-server@enabled";
+    assert_eq!(serve::switches_to_close(&|_: &str| false), [https, ssh]);
+    assert_eq!(
+        serve::switches_to_close(&|selector: &str| selector == "ssh-server@port"),
+        [https]
+    );
+    assert_eq!(serve::switches_to_close(&|selector: &str| selector == ssh), [https]);
+    let https_port = |selector: &str| selector == "webapp-list/webapp[webroot]@https-listen-port";
+    assert_eq!(serve::switches_to_close(&https_port), [ssh]);
+}
+
+/// `--serve` with SSH named on binds it on loopback unless the user named its host too (plans/Runtime-Config.md §3.9):
+/// the conf's default is every address.
+#[cfg(feature = "embedded-postgres")]
+#[test]
+fn serve_keeps_a_named_ssh_on_loopback_unless_its_host_is_named() {
+    let https = "webapp-list/webapp[webroot]@https-listen-enabled";
+    let none = |_: &str| false;
+    assert_eq!(
+        serve::ssh_host_to_set(&[https, "ssh-server@enabled"], &none),
+        None,
+        "closed"
+    );
+    assert_eq!(
+        serve::ssh_host_to_set(&[https], &none),
+        Some(("ssh-server@host", "127.0.0.1"))
+    );
+    let host = |selector: &str| selector == "ssh-server@host";
+    assert_eq!(serve::ssh_host_to_set(&[https], &host), None, "the user's host");
+}
+
 /// `--serve` sees a port or switch the user set in any spelling of its environment name, as the conf merge takes it.
 #[cfg(feature = "embedded-postgres")]
 #[test]

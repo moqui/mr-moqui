@@ -49,7 +49,9 @@ with the front as well, for its names, XMPP domain and ports.
   `git-server@lfs-token-key` too, as in [`../local-cluster/`](../local-cluster/README.md)), and once paired: `edge/node@url`,
   `edge/node@key`, `edge/node@pin`, `edge/node@id`, `edge/node@pairing`; with `edge` members also `front_node_*`; the
   PASS client lines the wizard writes (`edge/node@pass-client`, `pass-authority/client[edge]@sites`, `pass-authority/client[edge]@callback`).
-- **Each local member, its own**: `cluster-member@base-url`. Never copy `runtime/db`.
+- **Each local member, its own**: `cluster-member@base-url`. Never copy `runtime/db`. The local members' conf keeps
+  the SSH server on `127.0.0.1` (on every address by default): SSH comes down a member's link and is served in
+  process.
 
 ## DNS
 

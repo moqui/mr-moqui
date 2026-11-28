@@ -105,10 +105,12 @@ fn a_set_names_the_held_settings_however_spelled() {
     assert_eq!(set_selectors(&joined).collect::<Vec<_>>(), [HTTP_PORT, HTTP_BIND]);
 }
 
-/// HTTPS serves while a certificate loads, answers ACME alone while it wants the listener with none, and is off with
+/// HTTPS serves while a certificate loads, its own or the self-signed one alone (plans/Runtime-Config.md §3.3, so it
+/// serves at once rather than stand by), answers ACME alone while it wants the listener with none, and is off with
 /// neither, or by its switch, or with no TLS settings, or for a node reached in process only.
 #[test]
 fn https_follows_its_switch_the_certificates_and_acme() {
+    use crate::tls::Serves;
     let listen = |enabled: &str| crate::tls::Listen {
         enabled: moqui_core::context::conf_env::switch_on(enabled),
         port: "8443".to_string(),
@@ -120,29 +122,32 @@ fn https_follows_its_switch_the_certificates_and_acme() {
     };
     for acme in [false, true] {
         assert_eq!(
-            https_wanted(ip(), &listen("true"), Some(true), acme),
+            https_wanted(ip(), &listen("true"), Some(Serves::Certificates), acme),
             serving(HttpsMode::Serving),
             "a certificate serves, ACME or not"
         );
         assert_eq!(
-            https_wanted(ip(), &listen("false"), Some(true), acme),
-            Wanted::Off("webapp-list/webapp[webroot]@https-listen-enabled is false".to_string())
+            https_wanted(ip(), &listen("true"), Some(Serves::SelfSigned), acme),
+            serving(HttpsMode::SelfSigned),
+            "the self-signed certificate serves, ACME or not"
         );
+        for serves in [Serves::Certificates, Serves::SelfSigned, Serves::Nothing] {
+            assert_eq!(
+                https_wanted(ip(), &listen("false"), Some(serves), acme),
+                Wanted::Off("webapp-list/webapp[webroot]@https-listen-enabled is false".to_string())
+            );
+        }
         assert_eq!(
-            https_wanted(ip(), &listen("false"), Some(false), acme),
-            Wanted::Off("webapp-list/webapp[webroot]@https-listen-enabled is false".to_string())
-        );
-        assert_eq!(
-            https_wanted(Ok(None), &listen("true"), Some(true), acme),
+            https_wanted(Ok(None), &listen("true"), Some(Serves::Certificates), acme),
             Wanted::Off(IN_PROCESS.to_string())
         );
     }
     assert_eq!(
-        https_wanted(ip(), &listen("true"), Some(false), true),
+        https_wanted(ip(), &listen("true"), Some(Serves::Nothing), true),
         serving(HttpsMode::AcmeOnly)
     );
     assert_eq!(
-        https_wanted(ip(), &listen("true"), Some(false), false),
+        https_wanted(ip(), &listen("true"), Some(Serves::Nothing), false),
         Wanted::Off(crate::http::STANDBY.to_string())
     );
     let Wanted::Off(reason) = https_wanted(ip(), &listen("true"), None, true) else {
@@ -166,7 +171,8 @@ fn web_binds_overlap_on_one_port_by_address() {
 }
 
 /// HTTPS tells ACME what it does from what the registry knows, not from its row's words, which may carry a warning:
-/// bound, or waiting for ACME with no certificate, answers a challenge; off or failed does not.
+/// bound (serving its own certificate or the self-signed one), or waiting for ACME with no certificate, answers a
+/// challenge; off or failed does not.
 #[test]
 fn https_tells_acme_whether_it_answers_a_challenge() {
     use crate::acme::{Acme, HttpsState};
@@ -196,6 +202,7 @@ fn https_tells_acme_whether_it_answers_a_challenge() {
     assert_eq!(told(Now::Off(crate::http::STANDBY)), HttpsState::StandingBy);
     assert_eq!(told(Now::Running(&HttpsMode::AcmeOnly)), HttpsState::AcmeOnly);
     assert_eq!(told(Now::Running(&HttpsMode::Serving)), HttpsState::Serving);
+    assert_eq!(told(Now::Running(&HttpsMode::SelfSigned)), HttpsState::SelfSigned);
     assert_eq!(told(Now::Failed), HttpsState::Failed);
     assert_eq!(
         told(Now::Off("webapp-list/webapp[webroot]@https-listen-enabled is false")),

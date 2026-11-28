@@ -254,9 +254,10 @@ pub(crate) async fn listen(
     termination: Termination,
     ready: Sender<Result<ListenReport, String>>,
 ) -> Result<(), Error> {
-    // the certificates are an edge node's link's only when HTTPS serves at boot: with HTTPS off, or with no
-    // certificate (no certificate to pair with), the node takes no links until a restart; its listener, turned on or
-    // waiting for ACME, answers the web and ACME's challenges alone (plans/Runtime-Config.md §3.3)
+    // the certificates are an edge node's link's only when HTTPS serves one at boot that is not the self-signed one:
+    // with HTTPS off, or with no certificate to pair with (the self-signed one does not count), the node takes no links
+    // until a restart; its listener, turned on, serving the self-signed certificate or waiting for ACME, answers the
+    // web and ACME's challenges alone, and the link is never given the self-signed one (plans/Runtime-Config.md §3.3)
     let https_at_boot = moqui_core::context::conf_env::switch_on(
         &factory
             .conf_value(moqui_core::listeners::HTTPS_SWITCH.enabled)
@@ -265,11 +266,11 @@ pub(crate) async fn listen(
     );
     let certs = tls
         .as_ref()
-        .filter(|material| https_at_boot && !material.certs.is_empty())
-        .map(|material| Arc::clone(&material.certs) as Arc<dyn rustls::server::ResolvesServerCert>);
+        .filter(|material| https_at_boot && material.certs.serves() == crate::tls::Serves::Certificates)
+        .map(|material| material.certs.without_self_signed());
     let cert_store = tls.as_ref().map(|material| Arc::clone(&material.certs));
     #[cfg(feature = "grpc")]
-    let grpc_tls = tls.as_ref().map(|material| Arc::clone(&material.config));
+    let grpc_tls = tls.as_ref().map(|material| Arc::clone(&material.grpc_config));
     let tls_config = tls.as_ref().map(|material| Arc::clone(&material.config));
     let notws = endpoint_enabled(&factory, "/notws");
     let termws = cfg!(feature = "tui") && endpoint_enabled(&factory, "/termws");
@@ -279,6 +280,8 @@ pub(crate) async fn listen(
     let (limits, guard) = protection(&factory);
     let guard = Arc::new(guard);
     guard.log_start(&factory);
+    // the SSH server asks the same guard: a banned client is refused at accept, its sign-ins counted (§3.9)
+    crate::guard::publish(&factory, &guard);
     // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/Edge-Node2.md §4.3)
     crate::guard_share::install(&factory, &guard);
     // a conf reload that changes the webapp's web-protection rules gives the guard the new ones; the listener limits
@@ -449,6 +452,8 @@ pub(crate) async fn listen(
         }
     };
     let edge = started.acceptor;
+    #[cfg(feature = "edge")]
+    let edge_tunnels = started.tunnels;
     // the manager link (plans/archive/Vault-Instances.md §4.4): on a manager the hand-off of moqui-manage/1, which an edge node's
     // listener does not take; on a managed instance its dialer, unless its sealed gate started it
     let manage = crate::manage_link::start(&link_factory, shutdown_rx.clone(), edge.is_some()).acceptor;
@@ -480,6 +485,8 @@ pub(crate) async fn listen(
         guard: Arc::clone(&guard),
         #[cfg(feature = "grpc")]
         grpc_tls,
+        #[cfg(feature = "edge")]
+        edge_tunnels,
     });
     let pass = {
         let listeners = listeners.clone();
@@ -519,7 +526,8 @@ pub(crate) async fn listen(
     let https_address = listeners.address(crate::listeners::HTTPS);
     // the services and the conf reach the listeners through the factory from now on (plans/Runtime-Config.md §3.6)
     crate::listeners::control::install_control(&link_factory, &listeners);
-    // HTTPS with no certificate binds while ACME wants it, and serves once one is there: either change is a pass
+    // HTTPS with no certificate binds while ACME wants it, and serves once one is there; the self-signed one gives way to
+    // a certificate of its own: each change is a pass
     if let Some(certs) = cert_store {
         tokio::spawn(watch_https_signals(
             listeners.clone(),
@@ -575,9 +583,10 @@ pub(crate) async fn listen(
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 const CERTIFICATE_CHECK: Duration = Duration::from_secs(5);
 
-/// Ask `listeners` for a pass when ACME starts or stops wanting the HTTPS listener (`Signal("ACME")`), or when `certs`
-/// gets its first certificate or loses its last (`Signal("certificate")`), until the process stops: what HTTPS wants
-/// changes with them (plans/Runtime-Config.md §8.3). Nobody waits for those passes; each records its rows.
+/// Ask `listeners` for a pass when ACME starts or stops wanting the HTTPS listener (`Signal("ACME")`), or when what
+/// `certs` serves changes (`Signal("certificate")`: its first certificate or its last, the self-signed one or one of
+/// its own), until the process stops: what HTTPS wants changes with them (plans/Runtime-Config.md §3.3, §8.3). Nobody
+/// waits for those passes; each records its rows.
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 async fn watch_https_signals(
     listeners: crate::listeners::Registry,
@@ -590,11 +599,11 @@ async fn watch_https_signals(
         drop(listeners.request(ReconcileRequest::new(Cause::Signal(signal)), Duration::ZERO));
     };
     let mut wanted = acme.wanted();
-    let empty = |certs: Arc<crate::tls::CertStore>| async move {
+    let serves = |certs: Arc<crate::tls::CertStore>| async move {
         // the store reads its directory again when its listing is old: not on the runtime's threads
-        tokio::task::spawn_blocking(move || certs.is_empty()).await.ok()
+        tokio::task::spawn_blocking(move || certs.serves()).await.ok()
     };
-    let mut had_none = empty(Arc::clone(&certs)).await;
+    let mut served = serves(Arc::clone(&certs)).await;
     // its own timer, which an ACME change does not start again
     let mut look_again = tokio::time::interval(CERTIFICATE_CHECK);
     look_again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -618,9 +627,9 @@ async fn watch_https_signals(
             _ = look_again.tick() => true,
         };
         if look {
-            let none = empty(Arc::clone(&certs)).await;
-            if none.is_some() && none != had_none {
-                had_none = none;
+            let now = serves(Arc::clone(&certs)).await;
+            if now.is_some() && now != served {
+                served = now;
                 ask("certificate");
             }
         }

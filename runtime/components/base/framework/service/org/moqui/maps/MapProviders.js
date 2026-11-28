@@ -1281,7 +1281,9 @@ function sourceAllows(sources, url, pageScheme) {
 }
 // What the page's policy blocks of these URLs: each directive with the origins to add and where to add them.
 function cspBlocked(urls, directives) {
-    const pageScheme = text(ec.factory.getConfValue("webapp-list/webapp[webroot]@https-enabled")) === "true" ? "https" : "http"
+    // the scheme of the pages: the request's, else the conf's links (https-enabled, or https while the server's only web
+    // listener is HTTPS: mr-moqui plans/Runtime-Config.md §3.9)
+    const pageScheme = text(ec.web ? ec.web.getWebappRootUrl(true, null) : "").startsWith("https:") ? "https" : "http"
     const missing = []
     for (const directive of ["connect-src", "img-src", "font-src"]) {
         const governing = directives[directive] || directives["default-src"]

@@ -52,6 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
         and Geo data downloads, which a visitor does not change (component://tools/data/MapsSecurityData.xml) -->
     <moqui.security.ArtifactAuthz artifactAuthzId="MAPS_ADMIN_ADMIN" artifactGroupId="MAPS_ADMIN" userGroupId="ADMIN"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_VIEW"/>
+    <!-- the listeners (Conf › Services and ports): a visitor sees them, get#Listeners, but does not turn one off or on,
+        set#Listener (component://framework/data/AdminConfigurationData.xml, plans/Runtime-Config.md §3.6) -->
+    <moqui.security.ArtifactAuthz artifactAuthzId="AdminListenerServicesADMIN" artifactGroupId="AdminListenerServices" userGroupId="ADMIN"
+            authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_VIEW"/>
 
     <!-- ADMIN permissions ended: the search store and OpenSearch Dashboards proxies
         (component://framework/data/MoquiSetupData.xml), another user's password without the old one, SFTP and git over

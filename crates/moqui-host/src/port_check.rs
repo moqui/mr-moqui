@@ -17,8 +17,6 @@
 
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
-use std::path::{Path, PathBuf};
-#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -104,11 +102,11 @@ pub(crate) fn busy(listener: &str) -> Option<String> {
 
 /// The [`moqui_core::context::BootOptions::before_init`] hook for a server that will listen on `bind`.
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
-pub(crate) fn hook(bind: ListenBind, runtime_dir: PathBuf) -> moqui_core::context::BeforeInit {
+pub(crate) fn hook(bind: ListenBind) -> moqui_core::context::BeforeInit {
     // The message alone: a converted error keeps itself as its source and prints twice.
     let plain = |err: Error| moqui_core::context::Error::new(err.message());
     Arc::new(move |conf: &MNode| {
-        let targets = targets(&bind, &runtime_dir, conf).map_err(plain)?;
+        let targets = targets(&bind, conf).map_err(plain)?;
         *lock(&BUSY) = check(&targets).map_err(plain)?;
         Ok(())
     })
@@ -133,7 +131,7 @@ fn conf_setting(conf: &MNode, path: &str, name: &str) -> String {
 /// listener's row. The on-demand ranges (TURN relays, SIP RTP legs) are not here.
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 #[cfg_attr(not(feature = "ssh"), allow(unused_variables))]
-fn targets(bind: &ListenBind, runtime_dir: &Path, conf: &MNode) -> Result<Vec<Target>, Error> {
+fn targets(bind: &ListenBind, conf: &MNode) -> Result<Vec<Target>, Error> {
     let mut targets = Vec::new();
     // a node reached in process only has no HTTP, HTTPS, cluster or gRPC port
     let webroot = |name: &str| {
@@ -155,7 +153,7 @@ fn targets(bind: &ListenBind, runtime_dir: &Path, conf: &MNode) -> Result<Vec<Ta
         if let Some(port) = http.http_port {
             targets.push(Target::optional("HTTP", "http-listen-port", http.ip, port, Proto::Tcp));
         }
-        match crate::tls::planned_port(runtime_dir, &crate::tls::Listen::of(&webroot)) {
+        match crate::tls::planned_port(&crate::tls::Listen::of(&webroot)) {
             Ok(Some(port)) => {
                 https = true;
                 targets.push(Target::optional(

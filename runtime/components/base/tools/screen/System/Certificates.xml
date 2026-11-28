@@ -18,7 +18,9 @@ along with this software (see the LICENSE.md file). If not, see
     directory for a first try, or any other's URL) after checking the name reaches this node; then Renew now, Stop
     renewing (Renew again) and Remove. The renewal job renews only names set up here, and nothing is ever asked for a
     name nobody set up. A failed order shows here and on the System home. The box at the top says what an ACME
-    certificate is and is not. -->
+    certificate is and is not. The self-signed certificate an instance that is not a dev one makes while HTTPS is on
+    (plans/Runtime-Config.md §3.3) is marked as such: served to every name with none while no other certificate loads,
+    and once one does only to a client that sends no name (a probe by IP address). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Certificates" default-menu-index="25" default-menu-group="Server" menu-image="sym_o_verified_user" menu-image-type="icon">
 
@@ -63,8 +65,23 @@ along with this software (see the LICENSE.md file). If not, see
         const host = (url) => String(url || '').replace(/^https:\/\//, '').replace(/[/:].*$/, '')
         const authority = (url) => url === out.stagingUrl ? L('Let\'s Encrypt staging')
             : host(url) === 'acme-v02.api.letsencrypt.org' ? L('Let\'s Encrypt') : host(url)
+        // what the HTTPS listener does now: bound, switched off, failed, or not running for want of a certificate that loads
         listenText = out.listenPort != null ? say('The HTTPS listener is on port ${port}.', {port: out.listenPort})
+            : out.httpsState === 'off' ? L('The HTTPS listener is off: its switch (https-listen-enabled) is false, or its port or TLS settings are not usable. No name gets HTTPS here until it is on (Conf › Services and ports).')
+            : out.httpsState === 'failed' ? L('The HTTPS listener did not start (the System home says why, its port held by another, say): no name gets HTTPS here until it does.')
+            : out.certificateFiles && !out.ownCertificateLoads ? L('The HTTPS listener is not running: runtime/cert has a certificate, but none loads (each name below says why). It starts once one does, or when a name is set up with ACME, and then answers only that name\'s challenge.')
             : L('The HTTPS listener is not running: with no certificate in runtime/cert it starts when a name is set up with ACME, and then answers only that name\'s challenge until its certificate is there.')
+        // the self-signed certificate this server made for want of one of its own, in use while HTTPS serves it
+        const selfSigned = out.selfSigned
+        const selfSignedUntil = selfSigned?.notAfter != null ? ec.l10n.format(new Date(Number(selfSigned.notAfter)), 'yyyy-MM-dd') : ''
+        selfSignedShown = !!selfSigned
+        selfSignedInUse = !!selfSigned?.inUse
+        selfSignedText = !selfSigned ? ''
+            : selfSigned.problem ? say('The self-signed certificate this server made (${file}) does not load: ${problem}', selfSigned)
+            : selfSigned.inUse ? say('No certificate of its own loads in runtime/cert, so HTTPS serves the self-signed one this server made (${file}, until ${until}) to every name, and browsers warn of it. Put a certificate there, or set a name up with ACME, and it gives way.', {file: selfSigned.file, until: selfSignedUntil})
+            : selfSigned.noName ? say('The self-signed certificate this server made (${file}) answers only clients that send no name, such as a health check by IP address: each name with a certificate of its own in runtime/cert gets that one. Every name gets the self-signed one again only if no other certificate loads.', selfSigned)
+            : out.httpsState === 'serving' ? say('The self-signed certificate this server made (${file}) is not used: runtime/cert has a certificate of its own, and a default one for clients that send no name.', selfSigned)
+            : say('The self-signed certificate this server made (${file}) is not served now: the HTTPS listener is not running.', selfSigned)
         challengePort = out.challengePort ?? 443
         certificateList = Array.from(out.certificateList || []).map((entry) => {
             const cert = entry.certificate
@@ -79,6 +96,13 @@ along with this software (see the LICENSE.md file). If not, see
                 certLabel = L('Not usable')
                 certColor = 'negative'
                 fileText = cert.file + ': ' + cert.problem
+            } else if (cert.matchKind === 'selfSigned') {
+                // made by this server for want of one: no browser trusts it, and it renews itself
+                const until = cert.notAfter != null ? ec.l10n.format(new Date(Number(cert.notAfter)), 'yyyy-MM-dd') : ''
+                certText = L('Self-signed by this server, so browsers warn of it') + (until ? ' · ' + L('until') + ' ' + until : '')
+                certLabel = L('Self-signed')
+                certColor = 'warning'
+                fileText = cert.file + ' (' + L('self-signed') + ') · ' + L('served for want of a certificate of its own')
             } else {
                 const days = Number(cert.daysLeft)
                 const until = cert.notAfter != null ? ec.l10n.format(new Date(Number(cert.notAfter)), 'yyyy-MM-dd') : ''
@@ -131,6 +155,8 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </container>
         <label type="p" style="m-muted" text="${listenText}"/>
+        <label type="p" style="text-warning" condition="selfSignedInUse" text="${selfSignedText}"/>
+        <label type="p" style="m-muted" condition="selfSignedShown &amp;&amp; !selfSignedInUse" text="${selfSignedText}"/>
 
         <container-box><box-header title="What an ACME certificate is and is not"/><box-body>
             <label type="p" text="An ACME certificate proves control of the domain name and nothing about who runs it. It is free, issued in seconds, short-lived, and depends on renewal working and on the authority being reachable and within its rate limits. It comes with no support and no warranty."/>

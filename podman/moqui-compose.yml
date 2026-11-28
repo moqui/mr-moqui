@@ -1,5 +1,5 @@
-# MR Moqui alone. No database container and no proxy: embedded Postgres, HTTP on 8080, and HTTPS
-# on 8443 once runtime/cert (the data volume's cert directory) has a certificate.
+# MR Moqui alone. No database container and no proxy: embedded Postgres, HTTPS on 8443 (a self-signed certificate
+# until runtime/cert, the data volume's cert directory, has one) and SSH on 2222.
 #
 #   podman compose -f podman/moqui-compose.yml up -d
 #
@@ -17,8 +17,8 @@ services:
     init: false
     stop_grace_period: 60s
     ports:
-      - "8080:8080"
       - "8443:8443"
+      - "2222:2222"
     volumes:
       - moqui-data:/var/lib/moqui
     environment:

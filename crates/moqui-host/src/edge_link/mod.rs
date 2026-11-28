@@ -352,14 +352,6 @@ pub struct EdgeConfig {
     /// The up connections of a key not paired one address may make in `pair_window` before the next is refused with no
     /// look-up (`edge@up-refusals`, SEC-CLU-84).
     pub up_refusals: u32,
-    /// The port that pipes SSH down a link (`edge@ssh-tunnel-port` on `edge@ssh-tunnel-host`), none when empty: to
-    /// the one node linked. A port per pairing is an `EdgePort` row (E16, `tunnel.rs`).
-    pub ssh_tunnel: Option<std::net::SocketAddr>,
-    /// The ports that pipe XMPP clients down a link: STARTTLS (`edge@xmpp-port`) and direct TLS
-    /// (`edge@xmpp-tls-port`), both on `edge@xmpp-host`; each none when empty. Each connection goes to the pairing
-    /// whose XMPP domain it names (E16, `tunnel.rs`).
-    pub xmpp_tunnel: Option<std::net::SocketAddr>,
-    pub xmpp_tls_tunnel: Option<std::net::SocketAddr>,
     /// The page a terminate host answers with while its node's link is down (`edge@offline-page`, else the default).
     pub offline_page: std::sync::Arc<str>,
     /// How long opening a tunnel, or a member's connection taking a forwarded request, may take.
@@ -406,9 +398,6 @@ impl EdgeConfig {
             pair_attempts: 10,
             pair_window: Duration::from_secs(600),
             up_refusals: up_refusals(),
-            ssh_tunnel: tunnel_bind(TUNNEL_PORTS[0].0, TUNNEL_PORTS[0].1, TUNNEL_PORTS[0].2),
-            xmpp_tunnel: tunnel_bind(TUNNEL_PORTS[1].0, TUNNEL_PORTS[1].1, TUNNEL_PORTS[1].2),
-            xmpp_tls_tunnel: tunnel_bind(TUNNEL_PORTS[2].0, TUNNEL_PORTS[2].1, TUNNEL_PORTS[2].2),
             offline_page: std::sync::Arc::from(web::DEFAULT_OFFLINE_PAGE),
             open_timeout: Duration::from_secs(10),
             forward_idle: moqui_core::edge::conf::DEFAULT_FORWARD_IDLE,
@@ -439,31 +428,37 @@ fn up_refusals() -> u32 {
 /// The default of `edge@up-refusals`.
 const DEFAULT_UP_REFUSALS: u32 = 30;
 
-/// The tunnel ports: the port property, the host property, and what the tunnel is for its errors.
-const TUNNEL_PORTS: [(&str, &str, &str); 3] = [
-    ("edge@ssh-tunnel-port", "edge@ssh-tunnel-host", "the SSH tunnel"),
-    ("edge@xmpp-port", "edge@xmpp-host", "the XMPP tunnel"),
-    ("edge@xmpp-tls-port", "edge@xmpp-host", "the XMPP direct TLS tunnel"),
+/// The conf tunnel ports (plans/Runtime-Config.md RC8): the tunnel kind, the port setting, the host setting, and what
+/// the tunnel is for its errors. The listener registry's "Edge tunnels" entry opens each while its port is set.
+pub(crate) const TUNNEL_PORTS: [(&str, &str, &str, &str); 3] = [
+    (
+        TUNNEL_SSH,
+        "edge@ssh-tunnel-port",
+        "edge@ssh-tunnel-host",
+        "the SSH tunnel",
+    ),
+    (TUNNEL_XMPP, "edge@xmpp-port", "edge@xmpp-host", "the XMPP tunnel"),
+    (
+        TUNNEL_XMPPS,
+        "edge@xmpp-tls-port",
+        "edge@xmpp-host",
+        "the XMPP direct TLS tunnel",
+    ),
 ];
 
 /// The startup report's name for the tunnel listeners.
 pub(crate) const TUNNEL_LISTENER: &str = "Edge tunnels";
 
-/// A tunnel port's address: the port property on the host property (default all addresses), none when the port is
-/// empty, or not a port, or the host not an IP address (logged as `what` being off).
-fn tunnel_bind(port_name: &str, host_name: &str, what: &str) -> Option<std::net::SocketAddr> {
-    match tunnel_address(port_name, host_name, what)? {
-        Ok(bind) => Some(bind),
-        Err(reason) => {
-            tracing::error!("{reason}");
-            None
-        }
-    }
-}
-
-/// [`tunnel_bind`] without the log: None while the port is empty, else the address or why the tunnel is off.
-fn tunnel_address(port_name: &str, host_name: &str, what: &str) -> Option<Result<std::net::SocketAddr, String>> {
-    let port = moqui_core::context::conf_env::setting_or_property(port_name);
+/// A tunnel port's address from `setting` (a selector's value, trimmed): the port setting on the host setting (every
+/// address while it is empty); none while the port is empty, else the address or why `what` is off (a port that is not
+/// one, a host that is not an IP address).
+pub(crate) fn tunnel_address_of(
+    setting: &dyn Fn(&str) -> String,
+    port_name: &str,
+    host_name: &str,
+    what: &str,
+) -> Option<Result<std::net::SocketAddr, String>> {
+    let port = setting(port_name);
     let port = port.trim();
     if port.is_empty() {
         return None;
@@ -471,7 +466,7 @@ fn tunnel_address(port_name: &str, host_name: &str, what: &str) -> Option<Result
     let Ok(port) = port.parse::<u16>() else {
         return Some(Err(format!("{port_name} {port} is not a port; {what} is off")));
     };
-    let host = moqui_core::context::conf_env::setting_or_property(host_name);
+    let host = setting(host_name);
     let ip = match host.trim() {
         "" => std::net::IpAddr::from([0, 0, 0, 0]),
         host => match host.parse() {
@@ -480,6 +475,16 @@ fn tunnel_address(port_name: &str, host_name: &str, what: &str) -> Option<Result
         },
     };
     Some(Ok(std::net::SocketAddr::new(ip, port)))
+}
+
+/// [`tunnel_address_of`] by the process's settings, for the port check before the framework is built.
+fn tunnel_address(port_name: &str, host_name: &str, what: &str) -> Option<Result<std::net::SocketAddr, String>> {
+    tunnel_address_of(
+        &moqui_core::context::conf_env::setting_or_property,
+        port_name,
+        host_name,
+        what,
+    )
 }
 
 /// The tunnel ports an edge or all-in-one node will bind, for the port check before the framework is built; none on
@@ -491,7 +496,7 @@ pub(crate) fn tunnel_targets() -> Vec<crate::port_check::Target> {
     }
     TUNNEL_PORTS
         .iter()
-        .filter_map(|(port_name, host_name, what)| {
+        .filter_map(|(_, port_name, host_name, what)| {
             let bind = tunnel_address(port_name, host_name, what)?.ok()?;
             Some(crate::port_check::Target::optional(
                 TUNNEL_LISTENER,

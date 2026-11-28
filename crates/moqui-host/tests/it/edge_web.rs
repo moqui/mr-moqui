@@ -760,6 +760,170 @@ fn the_apps_reach_the_local_node_through_the_edge_node_in_both_modes() {
     drop(edge);
 }
 
+/// The edge node's "Edge tunnels" row and the listener registry's outcome for it after a pass of `settings`, set with
+/// the listeners' hook held as the listener services set them, each stopped port's connections ended at once.
+fn tunnels_after(edge: &Gate, settings: &[(&str, &str)]) -> (moqui_core::listeners::Action, String) {
+    use moqui_core::listeners::Cause;
+    let factory = edge.server.factory();
+    let settings: Vec<(&str, Option<&str>)> = settings
+        .iter()
+        .map(|(selector, value)| (*selector, Some(*value)))
+        .collect();
+    moqui_core::context::conf_reload::set_many_holding(
+        factory,
+        &settings,
+        false,
+        moqui_core::context::conf_schema::Group::Listeners,
+    )
+    .unwrap();
+    let asked = Cause::Request {
+        user: "edge-tunnels".to_string(),
+        reason: "the test".to_string(),
+        selectors: Vec::new(),
+    };
+    tunnels_pass(edge, asked)
+}
+
+/// The "Edge tunnels" row and outcome after a pass for `cause`.
+fn tunnels_pass(edge: &Gate, cause: moqui_core::listeners::Cause) -> (moqui_core::listeners::Action, String) {
+    let factory = edge.server.factory();
+    let control = moqui_core::listeners::control(factory).expect("the edge node's listener control");
+    let request = moqui_core::listeners::ReconcileRequest {
+        cause,
+        end_now: vec!["Edge tunnels".to_string()],
+    };
+    let outcome = control
+        .reconcile(request, Duration::from_secs(10))
+        .unwrap()
+        .into_iter()
+        .find(|outcome| outcome.name == "Edge tunnels")
+        .expect("the Edge tunnels outcome");
+    let row = moqui_core::startup::report(factory)
+        .entries()
+        .into_iter()
+        .find(|row| row.name == "Edge tunnels")
+        .expect("the Edge tunnels row");
+    (
+        outcome.action,
+        format!("{}: {}", row.state.word().unwrap_or_default(), row.state.detail()),
+    )
+}
+
+/// The port the row names for a tunnel of `kind` on 127.0.0.1.
+fn tunnel_port(row: &str, kind: &str) -> Option<u16> {
+    let (_, after) = row.split_once(&format!("{kind} tcp 127.0.0.1:"))?;
+    after.split(|ch: char| !ch.is_ascii_digit()).next()?.parse().ok()
+}
+
+fn accepts(port: u16) -> bool {
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(1),
+    )
+    .is_ok()
+}
+
+/// The edge node's conf tunnel ports open, close and move while it runs (plans/Runtime-Config.md RC8), each port a
+/// switch of its own: turning the XMPP port on leaves the SSH port bound as it was (a port of the kernel's choosing
+/// would move had it been bound again), turning SSH off closes only its port, both off is the row's off state, and SSH
+/// turned on again at a port listens there. A connection on a port another change takes over stays open, and a port
+/// another process holds does not open while the others do, and opens alone at the retry once it is free.
+#[test]
+fn the_conf_tunnel_ports_open_close_and_move_while_the_edge_node_runs() {
+    use moqui_core::listeners::Action;
+    if !crate::common::own_process() {
+        return;
+    }
+    let authority = authority();
+    let (cert, key) = issue(&authority, &["localhost"]);
+    let https = crate::common::free_port().to_string();
+    let edge = crate::common::start_with_files(
+        "edge-tunnels",
+        None,
+        &[
+            ("moqui_conf__instance__node_role", "front_edge"),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port", &https),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
+            ("moqui_conf__edge__ssh_tunnel_port", "0"),
+            ("moqui_conf__edge__ssh_tunnel_host", "127.0.0.1"),
+        ],
+        &[("cert/default.crt", &cert), ("cert/default.key", &key)],
+    );
+    let row = |edge: &Gate| {
+        let found = moqui_core::startup::report(edge.server.factory())
+            .entries()
+            .into_iter()
+            .find(|row| row.name == "Edge tunnels")
+            .expect("the Edge tunnels row");
+        format!("{}: {}", found.state.word().unwrap_or_default(), found.state.detail())
+    };
+    let started = row(&edge);
+    let ssh = tunnel_port(&started, "ssh").unwrap_or_else(|| panic!("the SSH tunnel port runs: {started}"));
+    assert!(accepts(ssh));
+
+    let (action, both) = tunnels_after(&edge, &[("edge@xmpp-port", "0"), ("edge@xmpp-host", "127.0.0.1")]);
+    assert_eq!(action, Action::Rebound, "{both}");
+    assert_eq!(
+        tunnel_port(&both, "ssh"),
+        Some(ssh),
+        "the SSH port is not bound again: {both}"
+    );
+    let xmpp = tunnel_port(&both, "xmpp").unwrap_or_else(|| panic!("the XMPP tunnel port runs: {both}"));
+    assert!(accepts(xmpp));
+
+    // a client on the XMPP port, which waits for it to name its domain: turning SSH's port off leaves it connected
+    let mut client = std::net::TcpStream::connect(std::net::SocketAddr::from(([127, 0, 0, 1], xmpp))).unwrap();
+    let (action, only_xmpp) = tunnels_after(&edge, &[("edge@ssh-tunnel-port", "")]);
+    assert_eq!(action, Action::Rebound, "{only_xmpp}");
+    assert_eq!(tunnel_port(&only_xmpp, "xmpp"), Some(xmpp), "{only_xmpp}");
+    assert_eq!(tunnel_port(&only_xmpp, "ssh"), None, "{only_xmpp}");
+    assert!(!accepts(ssh), "the SSH tunnel port is closed");
+    assert!(accepts(xmpp), "the XMPP tunnel port stays");
+    client.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    let mut byte = [0_u8; 1];
+    let open = matches!(
+        std::io::Read::read(&mut client, &mut byte),
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    );
+    assert!(
+        open,
+        "the connection on the XMPP port another change took over is still open"
+    );
+    drop(client);
+
+    // a port another process holds does not open, and the others go on; once it is free the retry opens it alone
+    let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = blocker.local_addr().unwrap().port();
+    let (action, partial) = tunnels_after(&edge, &[("edge@xmpp-tls-port", &held.to_string())]);
+    assert_eq!(action, Action::Rebound, "{partial}");
+    assert_eq!(tunnel_port(&partial, "xmpp"), Some(xmpp), "{partial}");
+    assert!(partial.contains("the XMPP direct TLS tunnel did not open"), "{partial}");
+    drop(blocker);
+    let (action, both_xmpp) = tunnels_pass(&edge, moqui_core::listeners::Cause::Signal("retry"));
+    assert_eq!(action, Action::Applied, "{both_xmpp}");
+    assert_eq!(
+        tunnel_port(&both_xmpp, "xmpp"),
+        Some(xmpp),
+        "the XMPP port is taken over: {both_xmpp}"
+    );
+    assert_eq!(tunnel_port(&both_xmpp, "xmpps"), Some(held), "{both_xmpp}");
+    assert!(!both_xmpp.contains("did not open"), "{both_xmpp}");
+
+    let (action, none) = tunnels_after(&edge, &[("edge@xmpp-port", ""), ("edge@xmpp-tls-port", "")]);
+    assert_eq!(action, Action::Stopped, "{none}");
+    assert_eq!(
+        none,
+        "off: edge@ssh-tunnel-port, edge@xmpp-port and edge@xmpp-tls-port are not set"
+    );
+    assert!(!accepts(xmpp));
+
+    let port = crate::common::free_port();
+    let (action, again) = tunnels_after(&edge, &[("edge@ssh-tunnel-port", &port.to_string())]);
+    assert_eq!(action, Action::Started, "{again}");
+    assert_eq!(tunnel_port(&again, "ssh"), Some(port), "{again}");
+    assert!(accepts(port));
+}
+
 /// A JSON transition of the local node's Terminal screen through the edge node, signed in by the device's key.
 fn terminal_call(
     rt: &tokio::runtime::Runtime,

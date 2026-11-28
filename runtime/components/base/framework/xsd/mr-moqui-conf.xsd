@@ -742,7 +742,11 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="name" type="name-plain" use="required"><xs:annotation><xs:documentation>
                 Matched against value of a context-param.param-value element in the web.xml file where the param-name is "moqui-name".</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="https-enabled" default="false" type="xs:string"/>
+            <xs:attribute name="https-enabled" default="false" type="xs:string"><xs:annotation><xs:documentation>true
+                makes the URLs the server writes https (https-host, else http-host, on https-port, 443 when empty),
+                redirects a screen asked for over http to https and refuses a writing transition over http. Left false,
+                the URLs follow the listeners (plans/Runtime-Config.md 3.9): https on https-port, else https-listen-port,
+                while plain HTTP is off and HTTPS on, as by default; http on http-port otherwise.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="https-port" type="xs:string"/>
             <xs:attribute name="https-host" type="xs:string"/>
             <xs:attribute name="app-redirect-uris" type="xs:string"><xs:annotation><xs:documentation>The redirect URIs
@@ -785,19 +789,21 @@ along with this software (see the LICENSE.md file). If not, see
                 per-client parts of web-protection are on by default. Empty, the header is believed from any peer
                 (first hop), as before. No Java counterpart.
             </xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="http-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>
-                Whether the built-in plain HTTP listener is on (plans/Runtime-Config.md 3.2). The dev conf sets false, so a
-                dev server listens on HTTPS only (https-listen-port, 8443). Turning it off keeps http-listen-port.
+            <xs:attribute name="http-listen-enabled" type="boolean" default="false"><xs:annotation><xs:documentation>
+                Whether the built-in plain HTTP listener is on (plans/Runtime-Config.md 3.2, 3.9). Off by default, so a
+                server listens on HTTPS (https-listen-port, 8443); turn it on behind a reverse proxy or load balancer
+                that reaches the server over plain HTTP, with trusted-proxies naming it. Applies while the server runs;
+                turning it off keeps http-listen-port.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http-listen-port" type="port" default="8080"><xs:annotation><xs:documentation>The port
                 the built-in plain HTTP listener binds when http-listen-enabled is true; 0 is one of the kernel's
                 choosing. It no longer follows http-port, which stays the port of the http:// URLs the server writes
                 (it differs behind a reverse proxy). off or empty is refused: set http-listen-enabled="false".
             </xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="grpc-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>
+            <xs:attribute name="grpc-listen-enabled" type="boolean" default="false"><xs:annotation><xs:documentation>
                 Whether the dedicated gRPC listener may open: it opens when this is true and the OTLP receiver
-                (telemetry/receiver@grpc-enabled) or the PASS authority (pass-authority@grpc-enabled) is on. The dev conf
-                sets false, and then the services still answer gRPC over HTTP/2 on the HTTPS listener.
+                (telemetry/receiver@grpc-enabled) or the PASS authority (pass-authority@grpc-enabled) is on. Off by
+                default (plans/Runtime-Config.md 3.9): the services answer gRPC over HTTP/2 on the HTTPS listener.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="grpc-listen-port" type="port" default="4317"><xs:annotation><xs:documentation>The port
                 of the dedicated gRPC listener, shared by the OTLP receiver and the PASS authority. off or empty is
@@ -808,7 +814,7 @@ along with this software (see the LICENSE.md file). If not, see
                 the dedicated gRPC listener binds; empty is http-bind's. Replaces pass-authority@grpc-host and
                 telemetry/receiver@grpc-bind, which a conf may no longer set.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="https-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the built-in HTTPS listener is on. With no certificate in runtime/cert it stands by until a name is set up with ACME. Turning it off keeps https-listen-port. https-enabled is apart: the scheme of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="https-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the built-in HTTPS listener is on: on by default, with SSH the only listener a server opens (plans/Runtime-Config.md 3.9). With no certificate of its own in runtime/cert a production server makes a self-signed one there, which gives way to an installed or ACME certificate. Turning it off keeps https-listen-port. https-enabled is apart: the scheme of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="https-listen-port" type="port" default="8443"><xs:annotation><xs:documentation>The port the built-in HTTPS listener binds when https-listen-enabled is true, with certificates from runtime/cert; 0 is one of the kernel's choosing. off or empty is refused: set https-listen-enabled="false". https-port is the port clients see in generated URLs, which differs behind a reverse proxy.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http-bind" type="xs:string"><xs:annotation><xs:documentation>The IP address the HTTP and HTTPS listeners bind, and the gRPC listener's when grpc-listen-bind is empty: every address when empty; 127.0.0.1 (or localhost) keeps them local. http-host stays the host name of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allowed-hosts" type="xs:string"><xs:annotation><xs:documentation>The Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a listener must name, comma separated, or it is answered 421; empty takes any.</xs:documentation></xs:annotation></xs:attribute>
@@ -2004,9 +2010,9 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="ssh-server">
         <xs:annotation><xs:documentation>The built-in SSH server: the terminal client, SFTP, git and the admin shell.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SSH server is on (plans/Runtime-Config.md 3.2). Off, git clone and sync addresses show no SSH; turning it off keeps the port.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the SSH server is on (plans/Runtime-Config.md 3.2, 3.9): on by default, beside HTTPS the one other way in. Off, git clone and sync addresses show no SSH; turning it off keeps the port.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port" default="2222"><xs:annotation><xs:documentation>The port to bind when enabled is true; 0 binds a port of the kernel's choosing. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="host" type="xs:string" default="127.0.0.1"><xs:annotation><xs:documentation>The address to bind.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host" type="xs:string" default="0.0.0.0"><xs:annotation><xs:documentation>The address to bind: every address by default; 127.0.0.1 keeps it on this machine, as the dev conf does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key" type="xs:string"><xs:annotation><xs:documentation>The base64 of a 32-byte Ed25519 seed, or an OpenSSH private key.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-host" type="xs:string"><xs:annotation><xs:documentation>The SSH host git clone URLs show; the webapp host when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-port" type="xs:string"><xs:annotation><xs:documentation>The SSH port git clone URLs show; port when empty.</xs:documentation></xs:annotation></xs:attribute>

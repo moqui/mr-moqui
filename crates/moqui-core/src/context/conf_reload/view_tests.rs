@@ -135,8 +135,9 @@ fn the_view_has_each_values_file_class_and_default_comments() {
     let smtp = child(&view.root, "smtp-server", None);
     assert_eq!(attr(smtp, "password").value, MASKED);
     assert_eq!(attr(smtp, "enabled").value, "false");
-    assert_eq!(smtp.class, "restart");
-    assert!(smtp.reason.is_some());
+    // the SMTP listener applies its settings while the server runs (plans/Runtime-Config.md RC8): no restart reason
+    assert_eq!(smtp.class, "apply");
+    assert!(smtp.reason.is_none());
 }
 
 #[test]

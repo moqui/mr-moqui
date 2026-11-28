@@ -19,7 +19,7 @@
 //! (§6). The edge node's SSH tunnel and the cluster's SSH transport depend on it: turning it off ends their sessions
 //! too, and a pass that does so logs them ([`Listener::dependents`]).
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -91,18 +91,6 @@ pub(super) fn ssh_wanted(setting: &dyn Fn(&str) -> Option<String>) -> Wanted<Ssh
     }
 }
 
-/// Whether binding `new` would collide with `old` while it is bound: the same port, not one of the kernel's choosing,
-/// on the same host or with either on every address; a host that is a name is taken to collide.
-pub(super) fn ssh_overlaps(old: &SshBind, new: &SshBind) -> bool {
-    if old.port != new.port || old.port == 0 {
-        return false;
-    }
-    match (old.host.parse::<IpAddr>(), new.host.parse::<IpAddr>()) {
-        (Ok(old), Ok(new)) => old == new || old.is_unspecified() || new.is_unspecified(),
-        _ => true,
-    }
-}
-
 /// The port target of `bind`, for a failed bind's explanation and the pre-check.
 fn target_of(bind: &SshBind) -> Target {
     Target::optional(NAME, PORT, &bind.host, bind.port, Proto::Tcp)
@@ -115,10 +103,7 @@ fn state_of(address: SocketAddr, live: &SshLive) -> State {
 
 /// How a stop the registry begins ends the bind's sessions: the process stop at once, as before the registry.
 fn ending(how: StopHow) -> Ending {
-    match how {
-        StopHow::Process | StopHow::Now => Ending::Now,
-        StopHow::Grace(grace) => Ending::After(grace),
-    }
+    super::grace_of(how).map_or(Ending::Now, Ending::After)
 }
 
 /// A bind of the SSH server, as the registry holds it.
@@ -233,7 +218,7 @@ impl Listener for Ssh {
     }
 
     fn overlaps(&self, old: &SshBind, new: &SshBind) -> bool {
-        ssh_overlaps(old, new)
+        super::host_overlaps((&old.host, old.port), (&new.host, new.port))
     }
 
     /// The cluster's SSH transport, whose peers post over it, and the edge node's SSH tunnel to this node: turned off,

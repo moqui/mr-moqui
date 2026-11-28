@@ -27,8 +27,9 @@ clients of the local node. Steps and limits: [Run-Deploy](../../../docs/Run-Depl
   `edge@ssh-tunnel-port`; for PASS `pass@backend-web-url`. Generated at the first start: `edge@link-key`, and
   `mail-delivery/dkim@key` on first use. A WebPKI certificate goes in `cert/`.
 - **Local node**: `webapp-list/webapp[webroot]@http-host`, and a certificate in `cert/` for each passthrough name; for XMPP
-  `moqui_conf__xmpp_server__enabled=true` and `xmpp-server@domain` (the conf keeps its own client ports closed), for SSH
-  `moqui_conf__ssh_server__enabled=true`. Pairing writes
+  `moqui_conf__xmpp_server__enabled=true` and `xmpp-server@domain` (the conf keeps its own client ports closed); SSH is
+  on by default (`ssh-server@enabled`), which the SSH tunnel needs, and the conf keeps it on `127.0.0.1`, since the
+  tunnel is served in process and the node opens no inbound port. Pairing writes
   `edge/node@url`, `edge/node@key`, `edge/node@pin`, `edge/node@id` and `edge/node@pairing` (copy this `.env` to each member of a local cluster, which then links too); the wizard writes the rest.
 
 Each conf's comments say what each setting does.

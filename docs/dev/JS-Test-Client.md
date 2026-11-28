@@ -146,9 +146,11 @@ later ones take seconds.
 `moqui test --serve [address]` is the server side, also for use by hand. When its specs pass it shuts the test factory
 down and serves the same scratch database on the address (`127.0.0.1:0`, a free port, by default; or a port alone, on
 loopback), printing `Serving <url> (Ctrl-C to stop)`, until Ctrl-C, SIGTERM, or the end of standard input when it is a
-pipe. The SSH, HTTPS and cluster ports move to free ones unless set, so it starts beside a running server; the ready
-file names the moved SSH listener on a second line (`ssh 127.0.0.1:<port>`), which `--serve` gives the specs as
-`server.ssh`. With
+pipe. HTTPS and SSH, which the conf turns on, stay closed unless their switch or port is set, and the cluster port
+moves to a free one, so it starts beside a running server and opens no port of its own to the network. With SSH's
+switch set (`-D moqui_conf__ssh_server__enabled=true`, or `moqui_conf__ssh_server__enabled: "true"` in a suite's
+server `properties`) its port moves to a free one too, on `127.0.0.1` unless `ssh-server@host` is named as well, and the
+ready file names it on a second line (`ssh 127.0.0.1:<port>`), which `--serve` gives the specs as `server.ssh`. With
 `--db existing` it serves the runtime's own database instead of a scratch one; when there are no specs to run (each
 component named has none) no test factory boots first, and the server starts at once. Not with `--db none`, `--agents`
 or `--skills`.

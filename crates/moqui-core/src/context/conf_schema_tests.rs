@@ -116,6 +116,38 @@ fn the_cluster_port_settings_apply_through_the_listeners_hook() {
     }
 }
 
+/// The SMTP listener's settings apply while the server runs, and the edge node's conf tunnel ports and their hosts
+/// (plans/Runtime-Config.md RC8); the rest of `edge` still waits for a restart.
+#[test]
+fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
+    let smtp = unit(&["smtp-server"]).expect("the smtp-server unit");
+    for setting in [
+        "enabled",
+        "listen-port",
+        "listen-host",
+        "allowed-addresses",
+        "starttls",
+        "hostname",
+        "internet",
+    ] {
+        assert_eq!(smtp.attr_class(setting), super::LISTENERS, "{setting}");
+    }
+    assert_eq!(smtp.attr_class("arc-trusted-sealers"), super::Class::Live);
+    let edge = unit(&["edge"]).expect("the edge unit");
+    for setting in [
+        "ssh-tunnel-port",
+        "ssh-tunnel-host",
+        "xmpp-port",
+        "xmpp-tls-port",
+        "xmpp-host",
+    ] {
+        assert_eq!(edge.attr_class(setting), super::LISTENERS, "{setting}");
+    }
+    assert_eq!(edge.attr_class("ssh-tunnels"), super::EDGE);
+    // the EdgePort rows' ports follow it, as they follow the other two hosts
+    assert_eq!(edge.attr_class("smtp-tunnel-host"), super::Class::Live);
+}
+
 /// `attribute_class` walks the catalog as the reload's diff does: a keyed unit's own class, an attribute's class in
 /// its unit, the nearest unit's class for an element no unit names, and a component's class at the top.
 #[test]

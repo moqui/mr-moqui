@@ -13,13 +13,13 @@ Wants=network-online.target
 [Container]
 Image=localhost/moqui:latest
 Pull=never
-PublishPort=8080:8080
 PublishPort=8443:8443
+PublishPort=2222:2222
 Volume=moqui-data.volume:/var/lib/moqui
 Environment=moqui_conf__instance__purpose=production
 Notify=true
 StopTimeout=60
-HealthCmd=curl -fsS http://127.0.0.1:8080/health
+HealthCmd=curl -fsSk https://127.0.0.1:8443/health
 HealthInterval=30s
 HealthTimeout=5s
 HealthStartPeriod=120s

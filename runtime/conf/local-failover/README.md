@@ -27,6 +27,9 @@ limits: [Run-Deploy](../../../docs/Run-Deploy.md#a-local-node-with-a-standby).
   wizard or a setting changes.
 - **Each machine, its own**: `runtime/db/instance_id` and `runtime/db/edge_member_key`. Never copy `runtime/db`.
 
+The conf keeps the SSH server on `127.0.0.1` (on every address by default): the edge node's SSH tunnel is served in
+process, so neither machine opens an inbound port.
+
 ## Commands
 
 ```sh

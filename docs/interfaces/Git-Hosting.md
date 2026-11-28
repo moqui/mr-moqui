@@ -1447,8 +1447,10 @@ cluster members an edge node balances, and an edge cluster.
   behind its own authentication and the web protection's checks; every other route of the host is Not Found there
   (`moqui_core::web::reserved`, which scripts read as `ec.web.reservedPaths`).
 - **The SSH tunnel.** The edge node pipes each connection to its SSH tunnel port down the link to the local node's
-  SSH server (`ssh-server@enabled` there), which needs no open port of its own: `edge@ssh-tunnel-port` to the one active pairing, or
-  a pairing's own port (System › Edge Clients › Ports). At most `<edge ssh-tunnels>` (256) connections per port at
+  SSH server (`ssh-server@enabled` there, on by default), which needs no open port of its own: the local node confs keep it
+  on `127.0.0.1` (`runtime/conf/edge/MoquiLocalConf.xml` and the others). `edge@ssh-tunnel-port` goes to the one active pairing, or
+  a pairing's own port (System › Edge Clients › Ports); it opens, closes and moves while the edge node runs, and its offer
+  names it while it runs (plans/Runtime-Config.md RC8). At most `<edge ssh-tunnels>` (256) connections per port at
   once. A client that a pairing's shared ban names is refused on that pairing's tunnel ports as on its hosts.
 - **Web protection.** The edge node applies its own rules before a request goes down, and the local node applies its
   rules to the client's address after. A ban the local node starts (a client failing to log in) is told up to the

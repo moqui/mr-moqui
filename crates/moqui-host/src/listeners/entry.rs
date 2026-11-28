@@ -18,6 +18,7 @@
 //! |---|---|
 //! | Same | Nothing |
 //! | Off, running | Stop, with the grace or at once |
+//! | On but lacking a setting, running | Stop, and its row is Failed naming it |
 //! | On, not running | Start; a failed start is recorded and the pass goes on |
 //! | Bind settings differ | Start the new, then stop the old; when they overlap, stop the old, then bind again |
 //! | In-place settings differ | Apply them to what runs |
@@ -142,7 +143,8 @@ impl Stopping {
         match catch_unwind(AssertUnwindSafe(|| run.finished(wait))) {
             Ok(true) => {}
             Ok(false) => tracing::warn!(
-                "The {name} listener did not finish stopping within {:.1} s; its connections are dropped",
+                "The {name} listener did not finish stopping within {:.1} s; it is dropped, which tells what it still \
+                 serves to end at once",
                 wait.as_secs_f64()
             ),
             Err(panic) => tracing::error!(
@@ -195,6 +197,9 @@ pub(crate) struct Slot<L: Listener> {
     boot_error: Option<Error>,
     /// Why it is off (or skipped), as its `wanted` said, since the pass that turned it off or found it off.
     off: Option<String>,
+    /// The bind an overlapping rebind could not take, the old one kept in its place: a pass tries it again only when a
+    /// person asks (`Pass::asked`) or once the conf wants another bind, since each try closes the kept one first.
+    held_back: Option<L::Bind>,
 }
 
 impl<L: Listener> Slot<L> {
@@ -209,6 +214,7 @@ impl<L: Listener> Slot<L> {
             last_error: None,
             boot_error: None,
             off: None,
+            held_back: None,
         }
     }
 
@@ -299,8 +305,18 @@ impl<L: Listener> Slot<L> {
 
     /// Begin to stop `run`: it takes no new connections, and its connections end as `how` says; while it drains, a
     /// request may end them now ([`super::Draining`]).
-    fn begin(&self, ctx: &Ctx, mut run: L::Run, how: StopHow) -> Stopping {
-        if let Err(err) = self.guard("stop", || run.begin_stop(how)) {
+    fn begin(&self, ctx: &Ctx, run: L::Run, how: StopHow) -> Stopping {
+        self.begin_for(ctx, run, how, None)
+    }
+
+    /// [`Slot::begin`], before `next` binds where the two overlap: only what `next` collides with stops
+    /// ([`Listener::stop_for`]).
+    fn begin_for(&self, ctx: &Ctx, mut run: L::Run, how: StopHow, next: Option<&L::Bind>) -> Stopping {
+        let begun = self.guard("stop", || match next {
+            Some(next) => self.listener.stop_for(&mut run, how, next),
+            None => run.begin_stop(how),
+        });
+        if let Err(err) = begun {
             tracing::error!(
                 "The {} listener did not stop cleanly, it is dropped: {err}",
                 self.name()
@@ -319,6 +335,7 @@ impl<L: Listener> Slot<L> {
     fn turn_off(&mut self, ctx: &Ctx, pass: &Pass, state: State, stopping: &mut Vec<Stopping>) -> Outcome {
         self.found_off = None;
         self.last_error = None;
+        self.held_back = None;
         self.off = Some(state.detail().to_string());
         let detail = state.detail().to_string();
         match self.running.take() {
@@ -345,6 +362,23 @@ impl<L: Listener> Slot<L> {
                 self.outcome(Action::Same, detail)
             }
         }
+    }
+
+    /// The conf wants it on but it lacks something it needs (plans/Runtime-Config.md §3.2): what runs stops, its row
+    /// (and those it owns) says Failed naming what is missing, logged in a boot pass or when it is new, and a later pass
+    /// starts it once the conf has it.
+    fn lacking(&mut self, ctx: &Ctx, pass: &Pass, reason: String, stopping: &mut Vec<Stopping>) -> Outcome {
+        if pass.boot || self.last_error.as_deref() != Some(reason.as_str()) {
+            tracing::error!("The {} listener cannot run: {reason}", self.name());
+        }
+        let stopped = self.turn_off(ctx, pass, State::Failed(reason.clone()), stopping);
+        self.off = None;
+        self.last_error = Some(reason.clone());
+        let action = match stopped.action {
+            Action::Stopped => Action::Stopped,
+            _ => Action::Failed,
+        };
+        self.outcome(action, reason)
     }
 
     /// The listener's start with `bind` and `in_place`, a panic as a failed start.
@@ -379,14 +413,15 @@ impl<L: Listener> Slot<L> {
     }
 
     /// `current` was started: keep it and record its state, unless it records its own row (HTTPS standing by), whose
-    /// cause alone is set.
+    /// cause alone is set. What of its bind did not open, if anything, is its last error, for a later pass to open.
     fn started(&mut self, ctx: &Ctx, pass: &Pass, action: Action, current: Current<L>) -> Outcome {
         let state = current.run.state();
         let detail = state.detail().to_string();
         let own_row = current.run.records_own_row();
+        self.last_error = self.guard("report", || current.run.incomplete()).unwrap_or_default();
         self.running = Some(current);
         self.found_off = None;
-        self.last_error = None;
+        self.held_back = None;
         self.off = None;
         if own_row {
             self.recorded = None;
@@ -449,19 +484,61 @@ impl<L: Listener> Slot<L> {
                 self.name()
             );
         }
-        let state = current.run.state();
-        let at = current
-            .run
-            .address()
-            .map_or_else(|| state.detail().to_string(), |address| address.to_string());
-        let state = match state {
-            State::On(detail) => State::On(format!("{detail}; the new settings did not bind: {err}")),
-            other => other,
-        };
+        let (state, at) = kept_state(&current, &err);
         self.running = Some(current);
         self.last_error = Some(err.clone());
         self.record(ctx, pass, state);
         self.outcome(Action::Failed, format!("kept on {at}: {err}"))
+    }
+
+    /// The conf still wants the bind an overlapping rebind could not take ([`Slot::held_back`]), and no person asked
+    /// to try it again: the bind kept in its place goes on, with the change's in-place settings, and its row keeps
+    /// saying why.
+    fn hold_kept(&mut self, ctx: &Ctx, pass: &Pass, current: Current<L>, in_place: L::InPlace) -> Outcome {
+        let current = self.apply_to_kept(current, in_place);
+        let err = self.last_error.clone().unwrap_or_default();
+        let (state, at) = kept_state(&current, &err);
+        self.running = Some(current);
+        self.record_if_stale(ctx, pass, state);
+        self.outcome(Action::Failed, format!("kept on {at}: {err}"))
+    }
+
+    /// What runs has part of its bind only ([`Running::incomplete`]): start it again with the same bind, which takes
+    /// over what runs and opens the rest, then stop the old run, which leaves what was taken over. Its row is recorded
+    /// again only when it changed, so a retry that opens nothing more leaves the row's time as it was.
+    fn refill(
+        &mut self,
+        ctx: &Ctx,
+        pass: &Pass,
+        current: Current<L>,
+        in_place: L::InPlace,
+        stopping: &mut Vec<Stopping>,
+    ) -> Outcome {
+        match self.call_start(ctx, &current.bind, &in_place) {
+            Ok(Some(run)) => {
+                let Current { bind, run: old, .. } = current;
+                stopping.push(self.begin(ctx, old, self.live_stop(pass)));
+                let state = run.state();
+                let detail = state.detail().to_string();
+                let missing = self.guard("report", || run.incomplete()).unwrap_or_default();
+                self.running = Some(Current { bind, in_place, run });
+                self.last_error.clone_from(&missing);
+                self.record_if_stale(ctx, pass, state);
+                match missing {
+                    Some(missing) => self.outcome(Action::Failed, missing),
+                    None => self.outcome(Action::Applied, detail),
+                }
+            }
+            // nothing new opened: what runs goes on as it was
+            Ok(None) => {
+                self.running = Some(current);
+                self.outcome(Action::Same, self.row_detail(ctx))
+            }
+            Err(err) => {
+                self.running = Some(current);
+                self.faulted(ctx, Some(pass), err.to_string())
+            }
+        }
     }
 
     /// A new bind failed and `current` keeps running on its old bind: the change's in-place settings still apply to it,
@@ -551,7 +628,7 @@ impl<L: Listener> Slot<L> {
             in_place: _,
             run: old_run,
         } = old;
-        let mut old_stop = self.begin(ctx, old_run, how);
+        let mut old_stop = self.begin_for(ctx, old_run, how, Some(&bind));
         if old_stop.released() {
             stopping.push(old_stop);
         } else {
@@ -576,7 +653,10 @@ impl<L: Listener> Slot<L> {
                         in_place,
                         run,
                     };
-                    self.kept(ctx, pass, current, err)
+                    let outcome = self.kept(ctx, pass, current, err);
+                    // tried again only when asked, or for another bind: each try closes the kept one first
+                    self.held_back = Some(bind);
+                    outcome
                 }
                 Ok(None) => self.failed(ctx, pass, Error::new(format!("{err}; the old settings were found off"))),
                 Err(again) => self.failed(
@@ -595,6 +675,20 @@ impl<L: Listener> Slot<L> {
             |target| format!("{}:{}", target.host, target.port),
         )
     }
+}
+
+/// The row of `current`, kept on its old bind after a new one did not bind, saying so, and where it runs.
+fn kept_state<L: Listener>(current: &Current<L>, err: &str) -> (State, String) {
+    let state = current.run.state();
+    let at = current
+        .run
+        .address()
+        .map_or_else(|| state.detail().to_string(), |address| address.to_string());
+    let state = match state {
+        State::On(detail) => State::On(format!("{detail}; the new settings did not bind: {err}")),
+        other => other,
+    };
+    (state, at)
 }
 
 impl<L: Listener> Entry for Slot<L> {
@@ -656,10 +750,24 @@ impl<L: Listener> Entry for Slot<L> {
             Wanted::NotYet => self.outcome(Action::Same, "not ready to start yet"),
             Wanted::Off(reason) => self.turn_off(ctx, pass, State::Off(reason), stopping),
             Wanted::Skipped(reason) => self.turn_off(ctx, pass, State::Skipped(reason), stopping),
+            Wanted::Failed(reason) => self.lacking(ctx, pass, reason, stopping),
             Wanted::On { bind, in_place } => match self.running.take() {
                 None => self.start(ctx, pass, bind, in_place),
-                Some(current) if current.bind == bind => self.apply(ctx, pass, current, in_place),
-                Some(current) => self.rebind(ctx, pass, current, bind, in_place, stopping),
+                Some(current) if current.bind == bind => {
+                    let missing = self.guard("report", || current.run.incomplete()).unwrap_or_default();
+                    if missing.is_some() && pass.may_start {
+                        self.refill(ctx, pass, current, in_place, stopping)
+                    } else {
+                        self.apply(ctx, pass, current, in_place)
+                    }
+                }
+                Some(current) if !pass.asked && self.held_back.as_ref() == Some(&bind) => {
+                    self.hold_kept(ctx, pass, current, in_place)
+                }
+                Some(current) => {
+                    self.held_back = None;
+                    self.rebind(ctx, pass, current, bind, in_place, stopping)
+                }
             },
         }
     }
@@ -671,8 +779,8 @@ impl<L: Listener> Entry for Slot<L> {
             Err(err) => return self.faulted(ctx, None, err),
         };
         let pending = match (wanted, &self.running) {
-            (Wanted::NotYet, _) | (Wanted::Off(_) | Wanted::Skipped(_), None) => None,
-            (Wanted::Off(reason) | Wanted::Skipped(reason), Some(_)) => {
+            (Wanted::NotYet, _) | (Wanted::Off(_) | Wanted::Skipped(_) | Wanted::Failed(_), None) => None,
+            (Wanted::Off(reason) | Wanted::Skipped(reason) | Wanted::Failed(reason), Some(_)) => {
                 Some(format!("waits for a restart to stop: {reason}"))
             }
             (Wanted::On { bind, in_place }, None) => {

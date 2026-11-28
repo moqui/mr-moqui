@@ -9,17 +9,17 @@
     <!-- A front-end dev server on another port of this machine (Vite, a second app) may call the server with the
         session cookie: localhost and 127.0.0.1 on any port and either scheme, and no other site (SEC-WEB-10). Name
         another origin here when a dev server runs elsewhere; `*` would let any site read the responses, and never
-        comes with credentials. HTTPS only: the plain HTTP and the dedicated gRPC listeners are off (gRPC is answered over
-        HTTP/2 on the HTTPS port). -->
-    <webapp-list><webapp name="webroot" http-listen-enabled="false" grpc-listen-enabled="false" https-enabled="true" https-port="8443" allow-origins="localhost,127.0.0.1"/></webapp-list>
+        comes with credentials. HTTPS only, as the default conf has it: the plain HTTP and the dedicated gRPC listeners
+        are off (gRPC is answered over HTTP/2 on the HTTPS port; ./moq run -p 8080 turns HTTP on). -->
+    <webapp-list><webapp name="webroot" https-enabled="true" https-port="8443" allow-origins="localhost,127.0.0.1"/></webapp-list>
     <tools empty-db-load="all"/>
     <!-- the first administrator's form on an empty database (off by default, MoquiDefaultConf.xml) -->
     <user-facade><login initial-admin-enabled="true"/></user-facade>
     <transaction-facade use-lock-track="true"/>
-    <!-- The built-in SSH server on, on localhost (its port 2222 and host 127.0.0.1 are the default conf's): the apps in
-        the terminal over SSH for every user, as `ssh -p 2222 john.doe@localhost` (the login dialog without a key);
-        docs/ui/TUI.md "Over SSH" -->
-    <ssh-server enabled="true"/>
+    <!-- The built-in SSH server, on by default at port 2222, kept on this machine (the default conf binds every
+        address): the apps in the terminal over SSH for every user, as `ssh -p 2222 john.doe@localhost` (the login
+        dialog without a key); docs/ui/TUI.md "Over SSH" -->
+    <ssh-server host="127.0.0.1"/>
 
 
     <!-- An external database for testing, in runtime/.env (or the environment), on local mysql8:

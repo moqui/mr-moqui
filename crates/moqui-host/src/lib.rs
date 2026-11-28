@@ -131,6 +131,9 @@ mod pass_authority;
 #[cfg(all(feature = "grpc", not(feature = "edge")))]
 #[path = "pass_authority_off.rs"]
 mod pass_authority;
+// What the stops of the SMTP listener and of the edge node's conf tunnel ports wait for.
+#[cfg(any(feature = "inbound-smtp", feature = "edge"))]
+mod held;
 // The PROXY header of the SMTP listener and of the edge link's passthrough tunnels.
 #[cfg(any(feature = "inbound-smtp", feature = "edge"))]
 mod proxy_header;
@@ -436,8 +439,8 @@ impl Server {
         None
     }
 
-    /// The inbound SMTP listener's address, when this build has the `inbound-smtp` feature and `smtp-server@enabled` is
-    /// true.
+    /// The inbound SMTP listener's address while it runs, in a build with the `inbound-smtp` feature: it is turned on,
+    /// moved and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn smtp_address(&self) -> Option<std::net::SocketAddr> {
         #[cfg(feature = "inbound-smtp")]
@@ -1907,7 +1910,9 @@ fn serve_thread(
         .as_ref()
         .ok_or_else(|| moqui_lib::error::Error::new("http server has no runtime"))?;
     // The HTTPS listener's TLS material, whenever there is a web bind, so HTTPS can be turned on while the server runs
-    // (plans/Runtime-Config.md §3.3): one that does not build leaves HTTPS Off, saying so, and the start goes on.
+    // (plans/Runtime-Config.md §3.3): one that does not build leaves HTTPS Off, saying so, and the start goes on. An
+    // instance that is not a dev one makes a self-signed certificate while HTTPS is on, naming only localhost and the
+    // loopback addresses, so a scan learns no name the server serves.
     let https = if matches!(bind, ListenBind::None) {
         None
     } else {
@@ -2036,7 +2041,7 @@ fn boot_server(
     cluster_dir: &std::path::Path,
     bind: &ListenBind,
 ) -> Result<ServeProcess, moqui_lib::error::Error> {
-    let ports = port_check::hook(bind.clone(), runtime_dir.to_path_buf());
+    let ports = port_check::hook(bind.clone());
     boot_server_factory(
         runtime_dir,
         framework_dir,
