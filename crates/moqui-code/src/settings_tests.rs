@@ -20,7 +20,10 @@ fn the_schema_parses_and_keeps_the_t3_defaults_with_the_moqui_changes() {
     assert!(schema().get("client").is_some_and(serde_json::Value::is_object));
     assert_eq!(default_of(Kind::Client, "sendShortcut"), json!("enter"));
     assert_eq!(default_of(Kind::Client, "notificationMode"), json!("off"));
-    assert_eq!(default_of(Kind::Server, "defaultRuntimeMode"), json!("approval-required"));
+    assert_eq!(
+        default_of(Kind::Server, "defaultRuntimeMode"),
+        json!("approval-required")
+    );
     assert_eq!(default_of(Kind::Server, "branchNamePrefix"), json!("moqui"));
     assert_eq!(store_of("fontSizeCode"), Some("device"));
     assert_eq!(store_of("chatWidth"), Some("user"));
@@ -47,7 +50,10 @@ fn no_setting_holds_a_credential() {
         let names = schema().get(kind).and_then(serde_json::Value::as_object).expect(kind);
         for name in names.keys() {
             let lower = name.to_ascii_lowercase().replace(['.', '_', '-'], "");
-            assert!(!words.iter().any(|word| lower.contains(word)), "{kind} setting {name} looks like a credential");
+            assert!(
+                !words.iter().any(|word| lower.contains(word)),
+                "{kind} setting {name} looks like a credential"
+            );
         }
     }
 }

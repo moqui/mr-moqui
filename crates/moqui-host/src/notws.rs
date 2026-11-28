@@ -227,14 +227,14 @@ impl PresenceCaps {
 /// A token bucket a minute wide: `capacity` takes at once, given back at `capacity` a minute, so no burst at a
 /// minute's edge gets twice the rate.
 #[derive(Clone, Copy)]
-struct Bucket {
+pub(crate) struct Bucket {
     tokens: f64,
     at: std::time::Instant,
 }
 
 /// Take one from the bucket of `key` in `buckets`; false when it is empty. The map keeps at most 4,096 keys: past that
 /// the full ones (unused for a minute) go.
-fn take<K: std::hash::Hash + Eq + Clone>(buckets: &Mutex<HashMap<K, Bucket>>, key: &K, capacity: u32) -> bool {
+pub(crate) fn take<K: std::hash::Hash + Eq + Clone>(buckets: &Mutex<HashMap<K, Bucket>>, key: &K, capacity: u32) -> bool {
     let capacity = f64::from(capacity.max(1));
     let now = std::time::Instant::now();
     let mut buckets = lock(buckets);

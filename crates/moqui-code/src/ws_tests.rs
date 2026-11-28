@@ -12,12 +12,23 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::check_protocol;
+use super::{check_protocol, rate_limited};
 
 #[test]
 fn the_protocol_check_follows_t3() {
     assert!(check_protocol(None).is_ok());
     assert!(check_protocol(Some(crate::PROTOCOL)).is_ok());
     assert!(check_protocol(Some(0)).unwrap_err().starts_with("client not supported"));
-    assert!(check_protocol(Some(crate::PROTOCOL + 1)).unwrap_err().starts_with("needs a newer server"));
+    assert!(check_protocol(Some(crate::PROTOCOL + 1))
+        .unwrap_err()
+        .starts_with("needs a newer server"));
+}
+
+#[test]
+fn a_frame_over_the_rate_is_answered_with_its_id() {
+    let answer: serde_json::Value = serde_json::from_str(&rate_limited(r#"{"id":7,"m":"x","p":{"a":[1,2]}}"#)).unwrap();
+    assert_eq!(answer["id"], 7);
+    assert_eq!(answer["e"]["code"], "rate_limited");
+    let answer: serde_json::Value = serde_json::from_str(&rate_limited("not json")).unwrap();
+    assert!(answer["id"].is_null());
 }

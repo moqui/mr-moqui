@@ -81,7 +81,9 @@ Methods: `server.getConfig`, `server.getDescriptor`, `orchestration.dispatchComm
 change. With `afterSequence` it sends only the changes after that number.
 
 Limits: a frame is at most 1 MiB, a socket holds at most 64 streams, and a socket silent for 60 seconds is closed. The
-server sends a ping each 25 seconds.
+server sends a ping each 25 seconds. A user holds at most 16 sockets on a node (the next upgrade is 429), and sends at
+most 600 frames a minute on a socket and 1,200 over all their sockets; a frame over that is answered with the error
+`rate_limited` and does not run.
 
 `GET /.well-known/moqui/agent-code` answers the environment descriptor: the environment id, label, platform, server
 version, protocol and capabilities. It has no user data.

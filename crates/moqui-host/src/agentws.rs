@@ -27,7 +27,9 @@
 //! The endpoint is `<endpoint path="/agentws" enabled="..."/>` of the webroot webapp: `true`, `false`, or `dev`
 //! (the default: on only on a dev instance). The descriptor answers 404 while the socket is off.
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -35,12 +37,16 @@ use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use moqui_code::scopes::Grant;
-use moqui_code::ws::{Env, Session, MAX_FRAME, PING_SECONDS, SILENT_SECONDS};
+use moqui_code::ws::{
+    Env, Session, FRAMES_PER_MINUTE, MAX_FRAME, MAX_SOCKETS_PER_USER, PING_SECONDS, SILENT_SECONDS,
+    USER_FRAMES_PER_MINUTE,
+};
 use moqui_core::context::{ErrorKind, ExecutionContextFactory};
 use moqui_core::user::verify_session_cookie;
+use moqui_lib::sync::lock;
 
 use crate::http::{plain, Closing, HttpState};
-use crate::notws::{origin_allowed, session_cookie, session_user, RequestSite};
+use crate::notws::{origin_allowed, session_cookie, session_user, take, Bucket, RequestSite};
 
 type CoreError = moqui_core::context::Error;
 
@@ -54,6 +60,55 @@ pub(crate) fn enabled(factory: &ExecutionContextFactory) -> bool {
         "true" => true,
         "false" => false,
         _ => moqui_core::devtools::is_dev_instance(),
+    }
+}
+
+/// The open sockets of each user on this node.
+fn open_sockets() -> &'static Mutex<HashMap<String, usize>> {
+    static OPEN: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    OPEN.get_or_init(Mutex::default)
+}
+
+/// A user's place among [`MAX_SOCKETS_PER_USER`]; dropping it gives the place back.
+struct SocketSlot {
+    user_id: String,
+    id: u64,
+}
+
+impl SocketSlot {
+    /// A place for one more socket of `user_id`; `None` when they hold the most.
+    fn take(user_id: &str) -> Option<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut open = lock(open_sockets());
+        let count = open.entry(user_id.to_string()).or_default();
+        if *count >= MAX_SOCKETS_PER_USER {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            user_id: user_id.to_string(),
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+        })
+    }
+
+    /// Whether the socket may send one more frame: its own rate and its user's over all their sockets.
+    fn frame_allowed(&self) -> bool {
+        static SOCKETS: OnceLock<Mutex<HashMap<u64, Bucket>>> = OnceLock::new();
+        static USERS: OnceLock<Mutex<HashMap<String, Bucket>>> = OnceLock::new();
+        take(SOCKETS.get_or_init(Mutex::default), &self.id, FRAMES_PER_MINUTE)
+            && take(USERS.get_or_init(Mutex::default), &self.user_id, USER_FRAMES_PER_MINUTE)
+    }
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        let mut open = lock(open_sockets());
+        if let Some(count) = open.get_mut(&self.user_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                open.remove(&self.user_id);
+            }
+        }
     }
 }
 
@@ -71,15 +126,18 @@ pub(crate) async fn descriptor(State(state): State<Arc<HttpState>>) -> Response 
         let facade = factory
             .entity()
             .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-        let _authz = moqui_core::context::ExecutionContext::with_current(
-            moqui_core::context::ExecutionContext::disable_authz,
-        );
-        moqui_code::environment::descriptor(&facade, factory.runtime_dir()).map_err(|err| CoreError::new(err.to_string()))
+        let _authz =
+            moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+        moqui_code::environment::descriptor(&facade, factory.runtime_dir())
+            .map_err(|err| CoreError::new(err.to_string()))
     })
     .await;
     match found {
         Ok(descriptor) => (
-            [(axum::http::header::CONTENT_TYPE, "application/json"), (axum::http::header::CACHE_CONTROL, "no-store")],
+            [
+                (axum::http::header::CONTENT_TYPE, "application/json"),
+                (axum::http::header::CACHE_CONTROL, "no-store"),
+            ],
             descriptor.to_string(),
         )
             .into_response(),
@@ -154,6 +212,9 @@ pub(crate) async fn upgrade(
         Ok(Err(err)) => return crate::http::internal_error(err.message()),
         Err(_) => return plain(500, "request worker stopped"),
     };
+    let Some(slot) = SocketSlot::take(&user_id) else {
+        return plain(429, "too many Agent Code sockets");
+    };
     let grant = Grant {
         key_scopes: None,
         is_browser_session: matches!(credential, Credential::Session(_)),
@@ -161,8 +222,16 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     // the stop of the listener it came over closes the socket, as it does `/termws` (HL-027); the client reconnects
     let shutdown = closing;
-    ws.max_message_size(MAX_FRAME)
-        .on_upgrade(move |socket| run_socket(socket, factory, Session::new(user_id, grant), credential, shutdown))
+    ws.max_message_size(MAX_FRAME).on_upgrade(move |socket| {
+        run_socket(
+            socket,
+            factory,
+            Session::new(user_id, grant),
+            credential,
+            slot,
+            shutdown,
+        )
+    })
 }
 
 /// What one call on the pool answers: the frames to send, or why to close.
@@ -208,8 +277,10 @@ async fn as_user(
 async fn still_signed_in(factory: &Arc<ExecutionContextFactory>, credential: &Credential, user_id: &str) -> bool {
     let current = match credential.clone() {
         Credential::KeyHash(hash) => {
-            crate::worker::on_pool(&Arc::downgrade(factory), move |_| moqui_core::user::login_key_user_by_hash(&hash))
-                .await
+            crate::worker::on_pool(&Arc::downgrade(factory), move |_| {
+                moqui_core::user::login_key_user_by_hash(&hash)
+            })
+            .await
         }
         Credential::Session(id) => {
             let factory = Arc::clone(factory);
@@ -255,6 +326,7 @@ async fn run_socket(
     factory: Arc<ExecutionContextFactory>,
     session: Session,
     credential: Credential,
+    slot: SocketSlot,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let user_id = session.user_id.clone();
@@ -303,6 +375,9 @@ async fn run_socket(
                 let Some(Ok(message)) = received else { return };
                 heard = Instant::now();
                 match message {
+                    Message::Text(text) if !slot.frame_allowed() => {
+                        Step::Frames(vec![moqui_code::ws::rate_limited(text.as_str())])
+                    }
                     Message::Text(text) => {
                         let text = text.to_string();
                         as_user(&factory, &session, move |session, env| Step::Frames(session.on_text(env, &text))).await
