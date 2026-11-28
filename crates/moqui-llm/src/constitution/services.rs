@@ -486,7 +486,8 @@ fn edit_constitution_document(parameters: &Parameters, _facade: &EntityFacade) -
 }
 
 /// `preview#ConstitutionPrompt`: the system-prompt section of `documentText` (else of the document that applies) in
-/// `locale`: its text, the fields that fell back to another locale, and its size.
+/// `locale`, with the application notes of `domains` (a comma list, as an agent's `constitutionDomains`): its text,
+/// the fields that fell back to another locale, and its size.
 fn preview_constitution_prompt(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some(user_id) = signed_in() else {
         return Ok(BTreeMap::new());
@@ -517,7 +518,10 @@ fn preview_constitution_prompt(parameters: &Parameters, _facade: &EntityFacade) 
             }
         }
     };
-    let rendered = render::prompt_section(&doc, &reading_locale(parameters));
+    let domains = text(parameters, "domains")
+        .map(|list| document::domains_of(&list))
+        .unwrap_or_default();
+    let rendered = render::prompt_section(&doc, &reading_locale(parameters), &domains);
     let fallbacks: Vec<Value> = rendered
         .fallbacks
         .iter()

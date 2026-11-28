@@ -1719,7 +1719,11 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
     }
     assert_eq!(segments.len(), compactions + 1);
     for (at, (cached, input)) in segments.iter().enumerate() {
-        let ratio = *cached as f64 / (*input).max(1) as f64;
+        // a compaction on the conversation's last call leaves a stretch with no call after it, and no ratio
+        if *input == 0 {
+            continue;
+        }
+        let ratio = *cached as f64 / *input as f64;
         assert!(
             ratio >= 0.9,
             "stretch {at}: {cached} of {input} prompt tokens cached ({ratio:.3})"

@@ -37,7 +37,9 @@ along with this software (see the LICENSE.md file). If not, see
             reads what its reads list names as the user; its frame is held by /assist/sandboxHost, whose policy keeps the
             frame's navigations on this site's sandbox (SEC-AI-81). Where the browser does not enforce webrtc 'block', a
             component could still send what it read out by WebRTC. chatUserId is the service user that is the agent's
-            member in chat rooms (a ChatRoomMember with role CmrAgent and the agentRef handle#ChatMessage). A system
+            member in chat rooms (a ChatRoomMember with role CmrAgent and the agentRef handle#ChatMessage).
+            constitutionDomains is a comma list of the kinds of work it does (dev, sales): its prompt gets the
+            Constitution's application notes for them (docs/ai/Constitution.md), and none when empty. A system
             agent (isSystem) ships in seed data.</description>
         <field name="agentId" type="id" is-pk="true"/>
         <field name="agentName" type="text-medium"/>
@@ -60,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="localOnly" type="text-indicator"><description>Use only endpoints marked local</description></field>
         <field name="requireSkill" type="text-medium"/>
         <field name="canvasDialects" type="text-medium"/>
+        <field name="constitutionDomains" type="text-medium"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
         <field name="a2aSkillsJson" type="text-long"/>

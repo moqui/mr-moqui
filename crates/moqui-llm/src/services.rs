@@ -1086,7 +1086,10 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Ok(resolved) => {
                 let locale = super::constitution::snapshot::user_locale(facade, &user_id)
                     .unwrap_or_else(|| super::constitution::document::default_locale(&resolved.document));
-                super::constitution::render::prompt_section(&resolved.document, &locale).text
+                let domains = super::text_of(&agent, "constitutionDomains")
+                    .map(|list| super::constitution::document::domains_of(&list))
+                    .unwrap_or_default();
+                super::constitution::render::prompt_section(&resolved.document, &locale, &domains).text
             }
             Err(diagnostics) => {
                 message(format!("No Constitution applies: {}", diagnostics.join(" ")), "warning");

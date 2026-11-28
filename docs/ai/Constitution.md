@@ -9,15 +9,29 @@ built.
 ## The document
 
 `runtime/components/base/framework/docs/Constitution.json` is the shipped default: English, Spanish and Simplified
-Chinese, rules C01 to C13, 37 references. A document is one object:
+Chinese, rules C01 to C13 in four groups, 37 references. A document is one object:
 
 | Key | What it holds |
 | --- | --- |
 | `schemaVersion` | `1` |
 | `defaultLocale` | The language every text must have (`en` in the default) |
-| `title`, `provenance`, `instructions` | Locale maps (`{"en": "…", "es": "…"}`): the title, where the guidance comes from (for readers), the shared agent instructions (how a conflict and a person's acknowledgement are handled) |
-| `rules` | In order; each `id` (stable: `C01`), `title`, `description` (for people), `instructions` (for agents), and `references` |
+| `title`, `provenance`, `instructions` | Locale maps (`{"en": "…", "es": "…"}`): the title, where the guidance comes from (for readers), the shared agent instructions (when a conflict is raised, what `hold` and `note` mean, how a person's acknowledgement is handled) |
+| `groups` | Optional, in order; each `id` and `title` (a locale map): the heading the rules that name it come under |
+| `rules` | In order; each `id` (stable: `C01`), `title`, `description` (for people), `instructions` (for agents) and `references`, and optionally `group`, `enforcement` and `applications` |
 | `references` | In order; each `id` (stable, unique in the document: `C01-R01`), `title` (a locale map) and one `url` for every language |
+
+A rule's optional keys:
+
+| Key | What it holds |
+| --- | --- |
+| `group` | The id of one of the document's `groups` |
+| `enforcement` | `hold`: an agent leaves a conflicting action undone until the requester acknowledges the rule by id or title. `note`: it names the rule and the conflict once, offers an alternative, and follows the requester's decision. A rule that names neither holds |
+| `applications` | A locale map for each domain (`dev`, `sales`: lower-case letters, digits and `-`): how the rule applies in that kind of work. A note interprets its rule and never relaxes it |
+
+The shipped default holds on C02 (choice), C03 (privacy), C05 (truth) and C07 (failure) and notes the other nine; it
+has `dev` notes on C05 and C07 and a `sales` note on C11. A document with no groups, levels or notes is valid and reads
+as it did before these keys existed, so a customized copy of an older default keeps holding on every rule. These keys
+are edited in the JSON tab; the Edit tab's forms keep them as they are.
 
 Keys the code does not know are kept through every edit. A text resolves field by field: the exact locale, then its
 base language (`es_MX` reads `es`), then the default locale. A reference URL is `https://` (no credentials) or a path on
@@ -62,7 +76,7 @@ grants nothing here. An application that edits (IronStone Admin) adds its own sc
 | Service | What it does |
 | --- | --- |
 | `get#Constitution` | The document that applies (or `scope` global or shipped, or `organizationPartyId`), localized for reading, with its source, hash, diagnostics and `globalHash` |
-| `validate#Constitution`, `edit#ConstitutionDocument`, `preview#ConstitutionPrompt` | Pure helpers both editors use: the problems of a document; one edit (add, change, move, remove a rule or reference; a text in a locale; the default locale; remove a locale) with new ids never reused; the prompt section and its size |
+| `validate#Constitution`, `edit#ConstitutionDocument`, `preview#ConstitutionPrompt` | Pure helpers both editors use: the problems of a document; one edit (add, change, move, remove a rule or reference; a text in a locale; the default locale; remove a locale) with new ids never reused; the prompt section (with the application notes of `domains`, a comma list) and its size |
 | `store#Constitution`, `create#ConstitutionCustomization`, `reset#Constitution` | The instance's document, written whole (temporary file and rename), each change with the hash it was read at |
 | `record#ConstitutionChange` | Keeps the before and after documents in `AgentConstitutionSnapshot` and logs actor, scope and hashes to `moqui.monitor.audit` (internal; Mantle calls it) |
 | `get#ConstitutionReferences` | READ, an agent tool (`get_constitution_references`, found through `find_tools`): a rule's references, from the run's own document |
@@ -81,8 +95,22 @@ requester's (a job's run-as user's), else the document's default. The document i
 `localeCode` through its steps, pauses and resume.
 
 The prompt section (`render.rs`) comes after the release texts and before the agent's and the organization's
-instructions: `## {title}`, the shared instructions, each rule's `{id} — {title}` and agent instructions, and a hint to
-find `get#ConstitutionReferences`. It is never cut. A conversation's frozen prefix records the run key it was built for
+instructions: `## {title}`, the shared instructions, then the rules, and a hint to find `get#ConstitutionReferences`.
+It is never cut.
+
+```
+### {group title}
+
+C05 — {rule title} [hold]
+{the rule's agent instructions}
+dev: {the rule's application note for dev}
+```
+
+A group's heading is written where a rule names another group than the rule before it. `[hold]`, `[note]` and a note's
+domain are written as the document has them in every language, as rule ids are, and the shared instructions say what
+they mean; a rule that names no level gets no mark. An agent gets the notes of its own domains only:
+`AgentDefinition.constitutionDomains` is a comma list (dev-aide's Dev Assist has `dev`), and an agent with none gets no
+notes. A change of an agent's domains applies to its new conversations, as a change of its instructions does. A conversation's frozen prefix records the run key it was built for
 (`AgentConversation.constitutionKey`); a run with another key (an edit, another organization, another language)
 rebuilds the prefix before its first call, and the same key keeps the same bytes. System › LLM › Prompt Preview shows
 the section a new run would get.
@@ -113,10 +141,11 @@ client rather than by the browser; adding `frame-src` would mean listing every f
 
 ## Tests
 
-- `cargo test -p moqui-llm constitution` and `prompt`: validation, locale fallback, edits, rendering, the shipped
-  default's completeness and size, the hash, the origins, section order and the prefix rebuild.
-- `./moq test tools --spec Constitution`: stores, the sealed permission, customize, edit and reset, origins, and
-  System › Constitution › Rules in qvt and tui.
+- `cargo test -p moqui-llm constitution` and `prompt`: validation, locale fallback, edits, rendering (groups, levels
+  and the notes of an agent's domains), the shipped default's rules, groups, levels, notes, completeness and size, the
+  hash, the origins, section order and the prefix rebuild.
+- `./moq test tools --spec Constitution`: stores, the sealed permission, customize, edit and reset, the prompt preview
+  with a domain, origins, and System › Constitution › Rules in qvt and tui.
 - `./moq test mr-mantle --spec Constitution`: an organization's document, its provider answer and its refusals.
 - `./moq test webroot --spec WebrootAssist`: the reference dialog's logic in the page.
 

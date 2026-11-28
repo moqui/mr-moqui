@@ -78,16 +78,22 @@ feature("customize, edit and reset move the global document between the instance
             ruleId: "C14", title: "Elsewhere", url: "https://untrusted.example/page"})
         const refused = call(`${ADMIN}.store#Constitution`, {documentText: badUrl.documentText, expectedHash: edited.globalHash})
         const preview = call(`${ADMIN}.preview#ConstitutionPrompt`, {scope: "global", locale: "es_MX"})
+        // the section of an agent whose constitutionDomains is dev: the dev application notes and no other domain's
+        const devPreview = call(`${ADMIN}.preview#ConstitutionPrompt`, {scope: "shipped", locale: "en", domains: "dev"})
         const reset = call(`${ADMIN}.reset#Constitution`, {expectedHash: global().globalHash})
-        return {customized, added, stored, edited, refused, preview, reset, after: global()}
+        return {customized, added, stored, edited, refused, preview, devPreview, reset, after: global()}
     },
-    then({customized, added, stored, edited, refused, preview, reset, after}) {
+    then({customized, added, stored, edited, refused, preview, devPreview, reset, after}) {
         customized.errors == "" && added.newId == "C14" && stored.errors == ""
         edited.source == "instance" && edited.customized == "Y" && edited.ruleCount == 14
         edited.ruleList[13].ruleId == "C14" && edited.ruleList[13].title == "Leave the place better"
         refused.errors.includes("untrusted.example is not a trusted reference origin")
         preview.locale == "es_MX" && preview.promptText.includes("C14 — Leave the place better") && preview.fallbackList.length == 2
         preview.promptText.startsWith("## Constitución")
+        preview.promptText.includes("\n### Igualdad y libre elección\n") && !preview.promptText.includes("\ndev: ")
+        devPreview.promptText.includes("C02 — Protect free and informed choice. [hold]\n")
+        devPreview.promptText.includes("\ndev: Run the build and tests before saying a change works.\n")
+        !devPreview.promptText.includes("\nsales: ")
         reset.errors == ""
         after.source == "shipped" && after.customized == "N" && after.ruleCount == 13
     }

@@ -127,13 +127,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="preview" noun="ConstitutionPrompt" type="rust"
             location="moqui_llm::constitution::services::preview_constitution_prompt" transaction="ignore">
         <description>The system-prompt section an agent run gets, for documentText (else the document that applies, or
-            scope global or shipped) in locale: its text, the fields that fell back to another locale, and its size in
-            characters and UTF-8 bytes. Never cut.</description>
+            scope global or shipped) in locale, with the application notes of domains: its text, the fields that fell
+            back to another locale, and its size in characters and UTF-8 bytes. Never cut.</description>
         <in-parameters>
             <parameter name="documentText" allow-html="any"/>
             <parameter name="scope"/>
             <parameter name="organizationPartyId"/>
             <parameter name="locale"/>
+            <parameter name="domains"><description>Domains such as dev, separated by commas, as an agent's
+                constitutionDomains; none shows no application notes</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="promptText"/>

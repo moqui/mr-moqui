@@ -1359,7 +1359,9 @@ impl Turn {
                     .run
                     .constitution
                     .as_ref()
-                    .and_then(|picked| crate::constitution::snapshot::section(facade, picked))
+                    .and_then(|picked| {
+                        crate::constitution::snapshot::section(facade, picked, &self.agent.constitution_domains)
+                    })
                     .unwrap_or_default();
                 let instructions = self
                     .agent

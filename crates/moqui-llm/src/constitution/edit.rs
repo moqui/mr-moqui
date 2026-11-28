@@ -406,10 +406,20 @@ fn remove_locale(value: &mut Value, locale: &str) {
     for field in ["title", "provenance", "instructions"] {
         strip(root, field, locale);
     }
+    if let Some(Value::Array(groups)) = root.get_mut("groups") {
+        for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+            strip(group, "title", locale);
+        }
+    }
     if let Some(Value::Array(rules)) = root.get_mut("rules") {
         for rule in rules.iter_mut().filter_map(Value::as_object_mut) {
             for field in ["title", "description", "instructions"] {
                 strip(rule, field, locale);
+            }
+            if let Some(Value::Object(notes)) = rule.get_mut("applications") {
+                for note in notes.values_mut().filter_map(Value::as_object_mut) {
+                    note.retain(|key, _| locale::normalize(key).as_deref() != Some(locale));
+                }
             }
             if let Some(Value::Array(references)) = rule.get_mut("references") {
                 for reference in references.iter_mut().filter_map(Value::as_object_mut) {

@@ -325,7 +325,8 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
     spec.memory = &memory;
     // the Constitution comes after the release texts and before the agent's and organization's instructions, whole
     let shipped = std::fs::read_to_string(testing::framework_dir().join("docs/Constitution.json")).unwrap();
-    let constitution = crate::constitution::render::prompt_section(&serde_json::from_str(&shipped).unwrap(), "en").text;
+    let constitution =
+        crate::constitution::render::prompt_section(&serde_json::from_str(&shipped).unwrap(), "en", &[]).text;
     spec.constitution = &constitution;
     let prefix = build_prefix(&texts, &spec);
     let names: Vec<&str> = prefix.sections.iter().map(|section| section.name).collect();

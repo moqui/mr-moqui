@@ -70,6 +70,9 @@ pub struct AgentDef {
     pub disabled: bool,
     /// The canvas dialects it may write (`canvasDialects`); empty is OpenUI Lang only.
     pub canvas_dialects: Vec<String>,
+    /// The kinds of work it does (`constitutionDomains`, such as `dev`): its prompt gets the Constitution's
+    /// application notes for them. Empty is none.
+    pub constitution_domains: Vec<String>,
     /// The row, for what a later phase reads of it (instructions, requireSkill).
     pub row: Option<EntityValue>,
 }
@@ -119,6 +122,9 @@ impl AgentDef {
                         .map(str::to_string)
                         .collect()
                 })
+                .unwrap_or_default(),
+            constitution_domains: text_of(row, "constitutionDomains")
+                .map(|list| crate::constitution::document::domains_of(&list))
                 .unwrap_or_default(),
             row: Some(row.clone()),
         }

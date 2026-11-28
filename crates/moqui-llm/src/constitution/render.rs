@@ -13,8 +13,9 @@
  */
 
 //! The Constitution section of an agent's system prompt (plans/LLM-A2A-Assist.md 7.10, "What the model sees"): the
-//! title, the shared instructions, each rule's id, title and agent instructions, and the retrieval hint, in the run's
-//! locale. The whole document, never cut; human descriptions, provenance and references stay out.
+//! title, the shared instructions, each rule's id, title, enforcement level and agent instructions under its group's
+//! heading, the application notes of the agent's domains, and the retrieval hint, in the run's locale. The whole
+//! document, never cut; human descriptions, provenance and references stay out.
 
 use std::collections::BTreeMap;
 
@@ -61,8 +62,13 @@ pub fn hint(locale: &str) -> &'static str {
         .map_or(HINTS[0].1, |(_, text)| *text)
 }
 
-/// The section for `document` (a valid one) in `requested` (normalized, else the document's default locale).
-pub fn prompt_section(document: &Value, requested: &str) -> Rendered {
+/// The section for `document` (a valid one) in `requested` (normalized, else the document's default locale), with the
+/// application notes of `domains` (the agent's, in its order).
+///
+/// A group's heading is written where a rule names another group than the rule before it. The enforcement level
+/// (`[hold]`, `[note]`) and a note's domain (`dev: `) are written as the document has them in every language, as rule
+/// ids are; the shared instructions say what they mean. A rule that names no level gets no mark.
+pub fn prompt_section(document: &Value, requested: &str, domains: &[String]) -> Rendered {
     let default_locale = document::default_locale(document);
     let locale = locale::normalize(requested).unwrap_or_else(|| default_locale.clone());
     let mut fallbacks = BTreeMap::new();
@@ -82,16 +88,50 @@ pub fn prompt_section(document: &Value, requested: &str) -> Rendered {
     out.push_str("\n\n");
     out.push_str(&text_of(document.get("instructions"), "instructions".to_string()));
     out.push('\n');
+    let groups = document::groups(document);
+    let mut current_group = None;
     for (index, rule) in document::rules(document).iter().enumerate() {
+        let group = document::group_of(rule);
+        if group != current_group {
+            current_group = group;
+            let heading = groups
+                .iter()
+                .enumerate()
+                .find(|(_, candidate)| Some(document::id_of(candidate)) == group);
+            if let Some((group_index, found)) = heading {
+                out.push_str("\n### ");
+                out.push_str(&text_of(found.get("title"), format!("groups[{group_index}].title")));
+                out.push('\n');
+            }
+        }
         let title = text_of(rule.get("title"), format!("rules[{index}].title"));
         let instructions = text_of(rule.get("instructions"), format!("rules[{index}].instructions"));
         out.push('\n');
         out.push_str(document::id_of(rule));
         out.push_str(" — ");
         out.push_str(&title);
+        if let Some(level) = document::enforcement_of(rule) {
+            out.push_str(" [");
+            out.push_str(level);
+            out.push(']');
+        }
         out.push('\n');
         out.push_str(&instructions);
         out.push('\n');
+        if let Some(notes) = document::applications(rule) {
+            for domain in domains {
+                let Some(note) = notes.get(domain.as_str()) else {
+                    continue;
+                };
+                let note = text_of(Some(note), format!("rules[{index}].applications.{domain}"));
+                if !note.is_empty() {
+                    out.push_str(domain);
+                    out.push_str(": ");
+                    out.push_str(&note);
+                    out.push('\n');
+                }
+            }
+        }
     }
     out.push('\n');
     out.push_str(hint(&locale));

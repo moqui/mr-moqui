@@ -13,7 +13,9 @@
  */
 
 //! A Constitution document (plans/LLM-A2A-Assist.md 7.10, "Document and localization" and "Validation and failures"):
-//! parsing, the checks a document passes before it is saved or used, its hash, and the text it is written as.
+//! parsing, the checks a document passes before it is saved or used, its hash, and the text it is written as. Beside
+//! its rules a document may have groups (a heading the rules that name it come under), and a rule an enforcement
+//! level and application notes by domain; a document with none of these reads as it did before they existed.
 //!
 //! The document stays a `serde_json::Value`, so keys this code does not know (extension metadata) survive every edit.
 
@@ -25,6 +27,10 @@ use super::locale;
 
 /// The schema version this code reads and writes.
 pub const SCHEMA_VERSION: u64 = 1;
+
+/// The enforcement levels a rule may name: `hold` leaves a conflicting action undone until the requester acknowledges
+/// the rule, `note` says the conflict once and goes on. A rule that names none holds.
+pub const ENFORCEMENT_LEVELS: &[&str] = &["hold", "note"];
 
 /// A problem with one field of a document: its JSON path, a reason code and a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,9 +118,54 @@ pub fn references(rule: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// The `id` of a rule or reference.
+/// The `id` of a rule, reference or group.
 pub fn id_of(value: &Value) -> &str {
     value.get("id").and_then(Value::as_str).unwrap_or("")
+}
+
+/// The groups of the document, in order; a rule names one by its id.
+pub fn groups(document: &Value) -> &[Value] {
+    document
+        .get("groups")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The id of the group a rule names.
+pub fn group_of(rule: &Value) -> Option<&str> {
+    rule.get("group").and_then(Value::as_str)
+}
+
+/// The enforcement level a rule names (one of [`ENFORCEMENT_LEVELS`]); `None` when it names none, which holds.
+pub fn enforcement_of(rule: &Value) -> Option<&str> {
+    rule.get("enforcement")
+        .and_then(Value::as_str)
+        .filter(|level| ENFORCEMENT_LEVELS.contains(level))
+}
+
+/// A rule's application notes: a locale map for each domain (`dev`, `sales`) that says how the rule applies there.
+pub fn applications(rule: &Value) -> Option<&Map<String, Value>> {
+    rule.get("applications").and_then(Value::as_object)
+}
+
+/// Whether `name` can be a domain: lower-case ASCII letters, digits and `-`, starting with a letter.
+pub fn is_domain(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The domains of a comma list (an agent's `constitutionDomains`), in order, each once; a name that cannot be a
+/// domain is left out.
+pub fn domains_of(list: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in list.split(',').map(str::trim) {
+        if is_domain(name) && !out.iter().any(|known| known == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
 }
 
 /// Every locale the document's text maps use, normalized and sorted, the default locale among them.
@@ -129,9 +180,17 @@ pub fn locales(document: &Value) -> BTreeSet<String> {
     for field in ["title", "provenance", "instructions"] {
         add(document.get(field));
     }
+    for group in groups(document) {
+        add(group.get("title"));
+    }
     for rule in rules(document) {
         for field in ["title", "description", "instructions"] {
             add(rule.get(field));
+        }
+        if let Some(notes) = applications(rule) {
+            for note in notes.values() {
+                add(Some(note));
+            }
         }
         for reference in references(rule) {
             add(reference.get("title"));
@@ -230,6 +289,7 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
     for field in ["title", "provenance", "instructions"] {
         check_text_map(root.get(field), field, &default_locale, &mut errors);
     }
+    let group_ids = check_groups(root.get("groups"), &default_locale, &mut errors);
     let Some(rules) = root.get("rules").and_then(Value::as_array) else {
         errors.push(FieldError::new("rules", "rules", "rules must be a list"));
         return errors;
@@ -251,6 +311,7 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
                 &mut errors,
             );
         }
+        check_rule_options(rule, &path, &group_ids, &default_locale, &mut errors);
         match rule.get("references") {
             None => {}
             Some(Value::Array(list)) => {
@@ -289,6 +350,80 @@ pub fn validate(document: &Value) -> Vec<FieldError> {
         }
     }
     errors
+}
+
+/// The ids of the document's groups, each group checked (an object with an id of its own and a title).
+fn check_groups(groups: Option<&Value>, default_locale: &str, errors: &mut Vec<FieldError>) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    match groups {
+        None => {}
+        Some(Value::Array(list)) => {
+            for (index, group) in list.iter().enumerate() {
+                let path = format!("groups[{index}]");
+                if !group.is_object() {
+                    errors.push(FieldError::new(path, "group", "a group must be an object"));
+                    continue;
+                }
+                check_id(group, &path, &mut ids, "group", errors);
+                check_text_map(group.get("title"), &format!("{path}.title"), default_locale, errors);
+            }
+        }
+        Some(_) => errors.push(FieldError::new("groups", "groups", "groups must be a list")),
+    }
+    ids
+}
+
+/// A rule's optional keys: the group it names, its enforcement level and its application notes.
+fn check_rule_options(
+    rule: &Value,
+    path: &str,
+    group_ids: &BTreeSet<String>,
+    default_locale: &str,
+    errors: &mut Vec<FieldError>,
+) {
+    match rule.get("group") {
+        None => {}
+        Some(Value::String(id)) if group_ids.contains(id) => {}
+        Some(Value::String(id)) => errors.push(FieldError::new(
+            format!("{path}.group"),
+            "unknownGroup",
+            format!("the document has no group {id}"),
+        )),
+        Some(_) => errors.push(FieldError::new(
+            format!("{path}.group"),
+            "unknownGroup",
+            "group must be the id of one of the document's groups",
+        )),
+    }
+    if rule.get("enforcement").is_some() && enforcement_of(rule).is_none() {
+        errors.push(FieldError::new(
+            format!("{path}.enforcement"),
+            "enforcement",
+            format!("enforcement must be one of {}", ENFORCEMENT_LEVELS.join(", ")),
+        ));
+    }
+    match rule.get("applications") {
+        None => {}
+        Some(Value::Object(notes)) => {
+            for (domain, note) in notes {
+                let note_path = format!("{path}.applications.{domain}");
+                if is_domain(domain) {
+                    check_text_map(Some(note), &note_path, default_locale, errors);
+                } else {
+                    errors.push(FieldError::new(
+                        note_path,
+                        "domain",
+                        format!("{domain:?} is not a domain: lower-case letters, digits and -, starting with a letter"),
+                    ));
+                }
+            }
+        }
+        Some(_) => errors.push(FieldError::new(
+            format!("{path}.applications"),
+            "applications",
+            "applications must be a map of domain to a map of locale to text",
+        )),
+    }
 }
 
 fn check_id(value: &Value, path: &str, seen: &mut BTreeSet<String>, kind: &str, errors: &mut Vec<FieldError>) {
@@ -382,7 +517,10 @@ pub fn to_pretty(document: &Value) -> String {
 #[derive(Clone, Copy)]
 enum Level {
     Document,
+    Group,
     Rule,
+    /// A rule's `applications`: each value is a text map.
+    Applications,
     Reference,
     TextMap,
     Other,
@@ -394,16 +532,33 @@ const DOCUMENT_KEYS: &[&str] = &[
     "title",
     "provenance",
     "instructions",
+    "groups",
     "rules",
 ];
-const RULE_KEYS: &[&str] = &["id", "title", "description", "instructions", "references"];
+const GROUP_KEYS: &[&str] = &["id", "title"];
+const RULE_KEYS: &[&str] = &[
+    "id",
+    "group",
+    "enforcement",
+    "title",
+    "description",
+    "instructions",
+    "applications",
+    "references",
+];
 const REFERENCE_KEYS: &[&str] = &["id", "title", "url"];
 
+/// The level of the value at `key` of an object at `level` (a list's items are at the list's level).
 fn child_level(level: Level, key: &str) -> Level {
     match (level, key) {
+        (Level::Document, "groups") => Level::Group,
+        (Level::Document, "rules") => Level::Rule,
+        (Level::Rule, "references") => Level::Reference,
+        (Level::Rule, "applications") => Level::Applications,
         (Level::Document, "title" | "provenance" | "instructions")
         | (Level::Rule, "title" | "description" | "instructions")
-        | (Level::Reference, "title") => Level::TextMap,
+        | (Level::Reference | Level::Group, "title")
+        | (Level::Applications, _) => Level::TextMap,
         _ => Level::Other,
     }
 }
@@ -411,9 +566,10 @@ fn child_level(level: Level, key: &str) -> Level {
 fn ordered_keys<'a>(map: &'a Map<String, Value>, level: Level, default_locale: &str) -> Vec<&'a String> {
     let known: &[&str] = match level {
         Level::Document => DOCUMENT_KEYS,
+        Level::Group => GROUP_KEYS,
         Level::Rule => RULE_KEYS,
         Level::Reference => REFERENCE_KEYS,
-        Level::TextMap | Level::Other => &[],
+        Level::Applications | Level::TextMap | Level::Other => &[],
     };
     let mut keys: Vec<&String> = Vec::new();
     for name in known {
@@ -449,14 +605,7 @@ fn write_value(value: &Value, level: Level, default_locale: &str, indent: usize,
                 out.push_str(&serde_json::to_string(key).unwrap_or_default());
                 out.push_str(": ");
                 let child = &map[key.as_str()];
-                let next = if matches!(level, Level::Document) && key.as_str() == "rules" {
-                    Level::Rule
-                } else if matches!(level, Level::Rule) && key.as_str() == "references" {
-                    Level::Reference
-                } else {
-                    child_level(level, key)
-                };
-                write_value(child, next, default_locale, indent + 1, out);
+                write_value(child, child_level(level, key), default_locale, indent + 1, out);
                 if index + 1 < keys.len() {
                     out.push(',');
                 }
