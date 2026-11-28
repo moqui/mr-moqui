@@ -233,7 +233,7 @@ pub struct InProcess {
     /// The client's address (the SSH peer, the browser terminal's request), which a login checks `ipAllowed`
     /// against; empty checks nothing, as for a login outside a request.
     client_ip: Arc<Mutex<String>>,
-    /// The origin, transition gate and read fence of each render (plans/LLM-A2A-Assist.md 4.7): a person's terminal,
+    /// The origin, transition gate and read fence of each render (plans/archive/LLM-A2A-Assist.md 4.7): a person's terminal,
     /// unless the owner of the link says otherwise (`agent-apps`, an agent's screen session).
     options: Arc<Mutex<RenderOptions>>,
     /// The last 409 answer of a gated render that held a write (`{"heldWrite": ..., "approvalMismatch"?: ...}`), until

@@ -431,7 +431,7 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
         /// It runs a transition that is not read-only, as qvt's `read-only` attribute tells: an agent's press of it
-        /// waits for the user's approval (plans/LLM-A2A-Assist.md 4.7). The server's gate stays the authority.
+        /// waits for the user's approval (plans/archive/LLM-A2A-Assist.md 4.7). The server's gate stays the authority.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         writes: bool,
         /// A link of the field a form-list's `row-open-field` names: what Right and Enter open on its row, before any

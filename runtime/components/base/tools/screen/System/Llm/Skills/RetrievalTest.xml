@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- What retrieval makes of a query (plans/LLM-A2A-Assist.md 7.5): the skills it finds for a user, agent and surface,
+<!-- What retrieval makes of a query (plans/archive/LLM-A2A-Assist.md 7.5): the skills it finds for a user, agent and surface,
     best first, with their scores, whether each is a strong match (the tail's "skills that may fit") and what matched;
     the exact answer of skill find= with the query; the tail line a later message would carry; and the catalog a
     conversation that starts with the query on the page would list. Nothing is stored. -->

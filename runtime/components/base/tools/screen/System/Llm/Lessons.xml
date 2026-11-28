@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The lessons the agents learned in use (plans/LLM-A2A-Assist.md 4.9, 7.5): each anchored to a skill, a screen path or a
+<!-- The lessons the agents learned in use (plans/archive/LLM-A2A-Assist.md 4.9, 7.5): each anchored to a skill, a screen path or a
     service, proposed by the agent's remember with about, by a rejection with feedback, or by a user. A Proposed lesson is
     its author's alone; Approve makes it every user's, Reject (or Withdraw of an approved one) its author's no more. A
     lesson shows only with a skill load or a screen answer on its anchor, as untrusted text, never in the frozen prefix:

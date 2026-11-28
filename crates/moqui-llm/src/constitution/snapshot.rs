@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Constitution each agent run used (plans/LLM-A2A-Assist.md 7.10, "Run scope and caching"). A run resolves its
+//! The Constitution each agent run used (plans/archive/LLM-A2A-Assist.md 7.10, "Run scope and caching"). A run resolves its
 //! document, organization and locale when it starts and keeps them through its steps, pauses and resume; the document
 //! itself is stored once per distinct hash in `AgentConstitutionSnapshot`, which also keeps the before and after of
 //! every saved change. The run's key (source, organization, hash, locale) decides when a conversation's frozen prefix

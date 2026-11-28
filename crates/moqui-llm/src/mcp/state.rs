@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `requestState` of a write that waits for its approval (plans/LLM-A2A-Assist.md 4.16, 9 "Approvals"; MCP
+//! The `requestState` of a write that waits for its approval (plans/archive/LLM-A2A-Assist.md 4.16, 9 "Approvals"; MCP
 //! 2026-07-28 "Multi Round-Trip Requests"). The client echoes it on the retry of the call and must not read it, and
 //! the server treats it as attacker-controlled: it is `base64url(json{v, aid, sub, cid, tool, dig, exp, n})` and
 //! `.` and `base64url(HMAC-SHA256)` of the first part, under the `mcp request-state-key` (base64), else a key derived

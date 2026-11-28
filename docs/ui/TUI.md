@@ -192,7 +192,7 @@ with every row of the screen. An element that runs a transition which is not rea
 button) has `writes: true`. A name that finds no element answers the nearest labels, as `--- error no element named
 "Svae"; did you mean: Save (button)?`.
 
-The Assist agents use the same client in process, one session per conversation (plans/LLM-A2A-Assist.md 4.7): there
+The Assist agents use the same client in process, one session per conversation (plans/archive/LLM-A2A-Assist.md 4.7): there
 each render is fenced and every write is held for the user's approval, so the answers mark such elements `[needs
 approval]` and add a `[needs approval] Save, Delete` line. `agent-apps` writes with its own credentials and is not
 gated.
@@ -682,7 +682,7 @@ edits; a data sheet and a reader are not offered them.
 ## Assist
 
 F2 (or Alt+A) opens the Assist pane, the terminal's copy of the browser's Assist drawer (docs/ai/Assist.md,
-plans/LLM-A2A-Assist.md 4.12): the user asks in the pane, the agent works the user's own screens as the user, this
+plans/archive/LLM-A2A-Assist.md 4.12): the user asks in the pane, the agent works the user's own screens as the user, this
 session follows it, and every write waits for the user's approval. It speaks the drawer's `/assist/*` calls through the
 same JSON lane the palette uses, so it works in process, over SSH, in the browser terminal and over `--server`. The
 code is `crates/moqui-tui/src/assist/` (`state.rs` the reducer, `draw.rs` the pane) and `src/session/assist.rs` (its

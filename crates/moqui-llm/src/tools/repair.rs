@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Deterministic argument repair (plans/LLM-A2A-Assist.md 7.9), after the lenient parse of the provider
+//! Deterministic argument repair (plans/archive/LLM-A2A-Assist.md 7.9), after the lenient parse of the provider
 //! ([`crate::provider::parse_arguments`]: code fences, trailing commas, single quotes, Python literals, a
 //! stringified object): each argument is fitted to its property in the tool's schema. Numbers, booleans, arrays and
 //! objects written as text are converted, an enum value in the wrong case takes the schema's case, a synonym or a

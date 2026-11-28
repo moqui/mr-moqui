@@ -3,7 +3,7 @@
 The Assist drawer is the agent of the `/qapps` shell: the user asks in a side panel, the agent works the user's own
 screens through a server-side screen session as the user, the user's page follows it, and every write waits for the
 user's approval. This page is the contract between the drawer (`js/WebrootAssist.js`, phase 13.5 part B) and the server
-(part A), and how the server side works. The design is [plans/LLM-A2A-Assist.md](../../plans/LLM-A2A-Assist.md) (4.4 runs,
+(part A), and how the server side works. The design is [plans/archive/LLM-A2A-Assist.md](../../plans/archive/LLM-A2A-Assist.md) (4.4 runs,
 4.5 events and the drawer's calls, 4.7 screens, 4.8 approvals, 4.11 the drawer, 4.18 the admin screens, 7.1 the tail).
 As of Oct 22, 2026 (13.5 built: the server, the drawer and their Chromium smokes; 13.6: the OpenUI canvas, "The canvas" below;
 13.9: chat members, triggers and AI tasks, "Chat members, triggers and AI tasks" below; 13.14: memory, lessons, Save as
@@ -469,7 +469,7 @@ would post one is refused (a canvas does not post secrets; a password form is a 
 
 ### The calls of 13.14
 
-Memory, lessons, Save as skill and the composer extras (plans/LLM-A2A-Assist.md 4.9, 4.11, 7.5, 7.6;
+Memory, lessons, Save as skill and the composer extras (plans/archive/LLM-A2A-Assist.md 4.9, 4.11, 7.5, 7.6;
 `crates/moqui-llm/src/assist/extras.rs`, `files.rs`, `llm/memory.rs`, `llm/skills/learn.rs`). Every call acts on
 the caller's own rows only; anything of another user's is 404.
 

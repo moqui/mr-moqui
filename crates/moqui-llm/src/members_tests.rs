@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The check of plans/LLM-A2A-Assist.md 13.9 against the scripted fake provider on the in-memory database: a chat
+//! The check of plans/archive/LLM-A2A-Assist.md 13.9 against the scripted fake provider on the in-memory database: a chat
 //! agent member answers a mention in the message's thread with an approval card, another human member approves it in
 //! the room while the agent and a stranger cannot, and the reply and the decided card follow; a trigger's own writes,
 //! through the data feed, do not fire it again; a failing trigger trips its breaker, which an admin resets; batching and

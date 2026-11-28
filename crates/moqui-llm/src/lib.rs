@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agent runtime and the model providers (plans/LLM-A2A-Assist.md), on moqui-core, which reaches it through
+//! The agent runtime and the model providers (plans/archive/LLM-A2A-Assist.md), on moqui-core, which reaches it through
 //! [`moqui_core::llm_hooks`] (the entry below); moqui-host links it under its `llm` feature. One runtime serves
 //! every surface: the Assist drawer, chat agents, triggered and scheduled agents, `ec.llm` and the AI tasks, A2A, MCP
 //! and the OpenAI-compatible gateway.

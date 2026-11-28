@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A Constitution document (plans/LLM-A2A-Assist.md 7.10, "Document and localization" and "Validation and failures"):
+//! A Constitution document (plans/archive/LLM-A2A-Assist.md 7.10, "Document and localization" and "Validation and failures"):
 //! parsing, the checks a document passes before it is saved or used, its hash, and the text it is written as. Beside
 //! its rules a document may have groups (a heading the rules that name it come under), and a rule an enforcement
 //! level and application notes by domain; a document with none of these reads as it did before they existed.

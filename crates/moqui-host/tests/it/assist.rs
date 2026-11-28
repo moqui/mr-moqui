@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Assist drawer's JSON calls (docs/ai/Assist.md; plans/LLM-A2A-Assist.md 4.5, 4.11) over HTTP on a seeded server on
+//! The Assist drawer's JSON calls (docs/ai/Assist.md; plans/archive/LLM-A2A-Assist.md 4.5, 4.11) over HTTP on a seeded server on
 //! embedded Postgres, with the scripted fake provider: each call's happy path and its refusal for another user; a turn
 //! sent twice with one client message id; a turn while a run is active queued as input and not counted by the AT_LLM
 //! tarpit, which counts runs; the client's tier; a decision refused for a header login and taken from the owner's
@@ -1156,7 +1156,7 @@ fn tool_results(factory: &Arc<ExecutionContextFactory>, conversation_id: &str) -
     out
 }
 
-/// The canvas over HTTP on embedded Postgres with the scripted fake (plans/LLM-A2A-Assist.md 13.6): write_ui answers
+/// The canvas over HTTP on embedded Postgres with the scripted fake (plans/archive/LLM-A2A-Assist.md 13.6): write_ui answers
 /// skill_required until openui-lang is loaded, a program that does not parse names its section, one that checks is
 /// the conversation's canvas; the read proxy answers a screen list's rows by field name; a click's Mutation runs as the
 /// approval with no card, one without the user's activation is refused; the agent's own run of a Mutation is a card.

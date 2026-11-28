@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agents' screen sessions (plans/LLM-A2A-Assist.md 4.7): [`ScreenSessions`] over the in-process terminal client.
+//! The agents' screen sessions (plans/archive/LLM-A2A-Assist.md 4.7): [`ScreenSessions`] over the in-process terminal client.
 //! Each session is a `moqui_tui::Agent` on an [`AgentLink`], which wraps [`HostLink::weak_as_user`] the way the
 //! terminal's gated link wraps one: every request renders as the agent (`RenderOrigin::Agent`), under the read fence,
 //! with the transition gate holding every write, and with no push subscription. A held write is kept as the exact

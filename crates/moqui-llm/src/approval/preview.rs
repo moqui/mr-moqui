@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sim preview of a write (plans/LLM-A2A-Assist.md D4, 4.8): on demand from the card's Preview effects (owner
+//! The sim preview of a write (plans/archive/LLM-A2A-Assist.md D4, 4.8): on demand from the card's Preview effects (owner
 //! only, [`preview_approval`]), or before the card for a tool configured to (`previewMode` always, and DESTRUCTIVE
 //! calls unless their exposure turns it off). On a thread of its own, logged in as the user, the write runs in the sim
 //! overlay ([`moqui_core::entity::cache::enter_sim`]): a held screen write sent again with its approval's grant, a service

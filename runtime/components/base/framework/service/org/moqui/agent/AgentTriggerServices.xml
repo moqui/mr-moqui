@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Triggered agents (plans/LLM-A2A-Assist.md 4.14; crates/moqui-core/src/llm/trigger.rs): an AgentTrigger starts a run of
+<!-- Triggered agents (plans/archive/LLM-A2A-Assist.md 4.14; crates/moqui-core/src/llm/trigger.rs): an AgentTrigger starts a run of
     its agent on the job surface, as its run-as user, on a schedule (the ServiceJob agent_trigger_[triggerId] that
     store#AgentTrigger keeps) or when the records of its DataDocument change (the AgentTriggers data feed, whose services
     are here). A record change the trigger's own agent made does not fire it (the loop guard); events are batched within

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The A2A and MCP clients (plans/LLM-A2A-Assist.md 13.12) against fixture servers on loopback, with the scripted fake
+//! The A2A and MCP clients (plans/archive/LLM-A2A-Assist.md 13.12) against fixture servers on loopback, with the scripted fake
 //! provider on the in-memory database: a remote A2A agent (blocking and streaming, a question and a link), a
 //! 2026-07-28 MCP server (a READ tool, an EXTERNAL one, a URL elicitation, a large answer) and a legacy one (initialize,
 //! its session, answers as event streams). Checked: the catalog's remote entries and their names and classes; an

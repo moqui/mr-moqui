@@ -278,7 +278,7 @@ build, with no features of its own.
 | `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`) and elFinder thumbnails | | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
-| `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/LLM-A2A-Assist.md)) | yes | yes | yes |
+| `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
@@ -1076,7 +1076,7 @@ Client specs are in [JS-Test-Client](dev/JS-Test-Client.md) and load scripts in 
 
 `--agents` runs a component's agent tasks instead of its specs: the files `test/agent/*.agent.js`, each a set of tasks
 for one agent, run as real runs of the agent on the test database, with the agent engine started and the screen
-sessions installed as a server has them (`plans/LLM-A2A-Assist.md`, section 9). The model is a live one or a recording:
+sessions installed as a server has them (`plans/archive/LLM-A2A-Assist.md`, section 9). The model is a live one or a recording:
 
 ```sh
 moqui test tools --agents --llm-profile local-qwen --runs 3 --seed 7   # a model of the llm-facade conf

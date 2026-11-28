@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agent triggers' loop guard on a seeded server on embedded Postgres (plans/LLM-A2A-Assist.md 4.4, 4.14; phase
+//! The agent triggers' loop guard on a seeded server on embedded Postgres (plans/archive/LLM-A2A-Assist.md 4.4, 4.14; phase
 //! 13.9): a person's change of an Enumeration reaches a document trigger through the real data feed
 //! (`DataFeedPending`, `process#DataFeedPending`, the AgentTriggers feed), its run of the scripted fake provider changes
 //! the record again through a service tool its policy approves (a background agent), the feed records that write with

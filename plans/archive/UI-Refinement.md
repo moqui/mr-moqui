@@ -1710,12 +1710,12 @@ All XML definitions in the two tools apps and basic-comms are listed, including 
 | `System/Conf/Logging.xml` | XML widgets | — | New with [Tools-Fancy](Tools-Fancy.md) P6; not walked here |
 | `System/Conf/View.xml` | modes vue,qvue,tui; `View.qvue` | — | New with System › Conf's merged view and editor (Nov 9); not walked here |
 | `System/Conf.xml` | XML widgets | S02 | P |
-| `System/Constitution/Edit.xml` | XML widgets | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
-| `System/Constitution/Json.xml` | XML widgets | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
-| `System/Constitution/Origins.xml` | XML widgets | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
-| `System/Constitution/Preview.xml` | XML widgets | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
-| `System/Constitution/Rules.xml` | XML widgets | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
-| `System/Constitution.xml` | Container → Rules | — | New with [LLM-A2A-Assist](../LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution/Edit.xml` | XML widgets | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution/Json.xml` | XML widgets | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution/Origins.xml` | XML widgets | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution/Preview.xml` | XML widgets | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution/Rules.xml` | XML widgets | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
+| `System/Constitution.xml` | Container → Rules | — | New with [LLM-A2A-Assist](LLM-A2A-Assist.md) 13.15 (Nov 7); not walked here |
 | `System/Data/Backups.xml` | XML widgets | — | New with [Admin-Screens-Down](Admin-Screens-Down.md) A5; not walked here |
 | `System/Data/DataExport.xml` | XML widgets | — | New with [Admin-Screens-Down](Admin-Screens-Down.md) A5; not walked here |
 | `System/Data/Exports.xml` | XML widgets | — | New with [Admin-Screens-Down](Admin-Screens-Down.md) A5; not walked here |

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Embeddings through a configured model (plans/LLM-A2A-Assist.md 4.2): [`LlmFacade::embed`] posts texts to the
+//! Embeddings through a configured model (plans/archive/LLM-A2A-Assist.md 4.2): [`LlmFacade::embed`] posts texts to the
 //! OpenAI-style `/v1/embeddings` of the model's endpoint (a Chat Completions or Responses endpoint: LM Studio, Ollama,
 //! llama.cpp, vLLM, OpenAI), at most [`BATCH`] texts a request, each request logged as an `LlmCall` of source `embed`.
 //! [`LlmEmbedder`] is the [`Embedder`] of the search facade (`search-facade semantic embedder="llm"`, or

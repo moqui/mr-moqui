@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! OpenUI Lang on the server (plans/LLM-A2A-Assist.md 4.10, 7.4, D6, J28): the one parser is the vendored
+//! OpenUI Lang on the server (plans/archive/LLM-A2A-Assist.md 4.10, 7.4, D6, J28): the one parser is the vendored
 //! `@openuidev/lang-core` bundle (`webroot/libs/openui/lang-core.min.js`, built by `build/libs/refresh.mjs` with its reviewed
 //! patches), run in a quickjs-oxide runtime of its own with the component library the renderer declares
 //! (`webroot/js/openui-library.spec.json`, generated from `js/WebrootAssistCanvas.js`). A `write_ui` program is parsed

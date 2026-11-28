@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The lazy catalog and its tools (plans/LLM-A2A-Assist.md 4.6, 7.3, 13.4) against the scripted fake provider on the
+//! The lazy catalog and its tools (plans/archive/LLM-A2A-Assist.md 4.6, 7.3, 13.4) against the scripted fake provider on the
 //! in-memory database: exposed services and an unpinned add-on tool in the catalog and not in the tool list,
 //! `find_tools`, `describe_tools` for several names with did-you-mean, a direct call of a catalog name turned into
 //! guidance, `run_tool` with a READ that runs fenced and a mislabeled READ that fails, a WRITE that waits for its

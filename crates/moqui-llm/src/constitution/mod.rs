@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Constitution (plans/LLM-A2A-Assist.md 7.10, docs/ai/Constitution.md): one localized JSON document of shared
+//! The Constitution (plans/archive/LLM-A2A-Assist.md 7.10, docs/ai/Constitution.md): one localized JSON document of shared
 //! guidance for people and for every Moqui agent run.
 //!
 //! - [`document`]: the format, its checks, hash and written text; [`locale`]: field-by-field locale fallback;

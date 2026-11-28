@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.llm`, for app code (plans/LLM-A2A-Assist.md 4.14), installed through moqui_core::llm_hooks.
+//! `ec.llm`, for app code (plans/archive/LLM-A2A-Assist.md 4.14), installed through moqui_core::llm_hooks.
 //!
 //! ```text
 //! ec.llm.complete({prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput,

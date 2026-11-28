@@ -997,7 +997,7 @@ notification socket, started by the shell root once mounted for a signed-in user
 (`framework/service/org/moqui/chat/ChatServices.xml`, which describes the rooms, the access rules and the pushes); BOSS's Chat screens use
 the store for the live parts and their own transitions over those services for the rest.
 
-**Agent cards** (plans/LLM-A2A-Assist.md 4.13, docs/ai/Assist.md "Chat members, triggers and AI tasks"): a message of an agent member may
+**Agent cards** (plans/archive/LLM-A2A-Assist.md 4.13, docs/ai/Assist.md "Chat members, triggers and AI tasks"): a message of an agent member may
 carry `event.assist`, an approval, a question or a reply of an agent's run. `chat.assistCard(event, me)` says who may act (any member
 decides an approval, as the server checks; the requester answers a question and opens the run), `chat.decideCard(roomId, eventSeq,
 {decision | choice})` posts the button to `/chatAssistCard`, and `<m-assist-card :event :chat-room-id>` draws it; the card changes

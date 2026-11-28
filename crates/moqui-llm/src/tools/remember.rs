@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `remember` (plans/LLM-A2A-Assist.md 7.3 and 7.6): keep a fact about the user for later conversations, only when the
+//! `remember` (plans/archive/LLM-A2A-Assist.md 7.3 and 7.6): keep a fact about the user for later conversations, only when the
 //! user asks; with `about` (a skill, a screen path or a service) it is a lesson for that procedure instead, Proposed and
 //! the user's own until an admin approves it ([`crate::memory`]). It is offered where someone can be asked (the
 //! drawer, the terminal, chat; not A2A, MCP or a job) and in the standard variant, so the tool list of a conversation

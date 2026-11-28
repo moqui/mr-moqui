@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The screen sessions of the agents (plans/LLM-A2A-Assist.md 4.7): the [`ScreenSessions`] provider the `screen` tool
+//! The screen sessions of the agents (plans/archive/LLM-A2A-Assist.md 4.7): the [`ScreenSessions`] provider the `screen` tool
 //! drives, and its install slot. The host installs one (`crates/moqui-host/src/llm/screens.rs`, an in-process
 //! terminal client per session); without it the [`caps::SCREEN`](super::tools::caps::SCREEN) capability is absent and
 //! the screen tools are not offered.

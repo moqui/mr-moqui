@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Constitution (docs/ai/Constitution.md; plans/LLM-A2A-Assist.md 7.10): the shared guidance for people and agent
+<!-- The Constitution (docs/ai/Constitution.md; plans/archive/LLM-A2A-Assist.md 7.10): the shared guidance for people and agent
     runs, as one localized JSON document. These services read the document that applies, edit and preview a document,
     save the global (instance) document, and serve references. An organization's own document is Mantle's
     (mantle.party.ConstitutionServices), read here through constitution-provider services. The bodies are Rust:

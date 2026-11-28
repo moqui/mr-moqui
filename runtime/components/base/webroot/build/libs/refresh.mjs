@@ -890,7 +890,7 @@ licenses/Unicode-3.0.txt, from ${UNICODE_URL}.
     licenseFiles: [],
   },
   {
-    // The OpenUI Lang canvas of Assist (plans/LLM-A2A-Assist.md 4.10): parsed in the browser by the renderer and on the
+    // The OpenUI Lang canvas of Assist (plans/archive/LLM-A2A-Assist.md 4.10): parsed in the browser by the renderer and on the
     // server in QuickJS. The license texts are lang-core's and zod's (noticePackages).
     id: 'openui-lang-core', name: 'OpenUI Lang core (bundled with zod)', npm: '@openuidev/lang-core', license: 'MIT', licenseNote: 'Bundles @openuidev/lang-core and the parts of zod ' + pins.zod + ' it uses (MIT). Patched: ' +
       OPENUI_PATCHES.join(', ') + ' (telemetry off; a failed Query is not fetched again until its arguments change).',

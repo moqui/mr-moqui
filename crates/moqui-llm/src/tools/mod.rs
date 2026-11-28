@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The tool registry (plans/LLM-A2A-Assist.md 4.3, 4.4 and 4.6).
+//! The tool registry (plans/archive/LLM-A2A-Assist.md 4.3, 4.4 and 4.6).
 //!
 //! A Rust tool is an [`AgentTool`] registered with [`submit_tool!`](crate::submit_tool) through
 //! `inventory::collect!(ToolRegistration)`, as native components are, so an add-on crate can add tools. Its

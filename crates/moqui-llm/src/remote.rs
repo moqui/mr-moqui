@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The outbound side of the A2A and MCP clients (plans/LLM-A2A-Assist.md 4.15, 4.16, 4.19; phase 13.12): the addresses
+//! The outbound side of the A2A and MCP clients (plans/archive/LLM-A2A-Assist.md 4.15, 4.16, 4.19; phase 13.12): the addresses
 //! they may call, their credentials, and the one HTTP path both take, with its SSRF limits.
 //!
 //! - **Addresses** come only from admin rows (`AgentRemoteA2a.cardUrl`, `AgentMcpServer.url`), never from a model or a

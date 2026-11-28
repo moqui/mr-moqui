@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat agent members (plans/LLM-A2A-Assist.md 4.13). An agent is a room member: its `AgentDefinition.chatUserId` is a
+//! Chat agent members (plans/archive/LLM-A2A-Assist.md 4.13). An agent is a room member: its `AgentDefinition.chatUserId` is a
 //! service user with role `CmrAgent` and the `agentRef` `org.moqui.agent.AgentServices.handle#ChatMessage`, so
 //! `send#Message` hands it each message of the room through `deliver#AgentMessage`.
 //!

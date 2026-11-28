@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `skill` (plans/LLM-A2A-Assist.md 7.5): `skill(name)` answers the text before the first section, a table of contents
+//! `skill` (plans/archive/LLM-A2A-Assist.md 7.5): `skill(name)` answers the text before the first section, a table of contents
 //! with each section's purpose and size, and the whole body when it is under 6k characters; `skill(name#section)` one
 //! section; `skill(find=words)` the skills that match, with retrieval's ranking. It reads the index of the run's user,
 //! agent and surface (personal skills shadow the site's unless locked), records each load (`AgentSkillUse`, which a

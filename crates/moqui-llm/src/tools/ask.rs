@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ask` (plans/LLM-A2A-Assist.md 7.3): the agent asks the user before it goes on, with 2 to 4 short options, the one it
+//! `ask` (plans/archive/LLM-A2A-Assist.md 7.3): the agent asks the user before it goes on, with 2 to 4 short options, the one it
 //! recommends first, or a few fields to fill; the user may also type an answer. It is offered where someone can answer
 //! (`question.inline` in the drawer and a chat room, `question.data` for A2A, where the question is the
 //! `input-required` data part); a job has no `ask`. The call stores an `AgentQuestion` (the one write of this read tool,

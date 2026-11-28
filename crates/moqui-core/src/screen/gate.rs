@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Write interception for agent renders (plans/LLM-A2A-Assist.md 4.7 and 4.8): where a render came from
+//! Write interception for agent renders (plans/archive/LLM-A2A-Assist.md 4.7 and 4.8): where a render came from
 //! ([`RenderOrigin`]), the gate a transition that writes meets ([`TransitionGate`]), and the observer that sees each
 //! transition's outcome ([`TransitionObserver`]). Always compiled: the render cannot depend on the `llm` feature.
 //!
@@ -331,7 +331,7 @@ pub fn agent_render() -> bool {
     ORIGIN.with(|stack| stack.borrow().iter().any(|frame| frame.origin.is_agent()))
 }
 
-/// How a person is deciding through the render running on this thread, when one is (plans/LLM-A2A-Assist.md 4.8):
+/// How a person is deciding through the render running on this thread, when one is (plans/archive/LLM-A2A-Assist.md 4.8):
 /// the terminal client ([`RenderOrigin::Terminal`]), or a browser request authenticated by its session cookie whose
 /// transition presented a valid session token, the session's user having come by the login form (a session a header
 /// login made is a program's, [`crate::user::header_login_session`]). Never a header-authenticated request, an agent's

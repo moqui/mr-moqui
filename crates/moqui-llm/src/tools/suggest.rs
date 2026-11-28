@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Did-you-mean (plans/LLM-A2A-Assist.md 4.6 and 7.3): the nearest names by edit distance with a bonus for a shared
+//! Did-you-mean (plans/archive/LLM-A2A-Assist.md 4.6 and 7.3): the nearest names by edit distance with a bonus for a shared
 //! prefix ([`nearest`]), for elements, tools, skills, lists and paths; the synonym map that routes common wrong tool
 //! names to the tool that does the job; and the answer to a call of a tool that is not offered ([`unknown_tool`]),
 //! which turns a direct call of a lazy catalog name (phase 13.4) into guidance to call `run_tool`.

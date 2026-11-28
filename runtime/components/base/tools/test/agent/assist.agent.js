@@ -1,4 +1,4 @@
-// The evaluation tasks of the Assist agent in the drawer (plans/LLM-A2A-Assist.md 9), on the framework's and the tools
+// The evaluation tasks of the Assist agent in the drawer (plans/archive/LLM-A2A-Assist.md 9), on the framework's and the tools
 // component's screens only; headless.agent.js has the three headless (A2A-style) ones. Run with a model, or with the
 // recorded replies and no model (replay/ for the default profile, replay-small/ for a small model in JSON tool mode):
 //   moqui test tools --agents --llm-profile local-qwen --runs 3

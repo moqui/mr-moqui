@@ -514,7 +514,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
     } else {
         request.agent_id.as_str()
     };
-    // the Constitution of a new run (plans/LLM-A2A-Assist.md 7.10): resolved now, kept for the run's whole life
+    // the Constitution of a new run (plans/archive/LLM-A2A-Assist.md 7.10): resolved now, kept for the run's whole life
     let constitution_user = if request.run_as_agent_user {
         AgentDef::load(&facade, agent_id)
             .ok()

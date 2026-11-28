@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The internal entry to the run engine (plans/LLM-A2A-Assist.md 4.4, 4.5 and 4.8; crates/moqui-core/src/llm/run and
+<!-- The internal entry to the run engine (plans/archive/LLM-A2A-Assist.md 4.4, 4.5 and 4.8; crates/moqui-core/src/llm/run and
     llm/approval): start a run of an agent for the current user, cancel it, give it input, read its stored events, and
     decide, preview and read its approvals. They need AgentUse and act only on the user's own runs and approvals. The bodies are Rust (crates/moqui-core/src/llm/services.rs), in builds with the llm
     feature. The drawer's own calls are the transitions of the assist subscreen (AssistServices.xml, docs/ai/Assist.md); a run streams over the
@@ -162,7 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="handle" noun="ChatMessage" type="rust" location="moqui_llm::chat::handle_chat_message"
             authenticate="anonymous-all" allow-remote="false" transaction="ignore">
-        <description>The agentRef of an agent's chat member (plans/LLM-A2A-Assist.md 4.13; ChatServices.deliver#AgentMessage
+        <description>The agentRef of an agent's chat member (plans/archive/LLM-A2A-Assist.md 4.13; ChatServices.deliver#AgentMessage
             calls it for each message of the room): the message is read from the room, and a message that mentions the
             agent, any message of a direct room with it, or the sender's next message in a thread where the agent works
             for them starts a run of the agent (the AgentDefinition whose chatUserId is agentUserId) as the sender, on
@@ -209,7 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="UserFacts" type="interface">
-        <description>What a user-facts provider implements (plans/LLM-A2A-Assist.md 7.6; crates/moqui-core/src/llm/facts.rs):
+        <description>What a user-facts provider implements (plans/archive/LLM-A2A-Assist.md 7.6; crates/moqui-core/src/llm/facts.rs):
             facts about the user for the prompt of a new conversation with an agent, such as the active organization,
             and the organization's instructions. A component names its implementation in a user-facts element of the
             llm-facade conf. It runs under the read fence, so it may only read; a label the framework or an earlier

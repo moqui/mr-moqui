@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Write interception (plans/LLM-A2A-Assist.md 4.7): the transition gate holds a write and runs an approved one, the
+//! Write interception (plans/archive/LLM-A2A-Assist.md 4.7): the transition gate holds a write and runs an approved one, the
 //! read fence of a render refuses a write, and the observer sees each transition, the HTTP ones as a browser's.
 
 use std::collections::BTreeMap;

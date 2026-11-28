@@ -38,7 +38,7 @@ package as designed; since Nov 2, 2026 Maximal with the `devtools` feature).
 The tools have been talked about since early OFBiz, and small prototypes made over the years; this plan expands the
 user's notes of Oct 24, 2026 into a design grounded in what mr-moqui has built. Reviewed for it: the framework's
 definition caches and what follows a file change, the component discovery, the Assist drawer, canvases, approvals and
-tool registry (docs/ai/Assist.md, [LLM-A2A-Assist](../LLM-A2A-Assist.md)), git hosting and revision management
+tool registry (docs/ai/Assist.md, [LLM-A2A-Assist](LLM-A2A-Assist.md)), git hosting and revision management
 (docs/interfaces/Git-Hosting.md, docs/data/Revision-Management.md), IronStone Projects' Code (`boss/plan/design-projects.md` §7 and its
 screens), the vendored client libraries, the screen and XML Actions macros, the XSDs, the IronStone style guide
 (`boss/plan/style-guide.md`), and Gitea's repository view and editor (`~/work/moquiwork/3p_other/gitea`, at fc49368).
@@ -229,7 +229,7 @@ kept by their XML text (`core/script/actions.rs`), so new text compiles anew.
 
 | Piece | What it gives | Where |
 | --- | --- | --- |
-| Assist | The agent runtime, approvals with hand-offs (Edit in screen, the transition observer), screen sessions on the tui model, skills with sections, the drawer's page state and suggested prompts | docs/ai/Assist.md, plans/LLM-A2A-Assist.md |
+| Assist | The agent runtime, approvals with hand-offs (Edit in screen, the transition observer), screen sessions on the tui model, skills with sections, the drawer's page state and suggested prompts | docs/ai/Assist.md, plans/archive/LLM-A2A-Assist.md |
 | Canvas dialects | `openui` and `vue-sfc` with its sandbox frame; a registry that takes the planned `screen-xml` dialect as it is (`devOnly`) | `llm/ui/`, `webroot/js/WebrootAssistCanvas.js` |
 | Registration from a crate | `submit_tool!`, `submit_dialect!`, `submit_assist_prompts!` | `llm/tools/mod.rs`, `llm/ui/mod.rs`, `llm/assist/prompts.rs` |
 | MCP server | Read tools and admin-exposed services for agents outside, as the user | docs/ai/MCP.md |

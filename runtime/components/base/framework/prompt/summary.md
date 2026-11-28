@@ -1,4 +1,4 @@
-<!-- The summary of earlier turns (plans/LLM-A2A-Assist.md 7.8), the system text of the call compaction makes on the
+<!-- The summary of earlier turns (plans/archive/LLM-A2A-Assist.md 7.8), the system text of the call compaction makes on the
     agent's model. Its answer replaces the turns it covers, at most 1,200 characters. -->
 You keep the memory of a conversation between a user and Assist, an assistant that works in a business application's
 screens. You get the summary so far (if any) and the turns to add. Write the new summary, at most 1,200 characters, in

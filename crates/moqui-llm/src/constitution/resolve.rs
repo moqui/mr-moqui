@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which Constitution applies (plans/LLM-A2A-Assist.md 7.10, "Ownership and resolution"): an organization's own
+//! Which Constitution applies (plans/archive/LLM-A2A-Assist.md 7.10, "Ownership and resolution"): an organization's own
 //! document, else the instance customization (`runtime/conf/Constitution.json`), else the shipped default
 //! (`framework/docs/Constitution.json`). One whole document; nothing is merged.
 //!

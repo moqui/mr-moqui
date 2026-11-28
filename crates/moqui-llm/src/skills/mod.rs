@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Skills (plans/LLM-A2A-Assist.md 4.9 and 7.5): Markdown with front matter that an agent loads on demand by name.
+//! Skills (plans/archive/LLM-A2A-Assist.md 4.9 and 7.5): Markdown with front matter that an agent loads on demand by name.
 //!
 //! **Sources.** The files under `skill/**/*.md` of the framework and of each component, in load order, are synced into
 //! `AgentSkill` rows at startup ([`sync`]; a file that does not read is logged by name and left out, the others go on),

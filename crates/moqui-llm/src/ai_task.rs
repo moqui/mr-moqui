@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Typed AI tasks and AI fields (plans/LLM-A2A-Assist.md 4.14, after Nextcloud's task processing and Odoo's AI fields).
+//! Typed AI tasks and AI fields (plans/archive/LLM-A2A-Assist.md 4.14, after Nextcloud's task processing and Odoo's AI fields).
 //!
 //! A task type has typed input and a JSON schema for its output, and runs as one structured completion
 //! ([`crate::LlmFacade::complete`]: provider structured output when the model allows it, else the schema in the

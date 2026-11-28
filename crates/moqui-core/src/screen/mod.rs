@@ -1233,7 +1233,7 @@ pub fn locate(factory: &ExecutionContextFactory, root: &str, path: &str) -> Resu
 
 /// Whether the current user may run the transition (or open the screen) at `path` under `root`: the screens of its path,
 /// its single service when it writes, and the transition with its action, as its link is checked. An agent's approval
-/// asks this before a card is shown (plans/LLM-A2A-Assist.md 4.8), because the gate holds a write before the
+/// asks this before a card is shown (plans/archive/LLM-A2A-Assist.md 4.8), because the gate holds a write before the
 /// transition's own check runs.
 ///
 /// # Errors

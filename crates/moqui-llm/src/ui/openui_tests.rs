@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's OpenUI Lang (plans/LLM-A2A-Assist.md 7.4, D6): lang-core in QuickJS parses, the checks name the skill
+//! The server's OpenUI Lang (plans/archive/LLM-A2A-Assist.md 7.4, D6): lang-core in QuickJS parses, the checks name the skill
 //! section of each problem and quote its rule, a patch merges once, a Mutation evaluates from the stored program, and
 //! every rule and signature is in the skill's text.
 

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The approval matrix of plans/LLM-A2A-Assist.md 13.4 against the scripted fake provider on the in-memory database,
+//! The approval matrix of plans/archive/LLM-A2A-Assist.md 13.4 against the scripted fake provider on the in-memory database,
 //! with the test tools of `tools/tests.rs` (`test_approve`, a write that asks for its approval as a service tool does,
 //! and `test_held`, a read tool that holds its writes as `screen` does): approve and execute, another user's approval
 //! not found, decisions refused for header auth, agent and agent-apps origins and internal code, expiry, a hash

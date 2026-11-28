@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The lazy tools (plans/LLM-A2A-Assist.md 4.6, 7.3, after Twenty's learn and execute tools): `find_tools` lists the
+//! The lazy tools (plans/archive/LLM-A2A-Assist.md 4.6, 7.3, after Twenty's learn and execute tools): `find_tools` lists the
 //! catalog entries ([`super::catalog`]) that match words, `describe_tools` gives the parameters and results of several
 //! in one call, and `run_tool` runs one as the user. The three are in every surface and prompt variant, whatever the
 //! catalog holds, so the tool list of a conversation never changes when an admin exposes a service.

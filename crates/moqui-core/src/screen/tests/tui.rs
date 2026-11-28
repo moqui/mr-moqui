@@ -2449,7 +2449,7 @@ fn qvt_forms(body: &str) -> BTreeMap<String, Vec<String>> {
 
 /// What the browser names a tui form by (`domId`) and the fields it posts are the qvt render's: a form in each entry
 /// of a section-iterate, a multi form-list (fields `name_N`) and a form per row (`<list>_<row>`), with `writes` where
-/// the transition is not read-only (plans/LLM-A2A-Assist.md 4.7). The golden is the list below, which both renders
+/// the transition is not read-only (plans/archive/LLM-A2A-Assist.md 4.7). The golden is the list below, which both renders
 /// must give.
 #[test]
 fn form_dom_ids_and_field_names_match_the_qvt_render() {

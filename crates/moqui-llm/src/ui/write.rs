@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The writes of a canvas (plans/LLM-A2A-Assist.md 4.10, answered open question 13). A canvas never posts from the
+//! The writes of a canvas (plans/archive/LLM-A2A-Assist.md 4.10, answered open question 13). A canvas never posts from the
 //! page: an OpenUI Mutation (or a Vue SFC action, [`super::vue_sfc::action_request`]) names a transition of an `/apps`
 //! screen, and the server evaluates its arguments from the stored program with the canvas's state
 //! ([`super::openui::evaluate_mutation`]), holds it at the transition gate (a

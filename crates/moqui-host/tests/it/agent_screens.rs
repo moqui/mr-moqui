@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agents' screen sessions on a seeded server on embedded Postgres (plans/LLM-A2A-Assist.md 4.7, 4.8, 9 Screens and
+//! The agents' screen sessions on a seeded server on embedded Postgres (plans/archive/LLM-A2A-Assist.md 4.7, 4.8, 9 Screens and
 //! Approvals): a press that writes is held and leaves the row as it was, the held request run again with a valid
 //! approval grant writes it and with a tampered one does not, the browser's values come in by form `domId` and field
 //! name, the session answers follow events, and runs of the scripted fake provider use the `screen` tool end to end:

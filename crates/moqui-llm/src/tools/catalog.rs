@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The lazy catalog (plans/LLM-A2A-Assist.md 4.3, 4.6, 7.3): the tools a run reaches only through `find_tools`,
+//! The lazy catalog (plans/archive/LLM-A2A-Assist.md 4.3, 4.6, 7.3): the tools a run reaches only through `find_tools`,
 //! `describe_tools` and `run_tool`, so the visible tool list of a conversation never changes.
 //!
 //! - **Service tools**: only the services an `AgentToolExposure` row opts in (`allow-remote` plays no part). The row

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `screen` tool (plans/LLM-A2A-Assist.md 7.3, 7.4, 7.7): the apps as the user, through the run's screen session
+//! The `screen` tool (plans/archive/LLM-A2A-Assist.md 7.3, 7.4, 7.7): the apps as the user, through the run's screen session
 //! ([`crate::screen`]). One call runs its steps in order, `go`, `set`, `find`, `do` and `key`, and a failed step
 //! stops the rest; with none it looks again. The answer is the screen as text, `--- ok` or `--- error <why>` last, with
 //! a `did you mean:` clause for a name that finds no element.

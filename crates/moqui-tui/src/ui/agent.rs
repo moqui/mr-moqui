@@ -177,7 +177,7 @@ impl<L: ScreenLink> Agent<L> {
     }
 
     /// Mark the buttons and links that write with `[needs approval]` in the text answers: for an agent whose renders
-    /// hold every write for the user's approval (plans/LLM-A2A-Assist.md 4.7). JSON answers always say `writes`.
+    /// hold every write for the user's approval (plans/archive/LLM-A2A-Assist.md 4.7). JSON answers always say `writes`.
     pub fn set_marks_writes(&mut self, marks: bool) {
         self.marks_writes = marks;
     }
@@ -1322,7 +1322,7 @@ impl<L: ScreenLink> Agent<L> {
         }
     }
 
-    /// What the user's page does to follow this session since `before` (plans/LLM-A2A-Assist.md 4.7), as
+    /// What the user's page does to follow this session since `before` (plans/archive/LLM-A2A-Assist.md 4.7), as
     /// `(event type, payload)`: `ui.navigate` when the path or its parameters changed, `ui.fill` for each value that
     /// changed (after a navigation, each one not as the screen came), `ui.dialog` for each dialog opened or closed,
     /// and `ui.focus` when the focus moved to another element. A list row's field follows only through the navigation

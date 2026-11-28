@@ -1053,7 +1053,7 @@
         <cluster url="http://127.0.0.1:9200" user="" password="" index-prefix="" run="true" start-wait="120"/>
     </search-facade>
 
-    <!-- The models of the agents and the LLM services (crates/moqui-core/src/llm, plans/LLM-A2A-Assist.md section 6).
+    <!-- The models of the agents and the LLM services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6).
         LlmEndpoint, LlmModel and LlmFeatureBinding rows (System > LLM > Models) override these entries by id. The default
         endpoint is an OpenAI-compatible server (Chat Completions) at its url, with its api-key (empty sends no auth
         header: Ollama, LM Studio); the default model has no name until one is set
@@ -1172,7 +1172,7 @@
             <reasoning level="high">{"reasoning_effort":"xhigh","chat_template_kwargs":{"enable_thinking":true}}</reasoning>
         </model>
         -->
-        <!-- An 8B model on the same LM Studio endpoint in JSON tool mode (plans/LLM-A2A-Assist.md 7.9): no native tool
+        <!-- An 8B model on the same LM Studio endpoint in JSON tool mode (plans/archive/LLM-A2A-Assist.md 7.9): no native tool
             calls, the tools as signatures in the prompt and one JSON object a reply; a 16k window with an 80x24 screen and
             a 3k result cap, and the intent hint. The profile local-small of the agent evaluation in JSON mode.
         <model id="local-small" endpoint="lmstudio" name="qwen3-8b" tier="fast" context-window="16384" max-output="2048"

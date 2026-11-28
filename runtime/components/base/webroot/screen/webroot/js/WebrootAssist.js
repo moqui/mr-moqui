@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * Assist in the /qapps shell (plans/LLM-A2A-Assist.md 4.11; the server's contract is docs/ai/Assist.md): moqui.assist, the
+ * Assist in the /qapps shell (plans/archive/LLM-A2A-Assist.md 4.11; the server's contract is docs/ai/Assist.md): moqui.assist, the
  * drawer of the agent that works the user's own screens. It holds
  *   - the store: a pure reducer of a conversation (assist.snapshot from GET conversation, assist.apply for each run event:
  *     text deltas and chunks by (messageId, part, offset), sequence gaps that ask for a catch-up, idempotence, the card

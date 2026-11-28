@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Token estimates (plans/LLM-A2A-Assist.md 7.8). There is no tokenizer: a text is its characters divided by `k`, the
+//! Token estimates (plans/archive/LLM-A2A-Assist.md 7.8). There is no tokenizer: a text is its characters divided by `k`, the
 //! characters per token, which starts at [`DEFAULT_CHARS_PER_TOKEN`] (about [`CJK_CHARS_PER_TOKEN`] for CJK text) and is
 //! calibrated per model from the prompt tokens the provider reports ([`observe`]). A model's `chars-per-token` (conf or
 //! `LlmModel`) is where its calibration starts.

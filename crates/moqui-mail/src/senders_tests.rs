@@ -613,7 +613,7 @@ fn the_digest_sends_a_user_only_in_their_hour() {
     }
 }
 
-/// Under the read fence (plans/LLM-A2A-Assist.md 4.6) a send is refused before it reaches a server.
+/// Under the read fence (plans/archive/LLM-A2A-Assist.md 4.6) a send is refused before it reaches a server.
 #[test]
 fn a_send_is_refused_under_the_read_fence() {
     let (ctx, _facade) = open(ServicePools::inline());

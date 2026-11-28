@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Approvals (plans/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
+//! Approvals (plans/archive/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
 //! issues, bound to the user, the agent, the tool and the canonical hash of exactly what runs, single use and
 //! expiring, and decided only by its user in an interactive session.
 //!

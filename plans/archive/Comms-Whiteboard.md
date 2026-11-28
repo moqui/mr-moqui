@@ -352,7 +352,7 @@ A Vue component in webroot over Excalidraw (React mounted in the component's ele
 | Projects (BOSS) | A project's boards (its record room's space): planning, retrospectives, a story map | mr-boss |
 | Maintenance (BOSS) | Mark up a photo of an asset or a work order's image (§3.3's Markup) | mr-boss |
 | Dev AIDE, Dev-HEMP | Boards as files in a component's `hemp/` (file mode, §4.2), an optional tool: layout sketches for prototyping and talking about a screen's layout beside its Screen Outline (the Functional Wireframe, a prototype screen, is recommended once the general idea is known), interview and design boards whose elements link to activities and other artifacts, a story or the Screen Flow Diagram opened on a board as a Mermaid frame, the book's figures; later, stories edited on a bound board (§7) | [Dev-HEMP](../Dev-HEMP.md) H23 to H26, §7.6; needs MW1 |
-| Assist | Assist writes Mermaid for a board from a description (§9); a board's text as context | [LLM-A2A-Assist](../LLM-A2A-Assist.md) |
+| Assist | Assist writes Mermaid for a board from a description (§9); a board's text as context | [LLM-A2A-Assist](LLM-A2A-Assist.md) |
 | mr-three venues | The venue's big screen shows the meeting's stage, a board included | mr-three |
 | PASS | Not planned: a board is internal; a portal customer sees a board only as a guest in a meeting | |
 

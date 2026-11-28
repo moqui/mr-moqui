@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The MCP server (plans/LLM-A2A-Assist.md 4.16, 9 "Approvals") on the in-memory database: the `requestState`'s
+//! The MCP server (plans/archive/LLM-A2A-Assist.md 4.16, 9 "Approvals") on the in-memory database: the `requestState`'s
 //! tamper, replay, TTL and principal checks; the transport's header checks; `server/discover`; the order, TTL and
 //! cache scope of `tools/list` with the exposures it offers and the lazy trio past `max-direct-tools`; a read call
 //! fenced; a write that answers `input_required` with its link, decided by the owner, then run once by the retry and

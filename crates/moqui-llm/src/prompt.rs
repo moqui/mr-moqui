@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The context builder (plans/LLM-A2A-Assist.md 7.1, 7.2, 7.6): what the model sees, as a [`ModelRequest`].
+//! The context builder (plans/archive/LLM-A2A-Assist.md 7.1, 7.2, 7.6): what the model sees, as a [`ModelRequest`].
 //!
 //! **The frozen prefix** ([`Prefix`], built by [`build_prefix`]) runs from global to per-user: the core prompt, the
 //! surface addendum, the small-model addendum, the agent's and the organization's instructions, the skill catalog, the
@@ -451,7 +451,7 @@ pub fn build_prefix(texts: &PromptTexts, spec: &PrefixSpec<'_>) -> Prefix {
     if spec.variant == PromptVariant::Small {
         push("small", fill(&texts.small, vars), usize::MAX);
     }
-    // the Constitution (plans/LLM-A2A-Assist.md 7.10): the whole document in the run's locale, never cut
+    // the Constitution (plans/archive/LLM-A2A-Assist.md 7.10): the whole document in the run's locale, never cut
     push("constitution", spec.constitution.to_string(), usize::MAX);
     if !spec.agent_instructions.trim().is_empty() {
         push(

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `tools/list` and `tools/call` of the MCP server (plans/LLM-A2A-Assist.md 4.16, 4.6, 4.8).
+//! `tools/list` and `tools/call` of the MCP server (plans/archive/LLM-A2A-Assist.md 4.16, 4.6, 4.8).
 //!
 //! The tools are the registry's, as the MCP agent is offered them on the `mcp` surface (whose one capability is
 //! `approval.link`, plus `screen` when the host has screen sessions): the read tools `screen`, `search`, `data` and

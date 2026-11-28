@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The A2A server (docs/ai/A2A.md; plans/LLM-A2A-Assist.md 4.15) over HTTP on a seeded server on embedded Postgres, with
+//! The A2A server (docs/ai/A2A.md; plans/archive/LLM-A2A-Assist.md 4.15) over HTTP on a seeded server on embedded Postgres, with
 //! the scripted fake provider. Ported from the Java wire tests (`A2ACoreTests`, `A2AJsonRpcTests`) and the
 //! `interop_a2a_sdk.py` cases, against both bindings: the card and its URL against forwarded headers, auth, the
 //! envelope and version errors, SendMessage with its idempotency per user, GetTask, ListTasks paging, ownership

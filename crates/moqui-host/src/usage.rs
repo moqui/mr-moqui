@@ -514,7 +514,7 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
                                   every task to pass.
   --write-baseline                Write test/agent/baseline-<profile>.json from this run.
 
-Skill retrieval (plans/LLM-A2A-Assist.md 7.5):
+Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
 
   --skills                        Run each component's test/skill-retrieval.json over the skill

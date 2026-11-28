@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The prompt budgets (plans/LLM-A2A-Assist.md 9, no model): the sizes per surface and variant, byte-identical
+//! The prompt budgets (plans/archive/LLM-A2A-Assist.md 9, no model): the sizes per surface and variant, byte-identical
 //! prefixes over two turns, the tail, the wrappers, and no Mantle names in the framework's prompts and skills.
 
 use std::path::{Path, PathBuf};

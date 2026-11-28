@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `search` (plans/LLM-A2A-Assist.md 7.3 and 7.7): what the search box finds, as the user. The provider groups come
+//! `search` (plans/archive/LLM-A2A-Assist.md 7.3 and 7.7): what the search box finds, as the user. The provider groups come
 //! from the webroot's `shellSearch` transition (`sri.getShellSearch`, the `palette-source` services of the apps the
 //! user may open, each in its app's context); Screens and Actions come from the shell data (the menus to depth two and
 //! the palette actions) ranked with Java's browse weights: a title word 80, the screen's name 40, a parent's title 10,

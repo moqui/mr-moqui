@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where the framework reaches the agent runtime (crates/moqui-llm, plans/LLM-A2A-Assist.md). That crate sits on top
+//! Where the framework reaches the agent runtime (crates/moqui-llm, plans/archive/LLM-A2A-Assist.md). That crate sits on top
 //! of this one and submits one [`LlmHooks`]. A host built without it has none, and each place below acts as a build
 //! without the agents: its services report the feature missing, `ec.llm` is not there, a skill file is not synced,
 //! and speech to text ([`transcribe`], for call captions, voicemail and recordings) reports `notBuiltIn`.

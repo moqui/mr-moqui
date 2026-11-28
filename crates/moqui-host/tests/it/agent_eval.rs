@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agent evaluation harness (plans/LLM-A2A-Assist.md 9, `moqui test --agents`) on a seeded server on embedded
+//! The agent evaluation harness (plans/archive/LLM-A2A-Assist.md 9, `moqui test --agents`) on a seeded server on embedded
 //! Postgres: the tools component's 24 tasks (`assist.agent.js` in the drawer, `headless.agent.js` on the a2a surface)
 //! pass on their recordings with no model, and the JSON tool mode set of a small model (`replay-small/`, 9 of them)
 //! passes with the others skipped; a live profile runs through the normal provider path, on the scripted fake and on a Chat

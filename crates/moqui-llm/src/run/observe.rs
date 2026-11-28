@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The surface adapters' view of runs (plans/LLM-A2A-Assist.md 4.13, 4.14): after the stored events of a run commit
+//! The surface adapters' view of runs (plans/archive/LLM-A2A-Assist.md 4.13, 4.14): after the stored events of a run commit
 //! ([`super::events::EventSink::flush`]), the few that a surface acts on (a state change, the end, an approval or a
 //! question asked or decided, a tool call) are handed to this node's observer worker, one thread per factory that takes
 //! them in the order they were written. It gives them to the chat members ([`crate::chat`]: the reply in the room,

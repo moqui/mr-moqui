@@ -1341,7 +1341,7 @@ impl ExecutionContext {
     }
 
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
-    /// hook can tell the agent's own writes from others' (the loop guard of plans/LLM-A2A-Assist.md 4.4, 4.14).
+    /// hook can tell the agent's own writes from others' (the loop guard of plans/archive/LLM-A2A-Assist.md 4.4, 4.14).
     pub fn agent_origin(&self) -> Option<AgentOrigin> {
         self.state.agent_origin.borrow().clone()
     }

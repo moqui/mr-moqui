@@ -76,7 +76,7 @@ pub fn from_json(json: &serde_json::Value) -> Value {
 /// RFC 8785 (JCS) canonical JSON: object members sorted by the UTF-16 code units of their names, no white space,
 /// strings with only the escapes JSON requires, numbers as ECMAScript writes them. Two values that are equal as JSON
 /// give the same text, whatever order their maps kept, so a hash over it is stable (the approval and held-write hashes,
-/// plans/LLM-A2A-Assist.md 4.7 and 4.8).
+/// plans/archive/LLM-A2A-Assist.md 4.7 and 4.8).
 pub fn canonical(value: &serde_json::Value) -> String {
     let mut out = String::new();
     write_canonical(value, &mut out);

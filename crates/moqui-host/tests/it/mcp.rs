@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The MCP server (docs/ai/MCP.md; plans/LLM-A2A-Assist.md 4.16) over HTTP on a seeded server on embedded Postgres: the
+//! The MCP server (docs/ai/MCP.md; plans/archive/LLM-A2A-Assist.md 4.16) over HTTP on a seeded server on embedded Postgres: the
 //! public documents, the transport's refusals (GET, a foreign Origin, a missing version header), `server/discover`
 //! without credentials, auth and permissions, `tools/list` sorted and private with its TTL, `screen` going on in its
 //! session, a read, and a write that answers `input_required` with its link: the owner opens the link's conversation

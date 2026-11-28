@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `llm-facade` conf element (plans/LLM-A2A-Assist.md section 6), read from the merged conf. A bad entry (an endpoint
+//! The `llm-facade` conf element (plans/archive/LLM-A2A-Assist.md section 6), read from the merged conf. A bad entry (an endpoint
 //! with an unknown protocol, a model with no endpoint, a reasoning patch that is not a JSON object) is left out and named
 //! in [`LlmConf::problems`]; the rest still loads.
 //!
@@ -434,7 +434,7 @@ impl Default for ContentLogConf {
     }
 }
 
-/// The drawer's composer extras and memory (`assist`, plans/LLM-A2A-Assist.md 4.11, 7.6): the files a message may
+/// The drawer's composer extras and memory (`assist`, plans/archive/LLM-A2A-Assist.md 4.11, 7.6): the files a message may
 /// carry, the audio dictation sends, the browser's speech API (off: it sends the audio to the browser's vendor), the
 /// longest text of an inline text action, and whether a user who never chose lets the agent make memories.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Canvases (plans/LLM-A2A-Assist.md 4.10, D5): generated views in the drawer, the fallback when no screen shows what
+//! Canvases (plans/archive/LLM-A2A-Assist.md 4.10, D5): generated views in the drawer, the fallback when no screen shows what
 //! the user asked for. A canvas dialect is the server half of a client renderer: it parses and checks what the model
 //! wrote before anything is shown ([`Dialect::prepare`]). Dialects register through `inventory`
 //! ([`submit_dialect!`](crate::submit_dialect)), as tools do: [`openui`] (OpenUI Lang, the default) and [`vue_sfc`]

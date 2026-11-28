@@ -1,4 +1,4 @@
-// The headless evaluation tasks of the Assist agent (plans/LLM-A2A-Assist.md 9, "three headless A2A versions"): no one
+// The headless evaluation tasks of the Assist agent (plans/archive/LLM-A2A-Assist.md 9, "three headless A2A versions"): no one
 // sees a page, so the agent reads and acts on screens and answers with the facts and links; a write waits for its
 // approval in the app. They run on the a2a surface through the run engine directly (the A2A server is phase 13.10), so
 // the spec lets the assist agent serve that surface for its run and puts its surfaces back after.

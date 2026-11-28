@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The locales of a Constitution's text (plans/LLM-A2A-Assist.md 7.10, "Document and localization"): a tag normalized
+//! The locales of a Constitution's text (plans/archive/LLM-A2A-Assist.md 7.10, "Document and localization"): a tag normalized
 //! as `language[_Script][_TERRITORY]`, and the text of a locale map resolved field by field, exact locale, then base
 //! language, then the document's default locale.
 

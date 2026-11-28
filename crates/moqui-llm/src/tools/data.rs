@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `data` (plans/LLM-A2A-Assist.md 7.3 and 7.7, open question 3): rows without opening a screen, three ways.
+//! `data` (plans/archive/LLM-A2A-Assist.md 7.3 and 7.7, open question 3): rows without opening a screen, three ways.
 //!
 //! - A screen list (`path`, `list`): the screen rendered in the `tui` mode as the user, fenced with its writes held
 //!   ([`super::apps::render`]), so the apps' permissions and entity filters apply; the rows of its form-list as the

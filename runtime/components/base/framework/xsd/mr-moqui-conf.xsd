@@ -1632,7 +1632,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <xs:element name="llm-facade"><xs:complexType>
         <xs:annotation><xs:documentation>The model endpoints, models and feature bindings of the agents and the LLM
-            services (crates/moqui-core/src/llm, plans/LLM-A2A-Assist.md section 6). LlmEndpoint, LlmModel and
+            services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6). LlmEndpoint, LlmModel and
             LlmFeatureBinding rows override the entries here with the same id. A component or runtime conf merges by
             endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, content-log, screen-sessions, a2a, mcp and gateway merge
             their attributes.</xs:documentation></xs:annotation>

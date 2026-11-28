@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Skills learned from use (plans/LLM-A2A-Assist.md 4.9 and 7.5): Save as skill drafts a procedure from a finished run's
+//! Skills learned from use (plans/archive/LLM-A2A-Assist.md 4.9 and 7.5): Save as skill drafts a procedure from a finished run's
 //! successful calls ([`draft_from_run`]: the screens it opened, the fields it set, the buttons it pressed, the services
 //! it ran), with one tool-free model call for the "Use when" line and the wording of the steps (a deterministic draft
 //! when no model answers); the user edits it and keeps it as a personal skill ([`save_personal`]), and may share it for

@@ -4618,7 +4618,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Agent cards ========== -->
 
     <service verb="send" noun="AssistCard" allow-remote="false">
-        <description>Internal (an agent member's run, plans/LLM-A2A-Assist.md 4.13): a message of an agent member with a card,
+        <description>Internal (an agent member's run, plans/archive/LLM-A2A-Assist.md 4.13): a message of an agent member with a card,
             content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
             requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;

@@ -9,7 +9,7 @@ the row. **Tests to write** are missing automated tests that an open item names.
 Testing that another open plan already lists as needed stays in that plan: the deployed edge node checks
 ([Edge-Node2 §2.1](Edge-Node2.md#21-checks-on-a-deployed-edge-node)), the Dogfood pipeline and deploy runs on a
 second machine ([Dogfood](Dogfood.md)), the live Qwen 3.8 and 8B evaluation runs and the Constitution's published
-anchors ([LLM-A2A-Assist](LLM-A2A-Assist.md)), the sealed start's TPM reboot `SealedStart` and the other unbuilt
+anchors ([LLM-A2A-Assist2](LLM-A2A-Assist2.md#3-the-constitution)), the sealed start's TPM reboot `SealedStart` and the other unbuilt
 phases' checks ([Sealed-Secrets](Sealed-Secrets.md)), relevance and cover density on a real corpus
 ([Performance](Performance.md)), the screen walks of the `ui-review-*` plans, the browser terminal hand checks
 ([Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md)), and the Comms live checks that
@@ -21,11 +21,12 @@ phases' checks ([Sealed-Secrets](Sealed-Secrets.md)), relevance and cover densit
 ### Agents, Assist, A2A, MCP and the gateway
 
 Most checks ran on the scripted fake provider, fixtures or loopback servers. One live model has been run, recorded below.
-Plan [LLM-A2A-Assist](LLM-A2A-Assist.md); guide [Assist](../docs/ai/Assist.md).
+Plan [LLM-A2A-Assist2](LLM-A2A-Assist2.md) (the design is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md)); guides [Assist](../docs/ai/Assist.md), [Constitution](../docs/ai/Constitution.md).
 
 | Area | Item | Source |
 |---|---|---|
-| Live models | One live model so far: Claude Haiku 5.5 (the dev conf's `claude-haiku`), the 24 tasks of `tools` at 3 runs each; its baseline `baseline-claude-haiku.json` (Nov 12, 2026) is pass@1 0.92, pass^3 0.83, 12% wrong calls. Its weakest task is resolved dates (0 of 3: it reads the visits rather than filtering them). Not run: live embeddings, transcription and text actions (the Qwen 3.8 27B and 8B suites are in LLM-A2A-Assist). The provider stream fixtures (`llm/provider/testdata/`) are hand-written from the documented formats; replace them with recorded streams when an endpoint is at hand | 13.1, 13.3, 13.7, 13.13, 13.14 |
+| Live models | One live model so far: Claude Haiku 5.5 (the dev conf's `claude-haiku`), the 24 tasks of `tools` at 3 runs each; its baseline `baseline-claude-haiku.json` (Nov 12, 2026) is pass@1 0.92, pass^3 0.83, 12% wrong calls. Its weakest task is resolved dates (0 of 3: it reads the visits rather than filtering them). Not run: live embeddings, transcription and text actions (the Qwen 3.8 27B and 8B suites are in the archived LLM-A2A-Assist §8, 13.3 and 13.7). The provider stream fixtures (`llm/provider/testdata/`) are hand-written from the documented formats; replace them with recorded streams when an endpoint is at hand | 13.1, 13.3, 13.7, 13.13, 13.14 |
+| Constitution | The opt-in live-model evaluation of the rules (revised and renumbered Nov 28, 2026): conflicts found and cited by rule, `hold` acknowledged only by rule id or title, `note` said once and then followed, the materiality test (no conflict raised for remote effects, no moral commentary on routine work) and the `dev` notes, in en, es and zh. And the Grok anchors the 37 references name, published with headers that let the reference dialog frame them | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution), [Constitution](../docs/ai/Constitution.md) |
 
 ### Mail
 

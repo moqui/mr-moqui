@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The window and its compaction (plans/LLM-A2A-Assist.md 7.8).
+//! The window and its compaction (plans/archive/LLM-A2A-Assist.md 7.8).
 //!
 //! A conversation's history is loaded as [`Entry`]s, each a message as stored with what compaction did to it. Between
 //! compactions the history only grows, so every call shares the provider's (or the local server's) prefix cache up to

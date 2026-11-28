@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The read fence (plans/LLM-A2A-Assist.md 4.6): a thread-scoped guard, like sim mode, under which nothing may change
+//! The read fence (plans/archive/LLM-A2A-Assist.md 4.6): a thread-scoped guard, like sim mode, under which nothing may change
 //! data or reach outside. Every READ tool and every agent screen render runs fenced, so READ is a claim checked at
 //! runtime: a mislabeled service fails instead of writing.
 //!
@@ -35,12 +35,12 @@
 //! nest. The fence is not part of the execution context: work handed to another thread is not fenced, which is why
 //! the async calls are refused.
 //!
-//! The sim preview of an approval ([`enter_sim`], plans/LLM-A2A-Assist.md 4.8) is a fence of its own kind: entity
+//! The sim preview of an approval ([`enter_sim`], plans/archive/LLM-A2A-Assist.md 4.8) is a fence of its own kind: entity
 //! writes go on, into the sim overlay, but every side effect is refused (an async call excepted, which sim mode skips),
 //! and so are writes of the agent's own records, which a sim leaves on production. A lift does not lift it: the
 //! approved transition a preview renders writes into the overlay and still reaches nothing outside.
 //!
-//! A remote tool an admin marked READ (an MCP client tool, plans/LLM-A2A-Assist.md 13.12) is still an outbound effect:
+//! A remote tool an admin marked READ (an MCP client tool, plans/archive/LLM-A2A-Assist.md 13.12) is still an outbound effect:
 //! it runs under the read fence with a permit for its own server's origin ([`enter_remote`], [`check_remote`]), so its
 //! one call goes out while every write and every other effect is still refused. A permit is no lift: it lets through
 //! nothing but a remote call to that origin, and a sim preview refuses that too.

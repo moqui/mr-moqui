@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Triggered agents and the agent inbox (plans/LLM-A2A-Assist.md 4.14, after Twenty's agent triggers).
+//! Triggered agents and the agent inbox (plans/archive/LLM-A2A-Assist.md 4.14, after Twenty's agent triggers).
 //!
 //! An `AgentTrigger` starts a run of its agent on the job surface, as its run-as user (the trigger's, else the
 //! agent's), with its instructions as the message:

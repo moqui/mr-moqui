@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Typed AI tasks and AI fields for app code (plans/LLM-A2A-Assist.md 4.14, after Nextcloud's task processing and Odoo's
+<!-- Typed AI tasks and AI fields for app code (plans/archive/LLM-A2A-Assist.md 4.14, after Nextcloud's task processing and Odoo's
     AI fields; crates/moqui-core/src/llm/ai_task.rs). A task has typed input and a JSON schema for its output and runs as
     one structured completion on the model of its feature (summarize, classify, extract, translate, generate; else
     assist), as the current user and counted against their api quota; the caller's text is wrapped as untrusted. A

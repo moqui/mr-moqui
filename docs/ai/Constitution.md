@@ -3,7 +3,7 @@
 The Constitution is shared guidance for the people and the agents of a Moqui instance: one localized JSON document of
 rules. Every Moqui agent run gets it in its system prompt; people read it in System › Constitution, in the Assist
 drawer's Rules pane, and in an organization's own application. The design is
-[LLM-A2A-Assist §7.10](../../plans/LLM-A2A-Assist.md#710-constitution-proposed-1315); this page describes what is
+[LLM-A2A-Assist §7.10](../../plans/archive/LLM-A2A-Assist.md#710-constitution); this page describes what is
 built.
 
 ## The document

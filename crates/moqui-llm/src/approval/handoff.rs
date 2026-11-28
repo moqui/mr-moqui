@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Edit in screen (plans/LLM-A2A-Assist.md 4.8): the approval becomes a hand-off. The user's page gets `ui.navigate`
+//! Edit in screen (plans/archive/LLM-A2A-Assist.md 4.8): the approval becomes a hand-off. The user's page gets `ui.navigate`
 //! and `ui.fill` with the proposed values and `handoff.started`, the approval is HandedOff and an `AgentHandoff` watch
 //! (Watching) waits for the user's own save; the run's pause is now the hand-off's.
 //!

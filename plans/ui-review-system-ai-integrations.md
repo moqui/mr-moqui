@@ -22,7 +22,7 @@ Keep each integration's successful path separate from its unavailable-provider p
 Sources: [tools README](../runtime/components/base/tools/README.md),
 [BasicComms README](../runtime/components/base/basic-comms/README.md), [Constitution](../docs/ai/Constitution.md),
 [Comms](../docs/tools/Comms.md), [SIP](../docs/interfaces/SIP.md), [Chat bridges](../docs/interfaces/Chat-Bridges.md),
-[LLM/Assist design](LLM-A2A-Assist.md), [edge build record](archive/Edge-Node.md), [edge follow-up](Edge-Node2.md),
+[LLM/Assist design](archive/LLM-A2A-Assist.md), [edge build record](archive/Edge-Node.md), [edge follow-up](Edge-Node2.md),
 current System subtrees below, BasicComms's System mounts, and framework agent/admin/edge/voice/chat services.
 Current source controls take precedence over design paragraphs still labelled unbuilt.
 

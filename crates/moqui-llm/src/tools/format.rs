@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The shared result formatter of the tools (plans/LLM-A2A-Assist.md 7.4 and 7.7): errors that teach
+//! The shared result formatter of the tools (plans/archive/LLM-A2A-Assist.md 7.4 and 7.7): errors that teach
 //! ([`ToolError`]), whole-value shrinking of JSON results with priority keys ([`shrink`]), cut strings with their
 //! marker ([`cut`]), compact pipe tables ([`table`]), and the record references of an answer, which may only be
 //! paths a tool returned ([`seen_in`], [`check_answer`]).

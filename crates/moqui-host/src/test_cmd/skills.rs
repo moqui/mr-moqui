@@ -13,7 +13,7 @@
  */
 
 //! `moqui test <component> --skills`: each component's `test/skill-retrieval.json` run over the skill files of the
-//! framework and every component (plans/LLM-A2A-Assist.md 7.5), with no model and no database: recall@3 and the
+//! framework and every component (plans/archive/LLM-A2A-Assist.md 7.5), with no model and no database: recall@3 and the
 //! strong false matches. A component fails below a recall@3 of 0.9 or with any strong false match.
 
 use std::path::{Path, PathBuf};

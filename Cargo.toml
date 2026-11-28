@@ -83,7 +83,7 @@ moqui-db = { path = "crates/moqui-db" }
 moqui-entity = { path = "crates/moqui-entity" }
 # default-features off so moqui-browser can leave out mail, http, and cluster-tls; moqui-host names them.
 moqui-core = { path = "crates/moqui-core", default-features = false }
-# The agent runtime, on moqui-core (plans/LLM-A2A-Assist.md); the host links it under its llm feature.
+# The agent runtime, on moqui-core (plans/archive/LLM-A2A-Assist.md); the host links it under its llm feature.
 moqui-llm = { path = "crates/moqui-llm" }
 # git:// locations, the git services and the git server, on moqui-core (plans/archive/Crate-Split.md); the host links it
 # under its git feature.

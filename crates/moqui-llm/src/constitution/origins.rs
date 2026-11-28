@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The origins trusted for reading Constitution references in the app's dialog (plans/LLM-A2A-Assist.md 7.10,
+//! The origins trusted for reading Constitution references in the app's dialog (plans/archive/LLM-A2A-Assist.md 7.10,
 //! "Trusted reference viewer"): instance policy in `runtime/conf/ConstitutionOrigins.json`, `https://grok-the-rock.org`
 //! when there is no file. Exact HTTPS origins on the default port, no wildcards. It is separate from the Constitution
 //! (a reset of the document leaves it), from CORS and from the canvas's external content setting; an organization's

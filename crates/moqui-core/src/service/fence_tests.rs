@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The read fence (plans/LLM-A2A-Assist.md 4.6) on service calls: a service labelled READ that writes fails, async,
+//! The read fence (plans/archive/LLM-A2A-Assist.md 4.6) on service calls: a service labelled READ that writes fails, async,
 //! remote, mail and print calls, tx-commit rules, script HTTP and SQL that may write are refused, and the allowlisted
 //! entities are written. The mail send's refusal is tested in moqui-mail.
 

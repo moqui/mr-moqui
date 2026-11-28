@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Date phrases (plans/LLM-A2A-Assist.md 7.7): a date argument may be a phrase the server resolves in the user's time
+//! Date phrases (plans/archive/LLM-A2A-Assist.md 7.7): a date argument may be a phrase the server resolves in the user's time
 //! zone, and the result echoes what was used (`resolved: {thruDate: "2026-09-30 23:59:59"}`). The phrases: `now`,
 //! `today`, `yesterday`, `tomorrow`; `N days ago`, `in N weeks` (day, week, month, year); `start of last week`, `end
 //! of this month`, `beginning of next quarter` (day, week, month, quarter, year, with this, last or next); and `last

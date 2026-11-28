@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The evaluation harness of the agents (plans/LLM-A2A-Assist.md 9, `moqui test <component> --agents`): the tasks of a
+//! The evaluation harness of the agents (plans/archive/LLM-A2A-Assist.md 9, `moqui test <component> --agents`): the tasks of a
 //! component's `test/agent/*.agent.js` run as real runs of an agent, on a model of the conf (a live profile) or on the
 //! model replies of earlier transcripts (a replay, with no model), and are checked deterministically.
 //!

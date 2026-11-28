@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Spill (plans/LLM-A2A-Assist.md 4.6 and 7.7): a tool result over the model's result cap is stored whole at
+//! Spill (plans/archive/LLM-A2A-Assist.md 4.6 and 7.7): a tool result over the model's result cap is stored whole at
 //! `dbresource://agent/<runId>/<toolCallId>` (the call's `spillLocation`), and the model gets a preview with the first
 //! lines (a table's header with every column name among them), or the JSON shrunk by whole values, and the line that
 //! says how to read on: `artifact A12 (312 rows, 48,210 chars): data artifact=A12 offset=40, or grep=text`. The run

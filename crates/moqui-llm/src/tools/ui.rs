@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `write_ui` (plans/LLM-A2A-Assist.md 7.3, 4.10, D5, D6): show a generated view in the drawer's canvas. It is listed
+//! `write_ui` (plans/archive/LLM-A2A-Assist.md 7.3, 4.10, D5, D6): show a generated view in the drawer's canvas. It is listed
 //! from the start with a small schema and answers `skill_required` until the dialect's skill (`openui-lang`, or
 //! `vue-sfc` for an agent that writes Vue SFC canvases) is loaded in the conversation, so the 27.9k-character guide is
 //! read only when a canvas is wanted; a kind the agent does not write is refused first. A program (or a `patch` of

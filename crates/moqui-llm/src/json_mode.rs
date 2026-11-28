@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! JSON tool mode and leaked tool calls (plans/LLM-A2A-Assist.md 7.9).
+//! JSON tool mode and leaked tool calls (plans/archive/LLM-A2A-Assist.md 7.9).
 //!
 //! **JSON tool mode** (`tool-mode="json"`, after Dolibarr's JSON-only protocol) is for models with no tool calling or a
 //! broken chat template. The tools are compact signatures in the system text ([`tools_section`], in the frozen prefix,

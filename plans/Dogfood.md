@@ -338,7 +338,7 @@ A group's path may not be one of the reserved first segments (`mantle/service/ma
   that account.
 - **Fetching a merge request**: `git fetch origin refs/merge-requests/12/head`, for a fork's and a pushed one alike,
   which is how the Dev AIDE checks one out ([§11](#11-dev-aide)).
-- **Review agents.** A triggered agent ([LLM-A2A-Assist](LLM-A2A-Assist.md)) may read a signed merge request and post
+- **Review agents.** A triggered agent ([LLM-A2A-Assist](archive/LLM-A2A-Assist.md)) may read a signed merge request and post
   a review as a comment. It runs nothing and writes no code.
 
 ### 5.7 Editing a file on its page

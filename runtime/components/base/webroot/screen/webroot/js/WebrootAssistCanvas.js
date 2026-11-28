@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * The canvas of Assist (plans/LLM-A2A-Assist.md 4.10 and 4.11; the server's contract is docs/ai/Assist.md "The canvas"):
+ * The canvas of Assist (plans/archive/LLM-A2A-Assist.md 4.10 and 4.11; the server's contract is docs/ai/Assist.md "The canvas"):
  * moqui.assist.canvas, loaded on the first canvas with the vendored OpenUI Lang core (libs/openui/lang-core.min.js, the
  * global OpenUILang). It holds
  *   - the component library of the OpenUI Lang dialect: each component's declaration (its positional parameters, their

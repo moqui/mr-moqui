@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The OpenAI-compatible gateway (docs/ai/Gateway.md; plans/LLM-A2A-Assist.md 4.17) over HTTP on a seeded server on
+//! The OpenAI-compatible gateway (docs/ai/Gateway.md; plans/archive/LLM-A2A-Assist.md 4.17) over HTTP on a seeded server on
 //! embedded Postgres, against a fake upstream on loopback that speaks Chat Completions (SSE and whole), Responses and
 //! embeddings: the models list per client, the client row with the gateway scope (and store#LlmApiClient refusing a
 //! second one, two refused as ambiguous), streaming with and without the usage chunk, tool definitions passed through

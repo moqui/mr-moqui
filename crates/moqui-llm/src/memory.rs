@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Memory and lessons (plans/LLM-A2A-Assist.md 4.9, 7.5 and 7.6).
+//! Memory and lessons (plans/archive/LLM-A2A-Assist.md 4.9, 7.5 and 7.6).
 //!
 //! **Memory** (`AgentMemory`) holds only what the user asked to remember: the `remember` tool's facts and what the user
 //! wrote in the drawer's Memory pane. Whether the agent may make one is the user's choice (answered question 5): the

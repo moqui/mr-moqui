@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! User facts (plans/LLM-A2A-Assist.md 7.6): what the prefix of a new conversation says about its user. The framework
+//! User facts (plans/archive/LLM-A2A-Assist.md 7.6): what the prefix of a new conversation says about its user. The framework
 //! gives the user's name, username, id, locale and time zone ([`crate::prompt::user_facts`]); the date and time
 //! are not facts but the `now` line of each message's tail, since the prefix is frozen for the conversation. Components
 //! add their own, such as the active organization and the organization's instructions, through a registration point

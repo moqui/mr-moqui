@@ -1,4 +1,4 @@
-<!-- The small-model addendum (plans/LLM-A2A-Assist.md 7.2 and 7.9), sent after the surface addendum for a model whose
+<!-- The small-model addendum (plans/archive/LLM-A2A-Assist.md 7.2 and 7.9), sent after the surface addendum for a model whose
     prompt-variant is small: one step at a time and a worked example on a framework screen. A comment at the top of a
     prompt file is not sent. -->
 ## Small steps

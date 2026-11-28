@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The check of plans/LLM-A2A-Assist.md 13.14 against the scripted fake provider on the in-memory database: a fact the
+//! The check of plans/archive/LLM-A2A-Assist.md 13.14 against the scripted fake provider on the in-memory database: a fact the
 //! user asked to remember is in the prefix of a new conversation (wrapped as the user's text), and with memory creation
 //! off (the permanent gate, or a conversation's temporary one) `remember` keeps nothing while the facts there are still
 //! used; a lesson is its author's until an admin approves it, never in a prefix; a skill saved from a run is found in a

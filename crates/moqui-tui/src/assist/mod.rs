@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Assist pane (plans/LLM-A2A-Assist.md 4.12): the drawer of the browser shell in the terminal. [`state`] is the
+//! The Assist pane (plans/archive/LLM-A2A-Assist.md 4.12): the drawer of the browser shell in the terminal. [`state`] is the
 //! reducer, this module the pane's own state (open, focus, the composer, follow), and `draw` (with the `ui` feature) the
 //! column or overlay. The session's side (keys, the `/assist/*` calls, follow on the screen) is
 //! `crate::session::assist`; docs/ui/TUI.md "Assist" says what the user sees.

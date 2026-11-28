@@ -129,7 +129,7 @@ pub struct Keymap {
     pub keys: Vec<ShellKey>,
 }
 
-/// An `assist-prompt`: a suggested prompt of the Assist drawer (plans/LLM-A2A-Assist.md 4.11) on the app's pages, or
+/// An `assist-prompt`: a suggested prompt of the Assist drawer (plans/archive/LLM-A2A-Assist.md 4.11) on the app's pages, or
 /// on `screen` and below it, for records of `entity` when it is set; `send` sends it at once, else it fills the composer.
 #[derive(Clone, Debug, Default)]
 pub struct AssistPrompt {
@@ -141,7 +141,7 @@ pub struct AssistPrompt {
     pub sequence: Option<i64>,
 }
 
-/// A `response-action`: an action on an Assist answer (plans/LLM-A2A-Assist.md 4.11), a screen opened in the
+/// A `response-action`: an action on an Assist answer (plans/archive/LLM-A2A-Assist.md 4.11), a screen opened in the
 /// quick-create frame with the answer's text in `text-parameter` (and the page's record when `requires-record`).
 #[derive(Clone, Debug, Default)]
 pub struct ResponseAction {

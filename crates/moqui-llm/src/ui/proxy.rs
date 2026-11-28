@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The one read proxy of the canvases (plans/LLM-A2A-Assist.md 4.10, J12): every read a canvas makes (an OpenUI
+//! The one read proxy of the canvases (plans/archive/LLM-A2A-Assist.md 4.10, J12): every read a canvas makes (an OpenUI
 //! Query, a Lookup's options, a Display's value, later a Vue SFC's reads) is `GET /assist/read`, never a request of the
 //! page to a screen. The read renders an `/apps` path in-process as the user from the agent's origin, under the read
 //! fence with every write transition held, as the agent's own `data` reads do: a transition that writes answers 403 and

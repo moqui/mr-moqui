@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The tools of the agents (plans/LLM-A2A-Assist.md 4.3, 4.6): the services exposed as tools of the lazy catalog
+<!-- The tools of the agents (plans/archive/LLM-A2A-Assist.md 4.3, 4.6): the services exposed as tools of the lazy catalog
     (AgentToolExposure) and each agent's tool policy (AgentToolPolicy). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Tools" default-menu-index="6">

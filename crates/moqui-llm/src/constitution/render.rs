@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Constitution section of an agent's system prompt (plans/LLM-A2A-Assist.md 7.10, "What the model sees"): the
+//! The Constitution section of an agent's system prompt (plans/archive/LLM-A2A-Assist.md 7.10, "What the model sees"): the
 //! title, the shared instructions, each rule's id, title, enforcement level and agent instructions under its group's
 //! heading, the application notes of the agent's domains, and the retrieval hint, in the run's locale. The whole
 //! document, never cut; human descriptions, provenance and references stay out.

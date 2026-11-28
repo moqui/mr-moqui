@@ -951,7 +951,7 @@ fn load_user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Err
 /// Whether the authorization rows of `groups` permit `action` on an artifact, read the way a user's checks are
 /// ([`load_user_checks`]) but for the groups alone, with the precedence a user's own check has ([`is_permitted`]): an
 /// always-allow permits, overriding a deny; else a deny refuses; else an allow permits; else nothing does. An agent's
-/// role group bounds what its tools may do this way (plans/LLM-A2A-Assist.md 4.3); the tool then runs as the user, so
+/// role group bounds what its tools may do this way (plans/archive/LLM-A2A-Assist.md 4.3); the tool then runs as the user, so
 /// the user's own checks apply as well. A record with an authorization service counts as its own type, since the
 /// service decides for a user and there is none here. A record with a `filterMap` is not supported for a role group,
 /// which has no request parameters to match: it refuses as a deny does, whatever its type (logged), so such a row
