@@ -97,6 +97,7 @@ const COMMANDS: &[&str] = &[
     "location_share_status",
     "web_request",
     "media_session",
+    "fullscreen_orientation",
 ];
 
 fn main() {

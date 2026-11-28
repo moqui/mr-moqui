@@ -166,7 +166,8 @@ pub fn run() {
             commands::location_share_stop,
             commands::location_share_status,
             commands::web_request,
-            commands::media_session
+            commands::media_session,
+            commands::fullscreen_orientation
         ])
         .setup(move |app| {
             let embedded = files.take().ok_or("the app was set up twice")?;

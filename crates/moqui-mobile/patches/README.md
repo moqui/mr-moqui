@@ -47,8 +47,9 @@ invoke key and could call the app's commands as the page, with the account's dev
 - `src/android/kotlin/RustWebChromeClient.kt`: a page's fullscreen (a video's fullscreen button, or
   `requestFullscreen`) shows its view over the activity, in landscape, with the system bars hidden, until the page
   leaves it or Android's back does (`leaveFullscreen`). wry hid the view at once, so fullscreen never showed. The
-  page's fullscreen element can set `data-orientation`: `portrait` (for a vertical video), `auto` (the orientation
-  before), or `landscape` (the default).
+  page asks for another orientation before it calls `requestFullscreen`, with
+  `moquiDesktop.fullscreenOrientation("portrait" | "landscape" | "auto")` (src/commands.rs): `portrait` for a
+  vertical video, `auto` for the orientation before. It holds until the fullscreen ends.
 - `src/android/kotlin/WryActivity.kt`: `keepWebViewRunning()` (false unless the app says so): while it is true the
   activity's pause does not pause the webview, so a page's audio and its timers go on in the background
   (`MediaPlayback.kt`, src/media.rs).

@@ -13,8 +13,8 @@
  */
 
 use super::{
-    call_name, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title, tag_id,
-    tapped_path, under,
+    call_name, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title, orientation_of,
+    tag_id, tapped_path, under,
 };
 use crate::calls::notify_signature;
 
@@ -192,4 +192,14 @@ fn a_notifications_tap_opens_its_link_only_when_the_app_signed_it_for_the_curren
     );
     // a room link's signature of the same text is not a notification's
     assert_ne!(sig, crate::calls::link_signature(&key, &format!("room\n{a}\n{path}")));
+}
+
+#[test]
+fn a_fullscreen_orientation_is_portrait_landscape_or_auto() {
+    assert_eq!(orientation_of("portrait"), Ok("portrait"));
+    assert_eq!(orientation_of(" landscape "), Ok("landscape"));
+    assert_eq!(orientation_of("auto"), Ok("auto"));
+    for bad in ["", "Portrait", "reverse-portrait", "sensor"] {
+        assert!(orientation_of(bad).is_err(), "{bad}");
+    }
 }

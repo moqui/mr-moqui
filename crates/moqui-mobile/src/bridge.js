@@ -364,6 +364,9 @@
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
+            // the orientation of the next fullscreen: "portrait", "landscape" (the default) or "auto" (the orientation
+            // before). Ask it, and wait for it, before requestFullscreen; it holds until the fullscreen ends.
+            fullscreenOrientation: (orientation) => ask("fullscreen_orientation", { orientation: String(orientation || "") }),
             // a request to the web through the app (src/web.rs): https to the hosts the account's server publishes,
             // no cookies, no CORS; {status, headers: [[name, value]], body (text), bodyBase64 (not text), url}. For a
             // page that relays a sandboxed script's requests.
