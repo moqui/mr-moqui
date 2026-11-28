@@ -1511,12 +1511,21 @@ impl Turn {
             cancel: &self.local.cancel,
             side: &self.side,
         };
+        let mut compactions = Vec::new();
+        // the user asked to summarize the earlier messages (the drawer, plan AS10): this run's first call does it,
+        // whatever the watermark, inside the run's lease, budget and call log
+        if compactor.take_summarize_request()? {
+            let outcome = compactor.run(target, &request, &mut history, &window, How::Asked)?;
+            if outcome.changed() {
+                request = request_from(&frozen, &history, target, &self.run.conversation_id);
+                compactions.push(outcome);
+            }
+        }
         // the window (plan 7.8): compacted in stages only over the high watermark, so the calls between compactions
         // share the prefix cache
         let estimate = estimate(&request, &history, target);
-        let mut compactions = Vec::new();
         if window::needs_compaction(estimate, &window) {
-            let outcome = compactor.run(target, &request, &mut history, &window, false)?;
+            let outcome = compactor.run(target, &request, &mut history, &window, How::Watermark)?;
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
             let full = outcome.full;
             compactions.push(outcome);
@@ -1556,7 +1565,7 @@ impl Turn {
         // a provider's overflow compacts at once, whatever the estimate said
         let mut overflowed = None;
         let mut compact = |_: &ModelRequest| -> Option<ModelRequest> {
-            let outcome = match compactor.run(target, &request, &mut history, &window, true) {
+            let outcome = match compactor.run(target, &request, &mut history, &window, How::Overflow) {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::error!(
@@ -2790,16 +2799,53 @@ struct Compactor<'a> {
     side: &'a std::sync::Mutex<SideSpend>,
 }
 
+/// Why a conversation is compacted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    /// Its request is over the window's high watermark ([`window::compact`] to the low one).
+    Watermark,
+    /// The provider said it overflowed: one stage at least, at once.
+    Overflow,
+    /// Its user asked ([`window::summarize_now`]): the earlier turns summarized, whatever the watermark.
+    Asked,
+}
+
 impl Compactor<'_> {
-    /// Compact `history` for `request` within `window` ([`window::compact`]), the summary on the agent's model, and
-    /// store what changed while this node holds the run's lease.
+    /// Take the conversation's `summarizeNext` (the drawer's Summarize earlier messages), clearing it while this node
+    /// holds the run's lease, so one request is one compaction.
+    fn take_summarize_request(&self) -> Result<bool, Error> {
+        quietly(|| {
+            in_tx(self.facade, || {
+                held(self.facade, self.run_id, self.holder, Hold::Lease)?;
+                let Some(mut row) = self
+                    .facade
+                    .find(super::CONVERSATION)?
+                    .eq("conversationId", Value::string(self.conversation_id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()?
+                else {
+                    return Ok(false);
+                };
+                if text_of(&row, "summarizeNext").as_deref() != Some("Y") {
+                    return Ok(false);
+                }
+                row.set("summarizeNext", Value::Null);
+                row.update(self.facade)?;
+                Ok(true)
+            })
+        })
+    }
+
+    /// Compact `history` for `request` within `window` ([`window::compact`], or [`window::summarize_now`] when its user
+    /// asked), the summary on the agent's model, and store what changed while this node holds the run's lease.
     fn run(
         &self,
         target: &Target,
         request: &ModelRequest,
         history: &mut window::History,
         window: &Window,
-        force: bool,
+        how: How,
     ) -> Result<window::Outcome, Error> {
         let chars = crate::tokens::RequestChars::sent(request, target);
         // the conversation's own ratio when the provider counted a request of it, else the model's calibration
@@ -2814,7 +2860,10 @@ impl Compactor<'_> {
         };
         let prompt = PromptTexts::of(self.factory).summary;
         let mut summarize = |input: &window::SummaryInput| self.summarize(target, &prompt, input);
-        let outcome = window::compact(history, &budget, force, &mut summarize);
+        let outcome = match how {
+            How::Asked => window::summarize_now(history, &budget, &mut summarize),
+            How::Watermark | How::Overflow => window::compact(history, &budget, how == How::Overflow, &mut summarize),
+        };
         if outcome.changed() {
             quietly(|| {
                 in_tx(self.facade, || {

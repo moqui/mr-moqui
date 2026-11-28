@@ -244,6 +244,46 @@ fn the_later_stages_strip_reasoning_old_canvases_and_tails_then_summarize() {
 }
 
 #[test]
+fn a_summary_the_user_asks_for_comes_whatever_the_watermark_and_keeps_the_last_three_turns() {
+    // far under the watermark, where compact would do nothing
+    let roomy = budget(1_000_000);
+    let mut long = history(6, 400);
+    assert!(!needs_compaction(roomy.tokens(&long), &roomy.window));
+    let mut asked: Vec<String> = Vec::new();
+    let mut summarize = |input: &SummaryInput| {
+        asked.push(input.transcript.clone());
+        Some("The user opened pages 0 to 2.".to_string())
+    };
+    let outcome = summarize_now(&mut long, &roomy, &mut summarize);
+    assert!(
+        outcome.stages.contains(&"summary") && !outcome.summary_fallback,
+        "{outcome:?}"
+    );
+    assert_eq!(long.summary.as_deref(), Some("The user opened pages 0 to 2."));
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0].contains("Open page 0") && !asked[0].contains("Open page 3"),
+        "{}",
+        asked[0]
+    );
+    // the last three of the user's turns are as they were
+    let kept: Vec<&str> = long
+        .entries
+        .iter()
+        .filter(|entry| !entry.compacted && entry.message.role == crate::provider::Role::User)
+        .map(|entry| entry.message.text.as_str())
+        .collect();
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    // a conversation of three turns or fewer has nothing earlier to summarize
+    let mut short = history(3, 400);
+    let outcome = summarize_now(&mut short, &roomy, &mut no_summary);
+    assert!(
+        !outcome.stages.contains(&"summary") && short.summary.is_none(),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn a_failed_summary_call_gives_the_deterministic_summary() {
     let mut history = history(6, 400);
     let outcome = compact(&mut history, &budget(900), false, &mut no_summary);

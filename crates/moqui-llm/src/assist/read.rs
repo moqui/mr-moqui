@@ -816,6 +816,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "lastMessageDate": millis(&row, "lastMessageDate"),
             "lastMessageSeq": int_of(&row, "lastMessageSeq").unwrap_or(0),
             "memoryCreate": text_of(&row, "memoryCreate").map(|flag| flag == "Y"),
+            // the user asked for its earlier messages to be summarized by the next run (POST summarize)
+            "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
         },
         "activeRun": active,
         "runs": runs,

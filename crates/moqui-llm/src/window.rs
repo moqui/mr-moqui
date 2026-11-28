@@ -348,6 +348,36 @@ pub fn compact(
     outcome
 }
 
+/// Compact `history` as its user asked (the drawer's Summarize earlier messages, plans/LLM-A2A-Assist2.md AS10),
+/// whatever its watermark: the completed turns' tool results digested, then the turns before the last
+/// [`KEEP_USER_TURNS`] of the user's summarized (`summarize`, else the deterministic summary). A conversation with no
+/// more turns than that is left as it is.
+pub fn summarize_now(
+    history: &mut History,
+    budget: &Budget,
+    summarize: &mut dyn FnMut(&SummaryInput) -> Option<String>,
+) -> Outcome {
+    let mut outcome = Outcome {
+        before: budget.tokens(history),
+        ..Outcome::default()
+    };
+    if let Some(end) = completed_from(history, KEEP_COMPLETED_TURNS) {
+        let digested = digest_range(history, 0, end);
+        if digested > 0 {
+            outcome.digested += digested;
+            outcome.stages.push("digests");
+        }
+    }
+    if let Some((summarized, fallback)) = summarize_older(history, summarize) {
+        outcome.summarized = summarized;
+        outcome.summary_fallback = fallback;
+        outcome.stages.push("summary");
+    }
+    outcome.after = budget.tokens(history);
+    outcome.full = outcome.after > budget.window.budget;
+    outcome
+}
+
 /// The entry where the last `keep` completed turns start (the turns before the newest user message), when there are
 /// older ones.
 fn completed_from(history: &History, keep: usize) -> Option<usize> {

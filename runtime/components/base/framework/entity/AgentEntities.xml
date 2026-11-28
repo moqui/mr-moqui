@@ -167,6 +167,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="skillCatalog" type="text-long"/>
         <field name="modelId" type="id"/>
         <field name="compactedThroughSeq" type="number-integer"/>
+        <field name="summarizeNext" type="text-indicator"><description>Y: its user asked for the earlier messages to be
+            summarized, which its next run does before its first model call and then clears (the drawer's Summarize
+            earlier messages)</description></field>
         <field name="compactionSummary" type="text-very-long"/>
         <field name="screenStateJson" type="text-very-long"/>
         <field name="recordEntityName" type="text-medium"/>

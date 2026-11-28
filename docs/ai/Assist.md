@@ -312,6 +312,18 @@ once; one working stops at its next check, and the text streamed so far is kept.
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
+### `POST summarize`
+
+`conversationId` (required), `summarize` (true by default; false takes the request back). The user's own conversation
+is marked (`AgentConversation.summarizeNext`) for its next run to summarize the earlier messages before that run's
+first model call, whatever the window's watermark: the completed turns' tool results become digests and every turn
+before the last three of the user's becomes the conversation's summary on the agent's model (the deterministic one
+when that call does not answer), as compaction makes it (`window::summarize_now`). The run takes the mark as it does
+this, so one request is one summary; nothing runs at the call, so the summary is the run's own model call, inside its
+lease, budget and call log. A conversation of three turns or fewer is left as it is. The conversation's
+`summarizeNext` says the request waits. The drawer asks from the context meter's menu and shows "Earlier messages will
+be summarized with your next message" with Undo while it waits. `{"conversationId", "summarizeNext"}`.
+
 ### `POST retry`
 
 Runs the conversation's last user message again after its run failed or was stopped: `conversationId`,
@@ -880,7 +892,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas"); "Summarize earlier messages" beside the context meter; a language picker for
+beside the docked drawer, "The canvas"); a language picker for
 Translate (the user's language is the target); the history's filters, rename, export and attach; "Let Assist save it"
 on a hand-off (the server has no call that turns a hand-off back into an approval) and the phone's "View page" pill.
 The composer is a plain text area rather than `m-rich-text`.

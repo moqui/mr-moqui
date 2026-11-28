@@ -521,6 +521,34 @@ pub(super) fn archive(caller: &Caller, params: &Params) -> Answer {
     Ok(json!({"conversationId": conversation_id, "statusId": status}))
 }
 
+/// `POST summarize`: the user's own conversation (`conversationId`) has its earlier messages summarized by its next
+/// run, before that run's first model call and whatever the window's watermark (plans/LLM-A2A-Assist2.md AS10): all
+/// but the last three of the user's turns become a summary on the agent's model. With `summarize` false the request is
+/// taken back. Nothing runs now, so the summary is the run's own call, in its lease, budget and call log.
+/// `{"conversationId", "summarizeNext"}`.
+pub(super) fn summarize(caller: &Caller, params: &Params) -> Answer {
+    let conversation_id = params.required("conversationId")?;
+    caller.conversation(&conversation_id)?;
+    let wanted = params.flag("summarize").unwrap_or(true);
+    let facade = &caller.facade;
+    quietly(|| {
+        in_tx(facade, || {
+            let Some(mut row) = facade
+                .find(run::CONVERSATION)?
+                .eq("conversationId", Value::string(&conversation_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+            else {
+                return Ok(());
+            };
+            row.set("summarizeNext", if wanted { Value::string("Y") } else { Value::Null });
+            row.update(facade)
+        })
+    })?;
+    Ok(json!({"conversationId": conversation_id, "summarizeNext": wanted}))
+}
+
 /// Set a conversation's status, in a transaction of its own use: what hears its end or its return (an entity rule)
 /// hears it then.
 fn set_status(caller: &Caller, conversation_id: &str, status: &str) -> Result<(), DrawerError> {

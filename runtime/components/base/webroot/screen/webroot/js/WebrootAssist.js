@@ -90,6 +90,8 @@
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             dictationFailed: "The dictation did not work", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
+            summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
+            undo: "Undo",
             saveSkill: "Save as skill", skill: "Skill", skillSaved: "Saved", drafting: "Drafting", back: "Back", memory: "Memory",
             mySkills: "My skills", constitution: "Constitution / Rules", remember: "Assist may remember what I ask", onlyConversation: "Only for this conversation",
             memoryNote: "Assist still uses what it remembers when this is off.", addMemory: "Add a memory", memoryText: "Remember…",
@@ -435,7 +437,7 @@
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
                 follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
-                canvas: null, canvasDraft: null, context: null, memory: null };
+                canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false };
         },
         // the store's view of a run (the conversation's activeRun and runs shape, and what run.state, usage and run.done add)
         runOf(state, runId) {
@@ -497,6 +499,8 @@
             state.agentId = conversation.agentId || state.agentId;
             state.hasEarlier = !!data.hasEarlier;
             // the context meter (the conversation's last model call) and the memory gates
+            // the user asked the next run to summarize the earlier messages (POST summarize); the run takes it
+            if (conversation.summarizeNext !== undefined) state.summarizeNext = !!conversation.summarizeNext;
             if (conversation.context !== undefined) state.context = conversation.context || null;
             else if (data.context !== undefined) state.context = data.context || null;
             if (data.memory) state.memory = assist.memoryOf(data.memory);
@@ -2868,6 +2872,13 @@
         },
         methods: {
             showCanvas() { assist.showCanvas(); },
+            // ask the next run to summarize the earlier messages, or take the request back (POST summarize)
+            summarize(wanted) {
+                const convo = this.convo;
+                if (!convo.conversationId) return;
+                assist.call("summarize", { conversationId: convo.conversationId, summarize: wanted }, "POST")
+                    .then((json) => { convo.summarizeNext = !!json.summarizeNext; }, (err) => { st().error = err.errors; });
+            },
             showApproval() { if (this.toApproval && this.$refs.thread) this.$refs.thread.firstApproval(); },
             setTier(tier) { st().tier = tier; },
             setAgent(agentId) { if (agentId !== st().agentId) { st().agentId = agentId; assist.newConversation(); } },
@@ -2947,9 +2958,13 @@
                         '<div v-else class="text-subtitle2 text-weight-medium ellipsis">{{agent.name || labels.assist}}</div>' +
                         '<q-space></q-space>' +
                         '<q-select v-if="tierOptions.length > 1" :model-value="s.tier || tiers[0]" @update:model-value="setTier" :options="tierOptions" emit-value map-options dense borderless options-dense class="m-assist-tier" id="m-assist-tier" :aria-label="labels.tier"><q-tooltip>{{labels.tier}}</q-tooltip></q-select>' +
-                        '<div v-if="meter" class="m-assist-context q-mx-xs" id="m-assist-context" tabindex="0" :data-assist-context-level="meter.level" :data-percent="meter.percent" :aria-label="meter.tooltip">' +
+                        '<div v-if="meter" class="m-assist-context q-mx-xs cursor-pointer" id="m-assist-context" tabindex="0" role="button" :data-assist-context-level="meter.level" :data-percent="meter.percent" :aria-label="meter.tooltip">' +
                             '<q-circular-progress :value="meter.value" size="24px" :thickness="0.2" :color="meter.level === \'warning\' ? \'warning\' : \'primary\'" track-color="grey-5" show-value font-size="8px">{{meter.percent}}</q-circular-progress>' +
-                            '<q-tooltip>{{meter.tooltip}}</q-tooltip></div>' +
+                            '<q-tooltip>{{meter.tooltip}}</q-tooltip>' +
+                            // the earlier messages summarized by the next run, whatever the watermark (POST summarize, plan AS10)
+                            '<q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:220px;">' +
+                                '<q-item clickable v-close-popup id="m-assist-summarize" :disable="convo.summarizeNext" @click="summarize(true)"><q-item-section>{{labels.summarizeEarlier}}</q-item-section></q-item>' +
+                            '</q-list></q-menu></div>' +
                         '<q-btn v-for="action in pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
                             ' :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_edit_square" id="m-assist-new" :aria-label="labels.newConversation" @click="newConversation"><q-tooltip>{{labels.newConversation}}</q-tooltip></q-btn>' +
@@ -2969,6 +2984,9 @@
                             '<q-tooltip>{{labels.undock}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_close" id="m-assist-close" :aria-label="labels.close" @click="close"></q-btn>' +
                     '</div>' +
+                    '<div v-if="convo.summarizeNext" class="row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next" id="m-assist-summarize-next">' +
+                        '<q-icon name="sym_o_compress" size="xs" class="q-mr-xs"></q-icon><span class="col">{{labels.summarizeNext}}</span>' +
+                        '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-summarize-undo" :label="labels.undo" @click="summarize(false)"></q-btn></div>' +
                     '<div v-if="canvasHidden" class="q-px-sm q-pb-xs"><q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_dashboard" id="m-assist-show-canvas"' +
                         ' :label="labels.showCanvas + \': \' + convo.canvas.title" @click="showCanvas"></q-btn></div>' +
                     '<div v-if="convo.status || elsewhere || convo.chips.length" class="q-px-sm q-pb-xs m-assist-subheader">' +

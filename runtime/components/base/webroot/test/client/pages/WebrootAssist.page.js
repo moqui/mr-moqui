@@ -897,3 +897,18 @@ test("a fact the agent kept is a Remembered note with its memory id, once; a pro
     assert.equal(notes[0].forgotten, false);
     assert.equal(notes[1].anchor, "skill widget-board");
 });
+
+test("a conversation the user asked to summarize says so until its next run takes the request", () => {
+    const state = assist.emptyState();
+    assert.equal(state.summarizeNext, false);
+    assist.snapshot(state, { conversation: { conversationId: "C9", summarizeNext: true }, items: [] }, ctx);
+    assert.equal(state.summarizeNext, true);
+    // the snapshot after the run took it
+    assist.snapshot(state, { conversation: { conversationId: "C9", summarizeNext: false }, items: [] }, ctx);
+    assert.equal(state.summarizeNext, false);
+    // a snapshot that does not say leaves it as it is
+    state.summarizeNext = true;
+    assist.snapshot(state, { conversation: { conversationId: "C9" }, items: [] }, ctx);
+    assert.equal(state.summarizeNext, true);
+    assert.ok(assist.labels.summarizeEarlier && assist.labels.summarizeNext && assist.labels.undo);
+});

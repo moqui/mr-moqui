@@ -1634,6 +1634,95 @@ fn step_usage(bed: &Bed, run_id: &str) -> Vec<(u64, u64, bool)> {
         .collect()
 }
 
+/// The drawer's Summarize earlier messages (plans/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
+/// next run, which summarizes the earlier turns on the agent's model before its first call though the window is far
+/// from its watermark, and clears it, so one request is one summary.
+#[test]
+fn a_summary_the_user_asked_for_is_the_next_runs_first_call_and_is_taken_once() {
+    let bed = bed("asked");
+    let _entered = bed.ctx.enter();
+    let mut conversation: Option<String> = None;
+    let turn = |text: &str, replies: Vec<fake::Reply>, conversation: &mut Option<String>| {
+        fake::script(&bed.endpoint, replies);
+        let started = start_run(
+            &bed.factory,
+            &StartRequest {
+                conversation_id: conversation.clone(),
+                ..request(text)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+            RunState::Completed,
+            "{text}"
+        );
+        *conversation = Some(started.conversation_id.clone());
+        started.run_id
+    };
+    for n in 0..4 {
+        turn(
+            &format!("Question {n}"),
+            vec![fake::Reply::text(&format!("Answer {n}"))],
+            &mut conversation,
+        );
+    }
+    let conversation_id = conversation.clone().unwrap();
+    let flag = |bed: &Bed| {
+        let row = bed
+            .facade
+            .find(super::CONVERSATION)
+            .unwrap()
+            .eq("conversationId", Value::string(&conversation_id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        (text_of(&row, "summarizeNext"), int_of(&row, "compactedThroughSeq"))
+    };
+    let set = |bed: &Bed| {
+        let mut row = bed
+            .facade
+            .find(super::CONVERSATION)
+            .unwrap()
+            .eq("conversationId", Value::string(&conversation_id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("summarizeNext", Value::string("Y"));
+        row.update(&bed.facade).unwrap();
+    };
+    assert_eq!(flag(&bed), (None, None), "nothing was compacted under the watermark");
+    set(&bed);
+    // the summary call first, on the agent's model, then the turn's own
+    let asked = turn(
+        "Question 4",
+        vec![
+            fake::Reply::text("Earlier: four questions, each answered."),
+            fake::Reply::text("Answer 4"),
+        ],
+        &mut conversation,
+    );
+    let (taken, through) = flag(&bed);
+    assert_eq!(taken, None, "the request is taken by the run");
+    assert!(through.is_some(), "the earlier turns are compacted");
+    let compactions = stored(&bed, &asked)
+        .iter()
+        .filter(|event| event.event_type == "compaction")
+        .count();
+    assert_eq!(compactions, 1);
+    // the next run does not summarize again
+    let after = turn("Question 5", vec![fake::Reply::text("Answer 5")], &mut conversation);
+    assert_eq!(
+        stored(&bed, &after)
+            .iter()
+            .filter(|event| event.event_type == "compaction")
+            .count(),
+        0
+    );
+}
+
 /// The check of phase 13.7: a scripted 40-turn conversation on a 32k model, each turn a screen-sized page read and an
 /// answer, stays within its budget with at most 3 compactions, and between compactions the provider (the fake reports
 /// as cached the longest common prefix with the request before, as a prefix-caching server does) reads at least 90% of
