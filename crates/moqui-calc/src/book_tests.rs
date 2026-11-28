@@ -187,6 +187,19 @@ fn an_xls_and_an_ods_open_with_their_formulas() {
     }
 }
 
+/// An xls's mixed references (`testdata/mixed.xls`, made from `mixed.fods` by `soffice --headless --convert-to xls`:
+/// `=$A1*10+B$1` and `=SUM($A1:B$1)`) come out of calamine 0.38 with each `$` on the other part, so their cells keep the
+/// file's values rather than calculate other cells (CG5 review).
+#[test]
+fn an_xls_formula_with_a_mixed_reference_keeps_its_value() {
+    let model = evaluated(include_bytes!("testdata/mixed.xls"), "mixed.xls");
+    assert_eq!(model.workbook.get_worksheet_names(), ["Mixed"]);
+    for (column, value) in [(3, "23"), (4, "5")] {
+        assert!(model.get_cell_formula(0, 1, column).unwrap().is_none(), "{column}");
+        assert_eq!(model.get_formatted_cell_value(0, 1, column).unwrap(), value);
+    }
+}
+
 /// One record of an xlsb part: its type and size in seven-bit groups, then its body (MS-XLSB 2.1.4).
 fn xlsb_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
     if kind < 0x80 {

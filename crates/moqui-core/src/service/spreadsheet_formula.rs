@@ -46,16 +46,20 @@ const LAST_COLUMN: u32 = 16_384;
 
 /// Whether calamine decoded an xls or xlsb formula as it is in the file. calamine 0.38 writes a reference to another
 /// sheet with its column wrong (an xls's `PtgRef3d` shifts it, `PtgArea3d` and the xlsb's keep the relative flags in
-/// it) and the sheet's name unquoted, and an xlsb area's relative columns past the last one: such a formula would
+/// it) and the sheet's name unquoted, an xlsb area's relative columns past the last one, and a mixed reference with
+/// its `$` on the other part (`$A1` comes out `A$1`: it reads each flag for the other axis): such a formula would
 /// calculate other cells than the file's, so its cell keeps its value. Not when it names another sheet (a `!` outside
-/// a text) or a cell past column XFD.
+/// a text), a cell past column XFD, or a cell absolute in one part only.
 fn decoded_reliably(text: &str) -> bool {
     let mut chars = text.chars().peekable();
     let mut letters = String::new();
+    // the `$`s of the reference being read: one is a mixed reference
+    let mut dollars = 0_u8;
     while let Some(ch) = chars.next() {
         match ch {
             '"' => {
                 letters.clear();
+                dollars = 0;
                 for next in chars.by_ref() {
                     if next == '"' {
                         break;
@@ -64,7 +68,7 @@ fn decoded_reliably(text: &str) -> bool {
             }
             '!' => return false,
             // between a column's letters and its row (`$B$2`), or before them
-            '$' => {}
+            '$' => dollars = dollars.saturating_add(1),
             ch if ch.is_ascii_alphabetic() => letters.push(ch),
             ch if ch.is_ascii_digit() && !letters.is_empty() => {
                 // letters and digits are a cell unless a function's name goes on (`LOG10(`, `ATAN2(`)
@@ -75,12 +79,17 @@ fn decoded_reliably(text: &str) -> bool {
                 let name_goes_on = chars
                     .peek()
                     .is_some_and(|next| *next == '(' || *next == '_' || *next == '.' || next.is_ascii_alphanumeric());
-                if !name_goes_on && column_number(&letters).is_none_or(|column| column > LAST_COLUMN) {
+                if !name_goes_on && (dollars == 1 || column_number(&letters).is_none_or(|column| column > LAST_COLUMN))
+                {
                     return false;
                 }
                 letters.clear();
+                dollars = 0;
             }
-            _ => letters.clear(),
+            _ => {
+                letters.clear();
+                dollars = 0;
+            }
         }
     }
     true

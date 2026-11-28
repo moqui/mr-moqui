@@ -129,11 +129,13 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
   its formulas, styles and names, calculated by the engine. An xls, xlsb or ods opens as its values with its formulas
   typed over them, in a pass of their own, and calculated by the engine, with no styles: an xls's and an xlsb's where
-  calamine decodes them as the file has them (not one it cannot decode, nor one that names another sheet, which
-  calamine 0.38 writes with another column, nor an xlsb area with relative columns), and an ods's OpenFormula
-  (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`; a reference across sheets or to another file is not);
-  a cell whose formula is not taken keeps the file's value, as one the engine's parser does not take does, counted in
-  the log. An xlsx the engine does not take opens as values. A
+  calamine decodes them as the file has them (not one it cannot decode, which on an xlsb sheet is passed by and the
+  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an xlsb area with
+  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
+  OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
+  name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
+  value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be
+  `#NAME?`: an ods's `ORG.OPENOFFICE.` functions, any defined name), counted in the log. An xlsx the engine does not take opens as values. A
   sheet that cannot be read (or spans more than 10 million cells) is left out, logged and named to the opener, and the
   file is refused only when no sheet can be read; a sheet whose formulas cannot be read opens with its values. The
   sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
