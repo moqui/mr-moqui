@@ -1,15 +1,23 @@
 # Terminal 2: the screen as text, driven sessions, viewers, recording, OS accounts, threads and more floats
 
-Status 2026-11-28: built, TF1 to TF8 (TF2 and TF3 in one commit), with the notes marked "As built" in §4. Not done:
-the dev tools' `terminal` tool has no test of its approval asked once per session per run; TF6 ran live on no Linux
-server here (its opt-in test `a_host_session_runs_as_another_account` is the check); a moved call video playing on is a
-hand check. Checked against the code on Nov 27, 2026, and the parts that assumed what is not there corrected (D13 to
-D17 and the notes in each phase). It follows [Terminal-Fancy](archive/Terminal-Fancy.md), built Nov 11, 2026 (P0 to
+**Archived Nov 28, 2026.** Built: TF1 to TF8 (TF2 and TF3 in one commit), with the notes marked "As built" in §4.
+The finishing work, also Nov 28:
+- a test of the dev tools' `terminal` tool asking once per session per run, and the dev agent's tool policy that lets
+  it end a session (§4.3)
+- TF6 run live in a container (`scripts/test-runas-docker.sh`), which made sudo run only a binary root alone can
+  change and made a session end with its program (§4.6)
+- the call window's videos checked in `CallFlow` (§4.8)
+
+Nothing of it is open for v0.1.0. Run-as on a real shared server's accounts is in
+[Testing-Needed](../Testing-Needed.md#browsers-terminals-and-screens), and what neither plan builds is in
+[Remaining-Work](../Remaining-Work.md#browser-terminal). Item texts below are as planned on Nov 27, 2026, checked
+against the code that day and the parts that assumed what is not there corrected (D13 to D17 and the notes in each
+phase). It follows [Terminal-Fancy](Terminal-Fancy.md), built Nov 11, 2026 (P0 to
 P9 and a second round) and archived the same day as this plan was written. The guide is
-[Terminal](../docs/ui/Terminal.md). This plan takes the items of Terminal-Fancy §13.1 and §15 that the user chose on
-Nov 27, 2026, and the framework part of [Agent Code](agent-code/06-Terminal-Preview-Devices.md)'s thread terminals, so
+[Terminal](../../docs/ui/Terminal.md). This plan takes the items of Terminal-Fancy §13.1 and §15 that the user chose on
+Nov 27, 2026, and the framework part of [Agent Code](../agent-code/06-Terminal-Preview-Devices.md)'s thread terminals, so
 that Agent Code builds on it rather than beside it. The decisions are in [§3](#3-decisions); the phases TF1 to TF8 in
-[§4](#4-phases). What neither plan builds stays in [Remaining-Work](Remaining-Work.md#browser-terminal).
+[§4](#4-phases). What neither plan builds stays in [Remaining-Work](../Remaining-Work.md#browser-terminal).
 
 Paths: `term/` is `crates/moqui-host/src/term/`, `command/` is `crates/moqui-host/src/command/`, `js/` is
 `runtime/components/base/webroot/screen/webroot/js/`, `fw/` is `runtime/components/base/framework/`.
@@ -51,7 +59,7 @@ From the code on Nov 27, 2026:
 | Holder | `moqui term-hold`, protocol 1: a JSON line then raw bytes, one subscriber per session; `hold-v<n>.sock`; the earlier-build loop is empty | `term/hold.rs:50,239`, `term/held.rs:320` |
 | Starting a program | `moqui term-exec` (`MOQUI_TERM_EXEC`): `setsid`, `TIOCSCTTY`, `exec`; the server's environment less `MOQUI_*` | `term/exec.rs:74-213`, `term/host.rs:274` |
 | Services | `get#TerminalOptions`, `find#TerminalSessions`, `open#TerminalSession` (with `input`), `update#`, `close#`, `confirm#TerminalUser`, `find#AllTerminalSessions`, `end#TerminalSessionOf` (Rust); `clean#TerminalSessions` (a script). All `allow-remote="false"`, reached through the Terminal screen's transitions only: no REST resource | `term/services.rs`, `fw/service/org/moqui/terminal/TerminalServices.xml`, `apps/Terminal.xml`, `TerminalWeb.js` |
-| Build | `exec`, `held`, `hold`, `host`, `audit`, `notice` are `cfg(all(feature = "devtools", unix))`; a component crate depends on moqui-core, never on moqui-host | `term/mod.rs:39-50`, [Practices-Rust](../docs/dev/Practices-Rust.md) |
+| Build | `exec`, `held`, `hold`, `host`, `audit`, `notice` are `cfg(all(feature = "devtools", unix))`; a component crate depends on moqui-core, never on moqui-host | `term/mod.rs:39-50`, [Practices-Rust](../../docs/dev/Practices-Rust.md) |
 | Adoption | The adopted session's pump starts its count at 0 and takes the holder's replay as output, so a page's `have` from before the restart is in another numbering | `term/registry.rs:395`, `term/held.rs:310` |
 | Audit | `moqui.terminal.TerminalSession`, a row per command and host session; "what is typed and shown is never recorded" | `fw/entity/TerminalEntities.xml`, `term/audit.rs:16` |
 | SSH attach | `attach <id>` at the prompt: an ordinary single client, Ctrl+\ detaches | `command/attach.rs` |
@@ -207,6 +215,14 @@ iOS the copy from a timer is refused, so the "did not allow the copy" dialog ope
 - What the screen shows reaches the model as untrusted data, never instructions (`moqui_llm::prompt::untrusted`).
 - MCP clients reach it through the dev tools' catalog (`spec.mcp`, `Classification::Read` with `may_pause`), under
   the same approvals. An MCP write call is a run of its own, so there each `send` asks.
+- **As built (Nov 28, 2026).** A DESTRUCTIVE approval needs `allowDestructive` in the agent's tool policy, so no agent
+  could end a session. The dev agent's seed has a `terminal` row (pinned, a destructive ceiling, asking each time).
+  `termws::the_terminal_tool_asks_once_per_session_in_a_run` checks the approvals over two shells:
+  - the first read asks
+  - its keys and wait need no other card
+  - another shell asks
+  - ending asks again
+  - a new run asks again
 
 ### 4.4 TF4: mirrored viewers and sharing
 
@@ -327,6 +343,18 @@ are listed apart. SSH gets `attach --view <id>` (`command/attach.rs`).
 - **Setting it up.** `moqui term-exec --print-setup` prints the sudoers line and a `run-as.conf` for the
   administrator to install. Run-Deploy and the Terminal guide say how; Attack-Surface says what a server compromise
   then reaches: any account the file allows, never root.
+- **As built (Nov 28, 2026), run live.** `scripts/test-runas-docker.sh` sets a server up in an Ubuntu container and
+  runs the opt-in test there, which passes. What the run and the reading turned up:
+  - "Never root" did not hold. The usual deploy's `/opt/moqui` is the `moqui` user's, so that user could replace the
+    binary the sudoers line names. `terminal@run-as-exec` (empty: this binary) names the binary sudo runs, and as root
+    `term-exec` refuses to go on unless that file and every directory above it are root's and writable by no one else
+    (`runas::exec_safe`). `--print-setup` then prints how to install a copy at `/usr/local/libexec/moqui/moqui`.
+  - The printed `!requiretty` is refused by Ubuntu 26.04's sudo and is no longer printed.
+  - A session ended only when its pty closed, so a job left in the background (a `sh` passes no hang-up to its jobs)
+    kept the window open after its program exited. `exec::UntilExit` now ends the output a second after the program
+    exits, in the server and in the holder.
+  - The opt-in test ran the libtest binary through sudo. It now takes the root-owned binary from
+    `MOQUI_RUNAS_TEST_EXEC`.
 
 ### 4.7 TF7: the `thread` kind
 
@@ -385,8 +413,8 @@ The shell's precompiled render file (`WebrootVue.qvt.render.js`) is rebuilt with
 **As built (Nov 28, 2026).** A float keeps its `title` and `data` in `localStorage`, which a screen window needs to come
 back titled and a record panel's to keep its provide. The call window's `m-call` is made inside the window rather than
 moved there, so its `<video>` elements start there; `playVideos` plays any paused one after the window's body changes.
-That a moved video plays on was not proven with real media in a browser (no camera in the specs): it is a hand check of
-[Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md).
+The acceptance spec `CallFlow` checks it with Chromium's fake camera: the window's videos play, and play again once it is
+minimized by its Close and shown from its chip.
 
 ---
 
@@ -400,7 +428,8 @@ That a moved video plays on was not proven with real media in a browser (no came
   services; a viewer and a writer on one session; a share and its revoke; a recording read back; a held session
   recorded through an adoption; `thread` with a test policy.
 - **OS accounts, live**: only where `sudo -n true` works and a test account exists, as an opt-in test
-  (`#[ignore = "…"]` or its own `[[test]]`), never in the regression run.
+  (`#[ignore = "…"]` or its own `[[test]]`), never in the regression run; `scripts/test-runas-docker.sh` runs it in a
+  container.
 - **The agent tool**: the dev-aide's tests, with the approval asked once per session per run.
 - **Client specs** (`webroot/test/client/`): TF1's long press and the float's view; a viewer's banner and size; the
   player; `WebrootFloats.page.js` for a screen float (it loads, restores at a load, its links go to the page) and a
@@ -410,22 +439,22 @@ That a moved video plays on was not proven with real media in a browser (no came
 
 ## 6. Documents to change
 
-- [Terminal](../docs/ui/Terminal.md): each phase's part, the conf, setting up OS accounts.
-- [Qvt-Client](../docs/ui/Qvt-Client.md): the floats' new kinds and `m-float-screen`.
-- [Assist](../docs/ai/Assist.md): the dev tools' `terminal` tool and its approvals.
-- [Attack-Surface](../docs/security/Attack-Surface.md) and [Attack-Surface-SSH](../docs/security/Attack-Surface-SSH.md):
+- [Terminal](../../docs/ui/Terminal.md): each phase's part, the conf, setting up OS accounts.
+- [Qvt-Client](../../docs/ui/Qvt-Client.md): the floats' new kinds and `m-float-screen`.
+- [Assist](../../docs/ai/Assist.md): the dev tools' `terminal` tool and its approvals.
+- [Attack-Surface](../../docs/security/Attack-Surface.md) and [Attack-Surface-SSH](../../docs/security/Attack-Surface-SSH.md):
   driving, the token, viewers and shares, recording, OS accounts.
-- [Run-Deploy](../docs/Run-Deploy.md): the new `terminal` settings and the sudoers setup.
+- [Run-Deploy](../../docs/Run-Deploy.md): the new `terminal` settings and the sudoers setup.
 - The conf XSD and the conf schema for every new attribute.
-- The Agent Code plan, already pointed here: [06](agent-code/06-Terminal-Preview-Devices.md),
-  [14](agent-code/14-Security.md), [16](agent-code/16-Phases.md), [01](agent-code/01-Data-Mapping.md),
-  [08](agent-code/08-MCP-Tools.md), [09](agent-code/09-Wire-API.md).
+- The Agent Code plan, already pointed here: [06](../agent-code/06-Terminal-Preview-Devices.md),
+  [14](../agent-code/14-Security.md), [16](../agent-code/16-Phases.md), [01](../agent-code/01-Data-Mapping.md),
+  [08](../agent-code/08-MCP-Tools.md), [09](../agent-code/09-Wire-API.md).
 
 ## 7. Not in scope
 
-Left in [Remaining-Work](Remaining-Work.md#browser-terminal): Windows host sessions (ConPTY); the kitty keyboard
+Left in [Remaining-Work](../Remaining-Work.md#browser-terminal): Windows host sessions (ConPTY); the kitty keyboard
 protocol; named workspaces; images, ligatures and WebGL; a native window per terminal in the Desktop app; answering
 Claude Code's `OSC 7501 ; ?`; Codex's hook line; the hand checks of
-[Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md#the-browser-terminal-the-apps-and-the-edge-node). Sessions
-reached on another node of a cluster or a linked instance stay Agent Code's ([09](agent-code/09-Wire-API.md),
-[13](agent-code/13-Servers-Linking.md)).
+[Mobile-Desktop-Exit-Checks](../Mobile-Desktop-Exit-Checks.md#the-browser-terminal-the-apps-and-the-edge-node). Sessions
+reached on another node of a cluster or a linked instance stay Agent Code's ([09](../agent-code/09-Wire-API.md),
+[13](../agent-code/13-Servers-Linking.md)).

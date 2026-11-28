@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What a program sends a session as typed (plans/Terminal-Fancy2.md §4.3, `send#TerminalInput`): named keys as the
+//! What a program sends a session as typed (plans/archive/Terminal-Fancy2.md §4.3, `send#TerminalInput`): named keys as the
 //! bytes a terminal sends for them, in the program's cursor mode, and text as typed or, with several lines to a program
 //! that asked for it, as a bracketed paste.
 

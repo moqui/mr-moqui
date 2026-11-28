@@ -12,7 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{check, conf_file_safe, environment, setup_text, Account, Accounts, RunAsConf, RunSpec};
+use super::{
+    check, conf_file_safe, environment, exec_parts_safe, setup_text, Account, Accounts, RunAsConf, RunSpec, SAFE_EXEC,
+};
 
 /// A system of three accounts and a group, for the checks without root.
 struct Table;
@@ -102,17 +104,69 @@ fn the_spec_rides_in_the_arguments_and_the_environment_is_the_accounts() {
     assert_eq!(get("USER"), Some("alice"));
     assert_eq!(get("SHELL"), Some("/bin/bash"));
     assert_eq!(get("EDITOR"), Some("vi"));
-    let helper = super::helper("sudo", "alice", &spec).unwrap();
+    let helper = super::helper("sudo", None, "alice", &spec).unwrap();
     assert_eq!(helper.0, "sudo");
     assert_eq!(&helper.1[..2], ["-n", "--"]);
     assert_eq!(&helper.1[3..6], ["term-exec", "--run-as", "alice"]);
-    let setup = setup_text("moqui", "/opt/moqui/moqui");
+    let named = super::helper("sudo", Some(SAFE_EXEC), "alice", &spec).unwrap();
+    assert_eq!(
+        &named.1[2..4],
+        [SAFE_EXEC, "term-exec"],
+        "terminal@run-as-exec is what sudo runs"
+    );
+    let setup = setup_text("moqui", "/usr/local/bin/moqui", None);
     assert!(
-        setup.contains("moqui ALL=(root) NOPASSWD: /opt/moqui/moqui term-exec *"),
+        setup.contains("moqui ALL=(root) NOPASSWD: /usr/local/bin/moqui term-exec *"),
         "{setup}"
     );
     assert!(
         setup.contains("!use_pty") && setup.contains("server = moqui"),
         "{setup}"
+    );
+    assert!(
+        !setup.contains("install -o root"),
+        "a safe binary needs no copy: {setup}"
+    );
+    // a binary in the server's own directory: a copy only root can change, named in the conf and in the sudoers line
+    let setup = setup_text("moqui", "/opt/moqui/moqui", Some("/opt/moqui is not root's"));
+    assert!(
+        setup.contains(&format!("install -o root -g root -m 0755 /opt/moqui/moqui {SAFE_EXEC}"))
+            && setup.contains(&format!("run-as-exec=\"{SAFE_EXEC}\""))
+            && setup.contains(&format!("moqui ALL=(root) NOPASSWD: {SAFE_EXEC} term-exec *"))
+            && !setup.contains("NOPASSWD: /opt/moqui/moqui"),
+        "{setup}"
+    );
+}
+
+/// The binary sudo runs as root: refused when its file or a directory above it is not root's or is writable by anyone
+/// else, as the server's own directory is in the usual deploy (`/opt/moqui`, the moqui user's).
+#[test]
+fn only_a_binary_root_alone_can_change_runs_as_root() {
+    let part = |path: &str, owner: u32, mode: u32| (path.to_string(), owner, mode);
+    let safe = [
+        part(SAFE_EXEC, 0, 0o100755),
+        part("/usr/local/libexec/moqui", 0, 0o40755),
+        part("/usr/local/libexec", 0, 0o40755),
+        part("/", 0, 0o40755),
+    ];
+    assert!(exec_parts_safe(&safe).is_ok());
+    let deploy = [
+        part("/opt/moqui/moqui", 0, 0o100755),
+        part("/opt/moqui", 500, 0o40755),
+        part("/", 0, 0o40755),
+    ];
+    let refused = exec_parts_safe(&deploy).unwrap_err();
+    assert!(refused.starts_with("/opt/moqui is not root's"), "{refused}");
+    assert!(
+        exec_parts_safe(&[part("/opt/moqui/moqui", 500, 0o100755)]).is_err(),
+        "the file not root's"
+    );
+    assert!(
+        exec_parts_safe(&[part("/x/moqui", 0, 0o100775)]).is_err(),
+        "group writable"
+    );
+    assert!(
+        exec_parts_safe(&[part("/x", 0, 0o41777)]).is_err(),
+        "a sticky directory anyone writes, as /tmp"
     );
 }

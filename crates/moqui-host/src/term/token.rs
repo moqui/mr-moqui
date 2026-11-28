@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's token (plans/Terminal-Fancy2.md §4.3, D14): `MOQUI_TERMINAL_TOKEN` in a command or host session's
+//! A session's token (plans/archive/Terminal-Fancy2.md §4.3, D14): `MOQUI_TERMINAL_TOKEN` in a command or host session's
 //! environment, beside `MOQUI_TERMINAL_SESSION`, so `moqui term` run inside it reads and drives its user's sessions. It
 //! is an HMAC of the session's id under `terminal@token-key` (generated into `runtime/.env`), so a held session's token
 //! still holds after the server restarts, with no row; it is good only while that session runs, only from this

@@ -523,7 +523,7 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   to `assistReach`. An element with `data-assist-self` is never in reach, wherever it is.
 - **The kinds of this version**: `assist` (the Assist drawer's body, [Assist](../ai/Assist.md#the-drawer)), `tray` (a
   tab of the tray, above), `terminal` (below: the whole `m-terminal-view`, by `m-terminal-floats`), and since
-  plans/Terminal-Fancy2.md §4.8:
+  plans/archive/Terminal-Fancy2.md §4.8:
   - `screen`: any screen by its URL (`floats.openScreen(url, title, data)`), "Open in a window" in the screen title menu
     (`#m-app-screens`, `#m-screen-float`) and the palette. `m-float-screens`, mounted beside the layer, teleports an
     `m-float-screen` into each window: a dynamic container of its own (`m-float-screen-<n>`), so the screen loads anew

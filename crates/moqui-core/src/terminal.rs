@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The browser terminal's `thread` kind's policy (plans/Terminal-Fancy2.md §4.7, D9, D16): a host session opened,
+//! The browser terminal's `thread` kind's policy (plans/archive/Terminal-Fancy2.md §4.7, D9, D16): a host session opened,
 //! attached and listed by an agent conversation. The host has the pty, the ring, the holder, the history, the viewers
 //! and the audit; who may open one, in which directory, as which account and with what environment is a policy a crate
 //! gives ([`crate::extension::Extension::terminal_policies`], or [`register_policy`] at run time). With none, `thread`

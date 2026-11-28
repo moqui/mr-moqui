@@ -112,7 +112,7 @@ pub(super) fn text(parameters: &BTreeMap<String, Value>, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A size from the parameters, within 20 by 10 and 1000 by 500 (plans/Terminal-Fancy2.md §4.7).
+/// A size from the parameters, within 20 by 10 and 1000 by 500 (plans/archive/Terminal-Fancy2.md §4.7).
 fn dimension(parameters: &BTreeMap<String, Value>, key: &str, least: u16, default: u16) -> u16 {
     let most = if key == "cols" { 1000.0 } else { 500.0 };
     // a page's JSON numbers may come as decimals
@@ -188,7 +188,7 @@ fn get_terminal_options(_parameters: &BTreeMap<String, Value>, _facade: &EntityF
         "detachSeconds": registry.detach.as_secs(),
         // a host session outlives the server while the holder keeps it (§7.5)
         "hostSessionsOutliveServer": host_outlives(&factory),
-        // recording what a session shows: offer, always or off (plans/Terminal-Fancy2.md §4.5)
+        // recording what a session shows: offer, always or off (plans/archive/Terminal-Fancy2.md §4.5)
         "recording": recording_mode(&factory),
     });
     answer("options", &options)
@@ -433,7 +433,7 @@ fn open_host(
     else {
         return Err(HostRefusal::NoProfile);
     };
-    // as the user's own OS account, when the conf says so and they have one (plans/Terminal-Fancy2.md §4.6)
+    // as the user's own OS account, when the conf says so and they have one (plans/archive/Terminal-Fancy2.md §4.6)
     let run_as = super::host::run_as_for(factory, username).map_err(|_| HostRefusal::NoOsAccount)?;
     let id = super::registry::new_id().map_err(HostRefusal::Refused)?;
     let directory = Some(opening.directory).filter(|directory| !directory.is_empty());
@@ -630,7 +630,7 @@ fn update_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Entit
     if !notify.is_empty() {
         session.set_notify(&notify);
     }
-    // its recording started or stopped (plans/Terminal-Fancy2.md §4.5)
+    // its recording started or stopped (plans/archive/Terminal-Fancy2.md §4.5)
     #[cfg(all(feature = "devtools", unix))]
     match text(parameters, "record").as_str() {
         "Y" | "true" => {

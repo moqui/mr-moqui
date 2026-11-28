@@ -71,7 +71,7 @@ pub(crate) enum Kind {
     Command,
     /// A program on the server's operating system, on a pty.
     Host,
-    /// A host session of an agent conversation (plans/Terminal-Fancy2.md §4.7): opened, attached and listed by its
+    /// A host session of an agent conversation (plans/archive/Terminal-Fancy2.md §4.7): opened, attached and listed by its
     /// conversation, under the policy a crate gives ([`moqui_core::terminal`]).
     Thread,
 }
@@ -122,7 +122,7 @@ pub(crate) enum Out {
     Text(String),
     /// Close the socket with this reason.
     Close(String),
-    /// The client now only watches (true), its place taken by another window, or writes again (plans/Terminal-Fancy2.md
+    /// The client now only watches (true), its place taken by another window, or writes again (plans/archive/Terminal-Fancy2.md
     /// §4.4, D7): what it types is dropped while it watches.
     Viewer(bool),
 }
@@ -135,7 +135,7 @@ pub(crate) struct Attached {
     pub viewer: bool,
 }
 
-/// How a client joins a session (plans/Terminal-Fancy2.md §4.4).
+/// How a client joins a session (plans/archive/Terminal-Fancy2.md §4.4).
 #[derive(Clone, Debug)]
 pub(crate) struct Joining {
     /// To watch only.
@@ -186,7 +186,7 @@ enum Command {
     },
     /// Let go of a held session without ending it: the server is stopping, and the holder keeps it (§7.5).
     Release,
-    /// The screen as text (plans/Terminal-Fancy2.md §4.2), made on this first read; `None` for a session with no ring.
+    /// The screen as text (plans/archive/Terminal-Fancy2.md §4.2), made on this first read; `None` for a session with no ring.
     #[cfg(feature = "devtools")]
     Screen {
         scope: Scope,
@@ -233,7 +233,7 @@ pub(crate) struct Info {
     pub unseen: bool,
     /// Whether this session notifies: default (the user's settings), all, or off.
     pub notify: String,
-    /// The users watching it now, one for each window that watches (plans/Terminal-Fancy2.md §4.4).
+    /// The users watching it now, one for each window that watches (plans/archive/Terminal-Fancy2.md §4.4).
     pub viewers: Vec<String>,
 }
 
@@ -256,7 +256,7 @@ pub(crate) struct Session {
     typed: std::sync::atomic::AtomicBool,
     /// The listener its calls came over: a kept session's is that of the page attached to it now.
     pub(crate) origin: super::Origin,
-    /// Its last events, numbered (plans/Terminal-Fancy2.md §4.3).
+    /// Its last events, numbered (plans/archive/Terminal-Fancy2.md §4.3).
     events: Mutex<Events>,
     /// The users the owner shared it with, and whether each may type (§4.4, D3).
     shares: Mutex<std::collections::BTreeMap<String, bool>>,
@@ -266,7 +266,7 @@ pub(crate) struct Session {
     thread: std::sync::OnceLock<ThreadMeta>,
 }
 
-/// What a thread terminal is of (plans/Terminal-Fancy2.md §4.7): its conversation, the client's own id of it, and what
+/// What a thread terminal is of (plans/archive/Terminal-Fancy2.md §4.7): its conversation, the client's own id of it, and what
 /// its component keeps; set once it opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ThreadMeta {
@@ -538,7 +538,7 @@ impl Session {
         let _ = self.commands.try_send(Command::Release);
     }
 
-    /// The lines of the session's screen that `scope` names (plans/Terminal-Fancy2.md §4.2); with `ansi`, the screen as
+    /// The lines of the session's screen that `scope` names (plans/archive/Terminal-Fancy2.md §4.2); with `ansi`, the screen as
     /// escape sequences too. `None` for a session that keeps no ring (an apps session) or whose task is gone.
     #[cfg(feature = "devtools")]
     pub async fn screen(&self, scope: Scope, ansi: bool) -> Option<Read> {
@@ -710,7 +710,7 @@ struct Pump {
     count: u64,
     /// The window that types.
     client: Option<Client>,
-    /// The windows that watch (plans/Terminal-Fancy2.md §4.4): they never pause or resize the program.
+    /// The windows that watch (plans/archive/Terminal-Fancy2.md §4.4): they never pause or resize the program.
     observers: Vec<Client>,
     /// Output gathered for the windows since their last frame: the bytes from their `sent` to `count`.
     pending: Vec<u8>,
@@ -1455,7 +1455,7 @@ impl Pump {
     }
 }
 
-/// The kept output of a replay without the terminal's queries (plans/Terminal-Fancy2.md §4.5): a new window's terminal
+/// The kept output of a replay without the terminal's queries (plans/archive/Terminal-Fancy2.md §4.5): a new window's terminal
 /// would answer an old query, and the answer, typed into the program, is garbage.
 fn without_queries(kept: &[u8]) -> Vec<u8> {
     #[cfg(all(feature = "devtools", unix))]

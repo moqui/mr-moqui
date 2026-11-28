@@ -712,7 +712,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `terminal@command-line`, `terminal@host-sessions` | `dev` | The browser terminal's `moqui>` command line, and programs on the server's operating system: `dev` on a dev instance, `true` on for any purpose, `false` off; any other value, empty included, is off with an error in the log ([Terminal](ui/Terminal.md#conf)) |
 | `terminal@remote` | `false` | `true` lets those be reached from other machines, over HTTPS with a recent sign-in; `moqui_conf__terminal__remote=true` in `runtime/.env` is the lightest way ([Terminal](ui/Terminal.md#who-may-open-what-and-from-where)) |
 | `terminal@recording`, `recording-days`, `recording-max-mb` | `offer`, `30`, `256` | Recording what a session shows: offered to its owner, `always` on every host session, or `off`; kept 30 days, each stopping at 256 MB ([Terminal](ui/Terminal.md#recording)) |
-| `terminal@run-as`, `terminal@run-as-sudo` | `server`, `sudo` | Host sessions as the server's OS user, or with `person` as each user's own OS account through sudo, on Linux, once the server is set up for it (below; [Terminal](ui/Terminal.md#os-accounts)) |
+| `terminal@run-as`, `terminal@run-as-sudo`, `terminal@run-as-exec` | `server`, `sudo`, empty | Host sessions as the server's OS user, or with `person` as each user's own OS account through sudo, on Linux, once the server is set up for it; `run-as-exec` is the binary sudo runs as root, empty for the server's own, which only root may be able to change (below; [Terminal](ui/Terminal.md#os-accounts)) |
 | `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated into `runtime/.env` ([Terminal](ui/Terminal.md#driving-a-session)) |
 | `screen-facade/pdf@chromium-path` | empty | The Chromium for PDF and the browser tests; empty looks in `runtime/chromium`, then for an installed Chromium, Google Chrome or Microsoft Edge (the PATH and the OS's install locations) |
 | `load-runner@targets`, `load-runner@max-runs`, `load-runner@max-users` | empty, `1`, `1000` | Load runs from Tools: the URL prefixes a run may reach besides this server and loopback (any URL on a dev instance; plain http to another machine only when listed), the loads at once, and the users a run |
@@ -801,11 +801,17 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
 ([Terminal](ui/Terminal.md#os-accounts)). It needs root once:
 
 1. `moqui term-exec --print-setup`, run as the server's OS user, prints a sudoers line and a `run-as.conf`.
-2. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
+2. The binary sudo runs as root must be one only root can change, the file and every directory above it: whoever
+   could replace it would have root through the sudoers line, and `term-exec` refuses to run otherwise. The usual
+   `/opt/moqui` is the `moqui` user's, so `--print-setup` then prints the lines that install a copy at
+   `/usr/local/libexec/moqui/moqui` and name it in `run-as-exec`. Install the copy again at each upgrade, with the
+   server's binary.
+3. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
    `<moqui> term-exec *` as root, with no password and `!use_pty`.
-3. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
+4. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
    any `account` named one by one, and the `server` account, which never is.
-4. Set `<terminal run-as="person"/>`, and on System › Terminal Sessions map each user to their OS account.
+5. Set `<terminal run-as="person"/>` (with `run-as-exec` when step 2 made a copy), and on System › Terminal Sessions
+   map each user to their OS account.
 
 The server then starts `sudo -n -- <moqui> term-exec --run-as <account>`; `term-exec` checks the account against the
 file as root, gives it the pty, drops to it for the program and ends it when the session ends. A user with no account

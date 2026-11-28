@@ -13,8 +13,8 @@ The MR Moqui terminal is built ([docs/ui/Terminal.md](../../docs/ui/Terminal.md)
 `moqui term-hold` (sessions survive a server restart), `moqui term-exec`, attention tracking (OSC 7501, OSC 133,
 bell), flow control and the phone key bar. Agent Code uses it. It does not add a second PTY stack.
 
-What thread terminals need beyond that is the framework's, planned in [Terminal-Fancy2](../Terminal-Fancy2.md) (Nov 27,
-2026): the `thread` kind with a policy this component registers (TF7), viewers (TF4), history as a bounded recording
+What thread terminals need beyond that is the framework's, built in [Terminal-Fancy2](../archive/Terminal-Fancy2.md) (planned
+Nov 27, 2026, built Nov 28): the `thread` kind with a policy this component registers (TF7), viewers (TF4), history as a bounded recording
 (TF5), the screen as text and driven sessions (TF2, TF3), and OS accounts (TF6). The rows below say which part gives
 each.
 

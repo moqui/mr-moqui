@@ -32,7 +32,7 @@ use super::{terminal_number, Admission, Ended, Sessions, Start, Terminal, Who};
 const DETACH_SECONDS: usize = 120;
 const HOST_DETACH_HOURS: usize = 72;
 const REPLAY_KB: usize = 2048;
-/// The lines a session's screen as text keeps above what it shows (plans/Terminal-Fancy2.md §4.2).
+/// The lines a session's screen as text keeps above what it shows (plans/archive/Terminal-Fancy2.md §4.2).
 const SCREEN_SCROLLBACK: usize = 1000;
 /// The pipe between an apps or command session's program and its pump, each way.
 const PIPE: usize = 1 << 20;
@@ -86,7 +86,7 @@ impl Registry {
     }
 
     /// Take `session` out of the list: only that session, not a newer one under its id (a thread terminal started
-    /// again, plans/Terminal-Fancy2.md §4.7).
+    /// again, plans/archive/Terminal-Fancy2.md §4.7).
     pub(super) fn remove(&self, session: &Arc<Session>) {
         let mut live = lock(&self.live);
         if live.get(&session.id).is_some_and(|listed| Arc::ptr_eq(listed, session)) {
@@ -121,7 +121,7 @@ impl Registry {
             .cloned()
     }
 
-    /// The session `id` when `username` owns it or holds a share of it (plans/Terminal-Fancy2.md §4.4), with whether
+    /// The session `id` when `username` owns it or holds a share of it (plans/archive/Terminal-Fancy2.md §4.4), with whether
     /// they may type in it: the owner may; a share holder when the share says so.
     pub fn find_for(&self, id: &str, username: &str) -> Option<(Arc<Session>, bool)> {
         let session = lock(&self.live).get(id).cloned()?;
@@ -364,7 +364,7 @@ pub(crate) struct HostSpec {
     pub launch: super::host::Launch,
     pub title: String,
     pub on_end: Option<Box<dyn FnOnce(u32, String) + Send>>,
-    /// Host, or Thread (plans/Terminal-Fancy2.md §4.7).
+    /// Host, or Thread (plans/archive/Terminal-Fancy2.md §4.7).
     pub kind: Kind,
     /// Kept from its first byte: a thread terminal's history (§4.5's history mode).
     pub record: Option<super::record::Keep>,

@@ -19,6 +19,7 @@
 //! the Desktop app's binary reads any `--type=` argument as a browser helper process. The master is read and written on
 //! the edge runtime, non-blocking; the program's end is a read of 0 or `EIO`, after what was left is read out.
 
+use std::future::Future;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -78,18 +79,20 @@ pub fn term_exec() -> i32 {
     };
     let args: Vec<String> = std::env::args().skip_while(|arg| arg != "term-exec").skip(1).collect();
     if args.iter().any(|arg| arg == "--print-setup") {
-        let exe = std::env::current_exe()
-            .map(|exe| exe.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let exe = std::env::current_exe().unwrap_or_default();
+        let unsafe_why = super::runas::exec_safe(&exe).err();
         let user = std::env::var("USER").unwrap_or_else(|_| "moqui".to_string());
-        print!("{}", super::runas::setup_text(&user, &exe));
+        print!(
+            "{}",
+            super::runas::setup_text(&user, &exe.to_string_lossy(), unsafe_why.as_deref())
+        );
         return 0;
     }
     let stdin = io::stdin();
     if !rustix::termios::isatty(stdin.as_fd()) {
         return fail("term-exec runs a program on a terminal; its stdin is not one".to_string());
     }
-    // as root through sudo: check the account, and start and supervise the program as it (plans/Terminal-Fancy2.md §4.6)
+    // as root through sudo: check the account, and start and supervise the program as it (plans/archive/Terminal-Fancy2.md §4.6)
     if args.iter().any(|arg| arg == "--run-as") {
         return super::runas::supervise(&args);
     }
@@ -242,7 +245,7 @@ pub(crate) fn resize(master: &AsyncFd<OwnedFd>, cols: u16, rows: u16) {
 }
 
 /// A signal to the program's process group (it is its session's leader, so its group is its pid). A program started as
-/// another account (plans/Terminal-Fancy2.md §4.6) is `sudo`'s pid, with no group of its own: it is signalled itself,
+/// another account (plans/archive/Terminal-Fancy2.md §4.6) is `sudo`'s pid, with no group of its own: it is signalled itself,
 /// and sudo relays the signal to the root supervisor; a SIGKILL there is a SIGTERM, which sudo can relay (it cannot a
 /// SIGKILL), and the supervisor kills the program itself 5 seconds after.
 pub(crate) fn signal(pid: Option<Pid>, signal: Signal) {
@@ -276,6 +279,49 @@ impl AsyncRead for PtyReader {
                 Err(_would_block) => {}
             }
         }
+    }
+}
+
+/// How long the output is read after the program exited, for what it wrote before it did.
+const DRAIN_AFTER_EXIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The program's output, which ends with the program: once `exited` says it is gone, what it wrote is read for
+/// [`DRAIN_AFTER_EXIT`] at most, then the output ends though a process it left still holds the terminal (a `sleep &` of
+/// a shell that passes no hang-up to its jobs, as `sh` does). The session ends with its program, as a terminal window
+/// does; the master closing then hangs up what is left.
+pub(crate) struct UntilExit<R> {
+    inner: R,
+    exited: Option<tokio::sync::oneshot::Receiver<()>>,
+    drained_by: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<R> UntilExit<R> {
+    /// `inner` until `exited` is sent (or its sender dropped) and the drain time passed.
+    pub fn new(inner: R, exited: tokio::sync::oneshot::Receiver<()>) -> Self {
+        Self {
+            inner,
+            exited: Some(exited),
+            drained_by: None,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for UntilExit<R> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        if let Some(exited) = this.exited.as_mut() {
+            if Pin::new(exited).poll(cx).is_ready() {
+                this.exited = None;
+                this.drained_by = Some(Box::pin(tokio::time::sleep(DRAIN_AFTER_EXIT)));
+            }
+        }
+        // past the drain time the output ends, though something left keeps writing
+        if let Some(drained_by) = this.drained_by.as_mut() {
+            if drained_by.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Ok(()));
+            }
+        }
+        Pin::new(&mut this.inner).poll_read(cx, buf)
     }
 }
 

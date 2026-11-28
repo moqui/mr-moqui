@@ -2,7 +2,9 @@
 // calls calls.client.b from the page's call store, the callee's tab rings and is answered from its ring bar, both pages
 // connect their media through the server's SFU and receive the other's audio and video, john.doe's raised hand reaches the
 // other page and the speaker view lays out the call, the call shows in the side panel of a desktop's width and, off its
-// screen and panel, in the floating LiveCall window, and leaving from it ends the call on the other page. Chromium's fake
+// screen and panel, in a window of the float layer whose videos play (plans/archive/Terminal-Fancy2.md §4.8), and play again
+// once the window is minimized by its Close and shown from its chip, and leaving from its title bar ends the call on
+// the other page. Chromium's fake
 // camera and microphone stand in for devices. Needs a binary with the rtc feature and a server holding call media (the
 // suite's --serve server sets media-server@port).
 // The call's flow (plans/Comms-Messaging.md §8.3 items 1-7, phase 4): a voice call starts with audio only, and video
@@ -30,6 +32,20 @@ const mediaOf = page =>
             })
             return {phase: call.state.phase, audio, video, current: call.state.current}
         })
+    })
+
+// the videos of the call's window of the float layer: how many, and how many play (not paused, with a frame, and moving
+// on over a second)
+const windowVideos = page =>
+    page.evaluate(() => {
+        const floats = window.moqui.floats
+        const body = floats && floats.bodyOf("call", window.moqui.call.state.current)
+        const videos = body ? Array.from(body.querySelectorAll("video")) : []
+        const before = videos.map(video => video.currentTime)
+        return new Promise(resolve => setTimeout(() => resolve({
+            count: videos.length,
+            playing: videos.filter((video, i) => !video.paused && video.readyState >= 2 && video.currentTime > before[i]).length
+        }), 1000))
     })
 
 // until the page is connected and receives more than `audio` audio packets and `video` decoded video frames
@@ -104,16 +120,26 @@ feature("a video call rings, is answered from the ring bar, carries media both w
         caller.waitForURL(/\/Calls\/Call/)
         const hand = callee.waitFor(() => Object.values(window.moqui.call.state.remotes).some(r => r.hand), {timeout: 10})
         const speakerView = caller.waitFor(() => document.querySelectorAll(".m-call-tile").length >= 2, {timeout: 10})
-        // to another screen in the app (a page load would end the page's media): the call goes on in the LiveCall window
+        // to another screen in the app (a page load would end the page's media): the call goes on in its window, whose
+        // videos play there; Close minimizes it, and shown again from its chip they play again
         caller.evaluate(() => window.moqui.webrootVue.setUrl("/qapps/BasicComms/Home"))
         caller.waitForURL(/\/Home/)
-        const liveCall = caller.locator(".m-live-call").waitFor({timeout: 10})
-        caller.locator(".m-live-call").getByRole("button", {name: "Leave", exact: true}).click()
+        const liveCall = caller.waitFor(() => {
+            const body = window.moqui.floats && window.moqui.floats.bodyOf("call", window.moqui.call.state.current)
+            return !!(body && body.querySelector("video"))
+        }, {timeout: 10})
+        const inWindow = windowVideos(caller)
+        caller.locator('[data-float-action="close"]').click()
+        caller.waitFor(() => window.moqui.floats.state.floats.some(f => f.kind === "call" && f.minimized), {timeout: 5})
+        caller.locator("[data-float-chip]").first().click()
+        caller.waitFor(() => window.moqui.floats.state.floats.some(f => f.kind === "call" && !f.minimized), {timeout: 5})
+        const shownAgain = windowVideos(caller)
+        caller.locator('[data-float-action="leave"]').click()
         callee.waitFor(() => window.moqui.call.state.current === null, {timeout: 15})
         const after = caller.evaluate(id => window.moqui.call.request("callState", {callSessionId: id}, "GET").then(json => json.call && json.call.status), started)
-        return {started, both, media, panel, hand, speakerView, liveCall, after}
+        return {started, both, media, panel, hand, speakerView, liveCall, inWindow, shownAgain, after}
     },
-    then({started, both, media, panel, hand, speakerView, liveCall, after}) {
+    then({started, both, media, panel, hand, speakerView, liveCall, inWindow, shownAgain, after}) {
         started != null
         both.every(ok => ok)
         media.every(m => m.audio > 20 && m.video > 5)
@@ -121,6 +147,8 @@ feature("a video call rings, is answered from the ring bar, carries media both w
         hand == true
         speakerView == true
         liveCall == true
+        inWindow.count > 0 && inWindow.playing == inWindow.count
+        shownAgain.count > 0 && shownAgain.playing == shownAgain.count
         after == "ended"
     }
 })

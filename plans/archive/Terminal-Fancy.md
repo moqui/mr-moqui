@@ -2,7 +2,7 @@
 
 **Archived Nov 27, 2026.** The next batch (the phone's long press, a screen model on the server, sessions driven by a
 program, mirrored and shared viewers, recording, OS accounts per person, the `thread` kind and more kinds of float) is
-[Terminal-Fancy2](../Terminal-Fancy2.md); what neither plan builds is in Remaining-Work's Browser terminal table.
+[Terminal-Fancy2](Terminal-Fancy2.md); what neither plan builds is in Remaining-Work's Browser terminal table.
 
 Nov 11, 2026 · **Built** the same day, P0 to P9 ([§13](#13-phases)), and a second round that evening
 ([§13.1](#131-the-second-round)): three items of §15, the leftovers, and live runs on this machine. The guide is
@@ -833,7 +833,7 @@ Nov 11, 2026, the evening. The plan stays here, not archived: §15 waits for a f
   Dev AIDE, the command line and shells (`node-purpose`, `MOQUI_DESKTOP_PURPOSE`).
 - **Open.** Claude Code 2.1 asks `OSC 7501 ; ?` itself: answering as Rex does may let it send its status with no
   hooks (§15, left in Remaining-Work). A long press on a phone also opens the terminal's context menu beside the copy
-  (→ [Terminal-Fancy2](../Terminal-Fancy2.md) TF1).
+  (→ [Terminal-Fancy2](Terminal-Fancy2.md) TF1).
 
 ---
 
@@ -864,7 +864,7 @@ Nov 11, 2026, the evening. The plan stays here, not archived: §15 waits for a f
 
 ## 15. Later
 
-Items marked → TF*n* are planned in [Terminal-Fancy2](../Terminal-Fancy2.md); the rest stay in Remaining-Work.
+Items marked → TF*n* are planned in [Terminal-Fancy2](Terminal-Fancy2.md); the rest stay in Remaining-Work.
 
 - Windows host sessions (ConPTY).
 - A server-side emulator: the screen as text for an Assist or MCP tool that drives a shell, and thumbnails (§2).

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// The terminal's view in the page with Vue and Quasar (plans/Terminal-Fancy2.md §4.1): a long press opens its menu once
+// The terminal's view in the page with Vue and Quasar (plans/archive/Terminal-Fancy2.md §4.1): a long press opens its menu once
 // with the line selected and nothing copied, and a floating terminal's window holds the whole view.
 spec({server: false, timeout: 60})
 

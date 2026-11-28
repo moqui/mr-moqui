@@ -338,7 +338,7 @@ impl Page {
         self.attach_query(&format!("session={id}&observe=1"), None)
     }
 
-    /// Attach to a thread terminal asking to start it again when its program ended (plans/Terminal-Fancy2.md §4.7).
+    /// Attach to a thread terminal asking to start it again when its program ended (plans/archive/Terminal-Fancy2.md §4.7).
     pub(crate) fn attach_restart(&self, id: &str) -> Ws {
         let uri: tungstenite::http::Uri = format!("ws://{}/termws?session={id}", self.address).parse().unwrap();
         let request = ClientRequestBuilder::new(uri)
@@ -688,9 +688,17 @@ fn a_host_session_runs_a_program_on_a_pty() {
         texts[0].contains(r#""reset":true"#) && texts[0].contains(r#""kind":"host""#),
         "{texts:?}"
     );
+    // the session ends with its program, though a job it left in the background still holds the terminal (sh passes
+    // no hang-up to its jobs)
+    back.send(Message::Binary(b"sleep 20 &\r".to_vec().into())).unwrap();
     back.send(Message::Binary(b"exit 3\r".to_vec().into())).unwrap();
     let mut ended = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
     let reason = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the session did not end with its program: {ended:?}"
+        );
         match back.read() {
             Ok(Message::Text(text)) => ended.push(text.to_string()),
             Ok(Message::Close(frame)) => break frame.map(|frame| frame.reason.to_string()).unwrap_or_default(),
@@ -760,7 +768,7 @@ const DRIVE_TRANSITIONS: &str = r#"<screen-extend>
 </screen-extend>
 "#;
 
-/// Sessions driven by a program (plans/Terminal-Fancy2.md §4.3): a shell typed into, waited on and read as text through
+/// Sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3): a shell typed into, waited on and read as text through
 /// the services, by its user; and through the REST by the session's own token from inside it, which reaches the user's
 /// shells and nothing with a wrong token. Another user's session answers as one that does not exist.
 #[test]
@@ -798,6 +806,12 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
 
+    // the first prompt first: keys typed before it are echoed ahead of it, and the output then follows the prompt
+    let prompted = page.call(
+        "wait",
+        Some(serde_json::json!({"sessionId": id, "pattern": "^\\$\\s*$", "timeoutSeconds": 10})),
+    );
+    assert_eq!(prompted["matched"], "pattern", "{prompted}");
     let sent = page.call(
         "send",
         Some(serde_json::json!({"sessionId": id, "text": "echo drive-$((4+5))", "keys": "Enter"})),
@@ -876,7 +890,7 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
 }
 
-/// Viewers and sharing (plans/Terminal-Fancy2.md §4.4): another user sees a shell only once its owner shares it, then
+/// Viewers and sharing (plans/archive/Terminal-Fancy2.md §4.4): another user sees a shell only once its owner shares it, then
 /// watches it beside the window that types, and what they type is dropped; typing in it is refused to a user without
 /// TERMINAL_HOST; the owner's own second window may only watch; and a revoked share closes the user's window.
 #[test]
@@ -984,7 +998,7 @@ fn a_shared_shell_is_watched_beside_its_writer_and_its_share_revoked() {
     writer.send(Message::Binary(b"exit\r".to_vec().into())).unwrap();
 }
 
-/// Recording forced by the conf (plans/Terminal-Fancy2.md §4.5, D2): every host session is recorded from its start, its
+/// Recording forced by the conf (plans/archive/Terminal-Fancy2.md §4.5, D2): every host session is recorded from its start, its
 /// owner cannot stop it, the file has its output and never what was typed beyond the echo, and nobody else plays it.
 #[test]
 fn a_forced_recording_cannot_be_stopped_and_plays_for_its_owner_alone() {
@@ -1076,7 +1090,7 @@ fn terminal_service(
     )
 }
 
-/// OS accounts (plans/Terminal-Fancy2.md §4.6): with run-as="person", a user with no account is refused host sessions;
+/// OS accounts (plans/archive/Terminal-Fancy2.md §4.6): with run-as="person", a user with no account is refused host sessions;
 /// only an administrator with TERMINAL_HOST names one, and naming one again replaces it.
 #[test]
 fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_one() {
@@ -1135,24 +1149,43 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
 }
 
-/// A host session as another OS account, live (plans/Terminal-Fancy2.md §4.6): on a Linux server set up for it
-/// (`moqui term-exec --print-setup`: the sudoers line for this test binary, and /etc/moqui/run-as.conf allowing the
-/// account MOQUI_RUNAS_TEST_ACCOUNT names), the program runs as that account, in its home, and ends when the session is
-/// ended. Opt-in: `cargo test -p moqui-host --test it -- --ignored termws::a_host_session_runs_as_another_account`.
+/// A host session as another OS account, live (plans/archive/Terminal-Fancy2.md §4.6): on a Linux server set up for it (a
+/// root-owned copy of the moqui binary that MOQUI_RUNAS_TEST_EXEC names, its sudoers line from `moqui term-exec
+/// --print-setup`, and /etc/moqui/run-as.conf allowing the account MOQUI_RUNAS_TEST_ACCOUNT names), the program runs as
+/// that account, with its environment and in its home, and nothing of it is left once the session is ended.
+/// `scripts/test-runas-docker.sh` sets that up in a container and runs this; by hand:
+/// `cargo test -p moqui-host --test it -- --ignored --exact termws::a_host_session_runs_as_another_account`.
 #[test]
-#[ignore = "needs a Linux server set up for run-as and MOQUI_RUNAS_TEST_ACCOUNT"]
+#[ignore = "needs a Linux server set up for run-as, MOQUI_RUNAS_TEST_ACCOUNT and MOQUI_RUNAS_TEST_EXEC"]
 fn a_host_session_runs_as_another_account() {
     if !crate::common::own_process() {
         return;
     }
-    let Ok(account) = std::env::var("MOQUI_RUNAS_TEST_ACCOUNT") else {
-        panic!("MOQUI_RUNAS_TEST_ACCOUNT names the account /etc/moqui/run-as.conf allows");
+    let (Ok(account), Ok(exec)) = (
+        std::env::var("MOQUI_RUNAS_TEST_ACCOUNT"),
+        std::env::var("MOQUI_RUNAS_TEST_EXEC"),
+    ) else {
+        panic!(
+            "MOQUI_RUNAS_TEST_ACCOUNT names the account /etc/moqui/run-as.conf allows, MOQUI_RUNAS_TEST_EXEC the \
+             root-owned moqui binary the sudoers line names"
+        );
     };
+    let id_of = |flag: &str| {
+        let out = std::process::Command::new("id")
+            .args([flag, &account])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let uid: u32 = id_of("-u").parse().expect("the account exists");
+    let helper = helper_property();
     let gate = crate::common::start_with_conf_files(
         "termws-runas-live",
         None,
-        r#"<terminal run-as="person"><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
-        &[("moqui_conf__instance__purpose", "dev")],
+        &format!(
+            r#"<terminal run-as="person" run-as-exec="{exec}"><host-profile name="bash" title="bash" command="bash"/></terminal>"#
+        ),
+        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
         &[],
     );
     let page = Page::signed_in(gate.server.address(), "john.doe");
@@ -1164,21 +1197,82 @@ fn a_host_session_runs_as_another_account() {
         &[("username", "john.doe"), ("osUsername", &account)],
     );
     assert!(errors.is_empty(), "{errors}");
-    let opened = page.call(
-        "open",
-        Some(serde_json::json!({"kind": "host", "profileName": "plain"})),
-    );
+    let opened = page.call("open", Some(serde_json::json!({"kind": "host", "profileName": "bash"})));
     let id = opened["sessionId"]
         .as_str()
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
     let mut socket = page.attach(&id, None);
     socket
-        .send(Message::Binary(b"echo \"as=$(id -un) home=$HOME\"\r".to_vec().into()))
+        .send(Message::Binary(
+            b"echo \"as=$(id -un) user=$USER home=$HOME pwd=$(pwd) shell=$SHELL\"\r"
+                .to_vec()
+                .into(),
+        ))
         .unwrap();
-    read_messages_until(&mut socket, &format!("as={account} home=")).unwrap();
+    let home = std::process::Command::new("getent")
+        .args(["passwd", &account])
+        .output()
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .split(':')
+                .nth(5)
+                .unwrap_or_default()
+                .to_string()
+        })
+        .unwrap();
+    read_messages_until(
+        &mut socket,
+        &format!("as={account} user={account} home={home} pwd={home} shell="),
+    )
+    .unwrap();
+    // a program of its own in the background, which the end takes too: bash passes the hang-up to its jobs
+    socket.send(Message::Binary(b"sleep 300 &\r".to_vec().into())).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!processes_of(uid).is_empty(), "the account's programs run");
     page.call("close", Some(serde_json::json!({"sessionId": id})));
     assert!(read_messages_until(&mut socket, "never").is_err(), "it ends when ended");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !processes_of(uid).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "left running as {account}: {:?}",
+            processes_of(uid)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The processes running as `uid`, by /proc: their pids and names.
+fn processes_of(uid: u32) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        })
+        .filter_map(|entry| {
+            let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
+            let real = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))?
+                .split_whitespace()
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            let name = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Name:"))?
+                .trim()
+                .to_string();
+            (real == uid).then(|| format!("{} {name}", entry.file_name().to_string_lossy()))
+        })
+        .collect()
 }
 
 /// The Terminal screen with the openings and actions of a thread terminal, as Agent Code's wire would call them.
@@ -1212,7 +1306,7 @@ impl moqui_core::terminal::ThreadTerminalPolicy for TestThreadPolicy {
     }
 }
 
-/// The thread kind (plans/Terminal-Fancy2.md §4.7): not available with no policy; under one, opened idempotently by its
+/// The thread kind (plans/archive/Terminal-Fancy2.md §4.7): not available with no policy; under one, opened idempotently by its
 /// conversation and client id, refused where the policy says no, started again after its program ended with its
 /// history first, cleared, and 1000 columns wide at most.
 #[test]
@@ -1359,7 +1453,7 @@ fn a_host_session_outlives_a_restart_of_the_server() {
         .unwrap();
     read_messages_until(&mut socket, "before-42").unwrap();
     assert_eq!(page.call("options", None)["options"]["hostSessionsOutliveServer"], true);
-    // recorded from here (plans/Terminal-Fancy2.md §4.5): the holder writes it, so the restart loses nothing of it
+    // recorded from here (plans/archive/Terminal-Fancy2.md §4.5): the holder writes it, so the restart loses nothing of it
     let recorded = page.call("rename", Some(serde_json::json!({"sessionId": id, "record": "Y"})));
     assert_eq!(recorded["session"]["recording"], true, "{recorded}");
     socket
@@ -1706,4 +1800,257 @@ fn an_administrator_lists_and_ends_another_users_session() {
         assert!(Instant::now() < deadline, "the session did not end");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The fake model and Assist bound to it, with the Dev AIDE's security, for a run of the dev tools' `terminal` tool.
+#[cfg(feature = "devtools")]
+const TOOL_ENDPOINT: &str = "termws-tool-fake";
+
+/// A run of `john.doe`'s dev agent on the fake model, waited on until it pauses or ends.
+#[cfg(feature = "devtools")]
+fn tool_run(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    replies: Vec<moqui_llm::provider::fake::Reply>,
+) -> (String, moqui_llm::run::state::RunState) {
+    moqui_llm::provider::fake::script(TOOL_ENDPOINT, replies);
+    let started = moqui_llm::run::start_run(
+        factory,
+        &moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            text: "Use my terminals".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let state = moqui_llm::run::wait_for(factory, &started.run_id, Duration::from_secs(30)).unwrap();
+    (started.run_id, state)
+}
+
+/// The `terminal` tool called with `parameters`, as the model's reply.
+#[cfg(feature = "devtools")]
+fn terminal_call(id: &str, parameters: serde_json::Value) -> moqui_llm::provider::fake::Reply {
+    moqui_llm::provider::fake::Reply::steps(vec![
+        moqui_llm::provider::fake::Step::Tool {
+            id: id.to_string(),
+            name: "terminal".to_string(),
+            arguments: parameters.to_string(),
+            pieces: 1,
+        },
+        moqui_llm::provider::fake::Step::Finish("tool_calls".to_string()),
+    ])
+}
+
+/// What the model read back from its tool calls, for a failure's message.
+#[cfg(feature = "devtools")]
+fn tool_results() -> Vec<String> {
+    moqui_llm::provider::fake::requests(TOOL_ENDPOINT)
+        .last()
+        .and_then(|sent| sent["messages"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// The approval a paused run waits on.
+#[cfg(feature = "devtools")]
+fn waiting_on(
+    factory: &moqui_core::context::ExecutionContextFactory,
+    run_id: &str,
+) -> moqui_llm::approval::ApprovalView {
+    let facade = factory.entity().unwrap();
+    let run = moqui_llm::run::load_run(&facade, run_id).unwrap().unwrap();
+    let approval_id = run.pause_ref.unwrap_or_else(|| panic!("run {run_id} waits on nothing"));
+    moqui_llm::approval::load(&facade, &approval_id).unwrap().unwrap()
+}
+
+/// The approvals of a run.
+#[cfg(feature = "devtools")]
+fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: &str) -> usize {
+    factory
+        .entity()
+        .unwrap()
+        .find("moqui.agent.AgentApproval")
+        .unwrap()
+        .eq("runId", moqui_lib::object::Value::string(run_id))
+        .disable_authz()
+        .list()
+        .unwrap()
+        .values()
+        .len()
+}
+
+#[cfg(feature = "devtools")]
+impl Page {
+    /// A decision on an approval card from this page, as the drawer posts it.
+    fn decide(&self, approval_id: &str, decision: &str) {
+        let body = serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"});
+        let (status, _, text) = crate::common::exchange(
+            self.address,
+            &crate::common::http_request(
+                "POST",
+                "/assist/decide",
+                &[
+                    ("Cookie", self.cookie.as_str()),
+                    ("Accept", "application/json"),
+                    ("Content-Type", "application/json"),
+                    ("X-CSRF-Token", self.token.as_str()),
+                ],
+                &body.to_string(),
+            ),
+        );
+        assert_eq!(status, 200, "{decision} {approval_id}: {text}");
+    }
+}
+
+/// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
+/// a card that names the session; approved, the run types and waits there with no other card; another session asks
+/// again, and refused it is not read; ending a session asks though it was approved; and a new run asks again.
+#[cfg(feature = "devtools")]
+#[test]
+fn the_terminal_tool_asks_once_per_session_in_a_run() {
+    use moqui_llm::run::state::RunState;
+    use serde_json::json;
+    if !crate::common::own_process() {
+        return;
+    }
+    let helper = helper_property();
+    // the dev agent and its tool policy, from the component's seed
+    let agent = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml");
+    let agent =
+        &agent[agent.find("<moqui.agent.AgentDefinition").unwrap()..agent.rfind("</entity-facade-xml>").unwrap()];
+    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
+        "</entity-facade-xml>",
+        &format!(
+            r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{TOOL_ENDPOINT}" protocol="fake" description="Terminal tool fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{TOOL_ENDPOINT}" endpointId="{TOOL_ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="32768"/>
+    <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{TOOL_ENDPOINT}" reasoningLevel="none"/>
+</entity-facade-xml>"#
+        ),
+    );
+    let dev_aide = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/dev/dev-aide"
+    ))
+    .unwrap();
+    let gate = crate::common::start_with_conf_files_and_links(
+        "termws-tool",
+        Some(&security),
+        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
+        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
+        &[],
+        &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
+    );
+    let factory = std::sync::Arc::clone(gate.server.factory());
+    let page = Page::signed_in(gate.server.address(), "john.doe");
+    factory.flush_sessions().unwrap();
+    let open = || {
+        let opened = page.call(
+            "open",
+            Some(json!({"kind": "host", "profileName": "plain", "cols": 80, "rows": 24})),
+        );
+        opened["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{opened}"))
+            .to_string()
+    };
+    let (first, second) = (open(), open());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
+
+    let (run_id, state) = tool_run(
+        &factory,
+        vec![
+            terminal_call("t1", json!({"action": "read", "sessionId": first})),
+            terminal_call(
+                "t2",
+                json!({"action": "send", "sessionId": first, "text": "echo tool-$((6+7))", "keys": "Enter"}),
+            ),
+            terminal_call(
+                "t3",
+                json!({"action": "wait", "sessionId": first, "pattern": "^tool-13$", "timeoutSeconds": 10}),
+            ),
+            terminal_call("t4", json!({"action": "read", "sessionId": second})),
+            terminal_call("t5", json!({"action": "end", "sessionId": first})),
+            moqui_llm::provider::fake::Reply::text("Done."),
+        ],
+    );
+    assert_eq!(
+        state,
+        RunState::InputRequired,
+        "the first read asks: {:?}",
+        tool_results()
+    );
+    let card = waiting_on(&factory, &run_id);
+    assert_eq!(card.target_name, format!("terminal:{first}"));
+    assert_eq!(card.classification, moqui_llm::tools::Classification::External);
+    assert_eq!(card.args["sessionId"], first.as_str());
+    page.decide(&card.approval_id, "approve");
+
+    // the read, the keys and the wait ran on that one approval; the other session's read asks
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &run_id, Duration::from_secs(30)).unwrap(),
+        RunState::InputRequired
+    );
+    let card = waiting_on(&factory, &run_id);
+    assert_eq!(card.target_name, format!("terminal:{second}"), "another session asks");
+    assert_eq!(
+        approvals_of(&factory, &run_id),
+        2,
+        "one approval for the first session's read, keys and wait"
+    );
+    let (screen, errors) = terminal_service(
+        &gate,
+        "john.doe",
+        "get#TerminalScreen",
+        &[("sessionId", &first), ("scope", "last"), ("lines", "5")],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(screen.to_string().contains("tool-13"), "the keys were typed: {screen}");
+    let refused_id = card.approval_id.clone();
+    page.decide(&refused_id, "reject");
+
+    // ending the approved session asks again, as a destructive call
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &run_id, Duration::from_secs(30)).unwrap(),
+        RunState::InputRequired,
+        "{:?}",
+        tool_results()
+    );
+    let card = waiting_on(&factory, &run_id);
+    assert_eq!(card.target_name, format!("terminal-end:{first}"));
+    assert_eq!(card.classification, moqui_llm::tools::Classification::Destructive);
+    page.decide(&card.approval_id, "approve");
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &run_id, Duration::from_secs(30)).unwrap(),
+        RunState::Completed
+    );
+    let (ended, _) = terminal_service(&gate, "john.doe", "get#TerminalScreen", &[("sessionId", &first)]);
+    assert_ne!(ended["status"], "running", "the end ran: {ended}");
+    let refused = moqui_llm::approval::load(&factory.entity().unwrap(), &refused_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        refused.status,
+        moqui_llm::approval::ApprovalStatus::Rejected,
+        "the refused read never ran"
+    );
+
+    // a new run asks again for a session another run was let into
+    let (next_run, state) = tool_run(
+        &factory,
+        vec![
+            terminal_call("n1", json!({"action": "read", "sessionId": second})),
+            moqui_llm::provider::fake::Reply::text("Read it."),
+        ],
+    );
+    assert_eq!(state, RunState::InputRequired, "a new run asks again");
+    assert_eq!(
+        waiting_on(&factory, &next_run).target_name,
+        format!("terminal:{second}")
+    );
+    page.call("close", Some(json!({"sessionId": second})));
 }

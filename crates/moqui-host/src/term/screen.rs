@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's screen as text (plans/Terminal-Fancy2.md §4.2): what the session shows, kept by the server's pump for a
+//! A session's screen as text (plans/archive/Terminal-Fancy2.md §4.2): what the session shows, kept by the server's pump for a
 //! program or an agent to read, never for drawing (D5: a page draws the bytes with xterm.js). It is made the first time
 //! something reads it, from the replay a new window would get, and fed beside the tracker from then on (D6); one that
 //! nobody read for [`IDLE`] is dropped and made again when asked.

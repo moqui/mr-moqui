@@ -135,7 +135,7 @@ T3 is one user per environment. MR Moqui servers have many users. This section i
   account (`AgentProviderAccount`, own home directory per user, [03 §1](03-Providers.md#1-drivers-and-instances)).
   A shared provider account per instance is allowed only when the admin marks it so.
 - Work roots, terminals and harness processes run as the server's OS user, or as `agent-code@run-as` when it is set
-  ([Terminal-Fancy2](../Terminal-Fancy2.md) TF6). Isolation between users is the process sandbox
+  ([Terminal-Fancy2](../archive/Terminal-Fancy2.md) TF6). Isolation between users is the process sandbox
   ([14 §5](14-Security.md#5-process-isolation)).
 - Settings: client settings per user; server settings per environment (admin).
 - Peer links are environment-wide, made by an admin; each link has an access level and a list of users who may use

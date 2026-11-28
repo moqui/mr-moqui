@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `terminal` (plans/Terminal-Fancy2.md §4.3, D4): the user's command lines and shells, read, typed into, waited on
+//! `terminal` (plans/archive/Terminal-Fancy2.md §4.3, D4): the user's command lines and shells, read, typed into, waited on
 //! and ended by an agent, through the framework's driving services (`org.moqui.terminal.TerminalServices`) as the
 //! user, so their checks are the user's. A terminal stays out of Assist's page reach (Terminal-Fancy D18): this tool is
 //! the way in. The first read of or keystroke into a session in a run is an approval whose card names the session;

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A host session as another OS account (plans/Terminal-Fancy2.md §4.6, D1): a person's own account on a shared dev
+//! A host session as another OS account (plans/archive/Terminal-Fancy2.md §4.6, D1): a person's own account on a shared dev
 //! server, or Agent Code's `run-as` account, by one mechanism. The server starts `sudo -n -- <moqui> term-exec --run-as
 //! <account> --spec <b64>` under a sudoers line the administrator installs (`moqui term-exec --print-setup`). As root,
 //! `term-exec` reads [`CONF_PATH`] (root's, written by no one else): the group whose members may be used, accounts named
@@ -21,7 +21,10 @@
 //! rustix's thread calls drop it whole) and then becomes the program, and stays as the parent that ends it: a SIGHUP or
 //! SIGTERM, which sudo relays from the server, goes to the program's group, SIGKILL 5 seconds later; it exits with the
 //! program's status. Linux only: rustix's credential calls are Linux's. No new `unsafe`; the accounts are read with
-//! `getent`, so NSS (LDAP, SSSD) accounts are found too.
+//! `getent`, so NSS (LDAP, SSSD) accounts are found too. The binary sudo runs (`terminal@run-as-exec`, else this one)
+//! must be one only root can change: as root, `term-exec` refuses to go on when its own file, or a directory above it,
+//! is not root's or is writable by its group or anyone ([`exec_parts_safe`]), since whoever can replace it has root
+//! through the sudoers line.
 
 // the checks and the supervisor run on Linux alone; elsewhere they are built for their tests
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -90,6 +93,39 @@ pub(crate) fn conf_file_safe(owner: u32, mode: u32) -> Result<(), String> {
         return Err(format!("{CONF_PATH} is writable by its group or by anyone"));
     }
     Ok(())
+}
+
+/// Where `term-exec --print-setup` tells an administrator to install a copy of the binary that only root can change.
+pub(crate) const SAFE_EXEC: &str = "/usr/local/libexec/moqui/moqui";
+
+/// Whether a binary that root runs through sudo may be trusted: `parts` are its file and each directory above it, with
+/// their owner uid and mode; each must be root's and writable by no one else, or whoever can write it, or rename it in
+/// its directory, has root.
+pub(crate) fn exec_parts_safe(parts: &[(String, u32, u32)]) -> Result<(), String> {
+    for (path, owner, mode) in parts {
+        if *owner != 0 {
+            return Err(format!(
+                "{path} is not root's, so its owner could replace the binary sudo runs as root ({SAFE_EXEC}, terminal@run-as-exec)"
+            ));
+        }
+        if mode & 0o022 != 0 {
+            return Err(format!(
+                "{path} is writable by its group or by anyone, so they could replace the binary sudo runs as root ({SAFE_EXEC}, terminal@run-as-exec)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// [`exec_parts_safe`] of the file at `exe` and the directories above it, as the system has them.
+pub(crate) fn exec_safe(exe: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut parts = Vec::new();
+    for path in exe.ancestors().filter(|path| !path.as_os_str().is_empty()) {
+        let meta = std::fs::metadata(path).map_err(|err| format!("{}: {err}", path.display()))?;
+        parts.push((path.display().to_string(), meta.uid(), meta.mode()));
+    }
+    exec_parts_safe(&parts)
 }
 
 /// An OS account, as the system knows it.
@@ -200,9 +236,18 @@ impl RunSpec {
     }
 }
 
-/// The command line that starts `spec` as `account` through `sudo`: the server's (or the holder's) helper line.
-pub(crate) fn helper(sudo: &str, account: &str, spec: &RunSpec) -> io::Result<(String, Vec<String>)> {
-    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+/// The command line that starts `spec` as `account` through `sudo`: the server's (or the holder's) helper line. `exec`
+/// is the binary sudo runs (`terminal@run-as-exec`); `None` is this one.
+pub(crate) fn helper(
+    sudo: &str,
+    exec: Option<&str>,
+    account: &str,
+    spec: &RunSpec,
+) -> io::Result<(String, Vec<String>)> {
+    let exe = match exec {
+        Some(exec) => exec.to_string(),
+        None => std::env::current_exe()?.to_string_lossy().into_owned(),
+    };
     let args = [
         "-n",
         "--",
@@ -233,12 +278,32 @@ pub(crate) fn environment(spec_env: &[(String, String)], account: &Account) -> V
     env.into_iter().collect()
 }
 
-/// The sudoers line and the `run-as.conf` an administrator installs (`moqui term-exec --print-setup`).
-pub(crate) fn setup_text(server_user: &str, exe: &str) -> String {
+/// The sudoers line and the `run-as.conf` an administrator installs (`moqui term-exec --print-setup`). `unsafe_why` is
+/// why `exe` may not be the binary sudo runs (its file or a directory above it can be changed by someone other than
+/// root): the setup then installs a copy at [`SAFE_EXEC`] and names it in `terminal@run-as-exec`.
+pub(crate) fn setup_text(server_user: &str, exe: &str, unsafe_why: Option<&str>) -> String {
+    let (install, exe) = match unsafe_why {
+        Some(why) => (
+            format!(
+                "# {why}\n\
+                 # so install a copy only root can change, again at each upgrade, and name it in the conf:\n\
+                 #   install -d -o root -g root -m 0755 {dir}\n\
+                 #   install -o root -g root -m 0755 {exe} {SAFE_EXEC}\n\
+                 #   <terminal run-as=\"person\" run-as-exec=\"{SAFE_EXEC}\"/>\n\n",
+                dir = std::path::Path::new(SAFE_EXEC)
+                    .parent()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_default()
+            ),
+            SAFE_EXEC,
+        ),
+        None => (String::new(), exe),
+    };
     format!(
-        "# /etc/sudoers.d/moqui-term: the server's user may run only term-exec as root, with no password and no pty of\n\
+        "{install}\
+         # /etc/sudoers.d/moqui-term: the server's user may run only term-exec as root, with no password and no pty of\n\
          # sudo's own between it and the program (install with visudo -f /etc/sudoers.d/moqui-term)\n\
-         Defaults!{exe} !use_pty, !requiretty\n\
+         Defaults!{exe} !use_pty\n\
          {server_user} ALL=(root) NOPASSWD: {exe} term-exec *\n\n\
          # {CONF_PATH}: owned by root, mode 0644 or tighter; term-exec refuses it otherwise\n\
          # the members of this group may have their programs started as them\n\
@@ -342,6 +407,14 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     };
     if !rustix::process::geteuid().is_root() {
         return fail("--run-as runs as root, through sudo (moqui term-exec --print-setup)".to_string());
+    }
+    // a binary someone other than root can change is root for them through the sudoers line: refused, so a setup that
+    // grants that never works
+    if let Err(err) = std::env::current_exe()
+        .map_err(|err| format!("this program: {err}"))
+        .and_then(|exe| exec_safe(&exe))
+    {
+        return fail(err);
     }
     let spec = match RunSpec::decode(&spec) {
         Ok(spec) => spec,

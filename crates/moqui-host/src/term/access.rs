@@ -173,7 +173,7 @@ impl Facts {
 
     /// A request straight from this machine: a loopback peer on one of this server's own listeners, through no proxy
     /// and no edge node, whatever its origin. A program in a session's shell, with that session's token, is one
-    /// (plans/Terminal-Fancy2.md §4.3); it sends no `Origin`, and a page of another site cannot send the token's header.
+    /// (plans/archive/Terminal-Fancy2.md §4.3); it sends no `Origin`, and a page of another site cannot send the token's header.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub fn loopback_direct(&self) -> bool {
         self.via == RequestVia::InProcess
@@ -239,7 +239,7 @@ impl Refusal {
 pub(crate) struct Switches {
     pub command: bool,
     pub host: bool,
-    /// A crate gave a policy for thread terminals (plans/Terminal-Fancy2.md D9).
+    /// A crate gave a policy for thread terminals (plans/archive/Terminal-Fancy2.md D9).
     pub thread: bool,
     /// `terminal` `remote`: from anywhere but this machine.
     pub remote: bool,
@@ -336,7 +336,7 @@ pub(crate) fn check(
     permitted: &dyn Fn(&str) -> bool,
     recent: &dyn Fn(i64) -> bool,
 ) -> Result<(), Refusal> {
-    // a thread terminal's own rule is its policy's, asked when it is opened (plans/Terminal-Fancy2.md D9)
+    // a thread terminal's own rule is its policy's, asked when it is opened (plans/archive/Terminal-Fancy2.md D9)
     let (permission, on) = match kind {
         Kind::Apps => return Ok(()),
         Kind::Command => (Some(COMMAND_PERMISSION), switches.command),

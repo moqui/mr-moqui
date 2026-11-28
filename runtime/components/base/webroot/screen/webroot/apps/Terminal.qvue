@@ -165,7 +165,7 @@ module.exports = {
         return { height: 400, ready: !!store, terminalState: store ? store.state : { sessions: {}, order: [] },
             solo: !!soloSession, soloSession,
             tabs: [], active: "", focusedPane: "", listOpen: false, settingsOpen: false, draft: {}, profileDraft: [], failed: "",
-            // a session's last lines, read when its row is hovered (plans/Terminal-Fancy2.md §4.2)
+            // a session's last lines, read when its row is hovered (plans/archive/Terminal-Fancy2.md §4.2)
             previews: {},
             // the recordings dialog (§4.5): the user's recordings, and the one playing
             recordingsOpen: false, recordingList: [], playing: "",

@@ -156,7 +156,7 @@ pub mod tui;
 mod tui_cmd;
 #[cfg(feature = "tui")]
 pub mod tui_remote;
-// `moqui term`: read and drive terminal sessions on a running server (plans/Terminal-Fancy2.md §4.3)
+// `moqui term`: read and drive terminal sessions on a running server (plans/archive/Terminal-Fancy2.md §4.3)
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod term_cli;
 pub mod types;
