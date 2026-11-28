@@ -1669,6 +1669,7 @@ fn note_events(events: &[ProviderEvent], outcome: &mut Outcome) {
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, store_api_client)?;
+    rust_service!(map, make_api_client_key)?;
     Ok(())
 }
 
@@ -1696,6 +1697,78 @@ const SCOPES: [&str; 3] = ["a2a", "mcp", "gateway"];
 /// a new client needs one. Refused: a user that does not exist, a credential that is not the user's, a scope that is
 /// not a2a, mcp or gateway, and a second client with the gateway scope for the same credential (the gateway would not
 /// know whose limits apply). A field left out keeps its value. Out: `clientId`.
+/// What a client key made here is named in its user's device list, so the next one made ends it.
+fn client_key_device(client_id: &str) -> String {
+    format!("LLM gateway client {client_id}")
+}
+
+/// `make#LlmApiClientKey` (AgentAdmin, after a recent sign-in): a new key of the client's user that opens the LLM
+/// gateway alone (`UserLoginKey.scope` gateway; [`moqui_core::user::get_scoped_key_for`], so a key of another account
+/// than yours needs ADMIN_LOGIN_AS and an account holding nothing you lack), kept on the client as its hash and given
+/// once in `loginKey`. The key this service made for the client before ends now. A client without the gateway scope
+/// is refused: the key opens nothing else.
+fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    // a lasting credential: the session's user signed in or confirmed who they are in the last five minutes (SEC-ADM-03)
+    let internal = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
+    if !internal && !moqui_core::user::recent_auth(5 * 60 * 1000) {
+        add_error("Confirm who you are (sign in again) to make a key");
+        return Ok(BTreeMap::new());
+    }
+    let Some(client_id) = param(parameters, "clientId") else {
+        add_error("clientId is required");
+        return Ok(BTreeMap::new());
+    };
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(mut row) = facade
+        .find(LLM_API_CLIENT)?
+        .eq("clientId", Value::string(&client_id))
+        .for_update(true)
+        .one()?
+    else {
+        add_error(format!("there is no client {client_id}"));
+        return Ok(BTreeMap::new());
+    };
+    if !has_gateway_scope(&row) {
+        add_error(format!(
+            "client {client_id} has no gateway scope, and a key made here opens the gateway alone"
+        ));
+        return Ok(BTreeMap::new());
+    }
+    let Some(user_id) = text_of(&row, "userId") else {
+        add_error(format!("client {client_id} has no user"));
+        return Ok(BTreeMap::new());
+    };
+    let device = client_key_device(&client_id);
+    let key = match moqui_core::user::get_scoped_key_for(&user_id, "gateway", &device) {
+        Ok(key) => key,
+        Err(error) => {
+            add_error(error.message().to_string());
+            return Ok(BTreeMap::new());
+        }
+    };
+    // the key made here before, and only that one (a key the admin gave from elsewhere is the user's to end)
+    if let Some(previous) = text_of(&row, "loginKey") {
+        let rows = facade
+            .find("moqui.security.UserLoginKey")?
+            .eq("loginKey", Value::string(&previous))
+            .eq("userId", Value::string(&user_id))
+            .eq("scope", Value::string("gateway"))
+            .eq("deviceName", Value::string(&device))
+            .list()?;
+        for mut old in rows.values().iter().cloned() {
+            old.set("thruDate", moqui_core::user::now_value());
+            old.update(facade)?;
+        }
+    }
+    row.set("loginKey", Value::string(moqui_core::user::hash_login_key(&key)?));
+    row.update(facade)?;
+    Ok(BTreeMap::from([("loginKey".to_string(), Value::string(key))]))
+}
+
 fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");

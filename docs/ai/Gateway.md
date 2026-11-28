@@ -126,8 +126,12 @@ says `usageEstimated="Y"`; the quotas count them as any usage.
 System › LLM › Gateway (AgentAdmin): **Clients** lists the `LlmApiClient` rows with their user, their credential's kind
 (an app password's id, or "login key"; a key is never shown), scopes, aliases, limits and last use, and makes a client
 from one of a user's app passwords or login keys (`store#LlmApiClient`, which checks that the credential is the user's
-and refuses a second gateway client for it); **Client** edits its scopes, aliases and limits, sets a new login key, and
-shows its recent calls; **Aliases** lists, adds, edits and deletes the `LlmModelAlias` rows (the conf's aliases are in
+and refuses a second gateway client for it); **Client** edits its scopes, aliases and limits, sets a new login key or
+makes one, and shows its recent calls. **Make a key** (`make#LlmApiClientKey`, a client with the `gateway` scope) asks
+for a recent sign-in, then makes a key of the client's user that opens the gateway alone (`UserLoginKey.scope`
+`gateway`, "LLM gateway client" and the client in the user's devices), keeps only its hash on the client, shows the key
+once on the next page, and ends the key made there before. A key of another account than yours signs in as it, so it
+needs `ADMIN_LOGIN_AS` and an account holding nothing you lack (as Login as), and is logged to `moqui.monitor.audit`; **Aliases** lists, adds, edits and deletes the `LlmModelAlias` rows (the conf's aliases are in
 the conf).
 
 ## The LLM embedder
@@ -170,6 +174,4 @@ run with openai 3.36.1.
 - Chat Completions to a model on a Responses or Anthropic Messages endpoint (and Responses to a Chat Completions one):
   the gateway passes each API through to its own protocol only, so such an alias is 400 `unsupported_model`.
 - The legacy `/completions`, files, batches, images, audio and the stored-response APIs.
-- Making a login key for a client in the admin screen and showing it once: the screen takes a key the user made, or
-  one of the user's app passwords.
 - Interrupting a whole call's blocking upstream request when its caller leaves (see Whole calls).

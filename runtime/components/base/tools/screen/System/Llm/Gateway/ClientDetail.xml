@@ -12,8 +12,9 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- One API client: its scopes, aliases and limits (store#LlmApiClient), a new login key for it, and its recent calls.
-    The credential is shown only by its kind. -->
+<!-- One API client: its scopes, aliases and limits (store#LlmApiClient), a key made for it here (make#LlmApiClientKey:
+    one that opens the gateway alone, shown once after the redirect and then only by its kind) or one of its user's
+    login keys, and its recent calls. The credential is shown only by its kind. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Client" default-menu-index="2" default-menu-include="false">
 
@@ -24,9 +25,22 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="setLoginKey"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
             in-map="{clientId:clientId, loginKey:loginKey}"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
+    <!-- a recent sign-in first (it asks the user to confirm who they are), then the key, shown once after the redirect -->
+    <transition name="makeKey">
+        <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
+        <actions>
+            <if condition="!ec.message.hasError()">
+                <service-call name="org.moqui.agent.AgentAdminServices.make#LlmApiClientKey" in-map="{clientId: clientId}" out-map="made"/>
+                <script>if (!ec.message.hasError() &amp;&amp; made?.loginKey) ec.web.sessionAttributes.newClientKey = JSON.stringify({clientId, loginKey: made.loginKey})</script>
+            </if>
+        </actions>
+        <default-response url="." parameter-map="{clientId:clientId}"/><error-response url="." parameter-map="{clientId:clientId}"/>
+    </transition>
     <transition name="callDetail"><default-response url="../../Calls/CallDetail"/></transition>
 
     <actions>
+        <!-- the key made for this client in the last request, taken from the session as it is shown -->
+        <set field="madeKey" from="(() => { const text = ec.web.sessionAttributes.remove('newClientKey'); const made = text ? JSON.parse(text) : null; return made?.clientId == clientId ? made.loginKey : null })()"/>
         <entity-find-one entity-name="moqui.llm.LlmApiClient" value-field="client"/>
         <entity-find entity-name="moqui.llm.LlmCall" list="callList" limit="20">
             <econdition field-name="clientId"/><order-by field-name="-startDate"/></entity-find>
@@ -54,7 +68,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>
-        <container-box><box-header title="Login Key"/><box-body>
+        <container-box id="ClientKeyBox"><box-header title="Login Key"/><box-toolbar>
+            <link url="makeKey" text="Make a key" icon="sym_o_key" condition="(client?.scopes ?? '').split(',').map(scope =&gt; scope.trim()).includes('gateway')"
+                    confirmation="Make a new gateway key for this client? It is shown once; a key made here before stops working."/>
+        </box-toolbar><box-body>
+            <section name="MadeKeySection" condition="madeKey"><widgets>
+                <label text="The client's new key, shown this once: copy it into the client now. It opens the LLM gateway alone, as the client's user." type="p" style="text-warning"/>
+                <label text="${madeKey}" type="pre" encode="true"/>
+            </widgets></section>
+            <label text="Make a key gives the client a key of its user that opens the gateway alone; a key of another user than you needs ADMIN_LOGIN_AS. Or set one of the user's login keys below." type="p" style="text-grey-8"/>
             <form-single name="SetLoginKey" transition="setLoginKey">
                 <field name="clientId"><default-field><hidden/></default-field></field>
                 <field name="loginKey"><default-field title="Login Key" tooltip="One of the client user's login keys; kept only as its hash">

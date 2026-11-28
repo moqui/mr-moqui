@@ -1431,6 +1431,66 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
     )
 }
 
+/// A new key of `user_id` that opens only `scope` (one of [`KEY_SCOPES`]), as [`get_scoped_key`] makes the logged-in
+/// user's own, for an administrator who sets up a client of that account (the LLM gateway's client key,
+/// plans/LLM-A2A-Assist2.md AS7). A key signs in as its account, so another account than the maker's is theirs to key
+/// only as Login as allows: `ADMIN_LOGIN_AS`, and an account holding no access the maker lacks ([`super::held_beyond`],
+/// SEC-TLS-109). Each key made for another account is logged to `moqui.monitor.audit`. The caller asks for a recent
+/// sign-in, as every lasting credential needs.
+///
+/// # Errors
+///
+/// Returns an error for a scope not in [`KEY_SCOPES`], when nobody is logged in, for another account without that
+/// authority or that does not exist, or when a write fails.
+pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<String, Error> {
+    if !KEY_SCOPES.contains(&scope) {
+        return Err(Error::new(format!("{scope} is not a scope a key is made for")));
+    }
+    let Some(maker) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::AuthenticationRequired,
+            "No active user, cannot make a login key",
+        ));
+    };
+    let device: String = device.trim().chars().take(255).collect();
+    let device = if device.is_empty() { scope.to_string() } else { device };
+    if user_id != maker {
+        if !super::has_permission("ADMIN_LOGIN_AS")? {
+            return Err(Error::new(format!(
+                "a key of {user_id} signs in as that account: making one needs ADMIN_LOGIN_AS"
+            )));
+        }
+        if let Some(reason) = super::held_beyond(user_id)? {
+            return Err(Error::new(format!("no key of {user_id} is made for you: {reason}")));
+        }
+        let exists = {
+            let _authz = without_authz();
+            entity_facade()?
+                .find("moqui.security.UserAccount")?
+                .eq("userId", Value::string(user_id))
+                .count()?
+                > 0
+        };
+        if !exists {
+            return Err(Error::new(format!("there is no user account {user_id}")));
+        }
+        tracing::info!(
+            target: "moqui.monitor.audit",
+            maker = maker.as_str(),
+            user = user_id,
+            scope,
+            device = device.as_str(),
+            "a key made for another account"
+        );
+    }
+    make_key(
+        user_id,
+        policy::login_key_device_expire_hours(),
+        Some(device.as_str()),
+        Some(scope),
+    )
+}
+
 /// End the logged-in user's login key `key` (as the client holds it), as a device signing out does. Answers whether
 /// there was such a key of the user's.
 ///

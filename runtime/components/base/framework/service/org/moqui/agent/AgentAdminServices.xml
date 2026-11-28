@@ -410,4 +410,16 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="clientId"/></out-parameters>
     </service>
+
+    <service verb="make" noun="LlmApiClientKey" type="rust" location="moqui_llm::gateway::make_api_client_key">
+        <description>A new key for a gateway client (System > LLM > Gateway > a client, Make a key): a key of the client's
+            user that opens the LLM gateway alone (UserLoginKey.scope gateway, named "LLM gateway client" and the client
+            in the user's device list), kept on the client only as its hash and given once in loginKey. A key of another
+            account than the caller's signs in as that account, so it needs ADMIN_LOGIN_AS and an account holding nothing
+            the caller lacks, and is logged to moqui.monitor.audit. Needs AgentAdmin and a sign-in in the last five
+            minutes. The key this service made for the client before ends now. A client without the gateway scope is
+            refused.</description>
+        <in-parameters><parameter name="clientId" required="true"/></in-parameters>
+        <out-parameters><parameter name="loginKey"><description>The key, shown this once</description></parameter></out-parameters>
+    </service>
 </services>
