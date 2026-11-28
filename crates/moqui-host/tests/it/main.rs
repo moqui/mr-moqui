@@ -39,6 +39,7 @@ mod agent_eval;
 mod agent_members;
 mod agent_remote;
 mod agent_screens;
+mod agentws;
 mod assist;
 mod authz_revocation;
 mod backup;
