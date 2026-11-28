@@ -347,11 +347,11 @@ pub(crate) struct SheetAccess {
     pub(crate) entity: Option<String>,
     /// The fingerprint of a dataset's row filter for the caller ([`crate::dataset::row_scope`]).
     pub(crate) row_scope: Option<String>,
-    _entered: Option<profile::Entered>,
+    pub(crate) _entered: Option<profile::Entered>,
 }
 
 /// The columns a sheet's spec names, in order.
-fn requested_columns(columns: Option<Value>) -> Vec<String> {
+pub(crate) fn requested_columns(columns: Option<Value>) -> Vec<String> {
     match columns {
         Some(Value::List(names)) => names
             .iter()
@@ -360,59 +360,6 @@ fn requested_columns(columns: Option<Value>) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-/// [`sheet_access`] for a dataset's query: the Tools app's own access, or a profile that offers the dataset
-/// (`org.moqui.calc.dataset.<id>`). The profile is not entered: the dataset's own policy decides its rows, read as the
-/// caller, and its row scope is the sheet's. A dataset whose rows a service makes is refused.
-fn dataset_access(sheet: &DataSheet, access: &Access, id: &str, spec: &Value) -> Result<SheetAccess, String> {
-    let not_available = || format!("{}: Not available", sheet.name);
-    if !crate::dataset::plain_id(id) {
-        return Err(not_available());
-    }
-    match access {
-        Access::Tools if !moqui_tools::service::may_view_tools() => {
-            return Err(format!("The source of {} is not available", sheet.name));
-        }
-        Access::Tools => {}
-        Access::Profile(profile) => {
-            if !profile.offers_dataset(id) {
-                tracing::info!(profile = %profile.id, dataset = id, "Refused a dataset a CalcGrid profile does not offer");
-                return Err(not_available());
-            }
-        }
-    }
-    let row_scope = match crate::dataset::row_scope(id) {
-        Ok(crate::dataset::RowScope::Rows(scope)) => scope,
-        Ok(crate::dataset::RowScope::Service) => {
-            return Err(format!(
-                "{}: a dataset made by a service is not a data sheet's source",
-                sheet.name
-            ));
-        }
-        Err(reason) => {
-            tracing::info!(sheet = %sheet.name, dataset = id, reason = %reason, "A CalcGrid dataset sheet is not available to its reader");
-            return Err(not_available());
-        }
-    };
-    let part = |key: &str| match spec {
-        Value::Map(map) => map.get(key).cloned(),
-        _ => None,
-    };
-    let query = match part("source") {
-        Some(Value::Map(source)) => source.get("query").map(to_json).unwrap_or(Json::Null),
-        _ => Json::Null,
-    };
-    Ok(SheetAccess {
-        source: SheetSource::Dataset {
-            id: id.to_string(),
-            query,
-        },
-        columns: requested_columns(part("columns")),
-        entity: None,
-        row_scope: Some(row_scope),
-        _entered: None,
-    })
 }
 
 /// Whether the caller may read `sheet` under `access`, and what it reads: every check [`read_sheet`] makes before it
@@ -425,7 +372,7 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         _ => None,
     };
     if let Some(id) = crate::dataset::source_id(part("source").as_ref()) {
-        return dataset_access(sheet, access, &id, &spec);
+        return crate::dataset::sheet_access(sheet, access, &id, &spec);
     }
     let source = Source::parse(part("source").as_ref(), facade).map_err(|refusal| refusal.0)?;
     let entity = match &source {
@@ -787,139 +734,6 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
     out
 }
 
-/// A workbook file as a model: the engine's reader for an xlsx it takes, else the cells of each sheet as values
-/// (`read#Spreadsheet`'s reader: xls, xlsb, ods, and an xlsx without the parts the engine needs), read from the file
-/// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an xls or ods
-/// book whole when it opens), each value in its own cell: a sheet's rows start at its used area's first column, which
-/// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
-/// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xls, xlsb
-/// or ods sheet are then typed over its values ([`type_formulas`]), so the engine calculates them; no style is read.
-pub(crate) fn workbook_model(
-    bytes: &[u8],
-    name: &str,
-) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
-    // refused before either reader parses it (SEC-TLS-114)
-    moqui_core::service::spreadsheet::check_expanded_size(bytes, moqui_core::service::spreadsheet::MAX_EXPANDED_BYTES)
-        .map_err(|err| Error::new(err.to_string()))?;
-    match workbook::open_xlsx(bytes, name) {
-        Ok(model) => Ok((model, Vec::new())),
-        Err(engine_error) => {
-            let mut sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
-            let mut writer = workbook::WorkbookWriter::new()?;
-            let plain = writer.style(&workbook::CellStyle::default());
-            let zone = moqui_core::l10n::time_zone();
-            let mut left_out = Vec::new();
-            let mut first_refusal = None;
-            let mut written = 0_usize;
-            // each sheet's formulas, typed once the values are a model
-            let mut formulas = Vec::new();
-            while let Some((sheet_name, read)) = sheets.next() {
-                let data = match read {
-                    Ok(data) => data,
-                    Err(err) => {
-                        // one sheet is not the workbook: the others open (AGENTS.md failure tolerance)
-                        tracing::error!(workbook = name, sheet = %sheet_name, error = %err, "A sheet of a workbook could not be read; it is left out");
-                        first_refusal.get_or_insert_with(|| err.to_string());
-                        left_out.push(sheet_name);
-                        continue;
-                    }
-                };
-                written += 1;
-                let sheet = writer.add_sheet(&data.sheet_name)?;
-                let first_column =
-                    usize::try_from(data.first_column.max(1)).map_err(|_| Error::new("Too many columns"))?;
-                for (row, number) in data.rows.iter().zip(&data.row_numbers) {
-                    let row_number = i32::try_from(*number).map_err(|_| Error::new("Too many rows for a sheet"))?;
-                    for (column, value) in row.iter().enumerate() {
-                        let column =
-                            i32::try_from(first_column + column).map_err(|_| Error::new("Too many columns"))?;
-                        match cell_data(value, &zone) {
-                            CellData::Empty => {}
-                            CellData::Text(found) => writer.text(sheet, row_number, column, &found, plain)?,
-                            CellData::Bool(flag) => {
-                                writer.text(sheet, row_number, column, if flag { "TRUE" } else { "FALSE" }, plain)?;
-                            }
-                            CellData::Number(found)
-                            | CellData::Date(found)
-                            | CellData::Time(found)
-                            | CellData::DateTime(found) => writer.number(sheet, row_number, column, found, plain)?,
-                        }
-                    }
-                }
-                writer.fit_columns(sheet)?;
-                // a pass of their own; a sheet whose formulas do not read keeps its values (AGENTS.md failure tolerance)
-                match sheets.formulas(&data.sheet_name) {
-                    Ok(found) if !found.is_empty() => formulas.push((sheet, data.sheet_name.clone(), found)),
-                    Ok(_) => {}
-                    Err(err) => {
-                        tracing::error!(workbook = name, sheet = %data.sheet_name, error = %err, "The formulas of a sheet could not be read; it opens with its values");
-                    }
-                }
-            }
-            if written == 0 {
-                if let Some(refusal) = first_refusal {
-                    return Err(Error::new(refusal));
-                }
-            }
-            let mut model = writer.into_model()?;
-            for (sheet, sheet_name, found) in formulas {
-                type_formulas(&mut model, sheet, &found, name, &sheet_name);
-            }
-            Ok((model, left_out))
-        }
-    }
-}
-
-/// Type each formula of a sheet read as values over its cell (`=` and the text), as a person would; one the engine's
-/// parser does not take keeps the value the file gave (an xls formula calamine did not decode is already left out). The
-/// ones kept as values are counted in one line of the log.
-fn type_formulas(
-    model: &mut moqui_core::workbook::ironcalc::base::Model<'static>,
-    sheet: usize,
-    formulas: &[moqui_core::service::spreadsheet::SheetFormula],
-    workbook_name: &str,
-    sheet_name: &str,
-) {
-    use moqui_core::workbook::ironcalc::base::expressions::parser::{new_parser_english, Node};
-    use moqui_core::workbook::ironcalc::base::expressions::types::CellReferenceRC;
-    let Ok(index) = u32::try_from(sheet) else { return };
-    let mut parser = new_parser_english(
-        model.workbook.get_worksheet_names(),
-        model.workbook.get_defined_names_with_scope(),
-        model.workbook.tables.clone(),
-    );
-    let mut kept = 0_usize;
-    for formula in formulas {
-        let (Ok(row), Ok(column)) = (i32::try_from(formula.row), i32::try_from(formula.column)) else {
-            kept += 1;
-            continue;
-        };
-        let context = CellReferenceRC {
-            sheet: sheet_name.to_string(),
-            row,
-            column,
-        };
-        if matches!(parser.parse(&formula.text, &context), Node::ParseErrorKind { .. }) {
-            kept += 1;
-            continue;
-        }
-        if model
-            .set_user_input(index, row, column, format!("={}", formula.text))
-            .is_err()
-        {
-            kept += 1;
-        }
-    }
-    if kept > 0 {
-        tracing::warn!(
-            workbook = workbook_name,
-            sheet = sheet_name,
-            kept,
-            "Formulas of a sheet the engine does not take open as their values"
-        );
-    }
-}
-
 /// `open#CalcDocument`: a saved document (`definitionId`), a new one over a data grid source (`source`, with its
 /// `columns`, `sort` and `filter`), or a workbook file (`workbookLocation`), opened into a room of the caller's.
 fn open_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
@@ -1027,7 +841,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             ));
         }
         let name = workbook_location.rsplit('/').next().unwrap_or("Workbook").to_string();
-        let model = workbook_model(&bytes, &name).map(|(model, left_out)| {
+        let model = crate::book::workbook_model(&bytes, &name).map(|(model, left_out)| {
             // the opener is told which sheets are not there (the response's messages)
             if !left_out.is_empty() {
                 let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));

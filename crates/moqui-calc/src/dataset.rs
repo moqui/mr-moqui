@@ -32,6 +32,8 @@ use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
 use crate::fill::CellData;
+use crate::room::DataSheet;
+use crate::service::{Access, SheetAccess, SheetSource};
 
 const RUN_QUERY: &str = "org.moqui.report.ReportServices.run#Query";
 const DATASET_SCOPE: &str = "org.moqui.report.ReportServices.get#DatasetScope";
@@ -214,4 +216,57 @@ pub(crate) fn read(
         }
     }
     Ok((columns, rows))
+}
+
+/// [`crate::service::sheet_access`] for a dataset's query: the Tools app's own access, or a profile that offers the dataset
+/// (`org.moqui.calc.dataset.<id>`). The profile is not entered: the dataset's own policy decides its rows, read as the
+/// caller, and its row scope is the sheet's. A dataset whose rows a service makes is refused.
+pub(crate) fn sheet_access(sheet: &DataSheet, access: &Access, id: &str, spec: &Value) -> Result<SheetAccess, String> {
+    let not_available = || format!("{}: Not available", sheet.name);
+    if !crate::dataset::plain_id(id) {
+        return Err(not_available());
+    }
+    match access {
+        Access::Tools if !moqui_tools::service::may_view_tools() => {
+            return Err(format!("The source of {} is not available", sheet.name));
+        }
+        Access::Tools => {}
+        Access::Profile(profile) => {
+            if !profile.offers_dataset(id) {
+                tracing::info!(profile = %profile.id, dataset = id, "Refused a dataset a CalcGrid profile does not offer");
+                return Err(not_available());
+            }
+        }
+    }
+    let row_scope = match crate::dataset::row_scope(id) {
+        Ok(crate::dataset::RowScope::Rows(scope)) => scope,
+        Ok(crate::dataset::RowScope::Service) => {
+            return Err(format!(
+                "{}: a dataset made by a service is not a data sheet's source",
+                sheet.name
+            ));
+        }
+        Err(reason) => {
+            tracing::info!(sheet = %sheet.name, dataset = id, reason = %reason, "A CalcGrid dataset sheet is not available to its reader");
+            return Err(not_available());
+        }
+    };
+    let part = |key: &str| match spec {
+        Value::Map(map) => map.get(key).cloned(),
+        _ => None,
+    };
+    let query = match part("source") {
+        Some(Value::Map(source)) => source.get("query").map(to_json).unwrap_or(Json::Null),
+        _ => Json::Null,
+    };
+    Ok(SheetAccess {
+        source: SheetSource::Dataset {
+            id: id.to_string(),
+            query,
+        },
+        columns: crate::service::requested_columns(part("columns")),
+        entity: None,
+        row_scope: Some(row_scope),
+        _entered: None,
+    })
 }
