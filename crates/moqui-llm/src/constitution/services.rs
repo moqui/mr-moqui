@@ -503,7 +503,7 @@ fn edit_constitution_document(parameters: &Parameters, _facade: &EntityFacade) -
     };
     let operation = text(parameters, "operation").unwrap_or_default();
     let get = |name: &str| match name {
-        "title" | "description" | "instructions" | "provenance" | "url" => raw(parameters, name),
+        "title" | "description" | "instructions" | "provenance" | "url" | "text" => raw(parameters, name),
         _ => text(parameters, name),
     };
     let applied = Edit::from_parameters(&operation, &get).and_then(|edit| edit::apply(&doc, &edit));

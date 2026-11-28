@@ -14,8 +14,8 @@
 
 //! Edits of a Constitution document (docs/ai/Constitution.md, "Editing"), one operation at a time, with no storage:
 //! the editor of System › Constitution and of an organization's document both apply them and then save the whole
-//! document. Rule and reference ids stay with their rules and references; new ones take ids not used yet, and a
-//! removal renumbers nothing.
+//! document. Rule, reference and group ids stay with their rules, references and groups; new ones take ids not used
+//! yet, and a removal renumbers nothing.
 
 use serde_json::{json, Map, Value};
 
@@ -85,6 +85,42 @@ pub enum Edit {
     RemoveLocale {
         locale: String,
     },
+    /// A rule's group and enforcement level, the same in every language: `None` leaves one as it is, an empty text
+    /// removes it (a rule with no group is under no heading; one with no level holds).
+    SetRuleOptions {
+        rule_id: String,
+        group: Option<String>,
+        enforcement: Option<String>,
+    },
+    /// A rule's application note for `domain` in a locale; an empty text removes that locale's translation.
+    SetApplication {
+        rule_id: String,
+        domain: String,
+        locale: String,
+        text: String,
+    },
+    /// A rule's application note for `domain`, in every language.
+    RemoveApplication {
+        rule_id: String,
+        domain: String,
+    },
+    /// A new group at the end of the list, its title in the default locale; out of `apply` with the new id.
+    AddGroup {
+        title: String,
+    },
+    SetGroupTitle {
+        group_id: String,
+        locale: String,
+        title: String,
+    },
+    MoveGroup {
+        group_id: String,
+        direction: Direction,
+    },
+    /// A group, and its name on every rule that names it.
+    RemoveGroup {
+        group_id: String,
+    },
 }
 
 impl Edit {
@@ -151,6 +187,34 @@ impl Edit {
             },
             "removeLocale" => Self::RemoveLocale {
                 locale: need("locale")?,
+            },
+            "setRuleOptions" => Self::SetRuleOptions {
+                rule_id: need("ruleId")?,
+                group: optional("groupId"),
+                enforcement: optional("enforcement"),
+            },
+            "setApplication" => Self::SetApplication {
+                rule_id: need("ruleId")?,
+                domain: need("domain")?,
+                locale: need("locale")?,
+                text: optional("text").unwrap_or_default(),
+            },
+            "removeApplication" => Self::RemoveApplication {
+                rule_id: need("ruleId")?,
+                domain: need("domain")?,
+            },
+            "addGroup" => Self::AddGroup { title: need("title")? },
+            "setGroupTitle" => Self::SetGroupTitle {
+                group_id: need("groupId")?,
+                locale: need("locale")?,
+                title: optional("title").unwrap_or_default(),
+            },
+            "moveGroup" => Self::MoveGroup {
+                group_id: need("groupId")?,
+                direction: direction()?,
+            },
+            "removeGroup" => Self::RemoveGroup {
+                group_id: need("groupId")?,
             },
             other => return Err(format!("unknown Constitution edit {other}")),
         })
@@ -296,6 +360,126 @@ pub fn apply(doc: &Value, edit: &Edit) -> Result<Applied, String> {
             }
             remove_locale(&mut document, &locale);
         }
+        Edit::SetRuleOptions {
+            rule_id,
+            group,
+            enforcement,
+        } => {
+            let group = group.as_deref().map(str::trim);
+            if let Some(id) = group.filter(|id| !id.is_empty()) {
+                if !document::groups(&document)
+                    .iter()
+                    .any(|known| document::id_of(known) == id)
+                {
+                    return Err(no_group(id));
+                }
+            }
+            let enforcement = enforcement.as_deref().map(str::trim);
+            if let Some(level) = enforcement.filter(|level| !level.is_empty()) {
+                if !document::ENFORCEMENT_LEVELS.contains(&level) {
+                    return Err(format!(
+                        "{level} is not an enforcement level; use one of {}",
+                        document::ENFORCEMENT_LEVELS.join(", ")
+                    ));
+                }
+            }
+            let rule = rule_mut(&mut document, rule_id)?;
+            for (key, value) in [("group", group), ("enforcement", enforcement)] {
+                match value {
+                    None => {}
+                    Some("") => {
+                        rule.remove(key);
+                    }
+                    Some(value) => {
+                        rule.insert(key.to_string(), Value::String(value.to_string()));
+                    }
+                }
+            }
+        }
+        Edit::SetApplication {
+            rule_id,
+            domain,
+            locale,
+            text,
+        } => {
+            let locale = normalized(locale)?;
+            let domain = domain.trim();
+            if !document::is_domain(domain) {
+                return Err(format!(
+                    "{domain:?} is not a domain: lower-case letters, digits and -, starting with a letter"
+                ));
+            }
+            let rule = rule_mut(&mut document, rule_id)?;
+            if !matches!(rule.get("applications"), Some(Value::Object(_))) {
+                rule.insert("applications".to_string(), Value::Object(Map::new()));
+            }
+            let Some(Value::Object(notes)) = rule.get_mut("applications") else {
+                return Err("applications is not a map of domain to text".to_string());
+            };
+            // a new domain's first text is its default-locale text, as a new rule's is
+            if !notes.contains_key(domain) && locale != default_locale {
+                return Err(format!(
+                    "a new note is written in the default locale ({default_locale}) first; translate it afterwards"
+                ));
+            }
+            set_text(notes, domain, &locale, text, &default_locale)?;
+        }
+        Edit::RemoveApplication { rule_id, domain } => {
+            let rule = rule_mut(&mut document, rule_id)?;
+            let removed = match rule.get_mut("applications") {
+                Some(Value::Object(notes)) => notes.remove(domain.as_str()).is_some(),
+                _ => false,
+            };
+            if !removed {
+                return Err(format!("rule {rule_id} has no {domain} note"));
+            }
+            if matches!(rule.get("applications"), Some(Value::Object(notes)) if notes.is_empty()) {
+                rule.remove("applications");
+            }
+        }
+        Edit::AddGroup { title } => {
+            let id = next_group_id(&document);
+            let group = json!({"id": id, "title": {default_locale.clone(): title.trim()}});
+            groups_mut(&mut document)?.push(group);
+            new_id = Some(id);
+        }
+        Edit::SetGroupTitle {
+            group_id,
+            locale,
+            title,
+        } => {
+            let locale = normalized(locale)?;
+            let group = groups_mut(&mut document)?
+                .iter_mut()
+                .find(|group| document::id_of(group) == group_id)
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| no_group(group_id))?;
+            set_text(group, "title", &locale, title, &default_locale)?;
+        }
+        Edit::MoveGroup { group_id, direction } => {
+            let groups = groups_mut(&mut document)?;
+            let index = groups
+                .iter()
+                .position(|group| document::id_of(group) == group_id)
+                .ok_or_else(|| no_group(group_id))?;
+            move_in(groups, index, *direction);
+        }
+        Edit::RemoveGroup { group_id } => {
+            let groups = groups_mut(&mut document)?;
+            let index = groups
+                .iter()
+                .position(|group| document::id_of(group) == group_id)
+                .ok_or_else(|| no_group(group_id))?;
+            groups.remove(index);
+            if groups.is_empty() {
+                object(&mut document)?.remove("groups");
+            }
+            for rule in rules_mut(&mut document)?.iter_mut().filter_map(Value::as_object_mut) {
+                if rule.get("group").and_then(Value::as_str) == Some(group_id.as_str()) {
+                    rule.remove("group");
+                }
+            }
+        }
     }
     Ok(Applied { document, new_id })
 }
@@ -343,8 +527,23 @@ fn reference_list<'a>(document: &'a mut Value, reference_id: &str) -> Result<(&'
     Err(no_reference(reference_id))
 }
 
+fn groups_mut(document: &mut Value) -> Result<&mut Vec<Value>, String> {
+    let root = object(document)?;
+    if !matches!(root.get("groups"), Some(Value::Array(_))) {
+        root.insert("groups".to_string(), Value::Array(Vec::new()));
+    }
+    match root.get_mut("groups") {
+        Some(Value::Array(groups)) => Ok(groups),
+        _ => Err("the Constitution has no groups list".to_string()),
+    }
+}
+
 fn no_rule(rule_id: &str) -> String {
     format!("the Constitution has no rule {rule_id}")
+}
+
+fn no_group(group_id: &str) -> String {
+    format!("the Constitution has no group {group_id}")
 }
 
 fn no_reference(reference_id: &str) -> String {
@@ -441,6 +640,24 @@ fn next_rule_id(document: &Value) -> String {
     let mut number = highest + 1;
     loop {
         let id = format!("C{number:02}");
+        if !used.contains(&id.as_str()) {
+            return id;
+        }
+        number += 1;
+    }
+}
+
+/// `G{nn}` one past the highest `G` number in use, never an id in use.
+fn next_group_id(document: &Value) -> String {
+    let used: Vec<&str> = document::groups(document).iter().map(document::id_of).collect();
+    let highest = used
+        .iter()
+        .filter_map(|id| id.strip_prefix('G').and_then(|n| n.parse::<u32>().ok()))
+        .max()
+        .unwrap_or(0);
+    let mut number = highest + 1;
+    loop {
+        let id = format!("G{number:02}");
         if !used.contains(&id.as_str()) {
             return id;
         }

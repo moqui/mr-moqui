@@ -30,8 +30,16 @@ A rule's optional keys:
 
 The shipped default holds on C02 (choice), C03 (privacy), C05 (truth) and C07 (failure) and notes the other nine; it
 has `dev` notes on C05 and C07 and a `sales` note on C11. A document with no groups, levels or notes is valid and reads
-as it did before these keys existed, so a customized copy of an older default keeps holding on every rule. These keys
-are edited in the JSON tab; the Edit tab's forms keep them as they are.
+as it did before these keys existed, so a customized copy of an older default keeps holding on every rule. The Edit
+tab edits them (a rule's Group and level, the Groups box, a rule's Application notes), as BOSS's Admin › Settings ›
+Constitution does for an organization's document; the edits are `setRuleOptions`, `setApplication`,
+`removeApplication`, `addGroup` (a new group takes the next unused `G01`), `setGroupTitle`, `moveGroup` and
+`removeGroup` (its rules stay, under no group). Moving a group changes only the list: a heading is read where a rule
+names another group than the rule before it.
+
+Readers see the groups as headings and each rule's level as a badge (Hold or Note), with what the two mean said once
+above the rules; the reading service (`get#Constitution`, `get#ConstitutionSnapshot`) gives `groupList` and each rule's
+`groupId` and `enforcement` (`hold` for a rule that names none), and an editor also each rule's `applicationList`.
 
 Keys the code does not know are kept through every edit. A text resolves field by field: the exact locale, then its
 base language (`es_MX` reads `es`), then the default locale. A reference URL is `https://` (no credentials) or a path on
@@ -118,7 +126,8 @@ the section a new run would get.
 ## Reading and references
 
 - **System › Constitution** (`runtime/components/base/tools/screen/System/Constitution/`): Rules (read, Customize,
-  Reset), Edit (per language: the document's texts, rules, a rule's references, the languages), Agent Prompt, JSON
+  Reset), Edit (per language: the document's texts, rules with their group and level, the groups, a rule's references
+  and application notes, the languages), Agent Prompt, JSON
   (download, check, save) and Origins. Its parts are `tools/template/ConstitutionParts.xml`.
 - **The Assist drawer** has Constitution / Rules in its header menu: the rules of the active run, labeled as such,
   else the rules that apply now, with a reading language and Back to conversation (the draft and the thread's scroll

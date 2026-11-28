@@ -1,8 +1,9 @@
 // The instance's Constitution (docs/ai/Constitution.md; org.moqui.admin.ConstitutionServices): a store needs the hash the
 // document was read at and the sealed ADMIN_CONSTITUTION_GLOBAL permission, and leaves the file as it was when refused;
 // customize, edit and reset move the global document between the shipped default and the instance's own; the trusted
-// reference origins are exact https origins; System › Constitution › Rules renders once in qvt and once in tui (it has a
-// template of each). Organization documents are Mantle's (mr-mantle test/party/Constitution.spec.js).
+// reference origins are exact https origins; a rule's group and level, its notes and the groups are edits refused by
+// rule; System › Constitution › Rules renders once in qvt and once in tui (it has a template of each), Edit once in
+// qvt. Organization documents are Mantle's (mr-mantle test/party/Constitution.spec.js).
 // Run: ./moq test tools --spec Constitution
 const ADMIN = "org.moqui.admin.ConstitutionServices"
 // a user in no group, the spec's own: the framework ships no such user (john.doe is in ADMIN)
@@ -16,10 +17,10 @@ function call(name, params) {
     ec.message.clearErrors()
     return Object.assign({}, out, {errors})
 }
-function render(path, mode) {
+function render(path, mode, params) {
     let test = ec.screen.makeTest().rootScreen(systemRoot).renderMode(mode)
     if (mode === "qvt") test = test.withStaticData()
-    const str = test.render(path, {lastStandalone: "-2"}, null)
+    const str = test.render(path, Object.assign({lastStandalone: "-2"}, params || {}), null)
     const output = String(str.output || "")
     ec.message.clearErrors()
     return {errors: str.errorMessages.join(" | "), output}
@@ -96,6 +97,35 @@ feature("customize, edit and reset move the global document between the instance
         !devPreview.promptText.includes("\nsales: ")
         reset.errors == ""
         after.source == "shipped" && after.customized == "N" && after.ruleCount == 13
+    }
+})
+
+feature("a rule's group and level, its application notes and the groups are edits of the document, refused by rule", {
+    when() {
+        const doc = global().documentText
+        const edit = (documentText, operation, params) => call(`${ADMIN}.edit#ConstitutionDocument`, Object.assign({documentText, operation}, params))
+        const group = edit(doc, "addGroup", {locale: "en", title: "Agents' own"})
+        const options = edit(group.documentText, "setRuleOptions", {ruleId: "C04", groupId: group.newId, enforcement: "hold"})
+        const unknown = edit(options.documentText, "setRuleOptions", {ruleId: "C04", groupId: "G99"})
+        const note = edit(options.documentText, "setApplication", {ruleId: "C04", domain: "support", locale: "en", text: "Answer an upset customer calmly."})
+        const notDefault = edit(options.documentText, "setApplication", {ruleId: "C04", domain: "support", locale: "es", text: "Responde con calma."})
+        const preview = call(`${ADMIN}.preview#ConstitutionPrompt`, {documentText: note.documentText, locale: "en", domains: "support"})
+        const removed = edit(note.documentText, "removeGroup", {groupId: group.newId})
+        // the Edit screen once, as an editor sees it: its rules with their group and level, the groups and a rule's notes
+        const page = render("Constitution/Edit", "qvt", {ruleId: "C05"})
+        return {group, options, unknown, note, notDefault, preview, removed, page}
+    },
+    then({group, options, unknown, note, notDefault, preview, removed, page}) {
+        group.errors == "" && group.newId == "G01" && options.errors == "" && options.errorList.length == 0
+        unknown.errors.includes("no group G99")
+        note.errors == "" && notDefault.errors.includes("default locale")
+        // a group the rule names where the rule before it is in another group is a heading again
+        preview.promptText.includes("### Agents' own\n\nC04 — Meet distress without passing it on. [hold]\n")
+        preview.promptText.includes("\nsupport: Answer an upset customer calmly.\n")
+        removed.errors == "" && !JSON.parse(removed.documentText).rules.some((rule) => rule.group == group.newId)
+        page.errors == ""
+        page.output.includes("Group and level") && page.output.includes("Equal standing and choice")
+        page.output.includes("Application notes of C05") && page.output.includes("Reproduce a reported bug")
     }
 })
 

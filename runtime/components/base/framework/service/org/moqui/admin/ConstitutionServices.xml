@@ -104,9 +104,12 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="edit" noun="ConstitutionDocument" type="rust"
             location="moqui_llm::constitution::services::edit_constitution_document" transaction="ignore">
         <description>One edit of documentText, nothing stored: setDocumentText, setDefaultLocale, addRule, setRuleText,
-            removeRule, moveRule, addReference, setReference, removeReference, moveReference or removeLocale. Text is set
-            in one locale; a text given empty removes that translation (not the default locale's). New rules and
-            references get ids not used yet; nothing is renumbered. Out the new document, the id of what was added, and
+            removeRule, moveRule, addReference, setReference, removeReference, moveReference, removeLocale; a rule's
+            group and level (setRuleOptions: groupId and enforcement, the same in every language, an empty value
+            removing it), its application notes (setApplication with domain and text, removeApplication), and the
+            groups (addGroup, setGroupTitle, moveGroup, removeGroup, which leaves its rules under no group). Text is set
+            in one locale; a text given empty removes that translation (not the default locale's). New rules,
+            references and groups get ids not used yet; nothing is renumbered. Out the new document, the id of what was added, and
             its problems. An unknown operation or a missing rule or reference is an error.</description>
         <in-parameters>
             <parameter name="documentText" required="true" allow-html="any"/>
@@ -120,6 +123,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="description" allow-html="any"/>
             <parameter name="instructions" allow-html="any"/>
             <parameter name="url"/>
+            <parameter name="groupId"/>
+            <parameter name="enforcement"><description>hold or note; empty removes the rule's level</description></parameter>
+            <parameter name="domain"><description>An application note's domain, such as dev</description></parameter>
+            <parameter name="text" allow-html="any"><description>An application note's text in locale</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="documentText"/>

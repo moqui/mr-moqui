@@ -442,6 +442,156 @@ fn edits_keep_ids_and_extension_keys() {
 }
 
 #[test]
+fn groups_levels_and_application_notes_are_edited_and_refused_by_rule() {
+    let get = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    };
+    let step = |doc: &Value, operation: &str, pairs: &'static [(&'static str, &'static str)]| {
+        Edit::from_parameters(operation, &get(pairs)).and_then(|edit| edit::apply(doc, &edit))
+    };
+    let doc = small();
+    let first = step(&doc, "addGroup", &[("title", " First things ")]).unwrap();
+    assert_eq!(first.new_id.as_deref(), Some("G01"));
+    let second = step(&first.document, "addGroup", &[("title", "Last things")]).unwrap();
+    assert_eq!(second.new_id.as_deref(), Some("G02"));
+    let titled = step(
+        &second.document,
+        "setGroupTitle",
+        &[("groupId", "G01"), ("locale", "es"), ("title", "Lo primero")],
+    )
+    .unwrap()
+    .document;
+    assert_eq!(
+        titled["groups"][0]["title"],
+        json!({"en": "First things", "es": "Lo primero"})
+    );
+    let options = step(
+        &titled,
+        "setRuleOptions",
+        &[("ruleId", "C01"), ("groupId", "G01"), ("enforcement", "note")],
+    )
+    .unwrap()
+    .document;
+    assert_eq!(
+        (
+            options["rules"][0]["group"].clone(),
+            options["rules"][0]["enforcement"].clone()
+        ),
+        (json!("G01"), json!("note"))
+    );
+    assert_eq!(document::validate(&options), Vec::new());
+    // a group the document does not have and a level that is not one are refused, and change nothing
+    assert!(step(&options, "setRuleOptions", &[("ruleId", "C01"), ("groupId", "G09")]).is_err());
+    assert!(step(
+        &options,
+        "setRuleOptions",
+        &[("ruleId", "C01"), ("enforcement", "warn")]
+    )
+    .is_err());
+    // an empty value removes the key: no level holds, no group is under no heading
+    let cleared = step(&options, "setRuleOptions", &[("ruleId", "C01"), ("enforcement", "")])
+        .unwrap()
+        .document;
+    assert!(cleared["rules"][0].get("enforcement").is_none());
+    assert_eq!(cleared["rules"][0]["group"], json!("G01"));
+
+    let noted = step(
+        &options,
+        "setApplication",
+        &[
+            ("ruleId", "C01"),
+            ("domain", "dev"),
+            ("locale", "en"),
+            ("text", "Test one."),
+        ],
+    )
+    .unwrap()
+    .document;
+    // a new domain is written in the default locale first; a domain is a lower-case token
+    assert!(step(
+        &noted,
+        "setApplication",
+        &[
+            ("ruleId", "C01"),
+            ("domain", "sales"),
+            ("locale", "es"),
+            ("text", "Vende.")
+        ]
+    )
+    .is_err());
+    assert!(step(
+        &noted,
+        "setApplication",
+        &[
+            ("ruleId", "C01"),
+            ("domain", "Sales Team"),
+            ("locale", "en"),
+            ("text", "Sell.")
+        ]
+    )
+    .is_err());
+    let translated = step(
+        &noted,
+        "setApplication",
+        &[
+            ("ruleId", "C01"),
+            ("domain", "dev"),
+            ("locale", "es"),
+            ("text", "Prueba uno."),
+        ],
+    )
+    .unwrap()
+    .document;
+    assert_eq!(
+        translated["rules"][0]["applications"]["dev"],
+        json!({"en": "Test one.", "es": "Prueba uno."})
+    );
+    assert_eq!(document::validate(&translated), Vec::new());
+    let rendered = render::prompt_section(&translated, "es", &["dev".to_string()]).text;
+    assert!(
+        rendered.contains("### Lo primero\n\nC01 — One [note]\nDo one.\ndev: Prueba uno.\n"),
+        "{rendered}"
+    );
+    // the default locale's text of a note cannot be cleared; the note is removed whole
+    assert!(step(
+        &translated,
+        "setApplication",
+        &[("ruleId", "C01"), ("domain", "dev"), ("locale", "en"), ("text", "")]
+    )
+    .is_err());
+    let unnoted = step(
+        &translated,
+        "removeApplication",
+        &[("ruleId", "C01"), ("domain", "dev")],
+    )
+    .unwrap()
+    .document;
+    assert!(unnoted["rules"][0].get("applications").is_none());
+    assert!(step(&unnoted, "removeApplication", &[("ruleId", "C01"), ("domain", "dev")]).is_err());
+
+    let moved = step(&translated, "moveGroup", &[("groupId", "G02"), ("direction", "up")])
+        .unwrap()
+        .document;
+    let order: Vec<&str> = document::groups(&moved).iter().map(document::id_of).collect();
+    assert_eq!(order, ["G02", "G01"]);
+    // removing a group leaves its rules under no group, and the last group takes the list with it
+    let removed = step(&moved, "removeGroup", &[("groupId", "G01")]).unwrap().document;
+    assert!(removed["rules"][0].get("group").is_none());
+    assert_eq!(document::validate(&removed), Vec::new());
+    let none = step(&removed, "removeGroup", &[("groupId", "G02")]).unwrap().document;
+    assert!(none.get("groups").is_none());
+    // the next group's id is never one in use, after a removal too
+    let again = step(&removed, "addGroup", &[("title", "Again")]).unwrap();
+    assert_eq!(again.new_id.as_deref(), Some("G03"));
+    assert!(step(&removed, "removeGroup", &[("groupId", "G01")]).is_err());
+}
+
+#[test]
 fn the_hash_ignores_key_order_and_the_written_text_reads_back() {
     let doc = small();
     let reordered: Value = serde_json::from_str(&serde_json::to_string(&doc).unwrap()).unwrap();
