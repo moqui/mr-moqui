@@ -41,6 +41,8 @@ use serde_json::{json, Value as Json};
 use crate::fill::{self, SheetRows};
 use crate::log::{self, LogRow};
 
+#[path = "room_displace.rs"]
+mod displace;
 #[path = "room_formats.rs"]
 mod formats;
 #[path = "room_rules.rs"]
@@ -316,7 +318,8 @@ impl Room {
 
     /// Fill the data sheets again with `rows`, keeping the overlay as it is now, and evaluate. When each data sheet
     /// keeps its columns and its number of rows, the rows are replaced in the open workbook and only what reads them is
-    /// evaluated; otherwise the workbook is made again from its stored form.
+    /// evaluated; otherwise the workbook is made again from its stored form, and the formulas taken for undo are moved
+    /// with the data as the workbook's are (`room_displace.rs`).
     ///
     /// # Errors
     ///
@@ -369,7 +372,9 @@ impl Room {
         self.sync_rule_ids();
         self.changed = None;
         self.values_only = true;
-        self.data_rows = data_rows;
+        let before = std::mem::replace(&mut self.data_rows, data_rows);
+        // the formulas taken for undo over the old rows, moved as the workbook's own were (room_displace.rs)
+        self.move_undo_formulas(&before);
         self.truncated = truncated;
         self.filled_at = Instant::now();
         Ok(())

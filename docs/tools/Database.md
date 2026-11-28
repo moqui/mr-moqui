@@ -192,13 +192,19 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   deletion or addition is taken back on that sheet, wherever others' sheets put it, and a rule an undo leaves past the
   bounds (rows put back inside a rule added since) is taken off, as a room opened anew would trim it. An added rule is taken back when no one changed it since, wherever another's rows
   moved it; a changed rule only while it is as the change left it (a formula another's rows rewrote counts as
-  changed), and a rule a deletion of rows moved only while it is as the deletion left it.
+  changed), and a rule a deletion of rows moved only while it is as the deletion left it. A refresh that changes a data
+  sheet's number of rows moves the formulas the room took for undo as it moves the workbook's own, through the engine's
+  displacement (`crates/moqui-calc/src/room_displace.rs`): an undo after it types back `=SUM(Orders!B2:B151)` where it
+  took `=SUM(Orders!B2:B101)`, and a cell of a row the refresh took away as `#REF!`, as the workbook's own formula would
+  be. A conditional format's formulas stay as taken, as the live rules do: the engine moves only the rules of the sheet
+  whose rows move, and a data sheet holds none.
 - **Unsaved edits are kept** in the log until the document is saved: they outlast a restart and everyone leaving, and
   the status line says how many there are. Save document makes a version of everything up to then; Discard takes
   every unsaved edit back, everyone's. A version saved outside CalcGrid (a definition restored, a git pull) begins the
   log again from it.
 - **Refresh** reads the data sheets again and calculates. When a data sheet has as many rows as before, its rows are
-  replaced in the open workbook and only what reads them is calculated again. **XLSX** downloads the workbook as it
+  replaced in the open workbook and only what reads them is calculated again; with another number, the workbook is made
+  again from its stored form and every formula over the data moves with the rows. **XLSX** downloads the workbook as it
   is, data and calculated values, with the document's charts as Excel charts on a sheet named Charts; a scheduled
   export holds them too.
 - **A document** (Save document, Documents) is a report definition of type `calcgrid`: the data sheets' sources,
