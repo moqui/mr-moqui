@@ -179,3 +179,206 @@ fn a_grid_value_is_a_typed_cell_and_a_source_names_its_sheet() {
     );
     assert_eq!(name(json!({})), "Data");
 }
+
+/// The values and the evaluated texts a workbook read as values shows, after its formulas are typed over them.
+fn evaluated(bytes: &[u8], name: &str) -> moqui_core::workbook::ironcalc::base::Model<'static> {
+    let (mut model, left_out) = workbook_model(bytes, name).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    model.evaluate();
+    model
+}
+
+/// plans/IronCalc-DB2.md CG5.3: an xls and an ods (`testdata/formulas.xls` and `.ods`, made from `formulas.fods` by
+/// `soffice --headless --convert-to xls formulas.fods` and `--convert-to ods`) open with their formulas, calculated by the
+/// engine: over the sheet, from another sheet, with a text; the ods's OpenFormula translated.
+#[test]
+fn an_xls_and_an_ods_open_with_their_formulas() {
+    for (name, bytes) in [
+        ("formulas.xls", &include_bytes!("testdata/formulas.xls")[..]),
+        ("formulas.ods", &include_bytes!("testdata/formulas.ods")[..]),
+    ] {
+        let model = evaluated(bytes, name);
+        assert_eq!(model.workbook.get_worksheet_names(), ["Costs", "Totals"], "{name}");
+        let value = |sheet, row, column| model.get_formatted_cell_value(sheet, row, column).unwrap();
+        let formula = |sheet, row, column| model.get_cell_formula(sheet, row, column).unwrap();
+        assert_eq!(value(0, 2, 2), "120.5", "{name}");
+        assert!(formula(0, 2, 2).is_none(), "a value is a value: {name}");
+        let total = formula(0, 4, 2).unwrap_or_default();
+        assert!(
+            total.starts_with("=SUM(") && total.contains("B2:") && total.contains("B3)"),
+            "{name}: {total}"
+        );
+        assert_eq!(value(0, 4, 2), "200.5", "{name}");
+        assert_eq!(formula(0, 5, 2).as_deref(), Some("=B4*2"), "{name}");
+        assert_eq!(value(0, 5, 2), "401", "{name}");
+        // another sheet's: the ods's translated; calamine decodes the xls's with another column (Costs!E$4), so its
+        // cells keep the file's values (calamine reads a text a formula gave as 0)
+        if name.ends_with(".ods") {
+            assert_eq!(formula(1, 1, 1).as_deref(), Some("=Costs!B4+1"));
+            assert_eq!(value(1, 1, 2), "big");
+        } else {
+            assert!(formula(1, 1, 1).is_none(), "{:?}", formula(1, 1, 1));
+            assert!(formula(1, 1, 2).is_none(), "{:?}", formula(1, 1, 2));
+        }
+        assert_eq!(value(1, 1, 1), "201.5", "{name}");
+    }
+}
+
+/// One record of an xlsb part: its type and size in seven-bit groups, then its body (MS-XLSB 2.1.4).
+fn xlsb_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
+    if kind < 0x80 {
+        out.push(u8::try_from(kind).unwrap());
+    } else {
+        out.push(u8::try_from(kind & 0x7F).unwrap() | 0x80);
+        out.push(u8::try_from(kind >> 7).unwrap());
+    }
+    let mut size = body.len();
+    loop {
+        let mut byte = u8::try_from(size & 0x7F).unwrap();
+        size >>= 7;
+        if size > 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if size == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(body);
+}
+
+fn xlsb_text(text: &str) -> Vec<u8> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut out = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
+    for unit in units {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+/// A minimal xlsb, as LibreOffice cannot write one: one sheet, Costs, with texts and numbers in A1:B3, and in B4 and B5
+/// the formulas `SUM($B$2:$B$3)` and `B4*2` as their parsed tokens (PtgArea and PtgFuncVar of SUM; PtgRef, PtgInt and
+/// PtgMul), each with the value Excel would have stored.
+fn minimal_xlsb() -> Vec<u8> {
+    let mut workbook = Vec::new();
+    let mut sheet = 0_u32.to_le_bytes().to_vec();
+    sheet.extend_from_slice(&1_u32.to_le_bytes());
+    sheet.extend(xlsb_text("rId1"));
+    sheet.extend(xlsb_text("Costs"));
+    xlsb_record(&mut workbook, 0x009C, &sheet);
+    xlsb_record(&mut workbook, 0x0090, &[]);
+    xlsb_record(&mut workbook, 0x0084, &[]);
+
+    let mut data = Vec::new();
+    let dimension: Vec<u8> = [0_u32, 4, 0, 1].iter().flat_map(|part| part.to_le_bytes()).collect();
+    xlsb_record(&mut data, 0x0094, &dimension);
+    xlsb_record(&mut data, 0x0091, &[]);
+    let cell = |column: u32| {
+        let mut body = column.to_le_bytes().to_vec();
+        body.extend_from_slice(&0_u32.to_le_bytes());
+        body
+    };
+    let formula = |body: &mut Vec<u8>, value: f64, tokens: &[u8]| {
+        body.extend_from_slice(&value.to_le_bytes());
+        body.extend_from_slice(&0_u16.to_le_bytes());
+        body.extend_from_slice(&u32::try_from(tokens.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(tokens);
+        body.extend_from_slice(&0_u32.to_le_bytes());
+    };
+    let rows: [(&str, Option<f64>); 3] = [("item", None), ("Truck", Some(120.5)), ("Van", Some(80.0))];
+    for (row, (text, number)) in (0_u32..).zip(rows) {
+        xlsb_record(&mut data, 0x0000, &row.to_le_bytes());
+        let mut label = cell(0);
+        label.extend(xlsb_text(text));
+        xlsb_record(&mut data, 0x0006, &label);
+        let mut second = cell(1);
+        match number {
+            Some(number) => {
+                second.extend_from_slice(&number.to_le_bytes());
+                xlsb_record(&mut data, 0x0005, &second);
+            }
+            None => {
+                second.extend(xlsb_text("cost"));
+                xlsb_record(&mut data, 0x0006, &second);
+            }
+        }
+    }
+    // SUM($B$2:$B$3): an area of rows 1 to 2 and column 1 (from 0), and SUM (function 4) of one argument
+    let mut sum: Vec<u8> = vec![0x25];
+    sum.extend_from_slice(&1_u32.to_le_bytes());
+    sum.extend_from_slice(&2_u32.to_le_bytes());
+    sum.extend_from_slice(&1_u16.to_le_bytes());
+    sum.extend_from_slice(&1_u16.to_le_bytes());
+    sum.extend_from_slice(&[0x22, 1, 4, 0]);
+    xlsb_record(&mut data, 0x0000, &3_u32.to_le_bytes());
+    let mut total = cell(1);
+    formula(&mut total, 200.5, &sum);
+    xlsb_record(&mut data, 0x0009, &total);
+    // B4*2: a reference to row 3, column 1, relative both ways; the integer 2; times
+    let mut twice: Vec<u8> = vec![0x24];
+    twice.extend_from_slice(&3_u32.to_le_bytes());
+    twice.extend_from_slice(&[1, 0xC0, 0x1E, 2, 0, 0x05]);
+    xlsb_record(&mut data, 0x0000, &4_u32.to_le_bytes());
+    let mut doubled = cell(1);
+    formula(&mut doubled, 401.0, &twice);
+    xlsb_record(&mut data, 0x0009, &doubled);
+    xlsb_record(&mut data, 0x0092, &[]);
+
+    let relations = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.bin"/></Relationships>"#;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("xl/workbook.bin", workbook),
+        ("xl/_rels/workbook.bin.rels", relations.as_bytes().to_vec()),
+        ("xl/worksheets/sheet1.bin", data),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// An xlsb opens with its formulas too, calculated by the engine.
+#[test]
+fn an_xlsb_opens_with_its_formulas() {
+    let model = evaluated(&minimal_xlsb(), "minimal.xlsb");
+    assert_eq!(model.workbook.get_worksheet_names(), ["Costs"]);
+    let value = |row, column| model.get_formatted_cell_value(0, row, column).unwrap();
+    assert_eq!(
+        (value(1, 1), value(2, 2), value(3, 2)),
+        ("item".into(), "120.5".into(), "80".into())
+    );
+    assert_eq!(
+        model.get_cell_formula(0, 4, 2).unwrap().as_deref(),
+        Some("=SUM($B$2:$B$3)")
+    );
+    assert_eq!(value(4, 2), "200.5");
+    assert_eq!(model.get_cell_formula(0, 5, 2).unwrap().as_deref(), Some("=B4*2"));
+    assert_eq!(value(5, 2), "401");
+}
+
+/// A formula the engine's parser does not take keeps the value the file gave, and the rest are typed.
+#[test]
+fn a_formula_the_engine_does_not_take_keeps_its_value() {
+    use moqui_core::service::spreadsheet::SheetFormula;
+    let mut model = fill::new_model("Costs").unwrap();
+    model.set_user_input(0, 1, 1, "7".to_string()).unwrap();
+    model.set_user_input(0, 2, 1, "9".to_string()).unwrap();
+    let formulas = [
+        SheetFormula {
+            row: 1,
+            column: 1,
+            text: "SUM((".to_string(),
+        },
+        SheetFormula {
+            row: 2,
+            column: 1,
+            text: "A1+1".to_string(),
+        },
+    ];
+    type_formulas(&mut model, 0, &formulas, "test", "Costs");
+    model.evaluate();
+    assert!(model.get_cell_formula(0, 1, 1).unwrap().is_none());
+    assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), "7");
+    assert_eq!(model.get_cell_formula(0, 2, 1).unwrap().as_deref(), Some("=A1+1"));
+    assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), "8");
+}

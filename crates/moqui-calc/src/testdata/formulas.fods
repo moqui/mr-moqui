@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+ <office:body>
+  <office:spreadsheet>
+   <table:table table:name="Costs">
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>item</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>cost</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>Truck</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="120.5"><text:p>120.5</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>Van</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="80"><text:p>80</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>Total</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=SUM([.B2:.B3])" office:value-type="float" office:value="200.5"><text:p>200.5</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>Twice</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=[.B4]*2" office:value-type="float" office:value="401"><text:p>401</text:p></table:table-cell>
+    </table:table-row>
+   </table:table>
+   <table:table table:name="Totals">
+    <table:table-row>
+     <table:table-cell table:formula="of:=[$Costs.B4]+1" office:value-type="float" office:value="201.5"><text:p>201.5</text:p></table:table-cell>
+     <table:table-cell table:formula="of:=IF([$Costs.B2]&gt;100;&quot;big&quot;;&quot;small&quot;)" office:value-type="string" office:string-value="big"><text:p>big</text:p></table:table-cell>
+    </table:table-row>
+   </table:table>
+  </office:spreadsheet>
+ </office:body>
+</office:document>

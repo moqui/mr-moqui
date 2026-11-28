@@ -699,7 +699,8 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
 /// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an xls or ods
 /// book whole when it opens), each value in its own cell: a sheet's rows start at its used area's first column, which
 /// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
-/// the answer's second part; the workbook is refused only when no sheet could be read.
+/// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xls, xlsb
+/// or ods sheet are then typed over its values ([`type_formulas`]), so the engine calculates them; no style is read.
 pub(crate) fn workbook_model(
     bytes: &[u8],
     name: &str,
@@ -710,14 +711,16 @@ pub(crate) fn workbook_model(
     match workbook::open_xlsx(bytes, name) {
         Ok(model) => Ok((model, Vec::new())),
         Err(engine_error) => {
-            let sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
+            let mut sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
             let mut writer = workbook::WorkbookWriter::new()?;
             let plain = writer.style(&workbook::CellStyle::default());
             let zone = moqui_core::l10n::time_zone();
             let mut left_out = Vec::new();
             let mut first_refusal = None;
             let mut written = 0_usize;
-            for (sheet_name, read) in sheets {
+            // each sheet's formulas, typed once the values are a model
+            let mut formulas = Vec::new();
+            while let Some((sheet_name, read)) = sheets.next() {
                 let data = match read {
                     Ok(data) => data,
                     Err(err) => {
@@ -751,14 +754,76 @@ pub(crate) fn workbook_model(
                     }
                 }
                 writer.fit_columns(sheet)?;
+                // a pass of their own; a sheet whose formulas do not read keeps its values (AGENTS.md failure tolerance)
+                match sheets.formulas(&data.sheet_name) {
+                    Ok(found) if !found.is_empty() => formulas.push((sheet, data.sheet_name.clone(), found)),
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::error!(workbook = name, sheet = %data.sheet_name, error = %err, "The formulas of a sheet could not be read; it opens with its values");
+                    }
+                }
             }
             if written == 0 {
                 if let Some(refusal) = first_refusal {
                     return Err(Error::new(refusal));
                 }
             }
-            Ok((writer.into_model()?, left_out))
+            let mut model = writer.into_model()?;
+            for (sheet, sheet_name, found) in formulas {
+                type_formulas(&mut model, sheet, &found, name, &sheet_name);
+            }
+            Ok((model, left_out))
         }
+    }
+}
+
+/// Type each formula of a sheet read as values over its cell (`=` and the text), as a person would; one the engine's
+/// parser does not take keeps the value the file gave (an xls formula calamine did not decode is already left out). The
+/// ones kept as values are counted in one line of the log.
+fn type_formulas(
+    model: &mut moqui_core::workbook::ironcalc::base::Model<'static>,
+    sheet: usize,
+    formulas: &[moqui_core::service::spreadsheet::SheetFormula],
+    workbook_name: &str,
+    sheet_name: &str,
+) {
+    use moqui_core::workbook::ironcalc::base::expressions::parser::{new_parser_english, Node};
+    use moqui_core::workbook::ironcalc::base::expressions::types::CellReferenceRC;
+    let Ok(index) = u32::try_from(sheet) else { return };
+    let mut parser = new_parser_english(
+        model.workbook.get_worksheet_names(),
+        model.workbook.get_defined_names_with_scope(),
+        model.workbook.tables.clone(),
+    );
+    let mut kept = 0_usize;
+    for formula in formulas {
+        let (Ok(row), Ok(column)) = (i32::try_from(formula.row), i32::try_from(formula.column)) else {
+            kept += 1;
+            continue;
+        };
+        let context = CellReferenceRC {
+            sheet: sheet_name.to_string(),
+            row,
+            column,
+        };
+        if matches!(parser.parse(&formula.text, &context), Node::ParseErrorKind { .. }) {
+            kept += 1;
+            continue;
+        }
+        if model
+            .set_user_input(index, row, column, format!("={}", formula.text))
+            .is_err()
+        {
+            kept += 1;
+        }
+    }
+    if kept > 0 {
+        tracing::warn!(
+            workbook = workbook_name,
+            sheet = sheet_name,
+            kept,
+            "Formulas of a sheet the engine does not take open as their values"
+        );
     }
 }
 

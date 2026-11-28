@@ -127,11 +127,17 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
   profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods, and an xlsx the engine does not
-  take, open as values; a sheet of one that cannot be read (or spans more than 10 million cells) is left out, logged
-  and named to the opener, and the file is refused only when no sheet can be read. The sheets are written into the
-  workbook one at a time; an xlsx or xlsb sheet is also read from the file only then, while an xls or ods file is
-  parsed whole when it opens.
+  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods opens as its values with its formulas
+  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xls's and an xlsb's where
+  calamine decodes them as the file has them (not one it cannot decode, nor one that names another sheet, which
+  calamine 0.38 writes with another column, nor an xlsb area with relative columns), and an ods's OpenFormula
+  (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`; a reference across sheets or to another file is not);
+  a cell whose formula is not taken keeps the file's value, as one the engine's parser does not take does, counted in
+  the log. An xlsx the engine does not take opens as values. A
+  sheet that cannot be read (or spans more than 10 million cells) is left out, logged and named to the opener, and the
+  file is refused only when no sheet can be read; a sheet whose formulas cannot be read opens with its values. The
+  sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
+  while an xls or ods file is parsed whole when it opens.
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
