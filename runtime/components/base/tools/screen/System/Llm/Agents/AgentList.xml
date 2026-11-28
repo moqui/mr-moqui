@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The agents, with what each serves and what bounds it; a new agent by its id and name, then its detail. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Agents" default-menu-index="1">
+
+    <transition name="agentDetail"><default-response url="../AgentDetail"/></transition>
+    <transition name="createAgent"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"
+            in-map="{agentId: agentId, agentName: agentName, description: description}"/>
+        <default-response url="../AgentDetail" parameter-map="{agentId: agentId}"/>
+        <error-response url="."/></transition>
+
+    <widgets>
+        <container-dialog id="CreateAgentDialog" button-text="New agent" icon="sym_o_add" type="primary" width="640" title="New agent">
+            <label text="An agent is drawer-only until its surfaces name others, and has no role group, model or budgets of its own until you set them on its page." type="p"/>
+            <form-single name="CreateAgent" transition="createAgent">
+                <field name="agentId"><default-field title="Agent ID" tooltip="A letter, then letters, digits, _ and -; it cannot change later"><text-line size="20"/></default-field></field>
+                <field name="agentName"><default-field title="Name"><text-line size="40"/></default-field></field>
+                <field name="description"><default-field tooltip="What it is for, as the agent picker and its A2A card show it"><text-line size="60"/></default-field></field>
+                <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+            </form-single>
+        </container-dialog>
+        <form-list name="AgentList" list="agentList" skip-form="true" header-dialog="true" select-columns="true">
+            <entity-find entity-name="moqui.agent.AgentDefinition" list="agentList">
+                <search-form-inputs default-order-by="agentId"/>
+                <select-field field-name="agentId,agentName,surfaces,featureId,tier,roleGroupId,runAsUserId,canvasDialects,constitutionDomains,isSystem,disabled"/></entity-find>
+            <field name="agentId"><header-field title="Agent" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="agentDetail" text="${agentId}" link-type="anchor"/></default-field></field>
+            <field name="agentName"><header-field title="Name" show-order-by="true"><text-find size="12" hide-options="true"/></header-field>
+                <default-field><display/></default-field></field>
+            <field name="surfaces"><header-field title="Surfaces"/><default-field><display text="${surfaces || 'drawer,tui'}"/></default-field></field>
+            <field name="model"><header-field title="Model"/><default-field>
+                <display text="${[featureId, tier].filter((part) => part).join(' · ') || 'default'}"/></default-field></field>
+            <field name="roleGroupId"><header-field title="Role group"/><default-field>
+                <display-entity entity-name="moqui.security.UserGroup" key-field-name="userGroupId" text="${description ?? userGroupId}"/></default-field></field>
+            <field name="runAsUserId"><header-field title="Runs as"/><default-field>
+                <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
+            <field name="canvasDialects"><header-field title="Canvas"/><default-field><display text="${canvasDialects || 'openui'}"/></default-field></field>
+            <field name="constitutionDomains"><header-field title="Domains"/><default-field><display/></default-field></field>
+            <field name="isSystem"><header-field title="Shipped"/><default-field><display/></default-field></field>
+            <field name="disabled"><header-field title="Disabled"/><default-field><display/></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+            <columns type="mobile"><column><field-ref name="agentId"/><field-ref name="agentName"/></column>
+                <column><field-ref name="surfaces"/><field-ref name="disabled"/></column></columns>
+        </form-list>
+    </widgets>
+</screen>

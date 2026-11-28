@@ -26,6 +26,7 @@
 //! engine's background work on a booted server.
 
 pub mod a2a;
+mod agent_admin;
 pub mod ai_task;
 pub mod approval;
 pub mod assist;

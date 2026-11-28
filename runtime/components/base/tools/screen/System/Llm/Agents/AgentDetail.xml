@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- One agent: what it is and serves, its model, what bounds it (its role group, which its authority is the user's
+    intersected with, the tool policies and the budgets), the account its jobs, triggers and chat replies act as, its
+    canvas dialects and Constitution domains. Saved through store#AgentDefinition with the stamp it was read at. A
+    shipped agent (isSystem) can be changed; loading the seed again puts its shipped values back. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Agent" default-menu-index="2" default-menu-include="false">
+
+    <parameter name="agentId" required="true"/>
+
+    <transition name="storeAgent"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"/>
+        <default-response url="." parameter-map="{agentId: agentId}"/>
+        <error-response url="."/></transition>
+    <transition name="setDisabled"><service-call name="org.moqui.agent.AgentAdminServices.store#AgentDefinition"
+            in-map="{agentId: agentId, disabled: disabled, lastUpdatedStamp: lastUpdatedStamp}"/>
+        <default-response url="." parameter-map="{agentId: agentId}"/>
+        <error-response url="."/></transition>
+    <transition-include name="getUserList" location="component://tools/template/UserChoiceTransitions.xml"/>
+    <!-- the user groups a role group is chosen from, by id or description -->
+    <transition name="getGroupList">
+        <actions>
+            <entity-find entity-name="moqui.security.UserGroup" list="groupList" limit="20">
+                <econditions combine="or">
+                    <econdition field-name="userGroupId" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
+                    <econdition field-name="description" operator="like" value="%${term ?? ''}%" ignore-case="true"/>
+                </econditions>
+                <order-by field-name="userGroupId"/>
+            </entity-find>
+            <script>ec.web.sendJsonResponse(groupList.map((group) => ({value: group.userGroupId, label: (group.description || group.userGroupId) + ' [' + group.userGroupId + ']'})))</script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="promptPreview"><default-response url="../../PromptPreview" parameter-map="{agentId: agentId}"/></transition>
+    <transition name="toolPolicies"><default-response url="../../Tools/Policies" parameter-map="{agentId: agentId}"/></transition>
+
+    <actions>
+        <entity-find-one entity-name="moqui.agent.AgentDefinition" value-field="agent"/>
+        <set field="recordFound" from="agent != null"/>
+    </actions>
+    <widgets>
+        <section name="NotFoundSection" condition="!recordFound"><widgets>
+            <label text="There is no agent ${agentId}." type="p"/>
+            <link url="../AgentList" text="All agents"/>
+        </widgets></section>
+        <section name="AgentSection" condition="recordFound"><widgets>
+            <container-box id="AgentBox"><box-header title="Agent ${agentId}: ${agent.agentName ?? ''}"/><box-toolbar>
+                <link url="promptPreview" text="Prompt preview" icon="sym_o_preview"/>
+                <link url="toolPolicies" text="Tool policies" icon="sym_o_policy"/>
+                <link url="setDisabled" text="Disable" icon="sym_o_block" btn-type="danger" condition="agent.disabled != 'Y'"
+                        confirmation="Disable agent ${agentId}? Its running and paused runs end at their next step, and no new run starts."
+                        parameter-map="{disabled: 'Y', lastUpdatedStamp: agent.lastUpdatedStamp}"/>
+                <link url="setDisabled" text="Enable" icon="sym_o_check_circle" condition="agent.disabled == 'Y'"
+                        parameter-map="{disabled: 'N', lastUpdatedStamp: agent.lastUpdatedStamp}"/>
+            </box-toolbar><box-body>
+                <label text="Shipped with the framework or a component: you can change it here, and loading the seed data again puts its shipped values back." type="p" style="text-grey-8" condition="agent.isSystem == 'Y'"/>
+                <label text="Disabled: it starts no runs." type="p" style="text-warning" condition="agent.disabled == 'Y'"/>
+                <form-single name="EditAgent" map="agent" transition="storeAgent">
+                    <field name="agentId"><default-field><hidden/></default-field></field>
+                    <field name="lastUpdatedStamp"><default-field><hidden/></default-field></field>
+                    <field name="agentName"><default-field title="Name"><text-line size="40"/></default-field></field>
+                    <field name="description"><default-field tooltip="What it is for, as the agent picker and its A2A card show it"><text-area rows="2" cols="80"/></default-field></field>
+                    <field name="instructions"><default-field title="Instructions" tooltip="Markdown every run of the agent gets after the Constitution; when empty, the file of Instructions location"><text-area rows="8" cols="100"/></default-field></field>
+                    <field name="instructionsLocation"><default-field title="Instructions location" tooltip="A component's Markdown file, such as component://dev-aide/prompt/dev.md; used when Instructions is empty"><text-line size="60"/></default-field></field>
+                    <field name="surfaces"><default-field title="Surfaces" tooltip="Comma separated: drawer, chat, a2a, mcp, job, tui; empty is drawer and tui"><text-line size="40"/></default-field></field>
+                    <field name="startPath"><default-field title="Start path" tooltip="The screen a headless session starts on, such as /apps"><text-line size="40"/></default-field></field>
+                    <field name="featureId"><default-field title="Feature" tooltip="The model binding it uses (System › LLM › Models), such as assist; empty uses the tier"><text-line size="20"/></default-field></field>
+                    <field name="tier"><default-field title="Tier" tooltip="The model tier when no feature binding fixes the model">
+                        <drop-down allow-empty="true"><option key="fast"/><option key="balanced"/><option key="thorough"/></drop-down></default-field></field>
+                    <field name="reasoningLevel"><default-field title="Reasoning">
+                        <drop-down allow-empty="true"><option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
+                    <field name="localOnly"><default-field title="Local models only" tooltip="Use only endpoints marked local">
+                        <drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+                    <field name="roleGroupId"><default-field title="Role group" tooltip="Its authority is the user's intersected with this group's, and its tool policies">
+                        <drop-down allow-empty="true"><dynamic-options transition="getGroupList" server-search="true" min-length="0"/></drop-down></default-field></field>
+                    <field name="runAsUserId"><default-field title="Runs as" tooltip="The account its jobs and triggers act as; another than yours needs ADMIN_LOGIN_AS">
+                        <drop-down allow-empty="true"><dynamic-options transition="getUserList" server-search="true" min-length="2"/></drop-down></default-field></field>
+                    <field name="chatUserId"><default-field title="Chat member" tooltip="The service account that is the agent in chat rooms; another than yours needs ADMIN_LOGIN_AS">
+                        <drop-down allow-empty="true"><dynamic-options transition="getUserList" server-search="true" min-length="2"/></drop-down></default-field></field>
+                    <field name="maxSteps"><default-field title="Steps a run"><text-line size="6"/></default-field></field>
+                    <field name="maxToolCalls"><default-field title="Tool calls a run"><text-line size="6"/></default-field></field>
+                    <field name="maxTokens"><default-field title="Tokens a run"><text-line size="10"/></default-field></field>
+                    <field name="maxCost"><default-field title="Cost a run"><text-line size="8"/></default-field></field>
+                    <field name="maxRunSeconds"><default-field title="Seconds a run"><text-line size="6"/></default-field></field>
+                    <field name="requireSkill"><default-field title="Skills always loaded" tooltip="Comma separated skill names"><text-line size="40"/></default-field></field>
+                    <field name="canvasDialects"><default-field title="Canvas dialects" tooltip="Comma separated: openui, vue-sfc (and the developer dialects on a dev instance); empty is openui. Vue SFC runs code the agent writes as the user: keep it off for an agent that reads content other people wrote."><text-line size="40"/></default-field></field>
+                    <field name="constitutionDomains"><default-field title="Constitution domains" tooltip="Comma separated kinds of work, such as dev or sales: the agent reads the Constitution's application notes for them"><text-line size="40"/></default-field></field>
+                    <field name="exposeA2a"><default-field title="Offered over A2A">
+                        <drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+                    <field name="exposeMcp"><default-field title="Offered over MCP">
+                        <drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
+                    <field name="a2aSkillsJson"><default-field title="A2A card skills" tooltip="A JSON list of the skills its A2A card names"><text-area rows="3" cols="80"/></default-field></field>
+                    <field name="isSystem"><default-field><ignored/></default-field></field>
+                    <field name="disabled"><default-field><ignored/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    <field-layout>
+                        <field-row><field-ref name="agentName"/><field-ref name="surfaces"/></field-row>
+                        <field-ref name="description"/>
+                        <field-ref name="instructions"/>
+                        <field-ref name="instructionsLocation"/>
+                        <field-row><field-ref name="featureId"/><field-ref name="tier"/></field-row>
+                        <field-row><field-ref name="reasoningLevel"/><field-ref name="localOnly"/></field-row>
+                        <field-row><field-ref name="roleGroupId"/><field-ref name="startPath"/></field-row>
+                        <field-row><field-ref name="runAsUserId"/><field-ref name="chatUserId"/></field-row>
+                        <field-row><field-ref name="maxSteps"/><field-ref name="maxToolCalls"/></field-row>
+                        <field-row><field-ref name="maxTokens"/><field-ref name="maxCost"/></field-row>
+                        <field-row><field-ref name="maxRunSeconds"/><field-ref name="requireSkill"/></field-row>
+                        <field-row><field-ref name="canvasDialects"/><field-ref name="constitutionDomains"/></field-row>
+                        <field-row><field-ref name="exposeA2a"/><field-ref name="exposeMcp"/></field-row>
+                        <field-ref name="a2aSkillsJson"/>
+                        <field-ref name="submitButton"/>
+                    </field-layout>
+                </form-single>
+            </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>

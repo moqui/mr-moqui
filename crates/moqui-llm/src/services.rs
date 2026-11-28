@@ -56,6 +56,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_agent_approval)?;
     rust_service!(map, abandon_agent_handoff)?;
     rust_service!(map, store_tool_exposure)?;
+    super::agent_admin::register(map)?;
     super::chat::register(map)?;
     super::trigger::register(map)?;
     super::gateway::register(map)?;

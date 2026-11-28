@@ -1,0 +1,389 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! `store#AgentDefinition` (plans/LLM-A2A-Assist2.md AS4; docs/ai/Assist.md "Agents"): an agent made or changed by an
+//! administrator, each field checked as the runtime reads it ([`crate::run::AgentDef::of`]), so a row the editor stores
+//! is one the runs use as written. Two fields carry authority and are checked as such: the user an agent's jobs and
+//! triggers run as and its chat member act as another account (a trigger may run as any agent's service user), so
+//! naming one other than yourself needs `ADMIN_LOGIN_AS` and an account holding nothing you lack, as Login as and a git
+//! sync allow; and `instructionsLocation` is read into the prompt, so it is a component's Markdown file, never another
+//! location.
+
+use std::collections::BTreeMap;
+
+use moqui_lib::error::Error;
+use moqui_lib::object::{is_empty, to_plain_string, Value};
+
+use moqui_core::context::ExecutionContext;
+use moqui_core::entity::EntityFacade;
+use moqui_core::llm_hooks::RustServiceFn;
+use moqui_core::rust_service;
+
+use crate::conf::{ReasoningLevel, Tier};
+use crate::prompt::Surface;
+use crate::text_of;
+
+const AGENT: &str = "moqui.agent.AgentDefinition";
+
+/// The fields an administrator sets; `agentId` is the key and `isSystem` is the seed's.
+pub(crate) const FIELDS: &[&str] = &[
+    "agentName",
+    "description",
+    "instructions",
+    "instructionsLocation",
+    "roleGroupId",
+    "runAsUserId",
+    "chatUserId",
+    "featureId",
+    "tier",
+    "reasoningLevel",
+    "surfaces",
+    "startPath",
+    "maxSteps",
+    "maxToolCalls",
+    "maxTokens",
+    "maxCost",
+    "maxRunSeconds",
+    "localOnly",
+    "requireSkill",
+    "canvasDialects",
+    "constitutionDomains",
+    "exposeA2a",
+    "exposeMcp",
+    "a2aSkillsJson",
+    "disabled",
+];
+
+pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
+    rust_service!(map, store_agent_definition)?;
+    Ok(())
+}
+
+type Parameters = BTreeMap<String, Value>;
+type Out = Result<BTreeMap<String, Value>, Error>;
+
+fn add_error(text: impl Into<String>) {
+    let text = text.into();
+    ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
+}
+
+fn add_warning(text: impl Into<String>) {
+    let text = text.into();
+    ExecutionContext::with_current(|ctx| ctx.message().add_message_typed(text, "warning"));
+}
+
+/// A comma list, each name trimmed, empty ones left out, each once in its first place.
+fn list_of(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 60
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Whether `id` can name a new agent: a letter, then letters, digits, `_` and `-`, at most 60.
+pub(crate) fn is_agent_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_alphabetic()) && is_token(id) && !id.contains('.')
+}
+
+/// The stored text of `field` from what an administrator wrote, as the runtime will read it, or why it is refused.
+/// An empty text is no value (the field's default). The checks that need the database (the role group and the users
+/// exist, who may name a user) are [`store_agent_definition`]'s.
+///
+/// # Errors
+///
+/// Returns a message naming the field and the value refused.
+pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let positive = |text: &str| {
+        text.parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .map(|n| n.to_string())
+            .ok_or_else(|| format!("{field} is a whole number above 0, not {text}"))
+    };
+    let flag = |text: &str| match text {
+        "Y" | "N" => Ok(text.to_string()),
+        _ => Err(format!("{field} is Y or N, not {text}")),
+    };
+    let value = match field {
+        "surfaces" => {
+            let mut names = Vec::new();
+            for name in list_of(text) {
+                let surface = Surface::parse(name)
+                    .ok_or_else(|| format!("{name} is not a surface: drawer, chat, a2a, mcp, job or tui"))?;
+                if !names.contains(&surface.as_str()) {
+                    names.push(surface.as_str());
+                }
+            }
+            names.join(",")
+        }
+        "tier" => Tier::parse(text)
+            .ok_or_else(|| format!("{text} is not a tier: fast, balanced or thorough"))?
+            .as_str()
+            .to_string(),
+        "reasoningLevel" => ReasoningLevel::parse(text)
+            .ok_or_else(|| format!("{text} is not a reasoning level"))?
+            .as_str()
+            .to_string(),
+        "canvasDialects" => {
+            let names = list_of(text);
+            if let Some(unknown) = names.iter().find(|name| crate::ui::dialect(name).is_none()) {
+                let known: Vec<&str> = crate::ui::dialects().iter().map(|dialect| dialect.name()).collect();
+                return Err(format!(
+                    "{unknown} is not a canvas dialect of this server: {}",
+                    known.join(", ")
+                ));
+            }
+            names.join(",")
+        }
+        "constitutionDomains" => {
+            let names = list_of(text);
+            if let Some(bad) = names
+                .iter()
+                .find(|name| !crate::constitution::document::is_domain(name))
+            {
+                return Err(format!(
+                    "{bad} is not a domain: lower-case letters, digits and -, starting with a letter"
+                ));
+            }
+            names.join(",")
+        }
+        "requireSkill" => {
+            let names = list_of(text);
+            if let Some(bad) = names.iter().find(|name| !is_token(name)) {
+                return Err(format!("{bad} is not a skill name"));
+            }
+            names.join(",")
+        }
+        "maxSteps" | "maxToolCalls" | "maxTokens" | "maxRunSeconds" => positive(text)?,
+        "maxCost" => {
+            let cost: f64 = text.parse().map_err(|_| format!("maxCost is an amount, not {text}"))?;
+            if !cost.is_finite() || cost <= 0.0 {
+                return Err(format!("maxCost is an amount above 0, not {text}"));
+            }
+            text.to_string()
+        }
+        "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" => flag(text)?,
+        "startPath" => {
+            let plain = text.starts_with('/')
+                && !text.starts_with("//")
+                && !text
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or(text)
+                    .split('/')
+                    .any(|part| part == "..")
+                && !text.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\');
+            if !plain {
+                return Err(format!("startPath is a path on this server such as /apps, not {text}"));
+            }
+            text.to_string()
+        }
+        "instructionsLocation" => {
+            // read into every prompt of the agent: a component's Markdown file, never a file or database location
+            let plain = text.starts_with("component://")
+                && text.ends_with(".md")
+                && !text.split('/').any(|part| part == ".." || part == ".")
+                && !text.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\');
+            if !plain {
+                return Err(format!(
+                    "instructionsLocation is a component's Markdown file (component://name/prompt/file.md), not {text}"
+                ));
+            }
+            text.to_string()
+        }
+        "a2aSkillsJson" => {
+            let parsed: serde_json::Value =
+                serde_json::from_str(text).map_err(|error| format!("a2aSkillsJson is not JSON: {error}"))?;
+            if !parsed.is_array() {
+                return Err("a2aSkillsJson is a JSON list of the agent card's skills".to_string());
+            }
+            text.to_string()
+        }
+        "roleGroupId" | "runAsUserId" | "chatUserId" | "featureId" => {
+            if !is_token(text) {
+                return Err(format!("{field} is an id, not {text}"));
+            }
+            text.to_string()
+        }
+        _ => text.to_string(),
+    };
+    Ok(Some(value))
+}
+
+/// `store#AgentDefinition` (AgentAdmin): make or change an agent. A field left out keeps its value, one given empty
+/// takes its default. Refused, with nothing stored: a field the runtime would not read as written ([`normalized`]), a
+/// role group or user that does not exist, a run-as or chat user other than the caller without `ADMIN_LOGIN_AS` or
+/// holding access the caller lacks, a new agent's id that is not a plain name, and a row changed since the
+/// `lastUpdatedStamp` the editor read. An agent is disabled, not deleted. Out `agentId` and `created`.
+fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    let Some(agent_id) = parameters
+        .get("agentId")
+        .filter(|value| !is_empty(value))
+        .map(|value| to_plain_string(value).trim().to_string())
+    else {
+        add_error("agentId is required");
+        return Ok(BTreeMap::new());
+    };
+    let caller = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let existing = facade
+        .find(AGENT)?
+        .eq("agentId", Value::string(&agent_id))
+        .for_update(true)
+        .one()?;
+    if existing.is_none() && !is_agent_id(&agent_id) {
+        add_error(format!(
+            "{agent_id} cannot name an agent: a letter, then letters, digits, _ and -, at most 60"
+        ));
+        return Ok(BTreeMap::new());
+    }
+    // the editor sends the stamp it read (text in the user's zone, or epoch millis): a row changed since is kept
+    if let (Some(stored), Some(read)) = (
+        existing
+            .as_ref()
+            .and_then(|row| row.get("lastUpdatedStamp"))
+            .filter(|value| !value.is_null()),
+        parameters.get("lastUpdatedStamp").filter(|value| !is_empty(value)),
+    ) {
+        let same = moqui_core::l10n::convert_checked(read, "Timestamp")
+            .is_some_and(|read| to_plain_string(&read) == to_plain_string(stored));
+        if !same {
+            add_error(format!(
+                "agent {agent_id} changed since it was read; reload it and make the change again"
+            ));
+            return Ok(BTreeMap::new());
+        }
+    }
+    let mut row = match existing.clone() {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(AGENT)?;
+            row.set("agentId", Value::string(&agent_id));
+            row
+        }
+    };
+    let mut problems = Vec::new();
+    for field in FIELDS {
+        let Some(given) = parameters.get(*field) else {
+            continue;
+        };
+        let text = if is_empty(given) {
+            String::new()
+        } else {
+            to_plain_string(given)
+        };
+        match normalized(field, &text) {
+            Ok(Some(value)) => row.set(*field, Value::string(value)),
+            Ok(None) => row.set(*field, Value::Null),
+            Err(problem) => problems.push(problem),
+        }
+    }
+    if let Some(group) = text_of(&row, "roleGroupId") {
+        let found = facade
+            .find("moqui.security.UserGroup")?
+            .eq("userGroupId", Value::string(&group))
+            .count()?;
+        if found == 0 {
+            problems.push(format!("there is no user group {group}"));
+        }
+    }
+    for field in ["runAsUserId", "chatUserId"] {
+        let Some(user) = text_of(&row, field) else {
+            continue;
+        };
+        // a user the row already names was checked when it was set (or is the seed's); only a change is checked
+        if existing.as_ref().and_then(|stored| text_of(stored, field)).as_deref() == Some(user.as_str()) {
+            continue;
+        }
+        let found = facade
+            .find("moqui.security.UserAccount")?
+            .eq("userId", Value::string(&user))
+            .count()?;
+        if found == 0 {
+            problems.push(format!("there is no user account {user}"));
+            continue;
+        }
+        if user == caller {
+            continue;
+        }
+        // its jobs, triggers and chat replies act as that account, so naming another is Login as (SEC-TLS-109)
+        if !moqui_core::user::has_permission("ADMIN_LOGIN_AS").unwrap_or(false) {
+            problems.push(format!(
+                "{field}: an agent that acts as another account than yours needs ADMIN_LOGIN_AS"
+            ));
+            continue;
+        }
+        if let Some(reason) = moqui_core::user::held_beyond(&user)? {
+            problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
+        }
+    }
+    if !problems.is_empty() {
+        for problem in problems {
+            add_error(problem);
+        }
+        return Ok(BTreeMap::new());
+    }
+    if text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc")) {
+        add_warning(
+            "This agent may write Vue SFC canvases, which run code it writes as the user: the worker renderer is not \
+             built, so keep it off for an agent that reads content other people wrote",
+        );
+    }
+    let created = existing.is_none();
+    if created {
+        row.create(facade)?;
+    } else {
+        row.update(facade)?;
+    }
+    for field in ["runAsUserId", "chatUserId"] {
+        let now = text_of(&row, field);
+        if now.is_some() && now != existing.as_ref().and_then(|stored| text_of(stored, field)) {
+            tracing::info!(
+                target: "moqui.monitor.audit",
+                agent = agent_id.as_str(),
+                by = caller.as_str(),
+                field,
+                user = now.as_deref().unwrap_or_default(),
+                "an agent's account changed"
+            );
+        }
+    }
+    Ok(BTreeMap::from([
+        ("agentId".to_string(), Value::string(agent_id)),
+        ("created".to_string(), Value::Bool(created)),
+    ]))
+}
+
+#[cfg(test)]
+#[path = "agent_admin_tests.rs"]
+mod tests;

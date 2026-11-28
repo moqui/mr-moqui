@@ -177,6 +177,52 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="store" noun="AgentDefinition" type="rust" location="moqui_llm::agent_admin::store_agent_definition">
+        <description>Make or change an agent (System > LLM > Agents). A field left out keeps its value; one given empty
+            takes its default. Each field is checked as the runtime reads it: surfaces, tier, reasoning level, canvas
+            dialects (of this server; vue-sfc saves with a warning, the worker renderer not being built), Constitution
+            domains, budgets above 0, Y or N flags, a start path on this server, instructionsLocation a component's
+            Markdown file (it is read into every prompt), a2aSkillsJson a JSON list, the role group and users existing.
+            A run-as or chat user other than the caller acts as that account (a trigger may run as any agent's service
+            user), so naming one needs ADMIN_LOGIN_AS and an account holding nothing the caller lacks; a change of
+            either is logged to moqui.monitor.audit. A new agent's id is a letter, then letters, digits, _ and -.
+            lastUpdatedStamp is the one the editor read: a row changed since is not overwritten. Nothing is stored when
+            any check fails. An agent is disabled, not deleted.</description>
+        <in-parameters>
+            <parameter name="agentId" required="true"/>
+            <parameter name="agentName"/>
+            <parameter name="description"/>
+            <parameter name="instructions" allow-html="any"/>
+            <parameter name="instructionsLocation"/>
+            <parameter name="roleGroupId"/>
+            <parameter name="runAsUserId"/>
+            <parameter name="chatUserId"/>
+            <parameter name="featureId"/>
+            <parameter name="tier"/>
+            <parameter name="reasoningLevel"/>
+            <parameter name="surfaces"/>
+            <parameter name="startPath"/>
+            <parameter name="maxSteps"/>
+            <parameter name="maxToolCalls"/>
+            <parameter name="maxTokens"/>
+            <parameter name="maxCost"/>
+            <parameter name="maxRunSeconds"/>
+            <parameter name="localOnly"/>
+            <parameter name="requireSkill"/>
+            <parameter name="canvasDialects"/>
+            <parameter name="constitutionDomains"/>
+            <parameter name="exposeA2a"/>
+            <parameter name="exposeMcp"/>
+            <parameter name="a2aSkillsJson" allow-html="any"/>
+            <parameter name="disabled"/>
+            <parameter name="lastUpdatedStamp"><description>The stamp the editor read; empty for a new agent</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="agentId"/>
+            <parameter name="created" type="Boolean"/>
+        </out-parameters>
+    </service>
+
     <service verb="store" noun="AgentToolExposure" type="rust" location="moqui_llm::services::store_tool_exposure">
         <description>Create or change a tool exposure (System > LLM > Tools): a service offered to the agents as a tool of
             the lazy catalog. lockVersion is the version the editor read: a row changed since then is not saved (the

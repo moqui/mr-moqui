@@ -1371,6 +1371,22 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
 
 ## Admin screens
 
+### Agents
+
+System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, model, role group, run-as user, canvas
+dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies and
+Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
+`org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
+field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
+dialects of this server (naming `vue-sfc` saves with a warning: [the worker renderer](#the-canvas) is not built),
+Constitution domains, budgets above 0, a start path on this server, a2aSkillsJson a JSON list, and the role group and
+users existing. Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
+`chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller
+lacks, as Login as does, and a change of either is logged to `moqui.monitor.audit`; and `instructionsLocation` is read
+into every prompt of the agent, so it is a component's Markdown file (`component://name/…​.md`), never a file, database
+or other location. The page sends the `lastUpdatedStamp` it read, so a change made elsewhere since is not overwritten.
+A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.
+
 System › LLM › **Triggers** (list, detail with Fire Now and Reset Breaker, the waiting events and the runs) and
 **Inbox** (the viewer's own AgentInbox messages) come with phase 13.9.
 
