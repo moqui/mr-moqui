@@ -319,29 +319,47 @@ fn an_xlsb_opens_with_its_formulas() {
     assert_eq!(value(5, 2), "401");
 }
 
-/// A formula the engine's parser does not take keeps the value the file gave, and the rest are typed.
+/// A formula the engine does not take keeps the value the file gave, and the rest are typed: a parse error, an unknown
+/// function (an ods's `ORG.OPENOFFICE.` one, one the engine lacks) and an unknown name, each of which the engine would
+/// calculate to an error where the file had a value; a name a `LET` or a `LAMBDA` binds is taken (CG5 review).
 #[test]
 fn a_formula_the_engine_does_not_take_keeps_its_value() {
     use moqui_core::service::spreadsheet::SheetFormula;
     let mut model = fill::new_model("Costs").unwrap();
-    model.set_user_input(0, 1, 1, "7".to_string()).unwrap();
-    model.set_user_input(0, 2, 1, "9".to_string()).unwrap();
-    let formulas = [
-        SheetFormula {
-            row: 1,
-            column: 1,
-            text: "SUM((".to_string(),
-        },
-        SheetFormula {
-            row: 2,
-            column: 1,
-            text: "A1+1".to_string(),
-        },
+    let texts = [
+        "SUM((",
+        "ORG.OPENOFFICE.STYLE(\"x\")",
+        "NOSUCHFUNCTION(1)",
+        "A1+TaxRate",
+        "IF(A1>1,SUM(A1,UNKNOWNNAME),0)",
+        "A1+1",
+        "LET(x,A1,x*2)",
     ];
+    for row in 1..=7 {
+        model.set_user_input(0, row, 1, "7".to_string()).unwrap();
+    }
+    let formulas: Vec<SheetFormula> = (2..)
+        .zip(texts)
+        .map(|(row, text)| SheetFormula {
+            row: 1,
+            column: row,
+            text: text.to_string(),
+        })
+        .collect();
+    for formula in &formulas {
+        model
+            .set_user_input(0, 1, i32::try_from(formula.column).unwrap(), "9".to_string())
+            .unwrap();
+    }
     type_formulas(&mut model, 0, &formulas, "test", "Costs");
     model.evaluate();
-    assert!(model.get_cell_formula(0, 1, 1).unwrap().is_none());
-    assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), "7");
-    assert_eq!(model.get_cell_formula(0, 2, 1).unwrap().as_deref(), Some("=A1+1"));
-    assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), "8");
+    let formula = |column| model.get_cell_formula(0, 1, column).unwrap();
+    for column in 2..=6 {
+        assert!(formula(column).is_none(), "{:?}", formula(column));
+        assert_eq!(model.get_formatted_cell_value(0, 1, column).unwrap(), "9");
+    }
+    assert_eq!(formula(7).as_deref(), Some("=A1+1"));
+    assert_eq!(model.get_formatted_cell_value(0, 1, 7).unwrap(), "8");
+    assert!(formula(8).is_some(), "a LET's own name is taken");
+    assert_eq!(model.get_formatted_cell_value(0, 1, 8).unwrap(), "14");
 }

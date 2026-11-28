@@ -34,6 +34,8 @@ pub struct SheetFormula {
     pub text: String,
 }
 
+/// The namespace of an ods formula's Excel functions the engine knows by their names.
+const MICROSOFT: &str = "COM.MICROSOFT.";
 /// What calamine writes for an xls formula it does not decode.
 const UNDECODED: &str = "Unrecognised formula";
 /// The last column of a sheet, XFD.
@@ -179,6 +181,8 @@ pub fn open_formula_to_excel(formula: &str) -> Option<String> {
     let body = formula.strip_prefix("of:").unwrap_or(formula);
     let body = body.strip_prefix('=')?;
     let mut out = String::with_capacity(body.len());
+    // Excel's own functions an ods names in Microsoft's namespace (COM.MICROSOFT.CONCAT): the engine knows them by name
+    let mut word = String::new();
     let mut chars = body.chars().peekable();
     let mut braces = 0_usize;
     while let Some(ch) = chars.next() {
@@ -223,6 +227,16 @@ pub fn open_formula_to_excel(formula: &str) -> Option<String> {
             ';' => out.push(','),
             '|' if braces > 0 => out.push(';'),
             other => out.push(other),
+        }
+        // a namespace is a prefix of a function's name, outside a text and a reference
+        if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' {
+            word.push(ch);
+            if word.eq_ignore_ascii_case(MICROSOFT) {
+                out.truncate(out.len() - MICROSOFT.len());
+                word.clear();
+            }
+        } else {
+            word.clear();
         }
     }
     Some(out)

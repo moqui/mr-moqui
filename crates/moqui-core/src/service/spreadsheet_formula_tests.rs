@@ -33,6 +33,8 @@ fn an_open_formula_is_translated_to_excels_syntax() {
         ("of:=\"say \"\"hi\"\"\"&[.A1]", "\"say \"\"hi\"\"\"&A1"),
         ("of:=[.#REF!]+1", "#REF!+1"),
         ("msoxl:=SUM(A1:A3)", "SUM(A1:A3)"),
+        ("of:=COM.MICROSOFT.CONCAT([.A1];\"x\")", "CONCAT(A1,\"x\")"),
+        ("of:=\"COM.MICROSOFT.\"&[.A1]", "\"COM.MICROSOFT.\"&A1"),
         ("=1+2", "1+2"),
     ];
     for (open, excel) in cases {

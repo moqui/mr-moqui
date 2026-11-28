@@ -17,6 +17,7 @@
 
 use moqui_core::context::Error;
 use moqui_core::workbook;
+use moqui_core::workbook::ironcalc::base::expressions::parser::Node;
 
 use crate::fill::CellData;
 
@@ -103,9 +104,37 @@ pub(crate) fn workbook_model(
     }
 }
 
+/// Whether the engine takes a parsed formula as the file meant it: no parse error anywhere in it, and no name it does
+/// not know, which would calculate to `#NAME?` where the file had a value: an unknown function (an ods's namespaced
+/// `ORG.OPENOFFICE.` or `LEGACY.` one, one the engine lacks) or an unknown name (any defined name, which the file's
+/// book is read without). Inside a `LET` or a `LAMBDA` a name may be a variable the formula binds (`bound`).
+fn takes(node: &Node, bound: bool) -> bool {
+    let all = |nodes: &[Node], bound: bool| nodes.iter().all(|node| takes(node, bound));
+    match node {
+        Node::ParseErrorKind { .. } | Node::NamedFunctionKind { id: None, .. } => false,
+        Node::NamedVariableKind { id: None, .. } => bound,
+        Node::OpRangeKind { left, right }
+        | Node::OpConcatenateKind { left, right }
+        | Node::OpSumKind { left, right, .. }
+        | Node::OpProductKind { left, right, .. }
+        | Node::OpPowerKind { left, right }
+        | Node::CompareKind { left, right, .. } => takes(left, bound) && takes(right, bound),
+        Node::FunctionKind { kind, args } => {
+            let binds = matches!(format!("{kind:?}").as_str(), "Let" | "Lambda");
+            all(args, bound || binds)
+        }
+        Node::NamedFunctionKind { args, .. } => all(args, bound),
+        Node::LambdaDefKind { body, .. } => takes(body, true),
+        Node::LambdaCallKind { lambda, args } => takes(lambda, bound) && all(args, bound),
+        Node::ImplicitIntersection { child, .. } | Node::SpillRangeOperator { child } => takes(child, bound),
+        Node::UnaryKind { right, .. } => takes(right, bound),
+        _ => true,
+    }
+}
+
 /// Type each formula of a sheet read as values over its cell (`=` and the text), as a person would; one the engine's
-/// parser does not take keeps the value the file gave (an xls formula calamine did not decode is already left out). The
-/// ones kept as values are counted in one line of the log.
+/// parser does not take ([`takes`]: a parse error, an unknown function or name) keeps the value the file gave (an xls
+/// formula calamine did not decode is already left out). The ones kept as values are counted in one line of the log.
 pub(crate) fn type_formulas(
     model: &mut moqui_core::workbook::ironcalc::base::Model<'static>,
     sheet: usize,
@@ -113,7 +142,7 @@ pub(crate) fn type_formulas(
     workbook_name: &str,
     sheet_name: &str,
 ) {
-    use moqui_core::workbook::ironcalc::base::expressions::parser::{new_parser_english, Node};
+    use moqui_core::workbook::ironcalc::base::expressions::parser::new_parser_english;
     use moqui_core::workbook::ironcalc::base::expressions::types::CellReferenceRC;
     let Ok(index) = u32::try_from(sheet) else { return };
     let mut parser = new_parser_english(
@@ -132,7 +161,7 @@ pub(crate) fn type_formulas(
             row,
             column,
         };
-        if matches!(parser.parse(&formula.text, &context), Node::ParseErrorKind { .. }) {
+        if !takes(&parser.parse(&formula.text, &context), false) {
             kept += 1;
             continue;
         }
