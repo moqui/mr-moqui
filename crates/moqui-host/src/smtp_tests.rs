@@ -25,7 +25,7 @@ struct Fake {
 }
 
 impl Backend for Arc<Fake> {
-    async fn recipient(&self, address: String) -> RcptAnswer {
+    async fn recipient(&self, address: String, _delimiters: String) -> RcptAnswer {
         match address.to_ascii_lowercase().as_str() {
             "sales@example.com" | "fail@example.com" | "gone@example.com" => {
                 RcptAnswer::Local(address.to_ascii_lowercase())
@@ -1192,8 +1192,8 @@ async fn a_front_links_proxy_header_names_the_client_and_a_direct_ones_is_not_re
     let (_stop, watch) = tokio::sync::watch::channel(false);
     let mut allowed = config("192.0.2.10");
     allowed.max_connections = 10;
-    let shared = shared(allowed, None, Arc::clone(&fake));
-    let taker = tunnel_taker(&shared, &watch);
+    let shared = shared(Arc::new(ArcSwap::from_pointee(allowed)), None, Arc::clone(&fake));
+    let taker = tunnel_taker(&shared, &Stops::on(watch.clone()));
     let front: SocketAddr = "198.51.100.1:40000".parse().unwrap();
     let open = |named: SocketAddr| {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);

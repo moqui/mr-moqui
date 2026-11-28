@@ -1045,6 +1045,28 @@ fn property_on(name: &str) -> bool {
     )
 }
 
+/// Why the edge node's SMTP listener takes no mail now, or none while it runs: as the listener registry last left it
+/// where the server's listeners are the registry's, so a listener turned on or off while the server runs, or one that
+/// failed, is answered as it is (plans/Runtime-Config.md RC8); else by its switch.
+fn smtp_not_running(factory: &ExecutionContextFactory) -> Option<String> {
+    let switch =
+        crate::context::conf_env::switch_on(&crate::context::conf_env::setting_on(factory, "smtp-server@enabled"));
+    let off = "The edge node's SMTP listener is off: set smtp-server@enabled=\"true\" there".to_string();
+    let Some(control) = crate::listeners::control(factory) else {
+        return (!switch).then_some(off);
+    };
+    let listeners = control.listeners();
+    let row = listeners.iter().find(|info| info.name == "SMTP");
+    match row.map(|info| &info.state) {
+        Some(crate::startup::State::On(_)) => None,
+        Some(state) if switch => Some(format!(
+            "The edge node's SMTP listener is not running: {}",
+            state.detail()
+        )),
+        _ => Some(off),
+    }
+}
+
 /// The edge node's side of a round trip, from its copies of `node`'s sets and its own settings.
 fn edge_check(
     factory: &ExecutionContextFactory,
@@ -1056,14 +1078,8 @@ fn edge_check(
     match check.check.as_str() {
         "link" => answer(true, "The edge node took the item and answered".to_string()),
         "mailIn" => {
-            if !crate::context::conf_env::switch_on(&crate::context::conf_env::setting_on(
-                factory,
-                "smtp-server@enabled",
-            )) {
-                return answer(
-                    false,
-                    "The edge node's SMTP listener is off: set smtp-server@enabled=\"true\" there".to_string(),
-                );
+            if let Some(why) = smtp_not_running(factory) {
+                return answer(false, why);
             }
             let address = check.address.trim().to_ascii_lowercase();
             if address.is_empty() {

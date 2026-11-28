@@ -118,10 +118,10 @@ an `http-port` waits whole.
 | `cache-list`: a changed or removed `cache` | restart |
 | `resource-facade`: `template-renderer` | apply |
 | `resource-facade`: `resource-reference` | restart |
-| `artifact-execution-facade`, `user-facade`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide` | live |
-| `ssh-server`: `enabled`, `port`, `host`, `access`, the session limits, `sftp-max-file`, `git-password-auth`, `git-any-account` and the four sub-service flags; `cluster-member`: `listen`, `https-port`, `bind-address` | apply |
+| `artifact-execution-facade`, `user-facade`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide`, `smtp-server@arc-trusted-sealers`, `edge@smtp-tunnel-host` | live |
+| `ssh-server`: `enabled`, `port`, `host`, `access`, the session limits, `sftp-max-file`, `git-password-auth`, `git-any-account` and the four sub-service flags; `cluster-member`: `listen`, `https-port`, `bind-address`; `smtp-server` but `arc-trusted-sealers`; `edge`: `ssh-tunnel-port`, `ssh-tunnel-host`, `xmpp-port`, `xmpp-tls-port`, `xmpp-host` | apply |
 | `cluster-member`: `lone-check-seconds` | live |
-| `tools`, `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, `smtp-server`, `xmpp-server`, `sip-server`, `media-server`, `edge`, `dev-reload`, `component-list` | restart |
+| `tools`, `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, `xmpp-server`, `sip-server`, `media-server`, the rest of `edge`, `dev-reload`, `component-list` | restart |
 | a component's own element, which the catalog does not know (basic-comms' `comms` is known; mr-pass's `pass` is not) | live |
 
 Monitor › Settings changes log levels and telemetry rates for a while

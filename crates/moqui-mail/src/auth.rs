@@ -530,7 +530,8 @@ pub fn kept_hosted_domains(
     Ok(domains)
 }
 
-/// The ports this process's SMTP listeners are bound to.
+/// The ports this process's SMTP listeners are bound to, one entry for each bind: a listener moved or turned off while
+/// the server runs takes its own back, and a new bind of the same port, made before the old one goes, keeps it noted.
 fn own_listeners() -> &'static Mutex<Vec<u16>> {
     static PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
     &PORTS
@@ -538,9 +539,15 @@ fn own_listeners() -> &'static Mutex<Vec<u16>> {
 
 /// The host's SMTP listener is bound to `port`: a send to it on a loopback address is mail to this node itself.
 pub fn note_own_listener(port: u16) {
+    lock(own_listeners()).push(port);
+}
+
+/// A bind of the host's SMTP listener to `port` has stopped (plans/Runtime-Config.md RC8): a send there is mail to
+/// this node itself only while another bind of the port is noted.
+pub fn forget_own_listener(port: u16) {
     let mut ports = lock(own_listeners());
-    if !ports.contains(&port) {
-        ports.push(port);
+    if let Some(at) = ports.iter().position(|noted| *noted == port) {
+        ports.remove(at);
     }
 }
 

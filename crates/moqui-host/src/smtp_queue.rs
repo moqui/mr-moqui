@@ -545,19 +545,14 @@ fn bounce_scope_of(facade: &EntityFacade, address: &str) -> Result<Option<edge_m
 /// The listener's backend on an edge node: recipients from the replicated copies, messages to the link's queue.
 pub(crate) struct QueueBackend {
     factory: Weak<ExecutionContextFactory>,
-    delimiters: String,
     copies: Arc<Mutex<Copies>>,
-    /// What this listener trusts (its authserv-id, its spam fields), which the local node trusts for its mail.
-    trusted: Options,
 }
 
 impl QueueBackend {
-    pub(crate) fn new(factory: Weak<ExecutionContextFactory>, delimiters: String, trusted: Options) -> Self {
+    pub(crate) fn new(factory: Weak<ExecutionContextFactory>) -> Self {
         Self {
             factory,
-            delimiters,
             copies: Arc::new(Mutex::new(Copies::default())),
-            trusted,
         }
     }
 }
@@ -569,9 +564,8 @@ fn entity(factory: &ExecutionContextFactory) -> Result<EntityFacade, CoreError> 
 }
 
 impl Backend for QueueBackend {
-    async fn recipient(&self, address: String) -> RcptAnswer {
+    async fn recipient(&self, address: String, delimiters: String) -> RcptAnswer {
         let copies = Arc::clone(&self.copies);
-        let delimiters = self.delimiters.clone();
         let found = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = entity(factory)?;
             let copies = current_copies(&copies, &facade)?;
@@ -596,17 +590,16 @@ impl Backend for QueueBackend {
 
     async fn deliver(&self, message: Message) -> DataAnswer {
         let copies = Arc::clone(&self.copies);
-        let delimiters = self.delimiters.clone();
-        let trusted = self.trusted.clone();
         let queued = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = entity(factory)?;
             let copies = current_copies(&copies, &facade)?;
+            // what this listener trusts (its authserv-id, its spam fields) the local node trusts for its mail
             let (accounts, summary) = deliver_queued(
                 factory,
                 &facade,
                 &copies,
-                &delimiters,
-                &trusted,
+                &message.delimiters,
+                &message.options,
                 &message.raw,
                 &message.envelope,
                 &message.recipients,
@@ -626,28 +619,21 @@ impl Backend for QueueBackend {
 /// ([`QueueBackend`]).
 pub(crate) struct SplitBackend {
     factory: Weak<ExecutionContextFactory>,
-    delimiters: String,
     copies: Arc<Mutex<Copies>>,
-    /// What this listener trusts (its authserv-id, its spam fields): for the server's own delivery, and for the
-    /// paired node's mail.
-    options: Options,
 }
 
 impl SplitBackend {
-    pub(crate) fn new(factory: Weak<ExecutionContextFactory>, delimiters: String, options: Options) -> Self {
+    pub(crate) fn new(factory: Weak<ExecutionContextFactory>) -> Self {
         Self {
             factory,
-            delimiters,
             copies: Arc::new(Mutex::new(Copies::default())),
-            options,
         }
     }
 }
 
 impl Backend for SplitBackend {
-    async fn recipient(&self, address: String) -> RcptAnswer {
+    async fn recipient(&self, address: String, delimiters: String) -> RcptAnswer {
         let copies = Arc::clone(&self.copies);
-        let delimiters = self.delimiters.clone();
         let found = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = entity(factory)?;
             let own = leveled(
@@ -678,14 +664,16 @@ impl Backend for SplitBackend {
 
     async fn deliver(&self, message: Message) -> DataAnswer {
         let copies = Arc::clone(&self.copies);
-        let delimiters = self.delimiters.clone();
-        let options = self.options.clone();
         let delivered = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = entity(factory)?;
+            // what this listener trusts (its authserv-id, its spam fields): for the server's own delivery, and for the
+            // paired node's mail
             let Message {
                 raw,
                 envelope,
                 recipients,
+                delimiters,
+                options,
             } = message;
             let (own, link) = split_sides(recipients);
             let mut accounts: AccountResults = Vec::new();

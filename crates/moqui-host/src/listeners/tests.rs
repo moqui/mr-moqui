@@ -38,6 +38,8 @@ struct Script {
     enqueue: bool,
     /// A failed start's error carries the bind's own error as its source.
     with_source: bool,
+    /// What of its bind each run says did not open ([`Running::incomplete`]).
+    incomplete: Option<String>,
     /// The cause of each pass that asked what it wants.
     seen: Vec<String>,
 }
@@ -78,6 +80,7 @@ impl Fake {
                 drain: None,
                 enqueue: false,
                 with_source: false,
+                incomplete: None,
                 seen: Vec::new(),
             })),
             log: Arc::clone(log),
@@ -171,6 +174,10 @@ impl<P: Debug> Running<P> for FakeRun {
 
     fn connections(&self) -> Option<usize> {
         Some(2)
+    }
+
+    fn incomplete(&self) -> Option<String> {
+        lock(&self.script).incomplete.clone()
     }
 }
 
@@ -458,6 +465,150 @@ fn off_while_running_stops_with_the_grace() {
         self::row(&registry, "A").state,
         State::Skipped("port 1 was busy at the start check".to_string())
     );
+}
+
+/// On but lacking something it needs (plans/Runtime-Config.md §3.2): what runs stops with the grace and the row is
+/// Failed naming it, the listener counts as failed (a retry pass is asked), and once the conf has it a pass starts it.
+#[test]
+fn on_but_lacking_a_setting_stops_and_is_failed() {
+    let log = log();
+    let fake = Fake::new("A", &log);
+    fake.on(1, 0);
+    let registry = registry(&[&fake]);
+    boot(&registry);
+    taken(&log);
+    let lacking = "fake@allowed-addresses is empty".to_string();
+    fake.want(Wanted::Failed(lacking.clone()));
+    let outcomes = reload(&registry);
+    assert_eq!(actions(&outcomes), [("A", Action::Stopped)]);
+    assert_eq!(outcomes[0].detail, lacking);
+    assert_eq!(taken(&log), ["stop A 1 Grace(5s)", "finish A 1 7s", "drop A 1"]);
+    assert_eq!(row(&registry, "A").state, State::Failed(lacking.clone()));
+    let failed = info(&registry, "A");
+    assert_eq!(failed.last_error.as_deref(), Some(lacking.as_str()));
+    assert_eq!(registry.address("A"), None);
+    // still lacking: nothing runs to stop, the outcome says failed and the row is not recorded again
+    let since = row(&registry, "A").since;
+    assert_eq!(actions(&reload(&registry)), [("A", Action::Failed)]);
+    assert_eq!(row(&registry, "A").since, since);
+    fake.on(1, 0);
+    assert_eq!(actions(&reload(&registry)), [("A", Action::Started)]);
+    assert_eq!(info(&registry, "A").last_error, None);
+}
+
+/// An overlapping rebind that fails keeps the old bind by binding it again, which closed it a moment: so the bind that
+/// failed is not tried again by the retry, nor by a pass that wants it again unasked, which would close the kept one
+/// each time; its in-place settings still apply. A person's request tries it again, and another bind is tried at once.
+#[test]
+fn a_bind_kept_after_an_overlapping_rebind_failed_is_left_alone_by_a_retry() {
+    let log = log();
+    let fake = Fake {
+        overlap: true,
+        ..Fake::new("A", &log)
+    };
+    fake.on(1, 0);
+    let registry = registry(&[&fake]);
+    boot(&registry);
+    fake.busy(&[2]);
+    fake.on(2, 0);
+    taken(&log);
+    let outcomes = reload(&registry);
+    assert_eq!(actions(&outcomes), [("A", Action::Failed)]);
+    assert!(
+        outcomes[0].detail.starts_with("kept on 127.0.0.1:1"),
+        "{}",
+        outcomes[0].detail
+    );
+    let tried = taken(&log);
+    assert!(
+        tried.iter().any(|line| line == "start A 2") && tried.iter().any(|line| line == "start A 1"),
+        "{tried:?}"
+    );
+    for cause in [Cause::Signal(RETRY), Cause::ConfReload] {
+        let outcomes = registry.run(Scope::All, cause).unwrap();
+        assert_eq!(actions(&outcomes), [("A", Action::Failed)]);
+        assert!(
+            outcomes[0].detail.starts_with("kept on 127.0.0.1:1"),
+            "{}",
+            outcomes[0].detail
+        );
+        assert!(taken(&log).is_empty(), "neither stopped nor started again");
+    }
+    assert_eq!(registry.address("A"), address(1));
+    assert!(row(&registry, "A")
+        .state
+        .detail()
+        .contains("the new settings did not bind"));
+    // its in-place settings go to the kept bind
+    fake.on(2, 1);
+    reload(&registry);
+    assert_eq!(taken(&log), ["apply A 1"]);
+    // a person asks: tried again, kept again
+    let asked = Cause::Request {
+        user: "admin".to_string(),
+        reason: "the port is free now".to_string(),
+        selectors: Vec::new(),
+    };
+    assert_eq!(
+        actions(&registry.run(Scope::All, asked).unwrap()),
+        [("A", Action::Failed)]
+    );
+    assert!(taken(&log).iter().any(|line| line == "start A 2"));
+    // another bind is tried at once
+    fake.busy(&[]);
+    fake.on(3, 1);
+    assert_eq!(actions(&reload(&registry)), [("A", Action::Rebound)]);
+    assert_eq!(registry.address("A"), address(3));
+    assert_eq!(info(&registry, "A").last_error, None);
+}
+
+/// A run that has part of its bind only (the edge tunnels, a port each) keeps what did not open as its last error;
+/// the retry starts it again with the same bind, the new run first, which takes over what runs, and its row is not
+/// recorded again for nothing; once all of it runs, the error is over and a pass does nothing.
+#[test]
+fn a_run_with_part_of_its_bind_is_started_again_until_all_of_it_runs() {
+    let log = log();
+    let fake = Fake::new("A", &log);
+    fake.on(1, 0);
+    fake.script().incomplete = Some("port 2 of it did not open".to_string());
+    let registry = registry(&[&fake]);
+    assert_eq!(actions(&boot(&registry)), [("A", Action::Started)]);
+    assert_eq!(
+        info(&registry, "A").last_error.as_deref(),
+        Some("port 2 of it did not open")
+    );
+    let since = row(&registry, "A").since;
+    taken(&log);
+    let outcomes = registry.run(Scope::All, Cause::Signal(RETRY)).unwrap();
+    assert_eq!(actions(&outcomes), [("A", Action::Failed)]);
+    assert_eq!(outcomes[0].detail, "port 2 of it did not open");
+    assert_eq!(
+        taken(&log),
+        ["start A 1", "stop A 1 Grace(5s)", "finish A 1 7s", "drop A 1"]
+    );
+    assert_eq!(row(&registry, "A").since, since, "the row says the same");
+    fake.script().incomplete = None;
+    assert_eq!(
+        actions(&registry.run(Scope::All, Cause::Signal(RETRY)).unwrap()),
+        [("A", Action::Same)]
+    );
+    assert_eq!(info(&registry, "A").last_error, None);
+    assert!(taken(&log).is_empty());
+}
+
+/// The shared rules of the entries: a stop's grace by how it stops, and when two binds of a host and port collide.
+#[test]
+fn a_stop_gives_its_grace_and_a_bind_overlaps_on_its_port_at_one_address() {
+    assert_eq!(grace_of(StopHow::Process), None);
+    assert_eq!(grace_of(StopHow::Now), None);
+    assert_eq!(grace_of(StopHow::Grace(LIVE_STOP_GRACE)), Some(LIVE_STOP_GRACE));
+    assert!(host_overlaps(("127.0.0.1", 2222), ("127.0.0.1", 2222)));
+    assert!(host_overlaps(("0.0.0.0", 2222), ("127.0.0.1", 2222)));
+    assert!(host_overlaps(("127.0.0.1", 2222), ("::", 2222)));
+    assert!(host_overlaps(("localhost", 2222), ("127.0.0.1", 2222)));
+    assert!(!host_overlaps(("127.0.0.1", 2222), ("127.0.0.2", 2222)));
+    assert!(!host_overlaps(("127.0.0.1", 2222), ("127.0.0.1", 2223)));
+    assert!(!host_overlaps(("127.0.0.1", 0), ("127.0.0.1", 0)));
 }
 
 /// Each stop of a pass begins before any is waited on, so their graces run together; one turned off with "End
@@ -1605,7 +1756,7 @@ fn live_matches_the_conf_schema() {
     add_boot_entries(&registry);
     let entries = lock(&registry.0.entries);
     assert!(!entries.is_empty());
-    for entry in entries.iter() {
+    let matches = |entry: &dyn Entry| {
         assert!(!entry.selectors().is_empty(), "{}", entry.name());
         for selector in entry.selectors() {
             let path = moqui_lib::node::path::AttrPath::parse(selector)
@@ -1614,6 +1765,16 @@ fn live_matches_the_conf_schema() {
             let applies = attribute_class(&elements, &path.attribute) == Class::Apply(Group::Listeners);
             assert_eq!(applies, entry.live(), "{} {selector}", entry.name());
         }
+    };
+    for entry in entries.iter() {
+        matches(entry.as_ref());
+    }
+    // a node that takes edge links has the conf tunnels' entry too, which this factory's role leaves out
+    #[cfg(feature = "edge")]
+    {
+        let tunnels = Slot::new(super::edge::EdgeTunnels::default());
+        assert!(tunnels.live());
+        matches(&tunnels);
     }
     let cluster = entries
         .iter()

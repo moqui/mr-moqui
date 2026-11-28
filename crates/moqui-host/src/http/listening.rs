@@ -60,11 +60,20 @@ pub(crate) struct WebContext {
     /// while there is a certificate of its own.
     #[cfg(feature = "grpc")]
     pub(super) grpc_tls: Option<Arc<rustls::ServerConfig>>,
+    /// On a node that takes edge links, what its conf tunnel ports are opened with (the "Edge tunnels" entry).
+    #[cfg(feature = "edge")]
+    pub(super) edge_tunnels: Option<crate::edge_link::tunnel::ConfTunnels>,
 }
 
 impl WebContext {
     pub(crate) fn handle(&self) -> &tokio::runtime::Handle {
         &self.handle
+    }
+
+    /// What the edge node's conf tunnel ports are opened with; none on a node that takes no links.
+    #[cfg(feature = "edge")]
+    pub(crate) fn edge_tunnels(&self) -> Option<&crate::edge_link::tunnel::ConfTunnels> {
+        self.edge_tunnels.as_ref()
     }
 
     pub(crate) fn https_grpc(&self) -> Option<&str> {

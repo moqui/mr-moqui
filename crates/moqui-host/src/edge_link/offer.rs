@@ -65,13 +65,46 @@ fn dkim() -> (String, String) {
     (String::new(), String::new())
 }
 
-/// What this edge node offers, without a node's host names (those are [`offer`]'s).
+/// Whether this node's SMTP listener runs now, as the listener registry last left it (plans/Runtime-Config.md RC8):
+/// turned on or off while the server runs, the next offer, and the next link's Hello, say so.
+#[cfg(feature = "inbound-smtp")]
+pub(crate) fn smtp_running(factory: &ExecutionContextFactory) -> bool {
+    crate::smtp::running(factory)
+}
+
+#[cfg(not(feature = "inbound-smtp"))]
+pub(crate) fn smtp_running(_factory: &ExecutionContextFactory) -> bool {
+    false
+}
+
+/// The area name of the edge node's mail in its Hello.
+pub(crate) const MAIL_AREA: &str = "mail";
+/// The area name of the edge node's XMPP tunnel ports in its Hello.
+pub(crate) const XMPP_AREA: &str = "xmpp";
+
+/// Whether one of this node's conf XMPP tunnel ports runs now, as the listener registry last left them
+/// (plans/Runtime-Config.md RC8).
+pub(crate) fn xmpp_tunnels_running(factory: &ExecutionContextFactory) -> bool {
+    super::tunnel::conf_port(factory, super::TUNNEL_XMPP).is_some()
+        || super::tunnel::conf_port(factory, super::TUNNEL_XMPPS).is_some()
+}
+
+/// Put `area` into `areas` when `on`, after the last of `after` there (first when none is), as [`areas`] orders them.
+pub(crate) fn put_area(areas: &mut Vec<String>, area: &str, on: bool, after: &[&str]) {
+    if !on || areas.iter().any(|named| named == area) {
+        return;
+    }
+    let at = areas
+        .iter()
+        .rposition(|named| after.contains(&named.as_str()))
+        .map_or(0, |last| last + 1);
+    areas.insert(at, area.to_string());
+}
+
+/// What this edge node offers, without a node's host names (those are [`offer`]'s). Its mail and its conf tunnel ports
+/// are as they run now, not as the conf said at the start (plans/Runtime-Config.md RC8).
 fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
-    let listener = cfg!(feature = "inbound-smtp")
-        && moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-            factory,
-            "smtp-server@enabled",
-        ));
+    let listener = smtp_running(factory);
     let mta = if property("mail-delivery@mta") == "moqui" {
         "moqui"
     } else {
@@ -106,13 +139,11 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             }
         })
         .collect();
-    // the tunnel ports (edge@xmpp-port, edge@xmpp-tls-port), never the server's own XMPP ports: on an all-in-one node a
-    // tunnel port that is one of them is not listened on (hook.rs), so it is not offered (§10)
-    let all_in_one = moqui_core::edge::settings(factory).all_in_one();
-    let tunnel = |bind: Option<std::net::SocketAddr>| {
-        bind.filter(|bind| !all_in_one || super::tunnel::own_xmpp_clash(factory, *bind).is_none())
-    };
-    let (xmpp_tunnel, xmpp_tls_tunnel) = (tunnel(config.xmpp_tunnel), tunnel(config.xmpp_tls_tunnel));
+    // the tunnel ports that run (edge@xmpp-port, edge@xmpp-tls-port), never the server's own XMPP ports: on an
+    // all-in-one node a tunnel port that is one of them is not listened on (listeners/edge.rs), so it is not offered (§10)
+    let xmpp_tunnel = super::tunnel::conf_port(factory, super::TUNNEL_XMPP);
+    let xmpp_tls_tunnel = super::tunnel::conf_port(factory, super::TUNNEL_XMPPS);
+    let ssh_tunnel = super::tunnel::conf_port(factory, super::TUNNEL_SSH);
     let mut offer = Offer {
         web: Some(WebOffer {
             public_names: config.public_names.clone(),
@@ -173,11 +204,12 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             },
             None => ProtoSip::default(),
         }),
-        // the conf's SSH tunnel port; a node's own EdgePort row, and whether the conf's goes to it, are [`ssh_node`]'s
+        // the conf's SSH tunnel port while it runs; a node's own EdgePort row, and whether the conf's goes to it, are
+        // [`ssh_node`]'s
         ssh: Some(ProtoSsh {
-            available: config.ssh_tunnel.is_some(),
+            available: ssh_tunnel.is_some(),
             host: config.public_names.first().cloned().unwrap_or_default(),
-            port: config.ssh_tunnel.map_or(0, |address| u32::from(address.port())),
+            port: ssh_tunnel.map_or(0, |address| u32::from(address.port())),
         }),
         not_available: setup::NOT_AVAILABLE.iter().map(|area| (*area).to_string()).collect(),
         addresses,
@@ -214,8 +246,8 @@ pub(crate) fn for_role(offer: &mut Offer, role: moqui_core::edge::NodeRole) {
 }
 
 /// The areas this edge node offers, by name, for its Hello: web always, and mail, chat, pass, xmpp, calls and sip when
-/// they are set up. Calls and sip are named as of now; the Hello adds them as the media socket or the SIP engine comes
-/// up after the link (`accept.rs` `hello`).
+/// they are set up. Mail, xmpp, calls and sip are named as of now; the Hello names them as the SMTP listener, the conf
+/// tunnel ports, the media socket or the SIP engine is at each link (`accept.rs` `hello`).
 pub(crate) fn areas(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Vec<String> {
     let offer = base_offer(factory, config);
     let mut areas = Vec::new();
@@ -223,7 +255,7 @@ pub(crate) fn areas(factory: &ExecutionContextFactory, config: &EdgeConfig) -> V
         areas.push("web".to_string());
     }
     if offer.mail.as_ref().is_some_and(|mail| mail.available) {
-        areas.push("mail".to_string());
+        areas.push(MAIL_AREA.to_string());
     }
     if offer.chat.as_ref().is_some_and(|chat| chat.webhooks) {
         areas.push("chat".to_string());
@@ -232,7 +264,7 @@ pub(crate) fn areas(factory: &ExecutionContextFactory, config: &EdgeConfig) -> V
         areas.push("pass".to_string());
     }
     if offer.xmpp.as_ref().is_some_and(|xmpp| xmpp.available) {
-        areas.push("xmpp".to_string());
+        areas.push(XMPP_AREA.to_string());
     }
     if offer.calls.as_ref().is_some_and(|calls| calls.available) {
         areas.push(CALLS_AREA.to_string());

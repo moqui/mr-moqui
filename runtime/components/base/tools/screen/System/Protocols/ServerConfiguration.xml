@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     operator's. A protocol on a listener with a switch (its listenerName) links to System › Conf › Services and ports,
     where that listener is turned on and off while the server runs (plans/Runtime-Config.md §3.7): beside System, and
     under a mount only where it has a servicesPorts route; a setting that applies while the server runs says so, so a
-    live listener's (SSH's) shows no restart. Narrowed to one protocol by protocolKey. A readiness and support summary is
+    live listener's (SSH's, SMTP's) shows no restart. Narrowed to one protocol by protocolKey. A readiness and support summary is
     linked where the mount has a route for one (supportSummary; template/AdminMount.js). Reading needs
     ADMIN_CONNECTION_VIEW, ADMIN_SETTINGS_VIEW or ADMIN_OPERATION_VIEW and a check ADMIN_CONNECTION_MANAGE, checked by
     the services. -->

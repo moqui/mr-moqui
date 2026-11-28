@@ -128,6 +128,9 @@ mod pass_authority;
 #[cfg(all(feature = "grpc", not(feature = "edge")))]
 #[path = "pass_authority_off.rs"]
 mod pass_authority;
+// What the stops of the SMTP listener and of the edge node's conf tunnel ports wait for.
+#[cfg(any(feature = "inbound-smtp", feature = "edge"))]
+mod held;
 // The PROXY header of the SMTP listener and of the edge link's passthrough tunnels.
 #[cfg(any(feature = "inbound-smtp", feature = "edge"))]
 mod proxy_header;
@@ -431,8 +434,8 @@ impl Server {
         None
     }
 
-    /// The inbound SMTP listener's address, when this build has the `inbound-smtp` feature and `smtp-server@enabled` is
-    /// true.
+    /// The inbound SMTP listener's address while it runs, in a build with the `inbound-smtp` feature: it is turned on,
+    /// moved and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn smtp_address(&self) -> Option<std::net::SocketAddr> {
         #[cfg(feature = "inbound-smtp")]

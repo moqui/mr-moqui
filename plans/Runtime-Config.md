@@ -1,8 +1,8 @@
 # Runtime Config: services and ports on and off while running
 
-Status 2026-11-27: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
-with the user the same day (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC7.
+Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
+with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
+Built so far: RC0 to RC7; RC8 in progress (RC8-a, SMTP and the edge conf tunnels, built; RC8-b and RC8-c to come).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -463,6 +463,70 @@ for gRPC with no gRPC URL.
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's
 defaults. RC6 and RC7 change the defaults and wait for it, since a server that opens only 8443 and 2222 needs the
 switches to be set up. RC8 to RC10 can follow in any order.
+
+As built (RC8-a): **SMTP** is live (`listeners/smtp.rs`). Its bind is `SmtpBind { host, port, lmtp, tls }`, `tls` the
+STARTTLS certificate's files or, with none, the hostname `runtime/cert` is searched by: `tls::smtp_server_config` builds
+its resolver when the listener binds, and a failure there is a failed start, so it is a bind setting (a hostname change
+binds again only with STARTTLS from `runtime/cert`; internet mode turning STARTTLS's default on binds again too). The
+protocol is a bind setting as §3.1 says, though a session reads it. Everything else of `smtp-server` is the in-place
+`SmtpConfig`, kept in an `ArcSwap` and taken by each session as it starts (allowed addresses, hostname, internet mode,
+authserv-id, the limits and timeouts, PROXY, `require-tls`, chunking, DSN, the internet limits and Rspamd); the
+plus separator and what the listener trusts (authserv-id, spam fields) go to the backend with each lookup and message
+(`Message::delimiters`, `options`) rather than being fixed in it at start. A stop ends the accept loop and lets the port
+go at once, and tells the sessions, the front link's tunneled ones too, `421 4.3.2` at their next read after
+`LIVE_STOP_GRACE` (at once for "end connections now" and the process stop); `held.rs` counts the loop and the sessions
+for `released` and `finished`, shared with the edge tunnels. On but lacking what it needs (no allowed addresses outside
+internet mode, an entry or protocol that is none, `require-tls` without `starttls`, a port that is not one) is the
+registry's new `Wanted::Failed`: what runs stops, the row is Failed naming it, `last_error` is set, and the 30 s retry
+asks again. A front node is Off (`FRONT_ONLY`), and a port busy at the start check Skipped at boot. The webroot
+`http-host`, the hostname while `hostname` is empty, is read at each pass but is not a selector (it is `Live`). A build
+without `inbound-smtp` has `listeners/smtp_off.rs`, live too, whose row says not built. With nothing running the entry's
+`published` lets go of the address and the front link's tunnel taker (`smtp::now_off`); `smtp::running` is what the edge
+node's offer (`base_offer`'s mail `listener` and `available`), its Hello's mail area (made at each Hello, as calls and sip
+are) and core's `mailIn` echo check (the registry's SMTP row where the listeners are the registry's, else the switch)
+read, so a change reaches a local node at its next offer (each wizard page reads it fresh) and its next link; a link
+already up keeps its Hello. The `smtp-server` unit is `Apply(Listeners)`, `arc-trusted-sealers` `Live`; its
+`InstanceSetting` rows lost `restartRequired`, so Protocols › Server configuration says "While it runs".
+
+**The edge conf tunnels** are the live entry "Edge tunnels" (`listeners/edge.rs`), added at boot on a node whose role
+takes links, in the web stage and stop phase (`edge_link::start` makes `tunnel::ConfTunnels`, which `WebContext` carries).
+Its bind is the ports that are set, `(kind, address)` each, and its in-place settings the notes on the ports left off (a
+port or host that is not one, an all-in-one node's port that is the server's own XMPP port). Each port is a `PortRun`
+with its own accept stop, connection stop and counts: a start takes over each port whose kind and address did not change
+(a `Weak` table on the entry, never a stopping one), and the old run's stop stops only the ports no newer run holds, so
+turning one port on or off, or moving it, leaves the others' connections alone; a new port on an address an old one
+holds overlaps, and then the old ports stop first. A node without the front set is Off, one that takes no links (no
+certificate to pair with) too, and a busy port at the start check skips them all at boot, as before. The offer names the
+ports that run (`tunnel::conf_port`, set by the start, cleared when off) instead of `EdgeConfig`'s fields, now gone, and
+the Hello's xmpp area is made at each Hello. `edge@ssh-tunnel-port`, `ssh-tunnel-host`, `xmpp-port`, `xmpp-tls-port`
+and `xmpp-host` are `Apply(Listeners)`; the rest of `edge` stays restart-class. The `EdgePort` rows' ports are unchanged
+(`watch_rows`). Tests: `listeners/smtp_tests.rs`, `edge_tests.rs`, a registry test of `Wanted::Failed`,
+`conf_schema_tests`, `it/smtp.rs` (on, in place, moved with "end connections now", off with the grace, Failed) and
+`it/edge_web.rs` (ports on, off and moved, one taken over). The RC7 Certificates and Needs attention sentences got their
+Spanish and Chinese rows in mr-l10n.
+
+After review (RC8-a): `require-tls` is in force only on a bind that offers STARTTLS, so a bind kept after a certificate
+that did not load refuses no mail with 530, and its row says so. The registry remembers the bind an overlapping
+rebind could not take (`Slot::held_back`, for every entry, SSH's included): the retry, and any pass a person did not
+ask for (`Pass::asked`, a `Cause::Request`), leaves the kept bind alone rather than close it to try again every 30 s,
+and applies the change's in-place settings to it; another bind, or a person's request, tries again. A failed new-first
+rebind, which never closed the old, is still retried. `Running::incomplete` lets a run say what of its bind did not
+open: it is the entry's last error, and a pass that wants the same bind starts it again, the new run first
+(`Slot::refill`), recording the row only when it changed. `Listener::stop_for` lets an overlapping rebind stop only
+what the new bind does not take over. The edge tunnels use both: each port opens on its own, one that does not is
+logged once per reason and named on the row, the start fails only when none opens, and the retry opens only the
+missing ports; a port that collides with one before it in the set is left out and named; an overlapping move stops
+only the old ports the new set does not keep. The entry is added first in the web stage, by the same
+`edge::node_role_kind` the edge link starts with. The `EdgePort` rows' ports are served whatever the conf ports do and
+bind again on a changed `edge@ssh-tunnel-host`, `edge@smtp-tunnel-host` (now `Live`) or `edge@xmpp-host` within
+seconds. An SMTP bind that stops forgets its port as this node's own (`moqui_mail::auth::forget_own_listener`; the list
+counts each bind). A front node's refusal is logged when the switch turns on, not at each pass. The build without
+`inbound-smtp` logs a switch turned on while running too. `grace_of` and `host_overlaps` are the registry's, shared by
+SSH, SMTP and the tunnels; the services' port pre-check takes SMTP's empty host as `127.0.0.1`, as it binds. Tests:
+`listeners/tests.rs` (a kept bind a retry leaves alone, a partial run refilled, the shared rules, the tunnels' selectors
+in `live_matches_the_conf_schema`), `held_tests.rs`, moqui-mail's `auth_tests.rs`, `it/smtp.rs` (the kept bind takes mail
+with no 530 and a retry leaves it alone) and `it/edge_web.rs` (a busy port named while the others open, opened alone by
+the retry; a connection on a port taken over stays open).
 
 ## 5 Tests
 

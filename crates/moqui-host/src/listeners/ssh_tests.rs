@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use super::{ending, ssh_overlaps, ssh_wanted, SshBind};
+use super::{ending, ssh_wanted, SshBind};
 use crate::listeners::{StopHow, Wanted};
 use crate::ssh::intake::Ending;
 use crate::ssh::live::Access;
@@ -68,19 +68,6 @@ fn the_switch_and_port_decide_and_the_rest_applies_in_place() {
         panic!("on with port 0");
     };
     assert_eq!(default_host, bind("127.0.0.1", 0));
-}
-
-/// A new bind collides with the old on the same port at the same address, or with either on every address, or a host
-/// that is a name; a port of the kernel's choosing never does.
-#[test]
-fn a_bind_overlaps_on_its_port_at_one_address() {
-    assert!(ssh_overlaps(&bind("127.0.0.1", 2222), &bind("127.0.0.1", 2222)));
-    assert!(ssh_overlaps(&bind("0.0.0.0", 2222), &bind("127.0.0.1", 2222)));
-    assert!(ssh_overlaps(&bind("127.0.0.1", 2222), &bind("::", 2222)));
-    assert!(ssh_overlaps(&bind("localhost", 2222), &bind("127.0.0.1", 2222)));
-    assert!(!ssh_overlaps(&bind("127.0.0.1", 2222), &bind("127.0.0.2", 2222)));
-    assert!(!ssh_overlaps(&bind("127.0.0.1", 2222), &bind("127.0.0.1", 2223)));
-    assert!(!ssh_overlaps(&bind("127.0.0.1", 0), &bind("127.0.0.1", 0)));
 }
 
 /// The process stop ends the sessions at once, as before the registry; a live stop gives its grace.

@@ -1038,11 +1038,12 @@ fn check_ports(
             Ok(port) => port,
             Err(_) => continue,
         };
-        // an empty address is every address, or SSH's 127.0.0.1; gRPC's empty one follows http-bind
+        // an empty address is every address, or SSH's and SMTP's 127.0.0.1, as each binds it; gRPC's empty one follows
+        // http-bind
         let host = bind_selector(now.factory, plan, name)
             .and_then(|selector| plan.value(selector))
             .map(|host| match host {
-                "" if *name == SSH_SWITCH.name => "127.0.0.1",
+                "" if *name == SSH_SWITCH.name || *name == "SMTP" => "127.0.0.1",
                 "" => "0.0.0.0",
                 host => host,
             });

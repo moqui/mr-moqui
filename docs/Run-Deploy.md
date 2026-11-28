@@ -529,6 +529,32 @@ and the admin shell off for everyone, each checked when a channel asks for it; t
 user. `ssh-server@login-dialog` is retired: a conf that sets it is
 refused at boot, naming `access` (`true` was `open`, `false` was `login`).
 
+**The SMTP listener applies live** ([plan](../plans/Runtime-Config.md), RC8). `smtp-server@enabled` starts and stops it
+while the server runs, and a new `listen-port`, `listen-host`, `protocol` (smtp or lmtp) or STARTTLS certificate
+(`starttls`, `tls-cert-file` and `tls-key-file`, or the `runtime/cert` one found by `hostname`) binds it again, new port
+first. Turned off or moved, it takes no new connection at once and tells its open sessions `421` 5 seconds later (at
+once with "end connections now"). The rest of `smtp-server` (`allowed-addresses`, `hostname`, `internet`,
+`authserv-id`, the limits and timeouts, `proxy-protocol`, `plus-separator`, `spam-headers`, `chunking`, `dsn` and the
+internet mode's limits and Rspamd URL) applies to the next session; a session keeps the settings it started with. On but
+missing what it needs (no `allowed-addresses` outside internet mode, a `protocol` that is neither, `require-tls` without
+`starttls`) it is a Failed row naming it, and a front node never runs it. A STARTTLS certificate that does not load
+keeps the bind that runs, whose row says so, and `require-tls` is not in force on a bind that offers no STARTTLS. A new
+bind that could take the old one's place only after it closed (the same port) and then failed is not tried again by the
+30-second retry, which would close the kept one each time, but by another change or a request from Services and ports;
+this holds for SSH and every listener alike. On an edge node, its offer and the next link's Hello say whether it takes
+mail as the listener is now.
+
+**The edge node's conf tunnel ports apply live** (RC8). `edge@ssh-tunnel-port`, `edge@xmpp-port` and
+`edge@xmpp-tls-port`, with `edge@ssh-tunnel-host` and `edge@xmpp-host`, are the "Edge tunnels" row on System Home and in
+Services and ports, which lists the ports that run. Each port is a switch of its own (set to open it, empty to close it)
+and binds on its own: opening, closing or moving one leaves the others' connections alone (a port moved onto an
+address an old one holds closes that one first), and one closed takes no new connection at once and ends its tunnels 5
+seconds later. A port that does not bind is named on the row while the others open, and the 30-second retry opens it
+once it can, leaving the others as they are. A port that is not one, a host that is not an address, or a port another
+of the three takes already is named on the row and left closed. The offer names the ports that run. The ports of one
+pairing each (`EdgePort` rows, System › Edge Clients › Ports) open and close as before, and bind again on
+`edge@ssh-tunnel-host`, `edge@smtp-tunnel-host` or `edge@xmpp-host` within seconds of a change of it.
+
 **Listeners switched from a screen** ([plan](../plans/Runtime-Config.md), §3.7). System › Conf › Services and ports,
 also a dialog on System Home's Listeners and integrations box, is the first way: it lists each listener with its state,
 address, connections and the settings behind it with where each comes from, SSH's services and their switches, and the
@@ -608,7 +634,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `ssh-server@enabled`, `ssh-server@port`, `ssh-server@host` | `true`, `2222`, `0.0.0.0` (`127.0.0.1` in the dev conf) | The SSH server (SFTP, git, the apps in a terminal), on while its switch is true; applies while the server runs |
 | `ssh-server@access` | `open` | Who may connect over SSH: `open` (anyone, to the sign-in dialog), `login` (a password or a key), `key` (a registered key alone); applies to new connections |
 | `ssh-server@tui-enabled`, `ssh-server@sftp-enabled`, `ssh-server@git-enabled`, `ssh-server@shell-enabled` | `true` | The SSH server's terminal client, SFTP, git and admin shell, each off for everyone when false; applies to the next channel |
-| `smtp-server@enabled`, `smtp-server@listen-port`, `smtp-server@listen-host` | `false`, `2525`, `127.0.0.1` | The SMTP listener for hosted and shared mail accounts ([Mail-Inbound](interfaces/Mail-Inbound.md)), on while its switch is true |
+| `smtp-server@enabled`, `smtp-server@listen-port`, `smtp-server@listen-host` | `false`, `2525`, `127.0.0.1` | The SMTP listener for hosted and shared mail accounts ([Mail-Inbound](interfaces/Mail-Inbound.md)), on while its switch is true; applies while the server runs |
 | `media-server@enabled`, `media-server@port`, `media-server@host`, `media-server@public-address` | `false`, `10000`, `127.0.0.1`, empty | Call media ([WebRTC](interfaces/WebRTC.md)), on while its switch is true; the public address is what browsers are told, for a server behind 1:1 NAT |
 | `calls@ring-seconds` | `45` | How long a call rings before it is missed |
 | `board@max-document-bytes`, `board@max-update-bytes` | 20 MB, 1 MB | Boards (wiki and meeting whiteboards): the largest scene a board holds, and the largest single co-editing update a client sends |
@@ -657,9 +683,9 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `edge/node@url`, `edge/node@key`, `edge/node@pin` | empty | On a local node, its edge node: the address, this node's private key (a secret) and the pin of the edge node's link key. Pairing writes them to `runtime/.env` and unpairing removes them; they are not generated |
 | `edge/node@calls-enabled` | empty (on) | On a paired local node, whether new calls have their media on the edge node's media node; `false` keeps its media row as draining, so new calls use this node's own media nodes and calls already on the edge node go on. The wizard's Apply writes it and unpairing removes it ([Edge node](#a-local-server-with-an-edge-node)) |
 | `edge/node@sip-enabled` | empty (on) | On a paired local node, whether its trunks and phones go through the edge node's SIP engine; `false` sends the replicated sets `voiceTrunks` and `voiceFallbacks` empty, so the edge node registers no trunk and answers no number from a fallback, and keeps its `SipNode` row but gives it no new call. The wizard's Apply writes it and unpairing removes it ([SIP](interfaces/SIP.md#behind-an-edge-node)) |
-| `edge@ssh-tunnel-port`, `edge@ssh-tunnel-host` | empty | On an edge node, a port whose connections go to the SSH server of the one paired local node (refused with several, and while it is away), and the address it listens on (empty for every one). With several local nodes each gets a port of its own: a `moqui.edge.EdgePort` row (System › Edge Clients › Ports), on `edge@ssh-tunnel-host` |
+| `edge@ssh-tunnel-port`, `edge@ssh-tunnel-host` | empty | On an edge node, a port whose connections go to the SSH server of the one paired local node (refused with several, and while it is away), and the address it listens on (empty for every one); applies while the server runs. With several local nodes each gets a port of its own: a `moqui.edge.EdgePort` row (System › Edge Clients › Ports), on `edge@ssh-tunnel-host` |
 | `edge@smtp-tunnel-host` | empty | On a front node, the address an `EdgePort` row of kind `smtp` listens on (empty for every one): port 25 passed to an edge cluster's members with a PROXY header naming the client ([Mail-Inbound](interfaces/Mail-Inbound.md), plans/Edge-Node2.md §4.7) |
-| `edge@xmpp-port`, `edge@xmpp-tls-port`, `edge@xmpp-host` | empty | On an edge node, the ports for every local node's XMPP domain, STARTTLS (5222) and direct TLS (5223), and the address they listen on (empty for every one): each connection goes to the node whose domain it names. A node's own pair of ports is an `EdgePort` row each |
+| `edge@xmpp-port`, `edge@xmpp-tls-port`, `edge@xmpp-host` | empty | On an edge node, the ports for every local node's XMPP domain, STARTTLS (5222) and direct TLS (5223), and the address they listen on (empty for every one): each connection goes to the node whose domain it names; applies while the server runs. A node's own pair of ports is an `EdgePort` row each |
 | `edge@call-legs-per-pairing` | 200 | On an edge node, the most call legs of one local node on its media node at once; 0 for no cap |
 | `edge@offline-page` | empty | On an edge node, the location of the page a terminate host shows while its node's link is down; empty for the built-in one |
 | `edge@public-addresses` | empty | On an edge node, its public IPv4 and IPv6 addresses, comma-separated, which it offers its local nodes for their A and AAAA records; empty, and the wizard expects the addresses of its MX host name |
@@ -1110,7 +1136,8 @@ Through a reverse proxy whose client-ip header is believed, the client it names 
 list a monitor that probes through the proxy, or have it probe the port directly.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
-ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured.
+ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each
+opens and closes while the server runs.
 A test (`the_default_conf_opens_only_https_and_ssh`, `crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps the
 default conf so.
 
@@ -1671,7 +1698,9 @@ dropped link resumes each terminal by the count of what it drew ([Terminal](ui/T
 The status screen shows what is set up, with Set up again, which opens the wizard at Discover. Edge Clients › Domains
 shows what each node's setup sent. The offer is read fresh each time; a page waits at most 3 s for it, and says when the edge
 node is not answering. The area names in the edge node's Hello are
-read at its start, so restart it after changing its mail, chat, PASS or XMPP settings. A name the operator adds by
+read at its start, so restart it after changing its chat or PASS settings; its mail and XMPP areas are as its SMTP
+listener and conf tunnel ports are at each link, which turn on and off while it runs (a link made before keeps its
+Hello until it links again). A name the operator adds by
 hand on Edge Clients is not checked against the edge node's own names.
 
 **Web access.** Point each host name's DNS at the edge node; in the office's DNS the same name can point at the local

@@ -14,7 +14,8 @@
 
 //! The edge link as `moqui_core::edge` sees it ([`EdgeLink`]), installed when the HTTP listeners start: the local
 //! node's dialer (started when `edge/node@url` is set, and by pairing without a restart) and, on an edge node, its
-//! [`EdgeServer`] with its web front, SSH tunnel port and delegated calls; on both, the queue's metrics and retention.
+//! [`EdgeServer`] with its web front, the `EdgePort` rows' ports and delegated calls (its conf tunnel ports are the
+//! listener registry's, `Started::tunnels`); on both, the queue's metrics and retention.
 //! An all-in-one node (`moqui_conf__instance__node_role=all-in-one`, §10) starts what an edge node does and never dials; its own web, mail
 //! and XMPP stay a normal node's, and only its paired node's `EdgeHost` names go down the link. A node whose role has
 //! no front set (`moqui_conf__instance__node_role=edge`, plans/Edge-Node2.md §4.3) forwards no web access: its local nodes' names are reached
@@ -132,18 +133,20 @@ fn pairing_properties(
         .collect()
 }
 
-/// What [`start`] gives the listeners on an edge node: the HTTPS listener's hand-off and the web front of the paired
-/// nodes' hosts.
+/// What [`start`] gives the listeners on an edge node: the HTTPS listener's hand-off, the web front of the paired
+/// nodes' hosts, and what its conf tunnel ports are opened with.
 #[derive(Default)]
 pub(crate) struct Started {
     pub acceptor: Option<Arc<Acceptor>>,
     pub front: Option<Arc<WebFront>>,
+    pub tunnels: Option<super::tunnel::ConfTunnels>,
 }
 
 /// Install the edge link of this process: the hook, the dialer when this node is paired (its down connection serves
 /// `down`), and on an edge node the listener's hand-off (`resolver` is the HTTPS listener's certificates without the
-/// self-signed one; `None` when it has no other), the web front and the SSH tunnel port. Called from `http::listen` on
-/// its runtime; [`stopped`] undoes what holds the app.
+/// self-signed one; `None` when it has no other), the web front and the `EdgePort` rows' ports; its conf tunnel ports
+/// are the listener registry's (`Started::tunnels`). Called from `http::listen` on its runtime; [`stopped`] undoes what
+/// holds the app.
 pub(crate) fn start(
     factory: &Arc<ExecutionContextFactory>,
     resolver: Option<Arc<dyn rustls::server::ResolvesServerCert>>,
@@ -352,79 +355,34 @@ pub(crate) fn start(
                     })
                 },
             );
-            let mut opened = Vec::new();
-            // the TCP ports are the front set's (plans/Edge-Node2.md §4.3): an edge node behind a front binds none
-            let ports = if role.has_front() {
-                super::tunnel::ports(server.config())
-            } else {
-                Vec::new()
-            };
-            let busy = crate::port_check::busy(super::TUNNEL_LISTENER);
-            if !role.has_front() {
-                listener(
-                    factory,
-                    super::TUNNEL_LISTENER,
-                    State::off("instance@node-role edge has no ports: its front node takes them"),
-                );
-            } else if ports.is_empty() {
-                listener(
-                    factory,
-                    super::TUNNEL_LISTENER,
-                    State::off("edge@ssh-tunnel-port, edge@xmpp-port and edge@xmpp-tls-port are not set"),
-                );
-            } else if let Some(busy) = &busy {
-                listener(factory, super::TUNNEL_LISTENER, State::Skipped(busy.clone()));
-            }
-            for port in ports.into_iter().filter(|_| busy.is_none()) {
-                // an all-in-one node's own XMPP ports take its pairings' domains too (E16, tunnel::xmpp_to_pairing)
-                if let Some(own) = role
-                    .all_in_one()
-                    .then(|| super::tunnel::own_xmpp_clash(factory, port.bind))
-                    .flatten()
-                {
-                    tracing::info!(
-                        "The edge {} tunnel port {} is the server's own XMPP port ({own}), which takes the paired \
-                         nodes' XMPP domains too",
-                        port.kind,
-                        port.bind
-                    );
-                    continue;
-                }
-                let kind = port.kind;
-                match super::tunnel::listen(&server, port, Arc::clone(&guard), Arc::downgrade(factory), None) {
-                    Ok(address) => opened.push(format!("{kind} tcp {address}")),
-                    Err(err) => tracing::error!("{err}"),
-                }
-            }
-            // the ports of one pairing each, as the System app sets them (E16); not while another process holds the
-            // tunnel listeners (the port check skipped them), whose rows it serves
-            if busy.is_none() && role.has_front() {
+            // the ports of one pairing each, as the System app sets them (E16), whatever the conf tunnel ports do: a row
+            // port held by another process is that row's error and tried again at each read. The TCP ports are the
+            // front set's (plans/Edge-Node2.md §4.3): an edge node behind a front binds none
+            if role.has_front() {
                 super::tunnel::watch_rows(&server, Arc::clone(&guard), Arc::downgrade(factory));
             }
-            if busy.is_none() && !opened.is_empty() {
-                listener(factory, super::TUNNEL_LISTENER, State::On(opened.join(", ")));
-            } else if role.has_front() {
-                moqui_core::startup::report(factory).record_default(
-                    moqui_core::startup::Section::Listener,
-                    super::TUNNEL_LISTENER,
-                    State::failed("see the edge tunnel errors above"),
-                );
-            }
+            // the conf tunnel ports are the listener registry's "Edge tunnels" entry's, which opens and closes each
+            // while the server runs (plans/Runtime-Config.md RC8)
+            let tunnels = super::tunnel::ConfTunnels {
+                server: Arc::clone(&server),
+                guard,
+                factory: Arc::downgrade(factory),
+            };
             Started {
                 acceptor: Some(acceptor),
                 front,
+                tunnels: Some(tunnels),
             }
         }
         None => {
-            listener(
-                factory,
-                super::TUNNEL_LISTENER,
-                State::off(if takes_links {
-                    "this node takes no links"
-                } else {
-                    "instance@node-role is not set"
-                }),
-            );
+            // a node that takes links has the registry's entry, which says it takes none; another has no tunnels
+            if !takes_links {
+                listener(
+                    factory,
+                    super::TUNNEL_LISTENER,
+                    State::off("instance@node-role is not set"),
+                );
+            }
             Started::default()
         }
     }

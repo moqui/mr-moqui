@@ -155,6 +155,7 @@ pub(crate) struct Guard {
 }
 
 /// The path an SSH login counts as for the rate limits: a POST of the web sign-in form ([`Guard::ssh_login`]).
+#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
 const SSH_LOGIN_PATH: &str = "/Login";
 
 /// The guard of a factory's web listeners, for the SSH server ([`of`]).
@@ -168,6 +169,7 @@ pub(crate) fn publish(factory: &moqui_core::context::ExecutionContextFactory, gu
 
 /// `factory`'s web listeners' guard, once `http::listen` made it: before then (an SSH connection while the server
 /// starts), none.
+#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
 pub(crate) fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Option<Arc<Guard>> {
     let slot = factory.extension_if_present::<Published>()?;
     let weak = moqui_lib::sync::lock(&slot.0).clone();
@@ -473,6 +475,7 @@ impl Guard {
 
     /// Whether SSH's checks apply to `client`: on unless `enabled` is written `false`, and never to a trusted proxy's
     /// address or a client a rule without `host` exempts.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     fn ssh_checks(&self, client: IpAddr) -> bool {
         let conf = self.conf();
         conf.ssh && !conf.addressing.is_trusted(client) && !self.exempt(client, None)
@@ -481,6 +484,7 @@ impl Guard {
     /// An SSH connection from `client` (the peer, or the client an edge tunnel names), before its handshake: false for a
     /// client a rule without `host` denies or one that is banned. The SSH server keeps its own per-source connection
     /// limits, so it is not counted against `max-per-client`.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     pub(crate) fn ssh_admits(&self, client: IpAddr) -> bool {
         let client = client.to_canonical();
         if !self.ssh_checks(client) {
@@ -502,6 +506,7 @@ impl Guard {
     /// An SSH login attempt from `client` that sends a password (a password login, or the login dialog's sign-in): a
     /// banned client is refused, and it counts toward the rate limits without `host` that a POST of the web sign-in form
     /// counts toward (`login` among them), as a web sign-in does. `Err` with the seconds to wait when refused.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     pub(crate) fn ssh_login(&self, client: IpAddr) -> Result<(), u64> {
         let client = client.to_canonical();
         if !self.ssh_checks(client) {
@@ -529,6 +534,7 @@ impl Guard {
 
     /// An SSH sign-in from `client` refused for credentials that were not valid: it counts toward the bans
     /// `auth-failure` counts toward, as a refused web sign-in does.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     pub(crate) fn ssh_auth_failure(&self, client: IpAddr) {
         let client = client.to_canonical();
         if self.ssh_checks(client) {
@@ -537,6 +543,7 @@ impl Guard {
     }
 
     /// The whole seconds the ban on `key` has left, at least 1.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     fn ban_left(&self, key: IpAddr) -> u64 {
         let now = self.now();
         self.with_known(key, |client| client.banned_until.saturating_sub(now))

@@ -212,39 +212,41 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- The configuration each protocol runs with (design-admin §9 EffectiveProtocolSettings), shown read only: nonsecret
         settings of the conf, in the groups named "Protocols: ..." that the integration administrator and the
-        operations operator read too. No key, host key, key file or shared secret is registered. -->
+        operations operator read too. No key, host key, key file or shared secret is registered. The SMTP listener's
+        settings apply while the server runs (plans/Runtime-Config.md RC8): a conf reload or a set starts, stops or binds
+        it again, or applies them to the next connection, so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.smtp.enabled" title="SMTP listener" settingGroup="Protocols: mail reception"
             description="Whether the listener for hosted and shared mail accounts runs; off by default" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@enabled" restartRequired="Y" sequenceNum="3005"
-            operatorNote="Set moqui_conf__smtp_server__enabled=true (or false) in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@enabled" sequenceNum="3005"
+            operatorNote="Set moqui_conf__smtp_server__enabled=true (or false) in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts or stops at once, and turned off it tells its sessions 421 after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.listenPort" title="SMTP listener port" settingGroup="Protocols: mail reception"
             description="The port the listener for hosted and shared mail accounts binds while it is on, 2525 by default" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@listen-port" restartRequired="Y" sequenceNum="3010"
-            operatorNote="Set moqui_conf__smtp_server__listen_port in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@listen-port" sequenceNum="3010"
+            operatorNote="Set moqui_conf__smtp_server__listen_port in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds the new port at once"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.listenHost" title="SMTP listener address" settingGroup="Protocols: mail reception"
             description="The address the listener binds; this machine only by default" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@listen-host" restartRequired="Y" sequenceNum="3020"
-            operatorNote="Set moqui_conf__smtp_server__listen_host in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@listen-host" sequenceNum="3020"
+            operatorNote="Set moqui_conf__smtp_server__listen_host in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds the new address at once"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.allowedAddresses" title="Gateway addresses allowed" settingGroup="Protocols: mail reception"
             description="The addresses and ranges of the edge gateway, the only ones that may deliver; empty never starts the listener" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@allowed-addresses" restartRequired="Y" sequenceNum="3030"
-            operatorNote="Set moqui_conf__smtp_server__allowed_addresses in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@allowed-addresses" sequenceNum="3030"
+            operatorNote="Set moqui_conf__smtp_server__allowed_addresses in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; each new connection is checked against it"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.authservId" title="Gateway authentication name" settingGroup="Protocols: mail reception"
             description="The authserv-id of the gateway's Authentication-Results, the only ones kept; empty keeps them all as they came" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@authserv-id" restartRequired="Y" sequenceNum="3040"
-            operatorNote="Set moqui_conf__smtp_server__authserv_id in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@authserv-id" sequenceNum="3040"
+            operatorNote="Set moqui_conf__smtp_server__authserv_id in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; each new connection reads it"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.hostname" title="SMTP greeting name" settingGroup="Protocols: mail reception"
             description="The name in the greeting and the Received field; the public host name when empty" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@hostname" restartRequired="Y" sequenceNum="3050"
-            operatorNote="Set moqui_conf__smtp_server__hostname in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@hostname" sequenceNum="3050"
+            operatorNote="Set moqui_conf__smtp_server__hostname in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; each new connection reads it (with STARTTLS from runtime/cert it binds again, for the certificate)"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.internet" title="Mail taken from the internet" settingGroup="Protocols: mail reception"
             description="Whether the listener takes mail from any sender and checks it itself, with no gateway in front" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@internet" restartRequired="Y" sequenceNum="3060"
-            operatorNote="Set moqui_conf__smtp_server__internet in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@internet" sequenceNum="3060"
+            operatorNote="Set moqui_conf__smtp_server__internet in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; each new connection reads it (it binds again when it turns STARTTLS on or off)"/>
     <moqui.server.InstanceSetting settingKey="protocol.smtp.tlsCertFile" title="SMTP certificate file" settingGroup="Protocols: mail reception"
             description="The certificate the listener offers for STARTTLS" valueTypeEnumId="IsvText"
-            propertyName="smtp-server@tls-cert-file" restartRequired="Y" sequenceNum="3070"
-            operatorNote="Set moqui_conf__smtp_server__tls_cert_file in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="smtp-server@tls-cert-file" sequenceNum="3070"
+            operatorNote="Set moqui_conf__smtp_server__tls_cert_file in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds again with the certificate"/>
     <!-- The SSH server's switch, port, address, access and sub-service flags apply while the server runs
         (plans/Runtime-Config.md 3.4): a conf reload or a set starts, stops or binds it again, or applies them to the next
         connection, login or channel, so their rows say no restart. -->

@@ -438,6 +438,8 @@ pub(crate) async fn listen(
         }
     };
     let edge = started.acceptor;
+    #[cfg(feature = "edge")]
+    let edge_tunnels = started.tunnels;
     // the manager link (plans/archive/Vault-Instances.md §4.4): on a manager the hand-off of moqui-manage/1, which an edge node's
     // listener does not take; on a managed instance its dialer, unless its sealed gate started it
     let manage = crate::manage_link::start(&link_factory, shutdown_rx.clone(), edge.is_some()).acceptor;
@@ -469,6 +471,8 @@ pub(crate) async fn listen(
         guard: Arc::clone(&guard),
         #[cfg(feature = "grpc")]
         grpc_tls,
+        #[cfg(feature = "edge")]
+        edge_tunnels,
     });
     let pass = {
         let listeners = listeners.clone();

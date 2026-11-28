@@ -14,7 +14,10 @@
 
 //! The inbound SMTP listener for hosted and shared mail accounts, behind the edge gateway (the `inbound-smtp` feature;
 //! docs/interfaces/Mail-Inbound.md). On while `smtp-server@enabled` is true (plans/Runtime-Config.md §3.2); it listens on
-//! `smtp-server@listen-port` (2525) at `smtp-server@listen-host` (default `127.0.0.1`).
+//! `smtp-server@listen-port` (2525) at `smtp-server@listen-host` (default `127.0.0.1`). The listener registry starts,
+//! stops and moves it while the server runs (`crate::listeners`, RC8): a new address, protocol or STARTTLS certificate
+//! binds it again ([`SmtpBind`]), the rest of its settings apply to the next session ([`SmtpServer::apply`]), and a stop
+//! tells its sessions 421 after the grace, or at once.
 //!
 //! It is the last hop of a gateway (Postfix with Rspamd, or another MTA) that does the internet side: SPF, DKIM, DMARC,
 //! spam and virus filtering, queueing and retries. So it is a small RFC 5321 server for that one client: EHLO or HELO,
@@ -73,13 +76,16 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use arc_swap::ArcSwap;
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory};
 use moqui_lib::error::Error;
 use moqui_mail::delivery::{self as inbound, Envelope, Options, Outcome, RecipientDsn, Recipients};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 
+use crate::held::Held;
 use crate::proxy_header::ProxyError;
 
 #[path = "smtp_queue.rs"]
@@ -164,8 +170,10 @@ impl AllowedNet {
     }
 }
 
-/// The listener's settings, from the conf's `smtp-server`.
-#[derive(Clone, Debug)]
+/// The listener's settings, from the conf's `smtp-server`. The listener registry binds again for a change of what
+/// [`SmtpConfig::bind`] takes and applies the rest to new sessions, each of which keeps the settings it started with
+/// (plans/Runtime-Config.md §3.1, RC8).
+#[derive(Clone, Debug, PartialEq)]
 pub struct SmtpConfig {
     pub host: String,
     pub port: u16,
@@ -224,6 +232,26 @@ pub struct Internet {
     pub bytes_per_hour: u64,
 }
 
+/// Two readings of the conf are the same settings: a test's fixed DNS records count by identity.
+impl PartialEq for Internet {
+    fn eq(&self, other: &Self) -> bool {
+        let records = match (&self.records, &other.records) {
+            (None, None) => true,
+            (Some(mine), Some(theirs)) => Arc::ptr_eq(mine, theirs),
+            _ => false,
+        };
+        records
+            && self.max_per_ip == other.max_per_ip
+            && self.per_minute == other.per_minute
+            && self.rspamd_url == other.rspamd_url
+            && self.spam_fields == other.spam_fields
+            && self.max_messages == other.max_messages
+            && self.max_bytes == other.max_bytes
+            && self.messages_per_hour == other.messages_per_hour
+            && self.bytes_per_hour == other.bytes_per_hour
+    }
+}
+
 impl std::fmt::Debug for Internet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Internet")
@@ -243,7 +271,7 @@ impl std::fmt::Debug for Internet {
 pub(crate) const LISTENER: &str = "SMTP";
 
 /// The host and port the listener binds, from the conf's `smtp-server` `enabled`, `listen-host` and `listen-port`, by
-/// `setting` (an attribute of `smtp-server`, expanded): read the same way by [`SmtpConfig::from_conf`] and by the port
+/// `setting` (an attribute of `smtp-server`, expanded): read the same way by [`SmtpConfig::from_setting`] and by the port
 /// check before the framework is built. None while the switch is not on.
 ///
 /// # Errors
@@ -267,15 +295,60 @@ pub(crate) fn listen_target_by(setting: &dyn Fn(&str) -> String) -> Result<Optio
     Ok(Some((host, port)))
 }
 
+/// What a running listener cannot take in place (plans/Runtime-Config.md §3.1, RC8): its address, its protocol, and
+/// its STARTTLS certificate, which is read when it binds (`tls.rs` `smtp_server_config`). A change of any of them binds
+/// it again; every other setting applies to the next session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SmtpBind {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) lmtp: bool,
+    /// None while STARTTLS is not offered.
+    pub(crate) tls: Option<SmtpTls>,
+}
+
+/// Where the STARTTLS certificate comes from: its files, or while they are not set, `runtime/cert` by the name asked
+/// for or `cert_name` (the hostname).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SmtpTls {
+    pub(crate) cert_file: String,
+    pub(crate) key_file: String,
+    /// The hostname a certificate in `runtime/cert` is found by; empty when the files are set.
+    pub(crate) cert_name: String,
+}
+
 impl SmtpConfig {
-    /// The settings of the conf's `smtp-server` while its `enabled` is true, else none.
+    /// What of these settings needs a new bind ([`SmtpBind`]).
+    pub(crate) fn bind(&self) -> SmtpBind {
+        let tls = self.starttls.then(|| {
+            let files = !self.tls_cert_file.is_empty() || !self.tls_key_file.is_empty();
+            SmtpTls {
+                cert_file: self.tls_cert_file.clone(),
+                key_file: self.tls_key_file.clone(),
+                cert_name: if files { String::new() } else { self.hostname.clone() },
+            }
+        });
+        SmtpBind {
+            host: self.host.clone(),
+            port: self.port,
+            lmtp: self.lmtp,
+            tls,
+        }
+    }
+
+    /// The settings of the conf's `smtp-server`, each attribute read by `setting` (trimmed, empty when left out), while
+    /// its `enabled` is true, else none. `edge_node`: this node is an edge node, whose empty `authserv-id` is the
+    /// hostname; `http_host`: the webroot webapp's `http-host`, the hostname while `hostname` is empty.
     ///
     /// # Errors
     ///
     /// Returns why the listener cannot start: a port that does not parse, an allow-list that is empty or does not
     /// parse, a protocol other than smtp or lmtp, `require-tls` without `starttls`.
-    pub fn from_conf(factory: &ExecutionContextFactory) -> Result<Option<Self>, Error> {
-        let setting = |name: &str| factory.conf_setting("smtp-server", name);
+    pub(crate) fn from_setting(
+        setting: &dyn Fn(&str) -> String,
+        edge_node: bool,
+        http_host: &str,
+    ) -> Result<Option<Self>, Error> {
         let number = |name: &str, default: u64| {
             setting(name)
                 .parse::<u64>()
@@ -289,7 +362,7 @@ impl SmtpConfig {
             "false" | "n" | "no" | "0" => false,
             _ => default,
         };
-        let Some((host, port)) = listen_target_by(&setting)? else {
+        let Some((host, port)) = listen_target_by(setting)? else {
             return Ok(None);
         };
         let allowed_text = setting("allowed-addresses");
@@ -308,9 +381,9 @@ impl SmtpConfig {
         }
         let hostname = match setting("hostname") {
             name if !name.is_empty() => name,
-            _ => match moqui_core::context::conf_env::webroot_setting("http-host") {
-                name if !name.is_empty() => name,
-                _ => "localhost".to_string(),
+            _ => match http_host.trim() {
+                "" => "localhost".to_string(),
+                name => name.to_string(),
             },
         };
         let lmtp = match setting("protocol").trim().to_ascii_lowercase().as_str() {
@@ -336,7 +409,7 @@ impl SmtpConfig {
         let mut spam_headers = list("spam-headers");
         // empty on an edge node or in internet mode: the hostname, as delivery reads it (moqui_mail::delivery)
         let mut authserv_id = setting("authserv-id");
-        if authserv_id.is_empty() && (internet || moqui_core::edge::settings(factory).edge_node()) {
+        if authserv_id.is_empty() && (internet || edge_node) {
             authserv_id.clone_from(&hostname);
         }
         let internet = internet.then(|| {
@@ -388,10 +461,18 @@ impl SmtpConfig {
     }
 }
 
-/// A running listener. Drop stops it; a session in progress is answered 421 at its next command.
+/// A running listener (plans/Runtime-Config.md §3.1, RC8). Its stop begins with [`SmtpServer::begin_stop`]: it takes no
+/// new connection and lets its port go at once, and its sessions are answered 421 at their next command after the
+/// grace, or at once. Dropped, it stops at once.
 pub struct SmtpServer {
     address: SocketAddr,
-    shutdown: tokio::sync::watch::Sender<bool>,
+    /// The settings new sessions take, which [`SmtpServer::apply`] replaces.
+    live: Arc<ArcSwap<SmtpConfig>>,
+    /// Turns true when it takes no more connections: its accept loop ends and lets its port go.
+    accept: watch::Sender<bool>,
+    /// Turns true when its sessions are told 421 and end.
+    sessions: watch::Sender<bool>,
+    held: Arc<Held>,
 }
 
 impl SmtpServer {
@@ -399,44 +480,93 @@ impl SmtpServer {
     pub fn address(&self) -> SocketAddr {
         self.address
     }
+
+    /// Take new settings in place: each session after this reads them (its address, protocol and certificate are
+    /// [`SmtpBind`]'s, which need a new bind).
+    pub(crate) fn apply(&self, config: &SmtpConfig) {
+        self.live.store(Arc::new(config.clone()));
+    }
+
+    /// Stop taking connections now, and tell the sessions 421 after `grace`, or at once with none; never waits. A
+    /// stop already begun keeps its grace.
+    pub(crate) fn begin_stop(&self, grace: Option<Duration>) {
+        self.accept.send_replace(true);
+        let Some(grace) = grace else {
+            self.sessions.send_replace(true);
+            return;
+        };
+        let sessions = self.sessions.clone();
+        crate::edge::handle().spawn(async move {
+            let mut told = sessions.subscribe();
+            tokio::select! {
+                () = tokio::time::sleep(grace) => {}
+                _ = told.wait_for(|told| *told) => {}
+            }
+            sessions.send_replace(true);
+        });
+    }
+
+    /// What tells its sessions 421 now, also once a stop has begun with a grace.
+    pub(crate) fn end_now_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let sessions = self.sessions.clone();
+        Arc::new(move || {
+            sessions.send_replace(true);
+        })
+    }
+
+    /// Wait up to `wait`, its stop begun, until its port is let go; false when it was not by then.
+    pub(crate) fn released(&self, wait: Duration) -> bool {
+        self.held.released(wait)
+    }
+
+    /// Wait up to `wait`, its stop begun, until its accept loop and every session it took have ended.
+    pub(crate) fn finished(&self, wait: Duration) -> bool {
+        self.held.finished(wait)
+    }
+
+    /// The sessions it holds now.
+    pub(crate) fn sessions(&self) -> usize {
+        self.held.connections()
+    }
 }
 
 impl Drop for SmtpServer {
     fn drop(&mut self) {
-        let _ = self.shutdown.send(true);
+        self.accept.send_replace(true);
+        self.sessions.send_replace(true);
+        // a send to its port is no longer mail to this node itself (a new bind of the same port noted it again)
+        moqui_mail::auth::forget_own_listener(self.address.port());
     }
 }
 
-/// Start the listener when `smtp-server` `enabled` is true, on its `listen-port` (`0` binds an ephemeral port).
+/// The STARTTLS acceptor of `bind`, read from its certificate now; none while STARTTLS is not offered.
 ///
 /// # Errors
 ///
-/// Returns an error when the settings or the bind fail, or STARTTLS is on with no certificate; the host logs it and
-/// starts without the listener.
-pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<Option<SmtpServer>, Error> {
-    let Some(config) = SmtpConfig::from_conf(factory)? else {
+/// Returns why when STARTTLS is on and no certificate loads: the listener does not start.
+pub(crate) fn tls_acceptor(runtime_dir: &std::path::Path, bind: &SmtpBind) -> Result<Option<TlsAcceptor>, Error> {
+    let Some(tls) = &bind.tls else {
         return Ok(None);
     };
-    let tls = if config.starttls {
-        let server_config = crate::tls::smtp_server_config(
-            factory.runtime_dir(),
-            &config.hostname,
-            &config.tls_cert_file,
-            &config.tls_key_file,
-        )
+    let server_config = crate::tls::smtp_server_config(runtime_dir, &tls.cert_name, &tls.cert_file, &tls.key_file)
         .map_err(|err| Error::new(format!("the SMTP listener has starttls on, but {err}")))?;
-        Some(TlsAcceptor::from(Arc::new(server_config)))
-    } else {
-        None
-    };
-    let bind = if config.host.contains(':') && !config.host.starts_with('[') {
-        format!("[{}]:{}", config.host, config.port)
-    } else {
-        format!("{}:{}", config.host, config.port)
-    };
-    let bind_text = bind.clone();
-    let listener = crate::edge::block_on(async move { TcpListener::bind(bind).await })?
-        .map_err(|err| Error::new(format!("could not bind the SMTP listener to {bind_text}: {err}")))?;
+    Ok(Some(TlsAcceptor::from(Arc::new(server_config))))
+}
+
+/// Serve `listener`, bound to `config`'s address, as `factory`'s SMTP listener with the settings `config` and the
+/// STARTTLS acceptor `tls` ([`tls_acceptor`]): the listener registry's start (plans/Runtime-Config.md RC8). Keeps the
+/// address `Server::smtp_address` answers and the taker of the front link's tunnels; [`now_off`] lets go of them.
+///
+/// # Errors
+///
+/// Returns an error when the listener has no address.
+pub(crate) fn serve_on(
+    factory: &Arc<ExecutionContextFactory>,
+    listener: TcpListener,
+    config: &SmtpConfig,
+    tls: Option<TlsAcceptor>,
+) -> Result<SmtpServer, Error> {
+    let config = config.clone();
     let address = listener
         .local_addr()
         .map_err(|err| Error::new("the SMTP listener has no address").with_source(err))?;
@@ -448,7 +578,6 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<Option<SmtpServer
              from a forged one"
         );
     }
-    let (shutdown, watch) = tokio::sync::watch::channel(false);
     tracing::info!(
         "{} listener on {address} for {}, from {}{}{}",
         match (config.lmtp, config.internet.is_some()) {
@@ -480,29 +609,66 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<Option<SmtpServer
             _ => "",
         }
     );
-    let options = Options {
-        spam_headers: config.spam_headers.clone(),
-        authserv_id: config.authserv_id.clone(),
+    let live = Arc::new(ArcSwap::from_pointee(config));
+    let (accept, accepting) = watch::channel(false);
+    let (sessions, told) = watch::channel(false);
+    let stops = Stops {
+        accept: accepting,
+        sessions: told,
+        held: Arc::new(Held::default()),
     };
+    let held = Arc::clone(&stops.held);
     if edge_mode {
-        let backend = queue::QueueBackend::new(Arc::downgrade(factory), config.plus_separator.clone(), options);
-        run(factory, listener, shared(config, tls, backend), watch);
+        let backend = queue::QueueBackend::new(Arc::downgrade(factory));
+        run(factory, listener, shared(Arc::clone(&live), tls, backend), stops);
     } else if all_in_one {
         // by owner (plans/archive/Edge-Node.md §10): the server's own accounts here, the paired node's queued for it
-        let backend = queue::SplitBackend::new(Arc::downgrade(factory), config.plus_separator.clone(), options);
-        run(factory, listener, shared(config, tls, backend), watch);
+        let backend = queue::SplitBackend::new(Arc::downgrade(factory));
+        run(factory, listener, shared(Arc::clone(&live), tls, backend), stops);
     } else {
         let backend = FactoryBackend {
             factory: Arc::downgrade(factory),
-            delimiters: config.plus_separator.clone(),
-            options,
         };
-        run(factory, listener, shared(config, tls, backend), watch);
+        run(factory, listener, shared(Arc::clone(&live), tls, backend), stops);
     }
     *moqui_lib::sync::lock(&factory.extension(|_| SmtpAddress::default()).0) = Some(address);
     // a send to it is mail to this node itself, which the node DKIM-signs and verifies (moqui-mail auth.rs)
     moqui_mail::auth::note_own_listener(address.port());
-    Ok(Some(SmtpServer { address, shutdown }))
+    Ok(SmtpServer {
+        address,
+        live,
+        accept,
+        sessions,
+        held,
+    })
+}
+
+/// The SMTP listener is off, or its start failed (plans/Runtime-Config.md §3.1, off means closed): the address
+/// `Server::smtp_address` answers and the taker of a front link's tunnels go, so the edge node's offer and a front's
+/// tunnels see no listener. The listener registry's SMTP entry tells it after each action that leaves nothing running.
+pub(crate) fn now_off(factory: &ExecutionContextFactory) {
+    if let Some(address) = factory.extension_if_present::<SmtpAddress>() {
+        *moqui_lib::sync::lock(&address.0) = None;
+    }
+    if let Some(tunnels) = factory.extension_if_present::<SmtpTunnels>() {
+        *moqui_lib::sync::lock(&tunnels.0) = None;
+    }
+}
+
+/// Whether `factory`'s SMTP listener runs now: what the edge node's offer and Hello say of its mail (plans/Runtime-Config.md
+/// RC8), as the listener registry last left it.
+#[cfg(feature = "edge")]
+pub(crate) fn running(factory: &ExecutionContextFactory) -> bool {
+    factory
+        .extension_if_present::<SmtpAddress>()
+        .is_some_and(|address| moqui_lib::sync::lock(&address.0).is_some())
+}
+
+/// What a running listener's loop and sessions stop on, and what counts them.
+struct Stops {
+    accept: watch::Receiver<bool>,
+    sessions: watch::Receiver<bool>,
+    held: Arc<Held>,
 }
 
 /// The answer to `RCPT TO`.
@@ -560,23 +726,25 @@ pub(crate) struct Message {
     pub(crate) raw: Vec<u8>,
     pub(crate) envelope: Envelope,
     pub(crate) recipients: Vec<Recipients>,
+    /// The plus-addressing characters (`plus-separator`) and what the listener trusts (its `authserv-id` and spam
+    /// fields), as the session's settings had them: they apply in place, so the backend holds none of its own.
+    pub(crate) delimiters: String,
+    pub(crate) options: Options,
 }
 
 /// Where the listener finds accounts and stores mail; the factory's, or a test's.
 pub(crate) trait Backend: Send + Sync + 'static {
-    fn recipient(&self, address: String) -> impl Future<Output = RcptAnswer> + Send;
+    /// The account `address` goes to, a plus tag cut at any of `delimiters`.
+    fn recipient(&self, address: String, delimiters: String) -> impl Future<Output = RcptAnswer> + Send;
     fn deliver(&self, message: Message) -> impl Future<Output = DataAnswer> + Send;
 }
 
 struct FactoryBackend {
     factory: Weak<ExecutionContextFactory>,
-    delimiters: String,
-    options: Options,
 }
 
 impl Backend for FactoryBackend {
-    async fn recipient(&self, address: String) -> RcptAnswer {
-        let delimiters = self.delimiters.clone();
+    async fn recipient(&self, address: String, delimiters: String) -> RcptAnswer {
         let found = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = factory
                 .entity()
@@ -593,7 +761,6 @@ impl Backend for FactoryBackend {
     }
 
     async fn deliver(&self, message: Message) -> DataAnswer {
-        let options = self.options.clone();
         let delivered = crate::worker::on_pool_without_authz(&self.factory, move |factory| {
             let facade = factory
                 .entity()
@@ -603,7 +770,7 @@ impl Backend for FactoryBackend {
                 &message.raw,
                 &message.envelope,
                 &message.recipients,
-                &options,
+                &message.options,
             ))
         })
         .await;
@@ -665,7 +832,8 @@ fn deliver_own(
 }
 
 struct Shared<B> {
-    config: SmtpConfig,
+    /// The settings each new session takes; a session keeps the ones it started with.
+    config: Arc<ArcSwap<SmtpConfig>>,
     tls: Option<TlsAcceptor>,
     backend: B,
     active: AtomicUsize,
@@ -871,6 +1039,7 @@ type Tunneled = Arc<dyn Fn(Box<dyn Io>, SocketAddr) -> bool + Send + Sync>;
 struct SmtpTunnels(std::sync::Mutex<Option<Tunneled>>);
 
 /// Whether the SMTP listener of `factory`'s server runs, so a front's SMTP tunnel can go to it.
+#[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn takes_tunnels(factory: &ExecutionContextFactory) -> bool {
     moqui_lib::sync::lock(&factory.extension(|_| SmtpTunnels::default()).0).is_some()
 }
@@ -879,13 +1048,14 @@ pub(crate) fn takes_tunnels(factory: &ExecutionContextFactory) -> bool {
 /// §4.7), on the running listener: it starts with a PROXY v1 or v2 header naming the client, which is believed because
 /// it came over that link, and its address must be allowed as a direct client's would. `front` is the client the
 /// front named for the tunnel, kept while the header names none. False when no listener runs.
+#[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn serve_tunneled(factory: &ExecutionContextFactory, stream: Box<dyn Io>, front: SocketAddr) -> bool {
     let taker = moqui_lib::sync::lock(&factory.extension(|_| SmtpTunnels::default()).0).clone();
     taker.is_some_and(|taker| taker(stream, front))
 }
 
-/// The listener's state, shared by its connections.
-fn shared<B: Backend>(config: SmtpConfig, tls: Option<TlsAcceptor>, backend: B) -> Arc<Shared<B>> {
+/// The listener's state, shared by its connections; `config` is what each new session takes.
+fn shared<B: Backend>(config: Arc<ArcSwap<SmtpConfig>>, tls: Option<TlsAcceptor>, backend: B) -> Arc<Shared<B>> {
     Arc::new(Shared {
         config,
         tls,
@@ -897,17 +1067,35 @@ fn shared<B: Backend>(config: SmtpConfig, tls: Option<TlsAcceptor>, backend: B) 
     })
 }
 
-/// The tunnel taker of the listener on `shared` until `shutdown` says stop: each connection served as one that came
-/// over a front link, its PROXY header read.
-fn tunnel_taker<B: Backend>(shared: &Arc<Shared<B>>, shutdown: &tokio::sync::watch::Receiver<bool>) -> Tunneled {
-    let (shared, shutdown) = (Arc::clone(shared), shutdown.clone());
+#[cfg(test)]
+impl Stops {
+    /// One signal for the loop and its sessions, as a test stops its listener.
+    fn on(shutdown: watch::Receiver<bool>) -> Self {
+        Self {
+            accept: shutdown.clone(),
+            sessions: shutdown,
+            held: Arc::new(Held::default()),
+        }
+    }
+}
+
+/// The tunnel taker of the listener on `shared` until its accept stop: each connection served as one that came over a
+/// front link, its PROXY header read, and told 421 with the listener's sessions.
+fn tunnel_taker<B: Backend>(shared: &Arc<Shared<B>>, stops: &Stops) -> Tunneled {
+    let (shared, accept, sessions, held) = (
+        Arc::clone(shared),
+        stops.accept.clone(),
+        stops.sessions.clone(),
+        Arc::clone(&stops.held),
+    );
     Arc::new(move |stream: Box<dyn Io>, front: SocketAddr| {
-        if *shutdown.borrow() {
+        if *accept.borrow() {
             return false;
         }
-        let (shared, shutdown) = (Arc::clone(&shared), shutdown.clone());
+        let (shared, sessions, hold) = (Arc::clone(&shared), sessions.clone(), held.hold_connection());
         tokio::spawn(async move {
-            connection(stream, front, &shared, shutdown, Via::FrontLink).await;
+            let _hold = hold;
+            connection(stream, front, &shared, sessions, Via::FrontLink).await;
         });
         true
     })
@@ -918,10 +1106,12 @@ fn run<B: Backend>(
     factory: &Arc<ExecutionContextFactory>,
     listener: TcpListener,
     shared: Arc<Shared<B>>,
-    watch: tokio::sync::watch::Receiver<bool>,
+    stops: Stops,
 ) {
-    *moqui_lib::sync::lock(&factory.extension(|_| SmtpTunnels::default()).0) = Some(tunnel_taker(&shared, &watch));
-    crate::edge::handle().spawn(accept_loop(listener, shared, watch));
+    *moqui_lib::sync::lock(&factory.extension(|_| SmtpTunnels::default()).0) = Some(tunnel_taker(&shared, &stops));
+    // counted from now, so a stop begun before the loop's first poll waits for it
+    let looping = stops.held.hold_loop();
+    crate::edge::handle().spawn(accept_loop(listener, shared, stops, looping));
 }
 
 /// Accept connections until `shutdown` says stop. `tls` is there when STARTTLS is on.
@@ -931,9 +1121,12 @@ pub(crate) async fn serve<B: Backend>(
     config: SmtpConfig,
     tls: Option<TlsAcceptor>,
     backend: B,
-    shutdown: tokio::sync::watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
 ) {
-    accept_loop(listener, shared(config, tls, backend), shutdown).await;
+    let stops = Stops::on(shutdown);
+    let looping = stops.held.hold_loop();
+    let config = Arc::new(ArcSwap::from_pointee(config));
+    accept_loop(listener, shared(config, tls, backend), stops, looping).await;
 }
 
 /// How a connection reached the listener.
@@ -946,25 +1139,34 @@ enum Via {
     FrontLink,
 }
 
+/// Accept until the accept stop, then let the port go before `looping` says the loop has ended. Each session it takes
+/// is told 421 at the sessions' stop and counted until it ends.
 async fn accept_loop<B: Backend>(
     listener: TcpListener,
     shared: Arc<Shared<B>>,
-    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    stops: Stops,
+    looping: crate::held::HeldGuard,
 ) {
+    let Stops {
+        accept: mut stopped,
+        sessions,
+        held,
+    } = stops;
+    let address = listener.local_addr().ok();
     loop {
         tokio::select! {
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
+            changed = stopped.changed() => {
+                if changed.is_err() || *stopped.borrow() {
                     break;
                 }
             }
             accepted = listener.accept() => match accepted {
                 Ok((stream, peer)) => {
                     let _ = stream.set_nodelay(true);
-                    let shared = Arc::clone(&shared);
-                    let shutdown = shutdown.clone();
+                    let (shared, sessions, hold) = (Arc::clone(&shared), sessions.clone(), held.hold_connection());
                     tokio::spawn(async move {
-                        connection(Box::new(stream), peer, &shared, shutdown, Via::Listener).await;
+                        let _hold = hold;
+                        connection(Box::new(stream), peer, &shared, sessions, Via::Listener).await;
                     });
                 }
                 Err(err) => {
@@ -974,7 +1176,12 @@ async fn accept_loop<B: Backend>(
             }
         }
     }
-    tracing::info!("SMTP listener stopped");
+    drop(listener);
+    drop(looping);
+    match address {
+        Some(address) => tracing::info!("SMTP listener on {address} stopped"),
+        None => tracing::info!("SMTP listener stopped"),
+    }
 }
 
 fn session_id(shared: &Shared<impl Backend>) -> String {
@@ -989,12 +1196,13 @@ async fn connection<B: Backend>(
     mut stream: Box<dyn Io>,
     peer: SocketAddr,
     shared: &Shared<B>,
-    shutdown: tokio::sync::watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
     via: Via,
 ) {
     let id = session_id(shared);
     let peer_ip = peer.ip().to_canonical();
-    let config = &shared.config;
+    // the session keeps the settings it started with; a change applies to the next one
+    let config = shared.config.load_full();
     // from a front link, the client is the one its PROXY header names, checked once it is read (Session::session)
     let proxied = config.proxy_protocol || via == Via::FrontLink;
     if via == Via::Listener && !config.allows(peer_ip) {
@@ -1042,6 +1250,7 @@ async fn connection<B: Backend>(
     let started = Instant::now();
     let mut session = Session {
         shared,
+        config: Arc::clone(&config),
         id,
         client_ip: peer_ip,
         stream: BufReader::new(stream),
@@ -1159,6 +1368,8 @@ struct Rcpt {
 
 struct Session<'a, B> {
     shared: &'a Shared<B>,
+    /// The listener's settings as this session started.
+    config: Arc<SmtpConfig>,
     id: String,
     client_ip: IpAddr,
     /// The connection, which STARTTLS replaces with its TLS stream.
@@ -1183,7 +1394,7 @@ struct Session<'a, B> {
 
 impl<B: Backend> Session<'_, B> {
     fn config(&self) -> &SmtpConfig {
-        &self.shared.config
+        &self.config
     }
 
     /// The time left for one read: the command timeout, within the session's.
@@ -1437,7 +1648,9 @@ impl<B: Backend> Session<'_, B> {
             let hello = if self.config().lmtp { "LHLO" } else { "EHLO" };
             return self.error(&format!("503 5.5.1 Send {hello} first")).await;
         }
-        if self.config().require_tls && !self.tls {
+        // only where STARTTLS is offered: a bind kept after a certificate did not load offers none, and a 530 there
+        // would refuse all mail for good
+        if self.config().require_tls && self.shared.tls.is_some() && !self.tls {
             return self.error("530 5.7.0 Must issue a STARTTLS command first").await;
         }
         if self.transaction.is_some() {
@@ -1584,7 +1797,8 @@ impl<B: Backend> Session<'_, B> {
             return self.reply("452 4.5.3 Too many recipients").await;
         }
         let answer = if well_formed {
-            self.shared.backend.recipient(address.clone()).await
+            let delimiters = self.config().plus_separator.clone();
+            self.shared.backend.recipient(address.clone(), delimiters).await
         } else {
             RcptAnswer::Unknown
         };
@@ -1820,6 +2034,11 @@ impl<B: Backend> Session<'_, B> {
                 dsn_envid: transaction.envid.clone(),
             },
             recipients: grouped,
+            delimiters: self.config().plus_separator.clone(),
+            options: Options {
+                spam_headers: self.config().spam_headers.clone(),
+                authserv_id: self.config().authserv_id.clone(),
+            },
         };
         let answer = self.shared.backend.deliver(message).await;
         let recipients = transaction

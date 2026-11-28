@@ -365,7 +365,18 @@ pub static CATALOG: &[Unit] = &[
         keyed("dictionary-type", &["type"], DATABASES),
         keyed("database", &["name"], DATABASES).children(&[keyed("database-type", &["type"], DATABASES)]),
     ]),
+    // the conf tunnel ports and their hosts, which the listener registry's "Edge tunnels" entry opens, closes and moves
+    // while the server runs (plans/Runtime-Config.md RC8); the EdgePort rows' ports bind again on a changed host within
+    // seconds, smtp-tunnel-host's alone with no entry of the registry
     single("edge", EDGE)
+        .attrs(&[
+            ("ssh-tunnel-port", LISTENERS),
+            ("ssh-tunnel-host", LISTENERS),
+            ("xmpp-port", LISTENERS),
+            ("xmpp-tls-port", LISTENERS),
+            ("xmpp-host", LISTENERS),
+            ("smtp-tunnel-host", Class::Live),
+        ])
         .secrets(&[("link-key", Secret::Generated)])
         .children(&[
             // the pairings, written by pairing and the wizard and read at once (conf_env::keep_in_env)
@@ -474,7 +485,9 @@ pub static CATALOG: &[Unit] = &[
     single("git-ci", Class::Live),
     // SFTP to the drives is the SSH server's to apply (plans/Runtime-Config.md §3.4)
     single("dav-server", Class::Live).attrs(&[("sftp-drives", LISTENERS)]),
-    single("smtp-server", LISTENER),
+    // the SMTP listener's switch, address, protocol and certificate, which the listener registry binds again, and the
+    // rest it applies to the next session (plans/Runtime-Config.md RC8); the ARC sealers are read at each message
+    single("smtp-server", LISTENERS).attrs(&[("arc-trusted-sealers", Class::Live)]),
     // the MTA's loop starts at boot; the rest is read at each delivery, the DKIM key at each signature
     single("mail-delivery", Class::Live)
         .attrs(&[("mta", LISTENER)])

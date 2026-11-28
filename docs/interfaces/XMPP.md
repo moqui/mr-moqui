@@ -56,7 +56,8 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
 
 - On the edge node, `edge@xmpp-port` (STARTTLS, 5222) and `edge@xmpp-tls-port` (direct TLS, 5223) on
   `edge@xmpp-host`, one pair of ports for every local node's domain ([plans/Edge-Node2.md](../../plans/Edge-Node2.md)
-  §4.1, E16): each connection goes to the local node whose XMPP domain it names, by the TLS server name (SNI) on the
+  §4.1, E16), each opened, closed and moved while the server runs (its "Edge tunnels" row, plans/Runtime-Config.md
+  RC8), and offered to local nodes while it runs: each connection goes to the local node whose XMPP domain it names, by the TLS server name (SNI) on the
   direct TLS port and by the `to` of the stream header the client sends in the clear on the STARTTLS port. The edge
   node reads only that (at most 16 KB, within 10 seconds), passes the bytes it read on first, and sees no stanza. A
   local node's domain is the one its Configure named (the wizard's Apply sends `xmpp-server@domain`). While one local node
