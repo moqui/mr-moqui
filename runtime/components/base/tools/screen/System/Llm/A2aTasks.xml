@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The A2A server's tasks (docs/ai/A2A.md; plans/LLM-A2A-Assist2.md AS8): each is an agent run on the a2a surface, its
+    context the run's conversation. Who sent it, which agent, its state and dates, and for a selected task the push
+    configs it was given (where its updates go, never the token or credentials) and their deliveries (attempts, the
+    last answer, delivered or failed). No content: the run's messages, results and the deliveries' payloads are in Runs
+    and Conversations to the run's own user or with AgentAudit. Cancel is the run's (Runs › the run). -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="A2A Tasks" default-menu-index="8">
+
+    <parameter name="runId"/>
+
+    <transition name="runDetail"><default-response url="../Runs/RunDetail"/></transition>
+    <transition name="conversationDetail"><default-response url="../Conversations/ConversationDetail"/></transition>
+    <transition name="selectTask"><default-response url="."/></transition>
+
+    <actions>
+        <if condition="runId">
+            <entity-find entity-name="moqui.agent.AgentPushConfig" list="pushConfigList">
+                <econdition field-name="runId"/><select-field field-name="pushConfigId,url,createdDate"/>
+                <order-by field-name="createdDate"/></entity-find>
+            <entity-find entity-name="moqui.agent.AgentPushDelivery" list="deliveryList" limit="100">
+                <econdition field-name="runId"/>
+                <select-field field-name="deliveryId,pushConfigId,eventSeq,attemptCount,nextAttemptDate,lastStatus,lastError,deliveredDate,failedDate"/>
+                <order-by field-name="-eventSeq"/></entity-find>
+        </if>
+    </actions>
+    <widgets>
+        <form-list name="TaskList" list="taskList" skip-form="true" header-dialog="true">
+            <entity-find entity-name="moqui.agent.AgentRun" list="taskList" use-clone="true">
+                <search-form-inputs default-order-by="-submittedDate" skip-fields="statusReason,resultJson,errorText,capsText">
+                    <default-parameters submittedDate_poffset="-1" submittedDate_period="7d"/></search-form-inputs>
+                <econdition field-name="surfaceEnumId" value="AgsfA2a"/>
+                <select-field field-name="runId,conversationId,userId,agentId,statusId,pauseKindEnumId,submittedDate,endedDate,errorCode"/>
+            </entity-find>
+            <field name="runId"><header-field title="Task" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="runDetail" text="${runId}" link-type="anchor"/></default-field></field>
+            <field name="conversationId"><header-field title="Context"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="conversationDetail" text="${conversationId}" link-type="anchor" condition="conversationId"/></default-field></field>
+            <field name="userId"><header-field title="Sent by"><text-find size="10" hide-options="true"/></header-field><default-field>
+                <display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
+            <field name="agentId"><header-field title="Agent" show-order-by="true"><text-find size="8" hide-options="true"/></header-field>
+                <default-field><display/></default-field></field>
+            <field name="statusId"><header-field title="Status" show-order-by="true"><drop-down allow-empty="true"><entity-options key="${statusId}" text="${description}">
+                    <entity-find entity-name="moqui.basic.StatusItem"><econdition field-name="statusTypeId" value="AgentRun"/>
+                        <order-by field-name="sequenceNum"/></entity-find></entity-options></drop-down></header-field>
+                <default-field><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
+            <field name="pauseKindEnumId"><header-field title="Waiting for"/><default-field>
+                <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
+            <field name="submittedDate"><header-field title="Submitted" show-order-by="true"><date-period allow-empty="true"/></header-field>
+                <default-field><display/></default-field></field>
+            <field name="endedDate"><header-field title="Ended"/><default-field><display/></default-field></field>
+            <field name="errorCode"><header-field title="Error"/><default-field><display/></default-field></field>
+            <field name="push"><header-field title="Push"/><default-field>
+                <link url="selectTask" text="Push" parameter-map="{runId: runId}" link-type="anchor"/></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+            <columns type="mobile"><column><field-ref name="runId"/><field-ref name="agentId"/></column>
+                <column><field-ref name="statusId"/><field-ref name="push"/></column></columns>
+        </form-list>
+
+        <section name="PushSection" condition="runId"><widgets>
+            <container-box id="PushBox"><box-header title="Push of task ${runId}"/><box-body>
+                <section name="NoPushSection" condition="!pushConfigList.length"><widgets>
+                    <label text="The client gave this task no push config: it reads the task's updates itself." type="p"/></widgets></section>
+                <form-list name="PushConfigList" list="pushConfigList" skip-form="true" paginate="false">
+                    <field name="pushConfigId"><default-field title="Config"><display/></default-field></field>
+                    <field name="url"><default-field title="Posts to"><display/></default-field></field>
+                    <field name="createdDate"><default-field title="Given"><display/></default-field></field>
+                </form-list>
+                <label text="Deliveries, newest first (at most 100); a config is cleaned seven days after it is given, with its deliveries." type="p" style="text-grey-8" condition="deliveryList.length"/>
+                <form-list name="DeliveryList" list="deliveryList" skip-form="true" paginate="false">
+                    <field name="eventSeq"><default-field title="Event"><display/></default-field></field>
+                    <field name="pushConfigId"><default-field title="Config"><display/></default-field></field>
+                    <field name="attemptCount"><default-field title="Attempts"><display/></default-field></field>
+                    <field name="lastStatus"><default-field title="Last answer"><display/></default-field></field>
+                    <field name="state"><default-field title="State">
+                        <display text="${deliveredDate ? 'delivered' : (failedDate ? 'failed' : 'next try ' + (nextAttemptDate ?? ''))}"/></default-field></field>
+                    <field name="lastError"><default-field title="Last error"><display/></default-field></field>
+                    <columns type="mobile"><column><field-ref name="eventSeq"/><field-ref name="state"/></column>
+                        <column><field-ref name="attemptCount"/><field-ref name="lastStatus"/></column></columns>
+                </form-list>
+            </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>

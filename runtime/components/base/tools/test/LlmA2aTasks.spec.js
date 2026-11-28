@@ -1,0 +1,56 @@
+// System › LLM › A2A Tasks (plans/LLM-A2A-Assist2.md AS8): the A2A server's tasks are the runs of the a2a surface, and a
+// selected task shows where its push configs post and how their deliveries went, never a config's token or
+// credentials, nor a delivery's payload (the run's content, which Runs shows its own user or with AgentAudit). The one
+// render, in qvt.
+// Run: ./moq test tools --spec LlmA2aTasks
+const RUN = "SPEC_A2A_TASK", DRAWER_RUN = "SPEC_A2A_DRAWER", CONFIG = "SPEC_A2A_PUSH", DELIVERY = "SPEC_A2A_DELIVERY"
+const systemRoot = "component://tools/screen/System.xml"
+
+function removeAll() {
+    ec.artifactExecution.disableAuthz()
+    ec.entity.find("moqui.agent.AgentPushDelivery").condition("deliveryId", DELIVERY).deleteAll()
+    ec.entity.find("moqui.agent.AgentPushConfig").condition("pushConfigId", CONFIG).deleteAll()
+    ec.entity.find("moqui.agent.AgentRun").condition("runId", "in", [RUN, DRAWER_RUN]).deleteAll()
+    ec.artifactExecution.enableAuthz()
+}
+
+spec({
+    setupSpec() {
+        login("john.doe")
+        removeAll()
+        ec.artifactExecution.disableAuthz()
+        const put = (entity, fields) => { const value = ec.entity.makeValue(entity); value.setFields(fields, true, null, null); value.create() }
+        const now = ec.user.nowTimestamp
+        put("moqui.agent.AgentRun", {runId: RUN, userId: "EX_JOHN_DOE", agentId: "assist", surfaceEnumId: "AgsfA2a",
+            statusId: "AgrCompleted", submittedDate: now, endedDate: now})
+        put("moqui.agent.AgentRun", {runId: DRAWER_RUN, userId: "EX_JOHN_DOE", agentId: "assist", surfaceEnumId: "AgsfDrawer",
+            statusId: "AgrCompleted", submittedDate: now})
+        put("moqui.agent.AgentPushConfig", {pushConfigId: CONFIG, runId: RUN, userId: "EX_JOHN_DOE",
+            url: "https://client.example/a2a/push", token: "SPEC-PUSH-TOKEN", createdDate: now})
+        put("moqui.agent.AgentPushDelivery", {deliveryId: DELIVERY, pushConfigId: CONFIG, runId: RUN, eventSeq: 3,
+            payloadJson: "{\"text\": \"SPEC-RUN-CONTENT\"}", attemptCount: 2, lastStatus: 502, lastError: "bad gateway",
+            failedDate: now})
+        ec.artifactExecution.enableAuthz()
+    },
+    cleanupSpec() {
+        ec.message.clearAll()
+        login("john.doe")
+        removeAll()
+    },
+})
+
+feature("the tasks are the a2a runs, and a task's push shows where it posts and how it went, with no token or content", {
+    when() {
+        const render = ec.screen.makeTest().rootScreen(systemRoot).renderMode("qvt").withStaticData()
+            .render("Llm/A2aTasks", {runId: RUN, lastStandalone: "true"}, null)
+        const out = {output: String(render.output || ""), errors: Array.from(render.errorMessages || []).join(" | ")}
+        ec.message.clearAll()
+        return out
+    },
+    then({output, errors}) {
+        errors == ""
+        output.includes(RUN) && !output.includes(DRAWER_RUN)
+        output.includes("https://client.example/a2a/push") && output.includes("bad gateway") && output.includes("failed")
+        !output.includes("SPEC-PUSH-TOKEN") && !output.includes("SPEC-RUN-CONTENT")
+    }
+})

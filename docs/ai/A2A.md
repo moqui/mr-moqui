@@ -249,9 +249,17 @@ Tested in `crates/moqui-llm/src/tools/remote_tests.rs` against fixture servers o
 a question, a link, a redirect) and in `crates/moqui-host/tests/it/agent_remote.rs` against this server's own A2A server
 on a second server over loopback.
 
+## Administration
+
+System › LLM › **A2A Tasks** (`AgentAdmin`): the server's tasks, which are the runs of the `a2a` surface (the task is
+the run, its context the run's conversation), with who sent each, its agent, state and dates, linking to the run
+(where Cancel is) and its conversation. A selected task shows the push configs its client gave (where each posts,
+never its token or credentials) and their deliveries, newest first: attempts, the last answer and error, delivered or
+failed. It shows no content; a run's messages and a delivery's payload are in Runs and Conversations to the run's own
+user or with `AgentAudit`.
+
 ## Not yet
 
 Long remote tasks: a delegation waits for its task within its timeout, and a `RemoteTask` pause resumed by the remote's
 push notifications is not built; OIDC JWT validation (and with it the `openIdConnect` scheme on
-the card); tenants in the HTTP+JSON paths; the admin screen of A2A
-tasks; the cleanup of old tasks (`clean#AgentData`; the push rows are cleaned by the push thread).
+the card); tenants in the HTTP+JSON paths; the cleanup of old tasks (`clean#AgentData`; the push rows are cleaned by the push thread).
