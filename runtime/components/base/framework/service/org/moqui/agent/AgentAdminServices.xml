@@ -54,9 +54,16 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="probe" noun="Model" type="rust" location="moqui_llm::services::probe_model" transaction="ignore">
         <description>Tiny live requests for each capability (tools, parallel-tools, json-schema, streaming,
             reasoning-replay, prompt-caching), each verdict stored in LlmModelCapability with its evidence. An admin's
-            verdict is kept.</description>
+            verdict is kept. Then, for an OpenAI-compatible endpoint, the context the server reports it runs the model
+            with (llama.cpp GET /props, LM Studio GET /api/v1/models), with a warning when the configured context is
+            larger; nothing is stored, and a server that reports none is no failure.</description>
         <in-parameters><parameter name="modelId" required="true"/></in-parameters>
-        <out-parameters><parameter name="capabilityList" type="List"/></out-parameters>
+        <out-parameters><parameter name="capabilityList" type="List"/>
+            <parameter name="reportedContext" type="Long"><description>The tokens the server reports, when it does</description></parameter>
+            <parameter name="reportedContextKind"><description>running (the context it runs the model with now) or
+                maximum (the most it can load the model with)</description></parameter>
+            <parameter name="reportedContextSource"><description>The server and request that said it</description></parameter>
+        </out-parameters>
     </service>
 
     <service verb="set" noun="ModelCapability" type="rust" location="moqui_llm::services::set_model_capability">

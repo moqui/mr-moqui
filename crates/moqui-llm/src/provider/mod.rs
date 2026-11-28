@@ -35,6 +35,7 @@ pub mod chat_completions;
 pub mod classify;
 pub mod fake;
 pub mod pump;
+pub mod reported;
 pub mod responses;
 pub mod sse;
 

@@ -1387,6 +1387,17 @@ into every prompt of the agent, so it is a component's Markdown file (`component
 or other location. The page sends the `lastUpdatedStamp` it read, so a change made elsewhere since is not overwritten.
 A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.
 
+### Models
+
+System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
+capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's
+server reports it runs the model with, for an OpenAI-compatible endpoint (`crates/moqui-llm/src/provider/reported.rs`):
+llama.cpp's `GET /props` (`default_generation_settings.n_ctx`, a request's share with `--parallel`) and LM Studio's
+`GET /api/v1/models` (the loaded instance's `config.context_length`, else `max_context_length`, the most it can load
+it with). A configured context larger than the server runs overflows on the server rather than being compacted here,
+so the probe warns and the page offers to store the reported tokens on the model's row. A server that says nothing is
+no failure, and nothing is stored without that choice.
+
 System › LLM › **Triggers** (list, detail with Fire Now and Reset Breaker, the waiting events and the runs) and
 **Inbox** (the viewer's own AgentInbox messages) come with phase 13.9.
 

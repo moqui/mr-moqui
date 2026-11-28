@@ -718,7 +718,42 @@ fn probe_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ),
         "info",
     );
-    Ok(out([("capabilityList", Value::List(list))]))
+    let mut result = out([("capabilityList", Value::List(list))]);
+    // the context the server runs the model with (plan AS6): a configured window larger than it overflows there
+    if let Some(reported) = super::provider::reported::read(&target.endpoint, &target.model.name) {
+        let configured = target.model.context_window.map(u64::from);
+        let larger = configured.is_some_and(|window| window > reported.tokens);
+        let what = if reported.running {
+            "runs it with"
+        } else {
+            "can load it with at most"
+        };
+        message(
+            match configured {
+                Some(window) if larger => format!(
+                    "The server ({}) {what} {} tokens, less than the configured context of {window}: set the model's \
+                     context to {} so compaction starts in time",
+                    reported.source, reported.tokens, reported.tokens
+                ),
+                Some(window) => format!(
+                    "The server ({}) {what} {} tokens; the configured context is {window}",
+                    reported.source, reported.tokens
+                ),
+                None => format!(
+                    "The server ({}) {what} {} tokens; no context is configured for the model",
+                    reported.source, reported.tokens
+                ),
+            },
+            if larger { "warning" } else { "info" },
+        );
+        result.insert("reportedContext".to_string(), count(reported.tokens));
+        result.insert(
+            "reportedContextKind".to_string(),
+            Value::string(if reported.running { "running" } else { "maximum" }),
+        );
+        result.insert("reportedContextSource".to_string(), Value::string(reported.source));
+    }
+    Ok(result)
 }
 
 /// `set#ModelCapability`: an admin's verdict on a capability, which a probe never replaces; an empty verdict removes

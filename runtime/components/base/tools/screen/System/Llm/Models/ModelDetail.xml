@@ -19,6 +19,10 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Model" default-menu-index="2" default-menu-include="false">
 
     <parameter name="modelId" required="true"/>
+    <!-- what the last probe's server reported (probe#Model), carried to this page so it can be used -->
+    <parameter name="reportedContext"/>
+    <parameter name="reportedContextKind"/>
+    <parameter name="reportedContextSource"/>
 
     <transition name="modelList"><default-response url="../ModelList"/></transition>
     <transition name="endpointDetail"><default-response url="../EndpointDetail"/></transition>
@@ -28,7 +32,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../ModelList"/></transition>
     <transition name="testModel" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.test#Endpoint" in-map="{modelId:modelId}"/>
         <default-response url="."/></transition>
-    <transition name="probeModel" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.probe#Model" in-map="{modelId:modelId}"/>
+    <transition name="probeModel" begin-transaction="false"><service-call name="org.moqui.agent.AgentAdminServices.probe#Model"
+            in-map="{modelId:modelId}" out-map="probed"/>
+        <default-response url="." parameter-map="{reportedContext: probed?.reportedContext, reportedContextKind: probed?.reportedContextKind,
+            reportedContextSource: probed?.reportedContextSource}"/></transition>
+    <!-- the reported context as the model row's context: a row over the conf's model, only that field set -->
+    <transition name="useReportedContext"><service-call name="store#moqui.llm.LlmModel" in-map="{modelId: modelId, contextWindow: reportedContext}"/>
         <default-response url="."/></transition>
     <transition name="setCapability"><service-call name="org.moqui.agent.AgentAdminServices.set#ModelCapability"/>
         <default-response url="."/></transition>
@@ -53,6 +62,13 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="callList" text="Calls" parameter-map="{modelId:modelId}"/>
             <link url="modelList" text="All Models"/>
         </box-toolbar><box-body>
+            <section name="ReportedContextSection" condition="reportedContext &amp;&amp; effective.modelId"><widgets>
+                <label text="The server (${reportedContextSource}) ${reportedContextKind == 'running' ? 'runs this model with' : 'can load this model with at most'} ${reportedContext} tokens; the configured context is ${effective.contextWindow ?? 'not set'}."
+                        type="p" style="${effective.contextWindow &amp;&amp; Number(effective.contextWindow) &gt; Number(reportedContext) ? 'text-warning' : ''}"/>
+                <link url="useReportedContext" text="Use ${reportedContext} tokens as the context" parameter-map="{reportedContext: reportedContext}"
+                        condition="String(effective.contextWindow ?? '') != String(reportedContext)"
+                        confirmation="Store ${reportedContext} tokens as this model's context? Its row then overrides the configuration's."/>
+            </widgets></section>
             <section name="UnknownSection" condition="!effective.modelId"><widgets>
                 <label text="No model ${modelId ?? ''} is configured in the conf or the database." type="p" style="text-warning"/>
             </widgets><fail-widgets>
