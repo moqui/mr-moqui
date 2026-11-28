@@ -234,7 +234,8 @@ fn xlsb_text(text: &str) -> Vec<u8> {
 
 /// A minimal xlsb, as LibreOffice cannot write one: one sheet, Costs, with texts and numbers in A1:B3, and in B4 and B5
 /// the formulas `SUM($B$2:$B$3)` and `B4*2` as their parsed tokens (PtgArea and PtgFuncVar of SUM; PtgRef, PtgInt and
-/// PtgMul), each with the value Excel would have stored, and between them in C4 one calamine does not decode.
+/// PtgMul), each with the value Excel would have stored, and between them in C4 to CY4 a hundred and one calamine does not
+/// decode.
 fn minimal_xlsb() -> Vec<u8> {
     let mut workbook = Vec::new();
     let mut sheet = 0_u32.to_le_bytes().to_vec();
@@ -295,6 +296,12 @@ fn minimal_xlsb() -> Vec<u8> {
     let mut undecoded = cell(2);
     formula(&mut undecoded, 55.0, &[0x26, 0, 0, 0, 0, 0, 0]);
     xlsb_record(&mut data, 0x0009, &undecoded);
+    // and in D4 to CY4 a hundred more of them, as a column filled down with one would be: each keeps its value
+    for column in 3..103 {
+        let mut more = cell(column);
+        formula(&mut more, 66.0, &[0x26, 0, 0, 0, 0, 0, 0]);
+        xlsb_record(&mut data, 0x0009, &more);
+    }
     // B4*2: a reference to row 3, column 1, relative both ways; the integer 2; times
     let mut twice: Vec<u8> = vec![0x24];
     twice.extend_from_slice(&3_u32.to_le_bytes());
@@ -338,6 +345,9 @@ fn an_xlsb_opens_with_its_formulas() {
     // the formula calamine does not decode keeps its value; the one after it is read (CG5 review)
     assert!(model.get_cell_formula(0, 4, 3).unwrap().is_none());
     assert_eq!(value(4, 3), "55");
+    // past more than any run of failures a damaged part would make (CG5 review): every one keeps its value
+    assert!(model.get_cell_formula(0, 4, 103).unwrap().is_none());
+    assert_eq!(value(4, 103), "66");
 }
 
 /// A formula the engine does not take keeps the value the file gave, and the rest are typed: a parse error, an unknown

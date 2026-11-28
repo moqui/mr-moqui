@@ -55,6 +55,8 @@ fn an_xls_formula_is_taken_only_where_calamine_decodes_it_as_it_is() {
         "IF(A1>1,\"see Other!A1\",XFD1)",
         "$A$1+B2",
         "SUM($B$2:$B$3)",
+        "SUM($A$1:B2)",
+        "SUM($1:$2)",
     ] {
         assert!(decoded_reliably(taken), "{taken}");
     }
@@ -66,6 +68,9 @@ fn an_xls_formula_is_taken_only_where_calamine_decodes_it_as_it_is() {
         "#REF!+1",
         "A$1*10+$B1",
         "SUM(A$1:$B1)",
+        "SUM($1:2)",
+        "SUM($A:B)",
+        "$B1",
     ] {
         assert!(!decoded_reliably(left), "{left}");
     }

@@ -38,9 +38,6 @@ pub struct SheetFormula {
 const MICROSOFT: &str = "COM.MICROSOFT.";
 /// What calamine writes for an xls formula it does not decode.
 const UNDECODED: &str = "Unrecognised formula";
-/// The most formulas of an xlsb sheet in a row that do not decode before the sheet's formulas are taken as unreadable
-/// (a damaged part fails at every record from there).
-const MAX_FAILURES_IN_A_ROW: usize = 64;
 /// The last column of a sheet, XFD.
 const LAST_COLUMN: u32 = 16_384;
 
@@ -53,13 +50,22 @@ const LAST_COLUMN: u32 = 16_384;
 fn decoded_reliably(text: &str) -> bool {
     let mut chars = text.chars().peekable();
     let mut letters = String::new();
-    // the `$`s of the reference being read: one is a mixed reference
+    // the `$`s of the reference being read, both ends of a range (`dollars`) and of the end being read (`end`): one in
+    // either is a mixed reference, whatever its form (`$A1`, `A$1`, `$A1:B2`, `$1:2`, `$A:B`)
     let mut dollars = 0_u8;
+    let mut end = 0_u8;
     while let Some(ch) = chars.next() {
+        let in_reference = ch == '$' || ch == ':' || ch == '_' || ch == '.' || ch.is_ascii_alphanumeric();
+        if !in_reference {
+            if dollars == 1 {
+                return false;
+            }
+            dollars = 0;
+            end = 0;
+        }
         match ch {
             '"' => {
                 letters.clear();
-                dollars = 0;
                 for next in chars.by_ref() {
                     if next == '"' {
                         break;
@@ -68,31 +74,31 @@ fn decoded_reliably(text: &str) -> bool {
             }
             '!' => return false,
             // between a column's letters and its row (`$B$2`), or before them
-            '$' => dollars = dollars.saturating_add(1),
+            '$' => {
+                dollars = dollars.saturating_add(1);
+                end = end.saturating_add(1);
+            }
+            ':' => {
+                letters.clear();
+                end = 0;
+            }
             ch if ch.is_ascii_alphabetic() => letters.push(ch),
             ch if ch.is_ascii_digit() && !letters.is_empty() => {
                 // letters and digits are a cell unless a function's name goes on (`LOG10(`, `ATAN2(`)
-                let mut tail = String::new();
-                while let Some(digit) = chars.next_if(char::is_ascii_digit) {
-                    tail.push(digit);
-                }
+                while chars.next_if(char::is_ascii_digit).is_some() {}
                 let name_goes_on = chars
                     .peek()
                     .is_some_and(|next| *next == '(' || *next == '_' || *next == '.' || next.is_ascii_alphanumeric());
-                if !name_goes_on && (dollars == 1 || column_number(&letters).is_none_or(|column| column > LAST_COLUMN))
-                {
+                if !name_goes_on && (end == 1 || column_number(&letters).is_none_or(|column| column > LAST_COLUMN)) {
                     return false;
                 }
                 letters.clear();
-                dollars = 0;
+                end = 0;
             }
-            _ => {
-                letters.clear();
-                dollars = 0;
-            }
+            _ => letters.clear(),
         }
     }
-    true
+    dollars != 1
 }
 
 /// A column's letters as its number from 1, or None past any column.
@@ -121,26 +127,28 @@ pub(super) fn sheet_formulas<RS: std::io::Read + std::io::Seek>(
             let mut reader = xlsb.worksheet_cells_reader(name).map_err(|err| failed(&err))?;
             let mut formulas = Vec::new();
             let (mut first, mut last) = ((u32::MAX, u32::MAX), (0_u32, 0_u32));
-            // a formula whose tokens calamine does not decode (an Excel token it lacks, PtgMemArea) is one cell's: its
-            // record is read past, it keeps its value and the next is read; a run of failures is a sheet that does not
-            // read (AGENTS.md failure tolerance)
-            let (mut skipped, mut in_a_row) = (0_usize, 0_usize);
+            // a formula whose tokens calamine does not decode (an Excel token it lacks, PtgMemArea, PtgMemFunc) is one
+            // cell's: calamine has read its record past before it decodes it, so it keeps its value and the next is read,
+            // however many there are (a column filled down with one); a part that does not read (I/O, zip, XML) fails at
+            // the same place again, and ends the pass (AGENTS.md failure tolerance)
+            let mut skipped = 0_usize;
             let mut first_error = None;
             loop {
                 let cell = match reader.next_formula() {
                     Ok(Some(cell)) => cell,
                     Ok(None) => break,
+                    Err(
+                        err @ (calamine::XlsbError::Io(_)
+                        | calamine::XlsbError::Zip(_)
+                        | calamine::XlsbError::Xml(_)
+                        | calamine::XlsbError::XmlAttr(_)),
+                    ) => return Err(failed(&err)),
                     Err(err) => {
                         skipped += 1;
-                        in_a_row += 1;
                         first_error.get_or_insert_with(|| err.to_string());
-                        if in_a_row >= MAX_FAILURES_IN_A_ROW {
-                            return Err(failed(&err));
-                        }
                         continue;
                     }
                 };
-                in_a_row = 0;
                 let (row, column) = cell.get_position();
                 first = (first.0.min(row), first.1.min(column));
                 last = (last.0.max(row), last.1.max(column));
