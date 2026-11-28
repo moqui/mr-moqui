@@ -1553,7 +1553,9 @@ above. Enter opens the picked cell's editor (Enter and Tab in it step as the arr
 copies its texts (the clipboard API, or the browser's copy event). A change of Tabulator's range gives the pick up, but
 not the one Tabulator makes when a frozen cell is opened for typing (it moves its range to the row below). A Shift press
 below the frozen rows reaches from Tabulator's range, not from the frozen cell picked: a range does not span the header
-and the rows. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
+and the rows. A table built anew (an edit that changed the sheet's shape, such as a column's width, or another sheet)
+draws the selection again in place of the default range Tabulator gives it: a frozen pick picked again, any other as
+Tabulator's range, so that what is drawn is what an edit acts on. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
 the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`): a Vue class binding there would set
 `className` and take Tabulator's away.
 

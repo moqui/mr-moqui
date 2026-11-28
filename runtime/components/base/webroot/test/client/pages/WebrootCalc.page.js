@@ -508,6 +508,42 @@ test("a copy is the texts of the cells, a line for each row and tabs between", (
     assert.equal(calc.copyText(rows, { row: 1, column: 1, lastRow: 3, lastColumn: 3 }), "a\t\tc\nd\t\t\n\t\t");
 });
 
+test("the selection is drawn again on a table built anew, a frozen pick and a range of the rows alike, and an edit acts on what is drawn", async () => {
+    const { vm, sent, grid, cell, done } = await mountSheet({ frozenRows: 1 }, { "1:1": "name", "1:2": "amount", "4:1": "a" });
+    try {
+        press(cell(1, 2));
+        // an author's column resize: the width edit, after which the edit's answer builds the table anew (its widths changed)
+        vm.table.externalEvents.dispatch("columnResized", vm.table.getColumn("c1"));
+        assert.equal(sent.pop().op, "width");
+        vm.build();
+        await until(() => vm.table && vm.table.initialized && !!grid.querySelector(".m-calc-frozen-outline"), "the frozen pick drawn on the new table");
+        assert.deepEqual(vm.active, { row: 1, column: 2, lastRow: 1, lastColumn: 2 });
+        assert.deepEqual(outlined(grid, cell(1, 2), cell(1, 2)), [0, 0, 0, 0]);
+        assert.equal(getComputedStyle(grid.querySelector(".tabulator-range-overlay")).display, "none", "Tabulator's default range is not drawn");
+        key(grid, "Delete");
+        assert.deepEqual(sent.pop(), { op: "clear", sheet: 0, row: 1, column: 2, width: 1, height: 1 });
+        // a range of the rows: Tabulator's range on the new table is it
+        press(cell(4, 1));
+        await until(() => vm.active.row === 4, "A4 is selected");
+        for (const type of ["mousedown", "mouseup", "click"]) cell(5, 3).dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, shiftKey: true }));
+        await until(() => vm.active.lastRow === 5, "A4:C5 is selected");
+        vm.build();
+        await until(() => vm.table && vm.table.initialized && vm.table.getRanges().length > 0, "the new table has a range");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const bounds = vm.table.getRanges()[0].getBounds();
+        assert.deepEqual([bounds.start.row.data.id, calc.columnOf(bounds.start.column.definition), bounds.end.row.data.id, calc.columnOf(bounds.end.column.definition)], [4, 1, 5, 3]);
+        assert.deepEqual(vm.active, { row: 4, column: 1, lastRow: 5, lastColumn: 3 });
+        assert.ok(!grid.classList.contains("m-calc-frozen-pick"));
+        // Alt+C is not a copy
+        press(cell(1, 1));
+        let copied = null;
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (text) => { copied = text; return Promise.resolve(); } } });
+        try { key(grid, "c", { altKey: true }); } finally { if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete navigator.clipboard; }
+        assert.equal(copied, null);
+    } finally { done(); }
+});
+
 test("a text runs on into the empty cells after it, up to content or a merge; a number, a wrapped or a right-aligned text does not", () => {
     const widths = [100, 60, 70, 80, 90];
     const text = (value, css) => ({ text: value, css: css || null });

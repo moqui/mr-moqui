@@ -454,7 +454,6 @@
         ranges.initializeFocus = (cell) => (holding() ? null : own(cell));
         return true;
     };
-    /** Clipboard text as rows of cells: lines of tab-separated values, a last empty line dropped. */
     /** The texts of `range` (row, column, lastRow, lastColumn) of the loaded rows (calc.blockRows) as a copy gives them:
      * a line for each row, tabs between its cells. */
     calc.copyText = (rows, range) => {
@@ -466,6 +465,7 @@
         }
         return lines.join("\n");
     };
+    /** Clipboard text as rows of cells: lines of tab-separated values, a last empty line dropped. */
     calc.pasteRows = (text) => {
         const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
         if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -992,7 +992,9 @@
                     });
                     // a click on a cell keeps the formula bar's focus while a reference is pointed at
                     if (vm.editable) calc.holdFocus(vm.table, () => !!vm.pointing);
-                    if (vm.reselect) vm.selectAgain();
+                    // the selection drawn again on the new table (a rebuild after an edit changed its shape), or the cell
+                    // typed into after pointing
+                    if (vm.reselect) vm.selectAgain(); else vm.restoreSelection();
                     // the height a row is drawn at, for the merged cells over rows not drawn yet
                     try { const first = vm.table.getRows()[0]; vm.rowDrawn = (first && first._row && first._row.getHeight()) || vm.rowDrawn; } catch (_) { /* no rows */ }
                     // the fill handle's drop is the engine's autofill, as Fill down is
@@ -1200,7 +1202,7 @@
             unpickFrozen(now) {
                 if (!this.frozenPick) return;
                 this.frozenPick = null; this.frozenAnchor = null; this.frozenCursor = null; this.markFrozen();
-                if (!now) setTimeout(() => { try { const range = this.table && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
+                if (!now) setTimeout(() => { try { const range = this.table && this.table.initialized && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
             },
             // the grid's class while a frozen cell is picked, its column headers, and its outline
             markFrozen() {
@@ -1234,19 +1236,20 @@
             frozenKey(event) {
                 const picked = this.frozenPick, table = this.table, frozenRows = this.frozenRows();
                 if (!table || !frozenRows || this.pointing || (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
-                const command = event.ctrlKey || event.metaKey || event.altKey;
+                // Ctrl or Cmd (Alt+C is not a copy), and `plain` a key with none of Ctrl, Cmd and Alt
+                const command = event.ctrlKey || event.metaKey, plain = !command && !event.altKey;
                 const take = () => { event.preventDefault(); event.stopImmediatePropagation(); };
                 if (!picked) {
                     const at = this.active;
-                    if (event.key === "ArrowUp" && !command && !event.shiftKey && at.row === frozenRows + 1 && at.lastRow === at.row) { take(); this.pickFrozen({ row: frozenRows, column: at.column }); }
+                    if (event.key === "ArrowUp" && plain && !event.shiftKey && at.row === frozenRows + 1 && at.lastRow === at.row) { take(); this.pickFrozen({ row: frozenRows, column: at.column }); }
                     return;
                 }
                 const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
                 const step = event.key === "Tab" ? [0, event.shiftKey ? -1 : 1] : steps[event.key];
-                if (step && !command) { take(); this.stepFrozen(step, event.shiftKey && event.key !== "Tab"); }
-                else if (event.key === "Enter" && !command) { take(); this.editFrozen(); }
-                else if ((event.key === "Delete" || event.key === "Backspace") && !command) { take(); if (this.editable) this.clearSelection(); }
-                else if (command && (event.key === "c" || event.key === "C")) { take(); this.copyText(calc.copyText(this.rows(), this.active)); }
+                if (step && plain) { take(); this.stepFrozen(step, event.shiftKey && event.key !== "Tab"); }
+                else if (event.key === "Enter" && plain) { take(); this.editFrozen(); }
+                else if ((event.key === "Delete" || event.key === "Backspace") && plain) { take(); if (this.editable) this.clearSelection(); }
+                else if (command && !event.altKey && (event.key === "c" || event.key === "C")) { take(); this.copyText(calc.copyText(this.rows(), this.active)); }
             },
             // a step of the frozen pick ([rows, columns]): within the frozen rows, or down out of them; a move steps past a
             // merged cell from its edge, and `extend` (Shift) reaches from the cursor, no further than the frozen rows
@@ -1331,6 +1334,22 @@
                     this.active = { row: session.row, column: session.column, lastRow: session.row, lastColumn: session.column };
                 } else this.selectAgain();
                 return session;
+            },
+            // the selection (`active`) drawn on a table built anew, in place of the default range Tabulator gives it: a
+            // frozen row's cells picked again, others as Tabulator's range, so that what is drawn is what an edit acts on
+            restoreSelection() {
+                const at = this.active, table = this.table;
+                if (!table || !at || this.pointing) return;
+                if (at.row <= this.frozenRows()) {
+                    this.pickFrozen({ row: at.row, column: at.column });
+                    if (at.lastRow > at.row || at.lastColumn > at.column) this.pickFrozen({ row: at.lastRow, column: at.lastColumn }, true);
+                    return;
+                }
+                try {
+                    const first = table.getRow(at.row), last = table.getRow(at.lastRow);
+                    const start = first && first.getCell("c" + at.column), end = last && last.getCell("c" + at.lastColumn);
+                    if (start && end) table.addRange(start, end);
+                } catch (_) { /* the rows are not in the table */ }
             },
             selectAgain() {
                 const at = this.reselect, table = this.table;
