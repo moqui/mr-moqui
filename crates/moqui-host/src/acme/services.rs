@@ -209,7 +209,7 @@ fn not_after_millis(served: &crate::tls::Served) -> Option<i64> {
 
 /// `get#Certificates`: the names this node answers and the certificate each is served, with the names set up here and
 /// the self-signed certificate (plans/Runtime-Config.md §3.3), which a name with none of its own is served while no
-/// other certificate loads.
+/// other certificate loads, and a client that sends no name (a probe by IP address) while no `default` pair loads.
 fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     let set_up = store::names(&factory)?;
@@ -226,6 +226,11 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
         && !own_loads
         && self_signed.as_ref().is_some_and(|found| found.problem.is_none());
     let fallback = self_signed.clone().filter(|_| in_use);
+    // beside a certificate of its own the listener serves it only to a client that sends no name
+    let no_name = https == HttpsState::Serving
+        && own_loads
+        && !crate::tls::no_name_pair_loads(&dir)
+        && self_signed.as_ref().is_some_and(|found| found.problem.is_none());
     let mut list = Vec::new();
     for (name, reasons) in answered_names(&factory, &set_up) {
         let acme = set_up.iter().find(|row| row.host == name);
@@ -295,6 +300,7 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
             "notAfter": not_after,
             "daysLeft": not_after.map(|until| (until - now) / 86_400_000),
             "inUse": in_use,
+            "noName": no_name,
             "problem": served.problem,
         })
     });
@@ -328,7 +334,8 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
 
 /// `get#SelfSignedCertificate`: whether the HTTPS listener serves the self-signed certificate now, to every name, as it
 /// does until a certificate is installed or set up with ACME (plans/Runtime-Config.md §3.3), with its file and expiry
-/// when there is one. Read for the System home's Needs attention: no key is read.
+/// when there is one. Read for the System home's Needs attention: no key is read. Serving it only to a client that sends
+/// no name, beside a certificate of its own, is not in use here.
 fn get_self_signed_certificate(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     let in_use = Acme::of(&factory).https() == HttpsState::SelfSigned;

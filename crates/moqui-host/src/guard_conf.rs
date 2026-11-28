@@ -361,6 +361,10 @@ pub(super) fn decode_path(path: &str) -> String {
 pub(crate) struct GuardConf {
     /// The per-client parts: rules, rate limits, bans, `max-per-client`.
     pub(super) enabled: bool,
+    /// The same rules, rate limits and bans for the SSH server's connections and sign-ins (plans/Runtime-Config.md
+    /// §3.9): on unless `enabled` is written `false`. An SSH peer is the client itself (or the client a paired edge node
+    /// names), so the web's reason to wait for a list of trusted proxies does not apply.
+    pub(super) ssh: bool,
     pub(super) addressing: Arc<ClientAddressing>,
     pub(super) ipv6_prefix: u8,
     pub(super) max_tracked: usize,
@@ -423,6 +427,7 @@ impl GuardConf {
     /// From a `web-protection` element; with none, the properties and defaults (the per-client parts off unless
     /// `addressing` has trusted proxies).
     pub(crate) fn from_node(node: Option<&MNode>, addressing: Arc<ClientAddressing>) -> Self {
+        let ssh = setting(node, "", "enabled") != "false";
         let enabled = match setting(node, "", "enabled").as_str() {
             "true" => true,
             "false" => false,
@@ -461,6 +466,7 @@ impl GuardConf {
         );
         let mut conf = Self {
             enabled,
+            ssh,
             addressing,
             ipv6_prefix,
             max_tracked,

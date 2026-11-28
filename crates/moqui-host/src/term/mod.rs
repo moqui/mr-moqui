@@ -261,6 +261,17 @@ pub(crate) trait DialogLogin: Send + Sync + std::fmt::Debug {
     fn give_back(&self);
     /// The login succeeded.
     fn done(&self);
+    /// A sign-in or a code request with a password is about to be checked: the reason it may not be now (web
+    /// protection's rate limit or ban of the client's address).
+    ///
+    /// # Errors
+    ///
+    /// Why the attempt is refused before its password is checked.
+    fn attempt(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// The credentials were not valid: it counts toward web protection's ban of the client's address.
+    fn refused(&self) {}
 }
 
 /// How an apps session takes its place in the `terminal` limits.

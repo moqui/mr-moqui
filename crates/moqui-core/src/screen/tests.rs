@@ -936,6 +936,52 @@ fn webapp_root_url_is_the_conf_webapp_and_never_the_host_header() {
     assert_eq!(value("ec.web.getWebappRootUrl(false, false)"), conf);
 }
 
+/// The links follow the listeners when the conf leaves `https-enabled` false (plans/Runtime-Config.md §3.9): with plain
+/// HTTP off and HTTPS on, an http:// link would reach nothing, so a link made with no request, a full URL asked for
+/// outside a request and an https one asked for are https on `https-port`, else the HTTPS listener's port, at
+/// `https-host`, else `http-host`; an http one asked for stays http. With plain HTTP on, links stay http; with
+/// `https-enabled` they are https on `https-port` (443 when empty).
+#[test]
+fn links_follow_the_listeners_while_https_enabled_is_not_set() {
+    let only_https = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" http-port="" https-enabled="false"
+            https-port="" http-listen-enabled="false" https-listen-enabled="true" https-listen-port="8443"/></webapp-list></moqui-conf>"#,
+    );
+    let factory = only_https.factory();
+    assert_eq!(factory.webapp_root_url("webroot"), "https://erp.example:8443");
+    assert_eq!(
+        factory.webapp_root_url_for("webroot", Some(true)),
+        "https://erp.example:8443"
+    );
+    assert_eq!(
+        factory.webapp_root_url_for("webroot", Some(false)),
+        "http://erp.example:8080"
+    );
+    assert!(
+        factory.webapp_https("webroot").is_none(),
+        "no redirect to https and no refusal over http"
+    );
+    {
+        let _entered = only_https.enter();
+        assert_eq!(
+            crate::web::webapp_root_url("webroot", true, None),
+            "https://erp.example:8443"
+        );
+    }
+    drop(only_https);
+    let plain = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" http-port="" https-enabled="false"
+            http-listen-enabled="true" https-listen-enabled="true"/></webapp-list></moqui-conf>"#,
+    );
+    assert_eq!(plain.factory().webapp_root_url("webroot"), "http://erp.example:8080");
+    drop(plain);
+    let enabled = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" https-enabled="true" https-port=""
+            http-listen-enabled="true" https-listen-enabled="true" https-listen-port="8443"/></webapp-list></moqui-conf>"#,
+    );
+    assert_eq!(enabled.factory().webapp_root_url("webroot"), "https://erp.example");
+}
+
 /// A full URL made in a request to a host a `root-screen` names keeps the request's host, with the conf's scheme and
 /// port (plans/Edge-Node2.md §4.2); any other host, an odd host, a host whose root refuses the framework's routes and a
 /// link made outside a request keep the conf's.

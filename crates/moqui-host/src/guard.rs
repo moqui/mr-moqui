@@ -40,6 +40,15 @@
 //! ([`Guard::apply_shared`]). A ban a paired node told an edge node holds only for that node's hosts
 //! ([`Guard::banned_for`]). Each rule counts what it refused, and [`Guard::report`] lists the counts and the bans for
 //! System › Security › Web Protection, which can lift a ban ([`Guard::lift`]).
+//!
+//! **SSH** (plans/Runtime-Config.md §3.9): the SSH server, in the same process, asks the web listeners' guard
+//! ([`of`], published by `http::listen`): a denied or banned client is refused at accept ([`Guard::ssh_admits`]), each
+//! password login and each sign-in or code request of the login dialog counts toward the rate limits a POST of the web
+//! sign-in form counts toward ([`Guard::ssh_login`]), and one refused for credentials that were not valid toward the
+//! bans `auth-failure` counts toward ([`Guard::ssh_auth_failure`]). These run unless `enabled` is written `false`
+//! (`GuardConf::ssh`), whether or not the web's per-client parts are on, since an SSH peer is the client itself; a
+//! trusted proxy's address (a TCP load balancer in front of SSH) and an exempt client are never limited or banned. A
+//! ban SSH starts is shared as any other. No ban starts on a trusted proxy's address, from SSH or the web.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -143,6 +152,26 @@ pub(crate) struct Guard {
     no_idle_until: AtomicU64,
     /// When a full table last logged a refused client, nanoseconds after [`Self::epoch`]; 0 for never.
     untracked_logged: AtomicU64,
+}
+
+/// The path an SSH login counts as for the rate limits: a POST of the web sign-in form ([`Guard::ssh_login`]).
+const SSH_LOGIN_PATH: &str = "/Login";
+
+/// The guard of a factory's web listeners, for the SSH server ([`of`]).
+struct Published(Mutex<std::sync::Weak<Guard>>);
+
+/// Publish `guard` as `factory`'s web listeners' guard, for the SSH server (`http::listen` calls it once it is made).
+pub(crate) fn publish(factory: &moqui_core::context::ExecutionContextFactory, guard: &Arc<Guard>) {
+    let slot = factory.extension(|_| Published(Mutex::new(std::sync::Weak::new())));
+    *moqui_lib::sync::lock(&slot.0) = Arc::downgrade(guard);
+}
+
+/// `factory`'s web listeners' guard, once `http::listen` made it: before then (an SSH connection while the server
+/// starts), none.
+pub(crate) fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Option<Arc<Guard>> {
+    let slot = factory.extension_if_present::<Published>()?;
+    let weak = moqui_lib::sync::lock(&slot.0).clone();
+    weak.upgrade()
 }
 
 /// A connection counted against its client's `max-per-client` until it is dropped.
@@ -442,6 +471,80 @@ impl Guard {
         }
     }
 
+    /// Whether SSH's checks apply to `client`: on unless `enabled` is written `false`, and never to a trusted proxy's
+    /// address or a client a rule without `host` exempts.
+    fn ssh_checks(&self, client: IpAddr) -> bool {
+        let conf = self.conf();
+        conf.ssh && !conf.addressing.is_trusted(client) && !self.exempt(client, None)
+    }
+
+    /// An SSH connection from `client` (the peer, or the client an edge tunnel names), before its handshake: false for a
+    /// client a rule without `host` denies or one that is banned. The SSH server keeps its own per-source connection
+    /// limits, so it is not counted against `max-per-client`.
+    pub(crate) fn ssh_admits(&self, client: IpAddr) -> bool {
+        let client = client.to_canonical();
+        if !self.ssh_checks(client) {
+            return true;
+        }
+        if let Some(rule) = self.denied(client, None) {
+            self.counts.connections_refused.fetch_add(1, Ordering::Relaxed);
+            self.count_rule(&rule);
+            return false;
+        }
+        if self.banned(self.key(client)) {
+            self.counts.connections_refused.fetch_add(1, Ordering::Relaxed);
+            self.count_rule(BANNED);
+            return false;
+        }
+        true
+    }
+
+    /// An SSH login attempt from `client` that sends a password (a password login, or the login dialog's sign-in): a
+    /// banned client is refused, and it counts toward the rate limits without `host` that a POST of the web sign-in form
+    /// counts toward (`login` among them), as a web sign-in does. `Err` with the seconds to wait when refused.
+    pub(crate) fn ssh_login(&self, client: IpAddr) -> Result<(), u64> {
+        let client = client.to_canonical();
+        if !self.ssh_checks(client) {
+            return Ok(());
+        }
+        let key = self.key(client);
+        if self.banned(key) {
+            self.counts.denied.fetch_add(1, Ordering::Relaxed);
+            self.count_rule(BANNED);
+            return Err(self.ban_left(key));
+        }
+        if self.conf().rate_limits.is_empty() {
+            return Ok(());
+        }
+        self.limit(key, client, |limit| limit.applies("", "POST", SSH_LOGIN_PATH, false))
+            .map_err(|refused| {
+                refused
+                    .response
+                    .headers()
+                    .get(axum::http::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok()?.parse().ok())
+                    .unwrap_or(1)
+            })
+    }
+
+    /// An SSH sign-in from `client` refused for credentials that were not valid: it counts toward the bans
+    /// `auth-failure` counts toward, as a refused web sign-in does.
+    pub(crate) fn ssh_auth_failure(&self, client: IpAddr) {
+        let client = client.to_canonical();
+        if self.ssh_checks(client) {
+            self.record_key(self.key(client), client, Event::AuthFailure);
+        }
+    }
+
+    /// The whole seconds the ban on `key` has left, at least 1.
+    fn ban_left(&self, key: IpAddr) -> u64 {
+        let now = self.now();
+        self.with_known(key, |client| client.banned_until.saturating_sub(now))
+            .unwrap_or(0)
+            .div_ceil(1_000_000_000)
+            .max(1)
+    }
+
     /// The client of a request from `peer` with `headers`.
     pub(crate) fn client_of(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         let conf = self.conf();
@@ -668,6 +771,10 @@ impl Guard {
     }
 
     fn record_key(&self, key: IpAddr, client: IpAddr, event: Event) {
+        // a trusted proxy's address carries other clients: never banned, whatever comes from it
+        if self.conf().addressing.is_trusted(client.to_canonical()) {
+            return;
+        }
         let bans = &self.conf().bans;
         if !bans.iter().any(|ban| ban.events.contains(&event)) {
             return;

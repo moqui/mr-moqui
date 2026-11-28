@@ -1902,20 +1902,13 @@ fn serve_thread(
         .as_ref()
         .ok_or_else(|| moqui_lib::error::Error::new("http server has no runtime"))?;
     // The HTTPS listener's TLS material, whenever there is a web bind, so HTTPS can be turned on while the server runs
-    // (plans/Runtime-Config.md §3.3): one that does not build leaves HTTPS Off, saying so, and the start goes on. With
-    // no certificate of its own an instance that is not a dev one makes a self-signed one while HTTPS is on, for its
-    // configured host names beside localhost (not the machine's name, which any scanner would read in it).
+    // (plans/Runtime-Config.md §3.3): one that does not build leaves HTTPS Off, saying so, and the start goes on. An
+    // instance that is not a dev one makes a self-signed certificate while HTTPS is on, naming only localhost and the
+    // loopback addresses, so a scan learns no name the server serves.
     let https = if matches!(bind, ListenBind::None) {
         None
     } else {
-        let host = |name: &str| {
-            factory
-                .conf_value(&format!("{}@{name}", moqui_core::context::conf_env::WEBROOT))
-                .map(|found| found.value)
-                .unwrap_or_default()
-        };
-        let names = [host("http-host"), host("https-host")];
-        match tls::material(&runtime_dir, &names) {
+        match tls::material(&runtime_dir) {
             Ok(material) => Some(material),
             Err(err) => {
                 tracing::error!("The HTTPS listener has no TLS settings, it stays off: {err}");

@@ -34,7 +34,9 @@
 
     <!-- SSH (.env): edge@ssh-tunnel-port (and edge@ssh-tunnel-host, empty for every address) takes SSH connections for
         the local node's SSH server (its ssh-server@enabled and ssh-server@port), each admitted by web protection first, while one local node is
-        linked. With several, each gets a port of its own: a moqui.edge.EdgePort row (System › Edge Clients › Ports). -->
+        linked. With several, each gets a port of its own: a moqui.edge.EdgePort row (System › Edge Clients › Ports).
+        A tunnel port differs from this node's own SSH server's port (ssh-server@port, 2222), which is on by default for
+        this node's administrators; moqui_conf__ssh_server__enabled=false turns it off. -->
 
     <!-- PASS (plans/archive/Edge-Node.md §5.5): mr-pass here calls its local node as the PASS authority over gRPC down
         the link, with no client secret (the link authenticates it). Set pass@backend-web-url in .env to the local node's

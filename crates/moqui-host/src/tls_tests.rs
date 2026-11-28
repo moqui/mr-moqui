@@ -120,20 +120,15 @@ fn handshake_leaf(server: Arc<rustls::ServerConfig>, root: &Path, name: &str) ->
 }
 
 /// The self-signed certificate (plans/Runtime-Config.md §3.3) is made once: a second start reuses it. Its key is a file
-/// of mode 0600; it names localhost, the loopback addresses and the host names it was given that are host names; and it
-/// is in none of the certificates' expiry readings and no name's own pair.
+/// of mode 0600; it names localhost and the loopback addresses alone, so a scan answered with it learns no name the
+/// server serves; and it is in none of the certificates' expiry readings and no name's own pair.
 #[test]
 fn the_self_signed_certificate_is_made_once_and_reused() {
     let dir = temp_dir("self-signed").join("cert");
-    let names = [
-        "erp.example.com".to_string(),
-        "not a host".to_string(),
-        "ERP.example.com.".to_string(),
-    ];
-    assert_eq!(ensure_self_signed(&dir, &names).unwrap(), SelfSigned::Made);
+    assert_eq!(ensure_self_signed(&dir).unwrap(), SelfSigned::Made);
     let cert = std::fs::read(dir.join("self-signed.crt")).unwrap();
     let key = std::fs::read(dir.join("self-signed.key")).unwrap();
-    assert_eq!(ensure_self_signed(&dir, &names).unwrap(), SelfSigned::Kept);
+    assert_eq!(ensure_self_signed(&dir).unwrap(), SelfSigned::Kept);
     assert_eq!(std::fs::read(dir.join("self-signed.crt")).unwrap(), cert, "reused");
     assert_eq!(std::fs::read(dir.join("self-signed.key")).unwrap(), key);
     #[cfg(unix)]
@@ -147,16 +142,19 @@ fn the_self_signed_certificate_is_made_once_and_reused() {
     }
     let leaf = CertificateDer::pem_slice_iter(&cert).next().unwrap().unwrap();
     let has = |text: &[u8]| leaf.as_ref().windows(text.len()).any(|window| window == text);
-    let named: [&[u8]; 4] = [
-        b"localhost",
-        b"erp.example.com",
-        &[127, 0, 0, 1],
-        SELF_SIGNED_SUBJECT.as_bytes(),
-    ];
+    let named: [&[u8]; 3] = [b"localhost", &[127, 0, 0, 1], SELF_SIGNED_SUBJECT.as_bytes()];
     for named in named {
         assert!(has(named), "{}", String::from_utf8_lossy(named));
     }
-    assert!(!has(b"not a host"));
+    let leaf_der = leaf.as_ref().to_vec();
+    let end = webpki::EndEntityCert::try_from(&leaf).unwrap();
+    for name in ["localhost", "127.0.0.1", "::1"] {
+        let name = rustls::pki_types::ServerName::try_from(name).unwrap();
+        assert!(end.verify_is_valid_for_subject_name(&name).is_ok(), "{name:?}");
+    }
+    let other = rustls::pki_types::ServerName::try_from("erp.example.com").unwrap();
+    assert!(end.verify_is_valid_for_subject_name(&other).is_err(), "no other name");
+    assert!(!leaf_der.windows(4).any(|window| window == b".com"));
     assert!(certificate_expiries(&dir).is_empty(), "no expiry reading");
     assert!(pair_names(&dir).is_empty(), "no name's own pair");
     assert!(!has_any_pair(&dir));
@@ -176,7 +174,7 @@ fn the_self_signed_certificate_is_made_once_and_reused() {
 #[test]
 fn the_self_signed_certificate_is_made_while_https_is_on() {
     let production = temp_dir("self-signed-production");
-    let made = material_on(&production, &[], false).unwrap();
+    let made = material_on(&production, false).unwrap();
     let file = production.join("cert/self-signed.crt");
     assert!(!file.exists(), "not by the TLS material");
     assert_eq!(made.certs.serves(), Serves::Nothing);
@@ -193,7 +191,7 @@ fn the_self_signed_certificate_is_made_while_https_is_on() {
     assert!(file.is_file(), "made again when HTTPS turns on again");
 
     let runtime = temp_dir("self-signed-dev");
-    let dev = material_on(&runtime, &[], true).unwrap();
+    let dev = material_on(&runtime, true).unwrap();
     assert!(
         dev.certs.self_signed.is_none(),
         "a dev instance's store has no self-signed certificate"
@@ -206,27 +204,89 @@ fn the_self_signed_certificate_is_made_while_https_is_on() {
     }
 }
 
-/// Not made where a certificate is there: a pair, or a certificate whose key is held in memory and not there yet (an
-/// ACME certificate before its row is read). A file named as a certificate that holds none does not count.
+/// Made beside a pair of its own that loads, for clients that send no name; not beside a certificate that does not load,
+/// such as one whose key is held in memory and not there yet (an ACME certificate before its row is read), for which the
+/// listener stands by. A file named as a certificate that holds none does not count.
 #[test]
-fn the_self_signed_certificate_is_not_made_beside_a_certificate() {
+fn the_self_signed_certificate_is_made_beside_a_certificate_that_loads() {
     let dir = temp_dir("self-signed-beside");
     write_pair(&dir, "a.test");
-    assert_eq!(ensure_self_signed(&dir, &[]).unwrap(), SelfSigned::NotNeeded);
-    assert!(!dir.join("self-signed.crt").exists());
+    assert_eq!(ensure_self_signed(&dir).unwrap(), SelfSigned::Made);
+    assert!(dir.join("self-signed.crt").is_file());
     let acme = temp_dir("self-signed-acme");
     write_pair(&acme, "www.acme.test");
     std::fs::create_dir_all(acme.join("www.acme.test")).unwrap();
     std::fs::rename(acme.join("www.acme.test.crt"), acme.join("www.acme.test/fullchain.pem")).unwrap();
     std::fs::remove_file(acme.join("www.acme.test.key")).unwrap();
-    assert_eq!(ensure_self_signed(&acme, &[]).unwrap(), SelfSigned::NotNeeded);
+    assert_eq!(ensure_self_signed(&acme).unwrap(), SelfSigned::NotNeeded);
     assert!(!acme.join("self-signed.crt").exists());
     let dhparam = temp_dir("self-signed-dhparam");
     std::fs::write(dhparam.join("dhparam.pem"), "-----BEGIN DH PARAMETERS-----\n").unwrap();
-    assert_eq!(ensure_self_signed(&dhparam, &[]).unwrap(), SelfSigned::Made);
+    assert_eq!(ensure_self_signed(&dhparam).unwrap(), SelfSigned::Made);
     for dir in [dir, acme, dhparam] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// A certificate whose key is not held yet (an ACME certificate before its row is read) makes no self-signed one, and
+/// the listener stands by for it; the pass after its key is held makes it, for clients that send no name.
+#[test]
+fn the_self_signed_certificate_is_made_once_a_certificate_of_its_own_loads() {
+    let dir = temp_dir("self-signed-held");
+    write_pair(&dir, "www.held.test");
+    std::fs::create_dir_all(dir.join("www.held.test")).unwrap();
+    std::fs::rename(dir.join("www.held.test.crt"), dir.join("www.held.test/fullchain.pem")).unwrap();
+    let key = std::fs::read_to_string(dir.join("www.held.test.key")).unwrap();
+    std::fs::remove_file(dir.join("www.held.test.key")).unwrap();
+    let store = CertStore::serving(dir.clone());
+    store.switch(true);
+    assert!(
+        !dir.join("self-signed.crt").exists(),
+        "none while the certificate does not load"
+    );
+    assert_eq!(store.serves(), Serves::Nothing);
+    hold_key(&dir, "www.held.test", Some(&key));
+    // the next pass, the switch still on: the same store makes it and reads the directory again
+    store.switch(true);
+    assert!(dir.join("self-signed.crt").is_file(), "made once one of its own loads");
+    assert_eq!(store.serves(), Serves::Certificates);
+    assert!(store.lookup(Some("www.held.test")).is_some());
+    assert!(store.lookup(Some("other.test")).is_none());
+    assert!(store.lookup(None).is_some(), "a client that sends no name");
+    hold_key(&dir, "www.held.test", None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A certificate directory that takes no write (a read-only mount of a Kubernetes secret) beside certificates of its
+/// own: the self-signed certificate is tried once and not again at each pass, and the certificates of its own serve.
+#[cfg(unix)]
+#[test]
+fn a_read_only_certificate_directory_is_tried_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = temp_dir("self-signed-read-only");
+    write_pair(&dir, "a.test");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root writes anyway: nothing to see there
+    if writable(&dir) {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        return;
+    }
+    let store = CertStore::serving(dir.clone());
+    store.switch(true);
+    assert!(!dir.join("self-signed.crt").exists());
+    let plan = store.self_signed.as_ref().unwrap();
+    assert!(plan.unwritable.load(Ordering::SeqCst), "told once");
+    store.switch(false);
+    store.switch(true);
+    assert_eq!(store.serves(), Serves::Certificates);
+    assert!(store.lookup(Some("a.test")).is_some());
+    assert!(
+        store.lookup(None).is_none(),
+        "no self-signed one for a client that sends no name"
+    );
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The HTTPS listener's store serves the self-signed certificate for any name while no other pair loads, and to a
@@ -235,8 +295,8 @@ fn the_self_signed_certificate_is_not_made_beside_a_certificate() {
 #[test]
 fn the_self_signed_certificate_serves_a_name_with_none() {
     let dir = temp_dir("self-signed-serves");
-    ensure_self_signed(&dir, &[]).unwrap();
-    let store = Arc::new(CertStore::serving(dir.clone(), Vec::new()));
+    ensure_self_signed(&dir).unwrap();
+    let store = Arc::new(CertStore::serving(dir.clone()));
     assert_eq!(store.serves(), Serves::SelfSigned);
     for name in [
         Some("anything.example.com"),
@@ -271,20 +331,44 @@ fn the_self_signed_certificate_serves_a_name_with_none() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Once a pair is installed the self-signed certificate gives way: each name gets its own and a name with none is
-/// refused, as with no self-signed one; its files stay, unused, and are served again if the pair goes. A certificate
-/// set up with ACME, whose key is held in memory, gives way to it the same way, and only once its key is held.
+/// Once a pair is installed the self-signed certificate gives way for names: each name gets its own and a name with
+/// none is refused, as with no self-signed one; a client that sends no name (a health check by IP address) still gets
+/// the self-signed one, never a pair of its own, unless a `default` pair answers it; gRPC's own port and the pairing
+/// never get it. Its files stay, renewed, and serve every name again if the pair goes. A certificate set up with ACME,
+/// whose key is held in memory, gives way to it the same way, and only once its key is held.
 #[test]
 fn the_self_signed_certificate_gives_way_to_an_installed_or_acme_certificate() {
     let dir = temp_dir("self-signed-way");
-    ensure_self_signed(&dir, &[]).unwrap();
+    ensure_self_signed(&dir).unwrap();
     write_pair(&dir, "a.test");
-    let store = Arc::new(CertStore::serving(dir.clone(), Vec::new()));
+    let store = Arc::new(CertStore::serving(dir.clone()));
     assert_eq!(store.serves(), Serves::Certificates);
     assert!(store.lookup(Some("a.test")).is_some());
-    for refused in [Some("other.test"), Some("self-signed"), None] {
+    for refused in [Some("other.test"), Some("self-signed")] {
         assert!(store.lookup(refused).is_none(), "{refused:?}");
     }
+    let self_signed_root = dir.join("self-signed.crt");
+    let self_signed_leaf = CertificateDer::pem_file_iter(&self_signed_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .to_vec();
+    assert_eq!(
+        store.lookup(None).map(|found| found.cert[0].as_ref().to_vec()),
+        Some(self_signed_leaf.clone()),
+        "a client that sends no name"
+    );
+    // a handshake by IP address sends no name: the HTTPS listener answers it with the self-signed certificate, gRPC's
+    // own port (its own certificates only) refuses it
+    let config = Arc::new(server_config(Arc::clone(&store)).unwrap());
+    assert_eq!(
+        handshake_leaf(Arc::clone(&config), &self_signed_root, "127.0.0.1").unwrap(),
+        self_signed_leaf
+    );
+    let grpc = Arc::new(config_on(store.without_self_signed()).unwrap());
+    assert!(handshake_leaf(grpc, &self_signed_root, "127.0.0.1").is_err());
     let root = dir.join("a.test.crt");
     let pairing = rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
@@ -296,7 +380,22 @@ fn the_self_signed_certificate_gives_way_to_an_installed_or_acme_certificate() {
         "a pair of its own pairs"
     );
     assert!(dir.join("self-signed.crt").is_file(), "kept");
-    assert_eq!(ensure_self_signed(&dir, &[]).unwrap(), SelfSigned::NotNeeded);
+    assert_eq!(
+        ensure_self_signed(&dir).unwrap(),
+        SelfSigned::Kept,
+        "and renewed beside it"
+    );
+    // a default pair of its own answers a client that sends no name
+    write_pair(&dir, "default");
+    let with_default = CertStore::serving(dir.clone());
+    assert_ne!(
+        with_default.lookup(None).map(|found| found.cert[0].as_ref().to_vec()),
+        Some(self_signed_leaf.clone())
+    );
+    #[cfg(feature = "axum")]
+    assert!(no_name_pair_loads(&dir));
+    std::fs::remove_file(dir.join("default.crt")).unwrap();
+    std::fs::remove_file(dir.join("default.key")).unwrap();
     #[cfg(feature = "axum")]
     {
         assert!(own_pair_loads(&dir));
@@ -305,7 +404,7 @@ fn the_self_signed_certificate_gives_way_to_an_installed_or_acme_certificate() {
     std::fs::remove_file(dir.join("a.test.crt")).unwrap();
     std::fs::remove_file(dir.join("a.test.key")).unwrap();
     assert_eq!(
-        CertStore::serving(dir.clone(), Vec::new()).serves(),
+        CertStore::serving(dir.clone()).serves(),
         Serves::SelfSigned,
         "served again"
     );
@@ -319,12 +418,12 @@ fn the_self_signed_certificate_gives_way_to_an_installed_or_acme_certificate() {
     let key = std::fs::read_to_string(dir.join("www.acme.test.key")).unwrap();
     std::fs::remove_file(dir.join("www.acme.test.key")).unwrap();
     assert_eq!(
-        CertStore::serving(dir.clone(), Vec::new()).serves(),
+        CertStore::serving(dir.clone()).serves(),
         Serves::SelfSigned,
         "its key is not held yet"
     );
     hold_key(&dir, "www.acme.test", Some(&key));
-    let store = CertStore::serving(dir.clone(), Vec::new());
+    let store = CertStore::serving(dir.clone());
     assert_eq!(store.serves(), Serves::Certificates);
     assert!(store.lookup(Some("www.acme.test")).is_some());
     assert!(store.lookup(Some("other.test")).is_none());
@@ -338,21 +437,15 @@ fn the_self_signed_certificate_is_renewed_near_its_end() {
     let dir = temp_dir("self-signed-renew");
     let now = SystemTime::now();
     let day = Duration::from_secs(86_400);
-    assert_eq!(ensure_self_signed_at(&dir, &[], now).unwrap(), SelfSigned::Made);
+    assert_eq!(ensure_self_signed_at(&dir, now).unwrap(), SelfSigned::Made);
     let first = std::fs::read(dir.join("self-signed.crt")).unwrap();
-    assert_eq!(
-        ensure_self_signed_at(&dir, &[], now + 300 * day).unwrap(),
-        SelfSigned::Kept
-    );
-    assert_eq!(
-        ensure_self_signed_at(&dir, &[], now + 340 * day).unwrap(),
-        SelfSigned::Made
-    );
+    assert_eq!(ensure_self_signed_at(&dir, now + 300 * day).unwrap(), SelfSigned::Kept);
+    assert_eq!(ensure_self_signed_at(&dir, now + 340 * day).unwrap(), SelfSigned::Made);
     let second = std::fs::read(dir.join("self-signed.crt")).unwrap();
     assert_ne!(first, second, "a new certificate");
     std::fs::write(dir.join("self-signed.key"), "not a key").unwrap();
-    assert_eq!(ensure_self_signed_at(&dir, &[], now).unwrap(), SelfSigned::Made);
-    assert_eq!(CertStore::serving(dir.clone(), Vec::new()).serves(), Serves::SelfSigned);
+    assert_eq!(ensure_self_signed_at(&dir, now).unwrap(), SelfSigned::Made);
+    assert_eq!(CertStore::serving(dir.clone()).serves(), Serves::SelfSigned);
     let _ = std::fs::remove_dir_all(dir);
 }
 

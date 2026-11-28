@@ -36,5 +36,13 @@ runs on the result of the one before; a failure stops the release until it is fi
    `xmpp-server@domain` alone, no longer turns a listener on, so write each listener's `enabled` (the boot's upgrade
    warning names any that was set without it); `http-listen-port` no longer follows `http-port`; XMPP switched on
    listens on 5222 and 5223 unless they are written empty.
+   The new defaults (plans/Runtime-Config.md §3.9): a server opens HTTPS (8443) and SSH (2222, every address, access
+   `open`) and nothing else; plain HTTP and the dedicated gRPC port are off. A proxy or load balancer that speaks plain
+   HTTP needs `http-listen-enabled` true (the boot warns when `trusted-proxies` or `client-ip-header` is set with HTTP
+   off and its switch never written); a health check on 8080 moves to `https://...:8443/health` (`curl -k` by IP
+   address); a gRPC client of 4317 moves to the HTTPS port, or `grpc-listen-enabled` true; SSH is firewalled, set to
+   `access` `login` or `key`, kept on `127.0.0.1` or turned off (the boot says when the new default made it public, and
+   Needs attention while it is open to the network); with `https-enabled` false, generated URLs are https on the HTTPS
+   listener's port while plain HTTP is off.
 
 Report what ran, what passed, and each failure with its output; a step skipped is named as skipped.

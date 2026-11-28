@@ -37,6 +37,9 @@ own mail, chat, calls and phones, or has none. The same front node before an edg
 - **Each member, its own**: `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444`. Never copy `runtime/db`:
   each member keeps its own instance id, member key and the front's member list there.
 
+The members' conf keeps the SSH server on `127.0.0.1` (on every address by default): SSH from the front comes down a
+member's link and is served in process, so a member opens no inbound port for it.
+
 ## DNS
 
 The front's own name, and each of the cluster's host names, with an A (and AAAA) record at the front's addresses. With

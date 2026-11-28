@@ -21,11 +21,11 @@ moqui: the Moqui server
 
 Usage: moqui [command] [args...]      moqui help [command]      moqui <command> --help
 
-With no command, start the HTTP server.
+With no command, start the server.
 
 Server
-  (no command)     [options]                                Start the HTTP server (HTTP port default 8080, HTTPS 8443: moqui help serve)
-  serve            [options]                                Start the HTTP server in the background, with no console log
+  (no command)     [options]                                Start the server (HTTPS 8443 and SSH 2222 by default: moqui help serve)
+  serve            [options]                                Start the server in the background, with no console log
   tui              [--path P] [--user U] [options]          The apps in this terminal, on this runtime
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
   operator         status | unseal | listener ...           The operator socket: the sealed start and the listeners
@@ -63,9 +63,9 @@ Help
 Server options
   -p, --port N       The plain HTTP port to listen on, or off (--http-port N): N sets http-port and
                      http-listen-port and turns http-listen-enabled on; off sets http-listen-enabled false.
-                     Without it HTTP follows http-listen-enabled: false in the dev conf, which listens on
-                     HTTPS 8443 only; on 8080 otherwise. (For moqui test-client and test-load, -p is the
-                     HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
+                     Without it HTTP follows http-listen-enabled, false by default: a server listens on
+                     HTTPS 8443 and SSH 2222 and nothing else. (For moqui test-client and test-load, -p is
+                     the HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
   --https-port N     HTTPS port to listen on, or off: N sets https-listen-port (default 8443) and turns
                      https-listen-enabled on; off sets it false. Certificates are looked up by domain in
                      runtime/cert (<domain>.crt and <domain>.key). Also: https-port=N.
@@ -98,10 +98,12 @@ Environment
   MOQUI_EMBEDDED_SHA256_RUNTIME, _POSTGRES, _OPENSEARCH, _CHROMIUM
                      The checksum each part built in must have, checked at startup (moqui help embedded)
   moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port
-                     HTTP port (default 8080), on while __http_listen_enabled is true; __https_listen_port the
-                     HTTPS one (8443, __https_listen_enabled), moqui_conf__cluster_member__https_port the
-                     cluster's (8444); __http_port and __https_port are the ports in generated URLs (empty is
-                     80 and 443).
+                     HTTP port (8080), on while __http_listen_enabled is true (false by default);
+                     __https_listen_port the HTTPS one (8443, __https_listen_enabled, true by default),
+                     moqui_conf__ssh_server__port SSH's (2222, moqui_conf__ssh_server__enabled, true by
+                     default, on every address), moqui_conf__cluster_member__https_port the cluster's
+                     (8444, open only while there is a cluster); __http_port and __https_port are the
+                     ports in generated URLs (empty is 80 and 443).
   moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name
                      postgres, mysql, or mysql8 for an external server; otherwise embedded (moqui help conf)
 
@@ -110,7 +112,7 @@ Other conf properties are environment variables with underscore names.
 
 const SERVE: &str = "\
 moqui serve [options]
-    Start the HTTP server in the background.
+    Start the server in the background.
 
 The options are the server options of a foreground start (moqui help). The command returns when
 the server is listening and prints the address and the process id. Log lines go to moqui.log and
@@ -130,7 +132,8 @@ moqui tui [--path PATH] [--user NAME] [--serve] [--ascii] [--no-color] [--keys S
 
   --path PATH        The first screen (default /apps).
   --user NAME        Log in as NAME without a password. Only on an instance whose instance@purpose is dev.
-  --serve            Also start the HTTP, SSH and cluster listeners, so the browser can work beside the TUI.
+  --serve            Also start the listeners the conf turns on (HTTPS and SSH by default, the cluster port
+                     while there is a cluster), so the browser can work beside the TUI.
   --ascii            Plain ASCII for borders and symbols (also when TERM is linux or vt100).
   --no-color         Monochrome: reverse video and underline only (also when NO_COLOR is set).
   --keys SCHEME      modern or classic, for this run only. Otherwise the scheme chosen in the palette (Keys) or the
@@ -807,7 +810,7 @@ moqui conf env [--names] [text]
 
   moqui conf env ssh_server
   moqui conf env --names
-  moqui_conf__ssh_server__enabled=true moqui_conf__ssh_server__port=2200 moqui
+  moqui_conf__ssh_server__host=127.0.0.1 moqui_conf__ssh_server__port=2200 moqui
 ";
 
 const OPERATOR: &str = "\

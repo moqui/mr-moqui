@@ -75,7 +75,7 @@ fn each_signal_over_grpc_with_the_ingest_key_limits_and_partial_success() {
     let gate = common::start_with_conf_properties(
         "monitor-grpc",
         None,
-        r#"<telemetry sample-ratio="0"><receiver body-limit="4096" grpc-enabled="true"/></telemetry><webapp-list><webapp name="webroot" grpc-listen-port="0"/></webapp-list>"#,
+        r#"<telemetry sample-ratio="0"><receiver body-limit="4096" grpc-enabled="true"/></telemetry><webapp-list><webapp name="webroot" grpc-listen-enabled="true" grpc-listen-port="0"/></webapp-list>"#,
         &[],
     );
     let factory = gate.server.factory();

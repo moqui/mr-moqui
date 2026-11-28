@@ -270,7 +270,7 @@ pub(crate) async fn listen(
         .map(|material| material.certs.without_self_signed());
     let cert_store = tls.as_ref().map(|material| Arc::clone(&material.certs));
     #[cfg(feature = "grpc")]
-    let grpc_tls = tls.as_ref().map(|material| Arc::clone(&material.config));
+    let grpc_tls = tls.as_ref().map(|material| Arc::clone(&material.grpc_config));
     let tls_config = tls.as_ref().map(|material| Arc::clone(&material.config));
     let notws = endpoint_enabled(&factory, "/notws");
     let termws = cfg!(feature = "tui") && endpoint_enabled(&factory, "/termws");
@@ -278,6 +278,8 @@ pub(crate) async fn listen(
     let (limits, guard) = protection(&factory);
     let guard = Arc::new(guard);
     guard.log_start(&factory);
+    // the SSH server asks the same guard: a banned client is refused at accept, its sign-ins counted (§3.9)
+    crate::guard::publish(&factory, &guard);
     // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/Edge-Node2.md §4.3)
     crate::guard_share::install(&factory, &guard);
     // a conf reload that changes the webapp's web-protection rules gives the guard the new ones; the listener limits

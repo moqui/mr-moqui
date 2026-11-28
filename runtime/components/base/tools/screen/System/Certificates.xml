@@ -18,9 +18,9 @@ along with this software (see the LICENSE.md file). If not, see
     directory for a first try, or any other's URL) after checking the name reaches this node; then Renew now, Stop
     renewing (Renew again) and Remove. The renewal job renews only names set up here, and nothing is ever asked for a
     name nobody set up. A failed order shows here and on the System home. The box at the top says what an ACME
-    certificate is and is not. The self-signed certificate an instance that is not a dev one makes when runtime/cert has
-    none of its own (plans/Runtime-Config.md §3.3) is marked as such: served to every name with none while no other
-    certificate loads, and not used once one does. -->
+    certificate is and is not. The self-signed certificate an instance that is not a dev one makes while HTTPS is on
+    (plans/Runtime-Config.md §3.3) is marked as such: served to every name with none while no other certificate loads,
+    and once one does only to a client that sends no name (a probe by IP address). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Certificates" default-menu-index="25" default-menu-group="Server" menu-image="sym_o_verified_user" menu-image-type="icon">
 
@@ -79,7 +79,8 @@ along with this software (see the LICENSE.md file). If not, see
         selfSignedText = !selfSigned ? ''
             : selfSigned.problem ? say('The self-signed certificate this server made (${file}) does not load: ${problem}', selfSigned)
             : selfSigned.inUse ? say('No certificate of its own loads in runtime/cert, so HTTPS serves the self-signed one this server made (${file}, until ${until}) to every name, and browsers warn of it. Put a certificate there, or set a name up with ACME, and it gives way.', {file: selfSigned.file, until: selfSignedUntil})
-            : out.ownCertificateLoads ? say('The self-signed certificate this server made (${file}) is not used: runtime/cert has a certificate of its own. It is served again only if no other certificate loads.', selfSigned)
+            : selfSigned.noName ? say('The self-signed certificate this server made (${file}) answers only clients that send no name, such as a health check by IP address: each name with a certificate of its own in runtime/cert gets that one. Every name gets the self-signed one again only if no other certificate loads.', selfSigned)
+            : out.httpsState === 'serving' ? say('The self-signed certificate this server made (${file}) is not used: runtime/cert has a certificate of its own, and a default one for clients that send no name.', selfSigned)
             : say('The self-signed certificate this server made (${file}) is not served now: the HTTPS listener is not running.', selfSigned)
         challengePort = out.challengePort ?? 443
         certificateList = Array.from(out.certificateList || []).map((entry) => {

@@ -17,7 +17,8 @@
         demo data binds), which a production instance refuses unless allowed (mr-mantle account/TestGateways.js, SEC-BOS-129) -->
     <mantle allow-test-gateways="true"/>
 
-    <!-- SSH (the admin shell, SFTP, git) stays off on a demo server: a runtime conf outranks the demo component's own -->
+    <!-- SSH (the admin shell, SFTP, git), on by default, stays off on a demo server: the demo component turns it off,
+        and this runtime conf, which outranks the component's, says so too -->
     <ssh-server enabled="false"/>
 
     <!-- named here, the component loads on a production instance; its own component.xml leaves it off -->

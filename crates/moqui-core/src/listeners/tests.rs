@@ -296,6 +296,93 @@ fn a_port_set_to_turn_a_listener_on_with_its_switch_off_warns_once_by_its_settin
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The new defaults' boot notices (plans/Runtime-Config.md §3.9): SSH on at every address with access open, where the
+/// deployment set neither its switch nor its host, is told once; one that set either, or keeps it on loopback, or whose
+/// access is not open, is not. A proxy (`trusted-proxies` or `client-ip-header`) the deployment set while HTTP is off
+/// and its switch was never set is told HTTP is off now; a switch it set, either way, silences it.
+#[test]
+fn the_new_defaults_tell_of_a_public_ssh_and_a_proxy_with_no_http() {
+    use crate::context::conf_env::Source;
+    let base = std::path::Path::new("/srv");
+    let public = merged(
+        r#"<ssh-server enabled="true" port="2222" host="0.0.0.0" access="open"/>
+        <webapp-list><webapp name="webroot" http-listen-enabled="false" http-listen-port="8080"/></webapp-list>"#,
+    );
+    let told = upgrade_warnings(&public, &[], &[default_file()], base);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].name, "SSH");
+    assert!(
+        told[0]
+            .message
+            .starts_with("SSH is on at 0.0.0.0:2222 with access open, by the default conf")
+            && told[0].message.contains("ssh-server@access to login or key")
+            && told[0].message.contains("moqui_conf__ssh_server__enabled=false")
+            && !told[0].message.contains("before"),
+        "{told:?}"
+    );
+    for named in ["ssh-server@enabled", "ssh-server@host"] {
+        assert!(
+            upgrade_warnings(&public, &[set_by(named, Source::DotEnv)], &[default_file()], base).is_empty(),
+            "{named}"
+        );
+    }
+    let quiet = [
+        r#"<ssh-server enabled="true" host="127.0.0.1" access="open"/>"#,
+        r#"<ssh-server enabled="true" host="0.0.0.0" access="key"/>"#,
+        r#"<ssh-server enabled="false" host="0.0.0.0" access="open"/>"#,
+    ];
+    for text in quiet {
+        assert!(
+            upgrade_warnings(&merged(text), &[], &[default_file()], base).is_empty(),
+            "{text}"
+        );
+    }
+
+    let proxied = merged(
+        r#"<webapp-list><webapp name="webroot" http-listen-enabled="false" http-listen-port="8080"
+        trusted-proxies="10.0.0.0/8"/></webapp-list>"#,
+    );
+    let proxy = upgrade_warnings(
+        &proxied,
+        &[set_by(
+            "webapp-list/webapp[webroot]@trusted-proxies",
+            Source::Environment,
+        )],
+        &[default_file()],
+        base,
+    );
+    assert_eq!(proxy.len(), 1, "{proxy:?}");
+    assert_eq!(proxy[0].name, "HTTP");
+    assert!(
+        proxy[0]
+            .message
+            .starts_with("webapp-list/webapp[webroot]@trusted-proxies is set (")
+            && proxy[0].message.contains("HTTP is off by default now")
+            && proxy[0]
+                .message
+                .contains("moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=true"),
+        "{proxy:?}"
+    );
+    // the default conf alone sets it: not the deployment's
+    assert!(upgrade_warnings(&proxied, &[], &[default_file()], base).is_empty());
+    let both = [
+        set_by("webapp-list/webapp[webroot]@client-ip-header", Source::DotEnv),
+        set_by("webapp-list/webapp[webroot]@http-listen-enabled", Source::DotEnv),
+    ];
+    let header = merged(
+        r#"<webapp-list><webapp name="webroot" http-listen-enabled="false" client-ip-header="X-Real-IP"/></webapp-list>"#,
+    );
+    assert!(
+        upgrade_warnings(&header, &both, &[default_file()], base).is_empty(),
+        "its switch set false"
+    );
+    assert_eq!(
+        upgrade_warnings(&header, &both[..1], &[default_file()], base).len(),
+        1,
+        "the header alone"
+    );
+}
+
 /// The deployment's acting on a switch live ends that listener's boot warning, in any spelling of the switch; another
 /// setting, or another listener's switch, leaves it.
 #[test]

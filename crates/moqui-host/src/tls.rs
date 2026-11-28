@@ -32,13 +32,16 @@
 //!
 //! In dev (`moqui_conf__instance__purpose=dev`) a fresh runtime gets a managed localhost leaf and constrained intermediate, also served as `default`.
 //!
-//! Any other instance with no certificate of its own gets a self-signed one, `self-signed.crt` and `self-signed.key`
-//! ([`ensure_self_signed`], plans/Runtime-Config.md §3.3), so its HTTPS listener answers at its first start: made while
-//! HTTPS's switch is on, by the pass that finds it on ([`CertStore::switch`]), and checked daily while it stays on. The
-//! HTTPS listener's store ([`CertStore::serving`]) serves it for every name while no other pair loads, and leaves it
-//! unused once one does (a certificate installed, or one set up with ACME). It is never served by its own name, by the other
-//! stores (XMPP, TURN, SMTP), to an edge node's pairing ([`CertStore::without_self_signed`]) or in the certificates'
-//! expiry readings ([`certificate_expiries`]).
+//! Any other instance gets a self-signed one, `self-signed.crt` and `self-signed.key` ([`ensure_self_signed`],
+//! plans/Runtime-Config.md §3.3), so its HTTPS listener answers at its first start: made while HTTPS's switch is on, by
+//! the pass that finds it on ([`CertStore::switch`]), and checked daily while it stays on. The HTTPS listener's store
+//! ([`CertStore::serving`]) serves it for every name while no other pair loads; once one does (a certificate installed,
+//! or one set up with ACME) each name gets its own, a name with none is refused, and the self-signed one answers only a
+//! client that sends no name (a health check or monitor that connects by IP address) unless a `default` pair does, so a
+//! probe by address keeps working without being shown the names of the certificates of its own. It is never served by
+//! its own name, by the other stores (XMPP, TURN, SMTP), to an edge node's pairing or on gRPC's own port
+//! ([`CertStore::without_self_signed`], [`Material::grpc_config`]) or in the certificates' expiry readings
+//! ([`certificate_expiries`]).
 //!
 //! A key need not be a file (plans/Sealed-Secrets.md §3.1, S4): a certificate whose key file is not there is served
 //! with a key held in memory, an ACME certificate's from its encrypted row ([`hold_key`]) or one an operator put with
@@ -93,6 +96,10 @@ const DAY_SECONDS: u64 = 86_400;
 /// binds is read from the conf at each start (`crate::listeners`), not here.
 pub(crate) struct Material {
     pub config: Arc<rustls::ServerConfig>,
+    /// The same certificates without the self-signed one, for gRPC's own port when it serves TLS
+    /// ([`CertStore::without_self_signed`]): a gRPC client checks what it is served, so a name with no certificate of
+    /// its own, or a client that sends none, is refused there.
+    pub grpc_config: Arc<rustls::ServerConfig>,
     /// The certificates `config` serves, the self-signed one among them while no other loads; an edge node's link
     /// settings share them without it (`edge_link`, [`CertStore::without_self_signed`]). With none loading the
     /// listener binds only while ACME wants it, and then answers only its challenges (`crate::acme`); a local node's
@@ -133,20 +140,16 @@ impl Listen {
 
 /// The HTTPS listener's TLS material for `runtime_dir`: a dev instance's certificate made and checked daily, the
 /// certificates of `runtime/cert` and the settings that serve them. Any other instance's store makes the self-signed
-/// certificate (for `names` beside `localhost`) when a pass finds HTTPS's switch on ([`CertStore::switch`]), not here,
+/// certificate (for `localhost` and the loopback addresses alone) when a pass finds HTTPS's switch on ([`CertStore::switch`]), not here,
 /// so a server whose HTTPS is off writes no key. With no certificate at all (the self-signed one could not be made, or
 /// a certificate file there does not load) the listener binds only while ACME wants it (`crate::listeners`), so a name
 /// with no certificate gets no HTTPS.
-pub(crate) fn material(runtime_dir: &Path, names: &[String]) -> Result<Material, Error> {
-    material_on(
-        runtime_dir,
-        names,
-        moqui_core::context::conf_env::instance_purpose() == "dev",
-    )
+pub(crate) fn material(runtime_dir: &Path) -> Result<Material, Error> {
+    material_on(runtime_dir, moqui_core::context::conf_env::instance_purpose() == "dev")
 }
 
 /// [`material`] on an instance that is a dev one (`dev`), or not.
-fn material_on(runtime_dir: &Path, names: &[String], dev: bool) -> Result<Material, Error> {
+fn material_on(runtime_dir: &Path, dev: bool) -> Result<Material, Error> {
     let dir = runtime_dir.join("cert");
     if dev {
         if let Err(err) = ensure_dev_cert(&dir) {
@@ -162,10 +165,11 @@ fn material_on(runtime_dir: &Path, names: &[String], dev: bool) -> Result<Materi
     let certs = Arc::new(if dev {
         CertStore::new(dir)
     } else {
-        CertStore::serving(dir, names.to_vec())
+        CertStore::serving(dir)
     });
     Ok(Material {
         config: Arc::new(server_config(Arc::clone(&certs))?),
+        grpc_config: Arc::new(config_on(certs.without_self_signed())?),
         certs,
     })
 }
@@ -182,6 +186,11 @@ pub(crate) fn planned_port(listen: &Listen) -> Result<Option<u16>, Error> {
 /// the protocol the handshake chose (`crate::http::serve`).
 pub(crate) fn server_config(store: impl Into<Arc<CertStore>>) -> Result<rustls::ServerConfig, Error> {
     let store: Arc<CertStore> = store.into();
+    config_on(store)
+}
+
+/// [`server_config`] on any resolver of the store's certificates (its own only: [`CertStore::without_self_signed`]).
+fn config_on(store: Arc<dyn ResolvesServerCert>) -> Result<rustls::ServerConfig, Error> {
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|err| Error::new(format!("could not set up the HTTPS listener: {err}")))?
@@ -231,9 +240,17 @@ impl Index {
             .find_map(|name| self.pairs.get(name)?.loaded.clone())
     }
 
-    /// The self-signed certificate, while it loads and no other pair does.
-    fn fallback(&self) -> Option<Arc<CertifiedKey>> {
-        if self.has_own() {
+    /// Whether the self-signed pair loads.
+    fn self_signed_loads(&self) -> bool {
+        self.self_signed.as_ref().is_some_and(|pair| pair.loaded.is_some())
+    }
+
+    /// The self-signed certificate for a handshake that asked for `server_name` and found no pair of its own: while it
+    /// loads, for every name while no other pair loads, and always for a client that sends no name (a probe by IP
+    /// address), which is then shown none of the names of the pairs of its own.
+    fn fallback(&self, server_name: Option<&str>) -> Option<Arc<CertifiedKey>> {
+        let named = server_name.is_some_and(|name| !name.trim().is_empty());
+        if named && self.has_own() {
             return None;
         }
         self.self_signed.as_ref()?.loaded.clone()
@@ -247,7 +264,8 @@ pub(crate) enum Serves {
     Nothing,
     /// The self-signed certificate alone, for every name.
     SelfSigned,
-    /// A certificate installed or set up with ACME: each name gets its own, and one with none is refused.
+    /// A certificate installed or set up with ACME: each name gets its own, and one with none is refused; a client that
+    /// sends no name gets the self-signed one, while it loads, unless a `default` pair answers it.
     Certificates,
 }
 
@@ -275,11 +293,12 @@ pub(crate) struct CertStore {
     last_miss_warning: Mutex<Option<Instant>>,
 }
 
-/// How the HTTPS listener's store makes its self-signed certificate: the names it is for, whether HTTPS's switch was on
-/// at the last pass, and the daily check, started the first time it is made.
+/// How the HTTPS listener's store makes its self-signed certificate: whether HTTPS's switch was on at the last pass, the
+/// daily check, started the first time it is made, and whether the directory took a write (a read-only one, such as a
+/// mounted secret, is told once).
 struct SelfSignedPlan {
-    names: Vec<String>,
     on: AtomicBool,
+    unwritable: AtomicBool,
     daily: Once,
 }
 
@@ -299,14 +318,14 @@ impl CertStore {
     }
 
     /// The HTTPS listener's certificates of `dir` on an instance that is not a dev one: by name, and the self-signed
-    /// one, made for `names` while HTTPS's switch is on ([`CertStore::switch`]), for every name while no other pair
+    /// one, made while HTTPS's switch is on ([`CertStore::switch`]), for every name while no other pair
     /// loads (plans/Runtime-Config.md §3.3).
-    pub(crate) fn serving(dir: PathBuf, names: Vec<String>) -> Self {
+    pub(crate) fn serving(dir: PathBuf) -> Self {
         Self::with(
             dir,
             Some(Arc::new(SelfSignedPlan {
-                names,
                 on: AtomicBool::new(false),
+                unwritable: AtomicBool::new(false),
                 daily: Once::new(),
             })),
         )
@@ -324,36 +343,51 @@ impl CertStore {
     }
 
     /// HTTPS's switch as a pass reads it, before the pass asks what the store serves: when it turns on, and while it
-    /// is on with nothing to serve (a certificate removed), the self-signed certificate is made if the directory has
-    /// no certificate of its own ([`ensure_self_signed`]), and from the first time on it is checked daily while the
-    /// switch stays on. Off, nothing is made. A store without the self-signed certificate does nothing. Call it on a
-    /// plain thread: it may write files.
+    /// is on without the self-signed certificate loaded (none made yet, one removed, or a certificate of its own that
+    /// has come to load since), the self-signed certificate is made ([`ensure_self_signed`]), and from the first time
+    /// on it is checked daily while the switch stays on. Off, nothing is made. A store without the self-signed
+    /// certificate does nothing. Call it on a plain thread: it may write files.
     pub(crate) fn switch(&self, on: bool) {
         let Some(plan) = &self.self_signed else {
             return;
         };
         let was = plan.on.swap(on, Ordering::SeqCst);
-        if !on || (was && self.serves() != Serves::Nothing) {
+        if !on || (was && self.index().self_signed_loads()) {
             return;
         }
         plan.daily.call_once(|| {
             let plan = Arc::clone(plan);
             check_daily(&self.dir, "the self-signed certificate", move |dir| {
-                if plan.on.load(Ordering::SeqCst) {
-                    ensure_self_signed(dir, &plan.names).map(|_| ())
+                if plan.on.load(Ordering::SeqCst) && !plan.unwritable.load(Ordering::SeqCst) {
+                    ensure_self_signed(dir).map(|_| ())
                 } else {
                     Ok(())
                 }
             });
         });
-        let outcome = ensure_self_signed(&self.dir, &plan.names);
+        // a directory that took no write (a read-only mount of the certificates) is told once, not at every pass
+        if plan.unwritable.load(Ordering::SeqCst) {
+            return;
+        }
+        let outcome = ensure_self_signed(&self.dir);
+        if outcome.as_ref().is_err() && !writable(&self.dir) {
+            plan.unwritable.store(true, Ordering::SeqCst);
+            tracing::warn!(
+                "{} takes no write (a read-only mount?): no self-signed certificate is made there, so HTTPS answers only \
+                 the names of its own certificates and refuses a client that sends no name",
+                self.dir.display()
+            );
+            return;
+        }
+        let mut own = false;
         if matches!(outcome, Ok(SelfSigned::Made | SelfSigned::Kept)) {
             // read now, not at the next re-read: this pass serves it
             let index = Arc::clone(&sync::read(&self.index));
             let fresh = Arc::new(scan(&self.dir, Some(&index), true));
+            own = fresh.has_own();
             *sync::write(&self.index) = fresh;
         }
-        log_self_signed(&self.dir, outcome);
+        log_self_signed(&self.dir, outcome, own);
     }
 
     /// What the store serves, as of the last read (at most [`RECHECK`] old). It reads the directory again when that is
@@ -362,7 +396,7 @@ impl CertStore {
         let index = self.index();
         if index.has_own() {
             Serves::Certificates
-        } else if index.fallback().is_some() {
+        } else if index.self_signed_loads() {
             Serves::SelfSigned
         } else {
             Serves::Nothing
@@ -370,14 +404,15 @@ impl CertStore {
     }
 
     /// The certificate for a requested name, or `None` (the handshake then fails): its own, else the self-signed one
-    /// while no other pair loads.
+    /// while no other pair loads, or for a client that sends no name ([`Index::fallback`]).
     fn lookup(&self, server_name: Option<&str>) -> Option<Arc<CertifiedKey>> {
         let index = self.index();
-        index.own(server_name).or_else(|| index.fallback())
+        index.own(server_name).or_else(|| index.fallback(server_name))
     }
 
     /// The store's certificates without the self-signed one, for an edge node's pairing, which a self-signed
-    /// certificate does not count for (plans/Runtime-Config.md §3.3): a name with none of its own is refused.
+    /// certificate does not count for (plans/Runtime-Config.md §3.3), and gRPC's own port: a name with none of its
+    /// own, and a client that sends none with no `default` pair, is refused.
     pub(crate) fn without_self_signed(self: &Arc<Self>) -> Arc<dyn ResolvesServerCert> {
         Arc::new(OwnOnly(Arc::clone(self)))
     }
@@ -840,24 +875,28 @@ pub(crate) enum SelfSigned {
     Made,
     /// The one made before loads and has time left.
     Kept,
-    /// The directory has a certificate of its own; a self-signed one made before is left as it is, unused.
+    /// The directory has a certificate file of its own and none loads (an ACME certificate before its key is held,
+    /// a file that does not load): the listener stands by for it, rather than answer every name with a self-signed
+    /// one; a self-signed one made before is left as it is.
     NotNeeded,
 }
 
-/// Make the self-signed certificate in `dir` (`runtime/cert`) when it has no certificate of its own
-/// ([`has_certificate_file`]), so the HTTPS listener of an instance that is not a dev one answers at its first start
-/// (plans/Runtime-Config.md §3.3, §6), or again when the one made before does not load or is within
-/// [`SELF_SIGNED_RENEW_DAYS`] of its end. It names `localhost`, the loopback addresses and `names` (the configured host
-/// names; not the machine's, which a scanner would read), for [`SELF_SIGNED_DAYS`]. Its key is a new P-256 key written with mode 0600 and never
-/// logged. Once a certificate is installed or set up with ACME it is no longer used and no longer renewed, but kept:
-/// it is served again if that certificate goes, rather than leave the listener standing by.
-pub(crate) fn ensure_self_signed(dir: &Path, names: &[String]) -> Result<SelfSigned, Error> {
-    ensure_self_signed_at(dir, names, SystemTime::now())
+/// Make the self-signed certificate in `dir` (`runtime/cert`), so the HTTPS listener of an instance that is not a dev
+/// one answers at its first start (plans/Runtime-Config.md §3.3, §6) and a client that sends no name (a probe by IP
+/// address) is answered beside the certificates of its own, or again when the one made before does not load or is
+/// within [`SELF_SIGNED_RENEW_DAYS`] of its end; not while a certificate file of its own is there and none loads
+/// ([`SelfSigned::NotNeeded`]). It names `localhost` and the loopback addresses alone, for [`SELF_SIGNED_DAYS`]: no
+/// client trusts it, so a real name helps none, and a scan of the address that is answered with it learns no name the
+/// server serves (an origin behind a CDN or an edge node stays unlinked to its domain), nor the machine's own. Its key is a new P-256 key written with
+/// mode 0600 and never logged. Beside a certificate installed or set up with ACME it is renewed the same way, and
+/// answers every name again if that certificate goes, rather than leave the listener standing by.
+pub(crate) fn ensure_self_signed(dir: &Path) -> Result<SelfSigned, Error> {
+    ensure_self_signed_at(dir, SystemTime::now())
 }
 
 /// [`ensure_self_signed`] as of `now`.
-fn ensure_self_signed_at(dir: &Path, names: &[String], now: SystemTime) -> Result<SelfSigned, Error> {
-    if has_certificate_file(dir) {
+fn ensure_self_signed_at(dir: &Path, now: SystemTime) -> Result<SelfSigned, Error> {
+    if has_certificate_file(dir) && !own_pair_loads(dir) {
         return Ok(SelfSigned::NotNeeded);
     }
     let renew_from = now
@@ -877,12 +916,12 @@ fn ensure_self_signed_at(dir: &Path, names: &[String], now: SystemTime) -> Resul
     if kept {
         return Ok(SelfSigned::Kept);
     }
-    make_self_signed(dir, names, now)?;
+    make_self_signed(dir, now)?;
     Ok(SelfSigned::Made)
 }
 
 /// Write a new self-signed certificate and key into `dir`, each staged beside its place and renamed into it.
-fn make_self_signed(dir: &Path, names: &[String], now: SystemTime) -> Result<(), Error> {
+fn make_self_signed(dir: &Path, now: SystemTime) -> Result<(), Error> {
     use rcgen::{
         CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose, SanType,
     };
@@ -898,35 +937,32 @@ fn make_self_signed(dir: &Path, names: &[String], now: SystemTime) -> Result<(),
     params.distinguished_name.push(DnType::CommonName, SELF_SIGNED_SUBJECT);
     params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let mut seen = HashSet::new();
-    let all = ["localhost", "127.0.0.1", "::1"].into_iter().map(str::to_string).chain(
-        names
-            .iter()
-            .map(|name| name.trim().trim_end_matches('.').to_ascii_lowercase()),
-    );
-    for name in all {
-        if name.is_empty() || !seen.insert(name.clone()) {
-            continue;
-        }
-        let host = |name: &str| {
-            name.bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'*'))
-        };
-        let san = match name.parse::<std::net::IpAddr>() {
-            Ok(ip) => Some(SanType::IpAddress(ip)),
-            Err(_) if host(&name) => name.as_str().try_into().ok().map(SanType::DnsName),
-            Err(_) => None,
-        };
-        match san {
-            Some(san) => params.subject_alt_names.push(san),
-            None => tracing::debug!("The self-signed certificate leaves out {name:?}: not a host name"),
-        }
-    }
+    let localhost = "localhost".try_into().map_err(|err| fail("name", &err))?;
+    params.subject_alt_names = vec![
+        SanType::DnsName(localhost),
+        SanType::IpAddress(std::net::Ipv4Addr::LOCALHOST.into()),
+        SanType::IpAddress(std::net::Ipv6Addr::LOCALHOST.into()),
+    ];
     let cert = params.self_signed(&key).map_err(|err| fail("signing", &err))?;
     let key_pem = zeroize::Zeroizing::new(pem("PRIVATE KEY", &key.serialize_der()));
     // the key first: a read between the two renames finds a pair that does not match and keeps the one it had
     publish(&dir.join(format!("{SELF_SIGNED}.key")), &key_pem)?;
     publish(&dir.join(format!("{SELF_SIGNED}.crt")), &pem("CERTIFICATE", cert.der()))
+}
+
+/// Whether `dir` takes a new file now: a staging file is made and removed. A read-only mount (a Kubernetes secret)
+/// does not.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".{SELF_SIGNED}.probe-{}", std::process::id()));
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok();
+    if made {
+        let _ = std::fs::remove_file(&probe);
+    }
+    made
 }
 
 /// Write `text` to a staging file of mode 0600 beside `path` ([`write_private`]) and rename it over `path`, which
@@ -942,9 +978,18 @@ fn publish(path: &Path, text: &str) -> Result<(), Error> {
     })
 }
 
-/// Log what [`ensure_self_signed`] did in `dir`.
-fn log_self_signed(dir: &Path, outcome: Result<SelfSigned, Error>) {
+/// Log what [`ensure_self_signed`] did in `dir`, where a certificate of its own loads when `own`.
+fn log_self_signed(dir: &Path, outcome: Result<SelfSigned, Error>, own: bool) {
     match outcome {
+        Ok(SelfSigned::Made) if own => tracing::info!(
+            "Made the self-signed certificate in {} ({SELF_SIGNED}.crt), which HTTPS serves only to a client that sends \
+             no name, such as a health check by IP address; each name with a certificate of its own gets that one",
+            dir.display()
+        ),
+        Ok(SelfSigned::Kept) if own => tracing::debug!(
+            "The self-signed certificate in {} answers clients that send no name",
+            dir.display()
+        ),
         Ok(SelfSigned::Made) => tracing::info!(
             "No certificate in {}: made a self-signed one ({SELF_SIGNED}.crt), which HTTPS serves until a certificate is \
              installed there or a name is set up with ACME (System › Certificates); browsers warn of it",
@@ -1096,15 +1141,21 @@ fn served(pair: String, cert: PathBuf, from: KeyFrom) -> Served {
 
 /// The self-signed pair in `dir` ([`ensure_self_signed`]) for System › Certificates, read now; none when there is none.
 /// The HTTPS listener's store serves it to a name with none of its own while it loads and no other pair does
-/// ([`own_pair_loads`]).
+/// ([`own_pair_loads`]), and to a client that sends no name while no `default` pair loads ([`no_name_pair_loads`]).
 #[cfg(feature = "axum")]
 pub(crate) fn self_signed_for(dir: &Path) -> Option<Served> {
     let (cert, key) = find_files(dir, SELF_SIGNED)?;
     Some(served(SELF_SIGNED.to_string(), cert, KeyFrom::File(key)))
 }
 
-/// Whether a pair in `dir` other than the self-signed one loads, read now: then the self-signed one gives way.
+/// Whether a `default` pair in `dir` loads, read now: then a client that sends no name gets it, not the self-signed one.
 #[cfg(feature = "axum")]
+pub(crate) fn no_name_pair_loads(dir: &Path) -> bool {
+    find_pair(dir, "default").is_some_and(|(cert, from)| read_certified_key(&cert, &from).is_ok())
+}
+
+/// Whether a pair in `dir` other than the self-signed one loads, read now: then the self-signed one gives way to it for
+/// every name it covers.
 pub(crate) fn own_pair_loads(dir: &Path) -> bool {
     pair_names(dir)
         .iter()

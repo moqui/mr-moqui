@@ -323,8 +323,9 @@ pub fn control(factory: &ExecutionContextFactory) -> Option<Arc<dyn ListenerCont
         .and_then(|slot| moqui_lib::sync::lock(&slot.0).clone())
 }
 
-// The upgrade warning (plans/Runtime-Config.md §8.2). Remove it after one release: by then a deployment that set a
-// port, or XMPP's domain, to turn a listener on has been told to set its switch.
+// The upgrade warning (plans/Runtime-Config.md §8.2, §3.9). Remove it after one release: by then a deployment that set
+// a port, or XMPP's domain, to turn a listener on has been told to set its switch, one whose SSH the new defaults opened
+// to the network has been told so, and one whose proxy spoke plain HTTP to the old default has been told to turn HTTP on.
 
 /// One listener's upgrade warning: its row's name, and what was set where with the switch to set.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -347,6 +348,11 @@ struct UpgradeWarnings(Mutex<Vec<UpgradeWarning>>);
 /// `enabled="false"` is warned, and a fresh one is not. An empty value turned nothing on, so it is not counted. A live
 /// turn-off writes the switch false, so it never warns. A file's place is its path from `base`. A file that does not
 /// parse is logged and left out.
+///
+/// Two more, for the new defaults (§3.9): SSH on where clients reach it with `access` `open` while the deployment set
+/// neither its switch nor its host (it was off, on 127.0.0.1, before); and `trusted-proxies` or `client-ip-header` set
+/// by the deployment while HTTP is off and its switch was never set (a proxy that spoke plain HTTP to the old default
+/// reaches nothing now).
 #[must_use]
 pub fn upgrade_warnings(conf: &MNode, overrides: &[Override], files: &[ConfFile], base: &Path) -> Vec<UpgradeWarning> {
     // every boot with a switch off reads its own conf files again here (not the default conf): a few small files, about
@@ -420,8 +426,72 @@ pub fn upgrade_warnings(conf: &MNode, overrides: &[Override], files: &[ConfFile]
             });
         }
     }
+    // the deployment set `selector`, by an environment name or a conf file of its own, and where
+    let set_by = |selector: &str| {
+        named(selector)
+            .map(|item| item.source.name().to_string())
+            .or_else(|| in_files(selector).map(|(place, _)| place))
+    };
+    let ssh = &SSH_SWITCH;
+    let ssh_host = conf_env::conf_attribute(conf, SSH_HOST);
+    let ssh_host = if ssh_host.trim().is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        ssh_host
+    };
+    let ssh_public = manage::open_public(
+        conf_env::switch_on(&conf_env::conf_attribute(conf, ssh.enabled)),
+        &ssh_host,
+        &conf_env::conf_attribute(conf, manage::SSH_ACCESS),
+    );
+    if ssh_public && set_by(ssh.enabled).is_none() && set_by(SSH_HOST).is_none() {
+        warnings.push(UpgradeWarning {
+            name: ssh.name,
+            message: format!(
+                "SSH is on at {ssh_host}:{} with access open, by the default conf (plans/Runtime-Config.md §3.9): \
+                 anyone who reaches it gets its sign-in dialog. Set {} to login or key, {SSH_HOST} to 127.0.0.1 to \
+                 keep it on this machine, or {}=false",
+                conf_env::conf_attribute(conf, "ssh-server@port"),
+                manage::SSH_ACCESS,
+                conf_env::env_name_of(ssh.enabled),
+            ),
+        });
+    }
+    let http = &HTTP_SWITCH;
+    let http_warned = warnings.iter().any(|warning| warning.name == http.name);
+    if !http_warned
+        && !conf_env::switch_on(&conf_env::conf_attribute(conf, http.enabled))
+        && set_by(http.enabled).is_none()
+    {
+        let proxy = [manage::TRUSTED_PROXIES, CLIENT_IP_HEADER]
+            .into_iter()
+            .find_map(|selector| {
+                let value = conf_env::conf_attribute(conf, selector);
+                (!value.trim().is_empty())
+                    .then(|| set_by(selector).map(|place| (selector, place)))
+                    .flatten()
+            });
+        if let Some((selector, place)) = proxy {
+            warnings.push(UpgradeWarning {
+                name: http.name,
+                message: format!(
+                    "{selector} is set ({place}) but {enabled} is false: HTTP is off by default now (plans/Runtime-Config.md \
+                     §3.9), so a proxy that reached this server over plain HTTP on {port} reaches nothing; set {env}=true, \
+                     or {enabled} false for a proxy that reaches HTTPS",
+                    enabled = http.enabled,
+                    port = conf_env::conf_attribute(conf, "webapp-list/webapp[webroot]@http-listen-port"),
+                    env = conf_env::env_name_of(http.enabled),
+                ),
+            });
+        }
+    }
     warnings
 }
+
+/// SSH's address setting.
+const SSH_HOST: &str = "ssh-server@host";
+/// The header a proxy names the client's address in: set, a proxy is in front.
+const CLIENT_IP_HEADER: &str = "webapp-list/webapp[webroot]@client-ip-header";
 
 /// The attribute at `selector` in one conf file's `node`, written there or not.
 fn attribute_in(node: &MNode, selector: &str) -> Option<String> {

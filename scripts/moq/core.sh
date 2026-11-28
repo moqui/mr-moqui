@@ -397,9 +397,9 @@ $EMBED_OPTIONS_HELP"'
   -c, --conf FILE      Runtime conf merged over MoquiDefaultConf.xml (sets MOQUI_CONF); relative to
                        the runtime directory, like conf/MoquiProductionConf.xml, or a path
   -p, --port N         Plain HTTP port to listen on (also --http-port N): N turns http-listen-enabled on
-                       at N, off turns it off; the dev conf has no HTTP listener without it and serves
-                       https://localhost:8443 (for test-client and test-load, -p is the HTTPS port of the
-                       server they reach)
+                       at N, off turns it off; without it there is no HTTP listener (off by default) and
+                       the server serves https://localhost:8443, with SSH on 2222 (for test-client and
+                       test-load, -p is the HTTPS port of the server they reach)
       --https-port N   HTTPS port to listen on (its https-listen-port, turning https-listen-enabled on),
                        or off (https-listen-enabled false)
   -D name=value        Set a conf attribute by its environment name (moqui_conf__ssh_server__port;

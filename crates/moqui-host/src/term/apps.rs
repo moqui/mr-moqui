@@ -144,6 +144,25 @@ struct GatedLink {
     gate: Arc<Gate>,
 }
 
+impl GatedLink {
+    /// A refused login of `username`: one for credentials that were not valid (`invalid`) counts toward web protection's
+    /// ban of the client's address; each counts toward [`MAX_LOGIN_FAILURES`], after which the dialog closes.
+    fn refused_login(&self, username: &str, err: &LinkError, invalid: bool) {
+        let gate = &self.gate;
+        if invalid {
+            if let Some(done) = &gate.done {
+                done.refused();
+            }
+        }
+        let failures = gate.failures.fetch_add(1, Ordering::AcqRel) + 1;
+        tracing::warn!("{}: login of {username} refused ({failures}): {err}", gate.label);
+        if failures >= MAX_LOGIN_FAILURES {
+            *lock(&gate.note) = Some(format!("closed after {MAX_LOGIN_FAILURES} refused logins"));
+            let _ = gate.events.send(SessionEvent::Close);
+        }
+    }
+}
+
 impl ScreenLink for GatedLink {
     fn level(&self, path: &str, parameters: &BTreeMap<String, String>) -> Result<ScreenModel, LinkError> {
         self.link.level(path, parameters)
@@ -185,6 +204,10 @@ impl ScreenLink for GatedLink {
             .as_ref()
             .map(|slot| slot.username.clone())
             .unwrap_or_default();
+        // web protection's rate limit and ban of the client's address, before any password is checked
+        if let Some(done) = &gate.done {
+            done.attempt().map_err(LinkError::Remote)?;
+        }
         if let Some(slot) = lock(&gate.slot).as_mut() {
             slot.assign(username).map_err(LinkError::Remote)?;
         }
@@ -227,19 +250,25 @@ impl ScreenLink for GatedLink {
                 if matches!(err, LinkError::Code(_)) && code.is_empty() {
                     return Err(err);
                 }
-                let failures = gate.failures.fetch_add(1, Ordering::AcqRel) + 1;
-                tracing::warn!("{}: login of {username} refused ({failures}): {err}", gate.label);
-                if failures >= MAX_LOGIN_FAILURES {
-                    *lock(&gate.note) = Some(format!("closed after {MAX_LOGIN_FAILURES} refused logins"));
-                    let _ = gate.events.send(SessionEvent::Close);
-                }
+                self.refused_login(username, &err, self.link.take_invalid_login());
                 Err(err)
             }
         }
     }
 
+    /// A code request checks the password in full, so it is counted as a sign-in is: web protection's rate limit and
+    /// ban first, and a refusal for credentials that were not valid toward the ban and the dialog's refused logins.
     fn send_code(&self, username: &str, password: &str, factor: &str) -> Result<String, LinkError> {
-        self.link.send_code(username, password, factor)
+        if let Some(done) = &self.gate.done {
+            done.attempt().map_err(LinkError::Remote)?;
+        }
+        let sent = self.link.send_code(username, password, factor);
+        if let Err(err) = &sent {
+            if self.link.take_invalid_login() {
+                self.refused_login(username, err, true);
+            }
+        }
+        sent
     }
 
     /// Asked before a login, as the browser's Login page asks it.

@@ -37,7 +37,9 @@
     <!-- The load balancer (.env): webapp-list/webapp[webroot]@trusted-proxies, its address ranges, which also turns on web protection by
         client address (each member counts its own limits); webapp-list/webapp[webroot]@client-ip-header, the header it sets
         (X-Forwarded-For, X-Real-IP, CF-Connecting-IP or CloudFront-Viewer-Address). Leave webapp-list/webapp[webroot]@https-port empty
-        when it serves 443. -->
+        when it serves 443. It reaches each member over plain HTTP on 8080, which this conf turns on (off in the default
+        conf; open 8080 to the load balancer only), or over HTTPS on 8443 with a certificate on each member: then set
+        moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=false. -->
 
     <entity-facade query-stats="true">
         <datasource group-name="transactional" database-conf-name="postgres"/>
@@ -46,7 +48,7 @@
     <!-- A load balancer that does not keep a client on one member: write each session change before the response, so the
         next request on another member sees it. With sticky sessions this can go. -->
     <webapp-list>
-        <webapp name="webroot">
+        <webapp name="webroot" http-listen-enabled="true">
             <session-config flush="guarantee"/>
         </webapp>
     </webapp-list>

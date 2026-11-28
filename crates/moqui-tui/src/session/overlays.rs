@@ -168,6 +168,9 @@ impl Session {
                 _ => {}
             },
             _ if login.is_toggle(login.at) => {}
+            // once the password was right and a code is wanted, the username and password it holds stay as they are:
+            // the try with the code, and Alt+S's code, are for that sign-in, never another typed in its place
+            _ if login.code_wanted && login.at < 2 => {}
             _ => {
                 let text = login.field_mut(login.at);
                 let mut cursor = text.chars().count();

@@ -262,3 +262,21 @@ fn usage_operator_names_the_listener_commands() {
     let synopsis = super::command_usage("operator").message().to_string();
     assert!(synopsis.contains("listeners | listener NAME on|off"), "{synopsis}");
 }
+
+/// The help gives the listeners' defaults (plans/Runtime-Config.md §3.9): HTTPS 8443 and SSH 2222 on, plain HTTP off
+/// until -p turns it on.
+#[test]
+fn usage_gives_the_default_listeners() {
+    let overview = super::overview();
+    assert!(overview.contains("HTTPS 8443 and SSH 2222 by default"), "{overview}");
+    assert!(overview.contains("http-listen-enabled, false by default"), "{overview}");
+    assert!(
+        overview.contains("HTTPS 8443 and SSH 2222 and nothing else"),
+        "{overview}"
+    );
+    assert!(!overview.contains("HTTP port default 8080"), "{overview}");
+    assert!(
+        overview.contains("(2222, moqui_conf__ssh_server__enabled, true by"),
+        "{overview}"
+    );
+}

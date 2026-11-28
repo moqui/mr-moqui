@@ -517,8 +517,9 @@ fn certificates(gate: &Gate) -> serde_json::Value {
 
 /// The self-signed certificate of a production server with nothing in `runtime/cert` (plans/Runtime-Config.md §3.3):
 /// none while HTTPS is off; HTTPS turned on while the server runs makes it, and serves it for any name at once, naming
-/// the configured host and not the machine's; its row, Needs attention and System › Certificates say so. Turned off
-/// again, HTTPS serves nobody, and neither Needs attention nor the screen says it is in use.
+/// neither the configured host nor the machine's; its row, Needs attention and System › Certificates say so. Beside a
+/// certificate installed later it answers only a client that sends no name, and is not in use. Turned off again, HTTPS
+/// serves nobody, and neither Needs attention nor the screen says it is in use.
 #[test]
 fn the_self_signed_certificate_is_made_when_https_turns_on() {
     if !crate::common::own_process() {
@@ -561,8 +562,8 @@ fn the_self_signed_certificate_is_made_when_https_turns_on() {
         let leaf = served(&rt, https, host, b"http/1.1").unwrap_or_else(|err| panic!("{host}: {err}"));
         assert!(self_signed(&leaf), "{host}");
         assert!(
-            leaf.windows(16).any(|window| window == b"erp.example.test"),
-            "the configured host"
+            !leaf.windows(16).any(|window| window == b"erp.example.test"),
+            "not the configured host: a scan of the address learns no name"
         );
         let machine = moqui_host::logging::host_name();
         assert!(
@@ -584,6 +585,26 @@ fn the_self_signed_certificate_is_made_when_https_turns_on() {
         .and_then(|list| list.iter().find(|entry| entry["hostName"] == "erp.example.test"))
         .unwrap_or_else(|| panic!("{listed}"));
     assert_eq!(host["certificate"]["matchKind"], "selfSigned", "{host}");
+
+    // a certificate of its own installed: the name gets it within seconds, another name is refused, and a client that
+    // sends no name (a health check by IP address) still gets the self-signed one, which is then no longer in use
+    let (own_cert, own_key) = certificate_for("erp.example.test");
+    std::fs::write(gate.runtime.join("cert/erp.example.test.crt"), own_cert).unwrap();
+    std::fs::write(gate.runtime.join("cert/erp.example.test.key"), own_key).unwrap();
+    wait_until(Duration::from_secs(15), "the name's own certificate", || {
+        served(&rt, https, "erp.example.test", b"http/1.1").is_ok_and(|leaf| !self_signed(&leaf))
+    });
+    assert!(served(&rt, https, "anything.example.test", b"http/1.1").is_err());
+    let by_address = served(&rt, https, "127.0.0.1", b"http/1.1").unwrap();
+    assert!(self_signed(&by_address), "a client that sends no name");
+    // the certificate watch's pass tells the listener's state the store serves its own now
+    wait_until(Duration::from_secs(15), "HTTPS serving its own", || {
+        certificates(&gate)["httpsState"] == "serving"
+    });
+    let listed = certificates(&gate);
+    assert_eq!(listed["selfSigned"]["inUse"], false, "{listed}");
+    assert_eq!(listed["selfSigned"]["noName"], true, "{listed}");
+    assert!(item(&attention(&gate), "selfSignedCertificate").is_none());
 
     // turned off: it serves nobody, and nothing says it is in use
     factory.set_conf_value(HTTPS_ENABLED, Some("false"), false).unwrap();

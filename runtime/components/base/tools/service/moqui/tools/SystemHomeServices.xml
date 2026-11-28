@@ -23,7 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
             the certificates the HTTPS listener serves, a name set up with ACME whose last order failed, swap), the most
             severe first; then the listeners and integrations that failed or were skipped at the start, a
             listener that failed after a change while running (its row's cause is not boot), plain HTTP on at a
-            public address with no proxy believed in front, and no way in a client can reach left on after a change
+            public address with no proxy believed in front, SSH on where clients reach it with access open (anyone
+            reaches its sign-in dialog), and no way in a client can reach left on after a change
             while running (HTTPS and HTTP off or on loopback with no proxy on this machine believed, and SSH off or on
             loopback; a server that started so is not listed), each linked to Conf › Services and ports (the last two
             from org.moqui.admin.ListenerServices.get#Listeners, whose reachable and plainPublic are the listener
@@ -205,6 +206,12 @@ along with this software (see the LICENSE.md file). If not, see
                 if (http && http.plainPublic === true)
                     item(others, {key: 'publicHttp', severity: 'warning', link: SERVICES_PORTS,
                         text: say('HTTP serves plain HTTP at ${address} with no proxy believed in front: sign-ins and data cross the network unencrypted', {address: http.address})})
+                // SSH where clients reach it with access open (the default, plans/Runtime-Config.md §3.9): anyone gets its
+                // sign-in dialog, guessing passwords there as at the web sign-in
+                const ssh = rows.find((row) => row.name === 'SSH')
+                if (ssh && ssh.openPublic === true)
+                    item(others, {key: 'publicOpenSsh', severity: 'warning', link: SERVICES_PORTS,
+                        text: say('SSH at ${address} lets anyone who reaches it to its sign-in dialog (access open): set its access to login or key, or keep it on this machine (127.0.0.1), on Services and ports', {address: ssh.address})})
                 const ways = rows.filter((row) => row.wayIn === true)
                 if (ways.length && !ways.some((row) => row.reachable === true) && ways.some(changedLive))
                     item(others, {key: 'noWayIn', severity: 'critical', link: SERVICES_PORTS,

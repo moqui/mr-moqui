@@ -28,11 +28,13 @@ along with this software (see the LICENSE.md file). If not, see
             lastError, notAfter, setUpDate, ordering (this server is ordering it now) and shadowed (another tool's files
             for the name are served instead). Also listenPort (the HTTPS listener's port when it is bound), directoryUrl
             (acme@directory-url), stagingUrl (Let's Encrypt's staging directory) and challengePort. While runtime/cert
-            holds the self-signed certificate an instance that is not a dev one makes when it has none of its own
-            (plans/Runtime-Config.md §3.3), selfSigned has its file, notAfter, daysLeft, problem and inUse: the HTTPS
-            listener serves it (httpsState selfSigned), it loads and no other certificate does, so a name with none of
-            its own is served it, with matchKind selfSigned and layout self-signed; once a certificate is installed or
-            set up with ACME, or with HTTPS off or failed, it is not used. httpsState is what the HTTPS listener does
+            holds the self-signed certificate an instance that is not a dev one makes while HTTPS is on
+            (plans/Runtime-Config.md §3.3), selfSigned has its file, notAfter, daysLeft, problem, inUse and noName.
+            inUse: the HTTPS listener serves it (httpsState selfSigned), it loads and no other certificate does, so a
+            name with none of its own is served it, with matchKind selfSigned and layout self-signed. noName: a
+            certificate of its own loads (httpsState serving), so each name gets its own, and the self-signed one answers
+            only a client that sends no name (a probe by IP address) while no default pair loads. With HTTPS off or
+            failed it serves nobody. httpsState is what the HTTPS listener does
             (off, standingBy, acmeOnly, selfSigned, serving or failed), certificateFiles whether runtime/cert holds a
             certificate of its own, loading or not, and ownCertificateLoads whether one loads.</description>
         <out-parameters>

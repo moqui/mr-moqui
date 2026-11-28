@@ -57,7 +57,7 @@ const DEFER: Duration = Duration::from_secs(1);
 /// The address the HTTP and HTTPS listeners bind, and gRPC's while its own is empty.
 const HTTP_BIND: &str = "webapp-list/webapp[webroot]@http-bind";
 /// The reverse proxies believed in front: with none, plain HTTP on a public address reaches clients unencrypted.
-const TRUSTED_PROXIES: &str = "webapp-list/webapp[webroot]@trusted-proxies";
+pub(super) const TRUSTED_PROXIES: &str = "webapp-list/webapp[webroot]@trusted-proxies";
 
 /// The address setting of each listener that has one, by its row's name; the web listeners' are IP addresses.
 const HOSTS: [(&str, &str); 5] = [
@@ -790,7 +790,7 @@ struct Way {
 
 /// Whether `host` is the loopback interface only: `localhost`, or a loopback address (`::ffff:127.0.0.1` too). Another
 /// host name is not looked up and counts as reachable.
-fn on_loopback(host: &str) -> bool {
+pub(super) fn on_loopback(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
@@ -828,6 +828,16 @@ fn proxy_on_loopback(text: &str) -> bool {
                 range.contains(IpAddr::V4(Ipv4Addr::LOCALHOST)) || range.contains(IpAddr::V6(Ipv6Addr::LOCALHOST))
             })
         })
+}
+
+/// SSH's `access` setting.
+pub(super) const SSH_ACCESS: &str = "ssh-server@access";
+
+/// Whether SSH, `on` at `host`, takes anyone who reaches it to its sign-in dialog from the network: not on loopback,
+/// with `access` (`text`, trimmed and in any case) `open` (plans/Runtime-Config.md §3.4, §3.9). For Needs attention,
+/// which points at the ways out: access `login` or `key`, or the host `127.0.0.1`.
+pub(super) fn open_public(on: bool, host: &str, access: &str) -> bool {
+    on && !on_loopback(host) && access.trim().eq_ignore_ascii_case("open")
 }
 
 /// Whether a way in reaches the network: on, and bound where clients reach it. SSH on loopback does not; HTTP and
@@ -1405,8 +1415,10 @@ fn annotate(factory: &ExecutionContextFactory, name: &str, text: &str, user_id: 
 /// a listener with a switch `portSelector` and `port`, `hostSelector` and `host` (the running conf's; null for one it
 /// has none of), `ownSettingList` (each [`OWN_SETTINGS`] entry's `name`, `selector`, `value` and `values`) and
 /// `subServiceList` (each of its [`SUB_SERVICES`] as a setting row with its `title` and `on`). A way in also answers
-/// `reachable` (on, and where clients reach it, as the lockout guard counts it: [`reachable`]) and HTTP `plainPublic`
-/// (on at a public address with no proxy believed in front, as the public HTTP guard sees it). While listeners run, a
+/// `reachable` (on, and where clients reach it, as the lockout guard counts it: [`reachable`]), HTTP `plainPublic`
+/// (on at a public address with no proxy believed in front, as the public HTTP guard sees it) and SSH `openPublic` (on
+/// where clients reach it with `access` `open`, so anyone reaches its sign-in dialog: [`open_public`]). While listeners
+/// run, a
 /// listener the registry has no entry of (TURN, which call media starts) is its startup report row.
 #[must_use]
 pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json> {
@@ -1495,6 +1507,10 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
             if entry.name == HTTP_SWITCH.name {
                 let plain = now.on(entry.name) && public_bind(&now.host(entry.name)) && proxies.is_empty();
                 fields.insert("plainPublic".to_string(), json!(plain));
+            }
+            if entry.name == SSH_SWITCH.name {
+                let open = open_public(now.on(entry.name), &now.host(entry.name), &conf(factory, SSH_ACCESS));
+                fields.insert("openPublic".to_string(), json!(open));
             }
         }
         rows.push(row);

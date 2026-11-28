@@ -18,11 +18,12 @@
         and the same value is the PASS server's pass@client-secret. -->
     <pass-authority grpc-enabled="true"><client id="forum" sites="FORUM_SITE" callback="https://forum.example.com/account/Sso"/></pass-authority>
 
-    <!-- gRPC for PASS servers on Maximal or Enterprise (REST is always there): the gRPC listener, webroot grpc-listen-port
-        (4317) on grpc-listen-bind, takes PASS calls with the client's id and secret in metadata and TLS from
-        the HTTPS listener's certificate. The HTTPS listener takes the same calls over HTTP/2, so a PASS server's
-        pass@backend-grpc-url can name the HTTPS port and no other port needs to be open. With no certificate in cert/
-        the listener is plain h2c and takes PASS calls only on a loopback address, unless
+    <!-- gRPC for PASS servers on Maximal or Enterprise (REST is always there): the HTTPS listener takes PASS calls over
+        HTTP/2, with the client's id and secret in metadata, so a PASS server's pass@backend-grpc-url names the HTTPS
+        port (grpcs://boss.example.com:443) and no other port needs to be open. The dedicated gRPC listener, webroot
+        grpc-listen-port (4317) on grpc-listen-bind, is off by default; moqui_conf__webapp_list__webapp__WEBROOT__grpc_listen_enabled=true
+        opens it too, with TLS from a certificate of the HTTPS listener's own (not the self-signed one): with none
+        it is plain h2c and takes PASS calls only on a loopback address, unless
         moqui_conf__pass_authority__grpc_insecure=true says to send the secrets in clear. -->
 
     <!-- Web protection on: the PASS servers are exempt, or all their visitors would count as one client. Put the PASS

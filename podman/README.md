@@ -2,7 +2,7 @@
 
 MR Moqui runs as one process. It can use the embedded Postgres it ships, and it terminates HTTPS itself from certificates in the runtime `cert/` directory (the old nginx-proxy file names still work). These files are the Podman image and four stacks, plus a systemd unit that runs the binary with no container. Choosing a deployment, its properties, upgrades and clusters are in [docs/Run-Deploy.md](../docs/Run-Deploy.md).
 
-There is no nginx-proxy container. Nothing here publishes port 80 or 443. HTTP is 8080 and HTTPS is 8443, so a rootless Podman can bind them. Put a certificate in the data volume's `cert/` directory, then set `moqui_conf__webapp_list__webapp__WEBROOT__https_enabled=true` and `moqui_conf__webapp_list__webapp__WEBROOT__https_port=8443`. HTTPS is on by default (`webapp-list/webapp[webroot]@https-listen-enabled`), but until a certificate is there its port is not listening: production does not mint one, and the listener waits for it instead of failing the start.
+There is no nginx-proxy container. Nothing here publishes port 80 or 443. The server opens HTTPS on 8443 and SSH on 2222 and nothing else by default ([Run-Deploy, Ports](../docs/Run-Deploy.md#ports)), and the stacks publish those two, unprivileged ports a rootless Podman can bind. HTTPS answers from the first start with a self-signed certificate it makes in the data volume's `cert/` directory; put a certificate there (or set one up with ACME, System › Certificates) and set `moqui_conf__webapp_list__webapp__WEBROOT__https_enabled=true` and `moqui_conf__webapp_list__webapp__WEBROOT__https_port=8443`. SSH is the terminal client, SFTP and git (`ssh -p 2222 <user>@<host>`); turn it off with `moqui_conf__ssh_server__enabled=false` in the data volume's env file and drop its port line. Plain HTTP (8080) is off: behind a proxy that reaches the server over plain HTTP, set `moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=true` and `moqui_conf__webapp_list__webapp__WEBROOT__trusted_proxies`, and publish 8080.
 
 ## Image
 
@@ -60,7 +60,7 @@ A system-wide Podman uses `sudo systemctl start podman.socket` instead. Each com
 ```sh
 cp podman/env.example podman/.env   # then set the passwords
 podman compose -f podman/moqui-compose.yml up -d
-podman exec moqui-moqui-1 curl -fsS http://127.0.0.1:8080/health
+podman exec moqui-moqui-1 curl -fsSk https://127.0.0.1:8443/health
 ```
 
 `/health` answers `{"ready":true}` only for loopback and for addresses in `webapp-list/webapp[webroot]@status-ips` (default `127.0.0.1`). The check above runs inside the container, so it is loopback. A curl from the host to the published port is seen as the Podman bridge address and gets 404 until that address is added to `webapp-list/webapp[webroot]@status-ips`.

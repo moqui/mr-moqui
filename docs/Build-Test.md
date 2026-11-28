@@ -620,7 +620,7 @@ scripts/check-android.sh                     # clippy for both Android targets: 
 scripts/android-smoke.sh                     # when asked, not in test-all: ready line, frame check, relaunch
 scripts/android-maps-offline.sh              # acceptance MapsOfflinePackage, when asked: offline map packages
 scripts/android-location-share.sh            # acceptance LocationShareWalk's phone half, when asked: live location
-# For debug sign-in, start this server in a separate terminal.
+# For debug sign-in, start this server in a separate terminal (plain HTTP is off by default; --http-port turns it on).
 moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1 \
 moqui_conf__webapp_list__webapp__WEBROOT__https_enabled=false ./moq run --http-port 8080
 adb reverse tcp:8080 tcp:8080                # app server URL: http://localhost:8080

@@ -35,6 +35,10 @@ which pools the members of a pairing and balances over them. Requirements, what 
 - **Each member, its own**: `moqui_conf__cluster_member__base_url=https://<this member's private address>:8444`. Never copy `runtime/db`:
   each member keeps its own instance id and edge member key there.
 
+With an edge node, `MoquiPooledConf.xml` keeps each member's SSH server on `127.0.0.1` (on every address by default):
+SSH from the edge node comes down a member's link and is served in process. Behind your own load balancer the members'
+SSH is on every address, for a load balancer that forwards 2222; firewall it otherwise.
+
 ## Commands
 
 ```sh
@@ -46,6 +50,7 @@ which pools the members of a pairing and balances over them. Requirements, what 
    System › Edge Node, pair and run the wizard.
 3. Copy that `.env` to each other member, add its own `cluster-member@base-url`, and start it. With an edge node each member
    links once its cluster lists it as live.
-4. Open 8444 between the members only.
+4. Open 8444 between the members only. Behind your own load balancer, open 8080 to it only: `MoquiLocalConf.xml` turns
+   the plain HTTP listener on for it (off by default; with HTTPS from the load balancer to 8443, turn it off in `.env`).
 5. Check: `SELECT instance_id, cluster_base_url, heartbeat FROM cluster_member;` on the shared database. With an edge
    node, Edge Clients › Clients there lists each member, and System › Edge Node on a member lists its cluster.

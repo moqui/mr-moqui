@@ -14,7 +14,7 @@ needs the `ssh` feature, which Default leaves out.
 moqui tui                                   the apps on this runtime, after a login
 moqui tui --user john.doe                   log in as john.doe (an instance@purpose of dev only)
 moqui tui --path /apps/gallery/List         start on a screen
-moqui tui --serve                           also open the HTTP, SSH and cluster ports, for the browser beside it
+moqui tui --serve                           also open the listeners the conf turns on (HTTPS and SSH by default), for the browser beside it
 moqui tui --snapshot /apps/gallery/Detail --size 100x40     print one screen as text and exit
 moqui tui --server https://erp.example.com  the apps of a running server, over HTTP
 moqui tui --keys classic                    the Classic keys for this run (Keys)
@@ -82,7 +82,7 @@ another user is refused against an existing session. Session cookies are not wri
 
 ## Over SSH
 
-When the built-in SSH server runs (`ssh-server@enabled`, on `ssh-server@port`, 2222 by default; see `crates/moqui-host/src/ssh/server.rs`), the same client runs on an
+When the built-in SSH server runs (`ssh-server@enabled`, on by default, on `ssh-server@port`, 2222 by default; see `crates/moqui-host/src/ssh/server.rs`), the same client runs on an
 SSH channel, in the server's process, for any user, as the browser is for any user:
 
 ```

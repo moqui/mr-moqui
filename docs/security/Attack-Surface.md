@@ -40,18 +40,20 @@ This server terminates TLS itself with rustls (`crates/moqui-host/src/tls.rs`) w
 
 **Defaults** are `runtime/components/base/framework/conf/MoquiDefaultConf.xml`. **On** and **off** mean those defaults. Rows say what untrusted input can reach, and what to keep in mind during a review. Designed admin tools are privileged on purpose.
 
-`./moq run` merges `runtime/conf/MoquiDevConf.xml` on top of that file. The dev file sets `instance@purpose` to `dev`, `webapp-list/webapp[webroot]@allow-origins` to `localhost,127.0.0.1` (this machine on any port), and `ssh-server@enabled` to `true` (on 2222), and it sets `tarpit-enabled` false for screens, screen transitions, and services. It does not declare an H2 console. The tables below stay on the default conf unless a row says otherwise.
+The default conf opens two listeners and nothing else: HTTPS on 8443 and SSH on 2222, both on every address, SSH with `ssh-server@access` `open` (plans/Runtime-Config.md §3.9). Plain HTTP (8080), the dedicated gRPC port (4317), SMTP, XMPP, SIP, call media, TURN and the edge tunnel ports are off, and the cluster port (8444) opens only while another member is live. `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
+
+`./moq run` merges `runtime/conf/MoquiDevConf.xml` on top of that file. The dev file sets `instance@purpose` to `dev`, `webapp-list/webapp[webroot]@allow-origins` to `localhost,127.0.0.1` (this machine on any port), and `ssh-server@host` to `127.0.0.1` (SSH on 2222 on this machine only), and it sets `tarpit-enabled` false for screens, screen transitions, and services. It does not declare an H2 console. The tables below stay on the default conf unless a row says otherwise.
 
 ## Heavy lock-down
 
 A production install keeps the default conf's closed switches and does not publish the listeners that are on.
 
-- Do not publish the HTTP port. Empty `webapp-list/webapp[webroot]@http-bind` is every address, and empty `webapp-list/webapp[webroot]@http-port` is 8080.
+- Leave plain HTTP off (`http-listen-enabled` false, the default). Turned on behind a proxy, it binds `webapp-list/webapp[webroot]@http-bind` (every address when empty) on `http-listen-port` 8080: firewall it to the proxy and set `trusted-proxies`.
 - Seal the server with a method other than `dev` (`moqui operator init --method tpm`, or `passphrase`, `shamir`, `kms`, `transit`), give the recovery shares to different holders, and keep the recovery bundle (`moqui operator export-seal`) apart from them ([Sealed start](../Run-Deploy.md#sealed-start)). A production instance refuses the `dev` seal, whose `seal.json` holds the root key in the clear. The crypt pass, the session cookie key and the other generated secrets are made into `runtime/db/seal.json` and the `SecretValue` table when the conf leaves them at `CHANGEME`, never into `runtime/.env`; a secret an earlier build left there is ignored once the runtime has a seal other than `dev` ([Secrets](Attack-Surface-Data.md#secrets)). `entity-facade@crypt-pass-old` stays the sentinel on purpose. Add operators to the `moqui-operator` group, never the `moqui` user.
 - Do not load demo users.
 - Leave tarpits on. The dev conf turns them off for screens, transitions, and services.
 - Leave `webapp-list/webapp[webroot]@allow-origins` empty. The dev conf names localhost and 127.0.0.1. A foreign origin is then refused. Own origin stays allowed.
-- Leave SSH off unless you want it. The default port is empty. The dev conf sets `2222` on `127.0.0.1`.
+- SSH is on by default, on every address at 2222, and with `access="open"` anyone reaches its sign-in dialog. Firewall 2222 to the administrators, set `ssh-server@access` to `key` (a registered key alone) or `login`, or turn it off (`ssh-server@enabled="false"`) where no one uses it. The dev conf keeps it on `127.0.0.1`.
 - Leave A2A, MCP, and the gateway off unless a client is configured. The model facade can stay on without those servers.
 - Leave git `allow-http` false, and DAV `account-password` false.
 - The cluster listener binds every interface on 8444 while another cluster member is live (`cluster-member@listen="auto"`) and requires a client certificate. Keep it on a private network, and set `cluster-member@listen="off"` on a server that is never a member.
@@ -76,7 +78,7 @@ that login reaches:
   eval runs, replays and private-network setting, and `EMAIL_ACCOUNT_HOSTED`; Data Load and the Dev AIDE projects are
   VIEW-only. `john.doe` leaves `ADMIN_ADV`. What the lock-down leaves in place is the allow-list of the demo's
   `Demo.spec.js`, listed in [Attack-Surface-Dev](Attack-Surface-Dev.md#demo-component).
-- SSH (`ssh-server enabled="false"`), DAV, the MCP server and client, A2A both ways and the gateway are off, and mail
+- SSH (on by default; `ssh-server enabled="false"` in the component and in `MoquiDemoConf.xml`), DAV, the MCP server and client, A2A both ways and the gateway are off, and mail
   connects only to `localhost`.
 - Password changes and resets, sign-in factors, and username, disabled and require-password-change changes are refused
   for the shared login, so one visitor cannot lock the others out.

@@ -56,7 +56,8 @@ pub(crate) struct WebContext {
     pub(super) held: AddressHold,
     #[cfg(feature = "grpc")]
     pub(super) guard: Arc<crate::guard::Guard>,
-    /// The HTTPS listener's TLS settings, which the gRPC listener serves with while there is a certificate.
+    /// The HTTPS listener's TLS settings without the self-signed certificate, which the gRPC listener serves with
+    /// while there is a certificate of its own.
     #[cfg(feature = "grpc")]
     pub(super) grpc_tls: Option<Arc<rustls::ServerConfig>>,
 }

@@ -331,6 +331,86 @@ fn a_table_full_of_bans_drops_a_ban_for_a_new_client() {
     assert!(guard.metrics().contains("edge_untracked 0\n"), "{}", guard.metrics());
 }
 
+/// SSH through web protection (plans/Runtime-Config.md §3.9): its password sign-ins count toward the rate limits of a
+/// POST of the web sign-in form (not a host's own, and not another path's), its refused ones toward `auth-failure`'s
+/// ban, and a banned or denied address is refused at accept and at each sign-in, while another address is not. They run
+/// with the web's per-client parts off (no trusted proxies, `enabled` empty), and only `enabled="false"` turns them
+/// off; an exempt address and a trusted proxy's are never limited or banned.
+#[test]
+fn ssh_sign_ins_count_toward_the_login_limit_and_the_auth_failure_ban() {
+    let guard = guard(
+        r#"<web-protection enabled="">
+                <rate-limit name="login" methods="POST" path="/Login/**" requests="3" seconds="60" burst="3"/>
+                <rate-limit name="git" path="/git/**" requests="1" seconds="60" burst="1"/>
+                <rate-limit name="shop" host="shop.example.com" requests="1" seconds="60" burst="1"/>
+                <ban name="auth-failure" events="auth-failure" threshold="3" seconds="600" duration="900"/>
+                <client-rule name="office" action="exempt" cidr="198.51.100.0/24"/>
+                <client-rule name="blocked" action="deny" cidr="192.0.2.0/24"/>
+            </web-protection>"#,
+        "",
+    );
+    let client = ip("203.0.113.40");
+    assert!(guard.ssh_admits(client));
+    for _ in 0..3 {
+        assert_eq!(
+            guard.ssh_login(client),
+            Ok(()),
+            "within the login limit; git's and the shop's do not count"
+        );
+    }
+    let Err(wait) = guard.ssh_login(client) else {
+        panic!("past the login limit");
+    };
+    assert!(wait >= 1, "{wait}");
+    // refused sign-ins ban the address: refused at accept and at a sign-in, for the ban's time
+    assert!(!guard.conf().enabled, "the web's per-client parts are off");
+    let other = ip("203.0.113.41");
+    for _ in 0..3 {
+        guard.ssh_auth_failure(other);
+    }
+    assert!(!guard.ssh_admits(other));
+    let Err(left) = guard.ssh_login(other) else {
+        panic!("a banned address signs in");
+    };
+    assert!(left > 800 && left <= 900, "{left}");
+    // a denied address is refused at accept; an exempt one is never limited
+    assert!(!guard.ssh_admits(ip("192.0.2.9")));
+    let office = ip("198.51.100.7");
+    for _ in 0..10 {
+        guard.ssh_auth_failure(office);
+        assert_eq!(guard.ssh_login(office), Ok(()));
+    }
+    assert!(guard.ssh_admits(office));
+    // a TCP load balancer in front of SSH, named in trusted-proxies: its users share its address, so it is neither
+    // limited nor banned, by SSH or the web
+    let behind = self::guard(
+        r#"<web-protection>
+                <rate-limit name="login" methods="POST" path="/Login/**" requests="1" seconds="60" burst="1"/>
+                <ban name="auth-failure" events="auth-failure" threshold="2" seconds="600" duration="900"/>
+            </web-protection>"#,
+        "10.0.0.0/8",
+    );
+    let balancer = ip("10.0.0.5");
+    for _ in 0..5 {
+        assert_eq!(behind.ssh_login(balancer), Ok(()));
+        behind.ssh_auth_failure(balancer);
+        behind.record(balancer, Event::AuthFailure);
+    }
+    assert!(behind.ssh_admits(balancer));
+    // written off: nothing
+    let off = self::guard(
+        r#"<web-protection enabled="false">
+                <ban name="auth-failure" events="auth-failure" threshold="1" seconds="600" duration="900"/>
+            </web-protection>"#,
+        "",
+    );
+    for _ in 0..10 {
+        off.ssh_auth_failure(client);
+        assert_eq!(off.ssh_login(client), Ok(()));
+    }
+    assert!(off.ssh_admits(client));
+}
+
 #[test]
 fn the_default_conf_is_off_until_there_are_trusted_proxies() {
     let text = std::fs::read_to_string(concat!(

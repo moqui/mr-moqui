@@ -25,6 +25,11 @@
         be the same; when they may, set channels@public-url to one of this node's terminate host names, so its
         networks' webhooks name this node. -->
 
+    <!-- SSH on this machine only (the default conf binds every address, plans/Runtime-Config.md §3.9): the edge node's
+        SSH tunnel is served in process, so this node opens no inbound port (plans/Sealed-Secrets.md §3.9). Set
+        ssh-server@host in .env to reach it straight from your network. -->
+    <ssh-server host="127.0.0.1"/>
+
     <!-- XMPP clients come through the edge node's ports and the WebSocket, so this node opens no XMPP client port of its
         own (plans/Runtime-Config.md §3.2: with xmpp-server@enabled true, 5222 and 5223 open unless written empty). To
         open its own ports, set them to the edge node's numbers, which Chat apps shows. -->

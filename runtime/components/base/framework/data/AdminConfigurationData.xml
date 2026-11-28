@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             propertyName="webapp-list/webapp[webroot]@http-host" restartRequired="Y" sequenceNum="1050"
             operatorNote="Set moqui_conf__webapp_list__webapp__WEBROOT__http_host in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
     <moqui.server.InstanceSetting settingKey="conf.httpsEnabled" title="HTTPS links" settingGroup="Deployment"
-            description="Whether links are made with https" valueTypeEnumId="IsvText" propertyName="webapp-list/webapp[webroot]@https-enabled"
+            description="Whether links are made with https, and screens asked for over http redirected to it; left false, links are https while the server listens only on HTTPS" valueTypeEnumId="IsvText" propertyName="webapp-list/webapp[webroot]@https-enabled"
             restartRequired="Y" sequenceNum="1060"
             operatorNote="Set moqui_conf__webapp_list__webapp__WEBROOT__https_enabled in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
     <moqui.server.InstanceSetting settingKey="conf.maxUpload" title="Largest upload (bytes)" settingGroup="Deployment"
@@ -249,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
         (plans/Runtime-Config.md 3.4): a conf reload or a set starts, stops or binds it again, or applies them to the next
         connection, login or channel, so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.ssh.enabled" title="SSH server" settingGroup="Protocols: SSH and Git"
-            description="Whether the built-in SSH server (SFTP, the terminal client, git over SSH) runs; off by default" valueTypeEnumId="IsvText"
+            description="Whether the built-in SSH server (SFTP, the terminal client, git over SSH) runs; on by default" valueTypeEnumId="IsvText"
             propertyName="ssh-server@enabled" sequenceNum="3075"
             operatorNote="Set moqui_conf__ssh_server__enabled=true (or false) in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts or stops at once, and turned off it ends its sessions after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.ssh.port" title="SSH port" settingGroup="Protocols: SSH and Git"
@@ -257,7 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
             propertyName="ssh-server@port" sequenceNum="3080"
             operatorNote="Set moqui_conf__ssh_server__port in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds the new port at once"/>
     <moqui.server.InstanceSetting settingKey="protocol.ssh.host" title="SSH address" settingGroup="Protocols: SSH and Git"
-            description="The address the SSH server binds" valueTypeEnumId="IsvText"
+            description="The address the SSH server binds; every address (0.0.0.0) by default" valueTypeEnumId="IsvText"
             propertyName="ssh-server@host" sequenceNum="3090"
             operatorNote="Set moqui_conf__ssh_server__host in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds the new address at once"/>
     <moqui.server.InstanceSetting settingKey="protocol.ssh.access" title="SSH access" settingGroup="Protocols: SSH and Git"

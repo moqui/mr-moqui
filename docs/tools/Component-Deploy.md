@@ -8,9 +8,10 @@ restart. The design and status are in [plans/archive/Component-Deploy.md](../../
 The code: `crates/moqui-core/src/context/conf_reload/` (the catalog, the diff, the apply and the view),
 `crates/moqui-devkit/src/deploy/` (the component load and the services), and `crates/moqui-host/src/http.rs` (SIGHUP
 and the web protection hook). Services: `org.moqui.dev.ComponentServices`. Screens: System › Conf (its Settings,
-Edit and Changes tabs) and System › Components. The switches, ports and addresses of HTTP, HTTPS, gRPC and SSH apply
-while the server runs (class apply), so Changes applies them and does not list them as waiting for a restart; Conf ›
-Services and ports switches them
+Edit and Changes tabs) and System › Components. The switches, ports and addresses of HTTP, HTTPS, gRPC, SSH and the
+cluster port apply while the server runs (class apply), so Changes applies them and does not list them as waiting for a
+restart; Conf › Services and ports switches them. A server opens HTTPS and SSH and nothing else by default, so setting
+one up is turning on what it needs, here or by its switch in `runtime/.env`
 ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 
 ## Reloading the conf
@@ -111,13 +112,16 @@ an `http-port` waits whole.
 | `webapp`: `web-protection` rules (rate limits, bans, rules); the guard keeps its clients and their connections | apply |
 | `webapp`: `web-protection` `connections` and `requests` (listener limits) | restart |
 | `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, host and CORS attributes | live |
-| `webapp`: ports, `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `endpoint`, `after-startup`, session `flush` and `max` | restart |
+| `webapp`: the listeners' switches, ports and addresses (`http-listen-enabled`, `http-listen-port`, `https-listen-enabled`, `https-listen-port`, `http-bind`, `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind`); the listener registry starts, stops or binds each again | apply |
+| `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `endpoint`, `after-startup`, session `flush` and `max` | restart |
 | `cache-list`: a new `cache` | apply |
 | `cache-list`: a changed or removed `cache` | restart |
 | `resource-facade`: `template-renderer` | apply |
 | `resource-facade`: `resource-reference` | restart |
 | `artifact-execution-facade`, `user-facade`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide` | live |
-| `tools`, `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`, `smtp-server`, `edge`, `dev-reload`, `component-list` | restart |
+| `ssh-server`: `enabled`, `port`, `host`, `access`, the session limits, `sftp-max-file`, `git-password-auth`, `git-any-account` and the four sub-service flags; `cluster-member`: `listen`, `https-port`, `bind-address` | apply |
+| `cluster-member`: `lone-check-seconds` | live |
+| `tools`, `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, `smtp-server`, `xmpp-server`, `sip-server`, `media-server`, `edge`, `dev-reload`, `component-list` | restart |
 | a component's own element, which the catalog does not know (basic-comms' `comms` is known; mr-pass's `pass` is not) | live |
 
 Monitor › Settings changes log levels and telemetry rates for a while

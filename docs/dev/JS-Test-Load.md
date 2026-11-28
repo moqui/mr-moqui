@@ -274,7 +274,7 @@ scenario("agents", {
 A user's connections and shells close when the user ends. The server limits SSH connections (`ssh-server`
 `max-sessions`, 8, with `max-sessions-per-user` 4 and `max-sessions-per-source` 4) and terminal sessions (`terminal` `max-sessions` 16 and `max-sessions-per-user` 4, an `agent-apps`
 session and a pty's apps alike), so users sharing one account stop at 4 sessions. `conf/MoquiLoadTestConf.xml` raises
-them and turns SSH on at port 2222.
+them and keeps SSH, on by default at port 2222, on this machine.
 
 ## From a client spec
 

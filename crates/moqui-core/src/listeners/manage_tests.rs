@@ -996,6 +996,8 @@ fn the_rows_come_from_the_conf_without_listeners_and_from_the_registry_with_them
         (&ssh["reachable"], &http["reachable"], &http["plainPublic"]),
         (&json!(false), &json!(false), &json!(false))
     );
+    assert_eq!(ssh["openPublic"], false, "on loopback");
+    assert_eq!(http.get("openPublic"), None, "SSH's alone");
     let https = found.iter().find(|row| row["name"] == "HTTPS").unwrap();
     assert_eq!(https["reachable"], true);
     assert_eq!(https.get("plainPublic"), None, "HTTP's alone");
@@ -1051,4 +1053,24 @@ fn the_origin_is_the_requests_listener_else_the_one_its_context_was_marked_with(
     request.listener = Some("HTTPS".to_string());
     crate::web::set_request(Arc::new(request), bytes::Bytes::new());
     assert_eq!(origin(&ec).as_deref(), Some("HTTPS"));
+}
+
+/// SSH reached from the network with access `open` lets anyone to its sign-in dialog (plans/Runtime-Config.md §3.9):
+/// Needs attention says so until access is `login` or `key`, or SSH is on loopback or off.
+#[test]
+fn ssh_on_a_public_address_with_access_open_is_open_public() {
+    assert!(open_public(true, "0.0.0.0", "open"));
+    assert!(open_public(true, "::", " Open "), "every address, the mode in any case");
+    assert!(open_public(true, "10.0.0.5", "open"));
+    for (on, host, access) in [
+        (true, "0.0.0.0", "login"),
+        (true, "0.0.0.0", "key"),
+        (true, "0.0.0.0", "nothing"),
+        (true, "127.0.0.1", "open"),
+        (true, "::1", "open"),
+        (true, "localhost", "open"),
+        (false, "0.0.0.0", "open"),
+    ] {
+        assert!(!open_public(on, host, access), "{on} {host} {access}");
+    }
 }
