@@ -171,6 +171,45 @@ pub fn enabled(factory: &ExecutionContextFactory) -> bool {
     crate::facade(factory).enabled() && factory.conf_flag("llm-facade/a2a", "enabled", false)
 }
 
+/// Whether a browser page at `origin` (a request's `Origin`) may call the A2A server (plans/LLM-A2A-Assist2.md AS9):
+/// one of the exact `https` origins of `llm-facade/a2a@allow-origins`, read on each request. Empty, the default, is
+/// none: A2A clients are servers, and a page calls only when an admin names its site.
+pub fn cors_allowed(factory: &ExecutionContextFactory, origin: &str) -> bool {
+    origin_listed(&factory.conf_setting("llm-facade/a2a", "allow-origins"), origin)
+}
+
+/// Whether `origin` is one of `list` (comma separated): both exact `https` origins with no path, query or user,
+/// compared as origins (case, the default port). A listed value that is not one is logged and never matches; there is
+/// no wildcard.
+pub fn origin_listed(list: &str, origin: &str) -> bool {
+    let exact = |text: &str| {
+        let text = text.trim();
+        let rest = text
+            .strip_prefix("https://")
+            .or_else(|| text.strip_prefix("HTTPS://"))?;
+        if rest.is_empty() || rest.contains(['/', '?', '#', '@', '*', ' ']) {
+            return None;
+        }
+        moqui_core::web::origin::SiteOrigin::parse(text)
+    };
+    let Some(wanted) = exact(origin) else {
+        return false;
+    };
+    list.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| match exact(entry) {
+            Some(listed) => listed == wanted,
+            None => {
+                tracing::error!(
+                    "llm-facade/a2a@allow-origins names {entry}, which is not an https origin such as \
+                     https://app.example.com; it allows nothing"
+                );
+                false
+            }
+        })
+}
+
 /// A request's user, authenticated, and the base URL the server is reached at.
 #[derive(Clone, Debug)]
 pub struct Caller {

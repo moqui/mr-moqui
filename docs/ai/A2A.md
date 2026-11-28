@@ -249,6 +249,16 @@ Tested in `crates/moqui-llm/src/tools/remote_tests.rs` against fixture servers o
 a question, a link, a redirect) and in `crates/moqui-host/tests/it/agent_remote.rs` against this server's own A2A server
 on a second server over loopback.
 
+## Browsers (CORS)
+
+A2A clients are servers, so by default no web page may call `/a2a` (no CORS headers; a preflight is 403).
+`llm-facade/a2a@allow-origins` lists the pages that may: exact `https` origins such as `https://app.example.com`,
+comma separated, no wildcard (a value that is not one is logged and allows nothing), read on each request. A listed
+origin's preflight is answered with the methods (`GET, POST, DELETE, OPTIONS`) and headers (`Authorization`,
+`Content-Type`, `Accept`, `A2A-Version`, `A2A-Extensions`, `X-API-Key`, `Last-Event-ID`) it may use, and its responses
+carry `Access-Control-Allow-Origin` with `Vary: Origin`, never `Access-Control-Allow-Credentials`: the page signs in
+with its own key or app password, not a cookie. The public card at `/.well-known/agent-card.json` allows any origin.
+
 ## Administration
 
 System › LLM › **A2A Tasks** (`AgentAdmin`): the server's tasks, which are the runs of the `a2a` surface (the task is

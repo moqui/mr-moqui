@@ -37,7 +37,7 @@ use crate::common::{exchange, http_request, merge_cookies, session_token, sign_i
 
 const ENDPOINT: &str = "a2a-fake";
 
-const CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="60">
+const CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="60" allow-origins="https://App.Example.com">
     <push allow-http="false" allow-hosts="127.0.0.1" timeout="5" max-attempts="3"/></a2a></llm-facade>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
@@ -368,6 +368,57 @@ fn the_a2a_server_over_both_bindings_on_postgres() {
         json!({"streaming": true, "pushNotifications": true, "extendedAgentCard": true})
     );
     assert!(card["securitySchemes"]["bearer"].is_object() && card["securitySchemes"]["apiKey"].is_object());
+    // CORS (Assist2 AS9): the public card is any page's to read
+    assert_eq!(
+        crate::common::header(&headers, "access-control-allow-origin").as_deref(),
+        Some("*")
+    );
+    // a page of a listed origin may call: its preflight names the origin, the methods and the A2A headers, no credentials
+    let preflight = |origin: &str| {
+        exchange(
+            address,
+            &http_request(
+                "OPTIONS",
+                "/a2a/tasks",
+                &[
+                    ("Origin", origin),
+                    ("Access-Control-Request-Method", "GET"),
+                    ("Access-Control-Request-Headers", "authorization, a2a-version"),
+                ],
+                "",
+            ),
+        )
+    };
+    let (status, headers, _) = preflight("https://app.example.com");
+    assert_eq!(status, 204);
+    let allow = |headers: &[(String, String)], name: &str| crate::common::header(headers, name).unwrap_or_default();
+    assert_eq!(
+        allow(&headers, "access-control-allow-origin"),
+        "https://app.example.com"
+    );
+    assert!(
+        allow(&headers, "access-control-allow-headers").contains("A2A-Version"),
+        "{headers:?}"
+    );
+    assert!(
+        allow(&headers, "access-control-allow-methods").contains("POST"),
+        "{headers:?}"
+    );
+    assert!(allow(&headers, "vary").contains("Origin"), "{headers:?}");
+    assert!(crate::common::header(&headers, "access-control-allow-credentials").is_none());
+    // any other origin's preflight is refused, so its page's request is never sent
+    let (status, headers, _) = preflight("https://evil.example.com");
+    assert_eq!(status, 403);
+    assert!(crate::common::header(&headers, "access-control-allow-origin").is_none());
+    // a listed page's own request, signed in by its key, is marked as allowed for it; another origin's is not
+    let (status, headers, _) = ann.send("GET", "/a2a/tasks", &[("Origin", "https://app.example.com")], "");
+    assert_eq!(status, 200);
+    assert_eq!(
+        allow(&headers, "access-control-allow-origin"),
+        "https://app.example.com"
+    );
+    let (_, headers, _) = ann.send("GET", "/a2a/tasks", &[("Origin", "https://evil.example.com")], "");
+    assert!(crate::common::header(&headers, "access-control-allow-origin").is_none());
 
     // auth: none is 401 with a challenge, a bad key 401, a user without A2aServerUse 403
     let rpc_body = json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {"id": "x"}}).to_string();

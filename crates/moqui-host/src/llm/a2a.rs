@@ -18,7 +18,9 @@
 //! and a stream each run on a thread of their own (at most 256 at once on a node; one more is 503), so neither holds a
 //! request worker; one user has at most 16 open (one more is 429). A stream is written into the response body as the
 //! drawer's is. Credentials count as taken over TLS, a believed proxy's https or loopback; a refused login counts for
-//! web protection.
+//! web protection. A page in a browser calls `/a2a` only from an origin `llm-facade/a2a@allow-origins` lists (CORS,
+//! plans/LLM-A2A-Assist2.md AS9): its preflight is answered here and its responses carry the origin, never
+//! `Access-Control-Allow-Credentials` (it signs in with its own header, not a cookie); the public card allows any origin.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -26,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue, Method};
 use axum::response::Response;
 use bytes::Bytes;
 use moqui_lib::sync::lock;
@@ -156,7 +158,7 @@ pub(crate) fn origin_of(state: &HttpState, headers: &HeaderMap, over_tls: bool, 
     }
 }
 
-/// `GET /.well-known/agent-card.json`: the public card, 404 while the server is off.
+/// `GET /.well-known/agent-card.json`: the public card, 404 while the server is off. Public, so any page may read it.
 pub(crate) async fn card(
     State(state): State<Arc<HttpState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -164,12 +166,67 @@ pub(crate) async fn card(
 ) -> Response {
     let over_tls = request.extensions().get::<TlsConnection>().is_some();
     let origin = origin_of(&state, request.headers(), over_tls, peer);
-    response_of(a2a::card::public(&state.factory, &origin))
+    let mut response = response_of(a2a::card::public(&state.factory, &origin));
+    response
+        .headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    response
 }
 
-/// `/a2a` and `/a2a/{*rest}`. A wait or a stream ends with the listener the request came over, or with the process
-/// when it came over none.
+/// The methods and request headers a page of an allowed origin may use: the bindings' verbs, and the A2A sign-ins and
+/// headers (a stream's resume included).
+const CORS_METHODS: &str = "GET, POST, DELETE, OPTIONS";
+const CORS_HEADERS: &str = "Authorization, Content-Type, Accept, A2A-Version, A2A-Extensions, X-API-Key, Last-Event-ID";
+
+/// The request's `Origin` when the A2A server is on and `allow-origins` lists it (`moqui_llm::a2a::cors_allowed`).
+fn allowed_origin(state: &HttpState, headers: &HeaderMap) -> Option<HeaderValue> {
+    let origin = headers.get(header::ORIGIN)?;
+    let text = origin.to_str().ok()?;
+    (a2a::enabled(&state.factory) && a2a::cors_allowed(&state.factory, text)).then(|| origin.clone())
+}
+
+/// `/a2a` and `/a2a/{*rest}`: a browser's preflight answered here (an origin `allow-origins` does not list is 403, so
+/// its page's request is never sent), every other request served and, from a listed origin, marked as allowed for it.
 pub(crate) async fn handle(
+    State(state): State<Arc<HttpState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    closing: Closing,
+    request: Request,
+) -> Response {
+    let allowed = allowed_origin(&state, request.headers());
+    let preflight =
+        request.method() == Method::OPTIONS && request.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    if preflight {
+        let Some(origin) = allowed else {
+            return plain(403, "this origin may not call the A2A server");
+        };
+        let mut response = plain(204, "");
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static(CORS_METHODS),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static(CORS_HEADERS),
+        );
+        headers.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+        headers.append(header::VARY, HeaderValue::from_static("Origin"));
+        return response;
+    }
+    let mut response = serve(State(state), ConnectInfo(peer), closing, request).await;
+    if let Some(origin) = allowed {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    response
+}
+
+/// An `/a2a` request served. A wait or a stream ends with the listener the request came over, or with the process
+/// when it came over none.
+async fn serve(
     State(state): State<Arc<HttpState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Closing(closing): Closing,

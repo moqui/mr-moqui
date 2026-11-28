@@ -1841,6 +1841,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="max-part-bytes" type="xs:string" default="65536"/>
                 <xs:attribute name="max-parts" type="xs:string" default="32"/>
                 <xs:attribute name="trust-forwarded-headers" type="boolean-expandable" default="false"/>
+                <xs:attribute name="allow-origins" type="xs:string" default=""><xs:annotation><xs:documentation>
+                    The web pages that may call /a2a from a browser (CORS): exact https origins such as
+                    https://app.example.com, comma separated, no wildcard; empty is none. Each such page's requests still
+                    sign in with their own credentials. The public agent card allows any origin. Read on each request.
+                </xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="agent-name" type="xs:string" default="Moqui"><xs:annotation><xs:documentation>The
                     name, description and version in the agent card.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="agent-description" type="xs:string"/>

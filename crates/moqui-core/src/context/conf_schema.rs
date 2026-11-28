@@ -351,7 +351,7 @@ pub static CATALOG: &[Unit] = &[
         single("mcp", LLM)
             .attrs(&[("server-enabled", ROUTES)])
             .secrets(&[("request-state-key", Secret::Kept)]),
-        single("a2a", LLM).attrs(&[("enabled", ROUTES)]),
+        single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))

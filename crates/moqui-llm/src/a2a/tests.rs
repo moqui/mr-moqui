@@ -708,3 +708,20 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
     set("gateway,a2a", "Y");
     assert_eq!(agents_of(), Err(403), "a disabled client");
 }
+
+#[test]
+fn a_browser_origin_is_allowed_only_as_an_exact_https_origin_the_conf_lists() {
+    let list = " https://App.Example.com , https://tools.example.org:8443,https://*.example.net, http://plain.example";
+    // compared as origins: case and the default port do not matter, the port does
+    assert!(super::origin_listed(list, "https://app.example.com"));
+    assert!(super::origin_listed(list, "https://app.example.com:443"));
+    assert!(super::origin_listed(list, "https://tools.example.org:8443"));
+    assert!(!super::origin_listed(list, "https://tools.example.org"));
+    // no wildcard, no http, no path or credentials in an origin, nothing for an empty list or a null origin
+    assert!(!super::origin_listed(list, "https://a.example.net"));
+    assert!(!super::origin_listed(list, "http://plain.example"));
+    assert!(!super::origin_listed(list, "https://app.example.com/page"));
+    assert!(!super::origin_listed(list, "https://user@app.example.com"));
+    assert!(!super::origin_listed("", "https://app.example.com"));
+    assert!(!super::origin_listed(list, "null"));
+}
