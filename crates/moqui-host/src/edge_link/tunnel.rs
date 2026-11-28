@@ -650,10 +650,10 @@ fn reconcile(
 /// On an all-in-one node with its own XMPP server (`xmpp-server@enabled` true, with its domain), the property of the
 /// server's own XMPP listener that `bind` would take: `xmpp-server@port` or `xmpp-server@tls-port` on the same port and an
 /// overlapping host. The paired node's XMPP domain gets tunnel ports of its own (plans/archive/Edge-Node.md §10), so such
-/// a tunnel port is skipped, logged.
-pub(crate) fn own_xmpp_clash(factory: &ExecutionContextFactory, bind: SocketAddr) -> Option<&'static str> {
-    let property = |name: &str| moqui_core::context::conf_env::setting_on(factory, name);
-    moqui_core::comms::xmpp_domain(factory)?;
+/// a tunnel port is skipped, logged. By the running conf `property` reads (the listener registry's pass, so a change of
+/// the server's own XMPP settings while it runs moves the tunnel ports in the same pass, plans/Runtime-Config.md RC8).
+pub(crate) fn own_xmpp_clash(property: &dyn Fn(&str) -> String, bind: SocketAddr) -> Option<&'static str> {
+    moqui_core::comms::xmpp_domain_by(property)?;
     let shared_host = property("xmpp-server@host");
     [
         ("xmpp-server@port", "xmpp-server@host"),
@@ -923,7 +923,9 @@ impl Port<'_> {
 
 /// On an all-in-one node, a connection to its own XMPP port that names a pairing's XMPP domain (plans/Edge-Node2.md
 /// §4.1, E16): down that pairing's link, with what was read for the domain first. One pair of ports then serves every
-/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it.
+/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. The pipe
+/// ends when the listeners stop or `stop` turns true: the XMPP server's node stopping, which waits for it
+/// (plans/Runtime-Config.md RC8).
 pub(crate) async fn xmpp_to_pairing(
     factory: &Weak<ExecutionContextFactory>,
     stream: &mut Option<TcpStream>,
@@ -931,6 +933,7 @@ pub(crate) async fn xmpp_to_pairing(
     domain: Option<&str>,
     first: &[u8],
     direct: bool,
+    stop: tokio::sync::watch::Receiver<bool>,
 ) -> bool {
     let Some(server) = super::hook::edge_server() else {
         return false;
@@ -957,7 +960,7 @@ pub(crate) async fn xmpp_to_pairing(
         return true;
     }
     let _ = client.set_nodelay(true);
-    pipe(stopped(server.shutdown(), None), &mut client, &mut tunnel).await;
+    pipe(stopped(server.shutdown(), Some(stop)), &mut client, &mut tunnel).await;
     true
 }
 

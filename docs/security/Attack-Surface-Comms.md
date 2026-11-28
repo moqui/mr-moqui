@@ -461,7 +461,13 @@ The XMPP server (`crates/moqui-xmpp`, host `src/xmpp/`, [XMPP](../interfaces/XMP
 (`xmpp-server@s2s-port` is declared in the default conf and no code reads it). `xmpp-server@host` defaults to `0.0.0.0`, so `xmpp-server@port`
 listens on every IPv4 address once XMPP is switched on. `xmpp-server@tls-host` is empty by default and then takes `xmpp-server@host`; an empty
 host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have 10 seconds. A connection with nothing read
-for 600 seconds is closed, and a write the client does not take for 60 seconds ends it.
+for 600 seconds is closed, and a write the client does not take for 60 seconds ends it. It starts and stops while the
+server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8, `listeners/xmpp.rs`): turned off, or started again for a
+new domain, port or host, its client ports close at once, `/xmpp-websocket`, `/xmpp-upload/` and an edge node's tunnels
+stop reaching it (both routes answer 404 while it is off), and its sessions over every transport are told
+`system-shutdown` and end 5 seconds later, at once with "end connections now", and at the process stop; a TLS handshake
+still going, an all-in-one node's domain sniff and a connection piped to a paired node end with them. The failed
+sign-ins by source are kept across its starts (one guard for every start of it), so a new start unblocks no source.
 
 - **Sign-in** takes app passwords only, never the account password (which would count toward the account's lockout
   and cannot carry a second factor): SCRAM-SHA-256 and SCRAM-SHA-256-PLUS against the verifiers stored when the

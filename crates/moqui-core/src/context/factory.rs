@@ -1009,6 +1009,18 @@ impl ExecutionContextFactory {
     /// a transitional shim for the readers that still take a `String`, until each reads its handle
     /// ([`Self::secret`]).
     pub fn conf_value(&self, selector: &str) -> Option<super::conf_env::ConfValue> {
+        self.conf_value_from(selector, crate::seal::secrets::get)
+    }
+
+    /// [`Self::conf_value`] for a reader that must not write: a generated secret the seal's store does not hold yet is
+    /// not made there ([`crate::seal::secrets::stored`]), and is answered as the conf files give it. What a listing
+    /// that only shows whether a secret is set reads (the listener rows of Services and ports).
+    pub fn conf_value_unmade(&self, selector: &str) -> Option<super::conf_env::ConfValue> {
+        self.conf_value_from(selector, crate::seal::secrets::stored)
+    }
+
+    /// [`Self::conf_value`] with the store read by `store`.
+    fn conf_value_from(&self, selector: &str, store: StoreRead) -> Option<super::conf_env::ConfValue> {
         let found = self.conf_value_files(selector);
         let secret = found
             .as_ref()
@@ -1020,7 +1032,7 @@ impl ExecutionContextFactory {
         {
             return found;
         }
-        match crate::seal::secrets::get(self, selector) {
+        match store(self, selector) {
             Ok(Some(value)) => Some(super::conf_env::ConfValue {
                 value: value.to_string(),
                 secret: true,
@@ -1957,6 +1969,10 @@ impl ConfState {
             .get_or_init(|| super::conf_env::attribute_values(&self.text))
     }
 }
+
+/// How [`ExecutionContextFactory::conf_value`] reads a secret the conf leaves to the seal's store: made there when
+/// generated ([`crate::seal::secrets::get`]), or as it is ([`crate::seal::secrets::stored`]).
+type StoreRead = fn(&ExecutionContextFactory, &str) -> Result<Option<zeroize::Zeroizing<String>>, Error>;
 
 /// One reading of the running conf ([`ExecutionContextFactory::conf_snapshot`]).
 #[derive(Clone)]

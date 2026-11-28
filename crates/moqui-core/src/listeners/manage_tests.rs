@@ -940,6 +940,47 @@ fn a_change_that_affects_the_callers_own_listener_applies_after_its_answer() {
     assert!(!defers(None, &["HTTPS"]), "the operator socket");
 }
 
+/// Listing the rows reads a secret a listener names (XMPP's SCRAM decoy key, generated at first use) without making it:
+/// a read writes nothing to the seal's store, even with XMPP off, and the row shows it masked
+/// (plans/Runtime-Config.md RC8).
+#[test]
+fn listing_the_rows_makes_no_secret() {
+    use crate::seal::{Keeper, Mode, SealConf};
+    const DECOY_KEY: &str = "xmpp-server@scram-decoy-key";
+    let dir = std::env::temp_dir().join(format!("moqui-listener-rows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = Keeper::open(&crate::seal::file::path_in(&dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    let ec = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><xmpp-server enabled="false" scram-decoy-key="CHANGEME"/></moqui-conf>"#,
+    );
+    ec.factory().set_entity(crate::testing::open());
+    ec.factory().set_seal_keeper(Arc::new(keeper));
+    let stub = Arc::new(Stub::default());
+    let mut xmpp = row_at("XMPP", None);
+    xmpp.selectors = vec!["xmpp-server@enabled".to_string(), DECOY_KEY.to_string()];
+    *lock(&stub.rows) = vec![xmpp];
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let found = rows(ec.factory(), None);
+    let xmpp = found.iter().find(|row| row["name"] == "XMPP").unwrap();
+    let key = xmpp["settingList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|setting| setting["selector"] == DECOY_KEY)
+        .expect("the decoy key's row");
+    assert_eq!(key["value"], view::MASKED);
+    assert!(
+        crate::seal::secrets::stored(ec.factory(), DECOY_KEY).unwrap().is_none(),
+        "listing the rows made the secret"
+    );
+    // a reader of the secret itself is what makes it
+    assert!(ec.factory().secret(DECOY_KEY).unwrap().is_some());
+    assert!(crate::seal::secrets::stored(ec.factory(), DECOY_KEY).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_rows_come_from_the_conf_without_listeners_and_from_the_registry_with_them() {
     let ec = ExecutionContextFactory::test_context_with_conf(CONF);

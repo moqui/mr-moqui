@@ -148,6 +148,51 @@ fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
     assert_eq!(edge.attr_class("smtp-tunnel-host"), super::Class::Live);
 }
 
+/// The XMPP server's switch, domain, client ports and the settings its node takes in place apply while the server runs
+/// (plans/Runtime-Config.md RC8); the caps its services read at each call are live, and the WebSocket switch, read when
+/// the routes are built, and the unbuilt s2s port still wait for a restart.
+#[test]
+fn the_xmpp_settings_apply_through_the_listeners_hook() {
+    let xmpp = unit(&["xmpp-server"]).expect("the xmpp-server unit");
+    for setting in [
+        "enabled",
+        "domain",
+        "rooms-domain",
+        "upload-domain",
+        "port",
+        "host",
+        "tls-port",
+        "tls-host",
+        "resume-seconds",
+        "fast-token-days",
+        "turn-enabled",
+        "routed-rate",
+        "routed-burst",
+        "scram-decoy-key",
+    ] {
+        assert_eq!(xmpp.attr_class(setting), super::LISTENERS, "{setting}");
+    }
+    for setting in [
+        "pep-max-bytes",
+        "block-max-jids",
+        "push-max-registrations",
+        "turn-per-hour",
+    ] {
+        assert_eq!(xmpp.attr_class(setting), super::Class::Live, "{setting}");
+    }
+    for setting in ["websocket-enabled", "s2s-port"] {
+        assert!(
+            matches!(xmpp.attr_class(setting), super::Class::Restart(_)),
+            "{setting}"
+        );
+    }
+    let upload = unit(&["xmpp-server", "upload"]).expect("the xmpp-server/upload unit");
+    for setting in ["url", "max-bytes"] {
+        assert_eq!(upload.attr_class(setting), super::LISTENERS, "{setting}");
+    }
+    assert_eq!(upload.attr_class("seconds"), super::Class::Live);
+}
+
 /// `attribute_class` walks the catalog as the reload's diff does: a keyed unit's own class, an attribute's class in
 /// its unit, the nearest unit's class for an element no unit names, and a component's class at the top.
 #[test]

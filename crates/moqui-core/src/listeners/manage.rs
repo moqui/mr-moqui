@@ -1586,14 +1586,16 @@ fn named_source(source: &'static str, boot: &[Source]) -> &'static str {
     }
 }
 
-/// One setting of a listener row: `selector`, `envName`, `value` (the running conf's, masked for a secret), `source`
+/// One setting of a listener row: `selector`, `envName`, `value` (the running conf's, masked for a secret, which this
+/// never makes in the seal's store), `source`
 /// (`conf file`, `runtime/.env`, `the environment`, `-D`, or set while running and not kept) and for a conf file its
 /// `file`, `fileLabel` and `line`. Where a value comes from is the conf view's ([`view::view`]), with the boot's
 /// environment names ([`conf_env::boot_sources`]) telling a `-D` of the start from a property set since; without the
 /// view, the boot's names alone.
 fn setting_row(factory: &ExecutionContextFactory, view: Option<&view::ConfView>, selector: &str) -> Json {
     let path = AttrPath::parse(selector).ok();
-    let running = factory.conf_value(selector);
+    // a listing writes nothing: a generated secret not made yet is not made by reading its row (it is masked anyway)
+    let running = factory.conf_value_unmade(selector);
     let secret = running
         .as_ref()
         .map_or_else(|| conf_env::selector_secret(selector), |found| found.secret);

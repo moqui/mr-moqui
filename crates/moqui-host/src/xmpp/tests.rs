@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The XMPP connection admission: the per-source cap counts an IPv6 /64 as one source; and the client ports the port check
-//! takes.
+//! The XMPP connection admission: the per-source cap counts an IPv6 /64 as one source, and the failed sign-ins outlive a
+//! node; and the client ports the port check takes.
 
 use std::net::IpAddr;
 
@@ -67,4 +67,24 @@ fn the_client_ports_are_checked_only_while_xmpp_is_on_for_a_domain() {
         r#"<instance node-role="edge"/><xmpp-server enabled="true" domain="chat.example" port="5222" host="127.0.0.1"/>"#
     )
     .is_empty());
+}
+
+/// The failed sign-ins are the factory's, not one node's: a source a node blocked is blocked by the next node too, so
+/// a new start for another domain, port or host (or a bind kept after a new one failed) unblocks no brute-force source
+/// (plans/Runtime-Config.md RC8).
+#[test]
+fn a_source_blocked_by_one_node_stays_blocked_by_the_next() {
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let first = super::new_server(factory, moqui_xmpp::Config::for_domain("chat.example"));
+    let source: IpAddr = "198.51.100.9".parse().unwrap();
+    let blocked = (0..100).any(|_| moqui_xmpp::conn::note_failure(&first, source));
+    assert!(blocked && moqui_xmpp::conn::blocked(&first, source));
+    let next = super::new_server(factory, moqui_xmpp::Config::for_domain("other.example"));
+    assert!(
+        moqui_xmpp::conn::blocked(&next, source),
+        "still blocked after a new start"
+    );
+    let other: IpAddr = "198.51.100.10".parse().unwrap();
+    assert!(!moqui_xmpp::conn::blocked(&next, other));
 }

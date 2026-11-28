@@ -39,6 +39,11 @@ mod smtp;
 mod ssh;
 mod web;
 pub(crate) mod worker;
+#[cfg(feature = "xmpp")]
+mod xmpp;
+#[cfg(not(feature = "xmpp"))]
+#[path = "xmpp_off.rs"]
+mod xmpp;
 
 use std::fmt::Debug;
 use std::net::SocketAddr;
@@ -79,7 +84,7 @@ pub(crate) type EndNow = Arc<dyn Fn() + Send + Sync>;
 /// How long a stop the registry begins gives the connections: none for the process stop and "end connections now",
 /// as before the registry, a live stop its grace.
 #[cfg_attr(
-    not(any(test, feature = "ssh", feature = "inbound-smtp", feature = "edge")),
+    not(any(test, feature = "ssh", feature = "inbound-smtp", feature = "edge", feature = "xmpp")),
     allow(dead_code)
 )]
 pub(crate) fn grace_of(how: StopHow) -> Option<Duration> {
@@ -91,7 +96,10 @@ pub(crate) fn grace_of(how: StopHow) -> Option<Duration> {
 
 /// Whether a bind of `new` (a host and port) would collide with `old` while it is bound: the same port, not one of the
 /// kernel's choosing, on the same host or with either on every address; a host that is a name is taken to collide.
-#[cfg_attr(not(any(test, feature = "ssh", feature = "inbound-smtp")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, feature = "ssh", feature = "inbound-smtp", feature = "xmpp")),
+    allow(dead_code)
+)]
 pub(crate) fn host_overlaps(old: (&str, u16), new: (&str, u16)) -> bool {
     if old.1 != new.1 || old.1 == 0 {
         return false;
@@ -163,9 +171,9 @@ pub(crate) enum Wanted<B, P> {
     On { bind: B, in_place: P },
     /// Off, with the setting that keeps it off.
     Off(String),
-    /// On, but missing or wrong in something it needs (plans/Runtime-Config.md §3.2: SMTP with no allowed addresses):
-    /// nothing runs, and its row is Failed naming it.
-    #[cfg_attr(not(any(test, feature = "inbound-smtp")), allow(dead_code))]
+    /// On, but missing or wrong in something it needs (plans/Runtime-Config.md §3.2: SMTP with no allowed addresses,
+    /// XMPP with no domain): nothing runs, and its row is Failed naming it.
+    #[cfg_attr(not(any(test, feature = "inbound-smtp", feature = "xmpp")), allow(dead_code))]
     Failed(String),
     /// Configured but not tried: its port was busy at the start check. RC0's wrapped starts record it themselves.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -333,7 +341,7 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
     registry.add(cluster::Cluster);
     registry.add(comms::CallMedia);
     registry.add(comms::Sip);
-    registry.add(comms::Xmpp);
+    registry.add(xmpp::Xmpp::new());
     registry.add(smtp::Smtp::new());
     // the edge node's own ports, which only a node that takes links has (plans/Edge-Node2.md §4.3), by the role the
     // edge link starts with (`edge_link::start`); first in the web stage, so a link HTTPS takes is told of them

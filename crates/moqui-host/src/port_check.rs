@@ -88,8 +88,23 @@ struct Holder {
 /// (plans/Runtime-Config.md §3.3, §3.4, §3.5): not left out as skipped.
 const TRIED_ANYWAY: [&str; 4] = ["HTTP", "HTTPS", "SSH", "Cluster"];
 
+/// The live listeners of several ports each opened on its own: one busy at the check leaves the others to open, and
+/// the listener tries it again later; it is left out only when all its ports are busy ([`busy_ports`]).
+const PER_PORT: [&str; 1] = ["XMPP"];
+
 /// The optional listeners whose port was busy at the last check, with the port.
 static BUSY: Mutex<Vec<(&'static str, u16)>> = Mutex::new(Vec::new());
+
+/// The ports of `listener` busy at the start check: a listener whose ports open each on its own is left out only when
+/// all of them are (the XMPP server's two client ports).
+#[cfg_attr(not(feature = "xmpp"), allow(dead_code))]
+pub(crate) fn busy_ports(listener: &str) -> Vec<u16> {
+    lock(&BUSY)
+        .iter()
+        .filter(|(name, _)| *name == listener)
+        .map(|(_, port)| *port)
+        .collect()
+}
 
 /// Why `listener` is left out, when one of its ports was busy at the start check: its start records this as skipped
 /// and does not bind.
@@ -252,6 +267,12 @@ fn check(targets: &[Target]) -> Result<Vec<(&'static str, u16)>, Error> {
                 "Port {text}; {} tries it when it opens, and says on its row that it failed while the port is held",
                 target.listener
             );
+        } else if PER_PORT.contains(&target.listener) {
+            tracing::warn!(
+                "Port {text}; {} opens its other ports, and tries this one when it opens and again later",
+                target.listener
+            );
+            busy_optional.push((target.listener, target.port));
         } else {
             tracing::warn!("Port {text}; {} will not start", target.listener);
             busy_optional.push((target.listener, target.port));

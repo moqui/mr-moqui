@@ -149,3 +149,4 @@ mod web_protection;
 mod web_scripts;
 mod web_streaming;
 mod xmpp;
+mod xmpp_live;

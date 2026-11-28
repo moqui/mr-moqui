@@ -18,15 +18,20 @@
 //! SCRAM-SHA-256-PLUS; behind a proxy that ends TLS there is none, and the plain SCRAM mechanism is offered. Exempt
 //! from the request deadline, as `/notws` is. The client is the address a trusted proxy names (`ClientAddr`), so
 //! failed sign-ins and the connection limits count per client, not against the proxy.
+//!
+//! The route is mounted whatever the XMPP server does and answers 404 while no node runs (plans/Runtime-Config.md
+//! RC8). A session is the node's that ran as it opened: counted on it, and ended by its stop (with the grace, or at
+//! once with "end connections now") as by the stop of the HTTP listener it came over.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, State};
 use axum::http::request::Parts;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 use crate::http::{plain, ClientAddr, Closing, HttpState, HttpsRequest};
 
@@ -57,26 +62,35 @@ impl axum::extract::FromRequestParts<Arc<HttpState>> for Secured {
 }
 
 pub(crate) async fn upgrade(
-    ws: WebSocketUpgrade,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
     Extension(ClientAddr(client)): Extension<ClientAddr>,
     secured: Secured,
     Closing(mut closing): Closing,
     State(state): State<Arc<HttpState>>,
 ) -> Response {
-    let Some(server) = super::server_of(&state.factory) else {
+    // not found while no node runs, whatever the request is
+    let Some(serving) = super::serving_of(&state.factory) else {
         return plain(404, "not found");
     };
+    let ws = match ws {
+        Ok(ws) => ws,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let server = serving.server;
     if moqui_xmpp::conn::blocked(&server, client) {
         return plain(429, "too many failed sign-ins");
     }
     let Some(admitted) = super::admit_websocket(&state.factory, client) else {
         return plain(429, "too many XMPP connections");
     };
-    let limit = server.config.max_stanza_bytes;
+    let limit = server.config().max_stanza_bytes;
+    // counted on its node, whose stop waits for it, and which ends it (Server::stop_sessions)
+    let hold = serving.held.hold_connection();
     ws.protocols(["xmpp"])
         .max_message_size(limit)
         .max_frame_size(limit)
         .on_upgrade(move |socket| async move {
+            let _hold = hold;
             let frames: Box<dyn moqui_xmpp::conn::FrameIo> = Box::new(Frames(socket));
             // the stop of the listener it came over closes the socket, as it does `/notws`, so its drain does not wait
             // for the session (plans/archive/High-Level-Review.md HL-027, plans/Runtime-Config.md §8.3); the client

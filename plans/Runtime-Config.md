@@ -2,7 +2,8 @@
 
 Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
 with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC7; RC8 in progress (RC8-a, SMTP and the edge conf tunnels, built; RC8-b and RC8-c to come).
+Built so far: RC0 to RC7; RC8 in progress (RC8-a, SMTP and the edge conf tunnels, and RC8-b, XMPP, built; RC8-c to
+come).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -527,6 +528,69 @@ SSH, SMTP and the tunnels; the services' port pre-check takes SMTP's empty host 
 in `live_matches_the_conf_schema`), `held_tests.rs`, moqui-mail's `auth_tests.rs`, `it/smtp.rs` (the kept bind takes mail
 with no 530 and a retry leaves it alone) and `it/edge_web.rs` (a busy port named while the others open, opened alone by
 the retry; a connection on a port taken over stays open).
+
+As built (RC8-b): **XMPP** is live (`listeners/xmpp.rs`; `listeners/xmpp_off.rs` in a build without `xmpp`, live too,
+whose row says not built). Each start is a node (`xmpp::XmppNode`: its own runtime, its `moqui_xmpp::Server`, its
+subscription to the chat pushes, its client ports' accept loops, one `Held` for the loops and every session, which now
+counts several loops). The bind is `XmppBind { domain, rooms_domain, upload_domain, ports }`, each port its host and
+number: the domain and the two service domains are what the sessions' JIDs, disco and room addresses are made of, so
+they are not changed under running sessions; a change of any stops the node and starts another (new first when no
+port overlaps, `host_overlaps` on each pair of ports), and the old node's sessions end with it. `domain` is a bind
+setting rather than restart-class: XMPP off with no domain, then `domain` and `enabled` set, starts it; enabled with no
+domain is `Wanted::Failed("no xmpp-server@domain")` (the protocol readiness's words), as is a client port that is not
+one. The in-place `XmppLive` (upload base and size, resumption and FAST token times, `turn-enabled`, the routed limits,
+the SCRAM decoy key read through `factory.secret` and kept out of `Debug`, the problems of numbers that are not, each
+taking its default) goes to `Server::apply`: moqui-xmpp's `Server` keeps its `Config` behind a lock (`config()`), keeps
+its own domain and service domains on an apply, and each `Session` takes a snapshot at its start, so an open session
+keeps what it started with; the registry's routed limits are set in place. The webroot `https-port`, the upload base's
+port while `upload@url` is empty, is read at each pass but is not a selector. A dedicated edge node is Off (its refusal
+logged when the switch turns on), and a port busy at the start check Skipped at boot. Each client port opens on its own:
+one that does not is named on the row and is `Running::incomplete`, and the refill pass's start takes the running node
+over (a `Weak` to the last node, taken while its bind is the same and its stop has not begun) and opens only the missing
+port; a run whose node a newer run holds stops nothing (`Arc::strong_count`). A new node fails only when none of the
+ports set opens; with none set it serves the WebSocket and tunnels alone. A stop ends the accept loops (the ports are
+let go at once), takes the node out of `XmppSlot` unless a newer node is there, and tells the sessions to end after
+`LIVE_STOP_GRACE` (at once for "end connections now" and the process stop) through `Server::stop_sessions`: every
+session, TCP, direct TLS, WebSocket and tunneled, is sent a `system-shutdown` stream error (its write given 2 s) and
+ends as a closed stream does, and a detached one waiting for resumption ends too; a session that starts after it ends at
+once. The node's drop stops it at once and drops the runtime, on the registry's plain thread; XMPP keeps
+`StopPhase::BeforeFactory`, rank 0. `/xmpp-upload/` and (with `websocket-enabled` read as the router is built, its
+meaning until RC9) `/xmpp-websocket` are always mounted and answer 404 while no node runs, the WebSocket before its
+upgrade is checked; a WebSocket session is counted on the node that ran as it opened and still ends with its HTTP
+listener's `Closing`. Readers follow the running node: `Server::xmpp_addresses`, `xmpp::client_ports` (the all-in-one
+offer), `xmpp::running` and `serve_tunneled` (the edge probe and tunnels) read the slot, which a stop or `published`
+off clears; the edge tunnels' all-in-one note about the server's own XMPP port reads the pass's conf
+(`own_xmpp_clash` takes a setting reader); the services' pre-check binds XMPP's `host` (`conf_host`); the port check
+at boot and ACME's names, the edge claims and setup read `xmpp_domain` from the conf at each use. On an all-in-one node a
+tunnel port XMPP newly wants is held by the tunnels until their entry, later in the same pass, lets it go, so XMPP takes
+it at the 30 s retry. The `xmpp-server` unit stays restart-class with its attributes listed: `enabled`, `domain`, the
+service domains, ports, hosts, the in-place settings, `scram-decoy-key` and `upload@url` and `max-bytes` are
+`Apply(Listeners)`; `pep-max-bytes`, `block-max-jids`, `push-max-registrations` and `turn-per-hour` (read by
+`XmppServices` at each call) `Live`; `websocket-enabled` and `s2s-port` restart. The five `protocol.xmpp.*` rows lost
+`restartRequired`. Tests: `listeners/xmpp_tests.rs`, `held_tests.rs`, `conf_schema_tests`, moqui-xmpp's `conn_tests.rs`
+and a session test of `apply`, and `it/xmpp_live.rs` (off with a 404 route, on without a domain Failed, on with it, a
+client on the port, moved with "end connections now", off with the grace for TCP and WebSocket sessions).
+
+After review (RC8-b): a client port that is not a port is left closed and named among the in-place problems, the
+other opening; Failed only when no port that is set is one (or no domain). At boot XMPP is Skipped only when every port
+it sets was busy at the start check (`port_check::busy_ports`, its warning says the other ports open); otherwise it
+starts and the busy one is refilled by the retry. A stop ends what the node's `Held` counts and `stop_sessions` alone did
+not reach: a direct TLS handshake and a STARTTLS one race `Server::stopping()` (now public), as do an all-in-one node's
+domain sniff and the pipe of a connection routed to a paired node (`xmpp_to_pairing` takes the stop, `stopped(.., Some)`),
+so an idle connection to 5223 holds no stop open. At the process stop each user's last session calls `DISCONNECT` as it
+ends, and the stop waits for those calls (on the request workers' queue) within the phase's wait. The failed sign-ins
+are counted in one guard per factory, `XmppSlot`'s, which each node's server shares (`Server::sharing_guard`), so a new
+start, or a kept bind started again, unblocks no source. `XmppNode::open` binds through `edge::on_runtime`, the
+registry's helper moved out of `listeners::worker` (which re-exports it), since `crate::xmpp` is built with the `xmpp`
+feature alone, where the registry is not. `/xmpp-upload/` answers 404 to every method while off, `OPTIONS` included.
+Reading a secret a listener's selectors name no longer makes it: `setting_row` reads
+`ExecutionContextFactory::conf_value_unmade` (the seal's store read by the new `secrets::stored`, which makes nothing),
+so viewing Services and ports with XMPP off no longer generates and stores the SCRAM decoy key; the decoy key is the only
+secret among the registry entries' selectors. Tests: `manage_tests` (listing the rows makes no secret), xmpp's unit tests
+(a bad port left closed, the boot's skip, a block kept across servers), moqui-xmpp's `conn_tests` (a handshake ends at
+the stop), and `it/xmpp_live.rs` (`/xmpp-upload/` 404 while off; a busy `tls-port` at boot named, then opened by the retry
+with a STARTTLS session left open; `resume-seconds` Applied on the same node; "end connections now" ends a WebSocket and
+a TCP session at once).
 
 ## 5 Tests
 

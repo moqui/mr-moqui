@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The entries of the Comms stage (plans/Runtime-Config.md §8.1, RC0): call media (with its TURN server), SIP and XMPP,
-//! after the cluster so they register under its instance id, in that order; SMTP, last of the stage, is live and has its
-//! own entry (`super::smtp`, RC8). Each here wraps today's start, which reads the conf, records its own startup report
-//! rows (off, skipped or failed included) and answers none when it does not run; a build without its feature has an
-//! `_off` start that records it as not built. None stops the boot. They stop as `ServeProcess` stopped them: XMPP, SIP,
-//! then call media before the factory (SIP's legs are in call media).
+//! The entries of the Comms stage (plans/Runtime-Config.md §8.1, RC0): call media (with its TURN server) and SIP, after
+//! the cluster so they register under its instance id, in that order; XMPP and SMTP, after them, are live and have
+//! their own entries (`super::xmpp`, `super::smtp`, RC8). Each here wraps today's start, which reads the conf, records
+//! its own startup report rows (off, skipped or failed included) and answers none when it does not run; a build without
+//! its feature has an `_off` start that records it as not built. None stops the boot. They stop as `ServeProcess`
+//! stopped them: XMPP, SIP, then call media before the factory (SIP's legs are in call media).
 
 use std::net::SocketAddr;
 
@@ -31,7 +31,6 @@ use crate::port_check::Target;
 const CALL_MEDIA: &str = "Call media";
 const TURN: &str = "TURN";
 const SIP: &str = "SIP";
-const XMPP: &str = "XMPP";
 
 /// Each wrapped start reads the conf and finds itself off.
 fn on() -> Wanted<(), ()> {
@@ -172,69 +171,5 @@ fn sip_address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
 
 #[cfg(not(feature = "sip"))]
 fn sip_address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
-    None
-}
-
-pub(crate) struct Xmpp;
-
-impl Listener for Xmpp {
-    type Bind = ();
-    type InPlace = ();
-    type Run = Wrapped<crate::xmpp::XmppNode>;
-
-    fn name(&self) -> &'static str {
-        XMPP
-    }
-
-    fn stage(&self) -> Stage {
-        Stage::Comms
-    }
-
-    fn stop_phase(&self) -> StopPhase {
-        StopPhase::BeforeFactory
-    }
-
-    /// First before the factory, as today.
-    fn stop_rank(&self) -> u8 {
-        0
-    }
-
-    fn selectors(&self) -> &'static [&'static str] {
-        &[
-            "xmpp-server@enabled",
-            "xmpp-server@domain",
-            "xmpp-server@port",
-            "xmpp-server@tls-port",
-        ]
-    }
-
-    fn wanted(&self, _ctx: &Ctx) -> Wanted<(), ()> {
-        on()
-    }
-
-    fn start(&self, ctx: &Ctx, _bind: &(), _in_place: &()) -> Result<Option<Self::Run>, Error> {
-        Ok(wrapped(ctx.factory, XMPP, crate::xmpp::start(ctx.factory), |_| {
-            xmpp_address(ctx.factory)
-        }))
-    }
-
-    fn overlaps(&self, _old: &(), _new: &()) -> bool {
-        true
-    }
-
-    fn target(&self, _bind: &()) -> Option<Target> {
-        None
-    }
-}
-
-/// The STARTTLS listener's address, else the direct TLS one's.
-#[cfg(feature = "xmpp")]
-fn xmpp_address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
-    let (starttls, tls) = *moqui_lib::sync::lock(&factory.extension(|_| crate::xmpp::XmppSlot::default()).addresses);
-    starttls.or(tls)
-}
-
-#[cfg(not(feature = "xmpp"))]
-fn xmpp_address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
     None
 }

@@ -15,7 +15,8 @@
 //! The edge runtime: one small Tokio runtime for the async clients the framework calls from blocking code, which are
 //! the PDF browser, SSH and SFTP, the OIDC client, and the IPP print client. It is not the axum runtime, and an `ExecutionContext` thread
 //! never enters it: [`block_on`] spawns the future here and waits on a plain channel, so it is safe from any thread,
-//! including a `spawn_blocking` thread of another runtime.
+//! including a `spawn_blocking` thread of another runtime. [`on_runtime`] does the same on a runtime it is given,
+//! within a limit: the listeners' binds.
 
 use std::future::Future;
 use std::sync::OnceLock;
@@ -58,4 +59,40 @@ where
     });
     rx.recv()
         .map_err(|_| Error::new("the edge runtime dropped the task before it finished"))
+}
+
+/// Run `future` on `handle` and wait up to `limit` for it on a plain channel, as [`block_on`] does: a listener
+/// registry entry's async bind from the pass's plain thread, which holds the registry's lock, so a bind that never
+/// resolves is aborted at the limit rather than holding the lock (plans/Runtime-Config.md §8.1). Never
+/// `Handle::block_on`, which panics on a runtime's worker thread.
+///
+/// # Errors
+///
+/// When the future did not finish within `limit`, panicked, or the runtime dropped it.
+pub(crate) fn on_runtime<F>(
+    handle: &tokio::runtime::Handle,
+    limit: std::time::Duration,
+    future: F,
+) -> Result<F::Output, String>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let task = handle.spawn(async move {
+        let _ = tx.send(future.await);
+    });
+    match rx.recv_timeout(limit) {
+        Ok(output) => Ok(output),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            task.abort();
+            Err(format!(
+                "the listener's task did not finish within {:.1} s",
+                limit.as_secs_f64()
+            ))
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("the listener's task panicked or its runtime dropped it before it finished".to_string())
+        }
+    }
 }

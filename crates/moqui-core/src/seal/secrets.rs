@@ -705,13 +705,29 @@ fn keeper_of(factory: &ExecutionContextFactory) -> Option<Arc<Keeper>> {
 ///
 /// The server is sealed, or the store cannot be read or written.
 pub fn get(factory: &ExecutionContextFactory, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
+    read_or_make(factory, name, true)
+}
+
+/// The secret `name` as the store keeps it now, never made there: [`get`] for a reader that must not write, which
+/// only shows whether a secret is set (the listener rows of Services and ports, plans/Runtime-Config.md RC8). `None`
+/// when the store has none yet, a generated one included.
+///
+/// # Errors
+///
+/// The server is sealed, or the store cannot be read.
+pub fn stored(factory: &ExecutionContextFactory, name: &str) -> Result<Option<Zeroizing<String>>, Error> {
+    read_or_make(factory, name, false)
+}
+
+/// [`get`], making a generated secret the store does not hold only when `make`.
+fn read_or_make(factory: &ExecutionContextFactory, name: &str, make: bool) -> Result<Option<Zeroizing<String>>, Error> {
     let Some(keeper) = keeper_of(factory) else {
         return Ok(None);
     };
     let name = canonical(name);
     let generated = || {
         made(&name).filter(|_| {
-            factory
+            make && factory
                 .conf_value_files(&name)
                 .is_some_and(|found| found.value.trim().ends_with("CHANGEME"))
         })

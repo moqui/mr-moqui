@@ -429,9 +429,36 @@ pub static CATALOG: &[Unit] = &[
         .children(&[keyed("client", &["id"], Class::Live).secrets(&[("secret", Secret::Kept)])]),
     single("database-backup", Class::Live),
     single("sip-server", LISTENER).children(&[single("limits", LISTENER), single("registrar", Class::Live)]),
+    // the XMPP server's switch, domain and client ports, which the listener registry starts, stops or starts again with
+    // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
+    // next session (plans/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
+    // call. websocket-enabled is read when the routes are built (RC9 makes it a switch of its own), and s2s-port is
+    // not built
     single("xmpp-server", LISTENER)
+        .attrs(&[
+            ("enabled", LISTENERS),
+            ("domain", LISTENERS),
+            ("rooms-domain", LISTENERS),
+            ("upload-domain", LISTENERS),
+            ("port", LISTENERS),
+            ("host", LISTENERS),
+            ("tls-port", LISTENERS),
+            ("tls-host", LISTENERS),
+            ("resume-seconds", LISTENERS),
+            ("fast-token-days", LISTENERS),
+            ("turn-enabled", LISTENERS),
+            ("routed-rate", LISTENERS),
+            ("routed-burst", LISTENERS),
+            ("scram-decoy-key", LISTENERS),
+            ("pep-max-bytes", Class::Live),
+            ("block-max-jids", Class::Live),
+            ("push-max-registrations", Class::Live),
+            ("turn-per-hour", Class::Live),
+        ])
         .secrets(&[("scram-decoy-key", Secret::Generated)])
-        .children(&[single("upload", Class::Live).secrets(&[("secret", Secret::Generated)])]),
+        .children(&[single("upload", Class::Live)
+            .attrs(&[("url", LISTENERS), ("max-bytes", LISTENERS)])
+            .secrets(&[("secret", Secret::Generated)])]),
     // the TLS pair is made together at boot (conf_env::generate_secrets), not as two random values; the cluster port's
     // switch, port and address the listener registry applies while the server runs, and a member that is alone reads
     // lone-check-seconds before each read of the member table (plans/Runtime-Config.md §3.5, RC6)

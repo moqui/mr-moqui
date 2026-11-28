@@ -544,6 +544,22 @@ bind that could take the old one's place only after it closed (the same port) an
 this holds for SSH and every listener alike. On an edge node, its offer and the next link's Hello say whether it takes
 mail as the listener is now.
 
+**The XMPP server applies live** ([plan](../plans/Runtime-Config.md), RC8; [XMPP](interfaces/XMPP.md#settings)).
+`xmpp-server@enabled` starts and stops it while the server runs. Its `domain`, `rooms-domain`, `upload-domain`,
+`port`, `host`, `tls-port` and `tls-host` are what a start of it is made for: a change of any stops it and starts it
+again (new ports first), its client ports close at once, and its sessions, over TCP, direct TLS, `/xmpp-websocket` and
+an edge node's tunnels, are told `system-shutdown` 5 seconds later (at once with "end connections now"). A new domain
+gives its users new addresses (`username@<domain>`), so their apps must be set up again, and behind an edge node the
+wizard's Apply must run again. On with no domain it is a Failed row naming it, and setting the domain starts it. A client
+port that does not bind is named on the row while the other serves, and the 30-second retry opens it on the same start,
+its sessions undisturbed; a source blocked for failed sign-ins stays blocked across a new start. `resume-seconds`,
+`fast-token-days`, `turn-enabled`, `routed-rate`, `routed-burst`, `scram-decoy-key` and `upload@url` and `max-bytes`
+apply to the next session. `/xmpp-upload/` is always mounted and `/xmpp-websocket` is mounted when `websocket-enabled`
+was true at the start (it still waits for a restart); both answer 404 while XMPP is off, an upload's `OPTIONS` too. A
+client port that is not a port is left closed and named, and at the start XMPP is skipped only when every port it sets
+is busy. On an edge node the offer names its own XMPP ports (all-in-one) as they run, and the conf tunnel ports skip
+the server's own XMPP port by the running conf.
+
 **The edge node's conf tunnel ports apply live** (RC8). `edge@ssh-tunnel-port`, `edge@xmpp-port` and
 `edge@xmpp-tls-port`, with `edge@ssh-tunnel-host` and `edge@xmpp-host`, are the "Edge tunnels" row on System Home and in
 Services and ports, which lists the ports that run. Each port is a switch of its own (set to open it, empty to close it)
@@ -661,8 +677,8 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `channels/edge-limits@webhooks-per-minute`, `channels/edge-limits@webhooks-per-client-minute`, `channels/edge-limits@unverified-max-bytes`, `channels/edge-limits@unverified-waiting` | `600`, `120`, `32768`, `500` | On an edge node, for a bridge whose provider signs with a secret it does not hold (the local node checks them): the webhooks a minute it queues for the bridge and from one client address, the largest body, and how many of the bridge's may wait; past them 413 or 429 |
 | `sip-server/limits@request-rate`, `sip-server/limits@request-burst`, `sip-server/limits@max-transactions`, `sip-server/limits@max-connections`, `sip-server/limits@max-connections-per-source`, `sip-server/limits@max-connections-per-unknown-source`, `sip-server/limits@max-unknown-connections`, `sip-server/limits@unauthenticated-seconds` | `20`, `100`, `2000`, `500`, `100`, `10`, `250`, `30` | The SIP listener's flood caps: new requests a second per source and at once, the transactions past which new requests are dropped, TCP and TLS connections at once, from one source, and from one with no trunk's address, phone's binding or authenticated connection; an accepted connection on which nothing authenticated is closed after the seconds unless it is a trunk's ([SIP, Settings](interfaces/SIP.md#settings)) |
 | `sip-server/registrar@enabled`, `sip-server@domain` | `false`, empty | The registrar for desk and soft phones, off even with the SIP listeners on; the realm and domain phones register to (`sip-server@public-address`, else `moqui`, when empty) ([SIP, Registrar](interfaces/SIP.md#registrar)) |
-| `xmpp-server@enabled`, `xmpp-server@domain`, `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `false`, empty, `rooms.<domain>`, `upload.<domain>` | XMPP for local users ([XMPP](interfaces/XMPP.md)): on while its switch is true, for its domain (switched on with no domain it fails); users are `user@<domain>`, rooms `room@rooms.<domain>` |
-| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty; `/xmpp-websocket` on the HTTP listener when `true` |
+| `xmpp-server@enabled`, `xmpp-server@domain`, `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `false`, empty, `rooms.<domain>`, `upload.<domain>` | XMPP for local users ([XMPP](interfaces/XMPP.md)): on while its switch is true, for its domain (switched on with no domain it fails); users are `user@<domain>`, rooms `room@rooms.<domain>`; applies while the server runs (a new domain starts it again) |
+| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty, applied while the server runs; `/xmpp-websocket` on the HTTP listener when `true` (read at the start) |
 | `xmpp-server/upload@url`, `xmpp-server/upload@max-bytes`, `xmpp-server/upload@secret` | `https://<domain>` (with `webapp-list/webapp[webroot]@https-port`), `20971520`, generated | The HTTPS base of upload URLs (`/xmpp-upload/`), the largest upload, and the secret the URLs of chat files sent to XMPP clients are derived with |
 | `xmpp-server@resume-seconds`, `xmpp-server@fast-token-days` | `300`, `14` | How long a dropped session waits for stream resumption, and how long a FAST token lasts |
 | `xmpp-server/upload@seconds` | `300` | The longest a PUT to an upload slot may take |

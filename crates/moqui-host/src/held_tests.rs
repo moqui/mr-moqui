@@ -49,3 +49,17 @@ fn a_stop_waits_for_the_loop_then_for_its_connections() {
     assert!(asked.elapsed() < Duration::from_secs(5));
     assert_eq!(held.connections(), 0);
 }
+
+/// Two accept loops (the XMPP server's client ports): the ports are let go once both have ended.
+#[test]
+fn the_ports_are_let_go_once_every_loop_has_ended() {
+    let held = Arc::new(Held::default());
+    let (first, second) = (held.hold_loop(), held.hold_loop());
+    drop(first);
+    assert!(
+        !held.released(Duration::from_millis(10)),
+        "one loop still holds its port"
+    );
+    drop(second);
+    assert!(held.released(Duration::ZERO) && held.finished(Duration::ZERO));
+}

@@ -294,26 +294,29 @@ along with this software (see the LICENSE.md file). If not, see
             description="The base of the clone URLs shown; made from the public host name when empty" valueTypeEnumId="IsvText"
             propertyName="git-server@public-url" restartRequired="Y" sequenceNum="3120"
             operatorNote="Set moqui_conf__git_server__public_url in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+    <!-- The XMPP server's switch, domain and client ports apply while the server runs (plans/Runtime-Config.md RC8): a
+        conf reload or a set starts or stops it, or starts it again for a new domain or port (its sessions end with the
+        old one, after 5 seconds), so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.enabled" title="XMPP server" settingGroup="Protocols: chat"
             description="Whether XMPP runs for chat apps, for its domain; off by default" valueTypeEnumId="IsvText"
-            propertyName="xmpp-server@enabled" restartRequired="Y" sequenceNum="3125"
-            operatorNote="Set moqui_conf__xmpp_server__enabled=true (or false) in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="xmpp-server@enabled" sequenceNum="3125"
+            operatorNote="Set moqui_conf__xmpp_server__enabled=true (or false) in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts or stops at once, and turned off it tells its sessions to end after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.domain" title="XMPP domain" settingGroup="Protocols: chat"
             description="The domain of the users' chat addresses; XMPP that is on does not start without one" valueTypeEnumId="IsvText"
-            propertyName="xmpp-server@domain" restartRequired="Y" sequenceNum="3130"
-            operatorNote="Set moqui_conf__xmpp_server__domain in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="xmpp-server@domain" sequenceNum="3130"
+            operatorNote="Set moqui_conf__xmpp_server__domain in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; XMPP that is on starts at once, and a running one starts again for the new domain: its sessions end after 5 seconds and its users' chat addresses change with it"/>
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.port" title="XMPP port" settingGroup="Protocols: chat"
             description="The STARTTLS port for chat apps, 5222 by default; empty leaves it closed" valueTypeEnumId="IsvText"
-            propertyName="xmpp-server@port" restartRequired="Y" sequenceNum="3140"
-            operatorNote="Set moqui_conf__xmpp_server__port in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="xmpp-server@port" sequenceNum="3140"
+            operatorNote="Set moqui_conf__xmpp_server__port in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts again on the new port at once, and the old one's sessions end after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.host" title="XMPP address" settingGroup="Protocols: chat"
             description="The address the XMPP ports bind" valueTypeEnumId="IsvText"
-            propertyName="xmpp-server@host" restartRequired="Y" sequenceNum="3150"
-            operatorNote="Set moqui_conf__xmpp_server__host in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="xmpp-server@host" sequenceNum="3150"
+            operatorNote="Set moqui_conf__xmpp_server__host in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts again on the new address at once, and the old one's sessions end after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.tlsPort" title="XMPP direct TLS port" settingGroup="Protocols: chat"
             description="The direct TLS port for chat apps, 5223 by default; empty leaves it closed" valueTypeEnumId="IsvText"
-            propertyName="xmpp-server@tls-port" restartRequired="Y" sequenceNum="3160"
-            operatorNote="Set moqui_conf__xmpp_server__tls_port in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+            propertyName="xmpp-server@tls-port" sequenceNum="3160"
+            operatorNote="Set moqui_conf__xmpp_server__tls_port in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts again on the new port at once, and the old one's sessions end after 5 seconds"/>
     <moqui.server.InstanceSetting settingKey="protocol.rtc.enabled" title="Call media" settingGroup="Protocols: calls"
             description="Whether call media runs, which calls and phone calls need; off by default" valueTypeEnumId="IsvText"
             propertyName="media-server@enabled" restartRequired="Y" sequenceNum="3165"
