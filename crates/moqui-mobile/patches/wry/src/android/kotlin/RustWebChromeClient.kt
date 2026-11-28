@@ -82,8 +82,8 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
    * @see [](https://developer.android.com/reference/android/webkit/WebChromeClient.onShowCustomView
   ) */
   // MR Moqui patch (crates/moqui-mobile/patches/README.md): a page's fullscreen (a video's fullscreen button, or
-  // requestFullscreen) shows its view over the activity, in landscape, with the system bars hidden, until the page
-  // leaves it or Android's back does ([leaveFullscreen]). wry refused it (the view hidden at once).
+  // requestFullscreen) shows its view over the activity, in landscape (or the page's data-orientation, [orientFull]),
+  // with the system bars hidden, until the page leaves it or Android's back does ([leaveFullscreen]). wry refused it (the view hidden at once).
   private var fullView: View? = null
   private var fullCallback: CustomViewCallback? = null
   private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -100,11 +100,36 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     fullCallback = callback
     fullscreen = java.lang.ref.WeakReference(this)
     orientationBefore = activity.requestedOrientation
-    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    orientFull(decor)
     WindowCompat.getInsetsController(activity.window, decor).apply {
       hide(WindowInsetsCompat.Type.systemBars())
       systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
+  }
+
+  // MR Moqui patch: the orientation of a page's fullscreen. The fullscreen element of the page can ask for one with
+  // data-orientation: "portrait" (a vertical video), "auto" (the orientation before), or "landscape" (the default).
+  private fun orientFull(decor: ViewGroup) {
+    val webView = findWebView(decor)
+    if (webView == null) {
+      activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      return
+    }
+    val script = "(function(){var e=document.fullscreenElement;return e&&e.dataset?String(e.dataset.orientation||''):''})()"
+    webView.evaluateJavascript(script) { result ->
+      if (fullView == null) return@evaluateJavascript
+      activity.requestedOrientation = when (result?.trim('"')) {
+        "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        "auto" -> orientationBefore
+        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      }
+    }
+  }
+
+  private fun findWebView(view: View): WebView? {
+    if (view is RustWebView) return view
+    if (view is ViewGroup) for (i in 0 until view.childCount) findWebView(view.getChildAt(i))?.let { return it }
+    return null
   }
 
   /** MR Moqui patch: the page left its fullscreen. */
