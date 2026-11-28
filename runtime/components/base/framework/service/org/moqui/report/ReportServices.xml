@@ -71,7 +71,8 @@
     <!-- Which rows of a dataset the caller reads, as a fingerprint (crates/moqui-report/src/dataset_scope.rs): the SHA-256 of
         the documents their groups read and the row filter the dataset's policy builds for them (rowFilter, contextFilters,
         rowFilterService), written canonically. Two callers with the same scope read the same rows; nothing of the filter is
-        answered but rowFiltered, whether the policy filters rows at all. serviceDataset, and no scope, for a dataset whose
+        answered but rowFiltered, whether the dataset's definition scopes its rows to each reader (a rowFilterService or
+        contextFilters; a rowFilter alone does not), whatever the caller. serviceDataset, and no scope, for a dataset whose
         rows a service makes. CalcGrid takes it into the scope of a data sheet over the dataset, and refuses one that filters
         no row under a scoped profile (docs/tools/Database.md, CalcGrid and access profiles). -->
     <service verb="get" noun="DatasetScope" type="rust" location="moqui_core::report::get_dataset_scope">

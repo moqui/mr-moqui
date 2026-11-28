@@ -41,8 +41,8 @@ fn canonical(value: &Json) -> String {
     }
 }
 
-/// The fingerprint of the rows of dataset `id` the caller reads, and whether its policy filters them at all (a row
-/// filter that is more than "every row"): None for a service dataset, whose rows its service makes for each call.
+/// The fingerprint of the rows of dataset `id` the caller reads, and whether its policy scopes its rows to each reader
+/// ([`scopes_rows`]): None for a service dataset, whose rows its service makes for each call.
 ///
 /// # Errors
 ///
@@ -74,14 +74,22 @@ pub fn scope_of(ec: &ExecutionContext, id: &str) -> Result<Option<(String, bool)
                 let _ = write!(hex, "{byte:02x}");
                 hex
             });
-    let filtered = match &dataset.filter {
-        moqui_core::search::Query::MatchAll => false,
-        moqui_core::search::Query::Bool { all, any, none, .. } => {
-            !(all.is_empty() && any.is_empty() && none.is_empty())
-        }
-        _ => true,
-    };
+    let filtered = scopes_rows(&super::dataset_definition(ec, id)?["body"]);
     Ok(Some((hex, filtered)))
+}
+
+/// Whether a dataset's policy scopes its rows to each reader, from its definition and whatever the caller: a
+/// `rowFilterService` (a scope policy, whose answer may be every row for some callers, an administrator's) or
+/// `contextFilters` (values of the signed-in viewer). A `rowFilter` alone is the same rows for everyone, `match_all` or
+/// not, and scopes none.
+pub(crate) fn scopes_rows(body: &Json) -> bool {
+    let service = body["rowFilterService"]
+        .as_str()
+        .is_some_and(|service| !service.trim().is_empty());
+    let context = body["contextFilters"]
+        .as_array()
+        .is_some_and(|filters| !filters.is_empty());
+    service || context
 }
 
 /// `get#DatasetScope` (`datasetId`): `scope`, the fingerprint of the rows of the dataset the caller reads

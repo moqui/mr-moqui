@@ -277,8 +277,10 @@ What a person reads there is set in the authorization data, not in a document. A
   own grant of `org.moqui.report.dataset.<id>`, its documents' groups and its row filter ([The Dashboards
   app](Monitoring.md#the-dashboards-app)); the profile is not entered, and only says the dataset is offered
   (`org.moqui.calc.dataset.<id>`); the Tools app's own access offers every dataset its holder reads. Under a profile
-  whose grant has filter sets, a dataset whose policy filters no row is refused, as an offered entity no filter applies
-  to is (`get#DatasetScope` `rowFiltered`). The columns are the sheet's `columns`, else the fields the dataset declares
+  whose grant has filter sets, a dataset whose definition does not scope its rows to each reader is refused, as an
+  offered entity no filter applies to is: it needs a `rowFilterService` or `contextFilters`, and a `rowFilter` alone
+  (the same rows for everyone) is not enough (`get#DatasetScope` `rowFiltered`, decided from the definition whatever
+  the caller). The columns are the sheet's `columns`, else the fields the dataset declares
   (`get#Dataset`), else its first page's, but `_id`, `_type` and `_timestamp`; a new document keeps the columns its
   first read found in its spec, so every later read, room and the saved document have the same ones whatever documents
   a window holds, and a window with no document is a sheet of its header. A page after the first that does not read
