@@ -170,7 +170,7 @@ fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
             other_node: false,
             needs_node: false,
         }),
-        // the media node as rtc::start advertises it (E7), the address and URLs its Hello carries
+        // the media node as it advertises itself while it runs (E7), the address and TURN's URLs its Hello carries
         calls: Some(
             match moqui_core::edge::media::advert(factory).filter(|advert| !advert.media_address.is_empty()) {
                 Some(advert) => ProtoCalls {

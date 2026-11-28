@@ -577,7 +577,12 @@ fn a_restart_class_setting_is_reported_with_its_class_and_runs_no_hook() {
         .unwrap()
         .remove(0);
     assert!(matches!(outcome.class, Class::Restart(_)), "{:?}", outcome.class);
-    assert_eq!(outcome.class, conf_schema::attribute_class(&["sip-server"], "port"));
+    // an attribute the catalog does not name has its unit's class, the listeners' restart class still beside the
+    // attributes RC8 made live
+    assert_eq!(
+        outcome.class,
+        conf_schema::attribute_class(&["xmpp-server"], "websocket-enabled")
+    );
     assert!(
         outcome.note().contains("applies at the next start"),
         "{}",

@@ -707,3 +707,41 @@ fn an_xmpp_users_credential_reaches_no_address_in_the_64_of_the_hosts_own() {
         "the old one is not the host's now"
     );
 }
+
+/// A listener opened after the start (plans/Runtime-Config.md RC8, a TURN port that was busy) serves as one given at the
+/// start, with the usernames taken before it; the relay peers and limits set in place hold a new permission and a new
+/// allocation to them.
+#[test]
+fn a_listener_added_later_serves_and_the_policy_applies_in_place() {
+    let mut net = Net::new(2);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut first = net.client(5000, &user, &pass);
+    net.run(&mut [&mut first], Duration::from_secs(1));
+    assert!(first.allocated().is_some());
+    // the second listener, opened later and asked twice: served once, the username taken before allocates there too
+    let second = addr(1, 3479);
+    net.turn.add_listener(Proto::Udp, second);
+    net.turn.add_listener(Proto::Udp, second);
+    assert_eq!(net.turn.servers.len(), 2);
+    let mut config = ClientConfig::new(TurnCredentials::new(&user, &pass));
+    config.set_anonymous_username(turn_server_proto::stun::auth::Feature::Disabled);
+    let mut later = Client {
+        client: TurnClientUdp::allocate(addr(2, 5001), second, config),
+        events: Vec::new(),
+        received: Vec::new(),
+    };
+    net.run(&mut [&mut later], Duration::from_secs(1));
+    assert!(later.allocated().is_some(), "{:?}", later.events);
+    assert_eq!(net.turn.allocation_count(), 2);
+    // another media node becomes a relay peer, and the allocations in all are capped at the two there are
+    let other_node = addr(10, 10000);
+    assert!(!net.turn.peer_allowed(other_node, true, Some("LEG1")));
+    net.turn.set_policy(vec![media(), other_node], 2, 8_000);
+    assert!(net.turn.peer_allowed(other_node, true, Some("LEG1")));
+    assert!((net.turn.rate() - 1_000_000.0).abs() < f64::EPSILON);
+    let (user, pass) = credential(SECRET, "LEG2", unix_now() + 600);
+    let mut over = net.client(5002, &user, &pass);
+    net.run(&mut [&mut over], Duration::from_secs(45));
+    assert!(over.allocated().is_none(), "past the new cap: {:?}", over.events);
+    assert_eq!(net.turn.allocation_count(), 2);
+}

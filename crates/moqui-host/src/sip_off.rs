@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Phone calls when this build has no `sip` feature: nothing starts, and `sip-server@enabled` true is an error in the log. The voice services report the feature missing (`get#VoiceCapabilities` supported false).
+//! Phone calls when this build has no `sip` feature: nothing starts (the listener registry's `listeners/sip_off.rs`
+//! records its row as not built and logs a switch turned on). The voice services report the feature missing
+//! (`get#VoiceCapabilities` supported false).
 
-use std::sync::Arc;
+use std::net::SocketAddr;
 
 use moqui_core::context::ExecutionContextFactory;
-
-pub(crate) struct SipNode;
 
 /// Nothing to install: without the sip feature rustls has only aws-lc-rs.
 pub(crate) fn install_crypto() {}
@@ -27,13 +27,17 @@ pub(crate) fn install_crypto() {}
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn pairings_changed() {}
 
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Option<SipNode> {
-    if moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        "sip-server@enabled",
-    )) {
-        tracing::error!("sip-server@enabled is true but this build has no phone calls (the sip feature)");
-    }
-    moqui_core::startup::listener(factory, "SIP", moqui_core::startup::State::NotBuilt);
+/// No SIP engine runs in this build.
+pub(crate) fn address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
     None
 }
+
+/// No SIP engine runs in this build: call media's dependents, in a build with call media, find none.
+#[cfg_attr(not(feature = "rtc"), allow(dead_code))]
+pub(crate) fn running(_factory: &ExecutionContextFactory) -> bool {
+    false
+}
+
+/// No SIP engine stops in this build: call media's stop waits for none.
+#[cfg_attr(not(feature = "rtc"), allow(dead_code))]
+pub(crate) fn wait_stopped(_wait: std::time::Duration) {}

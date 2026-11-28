@@ -51,6 +51,8 @@ struct Fake {
     phase: StopPhase,
     rank: u8,
     extras: &'static [&'static str],
+    /// The listeners it runs on ([`Listener::depends_on`]).
+    runs_on: &'static [&'static str],
     live: bool,
     fatal: bool,
     overlap: bool,
@@ -67,6 +69,7 @@ impl Fake {
             phase: StopPhase::BeforeFactory,
             rank: 0,
             extras: &[],
+            runs_on: &[],
             live: true,
             fatal: false,
             overlap: false,
@@ -285,6 +288,10 @@ impl Listener for Fake {
 
     fn dependents(&self, _ctx: &Ctx) -> Vec<String> {
         vec![format!("{} tunnel", self.name)]
+    }
+
+    fn depends_on(&self) -> &'static [&'static str] {
+        self.runs_on
     }
 
     fn target(&self, bind: &u16) -> Option<Target> {
@@ -654,6 +661,40 @@ fn the_stops_of_a_pass_wait_together() {
     );
 }
 
+/// "End connections now" asked of a listener ends at once the connections of one that runs on it (SIP and TURN on call
+/// media, plans/Runtime-Config.md RC8) as it stops in the same pass; another listener keeps its grace.
+#[test]
+fn ending_a_listener_now_ends_what_runs_on_it_now() {
+    let log = log();
+    let media = Fake::new("Media", &log);
+    let leg = Fake {
+        runs_on: &["Media"],
+        ..Fake::new("Leg", &log)
+    };
+    let other = Fake::new("Other", &log);
+    media.on(1, 0);
+    leg.on(2, 0);
+    other.on(3, 0);
+    let registry = registry(&[&media, &leg, &other]);
+    boot(&registry);
+    taken(&log);
+    for fake in [&media, &leg, &other] {
+        fake.off("fake@enabled is false");
+    }
+    requested(
+        &registry,
+        ReconcileRequest {
+            cause: Cause::ConfReload,
+            end_now: vec!["Media".to_string()],
+        },
+    );
+    let stops: Vec<String> = taken(&log)
+        .into_iter()
+        .filter(|line| line.starts_with("stop "))
+        .collect();
+    assert_eq!(stops, ["stop Media 1 Now", "stop Leg 2 Now", "stop Other 3 Grace(5s)"]);
+}
+
 /// A call media listener owns the TURN row its start records: a change sets its cause, and a stop records it off.
 #[test]
 fn the_rows_a_listener_owns_follow_it() {
@@ -896,6 +937,73 @@ fn ending_now_cuts_short_a_stop_already_draining() {
     );
 }
 
+/// "End connections now" asked of a listener while it and one that runs on it drain (call media and SIP,
+/// plans/Runtime-Config.md RC8) ends both at once, as the pass that turned them off had begun their graces.
+#[test]
+fn ending_now_a_listener_draining_ends_what_runs_on_it_too() {
+    let log = log();
+    let media = Fake::new("Media", &log);
+    let leg = Fake {
+        runs_on: &["Media"],
+        ..Fake::new("Leg", &log)
+    };
+    media.on(1, 0);
+    leg.on(2, 0);
+    let registry = registry(&[&media, &leg]);
+    boot(&registry);
+    taken(&log);
+    for fake in [&media, &leg] {
+        fake.script().drain = Some(Duration::from_secs(5));
+        fake.off("fake@enabled is false");
+    }
+    let started = Instant::now();
+    let draining = {
+        let registry = registry.clone();
+        std::thread::spawn(move || reload(&registry))
+    };
+    while !lock(&log).iter().any(|event| event.starts_with("finish Media 1")) {
+        assert!(started.elapsed() < Duration::from_secs(3), "the stops began to drain");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    requested(
+        &registry,
+        ReconcileRequest {
+            cause: Cause::Request {
+                user: "operator".to_string(),
+                reason: "call media off now".to_string(),
+                selectors: Vec::new(),
+            },
+            end_now: vec!["Media".to_string()],
+        },
+    );
+    draining.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    let events = taken(&log);
+    for ended in ["now Media 1", "now Leg 2"] {
+        assert!(events.iter().any(|event| event == ended), "{ended}: {events:?}");
+    }
+    // the same when the request comes before the stop begins: a stop of a listener that runs on the one asked ends
+    let draining = Arc::new(Draining::default());
+    let ended = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&ended);
+    assert_eq!(draining.end_now(&["Media".to_string()]), 0);
+    let guard = draining.add(
+        "Leg",
+        &["Media"],
+        Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    assert_eq!(ended.load(Ordering::SeqCst), 1, "ended as its stop began");
+    assert_eq!(
+        draining.end_now(&["Media".to_string()]),
+        1,
+        "found by the name it runs on"
+    );
+    assert_eq!(draining.end_now(&["Other".to_string()]), 0);
+    drop(guard);
+}
+
 /// A request to end a listener's connections now that came before a pass running already began its stop ends it as
 /// the stop begins; once a pass has taken the request's job, the pass ends it itself and nothing is remembered.
 #[test]
@@ -909,13 +1017,13 @@ fn ending_now_asked_before_a_stop_begins_ends_it_as_it_begins() {
         })
     };
     assert_eq!(draining.end_now(&["A".to_string()]), 0, "nothing drains yet");
-    let a = draining.add("A", handle(&ended));
+    let a = draining.add("A", &[], handle(&ended));
     assert_eq!(ended.load(Ordering::SeqCst), 1, "ended as its stop began");
-    let b = draining.add("B", handle(&ended));
+    let b = draining.add("B", &[], handle(&ended));
     assert_eq!(ended.load(Ordering::SeqCst), 1, "another listener is not");
     draining.taken(&["A".to_string()]);
     drop((a, b));
-    let again = draining.add("A", handle(&ended));
+    let again = draining.add("A", &[], handle(&ended));
     assert_eq!(ended.load(Ordering::SeqCst), 1, "a job taken leaves nothing remembered");
     assert_eq!(draining.end_now(&["A".to_string()]), 1);
     assert_eq!(ended.load(Ordering::SeqCst), 2);
@@ -1788,7 +1896,9 @@ fn live_matches_the_conf_schema() {
 }
 
 /// The boot's real entries, in their fixed order and stages, stop in ServeProcess's order of before the registry:
-/// the web listeners together; XMPP, SIP, then call media; SMTP, SSH, then the cluster port. Nothing is started.
+/// the web listeners together; XMPP, SIP, call media, then TURN (its own entry since RC8, after call media, as its server
+/// stopped at the end of the media node's stop before); SMTP, SSH, then the cluster port. Nothing is started, and no
+/// entry records a row beside its own any more.
 #[test]
 fn the_boot_entries_stop_in_the_order_of_before_the_registry() {
     let context = ExecutionContextFactory::test_context();
@@ -1802,6 +1912,7 @@ fn the_boot_entries_stop_in_the_order_of_before_the_registry() {
     expected.extend([
         ("Cluster", Stage::ClusterPort),
         ("Call media", Stage::Comms),
+        ("TURN", Stage::Comms),
         ("SIP", Stage::Comms),
         ("XMPP", Stage::Comms),
         ("SMTP", Stage::Comms),
@@ -1831,7 +1942,7 @@ fn the_boot_entries_stop_in_the_order_of_before_the_registry() {
     assert_eq!(turns(StopPhase::Web), [web]);
     assert_eq!(
         turns(StopPhase::BeforeFactory),
-        [vec!["XMPP"], vec!["SIP"], vec!["Call media"]]
+        [vec!["XMPP"], vec!["SIP"], vec!["Call media"], vec!["TURN"]]
     );
     let mut after = vec![vec!["SMTP"]];
     #[cfg(feature = "ssh")]
@@ -1842,5 +1953,20 @@ fn the_boot_entries_stop_in_the_order_of_before_the_registry() {
         .iter()
         .flat_map(|entry| entry.extra_rows().iter().copied())
         .collect();
-    assert_eq!(extras, ["TURN"]);
+    assert!(extras.is_empty(), "{extras:?}");
+    // call media, TURN and SIP switch while the server runs since RC8
+    for name in ["Call media", "TURN", "SIP"] {
+        let entry = entries.iter().find(|entry| entry.name() == name).expect(name);
+        assert!(entry.live(), "{name}");
+    }
+}
+
+/// A listener of several ports is left out at boot only when each of its listeners was busy, the one port of two
+/// transports counted twice (TURN's and SIP's UDP and TCP).
+#[test]
+fn a_listener_of_several_ports_is_left_out_only_when_all_were_busy() {
+    assert!(super::all_busy(&[3478, 3478], &[3478, 5349, 3478]));
+    assert!(!super::all_busy(&[3478, 3478], &[3478, 5349]));
+    assert!(!super::all_busy(&[3478, 5349], &[3478, 3478]));
+    assert!(super::all_busy(&[], &[]));
 }

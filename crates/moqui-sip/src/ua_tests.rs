@@ -1729,3 +1729,127 @@ fn a_contact_naming_a_stream_transport_over_udp_is_refused() {
     assert!(contact_transport_differs(&request("\"Sips\" <sips:p@10.0.0.1>")));
     assert!(contact_transport_differs(&request("sip:p@10.0.0.1;transport=tls")));
 }
+
+/// Each listener binds on its own (plans/Runtime-Config.md RC8): a UDP port another socket holds is named in `failed`
+/// and the TCP listener serves; with nothing else set, the start fails naming it.
+#[tokio::test]
+async fn a_listener_that_does_not_bind_leaves_the_others_and_none_fails_the_start() {
+    let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            udp: Some(busy),
+            tcp: Some("127.0.0.1:0".parse().unwrap()),
+            realm: "moqui.test".to_string(),
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    assert!(ua.bound().udp.is_none());
+    assert!(ua.bound().tcp.is_some());
+    let failed = ua.failed();
+    assert!(
+        matches!(failed.as_slice(), [one] if one.contains(&format!("SIP UDP {busy}"))),
+        "{failed:?}"
+    );
+    ua.shutdown();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let refused = Ua::start(
+        UaConfig {
+            udp: Some(busy),
+            ..Default::default()
+        },
+        tx,
+    )
+    .await;
+    assert!(
+        matches!(&refused, Err(err) if err.contains(&format!("SIP UDP {busy}"))),
+        "{:?}",
+        refused.as_ref().err()
+    );
+}
+
+/// A busy TCP port is named at the start (plans/Runtime-Config.md RC8), as a busy UDP port is: rsipstack would bind it
+/// only when it serves it and log the failure, leaving a listener that never listens.
+#[tokio::test]
+async fn a_busy_tcp_port_is_named_and_the_udp_listener_serves() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            udp: Some("127.0.0.1:0".parse().unwrap()),
+            tcp: Some(busy),
+            realm: "moqui.test".to_string(),
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    assert!(ua.bound().udp.is_some());
+    assert_eq!(ua.bound().tcp, None);
+    let failed = ua.failed();
+    assert!(
+        matches!(failed.as_slice(), [one] if one.contains(&format!("SIP TCP {busy}"))),
+        "{failed:?}"
+    );
+    ua.shutdown();
+}
+
+/// Trunks let go as the engine is turned off while the server runs (plans/Runtime-Config.md RC8): a registered trunk's
+/// registration is removed with a REGISTER of Expires 0, answered before the wait ends, and reported unregistered.
+#[tokio::test]
+async fn trunks_let_go_are_unregistered_within_the_wait() {
+    let trunk = FakeTrunk::on("127.0.0.1").await;
+    let mut h = Harness::start().await;
+    h.ua.set_trunks(vec![trunk_config(&trunk, true)]).await;
+    let (first, from) = trunk.request(Method::Register).await;
+    trunk
+        .reply(&first, from, 401, "", &trunk.challenge("WWW-Authenticate"), "")
+        .await;
+    let (second, from) = trunk.request(Method::Register).await;
+    let contact = header_values(&second.headers, "Contact")[0].clone();
+    trunk
+        .reply(
+            &second,
+            from,
+            200,
+            "",
+            &format!("Contact: {contact};expires=60\r\n"),
+            "",
+        )
+        .await;
+    assert!(matches!(
+        h.event().await,
+        UaEvent::TrunkStatus {
+            state: TrunkState::Registered,
+            ..
+        }
+    ));
+    let ua = h.ua.clone();
+    let letting_go = tokio::spawn(async move { ua.unregister_trunks(Duration::from_secs(2)).await });
+    let (last, from) = trunk.request(Method::Register).await;
+    let expires = header_values(&last.headers, "Expires");
+    let contact = header_values(&last.headers, "Contact");
+    assert!(
+        expires.iter().any(|value| value.trim() == "0") || contact.iter().any(|value| value.contains("expires=0")),
+        "{expires:?} {contact:?}"
+    );
+    trunk.reply(&last, from, 200, "", "", "").await;
+    letting_go.await.unwrap();
+    loop {
+        match h.event().await {
+            UaEvent::TrunkStatus {
+                state: TrunkState::Unregistered,
+                ..
+            } => break,
+            UaEvent::TrunkStatus { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    h.ua.shutdown();
+}

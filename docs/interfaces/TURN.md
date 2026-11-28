@@ -9,8 +9,26 @@ Most browsers reach a call's media node on its UDP media port ([WebRTC](WebRTC.m
   [plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §6.5.
 
 Both need the `rtc` feature and a media node (`media-server@enabled`). The embedded TURN server runs while
-`media-server/turn-server@enabled` is true, on each of its ports that is not empty; ICE-TCP while `media-server@tcp-port`
-is set.
+`media-server/turn-server@enabled` is true and call media runs, on each of its ports that is not empty; ICE-TCP while
+`media-server@tcp-port` is set.
+
+Both apply while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8). TURN is a listener of its own
+(its row on System Home and in Services and ports): turned on while call media is off it is Failed, naming call media,
+and it starts in the same pass that turns call media on, since its relay peer is the media node's port and only the
+media node registers and advertises its URLs. A change of `port`, `tls-port`, `tls443-host`, `host`, `public-host`,
+`relay-ports` or `auth-secret` starts a new TURN server. When none of its ports collides with the old one's (a new
+`port`, say), it starts beside the old one and the media node registers its URLs at once, so a browser asking for ICE
+servers gets the new ones, while the old server's relays end 5 seconds later. When they collide (the same `port` with
+a new `tls-port`, `public-host`, `relay-ports` or secret), the old server stops first: its URLs go at once, its relays
+end 5 seconds later, and the new one starts then, so for about those 5 seconds this server gives browsers no TURN URL.
+"End connections now", for TURN or for call media, ends the old relays at once, also while they drain.
+`public-host` is compared as written; a name is looked up as a server starts (call media's public address when it does
+not resolve), so a name that resolves elsewhere later starts no new server. `allowed-peers`, `max-allocations` and
+`max-kbps` apply to the running server, for new permissions and allocations; `credential-hours` and `external-urls` are
+read each time ICE servers are asked for. Each listener opens on its own: one that does not bind is named on the row and
+opened on the same server by the 30-second retry, its relays undisturbed. ICE-TCP is call media's: a change of
+`media-server@tcp-port` starts call media again, ending its calls, and an ICE-TCP port that does not bind is named on
+call media's row and tried again when call media starts again.
 
 ## Settings
 

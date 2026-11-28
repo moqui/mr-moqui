@@ -2623,7 +2623,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" name="turn-server"><xs:complexType>
-                    <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the embedded TURN server is on, beside call media (plans/Runtime-Config.md 3.2).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the embedded TURN server is on (plans/Runtime-Config.md 3.2); it needs this server's call media, which it relays to and which advertises its URLs.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="port" type="port-optional" default="3478"><xs:annotation><xs:documentation>UDP and TCP; empty leaves them off.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="tls-port" type="port-optional"><xs:annotation><xs:documentation>TLS, 5349 by convention; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="tls443-host" type="xs:string"/>

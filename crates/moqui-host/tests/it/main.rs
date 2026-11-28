@@ -46,6 +46,7 @@ mod backup;
 mod cluster_notify;
 mod cluster_port;
 mod collab;
+mod comms_live;
 mod component_deploy;
 mod component_load;
 mod create_or_update_race;

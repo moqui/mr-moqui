@@ -454,33 +454,25 @@ impl Server {
         }
     }
 
-    /// The call media socket's address, when this build has the `rtc` feature and `media-server@enabled` is true.
+    /// The call media socket's address while call media runs, in a build with the `rtc` feature: it is turned on, moved
+    /// and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn rtc_address(&self) -> Option<std::net::SocketAddr> {
-        #[cfg(feature = "rtc")]
-        {
-            let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| rtc::RtcAddress::default()).0)
-        }
-        #[cfg(not(feature = "rtc"))]
-        {
-            None
-        }
+        rtc::address(self.factory.as_ref()?)
     }
 
-    /// The SIP listener's address (UDP and TCP, else TLS), when this build has the `sip` feature and `sip-server@enabled` is
-    /// true, with `sip-server@port` or `sip-server@tls-port`.
+    /// The embedded TURN server's UDP listener address (else its first stream listener's) while it runs, in a build
+    /// with the `rtc` feature: it is turned on, moved and off while the server runs (plans/Runtime-Config.md RC8).
+    #[must_use]
+    pub fn turn_address(&self) -> Option<std::net::SocketAddr> {
+        rtc::turn_address(self.factory.as_ref()?)
+    }
+
+    /// The SIP engine's listener address (UDP and TCP, else TLS) while it runs, in a build with the `sip` feature: it is
+    /// turned on, moved and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn sip_address(&self) -> Option<std::net::SocketAddr> {
-        #[cfg(feature = "sip")]
-        {
-            let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| sip::SipAddress::default()).0)
-        }
-        #[cfg(not(feature = "sip"))]
-        {
-            None
-        }
+        sip::address(self.factory.as_ref()?)
     }
 
     /// The XMPP listeners' addresses (STARTTLS, direct TLS) now, when this build has the `xmpp` feature and its XMPP

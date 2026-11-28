@@ -41,10 +41,6 @@ use moqui_lib::error::Error;
 
 use super::{panic_text, Ctx, Listener, Now, Pass, Running, Stage, StopHow, StopPhase, Wanted, LIVE_STOP_GRACE};
 
-/// How long a stop waits past its grace for the listener to report it finished; one still not finished is dropped,
-/// which ends what is left.
-const STOP_MARGIN: Duration = Duration::from_secs(2);
-
 /// What a pass that may start nothing says of a listener it would have started, and the row of one the process stop
 /// stopped.
 const STOPPING: &str = "the server is stopping";
@@ -81,6 +77,8 @@ pub(crate) trait Entry: Send {
     fn take_running(&mut self) -> Option<Box<dyn Send>>;
     fn address(&self) -> Option<SocketAddr>;
     fn info(&self, ctx: &Ctx) -> ListenerInfo;
+    /// What depends on it now ([`Listener::dependents`]); a panic there is logged and taken as nothing.
+    fn dependents(&self, ctx: &Ctx) -> Vec<String>;
     /// Tell its listener's readers what it does now ([`Listener::published`]); a panic there is logged.
     fn tell(&self, ctx: &Ctx);
 }
@@ -161,12 +159,12 @@ impl Stopping {
     }
 }
 
-/// How long after it begins a stop of `how` may take: the grace and a margin. The process stop's wait is the
-/// phase's own ([`super::Registry::stop`]).
-fn wait_for(how: StopHow) -> Duration {
+/// How long after it begins a stop of `how` may take: the grace and the listener's margin
+/// ([`Listener::stop_margin`]). The process stop's wait is the phase's own ([`super::Registry::stop`]).
+fn wait_for(how: StopHow, margin: Duration) -> Duration {
     match how {
-        StopHow::Grace(grace) => grace.saturating_add(STOP_MARGIN),
-        StopHow::Now | StopHow::Process => STOP_MARGIN,
+        StopHow::Grace(grace) => grace.saturating_add(margin),
+        StopHow::Now | StopHow::Process => margin,
     }
 }
 
@@ -294,9 +292,15 @@ impl<L: Listener> Slot<L> {
         self.record(ctx, pass, state);
     }
 
-    /// How a listener turned off in this pass stops: at once when the request named it, else with the grace.
+    /// How a listener turned off in this pass stops: at once when the request named it, or a listener it runs on
+    /// ([`Listener::depends_on`]), else with the grace.
     fn live_stop(&self, pass: &Pass) -> StopHow {
-        if pass.end_now.iter().any(|name| name == self.name()) {
+        let depends_on = self.listener.depends_on();
+        if pass
+            .end_now
+            .iter()
+            .any(|name| name == self.name() || depends_on.contains(&name.as_str()))
+        {
             StopHow::Now
         } else {
             StopHow::Grace(LIVE_STOP_GRACE)
@@ -322,11 +326,13 @@ impl<L: Listener> Slot<L> {
                 self.name()
             );
         }
-        let draining = run.end_now().map(|end_now| ctx.draining.add(self.name(), end_now));
+        let draining = run
+            .end_now()
+            .map(|end_now| ctx.draining.add(self.name(), self.listener.depends_on(), end_now));
         Stopping {
             name: self.name(),
             run: Box::new(RunOf::<L>(run)),
-            deadline: super::deadline_after(wait_for(how)),
+            deadline: super::deadline_after(wait_for(how, self.listener.stop_margin())),
             _draining: draining,
         }
     }
@@ -825,7 +831,7 @@ impl<L: Listener> Entry for Slot<L> {
         let draining = current
             .run
             .end_now()
-            .map(|end_now| ctx.draining.add(self.name(), end_now));
+            .map(|end_now| ctx.draining.add(self.name(), self.listener.depends_on(), end_now));
         Stopping {
             name: self.name(),
             run: Box::new(RunOf::<L>(current.run)),
@@ -857,6 +863,14 @@ impl<L: Listener> Entry for Slot<L> {
         if let Err(err) = self.guard("report", || self.listener.published(ctx, now)) {
             tracing::error!("The {} listener did not tell what it does: {err}", self.name());
         }
+    }
+
+    fn dependents(&self, ctx: &Ctx) -> Vec<String> {
+        self.guard("dependents", || self.listener.dependents(ctx))
+            .unwrap_or_else(|err| {
+                tracing::error!("The {} listener did not say what depends on it: {err}", self.name());
+                Vec::new()
+            })
     }
 
     fn info(&self, ctx: &Ctx) -> ListenerInfo {

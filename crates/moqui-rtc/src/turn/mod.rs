@@ -387,6 +387,38 @@ impl Turn {
         self.config.own_addresses = own;
     }
 
+    /// The relay peers and the limits from now on, a conf change applied in place (plans/Runtime-Config.md RC8): a new
+    /// permission, channel or allocation is held to them, and each allocation's data to the new rate from its next
+    /// packet. A permission or channel the server holds already keeps going until it expires (5 and 10 minutes).
+    pub fn set_policy(&mut self, allowed_peers: Vec<SocketAddr>, max_allocations: usize, max_kbps: u64) {
+        self.config.allowed_peers = allowed_peers;
+        self.config.max_allocations = max_allocations;
+        self.config.max_kbps = max_kbps;
+    }
+
+    /// A listener opened after the start (one that did not open then: plans/Runtime-Config.md RC8), served as those
+    /// given to [`Turn::new`] are, with every username taken so far that has not expired. One already served is left as
+    /// it is.
+    pub fn add_listener(&mut self, proto: Proto, addr: SocketAddr) {
+        let transport = transport_of(proto);
+        if self
+            .servers
+            .iter()
+            .any(|server| server.listen_address() == addr && server.transport() == transport)
+        {
+            return;
+        }
+        let mut server = TurnServer::new(transport, addr, self.config.realm.clone());
+        server.set_nonce_expiry_duration(Duration::from_secs(600));
+        let now_unix = unix_now();
+        for username in &self.users {
+            if let Some(leg) = leg_of(username, now_unix) {
+                server.add_user(username.clone(), self.password_of(username, leg));
+            }
+        }
+        self.servers.push(server);
+    }
+
     /// A leg refused now: revoked, or of a pairing that is not taken.
     fn is_revoked(&self, leg: &str) -> bool {
         self.revoked.contains_key(leg)

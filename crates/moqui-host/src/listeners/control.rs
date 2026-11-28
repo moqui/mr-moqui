@@ -105,8 +105,9 @@ impl ListenerControl for HostControl {
     }
 }
 
-/// Where the listener `name` binds by the running conf while it is not bound: SSH's and SMTP's host (127.0.0.1 when
-/// empty); XMPP's `xmpp-server@host`, the STARTTLS port's (every address when empty); a web listener's address as its
+/// Where the listener `name` binds by the running conf while it is not bound: SSH's, SMTP's, call media's and SIP's host
+/// (127.0.0.1 when empty), TURN's (call media's when empty); XMPP's `xmpp-server@host`, the STARTTLS port's (every
+/// address when empty); a web listener's address as its
 /// pass takes it (gRPC's own `grpc-listen-bind`, else `http-bind`, every address when empty); any other on every
 /// address, which a port held on any one address fails.
 fn conf_host(factory: &ExecutionContextFactory, bind: &ListenBind, name: &str) -> Result<String, String> {
@@ -128,6 +129,13 @@ fn conf_host(factory: &ExecutionContextFactory, bind: &ListenBind, name: &str) -
         "SMTP" => Ok(local(setting("smtp-server@listen-host"))),
         "XMPP" => Ok(match setting("xmpp-server@host") {
             host if host.is_empty() => "0.0.0.0".to_string(),
+            host => host,
+        }),
+        "Call media" => Ok(local(setting("media-server@host"))),
+        "SIP" => Ok(local(setting("sip-server@host"))),
+        // TURN binds call media's address while its own host is empty
+        "TURN" => Ok(match setting("media-server/turn-server@host") {
+            host if host.is_empty() => local(setting("media-server@host")),
             host => host,
         }),
         "HTTP" | "HTTPS" | "gRPC" => {

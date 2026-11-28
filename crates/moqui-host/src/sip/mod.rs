@@ -40,6 +40,12 @@
 //!   keys, a queue's music and ticks, ringback during a ring step or a blind transfer, hold music, a transfer's timer,
 //!   a merge's move to another room (the controls `route`, `ringback`, `connect`, `transferTimer`, `move`), and a desk
 //!   phone's REFER.
+//! - **Turned on and off while the server runs** (plans/Runtime-Config.md RC8, `listeners/sip.rs`): the listener registry
+//!   starts the engine ([`SipNode::start`]) once its settings and call media allow it, and stops it before it starts
+//!   another, since its command channel is the process's one ([`engine`]). A stop registers the node draining, refuses
+//!   a call that still comes (503) and dials, keeps the calls through the grace, then hangs each up as a hangup does and
+//!   tells the voice services each leg ended; turned off while the server runs it lets its trunks' registrations go
+//!   (Expires 0); then it lets the ports go and removes the node's row, as the process stop does.
 //! - **On an edge node** (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8, `edge.rs`, `fallback.rs`): the voice services it
 //!   calls run on the local node (delegated), its trunks come from the replicated copy, it registers no `SipNode` (the
 //!   local node keeps its row from the link's Hello), its messages and the greetings it plays cross the link's queue,
@@ -72,7 +78,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -270,9 +276,71 @@ pub(crate) fn install_crypto() {
     moqui_sip::install_crypto();
 }
 
-/// The SIP listeners' bound addresses once started, for `Server::sip_address`.
+/// The SIP engine as it runs now, per factory (plans/Runtime-Config.md RC8): its generation and listener address, for
+/// `Server::sip_address`, call media's dependents and the rows. Set by a start, cleared as its stop begins.
 #[derive(Default)]
-pub struct SipAddress(pub Mutex<Option<SocketAddr>>);
+pub(crate) struct SipSlot(Mutex<Option<(u64, Option<SocketAddr>)>>);
+
+/// The SIP engine's listener address (UDP and TCP, else TLS) while it runs.
+pub(crate) fn address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
+    lock(&factory.extension(|_| SipSlot::default()).0).and_then(|(_, address)| address)
+}
+
+/// Whether the SIP engine of `factory` runs now (and is not stopping).
+pub(crate) fn running(factory: &ExecutionContextFactory) -> bool {
+    lock(&factory.extension(|_| SipSlot::default()).0).is_some()
+}
+
+/// The next number of an engine, each start's own.
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// How long a stop waits for the engine to hang its calls up and tell the voice services, before it lets the ports go.
+const END_CALLS_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a live stop waits for its trunks' registrations to be let go (REGISTER with Expires 0).
+const UNREGISTER_WAIT: Duration = Duration::from_secs(2);
+
+/// The engines whose stop has begun and not finished, in the process, so call media stopping in the same pass waits for
+/// them: the SIP engine stops before the call media its legs are in (plans/Runtime-Config.md RC8).
+static STOPPING: Mutex<usize> = Mutex::new(0);
+static STOPPED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// An engine's stop counted in [`STOPPING`] until it drops.
+struct Stopping;
+
+impl Stopping {
+    fn count() -> Stopping {
+        *lock(&STOPPING) += 1;
+        Stopping
+    }
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let mut stopping = lock(&STOPPING);
+        *stopping = stopping.saturating_sub(1);
+        drop(stopping);
+        STOPPED.notify_all();
+    }
+}
+
+/// Wait up to `wait` for every SIP engine whose stop has begun to have finished: call media's stop does, before it
+/// closes the media its phone legs are in.
+pub(crate) fn wait_stopped(wait: Duration) {
+    let deadline = Instant::now().checked_add(wait);
+    let mut stopping = lock(&STOPPING);
+    while *stopping > 0 {
+        let left = deadline.map_or(wait, |deadline| deadline.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            tracing::warn!("Call media stops before a SIP engine whose stop began has finished");
+            return;
+        }
+        stopping = moqui_lib::sync::wait_timeout(&STOPPED, stopping, left).0;
+    }
+}
 
 /// What the engine task is given.
 enum Command {
@@ -355,46 +423,156 @@ enum Command {
     Paired(Vec<(String, String)>),
     /// E16: a pairing's setup changed (its Configure): read the pairings again now.
     ReadPairings,
+    /// The engine stops (plans/Runtime-Config.md RC8): every leg is hung up and the voice services told it ended; `done`
+    /// is answered once they have been, or a while has passed.
+    EndCalls {
+        done: std::sync::mpsc::SyncSender<()>,
+    },
 }
 
-fn engine() -> &'static Mutex<Option<UnboundedSender<Command>>> {
-    static ENGINE: OnceLock<Mutex<Option<UnboundedSender<Command>>>> = OnceLock::new();
-    ENGINE.get_or_init(|| Mutex::new(None))
+/// The engine's command channel while one runs, with its generation: a stop clears it only while it is its own, so
+/// nothing talks to a stopped engine and an engine's late stop never clears the next one's.
+fn engine() -> &'static Mutex<Option<EngineChannel>> {
+    static ENGINE: Mutex<Option<EngineChannel>> = Mutex::new(None);
+    &ENGINE
 }
 
-/// The running engine, stopped when dropped (before the factory: its last act deregisters the node).
+/// An engine's generation and its command channel.
+type EngineChannel = (u64, UnboundedSender<Command>);
+
+/// The running engine. Its stop ([`SipNode::begin_stop`]) keeps its calls through the grace on a thread of its own
+/// ([`crate::rtc::stop::GraceStop`]); dropped, it stops at once (before the factory: its last act deregisters the node).
 pub(crate) struct SipNode {
-    runtime: Option<tokio::runtime::Runtime>,
+    shared: Arc<SipShared>,
+    stop: crate::rtc::stop::GraceStop,
+    /// The listeners' bound addresses.
+    pub(crate) bound: moqui_sip::ua::Bound,
+    /// The listeners set that did not open, each with why.
+    pub(crate) failed: Vec<String>,
+}
+
+/// What a running engine and its stop share.
+struct SipShared {
+    generation: u64,
+    factory: std::sync::Weak<ExecutionContextFactory>,
+    /// It takes no new call or dial: it is stopping.
+    stopping: Arc<AtomicBool>,
+    commands: UnboundedSender<Command>,
+    running: Mutex<Option<SipRunning>>,
+}
+
+/// What a stop ends.
+struct SipRunning {
+    runtime: tokio::runtime::Runtime,
     ua: Ua,
     stop: Arc<AtomicBool>,
     register: Option<JoinHandle<()>>,
     _signal: Option<moqui_core::notify::Subscription>,
-    /// On a node that takes links (an edge node, E8, or an all-in-one node, E12), the factory whose Hello tells its
-    /// addresses, cleared when the engine stops.
-    advertised: Option<std::sync::Weak<ExecutionContextFactory>>,
+    /// On a node that takes links (an edge node, E8, or an all-in-one node, E12): its Hello tells its addresses, which
+    /// the stop clears.
+    advertised: bool,
     /// On a node that takes links, the id this member claims the trunk registration lock as, let go when it stops.
     trunk_member: Option<String>,
 }
 
-impl Drop for SipNode {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(factory) = self.advertised.take().and_then(|factory| factory.upgrade()) {
-            if let Some(member) = self.trunk_member.take() {
-                trunk_lock::release(&factory, &member);
+impl SipShared {
+    /// Leave [`SipSlot`] while it is this engine's.
+    fn leave_slot(&self) {
+        let Some(factory) = self.factory.upgrade() else {
+            return;
+        };
+        let slot = factory.extension(|_| SipSlot::default());
+        let mut now = lock(&slot.0);
+        if now.is_some_and(|(generation, _)| generation == self.generation) {
+            *now = None;
+        }
+    }
+
+    /// Stop now: the calls are hung up and the services told, the registration ends (the node's row goes), the
+    /// advert and the command channel go while they are this engine's, and the listeners and runtime stop. Once.
+    fn finish(&self, live: bool) {
+        let Some(running) = lock(&self.running).take() else {
+            return;
+        };
+        self.stopping.store(true, Ordering::Release);
+        self.leave_slot();
+        let (done, ended) = std::sync::mpsc::sync_channel(1);
+        if self.commands.send(Command::EndCalls { done }).is_ok() {
+            let _ = ended.recv_timeout(END_CALLS_WAIT + Duration::from_millis(500));
+        }
+        // turned off while the server runs, it may stay off: the trunks it registered are let go, so their providers
+        // send no more calls here; the process stop leaves them to expire, as before, for the next start to take back
+        if live {
+            running.runtime.block_on(running.ua.unregister_trunks(UNREGISTER_WAIT));
+        }
+        running.stop.store(true, Ordering::Release);
+        {
+            let mut channel = lock(engine());
+            if channel
+                .as_ref()
+                .is_some_and(|(generation, _)| *generation == self.generation)
+            {
+                *channel = None;
+            }
+        }
+        if let (true, Some(factory)) = (running.advertised, self.factory.upgrade()) {
+            if let Some(member) = &running.trunk_member {
+                trunk_lock::release(&factory, member);
             }
             moqui_core::edge::media::set_sip_advert(&factory, None);
             moqui_core::edge::media::set_sip_trunks(&factory, Vec::new());
             moqui_core::edge::media::set_sip_realms(&factory, None);
         }
-        *lock(engine()) = None;
-        self.ua.shutdown();
-        if let Some(t) = self.register.take() {
-            let _ = t.join();
+        let SipRunning {
+            runtime,
+            ua,
+            register,
+            _signal,
+            ..
+        } = running;
+        drop(_signal);
+        ua.shutdown();
+        if let Some(thread) = register {
+            let _ = thread.join();
         }
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_timeout(Duration::from_secs(2));
-        }
+        runtime.shutdown_timeout(Duration::from_secs(2));
+    }
+}
+
+impl SipNode {
+    /// Begin to stop: it takes no new call or dial from now on and registers draining, its calls go on for `grace`
+    /// (none: at once), then they are hung up and its ports let go; a `live` stop (turned off or changed while the
+    /// server runs, not the process stop) lets its trunks' registrations go too. A second begin with no grace ends the
+    /// grace now.
+    pub(crate) fn begin_stop(&mut self, grace: Option<Duration>, live: bool) {
+        let counted = (!self.stop.begun()).then(|| {
+            self.shared.stopping.store(true, Ordering::Release);
+            self.shared.leave_slot();
+            Stopping::count()
+        });
+        let shared = Arc::clone(&self.shared);
+        self.stop.begin("moqui-sip-stop", grace, move || {
+            // counted off however the finish ends, a panic included, so call media's stop does not wait for it
+            let _counted = counted;
+            shared.finish(live);
+        });
+    }
+
+    /// What ends the grace now.
+    pub(crate) fn end_now_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
+        self.stop.end_now_handle()
+    }
+
+    /// Wait up to `wait` for its stop to have ended its calls and let its ports go.
+    pub(crate) fn finished(&self, wait: Duration) -> bool {
+        self.stop.finished(wait)
+    }
+}
+
+impl Drop for SipNode {
+    fn drop(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        self.stop.end(move || shared.finish(false));
     }
 }
 
@@ -453,284 +631,257 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
     targets
 }
 
-/// Starts the SIP engine while `sip-server@enabled` is true, and records it in the startup report. One that
-/// cannot start is logged; the server starts without phone calls.
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Option<SipNode> {
-    let node = start_node(factory);
-    // a start that recorded nothing returned early on an error it logged
-    moqui_core::startup::report(factory).record_default(
-        moqui_core::startup::Section::Listener,
-        LISTENER,
-        moqui_core::startup::State::failed("see the SIP error above"),
-    );
-    node
-}
-
-fn start_node(factory: &Arc<ExecutionContextFactory>) -> Option<SipNode> {
-    use moqui_core::startup::{listener, State};
-    let settings = match settings_from(&|selector: &str| moqui_core::context::conf_env::setting_on(factory, selector)) {
-        Ok(Some(_)) if moqui_core::edge::front_refuses(factory, "sip-server@enabled", true) => {
-            listener(factory, LISTENER, State::off(moqui_core::edge::FRONT_ONLY));
-            return None;
-        }
-        Ok(Some(settings)) => settings,
-        Ok(None) => {
-            listener(factory, LISTENER, State::off("sip-server@enabled is false"));
-            return None;
-        }
-        Err(err) => {
-            tracing::error!("SIP did not start, the server starts without phone calls: {err}");
-            listener(factory, LISTENER, State::failed(err));
-            return None;
-        }
-    };
-    if let Some(busy) = crate::port_check::busy(LISTENER) {
-        listener(factory, LISTENER, State::Skipped(busy));
-        return None;
-    }
-    // each refusal below names what is missing on the SIP row as well as in the log (plans/Runtime-Config.md §3.2)
-    let refused = |why: String| {
-        tracing::error!("SIP did not start: {why}");
-        listener(factory, LISTENER, State::failed(why));
-    };
-    if lock(&factory.extension(|_| crate::rtc::RtcAddress::default()).0).is_none() {
-        refused("phone calls need this server's call media (media-server@enabled)".to_string());
-        return None;
-    }
+/// Why the SIP engine of `settings` cannot run (plans/Runtime-Config.md §3.2), when it cannot: it binds every address
+/// with no public address trunks reach, or its RTP ports are not a range.
+pub(crate) fn refusal(settings: &SipSettings) -> Option<String> {
     let bind_any = |a: Option<SocketAddr>| a.is_some_and(|a| a.ip().is_unspecified());
     if settings.public.is_none()
         && (bind_any(settings.listen) || bind_any(settings.tls) || settings.rtp_host.is_unspecified())
     {
-        refused("it binds every address; set sip-server@public-address to the one trunks reach".to_string());
-        return None;
+        return Some("it binds every address; set sip-server@public-address to the one trunks reach".to_string());
     }
-    let ports = match PortRange::parse(&settings.rtp_ports, settings.rtp_host) {
-        Ok(ports) => Arc::new(ports),
-        Err(err) => {
-            refused(err);
-            return None;
-        }
-    };
-    let tls = settings.tls.and_then(|addr| {
-        let name = settings.public.map(|p| p.to_string());
-        match tls_pair(factory.runtime_dir(), name.as_deref()) {
-            Some((cert, key)) => Some((addr, cert, key)),
-            None => {
-                tracing::error!(
-                    "SIP over TLS did not start: no certificate in runtime/cert (default or the public address)"
-                );
-                None
+    PortRange::parse(&settings.rtp_ports, settings.rtp_host).err()
+}
+
+impl SipNode {
+    /// Start the engine for `settings`, which [`refusal`] found none in, beside call media: each listener opens on its
+    /// own ([`SipNode::failed`] names one that did not, TLS with no certificate in `runtime/cert` among them).
+    ///
+    /// # Errors
+    ///
+    /// None of the listeners set opened, its RTP ports are not a range, or its runtime did not start.
+    pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, settings: &SipSettings) -> Result<SipNode, String> {
+        let ports = Arc::new(PortRange::parse(&settings.rtp_ports, settings.rtp_host)?);
+        let mut failed = Vec::new();
+        let tls = settings.tls.and_then(|addr| {
+            let name = settings.public.map(|p| p.to_string());
+            match tls_pair(factory.runtime_dir(), name.as_deref()) {
+                Some((cert, key)) => Some((addr, cert, key)),
+                None => {
+                    failed.push(format!(
+                        "sip-server@tls-port {} did not open: no certificate in runtime/cert (default or the public address)",
+                        addr.port()
+                    ));
+                    None
+                }
             }
+        });
+        if settings.listen.is_none() && tls.is_none() {
+            return Err(failed.join("; "));
         }
-    });
-    let ca_pem = settings.ca_file.as_ref().and_then(|path| match std::fs::read(path) {
-        Ok(pem) => Some(pem),
-        Err(err) => {
-            tracing::warn!(
-                "SIP: the CA file {} did not read, TLS to trunks cannot verify them: {err}",
-                path.display()
-            );
-            None
-        }
-    });
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("moqui-sip")
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            tracing::error!("SIP did not start, its runtime did not start: {err}");
-            return None;
-        }
-    };
-    let (events_tx, events) = unbounded_channel();
-    // E8, E12: a node that takes links has a paired node's trunks, calls and phones; a dedicated edge node has nothing
-    // of its own
-    let edge_settings = moqui_core::edge::settings(factory);
-    let (links, dedicated) = (edge_settings.takes_links(), edge_settings.edge_node());
-    let paired: phones::Paired = Arc::new(Mutex::new(None));
-    let config = UaConfig {
-        udp: settings.listen,
-        tcp: settings.listen,
-        tls,
-        public_host: settings.public.map(|p| p.to_string()),
-        ca_pem,
-        realm: settings.domain.clone(),
-        guard: GuardPolicy::default(),
-        limits: settings.limits,
-        user_agent: "Moqui".to_string(),
-        registrar: settings
-            .registrar
-            .map(|limits| phones::registrar_config(factory, limits, &settings.domain, dedicated, Arc::clone(&paired))),
-        trunk_ping: None,
-        tls_handshake: None,
-        resolver: None,
-    };
-    let ua = match runtime.block_on(Ua::start(config, events_tx)) {
-        Ok(ua) => ua,
-        Err(err) => {
-            tracing::error!("SIP did not start, the server starts without phone calls: {err}");
-            return None;
-        }
-    };
-    let bound = ua.bound();
-    let (commands_tx, commands) = unbounded_channel();
-    *lock(engine()) = Some(commands_tx.clone());
-    let signal = {
-        let factory = Arc::downgrade(factory);
-        let commands = commands_tx.clone();
-        let deliver = move |message: &TopicMessage| {
-            let Some(factory) = factory.upgrade() else { return };
-            if message.body.get("kind").and_then(Json::as_str) != Some("sip")
-                || !moqui_core::cluster::for_this_member(&factory, message)
-            {
-                return;
-            }
-            // E12: a paired node's control (over its link) names its ids, which the engine keys by that node
-            let mut body = message.body.clone();
-            if let Some(node) = moqui_core::edge::signal::link_node(&message.body) {
-                owners::key_ids(node, &mut body);
-            }
-            let _ = commands.send(Command::Control(body));
-        };
-        match moqui_core::notify::subscribe(RTC_SIGNAL, Arc::new(deliver)) {
-            Ok(subscription) => Some(subscription),
+        let ca_pem = settings.ca_file.as_ref().and_then(|path| match std::fs::read(path) {
+            Ok(pem) => Some(pem),
             Err(err) => {
-                tracing::error!(
-                    "SIP: the rtc-signal topic was not subscribed, calls cannot be placed: {}",
-                    err.message()
+                tracing::warn!(
+                    "SIP: the CA file {} did not read, TLS to trunks cannot verify them: {err}",
+                    path.display()
                 );
                 None
             }
-        }
-    };
-    let own = crate::rtc::own_node(factory);
-    let stop = Arc::new(AtomicBool::new(false));
-    let sip_address = bound.udp.or(bound.tcp).or(bound.tls);
-    let addresses = [
-        (
-            "sipAddress",
-            bound.udp.or(bound.tcp).map(|a| public_of(a, settings.public)),
-        ),
-        ("tlsAddress", bound.tls.map(|a| public_of(a, settings.public))),
-    ];
-    let addresses: Vec<(&'static str, String)> = addresses
-        .into_iter()
-        .filter_map(|(k, v)| v.map(|v| (k, v.to_string())))
-        .collect();
-    // a node that takes links tells its addresses in its Hello, and the local node keeps the row (E8). A dedicated edge
-    // node's registrar takes a pairing's phones in its own realm; an all-in-one node's own realm is its own. Each
-    // pairing's Hello and offer name the domain its Configure named instead (E12, E16,
-    // `moqui_core::edge::sip::pairing_realm`)
-    let advert = links.then(|| {
-        let address = |key: &str| {
-            addresses
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default()
+        });
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("moqui-sip")
+            .enable_all()
+            .build()
+            .map_err(|err| format!("its runtime did not start: {err}"))?;
+        let (events_tx, events) = unbounded_channel();
+        // E8, E12: a node that takes links has a paired node's trunks, calls and phones; a dedicated edge node has nothing
+        // of its own
+        let edge_settings = moqui_core::edge::settings(factory);
+        let (links, dedicated) = (edge_settings.takes_links(), edge_settings.edge_node());
+        let paired: phones::Paired = Arc::new(Mutex::new(None));
+        let config = UaConfig {
+            udp: settings.listen,
+            tcp: settings.listen,
+            tls,
+            public_host: settings.public.map(|p| p.to_string()),
+            ca_pem,
+            realm: settings.domain.clone(),
+            guard: GuardPolicy::default(),
+            limits: settings.limits,
+            user_agent: "Moqui".to_string(),
+            registrar: settings.registrar.map(|limits| {
+                phones::registrar_config(factory, limits, &settings.domain, dedicated, Arc::clone(&paired))
+            }),
+            trunk_ping: None,
+            tls_handshake: None,
+            resolver: None,
         };
-        moqui_core::edge::media::SipAdvert {
-            sip_address: address("sipAddress"),
-            tls_address: address("tlsAddress"),
-            domain: if dedicated {
-                settings.domain.clone()
-            } else {
-                String::new()
-            },
-            registrar: settings.registrar.is_some(),
+        // the runtime is dropped with the error, on this plain thread
+        let ua = runtime.block_on(Ua::start(config, events_tx)).map_err(|err| {
+            failed.push(err);
+            failed.join("; ")
+        })?;
+        failed.extend(ua.failed());
+        let bound = ua.bound();
+        let generation = next_generation();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (commands_tx, commands) = unbounded_channel();
+        *lock(engine()) = Some((generation, commands_tx.clone()));
+        let signal = {
+            let factory = Arc::downgrade(factory);
+            let commands = commands_tx.clone();
+            let deliver = move |message: &TopicMessage| {
+                let Some(factory) = factory.upgrade() else { return };
+                if message.body.get("kind").and_then(Json::as_str) != Some("sip")
+                    || !moqui_core::cluster::for_this_member(&factory, message)
+                {
+                    return;
+                }
+                // E12: a paired node's control (over its link) names its ids, which the engine keys by that node
+                let mut body = message.body.clone();
+                if let Some(node) = moqui_core::edge::signal::link_node(&message.body) {
+                    owners::key_ids(node, &mut body);
+                }
+                let _ = commands.send(Command::Control(body));
+            };
+            match moqui_core::notify::subscribe(RTC_SIGNAL, Arc::new(deliver)) {
+                Ok(subscription) => Some(subscription),
+                Err(err) => {
+                    tracing::error!(
+                        "SIP: the rtc-signal topic was not subscribed, calls cannot be placed: {}",
+                        err.message()
+                    );
+                    None
+                }
+            }
+        };
+        let own = crate::rtc::own_node(factory);
+        let stop = Arc::new(AtomicBool::new(false));
+        let sip_address = bound.udp.or(bound.tcp).or(bound.tls);
+        let addresses = [
+            (
+                "sipAddress",
+                bound.udp.or(bound.tcp).map(|a| public_of(a, settings.public)),
+            ),
+            ("tlsAddress", bound.tls.map(|a| public_of(a, settings.public))),
+        ];
+        let addresses: Vec<(&'static str, String)> = addresses
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k, v.to_string())))
+            .collect();
+        // a node that takes links tells its addresses in its Hello, and the local node keeps the row (E8). A dedicated edge
+        // node's registrar takes a pairing's phones in its own realm; an all-in-one node's own realm is its own. Each
+        // pairing's Hello and offer name the domain its Configure named instead (E12, E16,
+        // `moqui_core::edge::sip::pairing_realm`)
+        let advert = links.then(|| {
+            let address = |key: &str| {
+                addresses
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default()
+            };
+            moqui_core::edge::media::SipAdvert {
+                sip_address: address("sipAddress"),
+                tls_address: address("tlsAddress"),
+                domain: if dedicated {
+                    settings.domain.clone()
+                } else {
+                    String::new()
+                },
+                registrar: settings.registrar.is_some(),
+            }
+        });
+        if let Some(advert) = &advert {
+            moqui_core::edge::media::set_sip_advert(factory, Some(advert.clone()));
         }
-    });
-    if let Some(advert) = &advert {
-        moqui_core::edge::media::set_sip_advert(factory, Some(advert.clone()));
+        let engine = Engine {
+            factory: Arc::clone(factory),
+            ua: ua.clone(),
+            stopping: Arc::clone(&stopping),
+            own: own.clone(),
+            links,
+            dedicated,
+            paired,
+            registrar: settings.registrar.is_some(),
+            ports,
+            public: settings.public,
+            legs: HashMap::new(),
+            trunks: HashMap::new(),
+            policy: DialPolicy::default(),
+            max_concurrent: 0,
+            commands: commands_tx.clone(),
+            voicemail: HashMap::new(),
+            voicemail_starting: HashSet::new(),
+            ring_timers: RingTimers::default(),
+            ivr: HashMap::new(),
+            queued: HashMap::new(),
+            next_tick: 0,
+            loops: HashMap::new(),
+            next_loop: 0,
+            fallbacks: HashMap::new(),
+            forwards: HashMap::new(),
+            abandoned: HashMap::new(),
+            forward_counts: HashMap::new(),
+            trunk_lock: Arc::new(AtomicBool::new(false)),
+        };
+        runtime.spawn(engine.run(events, commands));
+        // a dedicated edge node registers no SipNode (E8); an all-in-one node registers its own (E12)
+        let register = if dedicated {
+            None
+        } else {
+            let factory = Arc::clone(factory);
+            let stop = Arc::clone(&stop);
+            let draining = Arc::clone(&stopping);
+            let rtp_ports = settings.rtp_ports.clone();
+            std::thread::Builder::new()
+                .name("moqui-sip-register".to_string())
+                .spawn(move || register_loop(&factory, &own, &addresses, &rtp_ports, &draining, &stop))
+                .ok()
+        };
+        *lock(&factory.extension(|_| SipSlot::default()).0) = Some((generation, sip_address));
+        let shared = Arc::new(SipShared {
+            generation,
+            factory: Arc::downgrade(factory),
+            stopping,
+            commands: commands_tx,
+            running: Mutex::new(Some(SipRunning {
+                runtime,
+                ua,
+                stop,
+                register,
+                _signal: signal,
+                advertised: links,
+                trunk_member: links.then(|| trunk_lock::member_id(factory)),
+            })),
+        });
+        Ok(SipNode {
+            shared,
+            stop: crate::rtc::stop::GraceStop::default(),
+            bound,
+            failed,
+        })
     }
-    let engine = Engine {
-        factory: Arc::clone(factory),
-        ua: ua.clone(),
-        own: own.clone(),
-        links,
-        dedicated,
-        paired,
-        registrar: settings.registrar.is_some(),
-        ports,
-        public: settings.public,
-        legs: HashMap::new(),
-        trunks: HashMap::new(),
-        policy: DialPolicy::default(),
-        max_concurrent: 0,
-        commands: commands_tx,
-        voicemail: HashMap::new(),
-        voicemail_starting: HashSet::new(),
-        ring_timers: RingTimers::default(),
-        ivr: HashMap::new(),
-        queued: HashMap::new(),
-        next_tick: 0,
-        loops: HashMap::new(),
-        next_loop: 0,
-        fallbacks: HashMap::new(),
-        forwards: HashMap::new(),
-        abandoned: HashMap::new(),
-        forward_counts: HashMap::new(),
-        trunk_lock: Arc::new(AtomicBool::new(false)),
-    };
-    runtime.spawn(engine.run(events, commands));
-    // a dedicated edge node registers no SipNode (E8); an all-in-one node registers its own (E12)
-    let register = if dedicated {
-        None
-    } else {
-        let factory = Arc::clone(factory);
-        let stop = Arc::clone(&stop);
-        let rtp_ports = settings.rtp_ports.clone();
-        std::thread::Builder::new()
-            .name("moqui-sip-register".to_string())
-            .spawn(move || register_loop(&factory, &own, &addresses, &rtp_ports, &stop))
-            .ok()
-    };
-    *lock(&factory.extension(|_| SipAddress::default()).0) = sip_address;
-    listener(
-        factory,
-        LISTENER,
-        State::On(
-            [("udp/tcp", bound.udp), ("tls", bound.tls)]
-                .iter()
-                .filter_map(|(k, a)| a.map(|a| format!("{k} {a}")))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
-    );
-    Some(SipNode {
-        runtime: Some(runtime),
-        ua,
-        stop,
-        register,
-        _signal: signal,
-        advertised: links.then(|| Arc::downgrade(factory)),
-        trunk_member: links.then(|| trunk_lock::member_id(factory)),
-    })
 }
 
 fn public_of(bound: SocketAddr, public: Option<IpAddr>) -> SocketAddr {
     SocketAddr::new(public.unwrap_or(bound.ip()), bound.port())
 }
 
+/// The node's registration: every [`REGISTER_EVERY`], at once when its stop begins (`draining`: the voice services place
+/// no new call on it, plans/Runtime-Config.md RC8), and last its row's removal as it stops.
 fn register_loop(
     factory: &Arc<ExecutionContextFactory>,
     own: &str,
     addresses: &[(&'static str, String)],
     rtp_ports: &str,
+    draining: &AtomicBool,
     stop: &AtomicBool,
 ) {
     let mut next = Instant::now();
+    let mut registered_draining = false;
     while !stop.load(Ordering::Acquire) {
-        if Instant::now() >= next {
-            register(factory, own, addresses, rtp_ports, false);
+        let drains = draining.load(Ordering::Acquire);
+        if Instant::now() >= next || drains != registered_draining {
+            register(factory, own, addresses, rtp_ports, drains, false);
+            registered_draining = drains;
             next = Instant::now() + REGISTER_EVERY;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(100));
     }
-    register(factory, own, addresses, rtp_ports, true);
+    register(factory, own, addresses, rtp_ports, true, true);
 }
 
 fn register(
@@ -738,11 +889,13 @@ fn register(
     own: &str,
     addresses: &[(&'static str, String)],
     rtp_ports: &str,
+    draining: bool,
     stopping: bool,
 ) {
     let mut parameters = BTreeMap::from([
         ("instanceId".to_string(), Value::string(own)),
         ("rtpPorts".to_string(), Value::string(rtp_ports)),
+        ("draining".to_string(), Value::Bool(draining)),
         ("stopping".to_string(), Value::Bool(stopping)),
     ]);
     for (key, value) in addresses {
@@ -885,6 +1038,8 @@ struct Leg {
 struct Engine {
     factory: Arc<ExecutionContextFactory>,
     ua: Ua,
+    /// The engine is stopping (plans/Runtime-Config.md RC8): a new call is refused with 503 and a dial refused.
+    stopping: Arc<AtomicBool>,
     own: String,
     /// A node that takes links (a dedicated edge node, E8, or an all-in-one node, E12): the paired node's trunks from
     /// its copy, its calls' services over its link, and its numbers' fallback while it is away (`owners.rs`).
@@ -961,7 +1116,7 @@ impl RingTimers {
 /// A pairing's setup changed on this node (its Configure, E16): the SIP engine reads the pairings' domains again now,
 /// so its registrar takes a new domain's phones at once. Nothing while no engine runs.
 pub(crate) fn pairings_changed() {
-    if let Some(engine) = lock(engine()).as_ref() {
+    if let Some((_, engine)) = lock(engine()).as_ref() {
         let _ = engine.send(Command::ReadPairings);
     }
 }
@@ -1093,6 +1248,45 @@ impl Engine {
                 tracing::warn!("SIP: {name} failed: {err}");
             }
         });
+    }
+
+    /// The engine stops (plans/Runtime-Config.md RC8): every leg is hung up as a hangup does (BYE once answered, a
+    /// refusal or CANCEL before) and the voice services are told it ended, which they take as the far end hanging up;
+    /// waited for up to [`END_CALLS_WAIT`], so they hear it before the engine goes.
+    async fn end_calls(&mut self) {
+        let legs: Vec<String> = self.legs.keys().cloned().collect();
+        let mut told = Vec::new();
+        for leg in legs {
+            self.voicemail.remove(&leg);
+            self.forget_ivr(&leg);
+            self.ring_timers.clear(&leg);
+            let Some(entry) = self.legs.remove(&leg) else {
+                continue;
+            };
+            self.ua.hangup(&leg);
+            let parameters = serde_json::json!({"callSessionId": entry.room, "callLegId": leg, "event": "ended",
+                "sipCode": null, "reasonText": "the SIP engine stopped"});
+            if edge::is_fallback(&entry.room) {
+                continue;
+            }
+            let owner = owners::owner_in(&parameters);
+            let factory = Arc::clone(&self.factory);
+            told.push(tokio::spawn(async move {
+                if let Err(err) = call_service(&factory, owner, NOTE_LEG_SERVICE, parameters).await {
+                    tracing::warn!("SIP: {NOTE_LEG_SERVICE} failed as the engine stopped: {err}");
+                }
+            }));
+        }
+        let all = async move {
+            for note in told {
+                let _ = note.await;
+            }
+        };
+        if tokio::time::timeout(END_CALLS_WAIT, all).await.is_err() {
+            tracing::warn!(
+                "SIP: the voice services were not all told of the calls the stop ended within {END_CALLS_WAIT:?}"
+            );
+        }
     }
 
     fn note_leg(&self, room: &str, leg: &str, event: &str, code: Option<u16>, reason: &str) {
@@ -1304,6 +1498,10 @@ impl Engine {
 
     async fn event(&mut self, event: UaEvent) {
         match event {
+            // the engine is stopping (plans/Runtime-Config.md RC8): a trunk or phone tries elsewhere or later
+            UaEvent::Incoming(call) if self.stopping.load(Ordering::Acquire) => {
+                let _ = call.reply.send(Decision::Reject(503));
+            }
             UaEvent::Incoming(call) if call.device.is_some() => self.incoming_device(call).await,
             UaEvent::Incoming(call) => self.incoming(call).await,
             UaEvent::Binding { change, binding } => self.binding_changed(change, &binding),
@@ -1677,6 +1875,10 @@ impl Engine {
                 });
             }
             Command::ReadPairings => {}
+            Command::EndCalls { done } => {
+                self.end_calls().await;
+                let _ = done.send(());
+            }
             Command::RingTimeout { leg, generation } => {
                 let Some(step) = self.ring_timers.fire(&leg, generation) else {
                     return;
@@ -1815,6 +2017,11 @@ impl Engine {
     fn dial(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
+        if self.stopping.load(Ordering::Acquire) {
+            tracing::warn!("SIP call {leg} refused: the SIP engine is stopping");
+            self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine is stopping");
+            return;
+        }
         if self.abandoned.get(&room).is_some_and(|at| at.elapsed() < ABANDONED_FOR) {
             tracing::warn!("SIP call {leg} refused: its call was given up");
             self.note_leg(&room, &leg, "failed", Some(480), "the call was given up");

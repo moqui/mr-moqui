@@ -185,19 +185,26 @@ const SFU_GAUGES: [&str; 6] = [
     "moqui.rtc.sfu.peer_polls",
 ];
 
+/// The factory's [`SfuGauges`], registered on its telemetry once: a media node started again while the server runs
+/// (plans/Runtime-Config.md RC8) copies into the same counters rather than register gauges again.
+struct SfuGaugesOf(Arc<SfuGauges>);
+
 impl SfuGauges {
-    /// Gauges reading these counters, on the factory's telemetry.
+    /// The factory's gauges reading these counters, on its telemetry, registered the first time.
     fn register(factory: &ExecutionContextFactory) -> Arc<Self> {
-        let gauges = Arc::new(Self::default());
-        let telemetry = moqui_core::telemetry::for_factory(factory);
-        for (index, name) in SFU_GAUGES.iter().enumerate() {
-            let weak = Arc::downgrade(&gauges);
-            telemetry.observe_gauge(name, move || {
-                let gauges = weak.upgrade()?;
-                Some(gauges.0[index].load(Ordering::Relaxed) as f64)
-            });
-        }
-        gauges
+        let slot = factory.extension(|factory| {
+            let gauges = Arc::new(Self::default());
+            let telemetry = moqui_core::telemetry::for_factory(factory);
+            for (index, name) in SFU_GAUGES.iter().enumerate() {
+                let weak = Arc::downgrade(&gauges);
+                telemetry.observe_gauge(name, move || {
+                    let gauges = weak.upgrade()?;
+                    Some(gauges.0[index].load(Ordering::Relaxed) as f64)
+                });
+            }
+            SfuGaugesOf(gauges)
+        });
+        Arc::clone(&slot.0)
     }
 
     fn copy(&self, stats: &moqui_rtc::SfuStats) {
@@ -295,6 +302,8 @@ pub(super) fn run(
             Err(_) => tracing::error!("call media driver turn panicked; going on"),
         }
     }
+    // the gauges outlive this driver (one set a factory): they read nothing while no media node runs
+    gauges.copy(&moqui_rtc::SfuStats::default());
     tracing::info!("Call media stopped");
 }
 

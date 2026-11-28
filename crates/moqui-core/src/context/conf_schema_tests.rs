@@ -193,6 +193,71 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
     assert_eq!(upload.attr_class("seconds"), super::Class::Live);
 }
 
+/// Call media's, TURN's and the SIP engine's settings apply while the server runs (plans/Runtime-Config.md RC8): each the
+/// listener registry starts again or applies in place goes through the listeners' hook; what the services read at each
+/// call (cascading, TURN's credential hours and external servers, a local node's caps on its edge node's blocks) is
+/// live; an attribute the catalog does not name still waits for a restart.
+#[test]
+fn the_call_media_turn_and_sip_settings_apply_through_the_listeners_hook() {
+    use super::{attribute_class, Class, LISTENERS};
+    let media = unit(&["media-server"]).expect("the media-server unit");
+    for setting in ["enabled", "port", "host", "tcp-port", "public-address"] {
+        assert_eq!(media.attr_class(setting), LISTENERS, "{setting}");
+    }
+    assert_eq!(media.attr_class("cascade-enabled"), Class::Live);
+    assert!(matches!(media.attr_class("not-an-attribute"), Class::Restart(_)));
+    let turn = ["media-server", "turn-server"];
+    for setting in [
+        "enabled",
+        "port",
+        "tls-port",
+        "tls443-host",
+        "host",
+        "public-host",
+        "relay-ports",
+        "auth-secret",
+        "max-allocations",
+        "max-kbps",
+        "allowed-peers",
+    ] {
+        assert_eq!(attribute_class(&turn, setting), LISTENERS, "{setting}");
+    }
+    for setting in ["credential-hours", "external-urls"] {
+        assert_eq!(attribute_class(&turn, setting), Class::Live, "{setting}");
+    }
+    let sip = unit(&["sip-server"]).expect("the sip-server unit");
+    for setting in [
+        "enabled",
+        "port",
+        "host",
+        "tls-port",
+        "tls-host",
+        "tls-ca-file",
+        "rtp-ports",
+        "rtp-host",
+        "public-address",
+        "domain",
+    ] {
+        assert_eq!(sip.attr_class(setting), LISTENERS, "{setting}");
+    }
+    assert!(matches!(sip.attr_class("not-an-attribute"), Class::Restart(_)));
+    let limits = ["sip-server", "limits"];
+    for setting in ["request-rate", "max-connections", "unauthenticated-seconds"] {
+        assert_eq!(attribute_class(&limits, setting), LISTENERS, "{setting}");
+    }
+    for setting in ["edge-blocks-per-hour", "edge-alerts-per-hour"] {
+        assert_eq!(attribute_class(&limits, setting), Class::Live, "{setting}");
+    }
+    // the registrar is the user agent's, made at its start: no longer read live
+    for setting in ["enabled", "min-expires", "nat-expires"] {
+        assert_eq!(
+            attribute_class(&["sip-server", "registrar"], setting),
+            LISTENERS,
+            "{setting}"
+        );
+    }
+}
+
 /// `attribute_class` walks the catalog as the reload's diff does: a keyed unit's own class, an attribute's class in
 /// its unit, the nearest unit's class for an element no unit names, and a component's class at the top.
 #[test]
