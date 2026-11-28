@@ -38,7 +38,7 @@ const viewOnlyAuthz = [
     "TOOLS_APP_ADMIN", "SYSTEM_APP_ADMIN", "MOQUI_API_ADMIN", "EntitySyncServicesADMIN", "SystemMessageServicesADMIN",
     "ResourceCommandServicesADMIN",
     "GitRepositoriesADMIN", "REPORT_GIT_SYNC_ADMIN", "REPORT_CONTACT_ADMIN", "TOOLS_DATABASE_LOAD_ADMIN", "AIDE_PROJECTS_ADMIN",
-    "MAPS_ADMIN_ADMIN",
+    "MAPS_ADMIN_ADMIN", "AdminListenerServicesADMIN",
 ]
 // ended for ADMIN (data/DemoSecurityData.xml)
 const endedPermissions = [
@@ -199,6 +199,9 @@ const permittedRows = [
         { name: "org.moqui.impl.EntitySyncServices.put#EntitySyncData", type: "AT_SERVICE", action: "all", allowed: false },
         { name: "org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage", type: "AT_SERVICE", action: "all",
             allowed: false },
+        // the listeners are seen, not switched
+        { name: "org.moqui.admin.ListenerServices.get#Listeners", type: "AT_SERVICE", action: "view", allowed: true },
+        { name: "org.moqui.admin.ListenerServices.set#Listener", type: "AT_SERVICE", action: "update", allowed: false },
         // reports stay editable
         { name: "component://tools/screen/Dashboards.xml", type: "AT_XML_SCREEN", action: "update", allowed: true },
 ].map((row) => ({ ...row, can: row.allowed ? "can" : "cannot" }))
