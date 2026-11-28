@@ -844,6 +844,10 @@ pub struct Recorder<'a> {
 /// The caller's compaction of a request over the context window: a smaller request, or `None` to give up.
 pub type CompactHook<'a> = &'a mut dyn FnMut(&ModelRequest) -> Option<ModelRequest>;
 
+/// The caller's lend of its script engine for a step that may run a nested script ([`CallOptions::lend`]): it runs the
+/// step it is given, with the engine lent.
+pub type LendHook<'a> = &'a mut dyn FnMut(&mut dyn FnMut());
+
 /// How a call is made, besides the request.
 pub struct CallOptions<'a> {
     pub source: CallSource,
@@ -861,6 +865,10 @@ pub struct CallOptions<'a> {
     /// A context overflow goes here once; a request it returns is sent instead.
     pub compact: Option<CompactHook<'a>>,
     pub recorder: Option<Recorder<'a>>,
+    /// For a caller on a script engine that it must lend for a step that may run a nested script (`ec.llm.stream`, a
+    /// leaf host method that calls back): the steps that reach entities, the quota's admission and release and the
+    /// `LlmCall` row, run inside it. Without it they run as they are.
+    pub lend: Option<LendHook<'a>>,
     /// The idle limit, else the endpoint's `idle-timeout`.
     pub idle: Option<Duration>,
     /// Attempts for a retryable error, the first included.
@@ -889,6 +897,7 @@ impl<'a> CallOptions<'a> {
             length_retry: true,
             compact: None,
             recorder: None,
+            lend: None,
             idle: None,
             max_attempts: classify::MAX_ATTEMPTS,
             quota: None,
@@ -900,6 +909,26 @@ impl<'a> CallOptions<'a> {
         if let Some(sink) = self.sink.as_mut() {
             sink(signal);
         }
+    }
+
+    /// `step`, inside [`Self::lend`] when there is one; `None` when the lend did not see it to its end (it panicked,
+    /// or the engine could not be lent: the hook keeps why).
+    fn nested<R>(&mut self, step: impl FnOnce(&Self) -> R) -> Option<R> {
+        let Some(lend) = self.lend.take() else {
+            return Some(step(self));
+        };
+        let mut step = Some(step);
+        let mut out = None;
+        {
+            let this = &*self;
+            lend(&mut || {
+                if let Some(step) = step.take() {
+                    out = Some(step(this));
+                }
+            });
+        }
+        self.lend = Some(lend);
+        out
     }
 }
 
@@ -1189,7 +1218,15 @@ fn exchange(
     let mut first_token: Option<i64> = None;
     let mut http_status = None;
     // admitted against the quotas first; the reservation is held until this attempt's row is written
-    let reservation = match admit_attempt(target, request, options) {
+    let admitted = options
+        .nested(|options| admit_attempt(target, request, options))
+        .unwrap_or_else(|| {
+            Err(ProviderError::new(
+                ErrorClass::BadRequest,
+                format!("the quota of the call to model {} was not checked", target.model.id),
+            ))
+        });
+    let reservation = match admitted {
         Ok(reservation) => reservation,
         Err(refusal) => {
             let mut reply = Reply::empty();
@@ -1462,13 +1499,21 @@ fn exchange(
     if log_content && record.response_json.is_none() {
         record.response_json = Some(events_log.into_json());
     }
-    if let Some(recorder) = &options.recorder {
-        match recorder.llm.record_call(recorder.facade, target, &record) {
-            Ok(call_id) => reply.call_ids.push(call_id),
-            Err(error) => tracing::error!("the call to model {} was not logged: {error}", target.model.id),
-        }
+    // the row and the reservation's release reach entities: in the caller's lend, if it has one
+    let recorded = options.nested(|options| {
+        let call_id = options
+            .recorder
+            .as_ref()
+            .map(|recorder| recorder.llm.record_call(recorder.facade, target, &record));
+        drop(reservation);
+        call_id
+    });
+    match recorded {
+        Some(Some(Ok(call_id))) => reply.call_ids.push(call_id),
+        Some(Some(Err(error))) => tracing::error!("the call to model {} was not logged: {error}", target.model.id),
+        Some(None) => {}
+        None => tracing::error!("the call to model {} was not logged: the lend failed", target.model.id),
     }
-    drop(reservation);
     reply
 }
 

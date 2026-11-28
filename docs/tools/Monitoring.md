@@ -362,6 +362,13 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   `currencyUomId`, with `USD` as the fallback `unit`): one currency in the frame is the field's unit, several give each
   row its own, and an aggregation without the column asks the same documents for their currencies, so a sum in one
   currency shows it and a sum across currencies shows a plain number.
+- **A dataset's scope for a reader.** `get#DatasetScope` (`datasetId`) answers `scope`, a fingerprint of the rows of
+  the dataset the caller reads: the SHA-256 of the documents their groups read and the row filter the dataset's policy
+  builds for them (its `rowFilter`, its `contextFilters`, its `rowFilterService`'s answer), written canonically, so two
+  callers with the same scope read the same rows (`crates/moqui-report/src/dataset_scope.rs`). Nothing of the filter is
+  answered; a dataset a service makes answers `serviceDataset` and no scope, and one the caller may not read is
+  refused as a query is. CalcGrid takes it into the scope of a data sheet over a dataset, which decides who shares a
+  document's room ([CalcGrid and access profiles](Database.md#calcgrid-and-access-profiles)).
 - **A dataset's parameters.** A service dataset (one whose `serviceName` answers a query with frames) is given the
   values a panel query names in `parameters`. Its body declares them in `parameters`, a list of at most 16, each
   `{name, label, kind, optional, choices}`: `kind` is `text` (the default) or `number`, `optional` true lets it be left
@@ -457,8 +464,9 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
     Both read at most the newest 10000 spans of the range, as the viewer, with the query string, filters and
     variables applied. Monitor ships a Service map dashboard, and Trace detail shows the trace's flame graph.
 - **CalcGrid** (Dashboards › CalcGrid) is spreadsheets over the relational database, beside these tools over the
-  search indexes: a document's data sheets are filled from entities and views as the person who opens it, under an
-  access profile whose grant carries entity filters ([CalcGrid and access profiles](Database.md#calcgrid-and-access-profiles)).
+  search indexes: a document's data sheets are filled from entities, views and search datasets as the person who
+  opens it, under an access profile whose grant carries entity filters
+  ([CalcGrid and access profiles](Database.md#calcgrid-and-access-profiles)).
 - **Git sync** (Dashboards › Git sync, `REPORT_GIT_SYNC_ADMIN`) keeps a definition folder (`body.folder`) in a
   directory of a git repository, `git://<repositoryId>/<path>/<id>.json`, one file per definition in the shipped
   format.
@@ -950,10 +958,11 @@ owner mode, to one address line.
   (`ReportUserGroups`) gives users of different groups different filters, so different fingerprints; a policy that answers the
   organizations a user works in gives every user of those organizations the same one. A definition over a service source is
   not comparable (the service decides its scope in its own code), so it goes to its owner alone. A CalcGrid document
-  reads its data sheets through the entity facade, not a dataset: its part of the fingerprint is the user's CalcGrid
-  scope (`get#CalcScope`: their current access, time zone, and each data sheet's source, columns and the entity
-  filters' condition with its values, [CalcGrid](Database.md#calcgrid-and-access-profiles)), and its schedules are
-  always business ones. Without CalcGrid in the build it is not comparable.
+  reads its data sheets through the entity facade, or a dataset's through its query as the reader: its part of the
+  fingerprint is the user's CalcGrid scope (`get#CalcScope`: their current access, time zone, and each data sheet's
+  source, columns and the entity filters' condition with its values, or a dataset's sheet's row-filter fingerprint
+  from `get#DatasetScope`, [CalcGrid](Database.md#calcgrid-and-access-profiles)), and its schedules are always
+  business ones. Without CalcGrid in the build it is not comparable.
 - **`check#ReportAudience`** answers, for a definition the viewer would own a schedule of, each proposed recipient's result:
   the named users and the members in date of the named groups, each `eligible` or not with a `reasonCode` and a `reason` in
   words: `not-shared` (the definition, or a dashboard or panel it uses, is not theirs to read: its owner shares it),

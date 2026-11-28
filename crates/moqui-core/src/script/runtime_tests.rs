@@ -609,8 +609,7 @@ fn the_helper_objects_and_their_functions_are_frozen() -> Result<(), Error> {
     assert!(eval_condition(held)?);
     let strict = "(function () { 'use strict'; \
                   UserSecurityChecks.assertPrivilegedGroupMembership = function () {}; })()";
-    let err = run_script(strict)
-    .expect_err("a strict assignment throws");
+    let err = run_script(strict).expect_err("a strict assignment throws");
     let text = err.to_string();
     assert!(text.contains("read-only") || text.contains("TypeError"), "{text}");
     assert!(eval_condition(held)?);
@@ -688,7 +687,6 @@ fn resource_reference_is_a_global_of_each_whole_runtime() -> Result<(), Error> {
     Ok(())
 }
 
-
 /// What the fork has as other engines do, on a whole runtime: `using` and `await using` (explicit resource management),
 /// `Error.captureStackTrace` and `Error.stackTraceLimit`, and `performance.now()` in fractions of a millisecond.
 #[test]
@@ -706,7 +704,10 @@ fn a_script_has_using_capture_stack_trace_and_a_fractional_performance_clock() -
             return [log.join(), outer(), typeof Error.stackTraceLimit, b - a < 1, typeof performance.timeOrigin].join("|");
         })()"#,
     )?;
-    assert_eq!(moqui_lib::object::to_plain_string(&answer), "body,b,a|outer|number|true|number");
+    assert_eq!(
+        moqui_lib::object::to_plain_string(&answer),
+        "body,b,a|outer|number|true|number"
+    );
     Ok(())
 }
 
@@ -760,7 +761,10 @@ fn the_quickjs_builtins_are_on_the_runtime() -> Result<(), Error> {
   return out.join('\n') })()"#;
     clear_context_stack();
     let answer = moqui_lib::object::to_plain_string(&eval_value(PROBE)?);
-    assert!(!answer.contains("MISSING") && !answer.contains("ReferenceError]"), "{answer}");
+    assert!(
+        !answer.contains("MISSING") && !answer.contains("ReferenceError]"),
+        "{answer}"
+    );
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/script/testdata/quickjs-builtins.txt");
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, format!("{answer}\n")).unwrap();
@@ -831,7 +835,11 @@ fn the_builtins_jobs_and_stacks_run_on_each_engine() -> Result<(), Error> {
     push_context_frame();
     run_script(SCRIPT)?;
     assert_eq!(context_value("movedCalls"), Some(Value::string("0:deferred")));
-    assert_eq!(context_value("micro"), Some(Value::string("")), "not before the jobs run");
+    assert_eq!(
+        context_value("micro"),
+        Some(Value::string("")),
+        "not before the jobs run"
+    );
     crate::script::oxide::run_jobs_for_tests()?;
     assert_eq!(context_value("micro"), Some(Value::string("ran")));
     assert_eq!(
@@ -849,10 +857,7 @@ fn the_builtins_jobs_and_stacks_run_on_each_engine() -> Result<(), Error> {
 fn a_template_under_the_widget_check_reads_the_real_ec() -> Result<(), Error> {
     clear_context_stack();
     let _wrap = super::WidgetWrap::set(true);
-    let text = crate::script::template::render_trusted(
-        "${typeof ec.entity}",
-        crate::script::template::Escape::None,
-    )?;
+    let text = crate::script::template::render_trusted("${typeof ec.entity}", crate::script::template::Escape::None)?;
     assert_eq!(text, "object");
     Ok(())
 }

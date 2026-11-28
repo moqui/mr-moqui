@@ -549,5 +549,8 @@ fn a_default_property_in_a_later_conf_reaches_the_refusal() {
     super::merge_conf(&base, &over);
     assert_eq!(base.children_named("default-property").len(), 2);
     let err = super::super::conf_env::refuse_retired(&base).unwrap_err().to_string();
-    assert!(err.contains("webapp_http_port") && err.contains("entity_ds_host"), "{err}");
+    assert!(
+        err.contains("webapp_http_port") && err.contains("entity_ds_host"),
+        "{err}"
+    );
 }

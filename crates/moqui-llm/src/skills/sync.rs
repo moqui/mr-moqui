@@ -258,7 +258,10 @@ pub fn sync_skills(facade: &EntityFacade, read: &ReadSkills) -> Result<SyncRepor
     let rows = quietly(|| {
         facade
             .find(SKILL)?
-            .condition(moqui_db::sql::Condition::like("sourceLocation", Value::string("component://%")))
+            .condition(moqui_db::sql::Condition::like(
+                "sourceLocation",
+                Value::string("component://%"),
+            ))
             .condition(moqui_db::sql::Condition::is_null("ownerUserId"))
             .disable_authz()
             .list()

@@ -39,6 +39,7 @@ mod agent_eval;
 mod agent_members;
 mod agent_remote;
 mod agent_screens;
+mod agentws;
 mod assist;
 mod authz_revocation;
 mod backup;
@@ -50,7 +51,6 @@ mod component_load;
 mod create_or_update_race;
 mod database_external;
 mod database_jobs;
-mod etl_runs;
 mod devaide;
 mod devaide_group;
 #[cfg(all(feature = "rtc", feature = "sip"))]
@@ -69,14 +69,15 @@ mod edge_mail;
 mod edge_pass;
 mod edge_pool;
 mod edge_pool_work;
+mod edge_setup;
 #[cfg(feature = "sip")]
 mod edge_sip;
-mod edge_setup;
 mod edge_web;
 mod edge_work;
 mod edge_xmpp;
 mod entity_cache;
 mod entity_db;
+mod etl_runs;
 mod factory_restart;
 mod field_rw;
 mod gate1;
@@ -118,17 +119,17 @@ mod root_hosts;
 #[cfg(feature = "rtc")]
 mod rtc;
 mod screen_stream;
-#[cfg(feature = "sip")]
-mod sip;
+mod sealed_start;
 mod search;
 mod search_logs_postgres;
 mod search_opensearch;
 mod search_replica;
 mod search_semantic;
-mod sealed_start;
 mod second_factor_codes;
 mod server_restart;
 mod sim_steps;
+#[cfg(feature = "sip")]
+mod sip;
 mod smtp;
 mod ssh;
 mod sso;

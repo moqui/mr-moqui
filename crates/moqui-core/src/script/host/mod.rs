@@ -29,15 +29,16 @@ use moqui_lib::object::{HostObject, Value};
 
 mod archive;
 mod cache;
-mod context;
 pub(crate) mod conditions;
-pub(crate) mod list_iterator;
+mod context;
 mod ec_web;
 mod edi;
-pub(crate) mod error_info;
 pub(crate) mod entities;
+pub(crate) mod error_info;
 mod files;
+pub(crate) mod globals;
 mod l10n;
+pub(crate) mod list_iterator;
 mod logger;
 mod message;
 mod native_tools;
@@ -46,7 +47,6 @@ mod pass;
 mod screen;
 mod search;
 mod service;
-pub(crate) mod globals;
 mod sftp;
 mod sri;
 mod theme;
@@ -59,9 +59,9 @@ mod utilities;
 mod web;
 
 pub(crate) use l10n::rounding_strategy_named;
-pub use upload::{bytes_upload, text_upload};
 #[cfg(test)]
 pub(crate) use sri::{HOLD_EXPECTED as SRI_HOLD_EXPECTED, HOLD_SCRIPT as SRI_HOLD_SCRIPT};
+pub use upload::{bytes_upload, text_upload};
 
 /// How the binder converts one argument. A required kind counts toward the function's `length` and a call with fewer
 /// arguments throws `Error calling function with N argument(s) while M where expected`, as QuickJS's typed functions

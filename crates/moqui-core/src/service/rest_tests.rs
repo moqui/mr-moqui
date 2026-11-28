@@ -466,7 +466,11 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
     create(
         &facade,
         "moqui.entity.sync.EntitySync",
-        &[("entitySyncId", "S1"), ("targetUsername", "partner"), ("targetPassword", "sync-secret")],
+        &[
+            ("entitySyncId", "S1"),
+            ("targetUsername", "partner"),
+            ("targetPassword", "sync-secret"),
+        ],
     );
     create(&facade, "moqui.entity.sync.EntitySync", &[("entitySyncId", "S2")]);
 
@@ -503,7 +507,10 @@ fn entity_resources_answer_encrypted_fields_as_set_and_read_a_page_at_most() {
     assert_eq!(rows.len(), 100, "pageNoLimit is not taken from a request");
 
     let mut audit = BTreeMap::new();
-    audit.insert("changedEntityName".to_string(), Value::string("moqui.security.UserAccount"));
+    audit.insert(
+        "changedEntityName".to_string(),
+        Value::string("moqui.security.UserAccount"),
+    );
     let err = run(&["enc", "audit"], "post", &audit).unwrap_err();
     assert_eq!(
         crate::context::ErrorKind::of(&err),

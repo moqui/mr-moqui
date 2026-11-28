@@ -106,7 +106,11 @@ fn run_one(
 ) -> i32 {
     let transport = HttpTransport::new(server, job_run_id, token);
     // a step user gets a home of its own beside the workspace, never the runner's (root's)
-    let env = if step_user.is_some() { job_home(&workspace) } else { step_home(&workspace) };
+    let env = if step_user.is_some() {
+        job_home(&workspace)
+    } else {
+        step_home(&workspace)
+    };
     let options = Options {
         env,
         workspace,
@@ -127,11 +131,16 @@ fn run_one(
 fn runner_token(args: &[String]) -> Result<(String, Option<PathBuf>), Error> {
     let file = option(args, "--token-file").or_else(|| env("MOQUI_CI_RUNNER_TOKEN_FILE").ok());
     if let Some(file) = file {
-        let text = std::fs::read_to_string(&file)
-            .map_err(|err| Error::new(format!("moqui ci-run poll: cannot read the runner token file {file}: {err}")))?;
+        let text = std::fs::read_to_string(&file).map_err(|err| {
+            Error::new(format!(
+                "moqui ci-run poll: cannot read the runner token file {file}: {err}"
+            ))
+        })?;
         let token = text.trim().to_string();
         if token.is_empty() {
-            return Err(Error::new(format!("moqui ci-run poll: the runner token file {file} is empty")));
+            return Err(Error::new(format!(
+                "moqui ci-run poll: the runner token file {file} is empty"
+            )));
         }
         return Ok((token, Some(PathBuf::from(file))));
     }
@@ -148,7 +157,9 @@ fn runner_token(args: &[String]) -> Result<(String, Option<PathBuf>), Error> {
 /// a crash leaves the old token or the new one, never part of one.
 fn write_token_file(path: &Path, token: &str) -> std::io::Result<()> {
     use std::io::Write as _;
-    let name = path.file_name().map_or_else(|| "token".into(), |name| name.to_string_lossy().into_owned());
+    let name = path
+        .file_name()
+        .map_or_else(|| "token".into(), |name| name.to_string_lossy().into_owned());
     let fresh = path.with_file_name(format!(".{name}.new"));
     let _ = std::fs::remove_file(&fresh);
     let mut options = std::fs::OpenOptions::new();
@@ -168,7 +179,13 @@ fn write_token_file(path: &Path, token: &str) -> std::io::Result<()> {
 /// After a claim's answer, rotate the runner token once its `rotateAfter` has passed: the new token is written to the
 /// token file and used from then on. With no file the token cannot be kept, so the runner says when it expires instead
 /// (once). A failed rotation is said and tried again after the next claim; the old token is good until it expires.
-fn rotate_when_due(server: &str, answer: &serde_json::Value, token: &mut String, file: Option<&Path>, warned: &mut bool) {
+fn rotate_when_due(
+    server: &str,
+    answer: &serde_json::Value,
+    token: &mut String,
+    file: Option<&Path>,
+    warned: &mut bool,
+) {
     let Some(after) = answer["rotateAfter"].as_i64() else {
         return;
     };
@@ -351,7 +368,9 @@ pub(crate) fn dispatch(args: &[String]) -> Result<i32, Error> {
             let (mut runner_token, token_file) = runner_token(args)?;
             let mut warned = false;
             let step_user = match option(args, "--step-user") {
-                Some(name) => Some(runner::step_user(&name).map_err(|why| Error::new(format!("moqui ci-run poll: {why}")))?),
+                Some(name) => {
+                    Some(runner::step_user(&name).map_err(|why| Error::new(format!("moqui ci-run poll: {why}")))?)
+                }
                 None => None,
             };
             let passed = pass_env(args);

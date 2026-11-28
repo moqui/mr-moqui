@@ -858,7 +858,11 @@ fn an_anonymous_tarpit_lock_is_the_client_addresss() {
         result.err().map(|err| err.kind())
     };
     assert_eq!(hit("203.0.113.5"), None);
-    assert_eq!(hit("203.0.113.5"), None, "the second hit passes the limit and sets the lock");
+    assert_eq!(
+        hit("203.0.113.5"),
+        None,
+        "the second hit passes the limit and sets the lock"
+    );
     assert_eq!(hit("203.0.113.5"), Some(crate::context::ErrorKind::Tarpit));
     assert_eq!(hit("203.0.113.6"), None, "another client is not locked");
 }

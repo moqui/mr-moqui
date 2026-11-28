@@ -1140,10 +1140,22 @@ mod tests {
         let (tests, resolved) = tests_of(filters.as_object().unwrap(), &now);
         let parameters = find_parameters(&tests);
         let has = |key: &str, value: &str| parameters.iter().any(|(k, v)| k == key && v == value);
-        assert!(has("fromDate_from", "2026-10-14 14:30") && has("fromDate_thru", "2026-10-21 14:30"), "{parameters:?}");
-        assert!(has("thruDate_from", "2026-10-20 00:00") && has("thruDate_thru", "2026-10-20 23:59:59"), "{parameters:?}");
-        assert!(has("statusId", "Open"), "a value that is no date stays a value: {parameters:?}");
-        assert_eq!(resolved.get("fromDate").map(String::as_str), Some("2026-10-14 14:30 thru 2026-10-21 14:30"));
+        assert!(
+            has("fromDate_from", "2026-10-14 14:30") && has("fromDate_thru", "2026-10-21 14:30"),
+            "{parameters:?}"
+        );
+        assert!(
+            has("thruDate_from", "2026-10-20 00:00") && has("thruDate_thru", "2026-10-20 23:59:59"),
+            "{parameters:?}"
+        );
+        assert!(
+            has("statusId", "Open"),
+            "a value that is no date stays a value: {parameters:?}"
+        );
+        assert_eq!(
+            resolved.get("fromDate").map(String::as_str),
+            Some("2026-10-14 14:30 thru 2026-10-21 14:30")
+        );
     }
 
     #[test]
@@ -1151,7 +1163,13 @@ mod tests {
         let filters = json!({"initialRequest": "/agent-eval-chart/"});
         let hint = whole_value_hint(filters.as_object().unwrap()).unwrap();
         assert!(hint.contains("\"/agent-eval-chart/%\" begins with it"), "{hint}");
-        for written in [json!({"userGroupId": "AGENT_EVAL_NONE"}), json!({"name": "acme%"}), json!({"orderDate": ">=2026-01-01"}), json!({"statusId": ["A", "B"]}), json!({"fromDate": "today"})] {
+        for written in [
+            json!({"userGroupId": "AGENT_EVAL_NONE"}),
+            json!({"name": "acme%"}),
+            json!({"orderDate": ">=2026-01-01"}),
+            json!({"statusId": ["A", "B"]}),
+            json!({"fromDate": "today"}),
+        ] {
             assert_eq!(whole_value_hint(written.as_object().unwrap()), None, "{written}");
         }
     }

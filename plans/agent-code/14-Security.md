@@ -30,6 +30,10 @@ the machine. MR Moqui cannot. This file lists every gate.
   instance the admin sets it to `true`. It is the switch for all of Agent Code, not the socket alone: the REST resources
   (`/rest/s1/code/*`) and the MCP tools (`code_thread_send` and the others) read the same endpoint value and refuse
   while it is off, so turning `/agentws` off stops Agent Code, and the screens show that it is off on this instance.
+  In P0 the check is `moqui_code::switched_on`, made first by every remote-callable `org.moqui.code` service; a REST
+  resource or tool built on those services is refused with them. The value is read by
+  `moqui_core::web::endpoint` (also `/notws` and `/termws`): a value other than `true`, `false` or `dev` is an error in
+  the log and off.
   While it is on, the screens, REST resources, services and tools are gated by `AgentCodeUse` and the sealed
   `AgentCodeHost` and `AgentCodeAdmin`. Today the route is mounted only when the switch is on at listen, and `endpoint`
   is a restart class, so a change waits for a restart; once [Runtime-Config
@@ -191,7 +195,7 @@ and Windows desktops stay on the baseline (one user owns the machine there).
 | Every command (`commandId`, type, user, thread) | `AgentCodeCommand` (7 days), plus `AgentAuditLog` for admin actions on other users' threads |
 | Approvals and decisions | `AgentApproval` (existing) |
 | Terminal sessions | `TerminalSession` (existing) with `conversationId` |
-| Pairing, device approve, revoke, link, unlink | `AgentCodeAccessLog` (new: logId, userId, actionEnumId, targetText, clientIp, date) |
+| Pairing, device approve, revoke, link, unlink | `AgentCodeAccessLog` (new: logId, userId, actionEnumId, targetText, clientIp, logDate) |
 | Runtime mode raised to `full-access` | `AgentCodeAccessLog` |
 | Webhook deliveries | `AgentWebhookDelivery` |
 | Authz failures | `ArtifactAuthzFailure` (existing) |

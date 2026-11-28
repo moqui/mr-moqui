@@ -23,8 +23,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="seal"/>
                 <xs:element minOccurs="0" ref="comms"/>
                 <xs:element minOccurs="0" ref="demo"/>
+                <xs:element minOccurs="0" ref="agent-code"/>
                 <xs:element minOccurs="0" ref="acme"/>
                 <xs:element minOccurs="0" ref="client-sync"/>
+                <xs:element minOccurs="0" ref="client-pages"/>
                 <xs:element minOccurs="0" ref="board"/>
                 <xs:element minOccurs="0" ref="chat"/>
                 <xs:element minOccurs="0" ref="channels"/>
@@ -713,7 +715,10 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="enabled" type="boolean-expandable" default="true"/>
+                        <xs:attribute name="enabled" type="endpoint-enabled" default="true"><xs:annotation><xs:documentation>
+                            true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
+                            section 1). Any other value is logged as an error and the endpoint is off. A change waits for a
+                            restart.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
@@ -2341,6 +2346,17 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="upload-max-mb" type="non-neg-int-expandable" default="100"/>
         </xs:complexType>
     </xs:element>
+    <xs:element name="client-pages">
+        <xs:annotation><xs:documentation>What this server's pages may reach through a client app, published in
+            /qapps/clientConfig (server.features.webHosts and mediaHosts): DNS names, comma or space separated,
+            *.example.com for the subdomains of example.com; empty allows none.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="web-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
+                moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
+                the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
     <xs:element name="board">
         <xs:complexType>
             <xs:attribute name="max-image-bytes" type="xs:positiveInteger" default="10485760"/>
@@ -2716,6 +2732,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="app-root" type="xs:string" default="/qapps/BasicComms"><xs:annotation><xs:documentation>Where
                 links to the Comms screens go in notifications, mail and push: an app that mounts the BasicComms screens
                 under its own root (IronStone BOSS: /qapps/Comms) sets it to that root.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="agent-code">
+        <xs:annotation><xs:documentation>The agent-code component's settings for a node, set in its MoquiConf.xml
+            (plans/agent-code/10-Web-UI.md section 9.5). Its on and off switch is not here: it is the webroot's /agentws
+            endpoint.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="machine-kind" type="xs:string" default=""><xs:annotation><xs:documentation>What this
+                node is, as the descriptor's platform.machine tells a client: server, cloud, desktop or laptop; empty is
+                server. Another value is logged as an error and read as server.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="demo">

@@ -147,17 +147,26 @@ pub fn user_locale(facade: &EntityFacade, user_id: &str) -> Option<String> {
 /// still has the hash, and its references are then unavailable).
 pub fn keep(facade: &EntityFacade, hash: &str, document: &Value) {
     let outcome = crate::run::quietly(|| {
-        facade.transactions_for(SNAPSHOT)?.run(TransactionAttribute::ForceNew, None, || {
-            let found = facade.find(SNAPSHOT)?.eq("contentHash", MValue::string(hash)).disable_authz().one()?;
-            if found.is_some() {
-                return Ok(());
-            }
-            let mut row = facade.make_value(SNAPSHOT)?;
-            row.set("contentHash", MValue::string(hash));
-            row.set("documentJson", MValue::string(document::to_pretty(document)));
-            row.set("createdDate", crate::run::stamp(jiff::Timestamp::now().as_millisecond()));
-            row.create(facade)
-        })
+        facade
+            .transactions_for(SNAPSHOT)?
+            .run(TransactionAttribute::ForceNew, None, || {
+                let found = facade
+                    .find(SNAPSHOT)?
+                    .eq("contentHash", MValue::string(hash))
+                    .disable_authz()
+                    .one()?;
+                if found.is_some() {
+                    return Ok(());
+                }
+                let mut row = facade.make_value(SNAPSHOT)?;
+                row.set("contentHash", MValue::string(hash));
+                row.set("documentJson", MValue::string(document::to_pretty(document)));
+                row.set(
+                    "createdDate",
+                    crate::run::stamp(jiff::Timestamp::now().as_millisecond()),
+                );
+                row.create(facade)
+            })
     });
     if let Err(error) = outcome {
         tracing::error!("the Constitution snapshot {hash} could not be stored: {error}");
@@ -175,7 +184,11 @@ pub fn load(facade: &EntityFacade, hash: &str) -> Result<Option<Arc<Value>>, Err
     if let Some(found) = cache.lock().ok().and_then(|cache| cache.get(hash).cloned()) {
         return Ok(Some(found));
     }
-    let row = facade.find(SNAPSHOT)?.eq("contentHash", MValue::string(hash)).disable_authz().one()?;
+    let row = facade
+        .find(SNAPSHOT)?
+        .eq("contentHash", MValue::string(hash))
+        .disable_authz()
+        .one()?;
     let Some(text) = row.and_then(|row| text_of(&row, "documentJson")) else {
         return Ok(None);
     };

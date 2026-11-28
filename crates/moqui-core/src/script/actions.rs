@@ -20,8 +20,8 @@ use std::time::Instant;
 use moqui_lib::node::MNode;
 use moqui_lib::sync::lock;
 
-use super::runtime::ScriptText;
 use super::run::{DeadlineGuard, DEADLINE};
+use super::runtime::ScriptText;
 use crate::context::Error;
 
 pub(super) const TEMPLATE_SUPPORT: &str =
@@ -69,7 +69,11 @@ pub struct PreparedActions(std::sync::Arc<OnceLock<Prepared>>);
 
 impl std::fmt::Debug for PreparedActions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(if self.0.get().is_some() { "PreparedActions(ready)" } else { "PreparedActions" })
+        formatter.write_str(if self.0.get().is_some() {
+            "PreparedActions(ready)"
+        } else {
+            "PreparedActions"
+        })
     }
 }
 

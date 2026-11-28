@@ -189,7 +189,7 @@ pub fn service_definition_info(name: &str) -> Option<moqui_lib::object::ValueMap
                 .map(|param| {
                     (
                         param.name.clone(),
-                        Value::Map(moqui_lib::object::ValueMap::from_iter([ 
+                        Value::Map(moqui_lib::object::ValueMap::from_iter([
                             ("name".to_string(), text(&param.name)),
                             ("type".to_string(), text(&param.java_type)),
                             ("required".to_string(), Value::Bool(param.required == Required::True)),

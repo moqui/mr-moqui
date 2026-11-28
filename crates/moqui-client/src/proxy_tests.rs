@@ -208,7 +208,10 @@ fn a_failed_request_names_its_server_not_its_path_or_query() {
 #[test]
 fn a_request_with_the_apps_origin_is_the_pages_own_and_any_other_is_cross_site() {
     assert_eq!(site_by_origin(Some(ORIGIN), ORIGIN), "same-origin");
-    assert_eq!(site_by_origin(Some(&ORIGIN.to_ascii_uppercase()), ORIGIN), "same-origin");
+    assert_eq!(
+        site_by_origin(Some(&ORIGIN.to_ascii_uppercase()), ORIGIN),
+        "same-origin"
+    );
     assert_eq!(site_by_origin(None, ORIGIN), "cross-site");
     assert_eq!(site_by_origin(Some("null"), ORIGIN), "cross-site");
     assert_eq!(site_by_origin(Some("https://widget.example.com"), ORIGIN), "cross-site");
@@ -242,7 +245,10 @@ fn the_hosts_fetch_site_goes_on_and_the_pages_does_not() {
         headers: pairs(&[("Sec-Fetch-Dest", "image")]),
         body: Vec::new(),
     };
-    let upstream = Proxy::new().unwrap().send_from(&base, Some("k"), ORIGIN, request, Some("cross-site")).unwrap();
+    let upstream = Proxy::new()
+        .unwrap()
+        .send_from(&base, Some("k"), ORIGIN, request, Some("cross-site"))
+        .unwrap();
     assert_eq!(upstream.status, 200);
     let seen = server.join().unwrap();
     assert!(seen.contains("sec-fetch-site: cross-site"), "{seen}");
@@ -288,8 +294,14 @@ fn an_attachment_name_has_no_character_that_reorders_or_hides_it() {
         attachment_name("attachment; filename*=UTF-8''invoice%E2%80%AEfdp.exe").as_deref(),
         Some("invoice_fdp.exe")
     );
-    assert_eq!(attachment_name("attachment; filename=\"a\u{200B}b\u{2066}c.pdf\"").as_deref(), Some("a_b_c.pdf"));
-    assert_eq!(attachment_name("attachment; filename=\"r\u{e9}sum\u{e9}.pdf\"").as_deref(), Some("r\u{e9}sum\u{e9}.pdf"));
+    assert_eq!(
+        attachment_name("attachment; filename=\"a\u{200B}b\u{2066}c.pdf\"").as_deref(),
+        Some("a_b_c.pdf")
+    );
+    assert_eq!(
+        attachment_name("attachment; filename=\"r\u{e9}sum\u{e9}.pdf\"").as_deref(),
+        Some("r\u{e9}sum\u{e9}.pdf")
+    );
 }
 
 /// SEC-CLI-85: an answer's headers that could wipe or take over what every account's pages and the shell keep do not

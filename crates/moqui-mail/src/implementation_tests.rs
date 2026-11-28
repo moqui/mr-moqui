@@ -441,13 +441,19 @@ fn a_server_not_allowed_the_private_network_is_refused_on_production_and_credent
     assert_eq!(super::smtp_tls_mode(&row("smtp.example.com", "", ""), true), Required);
     assert_eq!(super::smtp_tls_mode(&row("smtp.example.com", "", "Y"), true), Required);
     assert_eq!(super::smtp_tls_mode(&row("smtp.example.com", "Y", ""), true), Wrapper);
-    assert_eq!(super::smtp_tls_mode(&row("smtp.example.com", "", "Y"), false), Opportunistic);
+    assert_eq!(
+        super::smtp_tls_mode(&row("smtp.example.com", "", "Y"), false),
+        Opportunistic
+    );
     assert_eq!(super::smtp_tls_mode(&row("smtp.example.com", "", ""), false), Plain);
     assert_eq!(super::smtp_tls_mode(&row("localhost", "", ""), true), Plain);
     assert_eq!(super::smtp_tls_mode(&row("127.0.0.1", "", "Y"), true), Opportunistic);
 
     // a server test answers a kind, never the peer's text
-    assert_eq!(super::test_failure_kind("Connection refused (os error 111)"), "the connection was refused");
+    assert_eq!(
+        super::test_failure_kind("Connection refused (os error 111)"),
+        "the connection was refused"
+    );
     assert_eq!(
         super::test_failure_kind("permanent error (535): 5.7.8 Username and Password not accepted"),
         "the sign-in was refused"
@@ -610,7 +616,12 @@ fn a_user_sends_again_only_a_message_they_may_send() {
     let (facade, context) = entered();
     let _entered = context.enter();
     moqui_core::service::load_definitions().unwrap();
-    seed(&facade, &context, "moqui.basic.email.EmailServer", &[("emailServerId", "M64_NOHOST")]);
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailServer",
+        &[("emailServerId", "M64_NOHOST")],
+    );
     seed(
         &facade,
         &context,

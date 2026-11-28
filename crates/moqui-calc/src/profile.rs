@@ -41,6 +41,8 @@ use moqui_lib::object::{to_plain_string, Value};
 pub const PROFILE_PREFIX: &str = "org.moqui.calc.profile.";
 /// The artifact name of an offered entity is this and the entity's full name.
 pub const ENTITY_PREFIX: &str = "org.moqui.calc.entity.";
+/// The artifact name of an offered search dataset is this and the dataset's id (plans/IronCalc-DB2.md CG5.5).
+pub const DATASET_PREFIX: &str = "org.moqui.calc.dataset.";
 /// Who holds update on this artifact authors documents: makes one over a source and saves it. Without it a holder of a
 /// profile opens the documents shared with them.
 pub const DOCUMENT_ARTIFACT: &str = "org.moqui.calc.document";
@@ -174,10 +176,20 @@ impl Profile {
     }
 
     fn offers_name(&self, entity_name: &str) -> bool {
-        let artifact = format!("{ENTITY_PREFIX}{entity_name}");
+        self.offers_artifact(&format!("{ENTITY_PREFIX}{entity_name}"))
+    }
+
+    /// Whether the profile offers search dataset `id` as a data sheet's source (`org.moqui.calc.dataset.<id>`). The
+    /// dataset is read under its own policy, as the reader, and not under the profile's grant.
+    #[must_use]
+    pub fn offers_dataset(&self, id: &str) -> bool {
+        self.offers_artifact(&format!("{DATASET_PREFIX}{id}"))
+    }
+
+    fn offers_artifact(&self, artifact: &str) -> bool {
         self.offers.iter().any(|offer| {
             if offer.pattern {
-                pattern_matches(&offer.name, &artifact)
+                pattern_matches(&offer.name, artifact)
             } else {
                 offer.name == artifact
             }
@@ -267,7 +279,11 @@ impl Profile {
     }
 
     /// Whether any grant of the profile's groups has a filter set.
-    fn scoped(&self, facade: &EntityFacade) -> Result<bool, Error> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the facade's error.
+    pub(crate) fn scoped(&self, facade: &EntityFacade) -> Result<bool, Error> {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         for (group, _) in profile_groups(facade, &format!("{PROFILE_PREFIX}{}", self.id))? {
             let grants = facade

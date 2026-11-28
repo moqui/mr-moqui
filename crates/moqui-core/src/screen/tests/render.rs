@@ -993,14 +993,21 @@ fn failed_json_submits_keep_their_inputs_for_the_next_request_only() {
     };
     for path in ["/failTx", "/failNone"] {
         let cookie = submit(path);
-        assert_eq!(saved_errors(&cookie).get("expectedVersion").map(String::as_str), Some("old-version"), "{path}");
+        assert_eq!(
+            saved_errors(&cookie).get("expectedVersion").map(String::as_str),
+            Some("old-version"),
+            "{path}"
+        );
 
         let cookie = submit(path);
         let mut next = request("GET", "/goNone");
         next.set_header("cookie", &cookie);
         next.set_header("accept", "application/json");
         assert_eq!(serve_at(&world.factory, next, &fixture_root()).status, 200);
-        assert!(saved_errors(&cookie).is_empty(), "{path}: the next request takes the refused inputs");
+        assert!(
+            saved_errors(&cookie).is_empty(),
+            "{path}: the next request takes the refused inputs"
+        );
     }
 }
 
@@ -2091,7 +2098,11 @@ fn a_restricted_host_refuses_the_framework_routes_but_not_the_static_ones() {
     for path in ["/libs/../apps", "/libs/x/../../apps", "/libs/..", "/fop/apps"] {
         let response = get("preview.test", path);
         assert_eq!(response.status, 404, "{path}: {}", response.body_text());
-        assert_eq!(super::header_value(&response, "Set-Cookie"), None, "{path}: the refusal makes no session");
+        assert_eq!(
+            super::header_value(&response, "Set-Cookie"),
+            None,
+            "{path}: the refusal makes no session"
+        );
     }
     assert_eq!(get("preview.test", "/libs/x/../.").status, 200, "still the libs");
     // SEC-RTE-11: on a restricted host every path its mounts do not take is refused, not only the reserved list (a root

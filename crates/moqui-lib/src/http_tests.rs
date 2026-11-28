@@ -254,7 +254,10 @@ fn a_link_local_guard_refuses_the_metadata_address_and_lets_loopback_through() {
         assert!(chain(&err).contains("link-local address"), "{url}: {}", chain(&err));
     }
     // loopback is allowed: the connect is tried, and fails only because nothing listens on port 9
-    let open = client.get("http://localhost:9/x").send(false).expect_err("nothing listens");
+    let open = client
+        .get("http://localhost:9/x")
+        .send(false)
+        .expect_err("nothing listens");
     assert!(!chain(&open).contains("address and is"), "{}", chain(&open));
 }
 

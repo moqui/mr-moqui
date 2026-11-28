@@ -387,7 +387,7 @@ All names, types and defaults are kept from `ServerSettings`, with these MR Moqu
 | defaultRuntimeMode | T3 default `full-access`. MR Moqui default `approval-required`. The reason: a production server with many users. An admin can raise it up to `limits.maxRuntimeMode`. |
 | textGenerationModelSelection | Default is the `LlmFeatureBinding` for `code-title` and the other features ([03 §8](03-Providers.md#8-text-generation)), not a fixed model. |
 | branchNamePrefix | Default `moqui` (T3 `t3`). |
-| cloudSpeechCredentials | Values are secret sources ([07 §1](07-Secrets-Guest-Voice-Usage.md#1-secrets)), never plain text in the setting. |
+| cloudSpeechCredentials | Values are secret sources ([07 §1](07-Secrets-Guest-Voice-Usage.md#1-secrets)), never plain text in the setting. Not in `settings-schema.json` until P8 builds secret sources: a plain server setting is readable by every holder of `AgentCodeUse`, and a test refuses a schema name that looks like a credential. |
 | providerInstances, sourceControlHosts, usageLimitSources, textGenerators, secretProviders | Rows in their entities, not a JSON setting. The settings service reads and writes the rows. |
 | favorites, providerModelPreferences | Server-wide defaults; the user's own are client settings. |
 | requireConnectDeviceApproval | Named `requireDeviceApproval`: applies to app devices and edge-paired devices. |
@@ -458,7 +458,8 @@ and a comment saying what it does; there is no `default-property` and no `${name
 (`moqui_conf__agent_code__home`, [Run-Deploy](../../docs/Run-Deploy.md#settings-and-the-environment)). T3's
 `T3CODE_*` environment variables become these attributes; none is read from the environment by its own name.
 
-The element comes with P1 (the process host is the first reader); P0 needs none of these. Agent Code has no
+The element starts in P0 with `machine-kind`, the descriptor's reader (the review of PR #213); the other attributes
+come with their readers, the process host first, in P1. Agent Code has no
 on and off attribute of its own: the one switch is the webroot's `/agentws` endpoint
 ([14 §1](14-Security.md#1-permissions-and-groups)).
 
@@ -479,7 +480,7 @@ on and off attribute of its own: the one switch is the webroot's `/agentws` endp
 | `agent-code@port-discovery` | `true` | The preview's list of local servers held by session processes (T3 `T3CODE_PORT_DISCOVERY`) |
 | `agent-code@browser-sandbox` | `true` | The preview browser's sandbox; false only where it must run as root, with a warning (T3 `T3CODE_SERVER_BROWSER_SANDBOX`) |
 | `agent-code@handoff-token-cap` | `16000` | The portable handoff's budget, 1,024 to 64,000 ([02 §8.4](02-Orchestration.md#84-portable-handoff)) |
-| `agent-code@machine-kind` | empty | The descriptor's `platform.machine` (server, cloud, desktop, laptop); empty is found from the host ([13 §1](13-Servers-Linking.md#1-environment)) |
+| `agent-code@machine-kind` | empty | The descriptor's `platform.machine` (server, cloud, desktop, laptop); empty is server, and another value is logged and read as server ([13 §1](13-Servers-Linking.md#1-environment)) |
 | `agent-code@advertise` | `auto` | The descriptor's advertised endpoints ([13 §1](13-Servers-Linking.md#1-environment)) |
 | `agent-code/codex@probe-timeout-ms` | `10000` | How long the Codex driver's probe waits ([03 §5](03-Providers.md#5-per-driver-plan)). Ours: T3's value is not in the plan's sources |
 

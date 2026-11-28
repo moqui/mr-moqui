@@ -34,10 +34,10 @@ use moqui_tui::Theme;
 use tokio::sync::watch;
 
 pub(crate) mod access;
-mod apps;
-mod attention;
 #[cfg(all(feature = "devtools", unix))]
 mod accounts;
+mod apps;
+mod attention;
 #[cfg(feature = "devtools")]
 pub(crate) mod audit;
 #[cfg(feature = "devtools")]
@@ -55,20 +55,20 @@ pub(crate) mod host;
 mod keys;
 #[cfg(feature = "devtools")]
 mod notice;
-pub(crate) mod registry;
-mod ring;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod record;
 #[cfg(all(feature = "devtools", unix))]
 mod recording;
+pub(crate) mod registry;
+mod ring;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod runas;
 #[cfg(feature = "devtools")]
 pub(crate) mod screen;
-#[cfg(feature = "devtools")]
-mod share;
 mod services;
 pub(crate) mod session;
+#[cfg(feature = "devtools")]
+mod share;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod thread;
 #[cfg(feature = "devtools")]

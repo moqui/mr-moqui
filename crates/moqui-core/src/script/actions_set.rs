@@ -79,10 +79,54 @@ const SET_ATTRIBUTES: &[&str] = &["field", "from", "value", "default-value", "ty
 /// Words a bare name or member here may not be: JavaScript's reserved words and the names a script does not read
 /// from the context.
 const RESERVED: &[&str] = &[
-    "arguments", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
-    "else", "enum", "eval", "export", "extends", "false", "finally", "for", "function", "if", "implements", "import",
-    "in", "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public", "return",
-    "static", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield",
+    "arguments",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "eval",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
 ];
 
 /// The global object's own names that start with a lower-case letter, the runtime's builtins and the host's, which a
@@ -215,8 +259,10 @@ fn constant(text: &str) -> Option<Value> {
     }
     for quote in ['\'', '"'] {
         if let Some(inner) = text.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)) {
-            return (!inner.contains(quote) && !inner.contains('\\') && !inner.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
-                .then(|| Value::String(inner.to_string()));
+            return (!inner.contains(quote)
+                && !inner.contains('\\')
+                && !inner.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+            .then(|| Value::String(inner.to_string()));
         }
     }
     number(text)
@@ -291,7 +337,11 @@ impl Step {
         if node.text().is_some_and(|text| !text.trim().is_empty()) {
             return None;
         }
-        if node.attributes().iter().any(|(name, _)| !SET_ATTRIBUTES.contains(&name.as_str())) {
+        if node
+            .attributes()
+            .iter()
+            .any(|(name, _)| !SET_ATTRIBUTES.contains(&name.as_str()))
+        {
             return None;
         }
         let field = node.attribute("field")?;

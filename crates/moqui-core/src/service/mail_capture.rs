@@ -321,7 +321,10 @@ mod tests {
         assert!(decide(None, || "true".to_string()) && !decide(None, String::new) && !decide(None, || "Y".to_string()));
         assert!(!decide(Some(false), || "true".to_string()) && decide(Some(true), String::new));
         // SEC-DEV-05: only a test run turns it on; turning it off is always allowed
-        assert!(may_enable(Some(true), false).unwrap_err().message().contains("only in a moqui test run"));
+        assert!(may_enable(Some(true), false)
+            .unwrap_err()
+            .message()
+            .contains("only in a moqui test run"));
         assert!(may_enable(Some(false), false).is_ok() && may_enable(None, false).is_ok());
         allow();
         capture.set_enabled(Some(true)).unwrap();

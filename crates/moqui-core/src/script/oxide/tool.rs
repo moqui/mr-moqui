@@ -84,9 +84,8 @@ impl ToolClass {
             }
             // a panic in the tool's own code is an error the script catches, as the trampoline's
             super::release_before_lend(scope)?;
-            let called = scope.lend(|| {
-                super::caught_panic(|| crate::script::host::with_ec(|ec| tool.0.call(ec, &method, &args)))
-            });
+            let called = scope
+                .lend(|| super::caught_panic(|| crate::script::host::with_ec(|ec| tool.0.call(ec, &method, &args))));
             match called {
                 Ok(Ok(Ok(result))) => {
                     let _engine = super::EngineCall;
@@ -135,9 +134,7 @@ impl ExoticClass for ToolClass {
             return Err(crate::script::oxide::engine::host_error(scope, conv));
         }
         super::release_before_lend(scope)?;
-        let read = scope.lend(|| {
-            super::caught_panic(|| crate::script::host::with_ec(|ec| tool.0.property(ec, &name)))
-        });
+        let read = scope.lend(|| super::caught_panic(|| crate::script::host::with_ec(|ec| tool.0.property(ec, &name))));
         match read {
             Ok(Ok(Ok(Some(value)))) => self.to_js(scope, value).map(Hook::Handled),
             Ok(Ok(Ok(None))) => Ok(Hook::Handled(JsValue::Undefined)),

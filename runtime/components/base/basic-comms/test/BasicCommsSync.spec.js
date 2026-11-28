@@ -201,7 +201,9 @@ feature("the first read starts the cursor; arrivals then page in the order they 
 feature("the client config names what the app's inbox source supports offline, in server.features", {
     when() {
         ec.user.internalLoginUser(OWNER)
-        const str = ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null)
+        // the hosts a server page may reach through the app are the conf's (client-pages), on the same render
+        const str = withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>
+            ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null))
         const errors = str.errorMessages.join(" | ")
         ec.message.clearErrors()
         let json = {}
@@ -222,6 +224,8 @@ feature("the client config names what the app's inbox source supports offline, i
         uncovered == (bossInstalled ? "internal" : "")
         // Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline (plans/archive/Maps-Offline.md §2.5)
         features.placeRef == true
+        JSON.stringify(features.webHosts) == '["api.example.com","*.cdn.example.org"]'
+        JSON.stringify(features.mediaHosts) == "[]"
     }
 })
 

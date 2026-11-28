@@ -1021,9 +1021,7 @@ fn equality_key(pred: &Option<Pred>) -> Option<Vec<String>> {
     let mut fields = Vec::new();
     let keyed = match pred {
         Pred::In {
-            field,
-            negated: false,
-            ..
+            field, negated: false, ..
         } => {
             fields.push(field.clone());
             true

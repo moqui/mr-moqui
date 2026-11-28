@@ -1,6 +1,6 @@
 # IronCalc DB 2: finishing CalcGrid for the first release
 
-Status 2026-11-28: CG1, CG2, CG4 and CG3 (but CG3.2) built; CG3.2, CG5 and CG6 not yet. It follows [IronCalc-DB](archive/IronCalc-DB.md), built Nov 13, 2026 (Phases 0
+Status 2026-11-28: CG1 to CG5 built; CG6 (the guide's screenshots and a last pass of the guides) not yet. It follows [IronCalc-DB](archive/IronCalc-DB.md), built Nov 13, 2026 (Phases 0
 to 4) and archived the same day as this plan was written. The IronCalc fork was merged with upstream on 2026-11-27
 (`a0e66946`, [Working with upstream](archive/IronCalc-DB.md#working-with-upstream)). This plan takes the items that
 plan left open and that the user chose to finish on Nov 27, 2026. What waits on IronCalc upstream, the larger engine
@@ -134,7 +134,12 @@ In `js/WebrootCalc.js` and `calc/room.rs`, both screens.
 
 ### 2.3 CG3: the terminal
 
-**Built 2026-11-28** but CG3.2, which waits for CG2.6 (merge `1849dde87`). What it records:
+**Built 2026-11-28** (merge `1849dde87`; CG3.2, merged cells, merge `6d5ae2889`). What it records:
+- **Merged cells:** a box is drawn as one span with its anchor's text on its first row on screen; the cursor lands on
+  the anchor and steps past the box; a selection takes in every box it meets; Merge and Unmerge are in the menu for an
+  author on a sheet that is not a data sheet; a cell being typed into is fixed when typing starts, so another's merge
+  over it refuses the edit rather than overwriting the anchor. Open: the cursor does not keep its column through a box;
+  box text is top-aligned where the browser bottom-aligns it.
 - **Colours:** a sheet's text colour is drawn where it reaches 3:1 against what is behind it (WCAG 2, on the colours at
   the terminal's depth), else the theme's text colour, else black or white; a fill under 1.1:1 against the background
   is not drawn; monochrome draws none; the cursor, selection and others' places keep the theme's roles.
@@ -197,6 +202,33 @@ records:
    under a profile today) and the guide.
 
 ### 2.5 CG5: data, sources and undo
+
+**Built 2026-11-28** (merge `aabcbd9dc`, mr-mantle `5e7d94a6`, mr-boss `c42185cb`). What differed from the plan, and
+what it records:
+- **The cursor read:** open and refresh at 100,000 rows of an entity went from about 8.6 s to 0.36 s, over SQL from
+  1.5 s to 0.13 s (embedded Postgres, the release build). A source of exactly 100,000 rows is no longer marked cut.
+- **Undo after a refresh:** cell formulas taken for undo follow the data's new row count; conditional-format and chart
+  ranges that name a data sheet's cells do not follow a refresh (nor do the live ones: the engine moves rules only on
+  the sheet whose rows move).
+- **Formulas from files:** calamine 0.38 decodes some xls and xlsb formulas wrongly (a 3D reference's column shifted;
+  `$A1` and `A$1` swapped), so a formula naming another sheet, or with a mixed reference, keeps the file's value; so
+  does one with a function or name the engine does not know. An xls formula that returned text reads as 0.
+- **Profiles:** `accounting` (Invoice, InvoiceSummary, Payment, FinancialAccount, AcctgTrans, AcctgTransAndEntry,
+  TimePeriod) and `marketing` (campaigns, contact lists, segments), with new filter sets `CALC_NO_PAYROLL` and
+  `CALC_NO_MAILBOX`. **The shipped `sales` profile read payroll-origin invoices and payments** (net pay): its grants
+  now carry `CALC_NO_PAYROLL`, and InvoiceSummary has a `payrollOrigin` alias. These readers reach CalcGrid only as
+  Insights users.
+- **A dataset as a data sheet** is read as the reader under the dataset's own policy (not the profile's entity
+  filters), in pages of 1,000 to 100,000 rows, its columns kept in the document; a profile offers datasets as
+  `org.moqui.calc.dataset.<id>`, and under a profile whose grant has filter sets a dataset must scope its rows (a
+  `rowFilterService` or `contextFilters`). `get#DatasetScope` puts the reader's documents and row filter in the scope
+  fingerprint; an app that denies `ReportServices.*` grants it too. A query with no `from`/`thru` reads the last 7
+  days.
+- **Open:**
+  - A CalcGrid read of a function view with no columns chosen selects every alias, so InvoiceSummary groups by
+    `invoiceDate` (one row per invoice time) and by `payrollOrigin`. Null and `'N'` would be two rows, though no code
+    writes `'N'`. A COALESCE alias makes the entity filter fail closed (it matches plain aliases only).
+  - The terminal has no dataset source.
 
 1. **Data sheets read through a cursor (S to M).** `grid::each_row` in `crates/moqui-tools/src/grid.rs`: an entity
    through the find's iterator, as `grid::export` reads it, and SQL as one capped query. `read_sheet` uses it and

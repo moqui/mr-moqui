@@ -58,12 +58,8 @@ pub trait Backend: Send + Sync {
     /// The sign-in of `username` from `client` by a credential the session verified itself (SCRAM, or a FAST token),
     /// `credential` its app password: the account's own checks (`ipAllowed` among them), recorded in its login history
     /// with the app password's last use. An error refuses the sign-in.
-    fn sign_in(
-        &self,
-        username: &str,
-        client: IpAddr,
-        credential: Option<&str>,
-    ) -> BoxFuture<'_, Result<(), CallError>>;
+    fn sign_in(&self, username: &str, client: IpAddr, credential: Option<&str>)
+        -> BoxFuture<'_, Result<(), CallError>>;
 }
 
 /// The services this crate calls.

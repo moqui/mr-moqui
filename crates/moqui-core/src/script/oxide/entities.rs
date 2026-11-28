@@ -298,7 +298,6 @@ pub(crate) fn object_to_host<J: Js>(js: &mut J, object: &ObjectRef) -> JsResult<
     Ok(None)
 }
 
-
 /// The state of a host call's receiver when it is an entity value or list, read from the call with no handle. An
 /// entity value the run no longer keeps is kept again, with a handle then, so a method that returns its receiver
 /// (`value.create()`) returns this object ([`super::super::engine::EntityObjects`]).

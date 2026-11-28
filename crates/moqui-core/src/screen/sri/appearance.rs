@@ -63,10 +63,20 @@ pub const APPEARANCE_KEYS: &[(&str, &str)] = &[
 ];
 
 /// The policy groups, in the order of [`APPEARANCE_KEYS`] and the Appearance dialog.
-pub const APPEARANCE_GROUPS: &[&str] = &["mode", "density", "scheme", "accent", "colors", "fonts", "sizes", "motion"];
+pub const APPEARANCE_GROUPS: &[&str] = &[
+    "mode", "density", "scheme", "accent", "colors", "fonts", "sizes", "motion",
+];
 
 /// Quasar's brand colors: a scheme sets them as `--q-*`, `!important` over the brand the Quasar config writes.
-pub const BRAND_TOKENS: &[&str] = &["primary", "secondary", "accent", "positive", "negative", "info", "warning"];
+pub const BRAND_TOKENS: &[&str] = &[
+    "primary",
+    "secondary",
+    "accent",
+    "positive",
+    "negative",
+    "info",
+    "warning",
+];
 /// The surface and text colors of `WebrootVue.qvt.css` (`--m-*`), with the readable text of each semantic color (a
 /// scheme that darkens or lightens a brand color sets its text too; unset, the style sheet mixes one from the brand).
 pub const SURFACE_TOKENS: &[&str] = &[
@@ -119,7 +129,10 @@ fn is_token_name(name: &str) -> bool {
 
 /// A token value a scheme may set: not empty, and nothing that could end its declaration or the sheet.
 fn is_token_value(value: &str) -> bool {
-    !value.is_empty() && !value.chars().any(|ch| matches!(ch, ';' | '{' | '}' | '<' | '>' | '\\' | '"' | '\'' | '!'))
+    !value.is_empty()
+        && !value
+            .chars()
+            .any(|ch| matches!(ch, ';' | '{' | '}' | '<' | '>' | '\\' | '"' | '\'' | '!'))
 }
 
 /// The declarations of one mode's tokens: a brand color as `--q-*` `!important`, the rest as `--m-*`; in dark mode
@@ -192,7 +205,12 @@ impl ColorScheme {
     fn as_value(&self) -> Value {
         let css = self.css();
         let mode = |colors: &[(String, String)]| {
-            Value::Map(colors.iter().map(|(name, value)| (name.clone(), Value::string(value))).collect())
+            Value::Map(
+                colors
+                    .iter()
+                    .map(|(name, value)| (name.clone(), Value::string(value)))
+                    .collect(),
+            )
         };
         let mut map = IndexMap::default();
         map.insert("id".to_string(), Value::string(&self.id));
@@ -204,7 +222,12 @@ impl ColorScheme {
         map.insert("version".to_string(), Value::string(self.version(&css)));
         map.insert(
             "fonts".to_string(),
-            Value::Map(self.fonts.iter().map(|(role, id)| (role.clone(), Value::string(id))).collect()),
+            Value::Map(
+                self.fonts
+                    .iter()
+                    .map(|(role, id)| (role.clone(), Value::string(id)))
+                    .collect(),
+            ),
         );
         Value::Map(map)
     }
@@ -262,7 +285,9 @@ fn scheme_of(facade: &crate::entity::EntityFacade, row: &crate::entity::EntityVa
         .use_cache(true)
         .list()?;
     let mut scheme = ColorScheme {
-        description: Some(field(row, "description")).filter(|text| !text.is_empty()).unwrap_or_else(|| id.clone()),
+        description: Some(field(row, "description"))
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| id.clone()),
         extra_css: field(row, "extraCss"),
         id,
         ..ColorScheme::default()
@@ -275,7 +300,11 @@ fn scheme_of(facade: &crate::entity::EntityFacade, row: &crate::entity::EntityVa
             _ => {}
         }
     }
-    for (role, name) in [("body", "defaultFontBodyId"), ("heading", "defaultFontHeadingId"), ("mono", "defaultFontMonoId")] {
+    for (role, name) in [
+        ("body", "defaultFontBodyId"),
+        ("heading", "defaultFontHeadingId"),
+        ("mono", "defaultFontMonoId"),
+    ] {
         let font = field(row, name);
         if !font.is_empty() {
             scheme.fonts.insert(role.to_string(), font);
@@ -351,7 +380,11 @@ impl AppearancePolicy {
             .filter(|mode| matches!(mode.as_str(), "light" | "dark" | "auto"))
             .unwrap_or_default();
         let locked_keys = match map.get("lockedKeys") {
-            Some(Value::List(items)) => items.iter().map(to_plain_string).filter(|key| is_appearance_key(key)).collect(),
+            Some(Value::List(items)) => items
+                .iter()
+                .map(to_plain_string)
+                .filter(|key| is_appearance_key(key))
+                .collect(),
             _ => BTreeSet::new(),
         };
         Self {
@@ -376,7 +409,9 @@ impl AppearancePolicy {
     pub fn all_locked_keys(&self) -> BTreeSet<String> {
         let mut keys: BTreeSet<String> = APPEARANCE_KEYS
             .iter()
-            .filter(|(key, group)| self.locked || self.locked_groups.contains(*group) || (*key == "QUASAR_DARK" && !self.mode.is_empty()))
+            .filter(|(key, group)| {
+                self.locked || self.locked_groups.contains(*group) || (*key == "QUASAR_DARK" && !self.mode.is_empty())
+            })
             .map(|(key, _)| (*key).to_string())
             .collect();
         keys.extend(self.locked_keys.iter().cloned());
@@ -402,7 +437,10 @@ impl AppearancePolicy {
         let mut map = IndexMap::default();
         map.insert("appearance".to_string(), Value::Bool(!self.locked));
         for group in APPEARANCE_GROUPS {
-            map.insert((*group).to_string(), Value::Bool(!self.locked && !self.locked_groups.contains(*group)));
+            map.insert(
+                (*group).to_string(),
+                Value::Bool(!self.locked && !self.locked_groups.contains(*group)),
+            );
         }
         // `mode` is also a permission group. Preserve a forced mode instead of replacing it with that group's flag.
         if !self.mode.is_empty() {
@@ -479,12 +517,19 @@ fn base_appearance(user_id: Option<&str>, theme_id: &str) -> Result<moqui_lib::o
             let mut font = IndexMap::default();
             font.insert(
                 "description".to_string(),
-                Value::string(Some(field(row, "description")).filter(|text| !text.is_empty()).unwrap_or_else(|| id.clone())),
+                Value::string(
+                    Some(field(row, "description"))
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| id.clone()),
+                ),
             );
             font.insert("id".to_string(), Value::string(id));
             font.insert("kind".to_string(), Value::string(kind));
             font.insert("family".to_string(), Value::string(field(row, "fontFamily")));
-            font.insert("stylesheet".to_string(), Value::string(field(row, "stylesheetLocation")));
+            font.insert(
+                "stylesheet".to_string(),
+                Value::string(field(row, "stylesheetLocation")),
+            );
             fonts.push(Value::Map(font));
         }
     }
@@ -499,7 +544,10 @@ fn base_appearance(user_id: Option<&str>, theme_id: &str) -> Result<moqui_lib::o
     // only the user's own choices of the keys the page applies; the mode and density are the shell's own settings
     let mut values = IndexMap::default();
     let signed_in = user_id.is_some_and(|id| !id.is_empty());
-    for (key, _) in APPEARANCE_KEYS.iter().filter(|(key, _)| signed_in && key.starts_with("THEME_")) {
+    for (key, _) in APPEARANCE_KEYS
+        .iter()
+        .filter(|(key, _)| signed_in && key.starts_with("THEME_"))
+    {
         if let Ok(Some(value)) = crate::user::get_preference_for(key, user_id) {
             if !value.is_empty() {
                 values.insert((*key).to_string(), Value::String(value));
@@ -523,7 +571,10 @@ fn base_appearance(user_id: Option<&str>, theme_id: &str) -> Result<moqui_lib::o
     appearance.insert("colorSchemes".to_string(), Value::List(schemes));
     appearance.insert("fonts".to_string(), Value::List(fonts));
     appearance.insert("themes".to_string(), Value::List(themes));
-    appearance.insert("defaultSchemeId".to_string(), Value::string(first(DEFAULT_COLOR_SCHEME).unwrap_or_default()));
+    appearance.insert(
+        "defaultSchemeId".to_string(),
+        Value::string(first(DEFAULT_COLOR_SCHEME).unwrap_or_default()),
+    );
     appearance.insert("policy".to_string(), policy.as_value());
     appearance.insert("values".to_string(), Value::Map(values));
     appearance.insert("keys".to_string(), Value::List(keys));
@@ -558,7 +609,9 @@ fn call_appearance_services(
         match crate::service::shell::call_tolerant_with(&service, &parameters, &options) {
             Ok(out) => match out.get("appearance") {
                 Some(Value::Map(answer)) => appearance = answer.clone(),
-                _ => tracing::error!("The appearance service {service} (theme {theme_id}) answered no appearance map; skipped"),
+                _ => tracing::error!(
+                    "The appearance service {service} (theme {theme_id}) answered no appearance map; skipped"
+                ),
             },
             Err(err) => tracing::error!("The appearance service {service} (theme {theme_id}) failed; skipped: {err}"),
         }
@@ -607,10 +660,17 @@ fn finish_appearance(mut appearance: moqui_lib::object::ValueMap) -> moqui_lib::
         Some(Value::Map(values)) => values.clone(),
         _ => IndexMap::default(),
     };
-    values.retain(|key, value| !locked.contains(key) && !(policy.locked && is_appearance_key(key)) && !to_plain_string(value).is_empty());
+    values.retain(|key, value| {
+        !locked.contains(key) && !(policy.locked && is_appearance_key(key)) && !to_plain_string(value).is_empty()
+    });
     let ids = scheme_ids(&appearance);
-    let default_id = Some(text_of(&appearance, "defaultSchemeId")).filter(|id| ids.contains(id)).unwrap_or_default();
-    let own = values.get("THEME_COLOR_SCHEME").map(to_plain_string).filter(|id| ids.contains(id));
+    let default_id = Some(text_of(&appearance, "defaultSchemeId"))
+        .filter(|id| ids.contains(id))
+        .unwrap_or_default();
+    let own = values
+        .get("THEME_COLOR_SCHEME")
+        .map(to_plain_string)
+        .filter(|id| ids.contains(id));
     let scheme_id = own.unwrap_or_else(|| default_id.clone());
     let scheme = match appearance.get("colorSchemes") {
         Some(Value::List(items)) => items.iter().find_map(|item| match item {
@@ -625,14 +685,21 @@ fn finish_appearance(mut appearance: moqui_lib::object::ValueMap) -> moqui_lib::
     };
     let mut links: Vec<Value> = Vec::new();
     let mut link = |id: &str, href: String| {
-        if !href.is_empty() && !links.iter().any(|link| matches!(link, Value::Map(map) if text_of(map, "href") == href)) {
+        if !href.is_empty()
+            && !links
+                .iter()
+                .any(|link| matches!(link, Value::Map(map) if text_of(map, "href") == href))
+        {
             links.push(Value::Map(IndexMap::from_iter([
                 ("id".to_string(), Value::string(id)),
                 ("href".to_string(), Value::String(href)),
             ])));
         }
     };
-    if let Some(scheme) = scheme.as_ref().filter(|scheme| matches!(scheme.get("custom"), Some(Value::Bool(true)))) {
+    if let Some(scheme) = scheme
+        .as_ref()
+        .filter(|scheme| matches!(scheme.get("custom"), Some(Value::Bool(true))))
+    {
         link(
             "m-color-scheme",
             format!(
@@ -642,10 +709,16 @@ fn finish_appearance(mut appearance: moqui_lib::object::ValueMap) -> moqui_lib::
             ),
         );
     }
-    for (key, role) in [("THEME_FONT_BODY", "body"), ("THEME_FONT_HEADING", "heading"), ("THEME_FONT_MONO", "mono")] {
-        let chosen = values.get(key).map(to_plain_string).or_else(|| match scheme.as_ref().and_then(|scheme| scheme.get("fonts")) {
-            Some(Value::Map(fonts)) => fonts.get(role).map(to_plain_string),
-            _ => None,
+    for (key, role) in [
+        ("THEME_FONT_BODY", "body"),
+        ("THEME_FONT_HEADING", "heading"),
+        ("THEME_FONT_MONO", "mono"),
+    ] {
+        let chosen = values.get(key).map(to_plain_string).or_else(|| {
+            match scheme.as_ref().and_then(|scheme| scheme.get("fonts")) {
+                Some(Value::Map(fonts)) => fonts.get(role).map(to_plain_string),
+                _ => None,
+            }
         });
         let Some(chosen) = chosen else { continue };
         let sheet = fonts.iter().find_map(|font| match font {

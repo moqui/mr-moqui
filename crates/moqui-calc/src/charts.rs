@@ -30,7 +30,9 @@ use moqui_core::workbook::parse_area;
 use serde_json::Value as Json;
 
 /// The colours of the screen's charts (`CHART_COLORS` in WebrootCalc.js), series by series.
-const COLORS: [&str; 8] = ["1976D2", "26A69A", "EF6C00", "9C27B0", "C62828", "558B2F", "00838F", "6D4C41"];
+const COLORS: [&str; 8] = [
+    "1976D2", "26A69A", "EF6C00", "9C27B0", "C62828", "558B2F", "00838F", "6D4C41",
+];
 /// The rows and columns a chart takes on the charts' sheet, and the rows between two.
 const CHART_ROWS: i32 = 18;
 const CHART_COLUMNS: i32 = 9;
@@ -69,7 +71,10 @@ fn chart(model: &Model<'_>, chart: &Json) -> Result<Chart, Error> {
         _ => ChartKind::Line,
     };
     let mut made = Chart::new(kind);
-    made.title = chart["title"].as_str().filter(|title| !title.is_empty()).map(str::to_string);
+    made.title = chart["title"]
+        .as_str()
+        .filter(|title| !title.is_empty())
+        .map(str::to_string);
     let series_list = chart["series"].as_array().map(Vec::as_slice).unwrap_or_default();
     made.legend = (kind == ChartKind::Pie || series_list.len() > 1).then_some(LegendPosition::Bottom);
     made.value_axis.min = (kind != ChartKind::Pie).then_some(0.0);
@@ -98,7 +103,10 @@ fn sheet_name(model: &Model<'_>) -> String {
     if !taken("Charts") {
         return "Charts".to_string();
     }
-    (2..).map(|n| format!("Charts {n}")).find(|name| !taken(name)).unwrap_or_default()
+    (2..)
+        .map(|n| format!("Charts {n}"))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
 }
 
 /// Puts the document's `charts` on a sheet of their own at the end of `model`, one under the other, and gives what was

@@ -229,8 +229,22 @@ pub(crate) static SHIM: Shim = Shim {
         ),
         method!("System", "getProperty", [Text], None, leaf, get_property),
         method!("System", "isPropertySet", [Text], None, leaf, is_property_set),
-        method!("System", "propertyMatches", [Text, OptText], None, leaf, property_matches),
-        method!("System", "secretCodeHash", [Text, OptText], None, leaf, secret_code_hash),
+        method!(
+            "System",
+            "propertyMatches",
+            [Text, OptText],
+            None,
+            leaf,
+            property_matches
+        ),
+        method!(
+            "System",
+            "secretCodeHash",
+            [Text, OptText],
+            None,
+            leaf,
+            secret_code_hash
+        ),
         method!("WebUtilities", "encodeHtml", [OptValue], None, leaf, encode_html),
         method!(
             "WebUtilities",
@@ -306,10 +320,38 @@ pub(crate) static SHIM: Shim = Shim {
             base64_url_decode
         ),
         method!("StringUtilities", "cleanHtml", [OptText], None, leaf, clean_html),
-        method!("StringUtilities", "cleanChatHtml", [OptText], None, leaf, clean_chat_html),
-        method!("StringUtilities", "cleanMarkdown", [OptText], None, leaf, clean_markdown),
-        method!("StringUtilities", "regexTest", [Text, OptText, OptBool], None, leaf, regex_test),
-        method!("StringUtilities", "regexMask", [Text, OptText, OptText, OptBool], None, leaf, regex_mask),
+        method!(
+            "StringUtilities",
+            "cleanChatHtml",
+            [OptText],
+            None,
+            leaf,
+            clean_chat_html
+        ),
+        method!(
+            "StringUtilities",
+            "cleanMarkdown",
+            [OptText],
+            None,
+            leaf,
+            clean_markdown
+        ),
+        method!(
+            "StringUtilities",
+            "regexTest",
+            [Text, OptText, OptBool],
+            None,
+            leaf,
+            regex_test
+        ),
+        method!(
+            "StringUtilities",
+            "regexMask",
+            [Text, OptText, OptText, OptBool],
+            None,
+            leaf,
+            regex_mask
+        ),
         method!(
             "StringUtilities",
             "urlEncodeIfNeeded",
@@ -328,14 +370,42 @@ pub(crate) static SHIM: Shim = Shim {
         ),
         method!("StringUtilities", "base64Encode", [OptValue], None, leaf, base64_encode),
         method!("StringUtilities", "base64Decode", [OptText], None, leaf, base64_decode),
-        method!("CollectionUtilities", "getMapArrayListValues", [Value, Text, OptBool], None, leaf, map_list_values),
-        method!("CollectionUtilities", "paginateParameters", [Int, Text, Value], None, leaf, paginate_parameters),
+        method!(
+            "CollectionUtilities",
+            "getMapArrayListValues",
+            [Value, Text, OptBool],
+            None,
+            leaf,
+            map_list_values
+        ),
+        method!(
+            "CollectionUtilities",
+            "paginateParameters",
+            [Int, Text, Value],
+            None,
+            leaf,
+            paginate_parameters
+        ),
         method!("ec.resource", "code128Svg", [Value, OptValue], None, leaf, code128_svg),
-        method!("ec.resource", "barcodeSvg", [Text, Value, OptValue], None, leaf, barcode_svg),
+        method!(
+            "ec.resource",
+            "barcodeSvg",
+            [Text, Value, OptValue],
+            None,
+            leaf,
+            barcode_svg
+        ),
         method!("ec.resource", "parseGs1", [Text], None, leaf, parse_gs1),
         method!("ec.resource", "isValidGs1CheckDigit", [Text], None, leaf, gs1_check),
         method!("ec.resource", "template", [Text, OptValue], Release, template),
-        method!("ec.resource", "getTemplateRendererExtensionSet", [], None, leaf, template_extensions),
+        method!(
+            "ec.resource",
+            "getTemplateRendererExtensionSet",
+            [],
+            None,
+            leaf,
+            template_extensions
+        ),
         method!("ec.factory", "moquiVersion", [], None, leaf, moqui_version),
         method!("ec.factory", "hasFeature", [Text], None, leaf, has_feature),
         method!("ec.factory", "getConfValue", [Text], None, leaf, get_conf_value),
@@ -353,24 +423,96 @@ pub(crate) static SHIM: Shim = Shim {
         // Java's TransactionFacade (`transaction.rs`): a commit runs its hooks, so not leaves
         method!("ec.transaction", "begin", [OptValue], super::transaction::begin),
         method!("ec.transaction", "commit", [OptValue], super::transaction::commit),
-        method!("ec.transaction", "rollback", [OptValue, OptValue, OptValue], super::transaction::rollback),
-        method!("ec.transaction", "setRollbackOnly", [OptValue, OptValue], super::transaction::set_rollback_only),
+        method!(
+            "ec.transaction",
+            "rollback",
+            [OptValue, OptValue, OptValue],
+            super::transaction::rollback
+        ),
+        method!(
+            "ec.transaction",
+            "setRollbackOnly",
+            [OptValue, OptValue],
+            super::transaction::set_rollback_only
+        ),
         method!("ec.transaction", "suspend", [], super::transaction::suspend),
         method!("ec.transaction", "resume", [], super::transaction::resume),
-        method!("ec.transaction", "getStatus", [], None, leaf, super::transaction::status),
+        method!(
+            "ec.transaction",
+            "getStatus",
+            [],
+            None,
+            leaf,
+            super::transaction::status
+        ),
         method!("ec.transaction", "beginNew", [OptValue], super::transaction::begin_new),
         // writes the use's event, so not a leaf
         method!("ec.vault", "leased", [Text, OptText], None, vault_leased),
         // they read the entities, so not leaves
-        method!("UserSecurityChecks", "seedLoadRunning", [], None, leaf, seed_load_running),
-        method!("UserSecurityChecks", "assertPrivilegedGroupMembership", [OptValue], None, assert_privileged_group),
-        method!("UserSecurityChecks", "assertSealedPermissionGrant", [OptValue], None, assert_sealed_grant),
-        method!("UserSecurityChecks", "assertDocumentExpression", [OptValue], None, assert_document_expression),
-        method!("UserSecurityChecks", "assertDocumentTemplate", [OptValue], None, assert_document_template),
-        method!("UserSecurityChecks", "assertDocumentCondition", [OptValue], None, assert_document_condition),
-        method!("UserSecurityChecks", "assertStoredTemplate", [OptValue, OptValue], None, assert_stored_template),
-        method!("UserSecurityChecks", "assertStoredExpression", [OptValue, OptValue], None, assert_stored_expression),
-        method!("UserSecurityChecks", "assertTranslation", [OptValue, OptValue], None, assert_translation),
+        method!(
+            "UserSecurityChecks",
+            "seedLoadRunning",
+            [],
+            None,
+            leaf,
+            seed_load_running
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertPrivilegedGroupMembership",
+            [OptValue],
+            None,
+            assert_privileged_group
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertSealedPermissionGrant",
+            [OptValue],
+            None,
+            assert_sealed_grant
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertDocumentExpression",
+            [OptValue],
+            None,
+            assert_document_expression
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertDocumentTemplate",
+            [OptValue],
+            None,
+            assert_document_template
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertDocumentCondition",
+            [OptValue],
+            None,
+            assert_document_condition
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertStoredTemplate",
+            [OptValue, OptValue],
+            None,
+            assert_stored_template
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertStoredExpression",
+            [OptValue, OptValue],
+            None,
+            assert_stored_expression
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertTranslation",
+            [OptValue, OptValue],
+            None,
+            assert_translation
+        ),
         method!(
             "UserSecurityChecks",
             "assertSealedGroupMembership",
@@ -378,12 +520,44 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_sealed_group_membership
         ),
-        method!("UserSecurityChecks", "privilegedGroups", [], None, leaf, privileged_groups),
-        method!("UserSecurityChecks", "sealedPermissions", [], None, leaf, sealed_permissions),
-        method!("UserSecurityChecks", "endUserSessions", [OptValue, OptValue], None, end_user_sessions),
+        method!(
+            "UserSecurityChecks",
+            "privilegedGroups",
+            [],
+            None,
+            leaf,
+            privileged_groups
+        ),
+        method!(
+            "UserSecurityChecks",
+            "sealedPermissions",
+            [],
+            None,
+            leaf,
+            sealed_permissions
+        ),
+        method!(
+            "UserSecurityChecks",
+            "endUserSessions",
+            [OptValue, OptValue],
+            None,
+            end_user_sessions
+        ),
         method!("UserSecurityChecks", "newDeviceCode", [], None, new_device_code),
-        method!("UserSecurityChecks", "redeemDeviceCode", [OptValue], None, redeem_device_code),
-        method!("UserSecurityChecks", "displayAccountRefusal", [OptValue], None, display_account_refusal),
+        method!(
+            "UserSecurityChecks",
+            "redeemDeviceCode",
+            [OptValue],
+            None,
+            redeem_device_code
+        ),
+        method!(
+            "UserSecurityChecks",
+            "displayAccountRefusal",
+            [OptValue],
+            None,
+            display_account_refusal
+        ),
         method!("UserSecurityChecks", "currentDevice", [], None, current_device),
     ]],
 };
@@ -427,7 +601,8 @@ fn assert_document_template(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `UserSecurityChecks.assertStoredTemplate(text, what)`: stored text with `${`, run as script where its record is used,
 /// needs `DATABASE_ADMIN` (`Security.eecas.xml`, SEC-SCR-06).
 fn assert_stored_template(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::service::assert_stored_template(&super::entity_facade()?, &id_text(call, 0), &id_text(call, 1)).map_err(lib)?;
+    crate::service::assert_stored_template(&super::entity_facade()?, &id_text(call, 0), &id_text(call, 1))
+        .map_err(lib)?;
     Ok(Ret::Undefined)
 }
 
@@ -465,13 +640,19 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
 
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.
 fn privileged_groups(_call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let ids = crate::service::privileged_groups().into_iter().map(Value::String).collect();
+    let ids = crate::service::privileged_groups()
+        .into_iter()
+        .map(Value::String)
+        .collect();
     Ok(Ret::from(Value::List(ids)))
 }
 
 /// `UserSecurityChecks.sealedPermissions()`: the effective sealed permission ids, sorted.
 fn sealed_permissions(_call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let ids = crate::service::sealed_permissions().into_iter().map(Value::String).collect();
+    let ids = crate::service::sealed_permissions()
+        .into_iter()
+        .map(Value::String)
+        .collect();
     Ok(Ret::from(Value::List(ids)))
 }
 
@@ -942,7 +1123,9 @@ fn barcode_svg(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let symbology = call.text_or_empty(0);
     let text = moqui_lib::object::to_plain_string(&value(call, 1));
     let options = svg_options(call, 2, "")?;
-    moqui_lib::barcode::barcode_svg(&symbology, &text, &options).map(Ret::from).map_err(lib)
+    moqui_lib::barcode::barcode_svg(&symbology, &text, &options)
+        .map(Ret::from)
+        .map_err(lib)
 }
 
 fn parse_gs1(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -972,7 +1155,9 @@ fn template(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn template_extensions(_: &mut Call<'_>) -> Result<Ret, HostError> {
     let factory = super::factory()?;
-    Ok(crate::script::template::TemplateRegistry::of(&factory).extensions().into())
+    Ok(crate::script::template::TemplateRegistry::of(&factory)
+        .extensions()
+        .into())
 }
 
 /// `StringUtilities.base64Encode(value)`: base64 of text (its UTF-8) or of bytes as they are; empty for null.

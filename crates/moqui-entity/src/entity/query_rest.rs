@@ -1817,7 +1817,14 @@ pub(crate) fn data_body(
     let mut nodes = Vec::with_capacity(records.len());
     let guard = GuardCache::new(guard);
     for record in records {
-        nodes.push(render_record(facade, entity_name, record, levels, master, guard.as_ref())?);
+        nodes.push(render_record(
+            facade,
+            entity_name,
+            record,
+            levels,
+            master,
+            guard.as_ref(),
+        )?);
     }
     if !json {
         let count = nodes.iter().map(xml_record_count).sum();

@@ -232,7 +232,11 @@ impl StartupReport {
                 .cloned()
                 .collect()
         };
-        let mut listeners = if listeners_shown { of(Section::Listener) } else { Vec::new() };
+        let mut listeners = if listeners_shown {
+            of(Section::Listener)
+        } else {
+            Vec::new()
+        };
         listeners.sort_by_key(|entry| {
             LISTENER_ORDER
                 .iter()
@@ -270,10 +274,16 @@ impl StartupReport {
                     .map(|entry| {
                         Value::Map(IndexMap::from_iter([
                             ("name".to_string(), Value::string(&entry.name)),
-                            ("state".to_string(), entry.state.word().map_or(Value::Null, Value::string)),
+                            (
+                                "state".to_string(),
+                                entry.state.word().map_or(Value::Null, Value::string),
+                            ),
                             ("detail".to_string(), Value::string(entry.state.detail())),
                             ("since".to_string(), Value::Timestamp(entry.since)),
-                            ("cause".to_string(), entry.cause.as_deref().map_or(Value::Null, Value::string)),
+                            (
+                                "cause".to_string(),
+                                entry.cause.as_deref().map_or(Value::Null, Value::string),
+                            ),
                         ]))
                     })
                     .collect(),
@@ -299,7 +309,9 @@ impl StartupReport {
             ("role".to_string(), Value::string(&identity.role)),
             (
                 "readySeconds".to_string(),
-                ready.map_or(Value::Null, |ready| Value::F64((ready.seconds * 1000.0).round() / 1000.0)),
+                ready.map_or(Value::Null, |ready| {
+                    Value::F64((ready.seconds * 1000.0).round() / 1000.0)
+                }),
             ),
             ("listeners".to_string(), rows(&sections.listeners)),
             ("integrations".to_string(), rows(&sections.integrations)),

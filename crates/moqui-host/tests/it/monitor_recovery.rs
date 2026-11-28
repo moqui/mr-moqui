@@ -287,13 +287,22 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
             forged.set(name, Value::string(value));
         }
         forged.set("attempts", Value::I64(0));
-        forged.set("createdDate", Value::Timestamp(jiff::Timestamp::from_millisecond(now).unwrap()));
-        forged.set("deadlineDate", Value::Timestamp(jiff::Timestamp::from_millisecond(now + 60 * MINUTE).unwrap()));
+        forged.set(
+            "createdDate",
+            Value::Timestamp(jiff::Timestamp::from_millisecond(now).unwrap()),
+        );
+        forged.set(
+            "deadlineDate",
+            Value::Timestamp(jiff::Timestamp::from_millisecond(now + 60 * MINUTE).unwrap()),
+        );
         forged.create(&entity).unwrap();
     }
     call("org.moqui.monitor.MonitorServices.run#Recovery", json!({}));
     assert_eq!(drained("shop-a"), None, "a forged action does not run");
-    let forged = actions(&shop).into_iter().find(|row| row["actionId"] == "FORGED").unwrap();
+    let forged = actions(&shop)
+        .into_iter()
+        .find(|row| row["actionId"] == "FORGED")
+        .unwrap();
     assert_eq!(forged["statusId"], "Failed", "{forged}");
     {
         let _authz = context.disable_authz();

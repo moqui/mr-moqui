@@ -1556,7 +1556,13 @@ fn credentials_and_rights_are_checked() {
     assert_eq!(status, 403, "{}", String::from_utf8_lossy(&body));
     assert!(!headers.contains_key("www-authenticate"), "{headers:?}");
     assert!(String::from_utf8_lossy(&body).contains("HTTPS"));
-    let (status, headers, _) = http(&base, "POST", "/git/guarded.git/info/lfs/objects/batch", &insecure, b"{}");
+    let (status, headers, _) = http(
+        &base,
+        "POST",
+        "/git/guarded.git/info/lfs/objects/batch",
+        &insecure,
+        b"{}",
+    );
     assert_eq!(status, 403);
     let challenged = headers.contains_key("www-authenticate") || headers.contains_key("lfs-authenticate");
     assert!(!challenged, "{headers:?}");

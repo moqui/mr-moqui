@@ -346,7 +346,10 @@ fn an_untrusted_run_goes_only_to_a_runner_that_runs_its_steps_as_another_user() 
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
-        for (entity, key, id) in [(RUNNER_POOL, "runnerPoolId", "P1"), (PIPELINE_RUN, "pipelineRunId", "R1")] {
+        for (entity, key, id) in [
+            (RUNNER_POOL, "runnerPoolId", "P1"),
+            (PIPELINE_RUN, "pipelineRunId", "R1"),
+        ] {
             let mut row = super::one(&fixture.entity, entity, key, id).unwrap().unwrap();
             row.set("trusted", s("N"));
             row.update(&fixture.entity).unwrap();
@@ -370,8 +373,14 @@ fn an_untrusted_run_goes_only_to_a_runner_that_runs_its_steps_as_another_user() 
     let (status, none) = claim("RA", "{}");
     assert_eq!(status, 200, "{none}");
     assert!(none.get("jobRunId").is_none(), "{none}");
-    assert!(none["notice"].as_str().unwrap_or_default().contains("--step-user"), "{none}");
-    assert_eq!((status_of(&fixture, "J1"), status_of(&fixture, "J2")), ("queued".into(), "queued".into()));
+    assert!(
+        none["notice"].as_str().unwrap_or_default().contains("--step-user"),
+        "{none}"
+    );
+    assert_eq!(
+        (status_of(&fixture, "J1"), status_of(&fixture, "J2")),
+        ("queued".into(), "queued".into())
+    );
     let (status, given) = claim("RB", r#"{"stepUser":true}"#);
     assert_eq!(status, 200, "{given}");
     assert_eq!(given["jobRunId"], "J1", "{given}");
@@ -380,7 +389,9 @@ fn an_untrusted_run_goes_only_to_a_runner_that_runs_its_steps_as_another_user() 
     let _entered = fixture.context.enter();
     assert!(registered::needs_step_user(&fixture.entity, "P1").unwrap());
     let _authz = fixture.context.disable_authz();
-    let mut pool = super::one(&fixture.entity, RUNNER_POOL, "runnerPoolId", "P1").unwrap().unwrap();
+    let mut pool = super::one(&fixture.entity, RUNNER_POOL, "runnerPoolId", "P1")
+        .unwrap()
+        .unwrap();
     pool.set("trusted", s("Y"));
     pool.update(&fixture.entity).unwrap();
     assert!(!registered::needs_step_user(&fixture.entity, "P1").unwrap());

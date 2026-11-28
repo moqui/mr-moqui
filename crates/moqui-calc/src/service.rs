@@ -163,7 +163,6 @@ const MAX_EDIT_OPS: usize = 2_000;
 pub const MAX_OVERLAY_BYTES: usize = 8 * 1024 * 1024;
 /// The largest workbook file opened as a document.
 pub(crate) const MAX_WORKBOOK_BYTES: usize = 32 * 1024 * 1024;
-const PAGE: usize = grid::MAX_PAGE_SIZE;
 const DEFINITION_TYPE: &str = "calcgrid";
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -228,7 +227,7 @@ fn excel_time(time: jiff::civil::Time) -> f64 {
 }
 
 /// A value of a grid row as a cell: typed, a time stamp in the user's time zone.
-fn cell_data(value: &Value, zone: &jiff::tz::TimeZone) -> CellData {
+pub(crate) fn cell_data(value: &Value, zone: &jiff::tz::TimeZone) -> CellData {
     match value {
         Value::Null => CellData::Empty,
         Value::String(text) if text.is_empty() => CellData::Empty,
@@ -325,15 +324,42 @@ const FRAME_DATA_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 /// The most rows of a range a report takes (the report engine's own limit for a service's rows).
 const MAX_FRAME_ROWS: usize = 10_000;
 
-/// What a data sheet reads, checked as the caller ([`sheet_access`]): the source, the columns shown, its sort and
-/// filter, the entity's full name when the source is an entity or view, and the profile entered while it is read.
+/// What a data sheet reads: one of the data grid's sources with its sort and filter, or a search dataset's query
+/// ([`crate::dataset`]).
+pub(crate) enum SheetSource {
+    Grid {
+        source: Source,
+        sort: Vec<grid::Sort>,
+        filter: Vec<grid::Filter>,
+    },
+    Dataset {
+        id: String,
+        query: Json,
+    },
+}
+
+/// What a data sheet reads, checked as the caller ([`sheet_access`]): the source, the columns shown (for a dataset the
+/// ones the sheet names, or none: its first page's), the entity's full name when the source is an entity or view, a
+/// dataset's row scope for the caller, and the profile entered while it is read.
 pub(crate) struct SheetAccess {
-    pub(crate) source: Source,
+    pub(crate) source: SheetSource,
     pub(crate) columns: Vec<String>,
     pub(crate) entity: Option<String>,
-    sort: Vec<grid::Sort>,
-    filter: Vec<grid::Filter>,
-    _entered: Option<profile::Entered>,
+    /// The fingerprint of a dataset's row filter for the caller ([`crate::dataset::row_scope`]).
+    pub(crate) row_scope: Option<String>,
+    pub(crate) _entered: Option<profile::Entered>,
+}
+
+/// The columns a sheet's spec names, in order.
+pub(crate) fn requested_columns(columns: Option<Value>) -> Vec<String> {
+    match columns {
+        Some(Value::List(names)) => names
+            .iter()
+            .map(to_plain_string)
+            .filter(|name| !name.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether the caller may read `sheet` under `access`, and what it reads: every check [`read_sheet`] makes before it
@@ -345,6 +371,9 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         Value::Map(map) => map.get(key).cloned(),
         _ => None,
     };
+    if let Some(id) = crate::dataset::source_id(part("source").as_ref()) {
+        return crate::dataset::sheet_access(facade, sheet, access, &id, &spec);
+    }
     let source = Source::parse(part("source").as_ref(), facade).map_err(|refusal| refusal.0)?;
     let entity = match &source {
         Source::Entity { entity_name, .. } => moqui_core::entity::info::entity_full_name(facade, entity_name),
@@ -374,14 +403,7 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
             Some(entered)
         }
     };
-    let requested: Vec<String> = match part("columns") {
-        Some(Value::List(names)) => names
-            .iter()
-            .map(to_plain_string)
-            .filter(|name| !name.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    };
+    let requested = requested_columns(part("columns"));
     let sort = grid::parse_sort(part("sort").as_ref());
     let filter = grid::parse_filter(part("filter").as_ref());
     let actor = Actor::current();
@@ -396,54 +418,97 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         return Err(format!("The source of {} has no column to show", sheet.name));
     }
     Ok(SheetAccess {
-        source,
+        source: SheetSource::Grid { source, sort, filter },
         columns,
         entity,
-        sort,
-        filter,
+        row_scope: None,
         _entered: entered,
     })
 }
 
-/// The rows of a data sheet, read through the data grid's reader as the caller, a page at a time, up to
-/// [`MAX_DATA_ROWS`], after the checks of [`sheet_access`].
+/// The rows of a data sheet, read through the data grid's reader as the caller in one pass ([`grid::each_row`]: an
+/// entity through the find's cursor, SQL as one capped query), up to [`MAX_DATA_ROWS`], after the checks of
+/// [`sheet_access`]. One row more is asked for, to tell a source that has more (the sheet is then marked).
 fn read_sheet(facade: &EntityFacade, sheet: &DataSheet, access: &Access) -> Result<SheetRows, String> {
     let checked = sheet_access(facade, sheet, access)?;
-    let (source, columns, sort, filter) = (&checked.source, &checked.columns, &checked.sort, &checked.filter);
+    let (source, sort, filter) = match &checked.source {
+        SheetSource::Grid { source, sort, filter } => (source, sort, filter),
+        SheetSource::Dataset { id, query } => {
+            let read = crate::dataset::read(id, query, &checked.columns, MAX_DATA_ROWS + 1)?;
+            let (columns, mut rows) = (read.columns, read.rows);
+            if columns.is_empty() {
+                return Err(format!("The source of {} has no column to show", sheet.name));
+            }
+            if read.cut {
+                let message = format!(
+                    "{}: only the first {} rows could be read; read it again later",
+                    sheet.name,
+                    rows.len()
+                );
+                ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
+            }
+            let truncated = read.cut || rows.len() > MAX_DATA_ROWS;
+            rows.truncate(MAX_DATA_ROWS);
+            return Ok(SheetRows {
+                name: sheet.name.clone(),
+                columns,
+                rows,
+                truncated,
+            });
+        }
+    };
+    let columns = &checked.columns;
     let actor = Actor::current();
     let zone = moqui_core::l10n::time_zone();
-    let mut rows = Vec::new();
-    let mut truncated = false;
-    let mut page = 1;
-    loop {
-        let found =
-            grid::rows(facade, source, columns, page, PAGE, sort, filter, &actor).map_err(|refusal| refusal.0)?;
-        let count = found.data.len();
-        for row in found.data {
-            let Value::Map(map) = row else { continue };
+    let mut rows: Vec<Vec<CellData>> = Vec::new();
+    grid::each_row(
+        facade,
+        source,
+        columns,
+        sort,
+        filter,
+        MAX_DATA_ROWS + 1,
+        &actor,
+        |map| {
             rows.push(
                 columns
                     .iter()
                     .map(|name| map.get(name).map_or(CellData::Empty, |value| cell_data(value, &zone)))
                     .collect(),
             );
-        }
-        if count < PAGE {
-            break;
-        }
-        if rows.len() >= MAX_DATA_ROWS {
-            rows.truncate(MAX_DATA_ROWS);
-            truncated = true;
-            break;
-        }
-        page += 1;
-    }
+        },
+    )
+    .map_err(|refusal| refusal.0)?;
+    let truncated = rows.len() > MAX_DATA_ROWS;
+    rows.truncate(MAX_DATA_ROWS);
     Ok(SheetRows {
         name: sheet.name.clone(),
         columns: checked.columns.clone(),
         rows,
         truncated,
     })
+}
+
+/// A new document's data sheets with a dataset sheet's columns kept in its spec, as its first read found them (the
+/// dataset's declared fields, or its first page's) when it named none: its later reads, the saved document and every
+/// room of it then have the same columns, whatever documents a window holds, so the overlay's formulas over them hold. A
+/// sheet that did not read (its one "Not available" column) keeps none.
+fn keep_dataset_columns(sheets: Vec<DataSheet>, rows: &[SheetRows]) -> Vec<DataSheet> {
+    sheets
+        .into_iter()
+        .zip(rows)
+        .map(|(mut sheet, read)| {
+            let dataset = sheet.spec["source"]["type"] == "dataset";
+            let named = sheet.spec["columns"]
+                .as_array()
+                .is_some_and(|columns| !columns.is_empty());
+            let unavailable = read.rows.is_empty() && read.columns == ["Not available"];
+            if dataset && !named && !unavailable && !read.columns.is_empty() {
+                sheet.spec["columns"] = json!(read.columns);
+            }
+            sheet
+        })
+        .collect()
 }
 
 /// The rows of each data sheet. With `lenient` (a saved document, whose reader may hold less than its author) a sheet
@@ -493,6 +558,7 @@ fn source_sheet_name(spec: &Json) -> String {
     let source = &spec["source"];
     let name = match source["type"].as_str() {
         Some("sql") => "Data",
+        Some("dataset") => source["datasetId"].as_str().unwrap_or("Data"),
         Some("file") => source["sheet"]
             .as_str()
             .filter(|sheet| !sheet.is_empty())
@@ -699,74 +765,6 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
     out
 }
 
-/// A workbook file as a model: the engine's reader for an xlsx it takes, else the cells of each sheet as values
-/// (`read#Spreadsheet`'s reader: xls, xlsb, ods, and an xlsx without the parts the engine needs), read from the file
-/// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an xls or ods
-/// book whole when it opens), each value in its own cell: a sheet's rows start at its used area's first column, which
-/// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
-/// the answer's second part; the workbook is refused only when no sheet could be read.
-pub(crate) fn workbook_model(
-    bytes: &[u8],
-    name: &str,
-) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
-    // refused before either reader parses it (SEC-TLS-114)
-    moqui_core::service::spreadsheet::check_expanded_size(bytes, moqui_core::service::spreadsheet::MAX_EXPANDED_BYTES)
-        .map_err(|err| Error::new(err.to_string()))?;
-    match workbook::open_xlsx(bytes, name) {
-        Ok(model) => Ok((model, Vec::new())),
-        Err(engine_error) => {
-            let sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
-            let mut writer = workbook::WorkbookWriter::new()?;
-            let plain = writer.style(&workbook::CellStyle::default());
-            let zone = moqui_core::l10n::time_zone();
-            let mut left_out = Vec::new();
-            let mut first_refusal = None;
-            let mut written = 0_usize;
-            for (sheet_name, read) in sheets {
-                let data = match read {
-                    Ok(data) => data,
-                    Err(err) => {
-                        // one sheet is not the workbook: the others open (AGENTS.md failure tolerance)
-                        tracing::error!(workbook = name, sheet = %sheet_name, error = %err, "A sheet of a workbook could not be read; it is left out");
-                        first_refusal.get_or_insert_with(|| err.to_string());
-                        left_out.push(sheet_name);
-                        continue;
-                    }
-                };
-                written += 1;
-                let sheet = writer.add_sheet(&data.sheet_name)?;
-                let first_column =
-                    usize::try_from(data.first_column.max(1)).map_err(|_| Error::new("Too many columns"))?;
-                for (row, number) in data.rows.iter().zip(&data.row_numbers) {
-                    let row_number = i32::try_from(*number).map_err(|_| Error::new("Too many rows for a sheet"))?;
-                    for (column, value) in row.iter().enumerate() {
-                        let column =
-                            i32::try_from(first_column + column).map_err(|_| Error::new("Too many columns"))?;
-                        match cell_data(value, &zone) {
-                            CellData::Empty => {}
-                            CellData::Text(found) => writer.text(sheet, row_number, column, &found, plain)?,
-                            CellData::Bool(flag) => {
-                                writer.text(sheet, row_number, column, if flag { "TRUE" } else { "FALSE" }, plain)?;
-                            }
-                            CellData::Number(found)
-                            | CellData::Date(found)
-                            | CellData::Time(found)
-                            | CellData::DateTime(found) => writer.number(sheet, row_number, column, found, plain)?,
-                        }
-                    }
-                }
-                writer.fit_columns(sheet)?;
-            }
-            if written == 0 {
-                if let Some(refusal) = first_refusal {
-                    return Err(Error::new(refusal));
-                }
-            }
-            Ok((writer.into_model()?, left_out))
-        }
-    }
-}
-
 /// `open#CalcDocument`: a saved document (`definitionId`), a new one over a data grid source (`source`, with its
 /// `columns`, `sort` and `filter`), or a workbook file (`workbookLocation`), opened into a room of the caller's.
 fn open_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
@@ -874,7 +872,7 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             ));
         }
         let name = workbook_location.rsplit('/').next().unwrap_or("Workbook").to_string();
-        let model = workbook_model(&bytes, &name).map(|(model, left_out)| {
+        let model = crate::book::workbook_model(&bytes, &name).map(|(model, left_out)| {
             // the opener is told which sheets are not there (the response's messages)
             if !left_out.is_empty() {
                 let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));
@@ -925,6 +923,13 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let rows = match read_sheets(facade, &sheets, &access, !definition_id.is_empty()) {
         Ok(rows) => rows,
         Err(message) => return refused(message),
+    };
+    // a new document's dataset sheets keep the columns read; a saved one's spec is as saved, which its scope and room
+    // id are made of
+    let sheets = if definition_id.is_empty() {
+        keep_dataset_columns(sheets, &rows)
+    } else {
+        sheets
     };
     // an uploaded workbook over a source takes its data sheet's stub, its formulas over the data typed again, and is
     // held to what a document stores
@@ -1338,7 +1343,9 @@ fn get_calc_profiles(_parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 }
 
 /// `find#CalcEntities`: the entities and views a new document may be over, whose name holds `term`, fifty at most:
-/// the ones the profile offers, or with no profile every entity of the model.
+/// the ones the profile offers, or with no profile every entity of the model; and `datasets` (each `datasetId` and
+/// `title`), the search datasets the caller reads whose id or title holds `term`, the ones the profile offers
+/// (`org.moqui.calc.dataset.<id>`) or with no profile each one the caller reads, but those a service makes.
 fn find_calc_entities(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -1355,11 +1362,30 @@ fn find_calc_entities(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
                 .collect()
         }
     };
+    let term = term.to_lowercase();
+    // a listing that does not read is no dataset offered, and the entities are still answered
+    let readable = crate::dataset::readable().unwrap_or_else(|reason| {
+        tracing::info!(reason = %reason, "The search datasets of a CalcGrid reader could not be listed");
+        Vec::new()
+    });
+    let datasets: Vec<Value> = readable
+        .into_iter()
+        .filter(|(id, _)| match &access {
+            Access::Profile(held) => held.offers_dataset(id),
+            Access::Tools => true,
+        })
+        .filter(|(id, title)| {
+            term.is_empty() || id.to_lowercase().contains(&term) || title.to_lowercase().contains(&term)
+        })
+        .take(50)
+        .map(|(id, title)| from_json(&json!({"datasetId": id, "title": title})))
+        .collect();
     let mut out = BTreeMap::new();
     out.insert(
         "entityNames".to_string(),
         Value::List(names.into_iter().map(Value::String).collect()),
     );
+    out.insert("datasets".to_string(), Value::List(datasets));
     Ok(out)
 }
 
@@ -1422,7 +1448,10 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         ExecutionContext::with_current(|ec| ec.message().add_message(message));
     }
     let mut out = room_out(facade, &held, &user);
-    out.insert("rulesPassed".to_string(), Value::I64(i64::try_from(passed).unwrap_or(0)));
+    out.insert(
+        "rulesPassed".to_string(),
+        Value::I64(i64::try_from(passed).unwrap_or(0)),
+    );
     if let Some(changed) = held.changed() {
         out.insert("changed".to_string(), from_json(&together::areas_json(changed)));
     }

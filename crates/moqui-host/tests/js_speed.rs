@@ -127,10 +127,7 @@ fn script_speed() {
         println!(
             "{} calls ({} for services, {} for screens) x {} batches, warmup {WARMUP}. \
              ExecutionContext entered, authorization disabled.",
-            sizes.calls,
-            sizes.services,
-            sizes.screens,
-            sizes.batches
+            sizes.calls, sizes.services, sizes.screens, sizes.batches
         );
         set_names();
         if wanted("expr") {
@@ -159,9 +156,14 @@ fn script_speed() {
             );
         }
         if wanted("screen") {
-            section("screens: the js-speed fixture screens", &sizes, sizes.screens, |rows, calls| {
-                screens(rows, calls, &factory, &root);
-            });
+            section(
+                "screens: the js-speed fixture screens",
+                &sizes,
+                sizes.screens,
+                |rows, calls| {
+                    screens(rows, calls, &factory, &root);
+                },
+            );
         }
         print_memory("this thread's engine, after the rows", script::engine_memory(true));
         print_engine_stats();
@@ -216,7 +218,10 @@ fn section(label: &str, sizes: &Sizes, calls: usize, body: impl Fn(&mut Rows, us
     // the collector's counts and, in an `ic-stats` build, the inline caches (plans/Profiling3.md M6)
     let counters = script::engine_counters(8);
     if !counters.is_empty() {
-        println!("\n{}", counters.trim_end().replace('\n', "\n  ").replace("gc:", "  gc:"));
+        println!(
+            "\n{}",
+            counters.trim_end().replace('\n', "\n  ").replace("gc:", "  gc:")
+        );
     }
 }
 
@@ -625,7 +630,11 @@ fn threads(factory: &Arc<ExecutionContextFactory>, root: &str, sizes: &Sizes) {
             eprintln!("  threads: batch {batch}/{}", sizes.batches);
         }
         let services = if batch == 0 { WARMUP } else { sizes.services };
-        let screens = if batch == 0 { WARMUP.min(sizes.screens) } else { sizes.screens };
+        let screens = if batch == 0 {
+            WARMUP.min(sizes.screens)
+        } else {
+            sizes.screens
+        };
         for &count in &counts {
             let label = format!("{count} threads: noop#Inline");
             if row_wanted(&label) {

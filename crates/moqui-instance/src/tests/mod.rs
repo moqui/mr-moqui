@@ -36,8 +36,8 @@ mod kinds;
 mod link;
 mod monitor;
 mod provision;
-mod transit;
 mod rotate;
+mod transit;
 
 pub(super) fn setup() -> (ExecutionContext, EntityFacade) {
     keys();

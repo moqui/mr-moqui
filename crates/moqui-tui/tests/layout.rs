@@ -115,7 +115,10 @@ fn a_wide_form_keeps_a_long_label_and_a_searched_drop_down_has_a_text_lines_widt
             {"t":"field","id":"F.service","name":"service","title":"Service","w":{"kind":"dropDown","value":"","optionsUrl":"/t/services","serverSearch":true}}]}"#,
     );
     let wide = outline(&form, 200);
-    assert!(wide.contains("field Extends (components, comma separated) beside label=37"), "{wide}");
+    assert!(
+        wide.contains("field Extends (components, comma separated) beside label=37"),
+        "{wide}"
+    );
     assert!(wide.contains("field Service beside label=37 value=34"), "{wide}");
     // a value among none of its options (a file it was opened with) shows whole
     let picked = screen(
@@ -231,7 +234,10 @@ fn a_stacked_split_with_a_selection_puts_the_main_pane_first() {
     let nodes = r#"{"t":"split","id":"S","selectParameter":"path","selected":true,"c":[
             {"t":"region","id":"S.side","name":"side","c":[{"t":"text","id":"s","text":"list"}]},
             {"t":"region","id":"S.main","name":"main","c":[{"t":"text","id":"r","text":"record"}]}]}"#;
-    assert_eq!(outline(&screen(nodes), 90), "class=sm canvas=90\ntext record\ntext list\n");
+    assert_eq!(
+        outline(&screen(nodes), 90),
+        "class=sm canvas=90\ntext record\ntext list\n"
+    );
     assert!(outline(&screen(nodes), 160).contains("col x=0 w=35\n  text list"));
 }
 

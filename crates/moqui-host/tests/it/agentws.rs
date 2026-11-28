@@ -1,0 +1,176 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The gates of the Agent Code socket, `/agentws` (docs/ai/Agent-Code.md, plans/agent-code/14-Security.md): off, the
+//! socket and the descriptor are 404; on, another origin is 403, no sign-in and a scoped key are 401, a user without
+//! `AgentCodeUse` is closed with 1008, a user with it gets the hello and the shell stream, and past a user's socket cap
+//! the upgrade is 429. The public descriptor does not name the host's OS.
+
+#![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "code"))]
+
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
+
+type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// A user in no group but ALL_USERS (password moqui, as john.doe), so without `AgentCodeUse`.
+const PLAIN_USER: &str = r#"<entity-facade-xml type="seed">
+    <moqui.security.UserAccount userId="PLAIN_USER" username="plain.user" userFullName="Plain User"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+</entity-facade-xml>"#;
+
+fn switch(enabled: &str) -> String {
+    format!(
+        r#"<webapp-list><webapp name="webroot"><endpoint path="/agentws" enabled="{enabled}"/></webapp></webapp-list>"#
+    )
+}
+
+fn request(address: SocketAddr, headers: &[(&str, &str)]) -> ClientRequestBuilder {
+    let uri: tungstenite::http::Uri = format!("ws://{address}/agentws?protocol=1").parse().unwrap();
+    headers
+        .iter()
+        .fold(ClientRequestBuilder::new(uri), |request, (name, value)| {
+            request.with_header(*name, *value)
+        })
+}
+
+/// The HTTP status an upgrade with `headers` is refused with; panics when it opens.
+fn refused(address: SocketAddr, headers: &[(&str, &str)]) -> u16 {
+    match connect(request(address, headers)) {
+        Err(tungstenite::Error::Http(response)) => response.status().as_u16(),
+        Ok(_) => panic!("the socket opened with {headers:?}"),
+        Err(err) => panic!("expected an HTTP refusal, got {err}"),
+    }
+}
+
+fn open(address: SocketAddr, cookie: &str) -> Ws {
+    let (mut socket, response) = connect(request(address, &[("Cookie", cookie)])).unwrap();
+    assert_eq!(response.status().as_u16(), 101);
+    if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
+        stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    }
+    socket
+}
+
+/// The next text frame within 20 s, as JSON, or the close code and reason.
+fn next(socket: &mut Ws) -> Result<serde_json::Value, (u16, String)> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < deadline, "no frame in 20 s");
+        match socket.read() {
+            Ok(Message::Text(text)) => return Ok(serde_json::from_str(text.as_str()).unwrap()),
+            Ok(Message::Close(frame)) => {
+                return Err(frame.map_or((0, String::new()), |frame| {
+                    (u16::from(frame.code), frame.reason.to_string())
+                }))
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(err))
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(err) => panic!("read: {err}"),
+        }
+    }
+}
+
+fn get(address: SocketAddr, path: &str) -> (u16, String) {
+    let (status, _, body) = crate::common::exchange(address, &crate::common::http_request("GET", path, &[], ""));
+    (status, body)
+}
+
+#[test]
+fn agent_code_is_404_while_its_switch_is_off() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::common::start_with_conf("agentws-off", &switch("false"), &[]);
+    let address = gate.server.address();
+    let cookie = crate::common::sign_in(address, "john.doe", "moqui");
+    gate.server.factory().flush_sessions().unwrap();
+    assert_eq!(refused(address, &[("Cookie", &cookie)]), 404);
+    assert_eq!(get(address, "/.well-known/moqui/agent-code").0, 404);
+}
+
+#[test]
+fn the_agent_code_socket_checks_origin_sign_in_key_scope_permission_and_its_cap() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::common::start_with_conf_properties("agentws-on", Some(PLAIN_USER), &switch("true"), &[]);
+    let address = gate.server.address();
+    let john = crate::common::sign_in(address, "john.doe", "moqui");
+    let plain = crate::common::sign_in(address, "plain.user", "moqui");
+    gate.server.factory().flush_sessions().unwrap();
+
+    // the public descriptor: no user data, and not the host's OS or arch
+    let (status, body) = get(address, "/.well-known/moqui/agent-code");
+    assert_eq!(status, 200, "{body}");
+    let descriptor: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        descriptor["environmentId"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("env_")),
+        "{body}"
+    );
+    assert!(descriptor["platform"].get("os").is_none(), "{body}");
+
+    // another origin, no sign-in, a bad key, a key of one scope
+    assert_eq!(
+        refused(address, &[("Cookie", &john), ("Origin", "https://elsewhere.example")]),
+        403
+    );
+    assert_eq!(refused(address, &[]), 401);
+    assert_eq!(refused(address, &[("login_key", "not-a-key")]), 401);
+    let scoped = {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        moqui_core::user::get_scoped_key("git", "agentws test").unwrap()
+    };
+    assert_eq!(refused(address, &[("login_key", &scoped)]), 401);
+
+    // signed in without AgentCodeUse: the socket opens and closes with 1008, naming the permission
+    let mut socket = open(address, &plain);
+    let (code, reason) = next(&mut socket).unwrap_err();
+    assert_eq!(code, 1008);
+    assert!(reason.contains("AgentCodeUse"), "{reason}");
+
+    // with it (john.doe is in ADMIN): the hello, then the shell stream's snapshot
+    let mut socket = open(address, &john);
+    let hello = next(&mut socket).unwrap();
+    assert_eq!(hello["hello"]["user"]["userId"], "EX_JOHN_DOE", "{hello}");
+    assert_eq!(hello["hello"]["environmentId"], descriptor["environmentId"], "{hello}");
+    assert!(hello["hello"]["platform"]["os"].is_string(), "{hello}");
+    socket
+        .send(Message::Text(
+            r#"{"id":1,"m":"orchestration.subscribeShell","s":true,"p":{}}"#.into(),
+        ))
+        .unwrap();
+    let item = next(&mut socket).unwrap();
+    assert_eq!(item["id"], 1, "{item}");
+    assert_eq!(item["i"]["kind"], "snapshot", "{item}");
+
+    // a user's sockets are capped: this one and 15 more open, the next is 429
+    let more: Vec<Ws> = (1..moqui_code::ws::MAX_SOCKETS_PER_USER)
+        .map(|_| open(address, &john))
+        .collect();
+    assert_eq!(refused(address, &[("Cookie", &john)]), 429);
+    drop(more);
+}

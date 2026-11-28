@@ -74,8 +74,18 @@ fn a_message_added_after_a_lookup_shows_on_the_next_one() {
 fn a_translation_that_adds_an_expression_is_not_used() {
     let context = entity_context();
     let _entered = context.enter();
-    message(&context, "Order ${orderId} for ${name}", "fr", "Pour ${name}, commande ${ orderId }");
-    message(&context, "Hello ${name}", "fr", "Bonjour ${ec.factory.getTool('MailCapture')}");
+    message(
+        &context,
+        "Order ${orderId} for ${name}",
+        "fr",
+        "Pour ${name}, commande ${ orderId }",
+    );
+    message(
+        &context,
+        "Hello ${name}",
+        "fr",
+        "Bonjour ${ec.factory.getTool('MailCapture')}",
+    );
     message(&context, "Plain words", "fr", "Mots ${name}");
     message(&context, "Escaped", "fr", "Échappé \\${name}");
     assert_eq!(

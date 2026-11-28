@@ -299,14 +299,15 @@ fn rank_texts(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Some(_) => return Err(HostError::message("rankTexts texts is a list of texts")),
     };
     let limit = number(map.get("limit"), 10);
-    let ranked = facade()?
-        .rank_texts(&query, &texts, limit)
-        .map_err(HostError::Lib)?;
+    let ranked = facade()?.rank_texts(&query, &texts, limit).map_err(HostError::Lib)?;
     let list = ranked
         .into_iter()
         .map(|text| {
             let mut entry = indexmap::IndexMap::default();
-            entry.insert("index".to_string(), Value::I64(i64::try_from(text.index).unwrap_or(i64::MAX)));
+            entry.insert(
+                "index".to_string(),
+                Value::I64(i64::try_from(text.index).unwrap_or(i64::MAX)),
+            );
             entry.insert("score".to_string(), Value::F64(f64::from(text.score)));
             entry.insert("meaning".to_string(), Value::F64(f64::from(text.meaning)));
             entry.insert("words".to_string(), Value::F64(f64::from(text.words)));

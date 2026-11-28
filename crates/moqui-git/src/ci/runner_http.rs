@@ -615,8 +615,15 @@ fn admitted(entity: &EntityFacade, pool_id: &str, client_ip: &str) -> Result<(),
         return Ok(());
     }
     moqui_core::web::note_auth_failure();
-    tracing::warn!(pool = pool_id, address = client_ip, "a runner request from an address its pool does not take was refused");
-    Err(Refused::new(403, "the runner pool does not take requests from this address"))
+    tracing::warn!(
+        pool = pool_id,
+        address = client_ip,
+        "a runner request from an address its pool does not take was refused"
+    );
+    Err(Refused::new(
+        403,
+        "the runner pool does not take requests from this address",
+    ))
 }
 
 /// A response kept in memory: for a caller in this process (a test's runner).

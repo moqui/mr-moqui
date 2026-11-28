@@ -1638,6 +1638,21 @@ interface MoquiLlmFacade {
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
     };
     /**
+     * `complete` with `onText(textSoFar)` called each time the model sends more text; a retry starts the text again.
+     * `onText` returning false stops the call: the text so far, finish `"canceled"` and no `json`. A throw stops it
+     * and is thrown.
+     */
+    stream(options: {
+        prompt?: string; system?: string; messages?: { role: "user" | "assistant"; text: string }[];
+        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
+        schema?: MoquiMap | string; schemaName?: string;
+        reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
+        allowInTransaction?: boolean | "Y";
+    }, onText: (textSoFar: string) => boolean | void): {
+        text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
+        cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
+    };
+    /**
      * One vector per text, in order, from the model's `/v1/embeddings`; a blank text throws. The model is `model`,
      * else the binding of `feature`.
      */

@@ -1495,9 +1495,24 @@ fn a_loopback_peer_is_secure_only_when_it_is_the_client() {
         parts.extensions.insert(via);
         parts
     };
-    assert!(super::secure_request(false, &request(moqui_core::web::RequestVia::default()), loopback, &direct));
-    assert!(!super::secure_request(false, &request(moqui_core::web::RequestVia::Edge), loopback, &direct));
-    assert!(super::secure_request(true, &request(moqui_core::web::RequestVia::Edge), loopback, &direct));
+    assert!(super::secure_request(
+        false,
+        &request(moqui_core::web::RequestVia::default()),
+        loopback,
+        &direct
+    ));
+    assert!(!super::secure_request(
+        false,
+        &request(moqui_core::web::RequestVia::Edge),
+        loopback,
+        &direct
+    ));
+    assert!(super::secure_request(
+        true,
+        &request(moqui_core::web::RequestVia::Edge),
+        loopback,
+        &direct
+    ));
 }
 
 /// SEC-TLS-18: `query-values="all"` keeps every value for debugging, a secret's still redacted and a referrer's fragment

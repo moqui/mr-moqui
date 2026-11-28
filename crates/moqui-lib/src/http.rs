@@ -588,11 +588,7 @@ impl RestClient {
         let mut builder = reqwest::blocking::Client::builder()
             .timeout(self.timeout)
             .connect_timeout(self.connect_timeout)
-            .redirect(redirect_policy(
-                self.max_redirects,
-                self.redirect_any_host,
-                self.guard,
-            ));
+            .redirect(redirect_policy(self.max_redirects, self.redirect_any_host, self.guard));
         match self.guard {
             AddressGuard::Off => {}
             // A proxy named in the environment stays in use here: the name is then the proxy's to resolve, and only an
@@ -817,7 +813,11 @@ impl AddressGuard {
             Self::Internal => internal_literal(url),
         };
         if refused {
-            let what = if self == Self::LinkLocal { "a link-local" } else { "an internal" };
+            let what = if self == Self::LinkLocal {
+                "a link-local"
+            } else {
+                "an internal"
+            };
             return Err(Error::new(format!(
                 "{} is {what} address and is not allowed here",
                 redacted(url.as_str())

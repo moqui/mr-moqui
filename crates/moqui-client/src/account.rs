@@ -214,7 +214,11 @@ pub fn base_url_with(server: &str, loopback_http: bool) -> Result<String, Error>
                 "{typed}: plain http sends the password over the network; use https, or http to this machine"
             )))
         }
-        "http" => return Err(Error::new(format!("{typed}: plain http sends the password in the clear; use https"))),
+        "http" => {
+            return Err(Error::new(format!(
+                "{typed}: plain http sends the password in the clear; use https"
+            )))
+        }
         other => return Err(Error::new(format!("{typed}: {other} is not http or https"))),
     }
     let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();

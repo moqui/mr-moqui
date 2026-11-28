@@ -102,8 +102,7 @@ feature("second", {
 /// when the spec ends, not at the end of each run).
 #[test]
 fn objects_setup_spec_made_last_until_the_spec_ends() {
-    let result = run(
-        r#"
+    let result = run(r#"
 let upload = null
 let stream = null
 spec({
@@ -113,8 +112,7 @@ spec({
 feature("reads what setupSpec made", {
     expect: () => upload.getName() == "a.txt" && stream.getText() == "hello",
 })
-"#,
-    );
+"#);
     assert!(result.setup_failure.is_none(), "{:?}", result.setup_failure);
     assert!(result.cleanup_failure.is_none(), "{:?}", result.cleanup_failure);
     assert_eq!(
@@ -190,7 +188,10 @@ feature("a false || fails", { expect() { null || 0 } })
             ("an empty list is not chosen".to_string(), "passed"),
             ("&& keeps the false operand".to_string(), "passed"),
             ("&& gives the right side".to_string(), "passed"),
-            ("&& keeps an empty list, where JavaScript gives the right side".to_string(), "passed"),
+            (
+                "&& keeps an empty list, where JavaScript gives the right side".to_string(),
+                "passed"
+            ),
             ("each side once, the right only when chosen".to_string(), "passed"),
             ("a false && fails".to_string(), "failed"),
             ("a false || fails".to_string(), "failed"),
@@ -1100,5 +1101,9 @@ feature("sleep pauses for its milliseconds", {
     },
 })
 "#);
-    assert_eq!(outcomes(&result), vec![("sleep pauses for its milliseconds".to_string(), "passed")], "{result:?}");
+    assert_eq!(
+        outcomes(&result),
+        vec![("sleep pauses for its milliseconds".to_string(), "passed")],
+        "{result:?}"
+    );
 }

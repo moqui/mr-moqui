@@ -316,7 +316,13 @@ impl Server {
         query: &[(&str, &str)],
         kept_by_application: bool,
     ) -> Result<Json, LibError> {
-        self.tasks_request(moqui_core::outbound::Method::Get, path, query, None, kept_by_application)
+        self.tasks_request(
+            moqui_core::outbound::Method::Get,
+            path,
+            query,
+            None,
+            kept_by_application,
+        )
     }
 
     /// A call of the task panel's (the user's tasks, a repository's issues read or filed, one issue): with the key for

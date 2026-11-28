@@ -16,8 +16,8 @@ provider credentials or machine state in place of the server's.
 |---|---|
 | One user per environment | One MR Moqui instance (a single server or a cluster) is one environment with many users. Each user sees the projects they are members of ([§5](#5-users-on-one-environment)). |
 | `environment-id` file, atomic, recovery file | `runtime/db/agent_code_environment_id`, written once with a temp file and rename. A cluster shares one id (the first node writes it to the `AgentCodeSetting` row `environment.id`; the file is a cache). |
-| `label` | The `AgentCodeSetting` row `environment.label`; default the host name. |
-| `platform {os, arch, machine}` | From the host. `machine` from the conf setting `agent-code@machine-kind` (empty: found from the host; server, cloud, desktop, laptop, ...). Desktop nodes report `desktop` or `laptop`. |
+| `label` | The `AgentCodeSetting` row `environment.label`; default the host name to a signed-in client, "MR Moqui" in the public descriptor ([09 §6](09-Wire-API.md#6-environment-descriptor)). |
+| `platform {os, arch, machine}` | From the host. `machine` from the conf setting `agent-code@machine-kind` (server, cloud, desktop, laptop; empty is server). Desktop nodes report `desktop` or `laptop`. The public descriptor gives `machine` alone; `os` and `arch` go to a signed-in client ([09 §6](09-Wire-API.md#6-environment-descriptor)). |
 | `serverVersion`, `orchestrationProtocolVersion` | `moquiVersion`, `AGENT_CODE_PROTOCOL` ([09 §7](09-Wire-API.md#7-versioning)). |
 | `capabilities` (about 90 booleans) | Same names where the feature exists, in the descriptor ([09 §6](09-Wire-API.md#6-environment-descriptor)). Clients check them because servers can be older. |
 | `RepositoryIdentity` (canonical key follows `upstream`) | `AgentProject.repositoryKey` (same rule). It groups clones across environments, never routes work. |

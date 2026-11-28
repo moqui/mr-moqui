@@ -1566,7 +1566,9 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
     // was typed over SSH
     let (texts, _) = crate::termws::read_messages_until(&mut browser, "y-9").unwrap();
     assert!(
-        texts.iter().any(|text| text.contains(r#""type":"role""#) && text.contains(r#""viewer":true"#)),
+        texts
+            .iter()
+            .any(|text| text.contains(r#""type":"role""#) && text.contains(r#""viewer":true"#)),
         "{texts:?}"
     );
     page.call("close", Some(serde_json::json!({"sessionId": id})));

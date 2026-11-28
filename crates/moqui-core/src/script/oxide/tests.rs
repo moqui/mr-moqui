@@ -181,17 +181,24 @@ fn a_decimal_read_again_after_a_release_is_the_same_object_until_the_stack_chang
     let context = super::engine::context_for_tests();
     let global = context.global_object().unwrap();
     context
-        .define_function(&global, "release", 1, move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let change = matches!(scope.arg(0), JsValue::Bool(true));
-            super::tracked::flush(scope, super::tracked::Flush::Release)
-                .map_err(|conv| super::engine::host_error(scope, conv))?;
-            if change {
-                set_context_name("price", decimal("2")).unwrap();
-            }
-            Ok(JsValue::Undefined)
-        })
+        .define_function(
+            &global,
+            "release",
+            1,
+            move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let change = matches!(scope.arg(0), JsValue::Bool(true));
+                super::tracked::flush(scope, super::tracked::Flush::Release)
+                    .map_err(|conv| super::engine::host_error(scope, conv))?;
+                if change {
+                    set_context_name("price", decimal("2")).unwrap();
+                }
+                Ok(JsValue::Undefined)
+            },
+        )
         .unwrap();
-    assert!(condition("(() => { const a = price; release(false); return a === price; })()"));
+    assert!(condition(
+        "(() => { const a = price; release(false); return a === price; })()"
+    ));
     assert!(condition(
         "(() => { const a = price; release(true); return a !== price && price.eq(2) && a.eq('10.25'); })()"
     ));
@@ -370,19 +377,24 @@ fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
     let context = super::engine::context_for_tests();
     let global = context.global_object().unwrap();
     context
-        .define_function(&global, "resourceRef", 0, |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let mut reference = indexmap::IndexMap::default();
-            reference.insert("__wrap".to_string(), Value::string("Resource"));
-            reference.insert("location".to_string(), Value::string("component://x/page.md"));
-            reference.insert("fileName".to_string(), Value::string("page.md"));
-            reference.insert("exists".to_string(), Value::Bool(false));
-            reference.insert("file".to_string(), Value::Bool(true));
-            let engine = super::engine::current().expect("the engine");
-            super::convert::to_js(scope, &engine, &Value::Map(reference)).map_err(|conv| match conv {
-                super::convert::Conv::Js(err) => err,
-                _ => scope.throw_error(quickjs_oxide::engine::api::core::NativeErrorKind::Type, "not converted"),
-            })
-        })
+        .define_function(
+            &global,
+            "resourceRef",
+            0,
+            |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let mut reference = indexmap::IndexMap::default();
+                reference.insert("__wrap".to_string(), Value::string("Resource"));
+                reference.insert("location".to_string(), Value::string("component://x/page.md"));
+                reference.insert("fileName".to_string(), Value::string("page.md"));
+                reference.insert("exists".to_string(), Value::Bool(false));
+                reference.insert("file".to_string(), Value::Bool(true));
+                let engine = super::engine::current().expect("the engine");
+                super::convert::to_js(scope, &engine, &Value::Map(reference)).map_err(|conv| match conv {
+                    super::convert::Conv::Js(err) => err,
+                    _ => scope.throw_error(quickjs_oxide::engine::api::core::NativeErrorKind::Type, "not converted"),
+                })
+            },
+        )
         .unwrap();
     assert_eq!(
         value("(() => { const ref = resourceRef(); return [ref.getFileName(), ref.getLocation(), ref.exists, ref.isFile()].join() })()")?,
@@ -409,7 +421,11 @@ fn the_runtime_runs_whole_scripts() -> Result<(), Error> {
             Value::string("function,symbol,function,object")
         );
         assert_eq!(value("typeof sri.encodeHtml")?, Value::string("function"));
-        assert_eq!(value("(sri = 1, typeof sri)")?, Value::string("object"), "sri is read-only");
+        assert_eq!(
+            value("(sri = 1, typeof sri)")?,
+            Value::string("object"),
+            "sri is read-only"
+        );
         // a Set the stack holds is a Set, tracked and written back
         let set = |items: Vec<Value>| {
             Value::Map(indexmap::IndexMap::from_iter([(
@@ -419,7 +435,10 @@ fn the_runtime_runs_whole_scripts() -> Result<(), Error> {
         };
         set_context_name("seen", set(vec![Value::I32(1)]))?;
         crate::script::run_script("if (!(seen instanceof Set)) throw new Error('not a Set'); seen.add(2)")?;
-        assert_eq!(crate::script::context_value("seen"), Some(set(vec![Value::I32(1), Value::I32(2)])));
+        assert_eq!(
+            crate::script::context_value("seen"),
+            Some(set(vec![Value::I32(1), Value::I32(2)]))
+        );
         Ok::<_, Error>(())
     })()?;
     Ok(())
@@ -462,22 +481,40 @@ fn a_run_keeps_only_its_most_recently_used_entity_values() -> Result<(), Error> 
     let global = context.global_object().unwrap();
     let engine = || super::engine::current().expect("an oxide run");
     context
-        .define_function(&global, "kept", 0, move |_scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            Ok(JsValue::Int(i32::try_from(engine().kept_entities()).unwrap_or(i32::MAX)))
-        })
+        .define_function(
+            &global,
+            "kept",
+            0,
+            move |_scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                Ok(JsValue::Int(
+                    i32::try_from(engine().kept_entities()).unwrap_or(i32::MAX),
+                ))
+            },
+        )
         .unwrap();
     context
-        .define_function(&global, "handBack", 1, move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let arg = scope.arg(0);
-            super::convert::to_host(scope, &engine(), &arg).map_err(|conv| super::engine::host_error(scope, conv))?;
-            Ok(JsValue::Undefined)
-        })
+        .define_function(
+            &global,
+            "handBack",
+            1,
+            move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let arg = scope.arg(0);
+                super::convert::to_host(scope, &engine(), &arg)
+                    .map_err(|conv| super::engine::host_error(scope, conv))?;
+                Ok(JsValue::Undefined)
+            },
+        )
         .unwrap();
     context
-        .define_function(&global, "theOrder", 0, move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
-            let host = Value::Object(HostObject(order.clone()));
-            super::convert::to_js(scope, &engine(), &host).map_err(|conv| super::engine::host_error(scope, conv))
-        })
+        .define_function(
+            &global,
+            "theOrder",
+            0,
+            move |scope: &mut Scope<'_>| -> Result<JsValue, _> {
+                let host = Value::Object(HostObject(order.clone()));
+                super::convert::to_js(scope, &engine(), &host).map_err(|conv| super::engine::host_error(scope, conv))
+            },
+        )
         .unwrap();
     // every row read, then the order handed back: the run keeps no more than the most recent, the order among them
     let found = value(
@@ -498,7 +535,11 @@ fn a_run_keeps_only_its_most_recently_used_entity_values() -> Result<(), Error> 
         "{most} kept of {rows} rows read, more than {}",
         super::engine::MAX_ENTITY_OBJECTS
     );
-    assert_eq!(found[2], Value::Bool(true), "the order handed back is the object returned after");
+    assert_eq!(
+        found[2],
+        Value::Bool(true),
+        "the order handed back is the object returned after"
+    );
     assert_eq!(found[3], Value::string("O0"));
     Ok(())
 }
@@ -524,7 +565,10 @@ fn an_entity_value_reads_its_fields() -> Result<(), Error> {
         .downcast::<crate::script::runtime::EntityCell>()
         .is_some_and(|back| Arc::ptr_eq(&back, &cell)));
     // the methods are the host table's, on the prototype, as on QuickJS
-    assert_eq!(value("order.getEntityName()")?, Value::string("mantle.order.OrderHeader"));
+    assert_eq!(
+        value("order.getEntityName()")?,
+        Value::string("mantle.order.OrderHeader")
+    );
     assert_eq!(value("order.getMap().statusId")?, Value::string("OrderPlaced"));
     assert!(condition(
         "typeof order.entrySet === 'function' && order.entrySet()[0].getKey() === 'grandTotal' \
@@ -571,9 +615,8 @@ fn the_entity_method_list_is_the_quickjs_prototypes() -> Result<(), Error> {
     let entity =
         crate::entity::EntityValue::from_read_fields(Arc::from("moqui.Test"), std::collections::BTreeMap::new());
     set_context_name("value", Value::Object(HostObject::new(std::sync::Mutex::new(entity))))?;
-    let names = {
-        crate::script::eval_value("Object.getOwnPropertyNames(Object.getPrototypeOf(value)).sort().join(',')")
-    }?;
+    let names =
+        { crate::script::eval_value("Object.getOwnPropertyNames(Object.getPrototypeOf(value)).sort().join(',')") }?;
     let names = moqui_lib::object::to_plain_string(&names);
     let quickjs: Vec<&str> = names.split(',').collect();
     let mut listed: Vec<&str> = super::names::ENTITY_METHODS.to_vec();
@@ -592,7 +635,10 @@ fn a_second_threads_first_run_of_a_text_does_no_parse() -> Result<(), Error> {
     assert_eq!(value(source)?, expected);
     let before = super::compiled::image_stats();
     assert_eq!(value(source)?, expected);
-    assert!(super::compiled::image_stats().made > before.made, "the second run makes the image");
+    assert!(
+        super::compiled::image_stats().made > before.made,
+        "the second run makes the image"
+    );
     let other = std::thread::spawn(move || {
         // the runtime's start parses its own scripts; the text's first run here parses nothing
         super::engine::context_for_tests();
@@ -694,14 +740,22 @@ fn context_is_the_stack_as_on_quickjs() -> Result<(), Error> {
         let value = |name: &str| crate::script::context_value(name);
         assert_eq!(
             value("has"),
-            Some(Value::List(vec![Value::Bool(true), Value::Bool(true), Value::Bool(false), Value::Bool(true)]))
+            Some(Value::List(vec![
+                Value::Bool(true),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(true)
+            ]))
         );
         assert_eq!(
             value("keys"),
             Some(Value::List(vec![Value::string("base"), Value::string("made")]))
         );
         assert_eq!(value("old"), Some(Value::Null));
-        assert_eq!(value("got"), Some(Value::List(vec![Value::string("a name"), Value::Null])));
+        assert_eq!(
+            value("got"),
+            Some(Value::List(vec![Value::string("a name"), Value::Null]))
+        );
         assert_eq!(value("fromMap"), Some(Value::I32(2)));
         assert_eq!(value("gone"), Some(Value::Bool(true)));
         Ok::<(), Error>(())
@@ -740,7 +794,10 @@ fn a_tools_map_read_by_a_read_only_run_is_not_a_changed_copy() -> Result<(), Err
     node.insert("name".to_string(), Value::string("root"));
     node.insert("children".to_string(), Value::List(vec![Value::Map(kid)]));
     set_context_name("node", Value::Map(node))?;
-    set_context_name("nodes", Value::List(vec![crate::script::context_value("node").unwrap()]))?;
+    set_context_name(
+        "nodes",
+        Value::List(vec![crate::script::context_value("node").unwrap()]),
+    )?;
     let copies = super::engine::changed_copies();
     assert_eq!(
         value("ref.getFileName() + ':' + node.first().name + ':' + nodes[0].children('kid').length")?,
@@ -786,7 +843,11 @@ fn the_host_globals_cannot_be_assigned() -> Result<(), Error> {
             panic!("{source}: not text");
         };
         assert!(got.contains("is a host global and cannot be assigned"), "{name}: {got}");
-        let kind = if name == "ResourceReference" { "object" } else { "function" };
+        let kind = if name == "ResourceReference" {
+            "object"
+        } else {
+            "function"
+        };
         assert_eq!(value(&format!("typeof {name}"))?, Value::string(kind), "{name}");
     }
     Ok(())
@@ -834,8 +895,11 @@ fn web_handlers_run_on_oxide() -> Result<(), Error> {
     let dir = std::env::temp_dir().join(format!("moqui-oxide-web-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let listener = dir.join("Listener.js");
-    std::fs::write(&listener, "({ started(event, config) { throw new Error('heard ' + event.type + ' ' + config.name) } })")
-        .unwrap();
+    std::fs::write(
+        &listener,
+        "({ started(event, config) { throw new Error('heard ' + event.type + ' ' + config.name) } })",
+    )
+    .unwrap();
     let not_handler = dir.join("Number.js");
     std::fs::write(&not_handler, "42").unwrap();
     let data = |location: &std::path::Path| {
@@ -852,9 +916,16 @@ fn web_handlers_run_on_oxide() -> Result<(), Error> {
             let err = super::web::invoke(&location, "listener", data(&listener)).unwrap_err();
             assert!(err.message().contains("heard started probe"), "{}", err.message());
         }
-        assert!(super::engine::start_for_tests()?.web_invoker().get().is_some(), "the invoker is kept");
+        assert!(
+            super::engine::start_for_tests()?.web_invoker().get().is_some(),
+            "the invoker is kept"
+        );
         let err = super::web::invoke(&not_handler.to_string_lossy(), "servlet", data(&not_handler)).unwrap_err();
-        assert!(err.message().contains("must evaluate to a handler object"), "{}", err.message());
+        assert!(
+            err.message().contains("must evaluate to a handler object"),
+            "{}",
+            err.message()
+        );
         Ok::<_, Error>(())
     })()?;
     let _ = std::fs::remove_dir_all(&dir);
@@ -915,16 +986,30 @@ fn a_top_level_render_is_one_run() -> Result<(), Error> {
     push_context_frame();
     crate::script::with_screen_runner(|runner| {
         // the render is the run: one depth, one limit armed at its start
-        assert!(crate::script::run::is_running(crate::script::run::EngineTag::Oxide), "the render's run");
+        assert!(
+            crate::script::run::is_running(crate::script::run::EngineTag::Oxide),
+            "the render's run"
+        );
         assert_eq!(crate::script::run::depth(), 1);
         runner.run(&unit(u64::MAX - 1, "(function ($depth) { firstDepth = $depth })"))?;
-        let thrown = runner.run(&unit(u64::MAX - 2, "(function ($depth) { sri.pushContext(); throw new Error('unit failed') })"));
+        let thrown = runner.run(&unit(
+            u64::MAX - 2,
+            "(function ($depth) { sri.pushContext(); throw new Error('unit failed') })",
+        ));
         assert!(thrown.unwrap_err().message().contains("unit failed"));
-        assert_eq!(crate::script::eval_value("firstDepth + 1")?, Value::I32(1), "a script nested in the render");
+        assert_eq!(
+            crate::script::eval_value("firstDepth + 1")?,
+            Value::I32(1),
+            "a script nested in the render"
+        );
         runner.run(&unit(u64::MAX - 3, "(function ($depth) { secondDepth = $depth })"))
     })?;
     assert_eq!(crate::script::context_value("firstDepth"), Some(Value::I32(0)));
-    assert_eq!(crate::script::context_value("secondDepth"), Some(Value::I32(0)), "the depth is back after a throw");
+    assert_eq!(
+        crate::script::context_value("secondDepth"),
+        Some(Value::I32(0)),
+        "the depth is back after a throw"
+    );
     Ok(())
 }
 
@@ -937,15 +1022,24 @@ fn a_tracked_value_with_code_in_it_is_compared_with_the_stack_free() -> Result<(
     push_context_frame();
     crate::script::set_context_name("rows", Value::List(vec![row(1), row(2)]))?;
     crate::script::run_script("n = rows.length")?;
-    assert_eq!(crate::script::context_value("rows"), Some(Value::List(vec![row(1), row(2)])));
+    assert_eq!(
+        crate::script::context_value("rows"),
+        Some(Value::List(vec![row(1), row(2)]))
+    );
     crate::script::run_script(
         "Object.defineProperty(rows[0], 'a', {get() { seen = 1; return 1 }, enumerable: true, configurable: true})",
     )?;
     assert_eq!(crate::script::context_value("seen"), Some(Value::I32(1)));
-    assert_eq!(crate::script::context_value("rows"), Some(Value::List(vec![row(1), row(2)])));
+    assert_eq!(
+        crate::script::context_value("rows"),
+        Some(Value::List(vec![row(1), row(2)]))
+    );
     crate::script::run_script("rows[1] = new Proxy({a: 3}, {ownKeys(t) { seen2 = 2; return Reflect.ownKeys(t) }})")?;
     assert_eq!(crate::script::context_value("seen2"), Some(Value::I32(2)));
-    assert_eq!(crate::script::context_value("rows"), Some(Value::List(vec![row(1), row(3)])));
+    assert_eq!(
+        crate::script::context_value("rows"),
+        Some(Value::List(vec![row(1), row(3)]))
+    );
     Ok(())
 }
 
@@ -986,47 +1080,74 @@ fn oxide_proxies_strict_expressions_and_the_widget_check() -> Result<(), Error> 
         "typeof ec.user.context === 'object'"
     ))?);
     // the value converts inside the wrapper, as on QuickJS: a getter the conversion runs is checked too
-    let err = crate::script::eval_map("({ get area() { return typeof ec.entity } })").unwrap_err().to_string();
+    let err = crate::script::eval_map("({ get area() { return typeof ec.entity } })")
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("ec.entity is not available"), "{err}");
     // a script or actions run is not a widget expression, on either engine
     crate::script::run_script("scriptSaw = typeof ec.entity")?;
     assert_eq!(crate::script::context_value("scriptSaw"), Some(Value::string("object")));
     let tried = |call: &str| {
-        value(&format!("(() => {{ try {{ return String({call}) }} catch (e) {{ return String(e) }} }})()"))
-            .map(|text| moqui_lib::object::to_plain_string(&text))
+        value(&format!(
+            "(() => {{ try {{ return String({call}) }} catch (e) {{ return String(e) }} }})()"
+        ))
+        .map(|text| moqui_lib::object::to_plain_string(&text))
     };
     assert_eq!(tried("ec.resource.expand('${1}')")?, "1");
     assert_eq!(tried("typeof ec.user.getPreference")?, "function");
-    for call in ["ec.resource.condition('true')", "ec.entity", "ec.l10n.getAvailableLocales"] {
+    for call in [
+        "ec.resource.condition('true')",
+        "ec.entity",
+        "ec.l10n.getAvailableLocales",
+    ] {
         let text = tried(call)?;
-        assert!(text.contains("is not available in a server-static qvt screen"), "{call}: {text}");
+        assert!(
+            text.contains("is not available in a server-static qvt screen"),
+            "{call}: {text}"
+        );
     }
     let unit = crate::screen::generate::Unit {
         id: u64::MAX,
-        source: "(function ($depth) { unitSaw = String(ec.resource.expression('ec.entity')) + '|' + typeof ec.entity })"
-            .to_string(),
+        source:
+            "(function ($depth) { unitSaw = String(ec.resource.expression('ec.entity')) + '|' + typeof ec.entity })"
+                .to_string(),
         runtime: Arc::from(""),
         runtime_id: 0,
     };
     super::units::RUNNER.run(&unit)?;
-    assert_eq!(crate::script::context_value("unitSaw"), Some(Value::string("null|object")));
+    assert_eq!(
+        crate::script::context_value("unitSaw"),
+        Some(Value::string("null|object"))
+    );
     // a script a widget expression's host call runs is a run of its own, with the real `ec`
     let context = super::engine::context_for_tests();
     let global = context.global_object().unwrap();
     context
-        .define_function(&global, "nestedRead", 0, |scope: &mut quickjs_oxide::engine::api::core::Scope<'_>| {
-            let read = scope.lend(|| crate::script::eval_value("typeof ec.entity"));
-            let text = read.map_or_else(|err| err.to_string(), |value| moqui_lib::object::to_plain_string(&value));
-            Ok(quickjs_oxide::engine::api::core::Value::String(
-                quickjs_oxide::engine::api::core::JsString::try_from_utf8(&text).unwrap(),
-            ))
-        })
+        .define_function(
+            &global,
+            "nestedRead",
+            0,
+            |scope: &mut quickjs_oxide::engine::api::core::Scope<'_>| {
+                let read = scope.lend(|| crate::script::eval_value("typeof ec.entity"));
+                let text = read.map_or_else(
+                    |err| err.to_string(),
+                    |value| moqui_lib::object::to_plain_string(&value),
+                );
+                Ok(quickjs_oxide::engine::api::core::Value::String(
+                    quickjs_oxide::engine::api::core::JsString::try_from_utf8(&text).unwrap(),
+                ))
+            },
+        )
         .unwrap();
     assert_eq!(
         value("nestedRead() + '|' + (() => { try { ec.entity; return 'real' } catch (e) { return 'wrapped' } })()")?,
         Value::string("object|wrapped")
     );
     drop(wrap);
-    assert_eq!(value("typeof ec.entity")?, Value::string("object"), "the real ec is back");
+    assert_eq!(
+        value("typeof ec.entity")?,
+        Value::string("object"),
+        "the real ec is back"
+    );
     Ok(())
 }

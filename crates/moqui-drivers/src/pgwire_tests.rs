@@ -422,7 +422,10 @@ fn a_cleartext_password_is_not_sent_over_plain_tcp() {
         .unwrap();
     assert!(refused.message().contains("clear text"), "{refused}");
     let rest = server.join().unwrap();
-    assert!(!rest.windows(18).any(|window| window == b"the-admin-password"), "{rest:?}");
+    assert!(
+        !rest.windows(18).any(|window| window == b"the-admin-password"),
+        "{rest:?}"
+    );
 }
 
 #[test]

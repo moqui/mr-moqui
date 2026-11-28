@@ -43,9 +43,9 @@ mod search_form;
 mod sequence;
 mod share;
 pub mod sim_step;
-pub mod sql_read_only;
 mod sim_view;
 mod sql_cache;
+pub mod sql_read_only;
 mod value;
 
 pub use cache::screen_config_generation;

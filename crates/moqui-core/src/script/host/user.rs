@@ -34,7 +34,13 @@ pub(super) static USER: HostClass = HostClass {
         ),
         method!("ec.user", "logoutUser", [], None, logout_user),
         method!("ec.user", "logoutLocal", [], None, logout_local),
-        method!("ec.user", "internalLoginUser", [Text, OptBool], None, internal_login_user),
+        method!(
+            "ec.user",
+            "internalLoginUser",
+            [Text, OptBool],
+            None,
+            internal_login_user
+        ),
         method!("ec.user", "loginUserKey", [Text, OptText], None, login_user_key),
         method!(
             "ec.user",

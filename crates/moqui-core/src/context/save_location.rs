@@ -47,12 +47,18 @@ pub fn report_save_location_problem(location: &str, roots: &str) -> Option<Strin
         return Some(format!("a report is not saved in a component: {location}"));
     }
     let path = lower.split_once("://").map_or(lower.as_str(), |(_, rest)| rest);
-    let path = path.split_once(':').filter(|(scheme, _)| !scheme.contains('/')).map_or(path, |(_, rest)| rest);
+    let path = path
+        .split_once(':')
+        .filter(|(scheme, _)| !scheme.contains('/'))
+        .map_or(path, |(_, rest)| rest);
     let segments: Vec<&str> = path.split('/').collect();
     if segments.contains(&"..") {
         return Some(format!("the save location {location} has a .. segment"));
     }
-    if segments.iter().any(|segment| *segment == "conf" || *segment == ".env" || segment.ends_with(".env")) {
+    if segments
+        .iter()
+        .any(|segment| *segment == "conf" || *segment == ".env" || segment.ends_with(".env"))
+    {
         return Some(format!("a report is not saved in the conf or a .env file: {location}"));
     }
     let under_root = roots
@@ -60,13 +66,19 @@ pub fn report_save_location_problem(location: &str, roots: &str) -> Option<Strin
         .map(str::trim)
         .filter(|root| !root.is_empty())
         .any(|root| {
-            let root = if root.ends_with('/') { root.to_string() } else { format!("{root}/") };
+            let root = if root.ends_with('/') {
+                root.to_string()
+            } else {
+                format!("{root}/")
+            };
             location.starts_with(&root) && location.len() > root.len()
         });
     if under_root {
         None
     } else {
-        Some(format!("the save location {location} is not under a report save root ({roots})"))
+        Some(format!(
+            "the save location {location} is not under a report save root ({roots})"
+        ))
     }
 }
 

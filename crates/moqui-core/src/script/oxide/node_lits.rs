@@ -42,7 +42,10 @@ pub(crate) fn lit_of(js: &mut impl Js, value: &JsValue) -> JsResult<Arc<NodeLit>
 
 /// [`lit_of`] of argument `index` when its literal holds its conversion, read with no handle for the argument or the
 /// held object; `None` for any other argument (converted by [`lit_of`]).
-pub(crate) fn held_lit_arg(scope: &mut quickjs_oxide::engine::api::core::Scope<'_>, index: usize) -> JsResult<Option<Arc<NodeLit>>> {
+pub(crate) fn held_lit_arg(
+    scope: &mut quickjs_oxide::engine::api::core::Scope<'_>,
+    index: usize,
+) -> JsResult<Option<Arc<NodeLit>>> {
     let held = scope.arg_property_host_data::<OxideHost>(index, &super::super::convert::static_key(HELD_LIT)?)?;
     Ok(held_lit(held))
 }

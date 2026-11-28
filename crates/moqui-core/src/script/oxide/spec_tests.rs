@@ -202,7 +202,13 @@ fn the_whole_runtimes_share_their_globals() {
 static RENDER: HostClass = HostClass {
     name: "host:ProbeRender",
     // not a leaf: the spec runtime is lent, and the render runs on the thread's main runtime
-    methods: &[crate::script::host::method!("Probe", "render", [Text, Text], None, render_units)],
+    methods: &[crate::script::host::method!(
+        "Probe",
+        "render",
+        [Text, Text],
+        None,
+        render_units
+    )],
     getters: &[],
     hidden: &[],
     shim_js: None,

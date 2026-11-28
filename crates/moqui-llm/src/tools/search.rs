@@ -101,7 +101,9 @@ impl AgentTool for Search {
                     // a word no title has (a name, "metrics") would hide every screen: the closest, said as such
                     let near = closest(&entries.screens, &text, &index);
                     if !near.is_empty() {
-                        lines.push(format!("No screen has every word of \"{text}\"; these have the most of them:"));
+                        lines.push(format!(
+                            "No screen has every word of \"{text}\"; these have the most of them:"
+                        ));
                         add_group(&mut lines, "Screens", &near, limit, &text);
                     }
                 } else {
@@ -368,9 +370,17 @@ mod tests {
     /// those with the most words, at least half; a query that every-word ranking answers has no closest.
     fn the_closest_screens_have_the_most_words_when_none_has_all() {
         let entries = vec![
-            entry("User Accounts", "System › Security", "/apps/system/Security/UserAccount"),
+            entry(
+                "User Accounts",
+                "System › Security",
+                "/apps/system/Security/UserAccount",
+            ),
             entry("Artifacts", "System › Monitor", "/apps/system/Monitor/Artifacts"),
-            entry("Artifact Groups", "System › Security", "/apps/system/Security/ArtifactGroup"),
+            entry(
+                "Artifact Groups",
+                "System › Security",
+                "/apps/system/Security/ArtifactGroup",
+            ),
             entry("Customers", "Sales", "/apps/sales/Party"),
         ];
         let index = SkillIndex::default();
@@ -380,8 +390,14 @@ mod tests {
         assert_eq!(near[0].path, "/apps/system/Security/UserAccount");
         let artifacts = closest(&entries, "artifact metrics", &index);
         assert_eq!(artifacts.len(), 2, "{artifacts:?}");
-        assert!(closest(&entries, "the john smith", &index).is_empty(), "one word of three is not half");
-        assert!(closest(&entries, "user accounts", &index).is_empty(), "every word matched: rank answers");
+        assert!(
+            closest(&entries, "the john smith", &index).is_empty(),
+            "one word of three is not half"
+        );
+        assert!(
+            closest(&entries, "user accounts", &index).is_empty(),
+            "every word matched: rank answers"
+        );
     }
 
     #[test]

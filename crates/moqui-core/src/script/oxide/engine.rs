@@ -415,8 +415,7 @@ pub(crate) fn engine_memory(collect: bool) -> OxideMemory {
             memory.reserved_bytes += report.reserved_bytes();
             memory.live_bytes += report.gc.live_bytes;
             memory.code_units += report.code.units;
-            memory.code_bytes +=
-                report.code.instruction_bytes + report.code.position_bytes + report.code.source_bytes;
+            memory.code_bytes += report.code.instruction_bytes + report.code.position_bytes + report.code.source_bytes;
         }
         let compiled = engine.compiled.borrow();
         memory.compiled_scripts += compiled.len();
@@ -461,11 +460,16 @@ pub(crate) fn heap_line() -> String {
         return String::new();
     }
     let mut line = String::new();
-    let engines = [("main", ENGINE.with(|engine| engine.borrow().clone())), ("spec", super::spec::current())];
+    let engines = [
+        ("main", ENGINE.with(|engine| engine.borrow().clone())),
+        ("spec", super::spec::current()),
+    ];
     for (name, engine) in engines {
         let Some(engine) = engine else { continue };
         let _ = engine.runtime.run_gc();
-        let Ok(report) = engine.runtime.memory_report() else { continue };
+        let Ok(report) = engine.runtime.memory_report() else {
+            continue;
+        };
         let _ = write!(
             line,
             "{name}: reserved={} live={} dyncode={} atoms={} pinned={} ic={} tables={} compiled={:?} units={}/{} modules={} keys={} entities={} |",
@@ -484,7 +488,11 @@ pub(crate) fn heap_line() -> String {
             engine.entities.borrow().len(),
         );
         for (arena, held) in report.arenas() {
-            let _ = write!(line, " {arena}={}/{}/{}", held.live, held.used_bytes, held.reserved_bytes);
+            let _ = write!(
+                line,
+                " {arena}={}/{}/{}",
+                held.live, held.used_bytes, held.reserved_bytes
+            );
         }
         let _ = write!(
             line,
@@ -537,7 +545,9 @@ pub(super) fn starting() -> bool {
 /// Whether this thread's runtime failed to start within the last [`START_BACKOFF`]: its small scripts go straight to
 /// QuickJS, before the router hashes, checks or flushes anything for an oxide run.
 pub(crate) fn start_failed_recently() -> bool {
-    START_FAILED.with(Cell::get).is_some_and(|failed| failed.elapsed() < START_BACKOFF)
+    START_FAILED
+        .with(Cell::get)
+        .is_some_and(|failed| failed.elapsed() < START_BACKOFF)
 }
 
 /// The start of the runtime, from [`engine`] until dropped: no interrupt. It ends what it
@@ -641,9 +651,7 @@ impl Active {
 
     /// The thread's main runtime when it has a run in progress (a screen unit nested in it runs in that run).
     pub(super) fn main_running() -> Option<Rc<OxideEngine>> {
-        ENGINE
-            .with(|engine| engine.borrow().clone())
-            .filter(Self::holds)
+        ENGINE.with(|engine| engine.borrow().clone()).filter(Self::holds)
     }
 
     /// Whether a runtime's start ([`Active::starting`]) is on this thread's stack.
@@ -905,7 +913,9 @@ fn declare_model_keys(runtime: &quickjs_oxide::engine::api::core::Runtime) {
     if DECLARED.load(Relaxed) {
         return;
     }
-    let Ok(facade) = crate::script::host::entity_facade() else { return };
+    let Ok(facade) = crate::script::host::entity_facade() else {
+        return;
+    };
     let names: std::collections::BTreeSet<String> = facade.with_model(|model| {
         let mut names = std::collections::BTreeSet::new();
         for entity in model.entities() {
@@ -914,7 +924,12 @@ fn declare_model_keys(runtime: &quickjs_oxide::engine::api::core::Runtime) {
             names.extend(entity.short_alias.iter().cloned());
             names.extend(entity.fields.iter().map(|field| field.name.clone()));
             names.extend(entity.aliases.iter().map(|alias| alias.name.clone()));
-            names.extend(entity.relationships.iter().filter_map(|relationship| relationship.short_alias.clone()));
+            names.extend(
+                entity
+                    .relationships
+                    .iter()
+                    .filter_map(|relationship| relationship.short_alias.clone()),
+            );
         }
         names
     });
@@ -1030,7 +1045,11 @@ impl OxideEngine {
         let mut helper_objects = Vec::new();
         for name in ["CollectionUtilities", "StringUtilities", "WebUtilities"] {
             let helper = context.new_object()?;
-            context.set_property(&helpers, &key(name).map_err(conv_runtime)?, Value::Object(helper.clone()))?;
+            context.set_property(
+                &helpers,
+                &key(name).map_err(conv_runtime)?,
+                Value::Object(helper.clone()),
+            )?;
             helper_objects.push((name, helper));
         }
         let protos = Protos {
@@ -1067,32 +1086,35 @@ impl OxideEngine {
         counts::STARTED.fetch_add(1, Relaxed);
         let live = counts::LIVE.fetch_add(1, Relaxed) + 1;
         counts::LIVE_MAX.fetch_max(live, Relaxed);
-        Ok((Self {
-            runtime,
-            context,
-            protos,
-            compiled: RefCell::new(Compiled::new()),
-            run: RefCell::default(),
-            entities: RefCell::new(EntityObjects::default()),
-            entity_proto: std::cell::OnceCell::new(),
-            list_proto: std::cell::OnceCell::new(),
-            heap: Cell::new(0),
-            heap_peak: Cell::new(0),
-            runs: Cell::new(0),
-            sampled: Cell::new(None),
-            tools_wrap: std::cell::OnceCell::new(),
-            web_invoker: std::cell::OnceCell::new(),
-            modules: RefCell::default(),
-            units: RefCell::new(crate::script::BoundedMap::with_bytes(
-                super::units::MAX_UNITS,
-                super::units::MAX_UNIT_BYTES,
-            )),
-            unit_runtimes: RefCell::default(),
-            unit_depth: Cell::new(0),
-            keys: RefCell::default(),
-            restarting: Cell::new(false),
-            ran_out: Cell::new(false),
-        }, builtins))
+        Ok((
+            Self {
+                runtime,
+                context,
+                protos,
+                compiled: RefCell::new(Compiled::new()),
+                run: RefCell::default(),
+                entities: RefCell::new(EntityObjects::default()),
+                entity_proto: std::cell::OnceCell::new(),
+                list_proto: std::cell::OnceCell::new(),
+                heap: Cell::new(0),
+                heap_peak: Cell::new(0),
+                runs: Cell::new(0),
+                sampled: Cell::new(None),
+                tools_wrap: std::cell::OnceCell::new(),
+                web_invoker: std::cell::OnceCell::new(),
+                modules: RefCell::default(),
+                units: RefCell::new(crate::script::BoundedMap::with_bytes(
+                    super::units::MAX_UNITS,
+                    super::units::MAX_UNIT_BYTES,
+                )),
+                unit_runtimes: RefCell::default(),
+                unit_depth: Cell::new(0),
+                keys: RefCell::default(),
+                restarting: Cell::new(false),
+                ran_out: Cell::new(false),
+            },
+            builtins,
+        ))
     }
 
     /// The rest of the start, once the runtime is the thread's, in QuickJS's order (`runtime.rs`,
@@ -1130,7 +1152,13 @@ impl OxideEngine {
         )?;
         super::compiled::eval_start(&mut context, crate::script::runtime::HELPERS_JS)?;
         // a script names the helper objects as QuickJS's bare names answered them. Frozen below.
-        for name in ["ObjectUtilities", "CollectionUtilities", "StringUtilities", "WebUtilities", "UserSecurityChecks"] {
+        for name in [
+            "ObjectUtilities",
+            "CollectionUtilities",
+            "StringUtilities",
+            "WebUtilities",
+            "UserSecurityChecks",
+        ] {
             let name = key(name).map_err(conv_runtime)?;
             let helper = context.get_property(&self.protos.helpers, &name)?;
             context.set_property(&global, &name, helper)?;
@@ -1408,9 +1436,7 @@ impl OxideEngine {
         };
         let reserved = report.reserved_bytes();
         self.note_heap(reserved);
-        if reserved < FRAGMENTED_BYTES
-            || reserved * FRAGMENTED_DIVISOR < report.gc.live_bytes * FRAGMENTED_RATIO
-        {
+        if reserved < FRAGMENTED_BYTES || reserved * FRAGMENTED_DIVISOR < report.gc.live_bytes * FRAGMENTED_RATIO {
             return false;
         }
         LAST_FRAGMENTED_DROP.with(|last| last.set(Some(now)));
@@ -1774,8 +1800,8 @@ pub(super) fn with_run<T>(
     }
     // a script that caught the engine's `out of memory` and threw it on, or a screen unit's error, may have run out
     // too; the text alone may also be a script's own throw or a database's message, so it only samples the heap now
-    let names_out_of_memory = !out_of_memory
-        && matches!(&outcome, Err(Outcome::Error(err)) if err.message().contains("out of memory"));
+    let names_out_of_memory =
+        !out_of_memory && matches!(&outcome, Err(Outcome::Error(err)) if err.message().contains("out of memory"));
     if FALLBACK.with(Cell::get).is_none() && !poisoned {
         if writes {
             // as QuickJS does at a script's end, whether it ended well or not

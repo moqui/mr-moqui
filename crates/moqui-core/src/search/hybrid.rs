@@ -184,10 +184,7 @@ pub fn semantic_search(
     embed_text: &str,
 ) -> Result<SearchPage, Error> {
     let k = branch_window(request, options);
-    let vector = embedder
-        .embed(&[embed_text.to_string()])?
-        .pop()
-        .unwrap_or_default();
+    let vector = embedder.embed(&[embed_text.to_string()])?.pop().unwrap_or_default();
     let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
     let total = u64::try_from(hits.len()).unwrap_or(u64::MAX);
     Ok(page_of(

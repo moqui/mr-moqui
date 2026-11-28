@@ -361,9 +361,11 @@ pub fn datasource_conf(conf: &MNode, group: &str) -> Result<DatasourceConf, Erro
         "" | "embedded" | "h2" => DatasourceKind::Embedded,
         "postgres" => DatasourceKind::Postgres,
         "mysql" | "mysql8" => DatasourceKind::Mysql,
-        other => return Err(Error::new(format!(
+        other => {
+            return Err(Error::new(format!(
             "database {other} for datasource {group} has no driver in this port (postgres, mysql, mysql8, or embedded)"
-        ))),
+        )))
+        }
     };
     let dialect = if kind == DatasourceKind::Embedded {
         "postgres".to_string()

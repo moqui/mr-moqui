@@ -1268,6 +1268,89 @@ pub fn rows(
     })
 }
 
+/// Read the whole source (its conditions, filters and sort) a row at a time into `on_row`, at most `limit` rows, as
+/// [`rows`] answers each row (the `columns` asked for, all when empty; encrypted fields masked, secrets left out). An
+/// entity source is read through the find's cursor, as [`export`] reads it; a SQL source is one query capped at
+/// `limit`; a file source is its query, at most [`crate::files::MAX_QUERY_ROWS`] rows. Answers the number of rows
+/// given; a caller that wants to know whether the source has more asks for one more row than it keeps.
+///
+/// # Errors
+///
+/// As [`rows`].
+#[allow(clippy::too_many_arguments)]
+pub fn each_row(
+    facade: &EntityFacade,
+    source: &Source,
+    columns: &[String],
+    sort: &[Sort],
+    filter: &[Filter],
+    limit: usize,
+    actor: &Actor,
+    mut on_row: impl FnMut(&moqui_lib::object::ValueMap),
+) -> Result<usize, Refusal> {
+    let mut given = 0;
+    let mut give = |row: Value| {
+        if let Value::Map(map) = row {
+            on_row(&map);
+            given += 1;
+        }
+    };
+    match source {
+        Source::Entity {
+            entity_name,
+            conditions,
+        } => {
+            refuse_restricted(facade, entity_name)?;
+            let entity = definition(facade, entity_name)?;
+            let mut iterator = entity_find(facade, &entity, conditions, sort, filter)?
+                .limit(i64::try_from(limit).unwrap_or(i64::MAX))
+                .iterator()
+                .map_err(|err| find_refusal(&err))?;
+            let mut read = 0;
+            while read < limit {
+                let Some(value) = iterator.next_value().map_err(|err| find_refusal(&err))? else {
+                    break;
+                };
+                read += 1;
+                give(row_value(facade, &entity, &value, columns));
+            }
+        }
+        Source::Sql {
+            group,
+            sql,
+            key_columns,
+            stamp_column,
+        } => {
+            let mysql = check_sql_source(facade, group, sql)?;
+            let wrapped = wrap(
+                sql,
+                mysql,
+                &with_key_order(sort, key_columns),
+                filter,
+                &format!(" LIMIT {limit}"),
+            )?;
+            let result = sql::grid_query(facade, group, &wrapped.sql, &wrapped.params, limit, actor, "rows")
+                .map_err(|err| db_refusal(&err))?;
+            for row in sql_rows(result, columns, stamp_column.as_deref()) {
+                give(row);
+            }
+        }
+        Source::File { spec } => {
+            let rows = if sort.is_empty() && filter.is_empty() {
+                crate::files::file_rows(spec, 0, limit).map_err(|err| file_refusal(&err))?
+            } else {
+                crate::files::file_query(spec, sort, filter)
+                    .map_err(|err| file_refusal(&err))?
+                    .0
+            };
+            for row in file_row_values(rows, columns).into_iter().take(limit) {
+                give(row);
+            }
+        }
+    }
+    Ok(given)
+}
+
 /// The count of the source's rows, with its conditions and the filters: an entity find count, or `count(*)` over the
 /// wrapped SQL.
 ///

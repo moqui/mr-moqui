@@ -101,6 +101,8 @@ const LOCATIONS: &[(&str, &str)] = &[
     // Optional Overture data for Maps (crates/moqui-maps), linked under the host's overture feature
     ("moqui_maps::", "overture"),
     ("moqui_dav::", "dav"),
+    // Agent Code (crates/moqui-code), the host's code feature
+    ("moqui_code::", "code"),
     ("moqui_vault_server::", "vault"),
     ("moqui_instance::", "instances"),
     ("moqui_devkit::", "devkit"),

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- No copyright or license for configuration file, details here are not considered a creative work. -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <!-- The Agent Code screens (/qapps/code) come in phase P1; the /agentws socket, the descriptor and the services are
+        here now. The switch is the /agentws endpoint of the webroot webapp in MoquiDefaultConf.xml. -->
+    <!-- Agent Code's settings for this node (plans/agent-code/10-Web-UI.md section 9.5); the environment sets one as
+        moqui_conf__agent_code__machine_kind. More come with their readers in P1.
+        machine-kind: what this node is, as the descriptor's platform.machine tells a client: server, cloud, desktop
+            or laptop; empty is server. -->
+    <agent-code machine-kind=""/>
+</moqui-conf>

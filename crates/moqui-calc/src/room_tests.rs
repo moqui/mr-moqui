@@ -394,21 +394,30 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
     let mut room = lock(&room);
     assert!(room.changed().is_none(), "a room just opened");
     assert!(room.memory_bytes() > 0);
-    room.edit("alice", &[
-        json!({"op": "addSheet"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B6)"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 2, "value": "=A1*2"}),
-    ])
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B6)"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 2, "value": "=A1*2"}),
+        ],
+    )
     .unwrap();
     assert!(room.changed().is_none(), "a sheet was added");
 
     // a cell nothing reads
-    room.edit("alice", &[json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"})],
+    )
+    .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 3, 1)]);
     // a formula, and what reads it
-    room.edit("alice", &[json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B5)"})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B5)"})],
+    )
+    .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 1, 1), cell_area(1, 1, 2)]);
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 2).unwrap(), "200");
     // a style may change how the cells around it are drawn
@@ -416,8 +425,11 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
         .unwrap();
     assert!(room.changed().is_none());
     // a fill writes cells the engine's changes leave out, and styles: the views read everything again
-    room.edit("alice", &[json!({"op": "fill", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "toRow": 6})])
-        .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "fill", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "toRow": 6})],
+    )
+    .unwrap();
     assert!(room.changed().is_none(), "{:?}", room.changed());
     assert_eq!(room.cell_content(1, 6, 1).unwrap(), "5");
 }
@@ -438,11 +450,14 @@ fn a_refresh_with_rows_of_the_same_shape_replaces_them_in_place() {
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 5)).unwrap();
     let mut room = lock(&room);
-    room.edit("alice", &[
-        json!({"op": "addSheet"}),
-        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
-        json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTIF(Orders[region],\"Area 1\")"}),
-    ])
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+            json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTIF(Orders[region],\"Area 1\")"}),
+        ],
+    )
     .unwrap();
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "150");
 
@@ -453,7 +468,12 @@ fn a_refresh_with_rows_of_the_same_shape_replaces_them_in_place() {
     // in place: what the data and the formulas changed, the person's undo kept, the old texts gone
     let changed = room.changed().expect("in place");
     assert!(changed.contains(&cell_area(1, 1, 1)), "{changed:?}");
-    assert!(changed.iter().any(|area| area.sheet == 0 && area.row == 2 && area.height == 5), "{changed:?}");
+    assert!(
+        changed
+            .iter()
+            .any(|area| area.sheet == 0 && area.row == 2 && area.height == 5),
+        "{changed:?}"
+    );
     assert_eq!(room.undo_state("alice"), (true, false));
     assert!(room
         .model()
@@ -539,7 +559,139 @@ fn one_calls_edits_are_held_to_the_call_cell_bound() {
     let mut room = lock(&room);
     room.edit("alice", &[json!({"op": "addSheet"})]).unwrap();
     let clear = json!({"op": "clear", "sheet": 1, "row": 1, "column": 1, "width": 300, "height": 300});
-    let err = room.edit("alice", &vec![clear.clone(); 3]).expect_err("three areas of 90,000 cells");
-    assert!(err.message().contains("of one call change at most"), "{}", err.message());
+    let err = room
+        .edit("alice", &vec![clear.clone(); 3])
+        .expect_err("three areas of 90,000 cells");
+    assert!(
+        err.message().contains("of one call change at most"),
+        "{}",
+        err.message()
+    );
     room.edit("alice", &[clear.clone(), clear]).unwrap();
+}
+
+/// plans/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the data, and
+/// moves the formulas the room took for undo the same way, so an undo after it types back ranges over the data as it is
+/// now: a range stretched or shrunk with the rows, a cell of the last row followed, a cell of a deleted row `#REF!` as
+/// the workbook's own is.
+#[test]
+fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data_as_it_is_now() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    let content = |room: &Room, row: i32| room.cell_content(1, row, 1).unwrap();
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+            json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=SUM(Orders[amount])"}),
+            json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "=Orders!B6"}),
+            json!({"op": "input", "sheet": 1, "row": 4, "column": 1, "value": "=Orders!B6"}),
+            json!({"op": "input", "sheet": 1, "row": 5, "column": 1, "value": "=Orders!B4"}),
+            json!({"op": "input", "sheet": 1, "row": 6, "column": 1, "value": "=A1*2"}),
+            json!({"op": "input", "sheet": 1, "row": 7, "column": 1, "value": "=Orders!B4"}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(content(&room, 1), "=SUM(Orders!$B$2:$B$6)");
+    // overwritten: what the room took for its undo is the formula over five rows
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "5"}),
+            json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"}),
+            json!({"op": "input", "sheet": 1, "row": 5, "column": 1, "value": "5"}),
+        ],
+    )
+    .unwrap();
+    room.refresh(vec![rows(8)]).unwrap();
+    assert_eq!(
+        content(&room, 2),
+        "=SUM(Orders!$B$2:$B$9)",
+        "the workbook's own formula moved"
+    );
+    assert_eq!(content(&room, 4), "=Orders!B9");
+    assert_eq!(content(&room, 6), "=A1*2", "a formula over no data is as it was");
+    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    assert_eq!(
+        content(&room, 1),
+        content(&room, 2),
+        "an undo types back the range over the rows of now"
+    );
+    assert_eq!(content(&room, 3), content(&room, 4));
+    assert_eq!(
+        content(&room, 5),
+        content(&room, 7),
+        "a deleted row's cell, as the workbook's own is"
+    );
+    assert_eq!(content(&room, 7), "=#REF!");
+    assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "360");
+    // and fewer rows: shrunk with them, through both refreshes
+    room.edit("alice", &[json!({"op": "redo"})]).unwrap();
+    room.refresh(vec![rows(3)]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    assert_eq!(content(&room, 2), "=SUM(Orders!$B$2:$B$4)");
+    assert_eq!(content(&room, 1), "=SUM(Orders!$B$2:$B$4)");
+    assert_eq!(content(&room, 3), "=Orders!B4");
+    assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "60");
+}
+
+/// The rows a deletion takes, with the formulas of every other sheet, are moved too: an undo of a deletion of rows after
+/// a refresh with more rows types back the formulas of the rows deleted and those that read them, over the data of now.
+#[test]
+fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+            json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=MAX(Orders!B2:B6)"}),
+            json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "=A1+A2"}),
+        ],
+    )
+    .unwrap();
+    room.edit(
+        "alice",
+        &[json!({"op": "deleteRows", "sheet": 1, "row": 1, "count": 2})],
+    )
+    .unwrap();
+    room.refresh(vec![rows(10)]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$11)");
+    assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders!B2:B11)");
+    assert_eq!(room.cell_content(1, 3, 1).unwrap(), "=A1+A2");
+    assert_eq!(room.model().get_formatted_cell_value(1, 3, 1).unwrap(), "650");
+}
+
+/// A deleted sheet's steps move with the data too, though its place now holds the data sheet and no other sheet is
+/// left: Report, before Orders, is deleted, the data grows, and its undo types Report's formula back over the rows of
+/// now (CG5 review).
+#[test]
+fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 5)).unwrap();
+    let mut room = lock(&room);
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Report"}),
+            json!({"op": "moveSheet", "sheet": 1, "to": 0}),
+            json!({"op": "input", "sheet": 0, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
+    room.edit("alice", &[json!({"op": "deleteSheet", "sheet": 0})]).unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders"]);
+    room.refresh(vec![rows(8)]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
+    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$9)");
+    assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
 }

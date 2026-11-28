@@ -335,7 +335,7 @@ pub fn workbook_name(given: &str) -> String {
 }
 
 /// An uploaded workbook as a model, at most [`MAX_WORKBOOK_BYTES`] and read as a workbook file is
-/// (`service::workbook_model`: inflated within 64 MiB first), refused when it names a data sheet's
+/// (`book::workbook_model`: inflated within 64 MiB first), refused when it names a data sheet's
 /// ([`overlay_refusal`]), with its title: `title`, else its file name without the extension. A sheet that could not be
 /// read is named to the opener as a warning.
 ///
@@ -355,7 +355,7 @@ pub fn open(
         )));
     }
     let name = workbook_name(file_name);
-    let (model, left_out) = crate::service::workbook_model(bytes, &name)?;
+    let (model, left_out) = crate::book::workbook_model(bytes, &name)?;
     if !left_out.is_empty() {
         let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));

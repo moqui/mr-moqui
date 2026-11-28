@@ -813,7 +813,10 @@ impl LlmConf {
             }
         }
         let mut constitution_providers: Vec<String> = Vec::new();
-        for element in node.map(|node| node.children_named("constitution-provider")).unwrap_or_default() {
+        for element in node
+            .map(|node| node.children_named("constitution-provider"))
+            .unwrap_or_default()
+        {
             match attr(&element, "service") {
                 Some(service) if !constitution_providers.contains(&service) => constitution_providers.push(service),
                 Some(_) => {}

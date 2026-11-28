@@ -72,6 +72,7 @@ pub fn http_url_port(raw: &str) -> String {
 }
 
 pub mod address;
+pub mod endpoint;
 pub mod error_info;
 #[cfg(test)]
 mod misconfig;
@@ -693,10 +694,18 @@ pub(crate) fn set_request(request: std::sync::Arc<WebRequest>, body: bytes::Byte
 /// not a browser sends, is not (plans/archive/Security-Review.md SEC-WEB-04). A state change on a GET is refused when this
 /// holds.
 pub fn started_by_another_site(request: &WebRequest) -> bool {
-    if let Some(site) = request.header("sec-fetch-site").map(str::trim).filter(|site| !site.is_empty()) {
+    if let Some(site) = request
+        .header("sec-fetch-site")
+        .map(str::trim)
+        .filter(|site| !site.is_empty())
+    {
         return !site.eq_ignore_ascii_case("same-origin") && !site.eq_ignore_ascii_case("none");
     }
-    let Some(referer) = request.header("referer").map(str::trim).filter(|referer| !referer.is_empty()) else {
+    let Some(referer) = request
+        .header("referer")
+        .map(str::trim)
+        .filter(|referer| !referer.is_empty())
+    else {
         return false;
     };
     let referer_host = referer
@@ -714,7 +723,9 @@ pub fn started_by_another_site(request: &WebRequest) -> bool {
 /// neither header, as a client that is not a browser sends, is not.
 pub fn loaded_as_subresource(request: &WebRequest) -> bool {
     if let Some(dest) = fetch_dest(request) {
-        return !["document", "iframe", "frame", "empty"].iter().any(|page| dest.eq_ignore_ascii_case(page));
+        return !["document", "iframe", "frame", "empty"]
+            .iter()
+            .any(|page| dest.eq_ignore_ascii_case(page));
     }
     let accept = request.header("accept").unwrap_or("").to_ascii_lowercase();
     !accept.contains("text/html")
@@ -725,7 +736,10 @@ pub fn loaded_as_subresource(request: &WebRequest) -> bool {
 
 /// The request's `Sec-Fetch-Dest`, when it sent one.
 pub fn fetch_dest(request: &WebRequest) -> Option<&str> {
-    request.header("sec-fetch-dest").map(str::trim).filter(|dest| !dest.is_empty())
+    request
+        .header("sec-fetch-dest")
+        .map(str::trim)
+        .filter(|dest| !dest.is_empty())
 }
 
 /// Whether `request` carries this session's token: in `parameter` (the request's `moquiSessionToken`), else in an
@@ -2791,7 +2805,11 @@ pub(crate) fn append_csp(headers: &mut Vec<(String, String)>, append: &str) {
             found = true;
             if !value.contains(append) {
                 let kept = value.trim().trim_end_matches(';').trim_end().to_string();
-                *value = if kept.is_empty() { append.to_string() } else { format!("{kept}; {append}") };
+                *value = if kept.is_empty() {
+                    append.to_string()
+                } else {
+                    format!("{kept}; {append}")
+                };
             }
         }
     }
