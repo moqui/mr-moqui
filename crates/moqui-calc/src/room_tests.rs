@@ -213,7 +213,12 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
     let cell = |room: &Room, sheet, row, column| room.model().get_formatted_cell_value(sheet, row, column).unwrap();
     assert_eq!(cell(&room, 1, 1, 1), "150.00");
     assert_eq!(cell(&room, 1, 5, 1), "3");
-    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$6)");
+    // read as the table's column, though the engine keeps it as this room's cells
+    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    assert_eq!(
+        room.model().get_localized_cell_content(1, 1, 1).unwrap(),
+        "=SUM(Orders!$B$2:$B$6)"
+    );
     assert_eq!(room.cell_content(1, 2, 1).unwrap(), "Total above");
     let layout = room.layout();
     assert_eq!(layout[1]["name"], "Summary");
@@ -579,7 +584,8 @@ fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 5)).unwrap();
     let mut room = lock(&room);
-    let content = |room: &Room, row: i32| room.cell_content(1, row, 1).unwrap();
+    // as the engine keeps a formula: the cells of this room's rows
+    let content = |room: &Room, row: i32| room.model().get_localized_cell_content(1, row, 1).unwrap();
     room.edit(
         "alice",
         &[
@@ -662,8 +668,13 @@ fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now
     .unwrap();
     room.refresh(vec![rows(10)]).unwrap();
     room.edit("alice", &[json!({"op": "undo"})]).unwrap();
-    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$11)");
-    assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders!B2:B11)");
+    // the range typed over the data rows was applied as the table's column, and both are over the rows of now
+    assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders[amount])");
+    assert_eq!(
+        room.model().get_localized_cell_content(1, 2, 1).unwrap(),
+        "=MAX(Orders!$B$2:$B$11)"
+    );
     assert_eq!(room.cell_content(1, 3, 1).unwrap(), "=A1+A2");
     assert_eq!(room.model().get_formatted_cell_value(1, 3, 1).unwrap(), "650");
 }
@@ -692,6 +703,10 @@ fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now
     room.refresh(vec![rows(8)]).unwrap();
     room.edit("alice", &[json!({"op": "undo"})]).unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
-    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders!$B$2:$B$9)");
+    assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    assert_eq!(
+        room.model().get_localized_cell_content(0, 1, 1).unwrap(),
+        "=SUM(Orders!$B$2:$B$9)"
+    );
     assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
 }

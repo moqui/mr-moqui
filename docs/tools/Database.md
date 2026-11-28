@@ -157,9 +157,13 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 - **Editing.** Sheets are added beside the data sheet (the + by the tabs; a right click renames or deletes one), and
   their cells are edited: a double click opens a cell, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
-  formula as the engine keeps it, a table's columns as their cells (`=COUNTA(Enumeration!$A$2:$A$15)` for
-  `=COUNTA(Enumeration[enumId])`), so a formula over a data sheet changed in the bar names the table's columns again
-  (typed or pointed at) rather than keep those cells. The bar completes function names and the data sheets' table
+  formula over a data sheet by its table's columns (`=COUNTA(Enumeration[enumId])`,
+  `Enumeration[[enumId]:[description]]`, `Enumeration[[#All],[enumId]]` with the header row), though the engine keeps
+  them as the cells of this room's rows, and an edit that types a range of exactly a table's data rows (or its header
+  and data rows) of one or more of its columns, from the bar, the terminal or a call, is applied and logged as the
+  table's columns (`crates/moqui-calc/src/structured.rs`), so the log replays it over each room's own rows. A range of
+  part of the rows, a single cell, or a column whose header is empty or named twice stays cells, which read the same
+  cells in every room. The bar completes function names and the data sheets' table
   names (`Enumeration[`), and while a formula is typed in the bar a click or a drag on the grid (after its `=`, an
   operator, a parenthesis, a comma or a colon) puts the reference into it, on any sheet: a data sheet's as its table's
   columns (`Enumeration[enumId]`, `Enumeration[[enumId]:[description]]`), never as its cells, since the log replays

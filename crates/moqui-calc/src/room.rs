@@ -26,6 +26,7 @@
 //! cells as typed and their styles, the widths, the sheet), and an undo applies that. The taken edits stay with the room
 //! that took them, as a formula over a data sheet is held there with that room's own rows.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -40,6 +41,7 @@ use serde_json::{json, Value as Json};
 
 use crate::fill::{self, SheetRows};
 use crate::log::{self, LogRow};
+use crate::structured;
 
 #[path = "room_displace.rs"]
 mod displace;
@@ -396,13 +398,70 @@ impl Room {
         log::undo_state(&self.own_log, user_id, 0)
     }
 
-    /// What was typed into a cell: a formula with its `=`, a number or a text as entered.
+    /// What was typed into a cell: a formula with its `=`, a number or a text as entered. A range of a formula over a
+    /// data sheet's table is named by the table again (`Orders[amount]`, [`crate::structured`]), as the engine keeps it
+    /// as a fixed range.
     ///
     /// # Errors
     ///
     /// Returns the engine's error for a cell outside the workbook.
     pub fn cell_content(&self, sheet: u32, row: i32, column: i32) -> Result<String, Error> {
-        self.model.get_cell_content(sheet, row, column).map_err(engine)
+        let content = self.model.get_cell_content(sheet, row, column).map_err(engine)?;
+        if !content.starts_with('=') {
+            return Ok(content);
+        }
+        let context = self.sheet_name(sheet).unwrap_or_default();
+        Ok(structured::table_references(&self.data_tables(), &context, &content).into_owned())
+    }
+
+    /// The name of the sheet at `sheet`.
+    fn sheet_name(&self, sheet: u32) -> Option<String> {
+        Some(self.model().workbook.worksheets.get(sheet as usize)?.get_name())
+    }
+
+    /// The tables of the data sheets, as a range over one is named ([`crate::structured`]).
+    fn data_tables(&self) -> Vec<structured::DataTable> {
+        structured::data_tables(self.model(), self.data_rows.iter().map(|(name, _)| name.as_str()))
+    }
+
+    /// `op` with the formulas it types (an input's value, a paste's texts) naming a data sheet's ranges by its table
+    /// ([`crate::structured`]), or None when it types none: the edit log replays them in rooms of other scopes, whose
+    /// data has other row counts.
+    fn with_table_references(&self, op: &Json, tables: &[structured::DataTable]) -> Option<Json> {
+        let kind = op["op"].as_str().unwrap_or_default();
+        if tables.is_empty() || (kind != "input" && kind != "paste") {
+            return None;
+        }
+        let sheet = op["sheet"]
+            .as_u64()
+            .and_then(|sheet| u32::try_from(sheet).ok())
+            .unwrap_or(0);
+        let context = self.sheet_name(sheet).unwrap_or_default();
+        let named = |text: &Json| match text.as_str() {
+            Some(formula) if formula.starts_with('=') => {
+                match structured::table_references(tables, &context, formula) {
+                    Cow::Owned(named) => Some(Json::String(named)),
+                    Cow::Borrowed(_) => None,
+                }
+            }
+            _ => None,
+        };
+        let mut changed = op.clone();
+        let mut any = false;
+        if kind == "input" {
+            if let Some(value) = named(&op["value"]) {
+                changed["value"] = value;
+                any = true;
+            }
+        } else if let Some(rows) = changed["rows"].as_array_mut() {
+            for cell in rows.iter_mut().filter_map(Json::as_array_mut).flatten() {
+                if let Some(value) = named(cell) {
+                    *cell = value;
+                    any = true;
+                }
+            }
+        }
+        any.then_some(changed)
     }
 
     /// Apply edits of `user_id` in order to this scratch room, then evaluate once (plans/archive/IronCalc-DB.md, Phase
@@ -523,13 +582,18 @@ impl Room {
     }
 
     /// Apply `ops` in order, each after taking what it changes: the ops applied, the edits that take them all back (the
-    /// last applied first), and the refusal that stopped them.
+    /// last applied first), and the refusal that stopped them. A formula an op types names a data sheet's ranges by its
+    /// table (`Orders[amount]`, [`crate::structured`]), in what is applied and in the ops answered, which are what the
+    /// edit log keeps; the edits that take them back keep the engine's ranges, which are this room's.
     pub fn apply_ops(&mut self, ops: &[Json]) -> (Vec<Json>, Vec<Json>, Option<Error>) {
         let mut applied = Vec::new();
         let mut parts: Vec<Vec<Json>> = Vec::new();
         let mut refused = None;
         let mut cells: i64 = 0;
+        let tables = self.data_tables();
         for op in ops {
+            let named = self.with_table_references(op, &tables);
+            let op = named.as_ref().unwrap_or(op);
             cells = cells.saturating_add(self.op_cells(op));
             if cells > MAX_CALL_CELLS {
                 refused = Some(Error::new(format!(

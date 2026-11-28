@@ -336,7 +336,8 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
         edited.json.canUndo === true
         texts.includes("1:1=" + dataRows)
         texts.includes("2:1=Artifact types")
-        content.json.content.startsWith("=COUNTA(Enumeration!$A$2:$A$")
+        // the bar shows the table's column, though the engine keeps the cells of this room's rows
+        content.json.content == "=COUNTA(Enumeration[enumId])"
         String(dataEdit.json.errors).includes("is a data sheet")
         // a refused edit still answers the room's state
         dataEdit.json.sheets.length == 2

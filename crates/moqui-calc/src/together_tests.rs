@@ -314,6 +314,62 @@ fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room
     assert!(fill(&east).is_null());
 }
 
+/// plans/IronCalc-DB2.md CG7.1: a formula over a data sheet reads back as its table's columns, and one typed or pasted
+/// with the cells of the writer's rows is logged as the table's columns, so another scope's room, with another row
+/// count, reads its own rows; the redo of an undo logs them too.
+#[test]
+fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over_each_rooms_rows() {
+    let (_ctx, facade) = log_context();
+    let rooms = Rooms::default();
+    let west = scope_room(&rooms, "ann", "west", orders(&[10.0, 20.0, 30.0], "West"));
+    let east = scope_room(
+        &rooms,
+        "otto",
+        "east",
+        orders(&[100.0, 200.0, 300.0, 400.0, 500.0], "East"),
+    );
+    let value = |room: &SharedRoom, row| lock(room).model().get_formatted_cell_value(1, row, 1).unwrap();
+    let summary = [
+        json!({"op": "addSheet"}),
+        json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
+    ];
+    edit(&facade, &mut lock(&west), "ann", &summary).unwrap();
+    // what the formula bar shows, though the engine keeps west's three rows
+    assert_eq!(lock(&west).cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
+    // Ann edits it as a client that showed the engine's cells would send it, and pastes one more over west's cells
+    let edits = [
+        json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!$B$2:$B$4)*2"}),
+        json!({"op": "paste", "sheet": 1, "row": 2, "column": 1, "rows": [["=MAX(Orders!B2:B4)", "=Orders!B2"]]}),
+    ];
+    edit(&facade, &mut lock(&west), "ann", &edits).unwrap();
+    let logged = serde_json::to_string(&log::rows_after(&facade, "doc-1", 1).unwrap()[0].ops).unwrap();
+    assert!(
+        logged.contains("=SUM(Orders[amount])*2") && logged.contains("=MAX(Orders[amount])"),
+        "{logged}"
+    );
+    assert!(logged.contains("=Orders!B2"), "a single cell stays a cell: {logged}");
+    assert!(catch_up(&facade, &mut lock(&east)).unwrap());
+    assert_eq!((value(&west, 1), value(&west, 2)), ("120".into(), "30".into()));
+    assert_eq!(
+        (value(&east, 1), value(&east, 2)),
+        ("3000".into(), "500".into()),
+        "east reads its own five rows"
+    );
+    assert_eq!(lock(&east).cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])*2");
+
+    // undone and redone: the redo is logged with the table too, and east still reads its own rows
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();
+    edit(&facade, &mut lock(&west), "ann", &[json!({"op": "redo"})]).unwrap();
+    let rows = log::rows_after(&facade, "doc-1", 3).unwrap();
+    assert_eq!(rows[0].kind, log::REDO);
+    assert!(serde_json::to_string(&rows[0].ops)
+        .unwrap()
+        .contains("=SUM(Orders[amount])*2"));
+    assert!(catch_up(&facade, &mut lock(&east)).unwrap());
+    assert_eq!((value(&east, 1), value(&east, 2)), ("3000".into(), "500".into()));
+}
+
 /// An undo of a rule another has deleted since passes it by: the undo is written as usual, every room passes the same
 /// step by, the person is told, and their next undo goes on.
 #[test]
