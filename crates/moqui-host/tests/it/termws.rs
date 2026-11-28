@@ -806,10 +806,11 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
 
-    // the first prompt first: keys typed before it are echoed ahead of it, and the output then follows the prompt
+    // the first prompt first: keys typed before it are echoed ahead of it, and the output then follows the prompt; a
+    // line ending in `$` is the prompt, `$ ` where sh prints that and `sh-3.2$ ` where it names itself (macOS)
     let prompted = page.call(
         "wait",
-        Some(serde_json::json!({"sessionId": id, "pattern": "^\\$\\s*$", "timeoutSeconds": 10})),
+        Some(serde_json::json!({"sessionId": id, "pattern": "\\$\\s*$", "timeoutSeconds": 10})),
     );
     assert_eq!(prompted["matched"], "pattern", "{prompted}");
     let sent = page.call(

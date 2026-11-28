@@ -28,6 +28,7 @@ use std::time::Duration;
 use moqui_lib::sync::{lock, wait_timeout};
 use serde_json::{json, Value as Json};
 
+use crate::context::conf_reload::view::Setters;
 use crate::context::ExecutionContextFactory;
 use catalog::{Applies, Entry, Source};
 
@@ -166,22 +167,39 @@ impl Setting {
 /// Every setting of the catalog, then each target rule, with its on-disk value and any active override.
 pub fn list(factory: &ExecutionContextFactory) -> Vec<Setting> {
     let overrides = active(factory);
+    // one merge of the conf files for every row tells a value only the default conf sets (catalog::Source::Default)
+    let setters = match Setters::of(factory) {
+        Ok(setters) => Some(setters),
+        Err(err) => {
+            tracing::debug!(
+                "runtime settings: the conf files did not merge, so each value the conf has shows as conf: {}",
+                err.message()
+            );
+            None
+        }
+    };
+    let setters = setters.as_ref();
     let mut settings: Vec<Setting> = catalog::entries()
         .iter()
-        .map(|entry| setting(factory, entry.clone(), overrides.get(&entry.key).cloned()))
+        .map(|entry| setting(factory, entry.clone(), overrides.get(&entry.key).cloned(), setters))
         .collect();
     for (key, active) in &overrides {
         if catalog::target_of(key).is_some() {
             if let Ok(entry) = catalog::lookup(key) {
-                settings.push(setting(factory, entry, Some(active.clone())));
+                settings.push(setting(factory, entry, Some(active.clone()), setters));
             }
         }
     }
     settings
 }
 
-fn setting(factory: &ExecutionContextFactory, entry: Entry, active: Option<Override>) -> Setting {
-    let (on_disk, source) = catalog::on_disk(factory, &entry);
+fn setting(
+    factory: &ExecutionContextFactory,
+    entry: Entry,
+    active: Option<Override>,
+    setters: Option<&Setters>,
+) -> Setting {
+    let (on_disk, source) = catalog::on_disk(factory, &entry, setters);
     let effective = active
         .as_ref()
         .map_or_else(|| on_disk.clone(), |active| active.value.clone());
@@ -212,7 +230,7 @@ pub fn effective(factory: &ExecutionContextFactory, key: &str) -> Result<String,
     let entry = catalog::lookup(key)?;
     Ok(match active(factory).remove(key) {
         Some(active) => active.value,
-        None => catalog::on_disk(factory, &entry).0,
+        None => catalog::on_disk(factory, &entry, None).0,
     })
 }
 
@@ -259,7 +277,7 @@ pub struct Applied {
 pub fn set(factory: &ExecutionContextFactory, change: &Change<'_>) -> Result<Applied, String> {
     let made = validate(change, now_millis())?;
     let entry = catalog::lookup(&made.key)?;
-    let (on_disk, _) = catalog::on_disk(factory, &entry);
+    let (on_disk, _) = catalog::on_disk(factory, &entry, None);
     let extended = active(factory).contains_key(&made.key);
     put(factory, made.clone());
     tracing::warn!(
@@ -286,7 +304,7 @@ pub fn revert(factory: &ExecutionContextFactory, key: &str, user: &str) -> Resul
     let entry = catalog::lookup(key)?;
     let ended = remove(factory, std::slice::from_ref(&entry.key)).pop();
     if let Some(ended) = &ended {
-        let (on_disk, _) = catalog::on_disk(factory, &entry);
+        let (on_disk, _) = catalog::on_disk(factory, &entry, None);
         tracing::warn!(
             target: AUDIT,
             user,
@@ -315,7 +333,7 @@ pub fn revert_all(factory: &ExecutionContextFactory, user: &str) -> Vec<Override
 /// The on-disk value of `key` for an audit line, empty for a key the catalog does not have.
 fn on_disk_of(factory: &ExecutionContextFactory, key: &str) -> String {
     catalog::lookup(key)
-        .map(|entry| catalog::on_disk(factory, &entry).0)
+        .map(|entry| catalog::on_disk(factory, &entry, None).0)
         .unwrap_or_default()
 }
 

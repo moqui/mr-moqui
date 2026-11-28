@@ -12,8 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use std::path::{Path, PathBuf};
+
 use super::log_filter::{Console, LogFilter};
 use super::*;
+use crate::context::{conf_files_of, merge_files, ComponentInfo, ExecutionContext};
 use tracing::Level;
 
 fn change<'a>(key: &'a str, value: &'a str, minutes: i64) -> Change<'a> {
@@ -89,14 +92,100 @@ fn a_remote_override_is_checked_against_this_catalog_and_the_cap() {
     assert_eq!(Override::from_json(&round.to_json()), Some(round));
 }
 
+/// A component directory with `conf` as its `MoquiConf.xml`, removed when dropped.
+struct ComponentDir(PathBuf);
+
+impl ComponentDir {
+    fn new(conf: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("moqui-live-settings-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("MoquiConf.xml"), conf).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for ComponentDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A context whose conf is merged as a boot merges it, from the framework's `MoquiDefaultConf.xml` and then
+/// `component`'s `MoquiConf.xml`, and whose conf files are those, so Monitor › Settings merges them again to tell what
+/// set each value. The runtime directory is the working directory, with no runtime conf or `.env`; the caller holds
+/// the property lock, so a test's `MOQUI_CONF` does not name one.
+fn context_from_files(component: Option<&Path>) -> ExecutionContext {
+    let framework = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/base/framework"
+    ));
+    let components: Vec<ComponentInfo> = component
+        .map(|dir| ComponentInfo {
+            name: "settings-app".to_string(),
+            version: String::new(),
+            location: dir.to_path_buf(),
+            depends_on: Vec::new(),
+            purposes: Vec::new(),
+        })
+        .into_iter()
+        .collect();
+    let named: Vec<(String, PathBuf)> = components
+        .iter()
+        .map(|info| (info.name.clone(), info.location.clone()))
+        .collect();
+    let files = conf_files_of(&framework, Path::new("."), &named, false).unwrap();
+    let merged = merge_files(&files, None).unwrap();
+    ExecutionContextFactory::test_context_with_components(
+        &merged.write_string(),
+        crate::service::ServicePools::idle(),
+        framework,
+        components,
+    )
+}
+
+fn disk_of<'a>(settings: &'a [Setting], key: &str) -> (&'a str, Source) {
+    let row = settings
+        .iter()
+        .find(|setting| setting.entry.key == key)
+        .unwrap_or_else(|| panic!("no setting {key}"));
+    (row.on_disk.as_str(), row.source)
+}
+
+/// An override is effective while the on-disk value stays. The receiver's defaults are written in
+/// `MoquiDefaultConf.xml`, and a value only it writes is the shipped one, `default`.
 #[test]
 fn a_conf_override_is_effective_and_the_on_disk_value_stays() {
-    let context = ExecutionContextFactory::test_context();
+    let _lock = crate::user::session::cookie_property_lock();
+    let context = context_from_files(None);
     let factory = context.factory();
     let key = "telemetry/receiver@requests-per-minute";
+    assert_eq!(
+        factory.conf_setting_on_disk("telemetry/receiver", "requests-per-minute"),
+        "600",
+        "MoquiDefaultConf.xml writes the receiver's rate"
+    );
     let before = list(factory);
+    assert_eq!(disk_of(&before, key), ("600", Source::Default));
+    assert_eq!(
+        disk_of(&before, "telemetry/receiver@enabled"),
+        ("true", Source::Default)
+    );
+    assert_eq!(
+        disk_of(&before, "telemetry/receiver@body-limit"),
+        ("4194304", Source::Default)
+    );
+    if cfg!(feature = "telemetry") {
+        assert_eq!(disk_of(&before, "telemetry@sample-ratio"), ("0", Source::Default));
+        assert_eq!(
+            disk_of(&before, "telemetry/operations@max-names"),
+            ("500", Source::Default)
+        );
+    }
     let row = before.iter().find(|setting| setting.entry.key == key).unwrap();
-    assert_eq!((row.on_disk.as_str(), row.source), ("600", Source::Default));
     assert!(row.active.is_none());
 
     let applied = set(factory, &change(key, "42", 15)).unwrap();
@@ -105,7 +194,7 @@ fn a_conf_override_is_effective_and_the_on_disk_value_stays() {
     assert_eq!(factory.conf_setting("telemetry/receiver", "requests-per-minute"), "42");
     assert_eq!(
         factory.conf_setting_on_disk("telemetry/receiver", "requests-per-minute"),
-        ""
+        "600"
     );
     assert_eq!(effective(factory, key).unwrap(), "42");
     let row = list(factory)
@@ -125,12 +214,42 @@ fn a_conf_override_is_effective_and_the_on_disk_value_stays() {
         revert(factory, key, "admin").unwrap().map(|ended| ended.value),
         Some("42".into())
     );
-    assert_eq!(factory.conf_setting("telemetry/receiver", "requests-per-minute"), "");
+    assert_eq!(factory.conf_setting("telemetry/receiver", "requests-per-minute"), "600");
     assert_eq!(effective(factory, key).unwrap(), "600");
     assert!(
         revert(factory, key, "admin").unwrap().is_none(),
         "nothing left to revert"
     );
+}
+
+/// A value a later conf file sets is `conf`, even one equal to the shipped value; what it leaves alone stays `default`.
+#[test]
+fn a_value_a_later_conf_sets_is_conf() {
+    let _lock = crate::user::session::cookie_property_lock();
+    let component = ComponentDir::new(
+        r#"<moqui-conf><telemetry sample-ratio="0.5"><receiver requests-per-minute="900" body-limit="4194304"/></telemetry></moqui-conf>"#,
+    );
+    let context = context_from_files(Some(&component.0));
+    let settings = list(context.factory());
+    assert_eq!(
+        disk_of(&settings, "telemetry/receiver@requests-per-minute"),
+        ("900", Source::Conf)
+    );
+    assert_eq!(
+        disk_of(&settings, "telemetry/receiver@body-limit"),
+        ("4194304", Source::Conf)
+    );
+    assert_eq!(
+        disk_of(&settings, "telemetry/receiver@enabled"),
+        ("true", Source::Default)
+    );
+    if cfg!(feature = "telemetry") {
+        assert_eq!(disk_of(&settings, "telemetry@sample-ratio"), ("0.5", Source::Conf));
+        assert_eq!(
+            disk_of(&settings, "telemetry/operations@max-names"),
+            ("500", Source::Default)
+        );
+    }
 }
 
 #[test]

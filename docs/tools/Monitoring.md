@@ -1332,9 +1332,9 @@ conf or restarting, for a while: to see full traces or DEBUG lines of one module
 - **In memory only.** Each change is for 15 minutes, 1 hour, 4 hours or 24 hours, needs a reason, and expires on its
   own; Extend sets a new expiry, at most 24 hours from now. A restart forgets every change. Revert to on-disk ends one,
   Revert all every one.
-- **On disk stays visible.** Each row shows its on-disk value and where it comes from: `conf` (the merged conf:
-  MoquiDefaultConf, the components' MoquiConf, the runtime conf), `default` (the conf leaves it out), `env
-  logging@level`, or `as started` (the console). To keep a change, change it there and deploy (on production a git
+- **On disk stays visible.** Each row shows its on-disk value and where it comes from: `conf` (a component's
+  MoquiConf, the runtime conf, `runtime/.env` or an environment name sets it), `default` (the shipped value: only
+  MoquiDefaultConf sets it, or no conf does), `env logging@level`, or `as started` (the console). To keep a change, change it there and deploy (on production a git
   commit and the normal test and deploy).
 - **Every running instance.** A change is published on the `runtime-settings` cluster topic and applied by every
   member; each expires it at the same absolute time. An instance that starts later has the on-disk values only.
