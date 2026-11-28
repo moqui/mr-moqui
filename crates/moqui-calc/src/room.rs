@@ -486,10 +486,20 @@ impl Room {
         structured::data_tables(self.model(), self.data_rows.iter().map(|(name, _)| name.as_str()))
     }
 
-    /// `op` with the formulas it types (an input's value, a paste's texts) naming a data sheet's ranges by its table
-    /// ([`crate::structured`]), or None when it types none: the edit log replays them in rooms of other scopes, whose
-    /// data has other row counts.
-    fn with_table_references(&self, op: &Json, tables: &[structured::DataTable]) -> Option<Json> {
+    /// The ops of a new edit with the formulas they type (an input's value, a paste's texts) naming a data sheet's
+    /// ranges by its table ([`crate::structured`]): what [`Room::apply_ops`] is given for an edit of a person, so the
+    /// edit log keeps the table, which its rooms of other scopes (other row counts) replay over their own rows. A row of
+    /// the log (another's edit, a redo) is applied as it was logged, never named again over this room's rows.
+    #[must_use]
+    pub fn with_table_references(&self, ops: &[Json]) -> Vec<Json> {
+        let tables = self.data_tables();
+        ops.iter()
+            .map(|op| self.op_with_table_references(op, &tables).unwrap_or_else(|| op.clone()))
+            .collect()
+    }
+
+    /// `op` as [`Room::with_table_references`] names it, or None when it types no formula it changes.
+    fn op_with_table_references(&self, op: &Json, tables: &[structured::DataTable]) -> Option<Json> {
         let kind = op["op"].as_str().unwrap_or_default();
         if tables.is_empty() || (kind != "input" && kind != "paste") {
             return None;
@@ -592,7 +602,8 @@ impl Room {
                 refused.map_or(Ok(()), Err)
             }
             _ => {
-                let (applied, inverse, refused) = self.apply_ops(ops);
+                let ops = self.with_table_references(ops);
+                let (applied, inverse, refused) = self.apply_ops(&ops);
                 if !applied.is_empty() {
                     let seq = self.push_own(user_id, log::EDIT, applied, None);
                     self.inverses.insert(seq, inverse);
@@ -644,18 +655,14 @@ impl Room {
     }
 
     /// Apply `ops` in order, each after taking what it changes: the ops applied, the edits that take them all back (the
-    /// last applied first), and the refusal that stopped them. A formula an op types names a data sheet's ranges by its
-    /// table (`Orders[amount]`, [`crate::structured`]), in what is applied and in the ops answered, which are what the
-    /// edit log keeps; the edits that take them back keep the engine's ranges, which are this room's.
+    /// last applied first), and the refusal that stopped them. The ops are applied as given: a new edit's are named
+    /// first ([`Room::with_table_references`]).
     pub fn apply_ops(&mut self, ops: &[Json]) -> (Vec<Json>, Vec<Json>, Option<Error>) {
         let mut applied = Vec::new();
         let mut parts: Vec<Vec<Json>> = Vec::new();
         let mut refused = None;
         let mut cells: i64 = 0;
-        let tables = self.data_tables();
         for op in ops {
-            let named = self.with_table_references(op, &tables);
-            let op = named.as_ref().unwrap_or(op);
             cells = cells.saturating_add(self.op_cells(op));
             if cells > MAX_CALL_CELLS {
                 refused = Some(Error::new(format!(

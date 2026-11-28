@@ -159,11 +159,15 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
   formula over a data sheet by its table's columns (`=COUNTA(Enumeration[enumId])`,
   `Enumeration[[enumId]:[description]]`, `Enumeration[[#All],[enumId]]` with the header row), though the engine keeps
-  them as the cells of this room's rows, and an edit that types a range of exactly a table's data rows (or its header
-  and data rows) of one or more of its columns, from the bar, the terminal or a call, is applied and logged as the
-  table's columns (`crates/moqui-calc/src/structured.rs`), so the log replays it over each room's own rows. A range of
-  part of the rows, a single cell, or a column whose header is empty or named twice stays cells, which read the same
-  cells in every room. The bar completes function names and the data sheets' table
+  them as the cells of this room's rows (`Enumeration!$A$2:$A$15`), and an edit that types such an absolute range, of
+  exactly a table's data rows (or its header and data rows) of one or more of its columns, from the bar, the terminal
+  or a call, is applied and logged as the table's columns (`crates/moqui-calc/src/structured.rs`), so the log replays
+  it over each room's own rows. A range the author types with relative or mixed ends (`Enumeration!A2:A15`,
+  `$A2:$A15`) stays cells as typed: a fill across moves it as it moves any range, and in rooms of other scopes it reads
+  the same rows, not theirs. A table reference typed or pointed in is absolute in the engine, so a fill across does
+  not move it. A range of part of the rows, a single cell, or a column whose header is empty or named twice stays
+  cells too. A row of the log (another's edit, a redo) is applied as it was logged. The bar completes function names
+  and the data sheets' table
   names (`Enumeration[`), and while a formula is typed in the bar a click or a drag on the grid (after its `=`, an
   operator, a parenthesis, a comma or a colon) puts the reference into it, on any sheet: a data sheet's as its table's
   columns (`Enumeration[enumId]`, `Enumeration[[enumId]:[description]]`), never as its cells, since the log replays
@@ -231,7 +235,10 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   none of the data's texts; opening reads the data again as the user who opens it. Its versions and sharing are the
   definitions' ([Monitoring](Monitoring.md#the-dashboards-app)); it is at most 8 MB.
 - **Formulas over a data sheet** name its columns (`=SUM(Enumeration[sequenceNum])`): the sheet is a table named for
-  it. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
+  it, its name with `_` for each character other than a letter or a digit, and `_` before a name the engine would read
+  as other than a table's (a cell's name such as `Q1`, `FY2026` or `R1C1`, `TRUE`, one that starts with a digit or a
+  letter other than A to Z: a sheet `Q1` gives `_Q1[amount]`); the layout gives each data sheet's (`table`), which the
+  views complete and point with. An edit calculates only the formulas that read what it changed, and what reads those; inserting or deleting rows
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line

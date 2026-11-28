@@ -25,6 +25,8 @@
 use std::collections::HashMap;
 
 use moqui_core::context::Error;
+use moqui_core::workbook::ironcalc::base::expressions::lexer::util::get_tokens;
+use moqui_core::workbook::ironcalc::base::expressions::token::TokenType;
 use moqui_core::workbook::ironcalc::base::formatter::dates::from_ironcalc_serial;
 use moqui_core::workbook::ironcalc::base::number_format::{get_new_num_fmt_index, get_num_fmt};
 use moqui_core::workbook::ironcalc::base::types::{
@@ -100,17 +102,33 @@ fn sheet_index(model: &Model<'_>, name: &str) -> Option<u32> {
         .and_then(|index| u32::try_from(index).ok())
 }
 
-/// The table name of a data sheet: its name as an identifier, which a formula's `Name[column]` takes.
+/// The table name of a data sheet: its name as an identifier, which a formula's `Name[column]` takes, with `_` before
+/// it when the engine's lexer would not read it as a table's (a cell's name such as `Q1`, `FY2026` or `R1C1`, `TRUE`,
+/// a name that starts with a digit or a letter other than A to Z). The layout gives it to the views (`table`).
 #[must_use]
 pub fn table_name(sheet: &str) -> String {
-    let mut name: String = sheet
+    let name: String = sheet
         .chars()
         .map(|ch| if ch.is_alphanumeric() { ch } else { '_' })
         .collect();
-    if !name.chars().next().is_some_and(char::is_alphabetic) {
-        name.insert(0, 'T');
+    if names_a_table(&name) {
+        name
+    } else {
+        format!("_{name}")
     }
-    name
+}
+
+/// Whether the engine's lexer reads `name[x]` as a structured reference of the table `name`.
+pub(crate) fn names_a_table(name: &str) -> bool {
+    reads_as_table(&format!("{name}[x]"), name)
+}
+
+/// Whether the engine's lexer reads `reference` as one structured reference, of the table `name`.
+pub(crate) fn reads_as_table(reference: &str, name: &str) -> bool {
+    match get_tokens(reference).as_slice() {
+        [only] => matches!(&only.token, TokenType::StructuredReference { table_name, .. } if table_name == name),
+        _ => false,
+    }
 }
 
 fn column_letters(column: i32) -> String {
@@ -613,6 +631,7 @@ pub fn layout(model: &Model<'_>, data: &[(String, usize)]) -> Json {
             };
             json!({
                 "headers": headers,
+                "table": rows.map(|_| table_name(&name)),
                 "index": index,
                 "name": name,
                 "rows": dimension.max_row.max(1),

@@ -315,8 +315,9 @@ fn borders_merges_and_rules_go_through_the_log_and_their_undo_reaches_every_room
 }
 
 /// plans/IronCalc-DB2.md CG7.1: a formula over a data sheet reads back as its table's columns, and one typed or pasted
-/// with the cells of the writer's rows is logged as the table's columns, so another scope's room, with another row
-/// count, reads its own rows; the redo of an undo logs them too.
+/// with the absolute range of the writer's rows is logged as the table's columns, so another scope's room, with another
+/// row count, reads its own rows; the redo of an undo logs them too. A relative range, or one that is not the writer's
+/// rows, is logged as typed, and a room that replays it applies it as logged, though there it is exactly its rows.
 #[test]
 fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over_each_rooms_rows() {
     let (_ctx, facade) = log_context();
@@ -340,7 +341,9 @@ fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over
     // Ann edits it as a client that showed the engine's cells would send it, and pastes one more over west's cells
     let edits = [
         json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!$B$2:$B$4)*2"}),
-        json!({"op": "paste", "sheet": 1, "row": 2, "column": 1, "rows": [["=MAX(Orders!B2:B4)", "=Orders!B2"]]}),
+        json!({"op": "paste", "sheet": 1, "row": 2, "column": 1, "rows": [[
+            "=MAX(Orders!$B$2:$B$4)", "=MAX(Orders!B2:B4)", "=SUM(Orders!$B$2:$B$6)", "=Orders!$B$2",
+        ]]}),
     ];
     edit(&facade, &mut lock(&west), "ann", &edits).unwrap();
     let logged = serde_json::to_string(&log::rows_after(&facade, "doc-1", 1).unwrap()[0].ops).unwrap();
@@ -348,15 +351,34 @@ fn an_edit_of_a_formula_over_a_data_sheet_is_logged_with_its_table_and_read_over
         logged.contains("=SUM(Orders[amount])*2") && logged.contains("=MAX(Orders[amount])"),
         "{logged}"
     );
-    assert!(logged.contains("=Orders!B2"), "a single cell stays a cell: {logged}");
+    assert!(
+        logged.contains("=MAX(Orders!B2:B4)")
+            && logged.contains("=SUM(Orders!$B$2:$B$6)")
+            && logged.contains("=Orders!$B$2"),
+        "a relative range, a range past west's rows and a single cell stay cells: {logged}"
+    );
     assert!(catch_up(&facade, &mut lock(&east)).unwrap());
-    assert_eq!((value(&west, 1), value(&west, 2)), ("120".into(), "30".into()));
+    let cell = |room: &SharedRoom, column| lock(room).model().get_formatted_cell_value(1, 2, column).unwrap();
+    assert_eq!(value(&west, 1), "120");
     assert_eq!(
-        (value(&east, 1), value(&east, 2)),
-        ("3000".into(), "500".into()),
-        "east reads its own five rows"
+        (cell(&west, 1), cell(&west, 2), cell(&west, 3)),
+        ("30".into(), "30".into(), "60".into())
+    );
+    assert_eq!(value(&east, 1), "3000", "east reads its own five rows");
+    assert_eq!(
+        (cell(&east, 1), cell(&east, 2), cell(&east, 3)),
+        ("500".into(), "300".into(), "1500".into())
     );
     assert_eq!(lock(&east).cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])*2");
+    // replayed as logged, though east's rows are 2 to 6: east's room keeps the range, and nothing of it is named again
+    assert_eq!(
+        lock(&east).model().get_localized_cell_content(1, 2, 3).unwrap(),
+        "=SUM(Orders!$B$2:$B$6)"
+    );
+    assert_eq!(
+        lock(&east).model().get_localized_cell_content(1, 2, 2).unwrap(),
+        "=MAX(Orders!B2:B4)"
+    );
 
     // undone and redone: the redo is logged with the table too, and east still reads its own rows
     edit(&facade, &mut lock(&west), "ann", &[json!({"op": "undo"})]).unwrap();

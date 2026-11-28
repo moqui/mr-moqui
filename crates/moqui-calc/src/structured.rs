@@ -17,8 +17,11 @@
 //! back as fixed ranges, and an edit of it would log ranges that read other rows in the rooms of other scopes, whose
 //! data has other row counts. [`table_references`] names such a range by its table again: exactly the data rows of a
 //! column, `Orders[amount]`; of several columns, `Orders[[region]:[amount]]`; the header and the data,
-//! `Orders[[#All],[amount]]`. Anything else is left as it is: a single cell, part of the rows, whole columns or rows,
-//! more than the table, and a column whose header is empty or named twice (the engine takes the first of a name).
+//! `Orders[[#All],[amount]]`. Only a range absolute at both ends (`Orders!$B$2:$B$1001`, as the engine shows a table
+//! reference) is named: one typed with relative or mixed ends stays cells, which a fill across moves as it does any
+//! range. Anything else is left as it is too: a single cell, part of the rows, whole columns or rows, more than the
+//! table, a column whose header is empty or named twice (the engine takes the first of a name), and a reference the
+//! engine's lexer would not read back as the table's.
 
 use std::borrow::Cow;
 
@@ -139,6 +142,11 @@ fn table_reference(table: &DataTable, rows: (i32, i32), columns: (i32, i32)) -> 
     })
 }
 
+/// [`table_reference`], when the engine's lexer reads it back as one reference of the table.
+fn reference_read_back(table: &DataTable, rows: (i32, i32), columns: (i32, i32)) -> Option<String> {
+    table_reference(table, rows, columns).filter(|reference| fill::reads_as_table(reference, &table.name))
+}
+
 /// `formula` (with its `=`) with each range over a data sheet's table that a table reference names exactly in that
 /// reference's place; `context` is the sheet of the formula's cell, which a range with no sheet name is on. A text that
 /// is not a formula, or that the engine's lexer refuses, is answered as it is.
@@ -164,13 +172,16 @@ pub fn table_references<'f>(tables: &[DataTable], context: &str, formula: &'f st
         let TokenType::Range { sheet, left, right } = &marked.token else {
             continue;
         };
+        if !(left.absolute_row && left.absolute_column && right.absolute_row && right.absolute_column) {
+            continue;
+        }
         let sheet = sheet.as_deref().unwrap_or(context);
         let Some(table) = tables.iter().find(|table| table.sheet.eq_ignore_ascii_case(sheet)) else {
             continue;
         };
         let rows = (left.row.min(right.row), left.row.max(right.row));
         let columns = (left.column.min(right.column), left.column.max(right.column));
-        let Some(reference) = table_reference(table, rows, columns) else {
+        let Some(reference) = reference_read_back(table, rows, columns) else {
             continue;
         };
         let (Ok(start), Ok(end)) = (usize::try_from(marked.start), usize::try_from(marked.end)) else {

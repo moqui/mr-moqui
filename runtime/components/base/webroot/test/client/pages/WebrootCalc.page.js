@@ -86,7 +86,10 @@ test("a range is named as a formula names it, and pasted text is rows of cells",
     assert.deepEqual(calc.pasteRows("a\tb\r\n1\t2\n"), [["a", "b"], ["1", "2"]]);
     assert.deepEqual(calc.pasteRows("one"), [["one"]]);
     assert.equal(calc.tableName("Open orders 2026"), "Open_orders_2026");
-    assert.equal(calc.tableName("2026"), "T2026");
+    // as the server names them (structured_tests.rs): "_" before a name the engine reads as a cell's or a boolean
+    for (const [sheet, table] of [["2026", "_2026"], ["Q1", "_Q1"], ["q1", "_q1"], ["FY2026", "_FY2026"], ["TRUE", "_TRUE"], ["false", "_false"], ["R1C1", "_R1C1"], ["Ärger", "_Ärger"], ["Orders", "Orders"]])
+        assert.equal(calc.tableName(sheet), table, sheet);
+    assert.equal(calc.tableName("Q1", "_Q1"), "_Q1", "the layout's name first");
 });
 test("the socket's frames are the others in the room and when to read it again", () => {
     let taken = calc.receive([], 4, { type: "joined", peers: [{ client: "c1", userId: "ann", name: "Ann" }] });

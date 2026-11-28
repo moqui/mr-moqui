@@ -270,6 +270,20 @@ fn the_menu_and_the_charts() {
         completions("=SUM(B2", 7, &["B2X".to_string()], &[]).1.is_empty(),
         "a cell's name is not completed"
     );
+    // a data sheet's table as the server names it (moqui-calc structured_tests.rs), when the layout gives none
+    for (sheet, table) in [
+        ("2026", "_2026"),
+        ("Q1", "_Q1"),
+        ("q1", "_q1"),
+        ("FY2026", "_FY2026"),
+        ("TRUE", "_TRUE"),
+        ("false", "_false"),
+        ("R1C1", "_R1C1"),
+        ("Ärger", "_Ärger"),
+        ("Open orders", "Open_orders"),
+    ] {
+        assert_eq!(table_name(sheet), table, "{sheet}");
+    }
 }
 
 /// SEC-CLI-83: a sheet's frozen counts are the workbook's, which an xlsx file sets to any number; the grid draws and

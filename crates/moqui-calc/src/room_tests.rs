@@ -668,13 +668,9 @@ fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now
     .unwrap();
     room.refresh(vec![rows(10)]).unwrap();
     room.edit("alice", &[json!({"op": "undo"})]).unwrap();
-    // the range typed over the data rows was applied as the table's column, and both are over the rows of now
+    // both over the rows of now: the table's column, and the relative range typed, which stays cells
     assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
-    assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders[amount])");
-    assert_eq!(
-        room.model().get_localized_cell_content(1, 2, 1).unwrap(),
-        "=MAX(Orders!$B$2:$B$11)"
-    );
+    assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders!B2:B11)");
     assert_eq!(room.cell_content(1, 3, 1).unwrap(), "=A1+A2");
     assert_eq!(room.model().get_formatted_cell_value(1, 3, 1).unwrap(), "650");
 }
