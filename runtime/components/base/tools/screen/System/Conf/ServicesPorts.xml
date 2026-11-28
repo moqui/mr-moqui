@@ -16,13 +16,17 @@ along with this software (see the LICENSE.md file). If not, see
     environment"): each listener of this server from org.moqui.admin.ListenerServices.get#Listeners, with its state, the
     address it is bound to, since when and why, its connections, a pending or last error, the one the user is connected
     through marked; the settings behind each with where each value comes from, the services carried on a listener with
-    their own switches (SSH's), and the changes people made since the server started. System Home's Services and ports
+    their own switches (SSH's, and the web listeners' routes: the sockets, DAV, git over HTTP, MCP, A2A, the LLM gateway,
+    the webhooks, XMPP over WebSocket and the OTLP receiver, plans/Runtime-Config.md §3.8), and the changes people made
+    since the server started. System Home's Services and ports
     dialog includes this screen (with share-scope, so its names are prefixed "services" and it links no sibling screen)
     and takes in setListener by transition-include: one definition.
 
     For a holder of LISTENER_CONTROL each listener with a switch has Turn on or Turn off; a row that needs more opens its
     form in a dialog: a reason (always, to turn off, with End connections now), a port it has none of, an address or
-    SSH's access (Change). setListener calls set#Listener, which checks ADMIN, the sealed LISTENER_CONTROL and a recent
+    SSH's access (Change). Each service carried on a listener has Turn on or Turn off… (a reason, kept after a restart),
+    which sends set#Listener its listener and service. setListener calls set#Listener, which checks ADMIN, the sealed
+    LISTENER_CONTROL and a recent
     sign-in (refused, it sets X-Moqui-Reauth, so the browser's form asks "Confirm it is you" and sends again). A guarded
     refusal (lockout, publicHttp, dependents: the answer's confirm names the parameter) and a busy port are not errors:
     what was asked and the refusal are kept in the user's session (listenerConfirm) for the next render, which takes them
@@ -43,9 +47,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const yes = value => value === true || value === 'true' || value === 'Y'
             const text = value => value === null || value === undefined ? '' : String(value).trim()
-            const asked = {name: text(name), enabled: yes(enabled), port: text(port), host: text(host), access: text(access),
-                reason: text(reason), persist: yes(persist), endNow: yes(endNow), confirmLockout: yes(confirmLockout),
-                confirmPublicHttp: yes(confirmPublicHttp), confirmDependents: yes(confirmDependents)}
+            const asked = {name: text(name), service: text(service), serviceValue: text(serviceValue), enabled: yes(enabled),
+                port: text(port), host: text(host),
+                access: text(access), reason: text(reason), persist: yes(persist), endNow: yes(endNow),
+                confirmLockout: yes(confirmLockout), confirmPublicHttp: yes(confirmPublicHttp),
+                confirmDependents: yes(confirmDependents)}
             // a field left at the value the form showed (its *Was) is not asked: sent at the value it has, it would still be
             // written where it is held or kept elsewhere, pinning it in runtime/.env
             for (const [key, was] of [['port', portWas], ['host', hostWas], ['access', accessWas]])
@@ -148,13 +154,37 @@ along with this software (see the LICENSE.md file). If not, see
             .filter(setting => !subSelectors.has(String(setting.selector)))
             .map(setting => ({listener: String(row.name), selector: String(setting.selector), valueText: shown(setting.value),
                 sourceText: sourceOf(setting), envName: String(setting.envName || '')})))
-        servicesSubRows = listed.flatMap(row => Array.from(row.subServiceList || []).map(service => ({
-            listener: String(row.name), title: L(String(service.title)), stateText: service.on ? L('On') : L('Off'),
-            stateColor: service.on ? 'positive' : 'grey-6', selector: String(service.selector), sourceText: sourceOf(service)})))
+        // each with its switch, and for a holder of LISTENER_CONTROL a Turn on or Turn off… of its own (one this server's
+        // host did not build has none)
+        servicesSubRows = listed.flatMap(row => Array.from(row.subServiceList || []).map(service => {
+            const listener = String(row.name)
+            const serviceName = String(service.name || '')
+            const built = service.built !== false
+            const switchable = servicesAllowed && built && row.switchable === true && serviceName !== ''
+            const title = L(String(service.title))
+            // the values that turn it on: Agent Code's socket may be on, or on for a dev instance only (dev)
+            const onValues = Array.from(service.onValues || ['true']).map(value => String(value))
+            const ON_LABELS = {true: L('On'), dev: L('On for a dev instance only')}
+            const canTurnOn = switchable && service.switchOn !== true
+            return {
+                listener, listenerText: Array.from(service.listeners || [listener]).join(', '), service: serviceName,
+                key: (listener + '_' + serviceName).replace(/\W/g, '_'), title,
+                stateText: !built ? L('Not in this build') : service.on ? L('On') : L('Off'),
+                stateColor: service.on ? 'positive' : 'grey-6',
+                underText: service.under && service.underOn === false ? L('Off while this is off:') + ' ' + service.under : '',
+                selector: String(service.selector), valueText: shown(service.value), sourceText: sourceOf(service),
+                canTurnOn: canTurnOn && onValues.length < 2, canChooseOn: canTurnOn && onValues.length > 1,
+                canTurnOff: switchable && service.switchOn === true,
+                onChoices: onValues.map(value => ({value, label: ON_LABELS[value] || value})),
+                onDefault: String(service.onDefault || onValues[0]),
+                turnOffTitle: L('Turn off') + ' ' + title, turnOnTitle: L('Turn on') + ' ' + title
+            }
+        }))
 
         // ---- the changes people made since the server started ----
         servicesChangeRows = Array.from((found && found.recentChanges) || []).map(change => ({
-            timeText: time(change.time), name: String(change.name), whoText: String(change.who || ''),
+            timeText: time(change.time), name: String(change.name) + (change.service ? ': ' + String(change.service) : ''),
+            whoText: String(change.who || ''),
             changeText: String(change.from || '') + ' → ' + String(change.to || ''), reasonText: change.reason ? String(change.reason) : DASH,
             outcomeText: [String(change.outcome || ''), change.endNow ? L('connections ended at once') : '',
                 change.persist ? '' : L('not kept past a restart')].filter(part => part).join(' · ')}))
@@ -173,20 +203,23 @@ along with this software (see the LICENSE.md file). If not, see
                         : L('Turn it off though something depends on it')}
                 const flag = value => value ? 'Y' : ''
                 const portBusy = pending.reasonCode === 'portBusy'
+                // a service's change sets its switch alone: its form shows no port or address of the listener's
+                const service = String(pending.service || '')
                 // exactly what was asked, with the confirmation the answer named; a busy port shows the port and address to
                 // change, at the request's or the running ones, a field left at a running value (its *Was) not sent again
-                servicesConfirm = {name: row.name, enabled: pending.enabled ? 'true' : 'false',
+                servicesConfirm = {name: row.name, service, enabled: pending.enabled ? 'true' : 'false',
                     port: pending.port || (portBusy ? row.port : ''), portWas: pending.port ? '' : row.port,
                     host: pending.host || (portBusy ? row.host : ''), hostWas: pending.host ? '' : row.host,
                     access: pending.access || '', accessWas: '', reason: pending.reason || '',
-                    showPort: row.hasPort && (portBusy || !!pending.port), showHost: row.hasHost && (portBusy || !!pending.host),
+                    showPort: !service && row.hasPort && (portBusy || !!pending.port),
+                    showHost: !service && row.hasHost && (portBusy || !!pending.host),
                     showAccess: row.hasAccess && !!pending.access,
                     persist: flag(pending.persist), endNow: flag(pending.endNow),
                     confirmLockout: flag(pending.confirmLockout), confirmPublicHttp: flag(pending.confirmPublicHttp),
                     confirmDependents: flag(pending.confirmDependents), confirm: CONFIRMS[pending.confirm] ? pending.confirm : '',
                     confirmText: CONFIRMS[pending.confirm] || '', message: String(pending.message || ''),
                     portBusy, turningOff: !pending.enabled,
-                    summary: (pending.enabled ? L('Turn on or change') : L('Turn off')) + ': ' + row.name}
+                    summary: (pending.enabled ? L('Turn on or change') : L('Turn off')) + ': ' + row.name + (service ? ' ' + service : '')}
             }
         }
     ]]></script></actions>
@@ -211,6 +244,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="${servicesConfirm.message}" type="p" style="text-warning"/>
                 <form-single name="ConfirmListenerChange" transition="setListener" map="servicesConfirm">
                     <field name="name"><default-field><hidden/></default-field></field>
+                    <field name="service">
+                        <conditional-field condition="servicesConfirm.service"><hidden/></conditional-field>
+                        <default-field><ignored/></default-field>
+                    </field>
                     <field name="enabled"><default-field><hidden/></default-field></field>
                     <field name="port">
                         <conditional-field condition="servicesConfirm.showPort" title="Port"><text-line size="8"/></conditional-field>
@@ -337,20 +374,56 @@ along with this software (see the LICENSE.md file). If not, see
 
             <section name="ServicesSubServices" condition="servicesSubRows.length &gt; 0"><widgets>
                 <container-box id="ServicesSubBox"><box-header title="Services carried on a listener"/><box-body-nopad>
-                    <label text="Each is turned off for everyone by its own switch, changed in the conf or runtime/.env, and applies while the server runs; the SSH permissions still decide per user." type="p" style="m-muted q-pa-sm"/>
+                    <label text="Each is turned off for everyone by its own switch, here or in the conf, while the server runs: a web route then answers as an unknown path and its open sockets end at once, and an SSH service takes no new channel. Permissions still decide per user." type="p" style="m-muted q-pa-sm"/>
                     <form-list name="ServicesSubList" list="servicesSubRows" skip-form="true" paginate="false">
-                        <field name="listener"><default-field title="Listener"><display/></default-field></field>
-                        <field name="title"><default-field title="Service"><display/></default-field></field>
+                        <field name="listenerText"><default-field title="Listener"><display/></default-field></field>
+                        <field name="title"><default-field title="Service">
+                            <label text="${title}"/>
+                            <label text="${underText}" type="div" style="text-caption m-muted" condition="underText"/>
+                        </default-field></field>
                         <field name="stateText"><default-field title="State"><render-mode>
                             <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
                             <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
                             <text type="html"><![CDATA[<span data-level>${stateText}</span>]]></text>
                         </render-mode></default-field></field>
                         <field name="selector"><default-field title="Setting"><display/></default-field></field>
+                        <field name="valueText"><default-field title="Value"><display/></default-field></field>
                         <field name="sourceText"><default-field title="From"><display/></default-field></field>
+                        <field name="actions"><default-field title="">
+                            <link url="setListener" text="Turn on" link-type="hidden-form" icon="sym_o_power_settings_new" condition="canTurnOn"
+                                    parameter-map="{name: listener, service: service, enabled: 'true', persist: 'Y'}" confirmation="Turn ${title} on?"/>
+                            <!-- a service with more than one way to be on (Agent Code's socket: on, or on for a dev instance only) -->
+                            <container-dialog id="TurnOnService_${key}" button-text="Turn on…" icon="sym_o_power_settings_new" width="600"
+                                    title="${turnOnTitle}" condition="canChooseOn">
+                                <form-single name="TurnOnService" transition="setListener" map="{name: listener, service: service, enabled: 'true',
+                                        serviceValue: onDefault, persist: 'Y'}">
+                                    <field name="name"><default-field><hidden/></default-field></field>
+                                    <field name="service"><default-field><hidden/></default-field></field>
+                                    <field name="enabled"><default-field><hidden/></default-field></field>
+                                    <field name="serviceValue"><default-field title="On"><drop-down>
+                                        <list-options list="onChoices" key="${value}" text="${label}"/></drop-down></default-field></field>
+                                    <field name="reason"><default-field title="Reason" tooltip="Optional: it goes on the audit log"><text-line size="60"/></default-field></field>
+                                    <field name="persist"><default-field title=""><check><option key="Y" text="Keep it after a restart (runtime/.env)"/></check></default-field></field>
+                                    <field name="submitButton"><default-field title="Turn on"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <container-dialog id="TurnOffService_${key}" button-text="Turn off…" icon="sym_o_power_off" width="600"
+                                    title="${turnOffTitle}" condition="canTurnOff">
+                                <label type="p" text="It is turned off for everyone at once: a web route answers as a path the server does not know and its open sockets and streams end, and an SSH service takes no new channel. It stays off until someone turns it on."/>
+                                <form-single name="TurnOffService" transition="setListener" map="{name: listener, service: service, enabled: 'false', persist: 'Y'}">
+                                    <field name="name"><default-field><hidden/></default-field></field>
+                                    <field name="service"><default-field><hidden/></default-field></field>
+                                    <field name="enabled"><default-field><hidden/></default-field></field>
+                                    <field name="reason"><default-field title="Reason" required="true" tooltip="Required: it goes on the audit log">
+                                        <text-line size="60"/></default-field></field>
+                                    <field name="persist"><default-field title=""><check><option key="Y" text="Keep it off after a restart (runtime/.env)"/></check></default-field></field>
+                                    <field name="submitButton"><default-field title="Turn off"><submit type="danger"/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                        </default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="title"/><field-ref name="selector"/></column>
-                            <column><field-ref name="stateText"/></column>
+                            <column><field-ref name="stateText"/><field-ref name="actions"/></column>
                         </columns>
                     </form-list>
                 </box-body-nopad></container-box>

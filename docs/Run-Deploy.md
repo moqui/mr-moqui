@@ -497,8 +497,43 @@ refuses to start without it). An instance that is not a dev one with no
 certificate makes a self-signed one when HTTPS is on, at its start or when it is turned on, so HTTPS serves at once, and
 serves a certificate added or set up with ACME in its place, without a restart ([certificates](#certificates)); with no
 certificate at all HTTPS binds while ACME wants it. The TLS settings are made at the start even with HTTPS off, so it can be turned on later. An edge node takes edge links on HTTPS turned on after the
-start only after a restart. The gRPC services' own switches (`telemetry/receiver@grpc-enabled`,
-`pass-authority@grpc-enabled`) still wait for a restart.
+start only after a restart. The OTLP receiver's switches open and close the gRPC listener as below; the PASS
+authority's (`pass-authority@grpc-enabled`) still waits for a restart.
+
+**The services carried on the web listeners apply live** ([plan](../plans/Runtime-Config.md), §3.8). Their routes are
+mounted always and each request reads its switch from the running conf, so a change from System › Conf, Services and
+ports, `runtime/.env` and SIGHUP, or a setting a service sets, takes effect at the next request, and Conf › Changes does
+not list them as waiting for a restart:
+
+| Switch | Routes | Default |
+|---|---|---|
+| `webapp-list/webapp[webroot]/endpoint[/notws]@enabled` | `/notws`, `/callws` | `true` |
+| `webapp-list/webapp[webroot]/endpoint[/termws]@enabled` | `/termws` | `true` |
+| `webapp-list/webapp[webroot]/endpoint[/agentws]@enabled` | `/agentws`, `/.well-known/moqui/agent-code` (and the Agent Code services) | `dev`: on a dev instance only |
+| `dav-server@enabled` | `/dav`, `/.well-known/caldav`, `/.well-known/carddav` | `true` |
+| `git-server@http-enabled` | `/git/` (smart HTTP, Git LFS; the CI runner REST under `/ci/runner/` has no switch) | `true` |
+| `llm-facade/mcp@server-enabled` | `/mcp`, `/mcp/server-card`, `/mcp/setup`, `/.well-known/mcp.json`, `/.well-known/ai-catalog.json` | `false` |
+| `llm-facade/a2a@enabled` | `/a2a`, `/.well-known/agent-card.json` | `false` |
+| `llm-facade/gateway@enabled` | `/llm/v1` | `false` |
+| `channels@webhooks-enabled` | `/channels/{chatBridgeId}/webhook`, `/channels/{chatBridgeId}/media/{token}` | `false` |
+| `xmpp-server@websocket-enabled` | `/xmpp-websocket`, while XMPP runs | `false` |
+| `telemetry/receiver@enabled` | `/v1/traces`, `/v1/logs`, `/v1/metrics`, `/v1/annotations`, `/v1/recovery`, and the gRPC services | `true` |
+| `telemetry/receiver@grpc-enabled` | the OTLP collector services over gRPC, on the HTTPS listener and the gRPC listener's port | `false` |
+
+A switch that is off answers its paths as the server answers a path it does not know (the screens' 404, with no body
+read; a gRPC call on the HTTPS listener while no gRPC service is on is an ordinary request to the screens' 404, and one
+to the OTLP services on the gRPC listener's port `UNIMPLEMENTED`), whatever the method, so an off service says nothing
+of itself. Turned off, its open sockets end at once (`/notws` and `/callws`, `/termws`, `/agentws`, `/xmpp-websocket`), a
+request still in progress is dropped (answered 503), and a response that streams (a DAV or git download, an A2A or
+gateway event stream) is cut; a switch turned on serves the next request. Work already handed to a worker is not
+stopped: an MCP tool call running as its switch turns off keeps running, its client gets 503, and a retry may run it
+again. MCP, A2A and the gateway are under `llm-facade@enabled` too, which is read once, as the agent runtime starts. The
+gRPC listener's port opens while its own switch and one of its services are on: `telemetry/receiver@grpc-enabled` opens
+and closes it when OTLP is the only service on it, and never drops the PASS authority's clients. Services and ports turns
+Agent Code's socket on, or on for a dev instance only (`dev`, the choice it offers first on a dev instance). Pages render the notification socket and the browser terminal by the switches as they are when the page
+loads. Monitor › Settings may override `telemetry/receiver@enabled` for a while, which the next request reads. What
+else a switch turns on stays as it was: an edge node's link offers the webhooks as it links, and the startup report's
+integration rows (the MCP server) say what was on at the start.
 
 **The SSH server applies live** ([plan](../plans/Runtime-Config.md), §3.4). `ssh-server@enabled`, `port` and `host`
 start, stop and bind it again while the server runs, as the web listeners do: its old socket's sessions end 5 seconds
@@ -554,8 +589,8 @@ wizard's Apply must run again. On with no domain it is a Failed row naming it, a
 port that does not bind is named on the row while the other serves, and the 30-second retry opens it on the same start,
 its sessions undisturbed; a source blocked for failed sign-ins stays blocked across a new start. `resume-seconds`,
 `fast-token-days`, `turn-enabled`, `routed-rate`, `routed-burst`, `scram-decoy-key` and `upload@url` and `max-bytes`
-apply to the next session. `/xmpp-upload/` is always mounted and `/xmpp-websocket` is mounted when `websocket-enabled`
-was true at the start (it still waits for a restart); both answer 404 while XMPP is off, an upload's `OPTIONS` too. A
+apply to the next session. `/xmpp-upload/` and `/xmpp-websocket` are always mounted and answer 404 while XMPP is off,
+an upload's `OPTIONS` too; `/xmpp-websocket` serves while `websocket-enabled` is true, read on each request (above). A
 client port that is not a port is left closed and named, and at the start XMPP is skipped only when every port it sets
 is busy. On an edge node the offer names its own XMPP ports (all-in-one) as they run, and the conf tunnel ports skip
 the server's own XMPP port by the running conf.
@@ -602,10 +637,11 @@ pairing each (`EdgePort` rows, System › Edge Clients › Ports) open and close
 
 **Listeners switched from a screen** ([plan](../plans/Runtime-Config.md), §3.7). System › Conf › Services and ports,
 also a dialog on System Home's Listeners and integrations box, is the first way: it lists each listener with its state,
-address, connections and the settings behind it with where each comes from, SSH's services and their switches, and the
-changes people made since the start. A holder of `LISTENER_CONTROL` turns one on or off there (turning one off asks a
-reason and offers "End connections now"), moves it, or sets SSH's access, after "Confirm it is you" when the last sign-in
-is older than five minutes. A change a guard refuses (the last way in, plain HTTP in public, what depends on SSH or call media) comes
+address, connections and the settings behind it with where each comes from, the services carried on a listener and
+their switches (SSH's, and the web listeners' routes above), and the changes people made since the start. A holder of
+`LISTENER_CONTROL` turns one on or off there (turning one off asks a reason and offers "End connections now"), moves it,
+or sets SSH's access, and turns a carried service on or off (turning one off asks a reason), after "Confirm it is you"
+when the last sign-in is older than five minutes. A change a guard refuses (the last way in, plain HTTP in public, what depends on SSH or call media) comes
 back as its form with the refusal and the confirmation it needs, and a busy port as its form to choose another. System
 Home's Needs attention lists a listener that failed after a change, plain HTTP on a public address with no proxy, and no
 way in over the network left by a change while running (a server started with none, such as the desktop node, is not
@@ -617,7 +653,13 @@ changes the same settings as the conf, `runtime/.env` and SIGHUP, and the listen
 whether the caller's own request came over it, and the settings behind it with where each value comes from: a conf file
 and line, `runtime/.env`, the environment, a `-D`, or set while running and not kept; and the last 20 changes people
 made on this server since it started (from the services and the operator socket; the audit log keeps them all). `set#Listener` turns one on or off
-and can move it (`port`, `host`) or set SSH's `access`. It needs the `ADMIN` group, the sealed `LISTENER_CONTROL`
+and can move it (`port`, `host`) or set SSH's `access`; with `service` (a name of the listener's `subServiceList`:
+`notws`, `termws`, `agentws`, `dav`, `git-http`, `mcp`, `a2a`, `gateway`, `webhooks`, `xmpp-websocket`, `otlp`,
+`otlp-grpc`, and SSH's `tui`, `sftp`, `git`, `shell`) it turns that service on or off in the listener's place: its switch
+alone, a reason to turn it off, no port, host, access or `endNow`, audited as `Listener HTTPS's dav changed by ...`;
+`serviceValue` picks what turns it on (`true`, or `dev` for Agent Code's socket; `dev` by default on a dev instance). It
+needs no lockout confirmation, since no listener changes, but for one case: turning off SSH's `tui` or `shell` while the
+other is off and SSH is the only way in clients reach leaves no administrator a way in, and asks for `confirmLockout`. It needs the `ADMIN` group, the sealed `LISTENER_CONTROL`
 permission (seeded on `ADMIN_ADV`; apart from `CONF_EDIT`, so an incident responder switches services without editing
 the conf) and a sign-in within the last five minutes ("Confirm it is you"). Turning a listener off needs a reason (one
 line, at most 500 characters). Only
@@ -699,7 +741,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
 | `sip-server@enabled`, `sip-server@port`, `sip-server@host`, `sip-server@tls-port`, `sip-server@tls-host`, `sip-server@rtp-ports`, `sip-server@rtp-host`, `sip-server@public-address`, `sip-server@tls-ca-file` | `false`, `5060`, `127.0.0.1`, empty (5061 by convention), `sip-server@host`, `20000-20999`, `sip-server@host`, empty, the system bundle | Phone calls over SIP trunks ([SIP](interfaces/SIP.md)), on while its switch is true and only beside call media; an empty port leaves that transport closed; the public address is what trunks are told in Contact and SDP; applies while the server runs (a change starts the engine again, ending its calls) |
-| `channels@webhooks-enabled`, `channels@webhook-max-bytes` | `false`, `262144` | The chat bridges' routes a provider calls: `POST /channels/{chatBridgeId}/webhook` (its body at most this many bytes) and `GET /channels/{chatBridgeId}/media/{token}` ([SMS](interfaces/SMS.md)) |
+| `channels@webhooks-enabled`, `channels@webhook-max-bytes` | `false`, `262144` | The chat bridges' routes a provider calls: `POST /channels/{chatBridgeId}/webhook` (its body at most this many bytes) and `GET /channels/{chatBridgeId}/media/{token}` ([SMS](interfaces/SMS.md)); the switch applies while the server runs |
 | `chat@groupme-self-service` | `true` | Whether users connect their own GroupMe account in Settings, Chat ([GroupMe](interfaces/GroupMe.md#connect)); `false` leaves it to an administrator (System, Chat Bridges) |
 | `chat@groupme-node-max` | `50` | The most GroupMe bridges one node holds the push connections of; the others go to other nodes ([GroupMe](interfaces/GroupMe.md#how-it-works)) |
 | `channels@public-url`, `channels@media-key`, `channels@media-minutes` | empty, generated, `60` | The https base a provider reaches this server at, for the files of an MMS that goes out (none without it), the key their addresses are signed with, and how long one works |
@@ -707,7 +749,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `sip-server/limits@request-rate`, `sip-server/limits@request-burst`, `sip-server/limits@max-transactions`, `sip-server/limits@max-connections`, `sip-server/limits@max-connections-per-source`, `sip-server/limits@max-connections-per-unknown-source`, `sip-server/limits@max-unknown-connections`, `sip-server/limits@unauthenticated-seconds` | `20`, `100`, `2000`, `500`, `100`, `10`, `250`, `30` | The SIP listener's flood caps: new requests a second per source and at once, the transactions past which new requests are dropped, TCP and TLS connections at once, from one source, and from one with no trunk's address, phone's binding or authenticated connection; an accepted connection on which nothing authenticated is closed after the seconds unless it is a trunk's ([SIP, Settings](interfaces/SIP.md#settings)) |
 | `sip-server/registrar@enabled`, `sip-server@domain` | `false`, empty | The registrar for desk and soft phones, off even with the SIP listeners on; the realm and domain phones register to (`sip-server@public-address`, else `moqui`, when empty) ([SIP, Registrar](interfaces/SIP.md#registrar)) |
 | `xmpp-server@enabled`, `xmpp-server@domain`, `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `false`, empty, `rooms.<domain>`, `upload.<domain>` | XMPP for local users ([XMPP](interfaces/XMPP.md)): on while its switch is true, for its domain (switched on with no domain it fails); users are `user@<domain>`, rooms `room@rooms.<domain>`; applies while the server runs (a new domain starts it again) |
-| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty, applied while the server runs; `/xmpp-websocket` on the HTTP listener when `true` (read at the start) |
+| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty, applied while the server runs; `/xmpp-websocket` on the web listeners while `true` (read on each request) |
 | `xmpp-server/upload@url`, `xmpp-server/upload@max-bytes`, `xmpp-server/upload@secret` | `https://<domain>` (with `webapp-list/webapp[webroot]@https-port`), `20971520`, generated | The HTTPS base of upload URLs (`/xmpp-upload/`), the largest upload, and the secret the URLs of chat files sent to XMPP clients are derived with |
 | `xmpp-server@resume-seconds`, `xmpp-server@fast-token-days` | `300`, `14` | How long a dropped session waits for stream resumption, and how long a FAST token lasts |
 | `xmpp-server/upload@seconds` | `300` | The longest a PUT to an upload slot may take |

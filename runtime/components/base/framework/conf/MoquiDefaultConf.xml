@@ -520,6 +520,12 @@
         <!-- Browser telemetry (off unless enabled): replay-user-bytes-per-hour holds the replay bytes one user sends an
              hour, whatever replay ids the page picks. -->
         <browser replay-user-bytes-per-hour="52428800"/>
+        <!-- The OTLP receiver, each request authorized by an ingest key: enabled serves /v1/traces, /v1/logs, /v1/metrics,
+             /v1/annotations and /v1/recovery, grpc-enabled its gRPC services on the HTTPS listener and on the gRPC
+             listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >
+             Services and ports); off, the paths answer as the server answers a path it does not know. -->
+        <receiver enabled="true" grpc-enabled="false" body-limit="4194304" requests-per-minute="600"
+                concurrent-requests="8"/>
     </telemetry>
     <!-- Artifact telemetry defaults: screen/service/LLM spans+metrics; content metrics; entity frames off. SQL client
          spans are written inside a trace, so a scheduler poll or a data load writes none; so are transaction spans
@@ -1311,7 +1317,9 @@
     <!--
         The git server: clone, fetch and push of GitRepository repositories at <public-url>/git/<repositoryId>.git
         (smart HTTP) and over the SSH server (SSH_GIT), checked against AT_GIT_REPOSITORY (docs/interfaces/Git-Hosting.md).
-        public-url: the base URL clone URLs show; from the webapp host and port when empty. The tokens of Git LFS actions
+        http-enabled false answers git over HTTP and Git LFS at /git/ as a path the server does not know, read on each
+        request, so it switches while the server runs (System > Conf > Services and ports); git over SSH has the SSH
+        server's git-enabled. public-url: the base URL clone URLs show; from the webapp host and port when empty. The tokens of Git LFS actions
         (and of git-lfs-authenticate over SSH) are signed with lfs-token-key (generated into runtime/.env as
         moqui_conf__git_server__lfs_token_key), and lfs-token-key-previous still reads while a key is changed.
         max-concurrent clones and pushes run at once, on threads of their own, with max-queued waiting. max-request
@@ -1377,7 +1385,7 @@
         member refuses a new one and warns of the ones it has. With it a push or write waits at most
         shared-lock-wait-seconds for another member's write to the same repository.
     -->
-    <git-server public-url="" lfs-token-key="CHANGEME"
+    <git-server http-enabled="true" public-url="" lfs-token-key="CHANGEME"
             lfs-token-key-previous=""
             max-concurrent="4" anonymous-max-concurrent="" max-queued="16" max-request="67108864" max-push-size="2147483648"
             fetch-max-lines="1000000" fetch-max-request-bytes="67108864"

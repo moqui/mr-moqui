@@ -196,7 +196,7 @@ fn the_default_conf_opens_only_https_and_ssh() {
     for tunnel in ["edge@ssh-tunnel-port", "edge@xmpp-port", "edge@xmpp-tls-port"] {
         assert_eq!(value(tunnel), "", "{tunnel} opens a port of the edge node's");
     }
-    // written false, or not written at all (the receiver has no element in the default conf, its XSD default false)
+    // written false
     for service in ["pass-authority@grpc-enabled", "telemetry/receiver@grpc-enabled"] {
         assert!(
             !moqui_core::context::conf_env::switch_on(&value(service)),

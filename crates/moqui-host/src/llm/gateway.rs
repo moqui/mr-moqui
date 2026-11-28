@@ -185,7 +185,8 @@ pub(crate) async fn handle(
         .map_or(peer.ip(), |client| client.0);
     let (parts, body) = request.into_parts();
     // nothing of the body is read while the gateway is off or for a request with no credential: every route needs one
-    // (SEC-AI-88)
+    // (SEC-AI-88); off, the route's gate (`http::carried`) answers first, with the body dropped unread, and this check
+    // stays for a request the gate let through as the switch turned
     if !gateway::enabled(&state.factory) {
         return response_of(gateway::off());
     }

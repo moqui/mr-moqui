@@ -1183,6 +1183,8 @@ fn build_group(factory: &ExecutionContextFactory, group: Group, causes: &[HookCa
         Group::Derived | Group::WebProtection => {}
         // the host's hook queues a reconcile of its listener registry, which reads the running conf
         Group::Listeners => {}
+        // the routes read their switches on each request; the host's hook ends what one turned off held open
+        Group::Routes => {}
     }));
     if built.is_err() {
         tracing::error!("conf reload: building the {} again panicked", group.name());

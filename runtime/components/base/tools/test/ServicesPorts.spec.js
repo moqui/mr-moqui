@@ -4,7 +4,8 @@
 // notes come back as messages; without a recent sign-in it is refused with the reauth header the browser's form answers
 // with "Confirm it is you"; a lockout is not an error but the form again, with the confirmation the answer named kept for
 // the next render, and confirmed it goes through; a value the Change form showed and the user left as it was (its *Was)
-// is not sent, so it is not kept again. A user without the permission is refused it with the same change. The screen is
+// is not sent, so it is not kept again; a service carried on a listener (DAV) is turned off with its listener and a reason
+// (plans/Runtime-Config.md §3.8). A user without the permission is refused it with the same change. The screen is
 // rendered once across the suite, inside System Home's dialog, where its lists, controls and kept form are checked
 // (AdminOverview.spec.js); it is not rendered here. No listeners run under moqui test, so a change is kept for their start
 // (persist N here, a process property) and each setting is put back by the testkit when the spec ends.
@@ -21,6 +22,8 @@ const BIND = WEBROOT + "http-bind"
 const PROXIES = WEBROOT + "trusted-proxies"
 const SSH = "ssh-server@enabled"
 const SIP = "sip-server@enabled"
+const DAV = "dav-server@enabled"
+const AGENTWS = "webapp-list/webapp[webroot]/endpoint[/agentws]@enabled"
 const LOCKOUT_REASON = "spec: the last way in"
 
 function sys(run) {
@@ -108,14 +111,15 @@ spec({
         })
         // each setting the features change is put back when the spec ends; they start from HTTPS the only way in (HTTP and
         // SSH off, every address, no proxy) and SIP off
-        for (const selector of [HTTP, HTTPS, BIND, PROXIES, SSH, SIP]) setConf(selector, null)
+        for (const selector of [HTTP, HTTPS, BIND, PROXIES, SSH, SIP, DAV, AGENTWS]) setConf(selector, null)
         for (const [selector, value] of [
             [HTTP, "false"],
             [HTTPS, "true"],
             [BIND, ""],
             [PROXIES, ""],
             [SSH, "false"],
-            [SIP, "false"]
+            [SIP, "false"],
+            [DAV, "true"]
         ])
             if (conf(selector) !== value) setConf(selector, value)
     },
@@ -191,6 +195,51 @@ feature("a lockout is the form again with its confirmation, and confirmed the ch
         confirmed.messages.some(message => message.startsWith("info: No way in over the network is left"))
         keptAfter.confirm == null
         httpsAfter == "false"
+    }
+})
+
+feature("a holder turns a carried service off from its row: with a reason, its switch alone", {
+    when() {
+        // HTTPS on, which the lockout feature turned off: the service's change leaves it as it is
+        setConf(HTTPS, "true")
+        signIn(HOLDER)
+        confirm()
+        const noReason = post({name: "HTTPS", service: "dav", enabled: "false"})
+        const davAfterRefusal = conf(DAV)
+        const off = post({name: "HTTPS", service: "dav", enabled: "false", reason: "spec: DAV off"})
+        return {noReason, davAfterRefusal, off, davAfter: conf(DAV), httpsAfter: conf(HTTPS)}
+    },
+    then({noReason, davAfterRefusal, off, davAfter, httpsAfter}) {
+        noReason.errors.includes("A reason is required to turn HTTPS's dav off")
+        davAfterRefusal == "true"
+        off.errors == ""
+        off.opens == ""
+        off.messages.some(message => message.startsWith("success: DAV: WebDAV, CalDAV and CardDAV (/dav) set off"))
+        off.messages.some(message => message.startsWith("info: dav-server@enabled false: set as a process property"))
+        davAfter == "false"
+        httpsAfter == "true"
+    }
+})
+
+feature("Agent Code's socket is turned on for a dev instance only, or on, from its row", {
+    when() {
+        signIn(HOLDER)
+        confirm()
+        // from on (true), the conf's default dev being the value it has now
+        const on = post({name: "HTTPS", service: "agentws", enabled: "true", serviceValue: "true"})
+        const onAfter = conf(AGENTWS)
+        const dev = post({name: "HTTPS", service: "agentws", enabled: "true", serviceValue: "dev"})
+        const devAfter = conf(AGENTWS)
+        const wrong = post({name: "HTTPS", service: "agentws", enabled: "true", serviceValue: "always"})
+        return {dev, devAfter, wrong, on, onAfter}
+    },
+    then({dev, devAfter, wrong, on, onAfter}) {
+        on.errors == ""
+        onAfter == "true"
+        dev.errors == ""
+        dev.messages.some(message => message.startsWith("success: Agent Code socket (/agentws) and its descriptor set on (dev)"))
+        devAfter == "dev"
+        wrong.errors.includes("does not turn HTTPS's agentws on: one of true, dev")
     }
 })
 
@@ -293,5 +342,64 @@ feature("a busy port's form shows the port to change; a port the request carried
         assert.equal(carried.port, "18080")
         assert.equal(carried.portWas, "")
         assert.equal(carried.confirm, "confirmLockout")
+    }
+})
+
+// The carried services' rule, run over the screen's actions with an answer of its own (the screen is rendered once, on
+// Home): a holder gets Turn off for one whose switch is on and Turn on for one whose switch is off (a choice of on or on for
+// a dev instance only for Agent Code's socket), a service under a switch that is off says so, and one this server's host
+// did not build has no control and says it is not in this build.
+feature("a carried service's row offers the change its switch allows", {
+    expect() {
+        const source = ec.resource.getLocationText("component://tools/screen/System/Conf/ServicesPorts.xml")
+        const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
+        const service = (name, more) =>
+            Object.assign({name, title: name, listeners: ["HTTPS", "HTTP"], selector: name + "@enabled", value: "true",
+                source: "conf file", on: true, switchOn: true, under: null, underOn: null, built: true}, more)
+        const https = {
+            name: "HTTPS", state: "not-running", enabled: true, switchable: true, portSelector: WEBROOT + "https-listen-port",
+            port: "8443", hostSelector: BIND, host: "", ownSettingList: [], settingList: [],
+            subServiceList: [
+                service("dav"),
+                service("mcp", {value: "true", on: false, under: "llm-facade@enabled", underOn: false}),
+                service("gateway", {value: "false", on: false, switchOn: false}),
+                service("termws", {built: false}),
+                service("agentws", {value: "dev", on: false, switchOn: false, onValues: ["true", "dev"], onDefault: "dev"})
+            ]
+        }
+        const state = {
+            ec: {
+                l10n: ec.l10n,
+                logger: ec.logger,
+                user: {hasPermission: () => true},
+                message: {hasError: () => false, clearErrors: () => {}},
+                service: {sync: () => ({name: () => ({call: () => ({listenerList: [https], running: false, recentChanges: []})})})},
+                web: {sessionAttributes: {remove: () => null}}
+            },
+            servicesAllowed: null,
+            servicesAvailable: null,
+            servicesRunning: null,
+            servicesAccessOptions: null,
+            servicesRows: null,
+            servicesSettingRows: null,
+            servicesSubRows: null,
+            servicesChangeRows: null,
+            servicesConfirm: null
+        }
+        runInContext(actions, state)
+        const rows = Object.fromEntries(state.servicesSubRows.map(row => [row.service, row]))
+        assert(rows.dav.canTurnOff && !rows.dav.canTurnOn, JSON.stringify(rows.dav))
+        assert.equal(rows.dav.listenerText, "HTTPS, HTTP")
+        assert.equal(rows.dav.listener, "HTTPS")
+        assert(rows.mcp.canTurnOff && rows.mcp.underText.includes("llm-facade@enabled"), JSON.stringify(rows.mcp))
+        assert.equal(rows.mcp.stateText, "Off")
+        assert(rows.gateway.canTurnOn && !rows.gateway.canTurnOff, JSON.stringify(rows.gateway))
+        assert(!rows.termws.canTurnOn && !rows.termws.canTurnOff, JSON.stringify(rows.termws))
+        assert.equal(rows.termws.stateText, "Not in this build")
+        // Agent Code's socket: on, or on for a dev instance only, the latter chosen first where the server says so
+        assert(rows.agentws.canChooseOn && !rows.agentws.canTurnOn, JSON.stringify(rows.agentws))
+        assert.equal(rows.agentws.onDefault, "dev")
+        assert.equal(rows.agentws.onChoices.map(choice => choice.value).join(","), "true,dev")
+        assert(!rows.gateway.canChooseOn)
     }
 })

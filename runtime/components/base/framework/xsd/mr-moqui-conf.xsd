@@ -298,8 +298,9 @@ along with this software (see the LICENSE.md file). If not, see
                 decoded (busy, over the rate, too large) answers an error status and is not counted; each record a
                 request rejects, or the queue cannot take, counts as dropped.
             </xs:documentation></xs:annotation>
-            <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false answers 404 on the
-                receiver paths. Default true.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false answers the receiver paths
+                as paths the server does not know (404), and its gRPC services as no such service. Read on each request,
+                so it switches while the server runs (plans/Runtime-Config.md 3.8). Default true.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="body-limit" type="xs:positiveInteger"><xs:annotation><xs:documentation>The largest
                 request body in bytes, after gzip is undone. Default 4194304 (4 MiB).</xs:documentation></xs:annotation>
             </xs:attribute>
@@ -312,7 +313,9 @@ along with this software (see the LICENSE.md file). If not, see
                 OTLP/gRPC receiver (the trace, logs and metrics collector services) in a build with the grpc feature.
                 It takes the same ingest keys (authorization: Bearer or api_key metadata), limits and queue; refusals
                 are gRPC statuses (UNAUTHENTICATED, RESOURCE_EXHAUSTED, UNAVAILABLE, INVALID_ARGUMENT). With the HTTPS
-                listener's certificates it is TLS, else plain h2c. Default false.</xs:documentation></xs:annotation>
+                listener's certificates it is TLS, else plain h2c. Read on each call, and the gRPC listener's port opens
+                and closes as it changes, so it switches while the server runs (plans/Runtime-Config.md 3.8); off, a
+                call is UNIMPLEMENTED. Default false.</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="browser" minOccurs="0"><xs:complexType>
@@ -717,8 +720,9 @@ along with this software (see the LICENSE.md file). If not, see
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="endpoint-enabled" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
-                            section 1). Any other value is logged as an error and the endpoint is off. A change waits for a
-                            restart.</xs:documentation></xs:annotation></xs:attribute>
+                            section 1). Any other value is logged as an error and the endpoint is off. Read on each request, so
+                            it switches while the server runs: off, the path answers as one the server does not know (404) and
+                            its open sockets end at once (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
@@ -1827,7 +1831,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="oidc-audience" type="xs:string"/>
                     </xs:complexType></xs:element>
                 </xs:sequence>
-                <xs:attribute name="enabled" type="boolean-expandable" default="false"/>
+                <xs:attribute name="enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Serve the A2A server at /a2a and its agent card; off, they answer as paths the server does not know (404) and an open stream ends.
+                    Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); the
+                    llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="public-url" type="xs:string"/>
                 <xs:attribute name="default-agent" type="xs:string" default="assist"/>
                 <xs:attribute name="blocking-wait" type="xs:string" default="120"/>
@@ -1846,7 +1853,10 @@ along with this software (see the LICENSE.md file). If not, see
                         it is canceled.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="mcp" minOccurs="0"><xs:complexType>
-                <xs:attribute name="server-enabled" type="boolean-expandable" default="false"/>
+                <xs:attribute name="server-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Serve the MCP server at /mcp and its public documents; off, they answer as paths the server does not
+                    know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8);
+                    the llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="protocol-version" type="xs:string" default="2026-07-28"/>
                 <xs:attribute name="tools-ttl-ms" type="xs:string" default="300000"/>
                 <xs:attribute name="call-timeout" type="xs:string" default="60"/>
@@ -1874,7 +1884,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="description" type="xs:string"/>
                     </xs:complexType></xs:element>
                 </xs:sequence>
-                <xs:attribute name="enabled" type="boolean-expandable" default="false"/>
+                <xs:attribute name="enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Serve the gateway at /llm/v1; off, they answer as paths the server does not know (404) and an open stream ends.
+                    Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); the
+                    llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="require-client" type="boolean-expandable" default="true"/>
                 <xs:attribute name="timeout" type="non-neg-int-expandable" default="300"/>
             </xs:complexType></xs:element>
@@ -2101,6 +2114,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The git server, over smart HTTP and SSH, and the storage of db kind
             repositories (docs/interfaces/Git-Hosting.md).</xs:documentation></xs:annotation>
         <xs:complexType>
+            <xs:attribute name="http-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve git over HTTP and Git LFS at /git/; when false they answer as a path the server does not know (404) and a transfer in progress is cut. Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8). Git over SSH is the SSH server's git-enabled; the CI runner REST under /ci/runner/ is not switched by it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL clone URLs show; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-storage" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>runtime/git (and every localPath) is on storage every cluster member mounts. A local or remote repository is one directory, so on a cluster member without this a new one is refused (GitNeedsSharedStorage) and the ones there are named in a warning at start; with it the writers of one take its lease (moqui.resource.GitLease) as well as this process's lock, and the pass of mirror fetches runs on one member at a time. db repositories need nothing (docs/interfaces/Git-Hosting.md, Shared storage in a cluster).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-lock-wait-seconds" type="non-neg-int-expandable" default="120"><xs:annotation><xs:documentation>With shared-storage, how long a push or write waits for another member's write to the same repository before it is refused (GitLeaseBusy).</xs:documentation></xs:annotation></xs:attribute>
@@ -2240,7 +2254,7 @@ along with this software (see the LICENSE.md file). If not, see
             calendars and address books of the adapter services named here (docs/interfaces/Sync.md). Devices log in with app
             passwords.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve /dav; when false it answers 404.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve /dav and the well-known CalDAV and CardDAV addresses; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL the Sync settings show devices; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="calendar-services" type="xs:string"><xs:annotation><xs:documentation>The service class of the CalDAV adapter (get#DavCollections, get#DavObjects,
                 put#DavObject, delete#DavObject); no CalDAV when empty.</xs:documentation></xs:annotation></xs:attribute>
@@ -2422,7 +2436,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="media-max-bytes" type="non-neg-int-expandable" default="5242880"/>
                 <xs:attribute name="media-node-megabytes" type="non-neg-int-expandable" default="256"/>
             </xs:complexType></xs:element></xs:sequence>
-            <xs:attribute name="webhooks-enabled" type="boolean-expandable" default="false"/>
+            <xs:attribute name="webhooks-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Serve the bridges' webhooks and the files of their messages at /channels/; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); an edge node's link offers the webhooks as it links.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="webhook-max-bytes" type="non-neg-int-expandable" default="262144"/>
             <xs:attribute name="public-url" type="xs:string"/>
             <xs:attribute name="media-key" type="xs:string"><xs:annotation><xs:documentation>A secret, generated into runtime/.env.</xs:documentation></xs:annotation></xs:attribute>
@@ -2569,7 +2583,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="tls-port" type="port-optional" default="5223"><xs:annotation><xs:documentation>The direct TLS client port; empty leaves it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls-host" type="xs:string"/>
             <xs:attribute name="s2s-port" type="xs:string"/>
-            <xs:attribute name="websocket-enabled" type="xs:string" default="false"/>
+            <xs:attribute name="websocket-enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>true serves XMPP over WebSocket at /xmpp-websocket on the web listeners while the XMPP server runs; otherwise it answers as a path the server does not know (404). Read on each request, so it switches while the server runs, and turned off it ends the WebSocket sessions at once (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="resume-seconds" type="xs:string" default="300"/>
             <xs:attribute name="fast-token-days" type="xs:string" default="14"/>
             <xs:attribute name="pep-max-bytes" type="xs:string" default="20971520"/>

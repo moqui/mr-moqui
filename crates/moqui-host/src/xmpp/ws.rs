@@ -20,8 +20,9 @@
 //! failed sign-ins and the connection limits count per client, not against the proxy.
 //!
 //! The route is mounted whatever the XMPP server does and answers 404 while no node runs (plans/Runtime-Config.md
-//! RC8). A session is the node's that ran as it opened: counted on it, and ended by its stop (with the grace, or at
-//! once with "end connections now") as by the stop of the HTTP listener it came over.
+//! RC8), and as an unknown path while its switch, `xmpp-server@websocket-enabled`, is off (RC9, `http::carried`). A
+//! session is the node's that ran as it opened: counted on it, and ended by its stop (with the grace, or at once with
+//! "end connections now") as by the stop of the HTTP listener it came over, and at once as its switch turns off.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -94,7 +95,7 @@ pub(crate) async fn upgrade(
             let frames: Box<dyn moqui_xmpp::conn::FrameIo> = Box::new(Frames(socket));
             // the stop of the listener it came over closes the socket, as it does `/notws`, so its drain does not wait
             // for the session (plans/archive/High-Level-Review.md HL-027, plans/Runtime-Config.md §8.3); the client
-            // reconnects once a listener takes it
+            // reconnects once a listener takes it. Its switch turned off closes it too (§3.8)
             tokio::select! {
                 () = moqui_xmpp::conn::serve_frames(server, frames, client, secured.https, secured.exporter) => {}
                 _ = closing.wait_for(|closing| *closing) => {

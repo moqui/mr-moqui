@@ -29,7 +29,7 @@ come only through an edge node's ports and the WebSocket writes both empty (`<xm
 | `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `rooms.<domain>`, `upload.<domain>` | The MUC service and the upload service |
 | `xmpp-server@port`, `xmpp-server@host` | `5222`, `0.0.0.0` | STARTTLS |
 | `xmpp-server@tls-port`, `xmpp-server@tls-host` | `5223`, `xmpp-server@host` | Direct TLS with ALPN `xmpp-client` (XEP-0368) |
-| `xmpp-server@websocket-enabled` | `false` | `/xmpp-websocket` (RFC 7395) on the HTTP listener |
+| `xmpp-server@websocket-enabled` | `false` | `/xmpp-websocket` (RFC 7395) on the web listeners, read on each request |
 | `xmpp-server/upload@url` | `https://<domain>` (and `webapp-list/webapp[webroot]@https-port`) | The base of upload URLs |
 | `xmpp-server/upload@max-bytes` | 20971520 | The largest upload |
 | `xmpp-server/upload@secret` | generated | Derives the URLs of chat files sent to XMPP clients |
@@ -73,9 +73,10 @@ own sessions, and what it is started for is fixed for its life:
   `upload@url` and `upload@max-bytes` apply to the next session; an open session keeps what it started with. The
   `pep-max-bytes`, `block-max-jids`, `push-max-registrations` and `turn-per-hour` caps and the other `upload` settings are
   read at each call.
-- `websocket-enabled` is read when the HTTP router is built, so it waits for a restart (until Runtime-Config RC9):
-  `/xmpp-websocket` is mounted when it was true at the start. `/xmpp-upload/` is always mounted. While XMPP is off both
-  answer 404, an upload's `OPTIONS` too.
+- `websocket-enabled` is read on each request of `/xmpp-websocket` (Runtime-Config RC9): the route is always mounted
+  and answers as a path the server does not know (404) while the switch or XMPP is off, and turned off it ends the
+  WebSocket sessions at once. `/xmpp-upload/` is always mounted and answers 404 while XMPP is off, an upload's `OPTIONS`
+  too.
 
 **DNS and certificates.** `_xmpp-client._tcp.<domain>` (5222) and `_xmpps-client._tcp.<domain>` (5223) name the host.
 The TLS listeners use `runtime/cert` by the name a client asks for (the domain, `rooms.<domain>`, `upload.<domain>`,

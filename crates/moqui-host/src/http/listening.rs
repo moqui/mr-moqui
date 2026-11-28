@@ -33,6 +33,10 @@ use tokio::sync::watch;
 use super::{serve, Grace, Listening, StopSignal, Tls, WebApp};
 use crate::listeners::StopHow;
 
+/// The names of the gRPC services that are on now, which the HTTPS listener's row gives as it starts (the OTLP receiver's
+/// switches change while the server runs, plans/Runtime-Config.md §3.8).
+pub(crate) type GrpcNames = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// What the web listeners serve with, built once by `http::listen` and installed on the registry.
 pub(crate) struct WebContext {
     /// The axum runtime, which the loops run on and the binds are made on (`listeners::worker::on_runtime`).
@@ -46,8 +50,9 @@ pub(crate) struct WebContext {
     /// The certificates the handshake serves, the self-signed one while no other loads: with none, HTTPS binds only
     /// while ACME wants it.
     pub(super) certs: Option<Arc<crate::tls::CertStore>>,
-    /// The gRPC services the HTTPS listener carries over HTTP/2, as its startup report row names them.
-    pub(super) https_grpc: Option<String>,
+    /// The names of the gRPC services the HTTPS listener carries over HTTP/2 that are on now, as its startup report row
+    /// names them when it starts; none when it carries no gRPC.
+    pub(super) https_grpc: Option<GrpcNames>,
     /// The process-wide stop, which every loop ends on.
     pub(super) shutdown: watch::Receiver<bool>,
     /// Turns true when the loops may take connections; a sender dropped first (a start that failed) serves nothing.
@@ -76,8 +81,9 @@ impl WebContext {
         self.edge_tunnels.as_ref()
     }
 
-    pub(crate) fn https_grpc(&self) -> Option<&str> {
-        self.https_grpc.as_deref()
+    /// The gRPC services the HTTPS listener carries that are on now, by name; none while none is.
+    pub(crate) fn https_grpc(&self) -> Option<String> {
+        self.https_grpc.as_ref().and_then(|names| names())
     }
 
     /// Whether HTTPS has TLS settings, and then what its certificates serve (read again at most every few seconds, so

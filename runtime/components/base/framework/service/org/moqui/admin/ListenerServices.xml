@@ -30,14 +30,20 @@ along with this software (see the LICENSE.md file). If not, see
             runtime/.env; the environment; -D; or set while running and not kept past a restart). A listener with a
             switch also has portSelector and port, hostSelector and host (null where it has none), ownSettingList
             (each own setting a change takes: name, selector, value, values) and subServiceList (the services carried
-            on it that a switch of their own turns off for everyone, SSH's terminal client, SFTP, git and admin shell:
-            each a setting with title and on). HTTPS, HTTP and SSH also have reachable (on, at an address clients reach,
+            on it that a switch of their own turns off for everyone, each listed under the first listener that carries
+            it: SSH's terminal client, SFTP, git and admin shell, and under HTTPS the web listeners' routes, the
+            sockets, DAV, git over HTTP, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP over WebSocket and the
+            OTLP receiver over HTTP and gRPC: each a setting with name, title, listeners, on (its switch and the one it
+            is under), switchOn, under and underOn (the LLM facade, the OTLP receiver), and built, false for one this
+            server's host did not build, null while no listeners run in this process), onValues (what a change may write to
+            turn it on) and onDefault (what it writes when it names none). HTTPS, HTTP and SSH also have reachable (on, at an address clients reach,
             as the lockout guard counts it) and HTTP plainPublic (on at a public address with no proxy believed in front,
             as the public HTTP guard sees it). While listeners run, one the registry has no entry of (TURN, which call
             media starts) is its startup report row. Also running (listeners run in this process), origin (the listener the
             caller's request came over) and recentChanges: the changes people made on this server since it started,
-            from set#Listener and the operator socket, newest first, at most 20, each with time, name, who, from, to,
-            reason, applied, outcome, endNow and persist (a change that changed no setting is not listed). Needs the
+            from set#Listener and the operator socket, newest first, at most 20, each with time, name, service (the
+            service a change switched in the listener's place, else null), who, from, to, reason, applied, outcome, endNow
+            and persist (a change that changed no setting is not listed). Needs the
             ADMIN group.</description>
         <out-parameters>
             <parameter name="listenerList" type="List"><parameter name="listener" type="Map"/></parameter>
@@ -49,7 +55,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="set" noun="Listener" type="rust" location="moqui_core::service::listeners::set_listener"
             allow-remote="false" transaction="ignore">
         <description>Turn one listener on or off, and optionally move it (port, host) or set its own settings (access,
-            SSH's: open, login or key). Needs the ADMIN group, the sealed LISTENER_CONTROL permission and a recent sign-in
+            SSH's: open, login or key); or, with service, turn one service carried on it on or off in its place
+            (plans/Runtime-Config.md 3.8: a name of its subServiceList, as notws, dav or mcp), which writes that service's
+            switch alone, needs a reason to turn it off and takes no port, host, access or endNow (a web route turned off
+            ends its open sockets and streams at once); serviceValue picks what turns it on, one of its onValues (true, and
+            dev for Agent Code's socket; onDefault when none). A service change asks no lockout confirmation, as no
+            listener changes, but turning off SSH's tui or shell while the other is off and SSH is the only way in
+            clients reach is refused as lockout until confirmed. Needs the ADMIN group, the sealed LISTENER_CONTROL permission and a recent sign-in
             ("Confirm it is you"), in that order (reasonCode permission or reauthRequired). Then, each refused with its
             reasonCode: invalid (no such listener, a port that is not 1 to 65535, a host the listener cannot bind, an own
             setting or value it does not take, or no reason to turn it off, or a reason that is not one line of at most
@@ -74,6 +86,8 @@ along with this software (see the LICENSE.md file). If not, see
             outcomeList (each listener's name, action, detail) and noteList.</description>
         <in-parameters>
             <parameter name="name" required="true"/>
+            <parameter name="service"/>
+            <parameter name="serviceValue"/>
             <parameter name="enabled" type="Boolean" required="true"/>
             <parameter name="port"/>
             <parameter name="host"/>
@@ -87,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="name"/>
+            <parameter name="service"/>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="applied"/>
             <parameter name="message"/>

@@ -24,7 +24,9 @@
 //!
 //! [`rows`] and [`change`] (`manage`) list the listeners with the settings behind each, and switch one as a person asks,
 //! for `org.moqui.admin.ListenerServices` and the operator socket (§3.6); [`recent`] lists the changes people made
-//! since the server started, for System › Conf › Services and ports (§3.7).
+//! since the server started, for System › Conf › Services and ports (§3.7). [`carried`] names the services carried on
+//! a listener that a switch of their own turns off (SSH's, §3.4, and the web listeners' routes, §3.8), which a change
+//! may name in place of the listener's switch.
 
 use std::cell::OnceCell;
 use std::fmt;
@@ -38,10 +40,12 @@ use crate::context::conf_env::{self, Override};
 use crate::context::{ConfFile, ConfRole, ExecutionContextFactory};
 use crate::startup::State;
 
+pub mod carried;
 mod manage;
+pub use carried::{sub_service, SubService, SUB_SERVICES};
 pub use manage::{
-    audit_refused, change, origin, recent, rows, Actor, Answer, Applied, Change, OwnSetting, RecentChange, Refusal,
-    RefusalKind, SettingSet, SubService, OWN_SETTINGS, SUB_SERVICES, WAYS_IN,
+    audit_refused, change, origin, recent, rows, subject_of, Actor, Answer, Applied, Change, OwnSetting, RecentChange,
+    Refusal, RefusalKind, SettingSet, OWN_SETTINGS, WAYS_IN,
 };
 
 /// A listener's switch and the settings that turned it on before it had one (plans/Runtime-Config.md §3.2).

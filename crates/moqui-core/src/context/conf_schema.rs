@@ -62,6 +62,9 @@ pub enum Group {
     /// registry, which starts, stops or binds again what changed. A listener's attributes join it in the phase that
     /// makes that listener live; until then they are restart-class.
     Listeners,
+    /// The switches of the services carried on the web listeners (plans/Runtime-Config.md §3.8): each route reads its
+    /// switch on each request, and the host's hook ends the open sockets and streams of one turned off.
+    Routes,
 }
 
 impl Group {
@@ -74,6 +77,7 @@ impl Group {
             Self::Caches => "caches",
             Self::WebProtection => "web-protection",
             Self::Listeners => "listeners",
+            Self::Routes => "routes",
         }
     }
 }
@@ -161,6 +165,9 @@ const WEB_PROTECTION: Class = Class::Apply(Group::WebProtection);
 /// A live listener's switch, port or address: the host's registry starts, stops or binds it again (plans/Runtime-Config.md
 /// §3.1).
 const LISTENERS: Class = Class::Apply(Group::Listeners);
+/// A switch of a service carried on the web listeners: its routes read it on each request, and the host's hook ends the
+/// open sockets of one turned off (plans/Runtime-Config.md §3.8, RC9).
+const ROUTES: Class = Class::Apply(Group::Routes);
 const LLM: Class = Class::Restart("the agent runtime is built at boot");
 const DATABASES: Class = Class::Restart("the database dialects are read when the entity facade is opened");
 const EDGE: Class = Class::Restart("the edge link starts at boot");
@@ -200,6 +207,9 @@ pub static CATALOG: &[Unit] = &[
         single("operations", TELEMETRY).children(&[keyed("operation", &["service"], TELEMETRY)]),
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
+        // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
+        // reads to open its own port while a service is on (plans/Runtime-Config.md §3.8, RC9); the rest is read once
+        single("receiver", TELEMETRY).attrs(&[("enabled", LISTENERS), ("grpc-enabled", LISTENERS)]),
     ]),
     // only read at boot for deprecation warnings
     single("server-stats", Class::Live).children(&[keyed("artifact-stats", &["type", "sub-type"], Class::Live)]),
@@ -248,11 +258,9 @@ pub static CATALOG: &[Unit] = &[
             single("session-config", Class::Live)
                 .attrs(&[("flush", BOOT), ("max", BOOT), ("cookie-key", BOOT)])
                 .secrets(&[("cookie-key", Secret::Generated)]),
-            keyed(
-                "endpoint",
-                &["path"],
-                Class::Restart("the HTTP routes are built when the server starts"),
-            ),
+            // the sockets' switches: each route is mounted always and reads its switch on each request; the timeout is
+            // read as each socket opens (plans/Runtime-Config.md §3.8, RC9)
+            keyed("endpoint", &["path"], ROUTES).attrs(&[("timeout", Class::Live)]),
             keyed("response-header", &["type", "name"], Class::Live),
             // the listener's limits are read when it starts
             single("web-protection", WEB_PROTECTION).children(&[
@@ -338,7 +346,13 @@ pub static CATALOG: &[Unit] = &[
         keyed("user-facts", &["service"], LLM),
         keyed("constitution-provider", &["service"], LLM),
         keyed("ai-task", &["name"], LLM),
-        single("mcp", LLM).secrets(&[("request-state-key", Secret::Kept)]),
+        // the MCP and A2A servers' and the gateway's switches, which their routes read on each request
+        // (plans/Runtime-Config.md §3.8, RC9); the rest of each is read when the agent runtime is built
+        single("mcp", LLM)
+            .attrs(&[("server-enabled", ROUTES)])
+            .secrets(&[("request-state-key", Secret::Kept)]),
+        single("a2a", LLM).attrs(&[("enabled", ROUTES)]),
+        single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
@@ -490,8 +504,8 @@ pub static CATALOG: &[Unit] = &[
     // the XMPP server's switch, domain and client ports, which the listener registry starts, stops or starts again with
     // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
     // next session (plans/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
-    // call. websocket-enabled is read when the routes are built (RC9 makes it a switch of its own), and s2s-port is
-    // not built
+    // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9), and s2s-port is not
+    // built
     single("xmpp-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -512,6 +526,7 @@ pub static CATALOG: &[Unit] = &[
             ("block-max-jids", Class::Live),
             ("push-max-registrations", Class::Live),
             ("turn-per-hour", Class::Live),
+            ("websocket-enabled", ROUTES),
         ])
         .secrets(&[("scram-decoy-key", Secret::Generated)])
         .children(&[single("upload", Class::Live)
@@ -532,8 +547,9 @@ pub static CATALOG: &[Unit] = &[
         single("web", Class::Live).secrets(&[("vapid-key", Secret::Generated)]),
         single("fcm", Class::Live).secrets(&[("service-account", Secret::Kept)]),
     ]),
+    // the webhooks' switch, read on each request of their routes (plans/Runtime-Config.md §3.8, RC9)
     single("channels", Class::Live)
-        .attrs(&[("webhooks-enabled", LISTENER)])
+        .attrs(&[("webhooks-enabled", ROUTES)])
         .secrets(&[("media-key", Secret::Generated)])
         .children(&[single("edge-limits", Class::Live)]),
     single("email-client", Class::Live)
@@ -565,15 +581,21 @@ pub static CATALOG: &[Unit] = &[
     single("terminal", Class::Live)
         .secrets(&[("token-key", Secret::Generated)])
         .children(&[keyed("host-profile", &["name"], Class::Live)]),
+    // git over HTTP's switch is read on each request of /git/ (plans/Runtime-Config.md §3.8, RC9)
     single("git-server", Class::Live)
-        .attrs(&[("max-concurrent", LISTENER), ("max-queued", LISTENER)])
+        .attrs(&[
+            ("max-concurrent", LISTENER),
+            ("max-queued", LISTENER),
+            ("http-enabled", ROUTES),
+        ])
         .secrets(&[
             ("lfs-token-key", Secret::Generated),
             ("lfs-token-key-previous", Secret::Kept),
         ]),
     single("git-ci", Class::Live),
-    // SFTP to the drives is the SSH server's to apply (plans/Runtime-Config.md §3.4)
-    single("dav-server", Class::Live).attrs(&[("sftp-drives", LISTENERS)]),
+    // SFTP to the drives is the SSH server's to apply (plans/Runtime-Config.md §3.4); the DAV server's switch is read
+    // on each request of its routes (§3.8, RC9)
+    single("dav-server", Class::Live).attrs(&[("sftp-drives", LISTENERS), ("enabled", ROUTES)]),
     // the SMTP listener's switch, address, protocol and certificate, which the listener registry binds again, and the
     // rest it applies to the next session (plans/Runtime-Config.md RC8); the ARC sealers are read at each message
     single("smtp-server", LISTENERS).attrs(&[("arc-trusted-sealers", Class::Live)]),

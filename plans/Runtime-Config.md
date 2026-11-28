@@ -2,7 +2,8 @@
 
 Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
 with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC8 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP).
+Built so far: RC0 to RC9 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP; RC9,
+the services carried on the web listeners).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -382,6 +383,90 @@ Each route stays mounted and checks its flag on each request, from state built f
 reload; off answers 404 and ends its open sockets. The phase starts with an audit of every such switch (its reader and
 its class) and ends with each `Live` and listed on Services and ports under its listener.
 
+As built (RC9): the audit, before the phase, of every switch carried on the HTTP, HTTPS and gRPC listeners, and what
+each is now (every route below was registered in `http::listen`, `crate::llm::routes`, `crate::xmpp::routes`,
+`crate::channels::routes` or `crate::grpc_listen`):
+
+| Switch | Routes | Read before | Class before | Mounted on its flag | Now |
+|---|---|---|---|---|---|
+| `endpoint[/notws]@enabled` | `/notws`, `/callws` | once in `http::listen` (`endpoint_enabled`), with the pages' property `webapp_notification_endpoint` and the co-editing, sheet and call subscriptions made only while on | `endpoint`: restart ("the HTTP routes are built when the server starts") | yes | `Apply(Routes)`, gated; the property follows the switch; the subscriptions are made always |
+| `endpoint[/termws]@enabled` | `/termws` (`tui`) | once in `http::listen`, with `webapp_terminal_endpoint` | `endpoint`: restart | yes | `Apply(Routes)`, gated; the property follows |
+| `endpoint[/agentws]@enabled` (`true`, `false`, `dev`) | `/agentws`, `/.well-known/moqui/agent-code` (`code`) | once in `http::listen` for the routes; on each call by the Agent Code services (`moqui_code::enabled_on`) | `endpoint`: restart | yes | `Apply(Routes)`, gated (`dev` on a dev instance only, as before); the services unchanged |
+| `dav-server@enabled` | `/dav`, `/dav/`, `/dav/{*rest}`, `/.well-known/caldav`, `/.well-known/carddav` | on each request, in `moqui_dav::dav::answer_before_body`, after `OPTIONS` and the well-known redirects | live | no | `Apply(Routes)`, gated before anything; the inner check stays |
+| none for git over HTTP | `/git/{*rest}` (`git`) | none: git over HTTP had no switch (SSH has `git-enabled`) | | no | a new `git-server@http-enabled`, `true`, `Apply(Routes)`, gated; `/ci/runner/{*rest}` keeps no switch (`git-ci@enabled` is the CI engine's) |
+| `llm-facade/mcp@server-enabled` | `/mcp`, `/mcp/server-card`, `/mcp/setup`, `/.well-known/mcp.json`, `/.well-known/ai-catalog.json` (`llm`) | on each request, but from the LLM facade's conf, built once per factory (`moqui_llm::mcp::enabled`) | `llm-facade`: restart | no | `Apply(Routes)`, gated; `enabled` reads the running conf (the facade's own `enabled` is still read once) |
+| `llm-facade/a2a@enabled` | `/a2a`, `/a2a/`, `/a2a/{*rest}`, `/.well-known/agent-card.json` | as MCP's | `llm-facade`'s content: restart | no | as MCP's (`a2a` is a unit of its own now) |
+| `llm-facade/gateway@enabled` | `/llm/v1`, `/llm/v1/{*rest}` | as MCP's | `llm-facade`'s content: restart | no | as MCP's (`gateway` is a unit of its own now) |
+| `channels@webhooks-enabled` | `/channels/{bridge}/webhook`, `/channels/{bridge}/media/{token}` | once in `channels::routes`, through the process-wide `conf_env::setting`, with its startup row; also by the edge link's offer, host list and setup | restart | yes | `Apply(Routes)`, gated; the row follows; the edge readers are left as they were (not a route) |
+| `xmpp-server@websocket-enabled` | `/xmpp-websocket` (`xmpp`) | once in `xmpp::routes` (RC8-b kept it so) | restart | yes | `Apply(Routes)`, gated on the switch and a running node (an unknown path while either is off); read as the listener switches read (`true` in any case) |
+| `telemetry/receiver@enabled` | `/v1/traces`, `/v1/logs`, `/v1/metrics`, `/v1/annotations`, `/v1/recovery`, and the gRPC services | on each request (`receiver_enabled`, through `conf_setting`, Monitor › Settings' override included) | `telemetry`'s content: restart | no | `Apply(Listeners)` (a gRPC entry selector), gated; `receiver` is a unit, its defaults now written in `MoquiDefaultConf.xml` |
+| `telemetry/receiver@grpc-enabled` | the OTLP collector services on the HTTPS listener (HTTP/2) and on the gRPC listener's port (`grpc`) | once in `http::listen` (`web_routes`) and once in the gRPC entry (`OnceLock`) | `telemetry`'s content: restart | yes | `Apply(Listeners)`: `KeyFirst` reads both switches on each call (`UNIMPLEMENTED` while off, as tonic answers no such service); the HTTPS routes always carry them, reached while a gRPC service is on; the gRPC entry reads them at each pass and mounts the routes at each start, so its port opens or closes as they change when OTLP is the one service on it (after review) |
+| `pass-authority@grpc-enabled`, `@grpc-insecure` | `moqui.pass.v1.PassAuthority` on the gRPC listener and over HTTPS (`edge`) | once, through the process-wide `conf_env::setting` | restart (`LISTENER`) | yes | left restart-class: read process-wide by the edge link's PASS service and the h2c safety rule, and not one of §3.8's switches |
+
+Each route of a carried service is mounted always behind `http::carried::gated`, a `route_layer` (so a route's
+method-not-allowed answer is gated too): each request reads its switch from the running conf
+(`moqui_core::listeners::SubService::on`: `conf_flag` or `web::endpoint::endpoint_on` over the merged conf the factory
+keeps, which a reload builds again; no parse), and while it is off hands the request to `dispatch_screen`, the
+fallback, so it gets exactly the 404 an unknown path gets (status, type and page) and its handler reads no body. While
+it is on the request carries the switch's turn-off signal (`TurnedOff`, a `watch` per switch per factory): the `Closing`
+extractor merges it with the listener's closing (`closing_with`, a task that ends as the handler lets go), so `/notws`,
+`/callws`, `/termws`, `/agentws`, `/xmpp-websocket`, MCP's approval wait and the A2A and gateway streams end on it
+beside their listener's closing; a handler still working is dropped (503: work already on a worker, an MCP tool call,
+keeps running, and a retry may run it again); and a response body that streams is cut
+with an error (`UntilOff`), DAV and git downloads included (a cut upload's body ends as its connection does). The signal
+fires once per turn off: from the hook of the new conf-reload group `Group::Routes` (the endpoint unit,
+`dav-server@enabled`, `git-server@http-enabled`, the three `llm-facade` switches, `channels@webhooks-enabled`,
+`xmpp-server@websocket-enabled`; an endpoint's `timeout` is live), from the `listeners` group's for the OTLP receiver's,
+and from a request that finds a switch off first (an override of Monitor › Settings runs no hook). At the start
+`http::carried::install` takes the switches in, sets what follows them (the pages' socket properties, the webhooks'
+row) and tells core which services the host built. Auth, origin checks and rate limits are the handlers' own,
+unchanged.
+
+The services are `moqui_core::listeners::carried` (`SubService` moved there from `manage.rs`, with SSH's four, a
+`name`, every listener that carries it, how its switch reads and the switch it is under: the LLM facade for MCP, A2A
+and the gateway, the receiver for its gRPC). `get#Listeners` lists the web ones under HTTPS (OTLP over gRPC names gRPC
+too) with `name`, `listeners`, `on`, `switchOn`, `under`, `underOn` and `built`; `set#Listener` takes `service` (the
+operator socket's `Change` has the field, left none): with it the service's switch alone is written, a reason is
+required to turn it off, a port, host, own setting or `endNow` is refused, the guards and the port check see the
+listener as it is (so OTLP over gRPC turned on checks the gRPC port), and it is audited (`Listener HTTPS's dav
+changed by ...`), annotated and kept among the recent changes (`service`) as a listener's change is. Services and ports
+gives each carried service (SSH's too) a Turn on link or a Turn off… dialog with a reason; one not in this build has
+none. Tests: `listeners/carried_tests.rs`, `manage_tests` (a service change, a service's row), `conf_schema_tests`,
+`conf_reload/tests.rs`, the host's `http/carried_tests.rs` (the signal, the merged closing, a cut stream, a request
+dropped), `monitor/grpc_tests.rs` (`UNIMPLEMENTED` while off), `it/carried_live.rs` (`/notws`, DAV, MCP and the OTLP
+receiver off and on, the open socket ended at once, `/agentws` not found on a server that is no dev instance), the
+specs `AdminListeners`, `ServicesPorts` and `AdminOverview` (the rows and controls on Home's one render). Not done: the
+operator socket switches listeners only; the startup report's integration rows for the LLM protocols say what was on at
+the start; a page already open keeps the socket it was rendered with until it reconnects.
+
+After review (RC9): a gRPC call over HTTP/2 on the HTTPS listener reaches the gRPC services only while one is on
+(`WebApp::grpc_serves`, read for each call: OTLP over gRPC's switches, or the PASS authority as it started); while none
+is, it is an ordinary request through the web protection, the Host check, the URI limit and the request log, to the
+screens' 404, as before RC9 (`serve_tests`: counted by a rate limit, then 429). An off route drops the request's body
+unread and takes out `Content-Length`, `Transfer-Encoding` and `Content-Type` before the screens see it (SEC-AI-88 kept:
+a body declared over `max-body` gets the 404, not 413; over HTTP/1.1 hyper drains what has arrived and otherwise closes
+the connection after the answer, so the body is never read as another request: `it/carried_live.rs`). A switch's turn is
+taken in under the lock from a reading made there, so a request's reading from before a hook ran cannot turn it back.
+The gate reads MCP's, A2A's and the gateway's switches under the LLM facade's `enabled` as the agent runtime started (as
+their handlers do), and the host holds that state for core's rows (`carried::hold_under`), so an off facade shows the
+three off and answers the screens' 404. A change of a service skips the listeners' lockout guard (no listener changes;
+a server reached on loopback alone could not change one over SSH before); its own guard refuses, as a lockout until
+`confirmLockout`, turning off SSH's terminal client or admin shell while the other is off and SSH is the only way in
+clients reach (either alone is a way back: the shell runs `set#Listener`, the terminal client has Services and ports),
+named in the audit line as `SSH's shell`, its ways back the operator socket's HTTPS and the setting's file.
+The gRPC listener's bind no longer holds `otlp`: the OTLP receiver's routes are mounted at each start whatever its
+switches say (`KeyFirst` reads them per call), so turning OTLP on or off opens or closes the port only when it is the one
+service on it and never drops the PASS authority's clients; its row names OTLP when it was on at the start. A change of a
+service whose switch is the listeners' group (the OTLP receiver's), kept with that group's hooks held, runs the routes
+group's hooks itself, so its turn-off signal fires at once. `KeyFirst` keeps the switches rather than look them up per
+call; XMPP over WebSocket's switch reads by element path, with no selector parse; an endpoint value that is no switch is
+logged once by a lock-free hash of the pair (`web::endpoint::first_sight`). `set#Listener` takes `serviceValue`, one of a
+service's `onValues`: Agent Code's socket turns on as `true` or `dev`, `dev` by default on a dev instance
+(`onDefault`), and Services and ports offers both. Left as it is: Monitor › Settings shows the receiver's `body-limit`,
+`requests-per-minute` and `concurrent-requests` as from the conf rather than the default, since `MoquiDefaultConf.xml`
+now writes them and its on-disk reading (`live_settings::catalog::on_disk`) tells no file apart; the values are the
+defaults all the same.
+
 ### 3.9 Defaults
 
 `MoquiDefaultConf.xml` opens HTTPS on 8443 and SSH on 2222 (every address, `access="open"`) and nothing else: HTTP
@@ -457,7 +542,7 @@ for gRPC with no gRPC URL.
 | RC6 | The cluster port on `auto` and `lone-check-seconds` (§3.5) |
 | RC7 | The defaults (§3.9) and the self-signed certificate (§3.3): confs, podman, `moq`, docs, fixtures, and the test that every optional listener is off by default (Sealed-Secrets S12) |
 | RC8 | SMTP, XMPP, SIP, call media, TURN and the edge conf tunnels live (TURN split out of call media and the conf tunnels out of `edge_link::start`; call media and SIP stop before they start again, as their engines are process-wide) |
-| RC9 | Services carried on a listener (§3.8) |
+| RC9 | Services carried on a listener (§3.8); built, its As built in §3.8 |
 | RC10 | `allMembers` and the member listener summary (§3.6) |
 
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's

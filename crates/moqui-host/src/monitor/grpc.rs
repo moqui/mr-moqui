@@ -1,6 +1,7 @@
 //! The OTLP/gRPC receiver (plans/archive/Monitoring.md, Ingest): the trace, logs and metrics collector services on
-//! tonic, on the webroot grpc-listen-port (4317 by default), opened only when `grpc-enabled="true"` and the webroot's
-//! grpc-listen-enabled is true. It shares the
+//! tonic, on the webroot grpc-listen-port (4317 by default), opened while `grpc-enabled="true"` and the webroot's
+//! grpc-listen-enabled is true, and on the HTTPS listener over HTTP/2; each call reads the switches
+//! (plans/Runtime-Config.md §3.8). It shares the
 //! HTTP receiver's ingest keys, rate limit, concurrency budget, decoder and queue (`receiver.rs`); a refusal is the
 //! matching gRPC status. The services are routes of the host's gRPC listener (`crate::grpc_listen`), which serves TLS
 //! with the HTTPS listener's certificates (ALPN h2), else plain h2c, and admits each connection by the edge guard as
@@ -33,12 +34,8 @@ use super::receiver::{self, Refusal};
 /// the merged conf node before the factory is built (the port check, `crate::port_check`).
 pub(crate) type Setting<'a> = &'a dyn Fn(&str, &str) -> String;
 
-/// Whether the OTLP/gRPC receiver is on: `<telemetry><receiver grpc-enabled="true">` with the receiver enabled.
-pub(crate) fn enabled(factory: &ExecutionContextFactory) -> bool {
-    enabled_by(&|path, name| factory.conf_setting(path, name))
-}
-
-/// [`enabled`] by `setting`.
+/// Whether the OTLP/gRPC receiver is on by `setting`: `<telemetry><receiver grpc-enabled="true">` with the receiver
+/// enabled, as `moqui_core::listeners::carried::OTLP_GRPC` reads them.
 pub(crate) fn enabled_by(setting: Setting) -> bool {
     setting("telemetry/receiver", "grpc-enabled") == "true" && setting("telemetry/receiver", "enabled") != "false"
 }
@@ -77,11 +74,15 @@ pub(crate) fn add_routes(
 /// with one of the receiver's permits, before the inner service reads and decodes the message, so a made-up key costs
 /// no decode of a message up to `body-limit` and is refused within the concurrency budget. The [`receiver::Authorized`]
 /// goes to the service in the request's extensions and holds its permit until the request is done. A refused key is a
-/// failed sign-in of its client ([`receiver::note_refusal`]). With the receiver disabled the service answers itself.
+/// failed sign-in of its client ([`receiver::note_refusal`]). While the receiver's switches are off, read on each call,
+/// a call is answered as one for no such service (`UNIMPLEMENTED`, as tonic's routes answer it) before anything else
+/// (plans/Runtime-Config.md §3.8): the services are mounted always.
 #[derive(Clone)]
 pub(crate) struct KeyFirst<S> {
     inner: S,
     factory: Arc<ExecutionContextFactory>,
+    /// The carried services' switches, kept so a call does not look them up.
+    switches: Arc<crate::http::carried::Switches>,
 }
 
 impl<S> KeyFirst<S> {
@@ -89,6 +90,7 @@ impl<S> KeyFirst<S> {
         Self {
             inner,
             factory: Arc::clone(factory),
+            switches: crate::http::carried::switches(factory),
         }
     }
 }
@@ -121,7 +123,11 @@ where
         let ready = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, ready);
         let factory = Arc::clone(&self.factory);
+        let switches = Arc::clone(&self.switches);
         Box::pin(async move {
+            if !switches.serves(&factory, crate::http::carried::Carried::OtlpGrpc) {
+                return Ok(Status::unimplemented("").into_http());
+            }
             if receiver::receiver_enabled(&factory) {
                 let token = token(&tonic::metadata::MetadataMap::from_headers(request.headers().clone()));
                 let caller = request.extensions().get::<crate::grpc_listen::Caller>().cloned();

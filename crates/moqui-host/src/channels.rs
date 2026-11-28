@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chat bridges' web routes (plans/archive/Comms-Framework.md §4.3 "Webhooks", C4-SMS; docs/interfaces/SMS.md), off unless
-//! `channels@webhooks-enabled` is true:
+//! The chat bridges' web routes (plans/archive/Comms-Framework.md §4.3 "Webhooks", C4-SMS; docs/interfaces/SMS.md), mounted
+//! always and answering as an unknown path unless `channels@webhooks-enabled` is true, read on each request
+//! (plans/Runtime-Config.md §3.8, `http::carried`):
 //!
 //! - `POST /channels/{chatBridgeId}/webhook`: a network's webhook. The raw body is read first, within
 //!   `channels@webhook-max-bytes` (a larger declared or sent body is 413 before anything else), then handed with the
@@ -39,37 +40,28 @@ use moqui_core::service::chat_bridge::{WebhookRequest, WebhookResponse};
 use crate::guard::Event;
 use crate::http::{plain, read_body, ClientAddr, HttpState};
 
-/// The switch of both routes.
-const ENABLED_PROPERTY: &str = "channels@webhooks-enabled";
 /// The largest webhook body read.
 const MAX_BYTES_PROPERTY: &str = "channels@webhook-max-bytes";
 const DEFAULT_MAX_BYTES: usize = 256 * 1024;
 
-fn enabled() -> bool {
-    moqui_core::context::conf_env::setting(ENABLED_PROPERTY) == "true"
-}
-
-/// Add the routes when `channels@webhooks-enabled` is true.
-pub(crate) fn routes(
-    app: Router<Arc<HttpState>>,
-    factory: &moqui_core::context::ExecutionContextFactory,
-) -> Router<Arc<HttpState>> {
-    use moqui_core::startup::{integration, State};
-    if !enabled() {
-        integration(
-            factory,
-            "Chat bridge webhooks",
-            State::off(format!("{ENABLED_PROPERTY} is not true")),
-        );
-        return app;
-    }
-    integration(
-        factory,
-        "Chat bridge webhooks",
-        State::on("/channels/{chatBridgeId}/webhook and /media/"),
-    );
+/// Add the routes; `http::carried` puts them behind their switch.
+pub(crate) fn routes(app: Router<Arc<HttpState>>) -> Router<Arc<HttpState>> {
     app.route("/channels/{bridge}/webhook", axum::routing::post(webhook))
         .route("/channels/{bridge}/media/{token}", axum::routing::get(media))
+}
+
+/// The webhooks' row in the startup report, as their switch turns on or off (at the start and while the server runs).
+pub(crate) fn record(factory: &moqui_core::context::ExecutionContextFactory, on: bool) {
+    use moqui_core::startup::{integration, State};
+    let state = if on {
+        State::on("/channels/{chatBridgeId}/webhook and /media/")
+    } else {
+        State::off(format!(
+            "{} is not true",
+            moqui_core::listeners::carried::WEBHOOKS.selector
+        ))
+    };
+    integration(factory, "Chat bridge webhooks", state);
 }
 
 fn valid_id(id: &str) -> bool {

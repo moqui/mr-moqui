@@ -839,6 +839,342 @@ fn a_change_kept_is_audited_then_asks_for_one_pass_or_defers_it() {
     assert!(recent[1]["time"].as_str().unwrap().parse::<jiff::Timestamp>().is_ok());
 }
 
+/// A change may name a service carried on the listener in place of its switch (plans/Runtime-Config.md §3.8, RC9): the
+/// service's switch alone is written, a reason is needed to turn it off, and a port, address, own setting or endNow with
+/// it is refused, as is a service the listener does not carry. It is audited and kept among the recent changes with the
+/// service named, and the guards see the listener as it is: a route turned off on the last way in is no lockout.
+#[test]
+fn a_change_of_a_carried_service_writes_its_switch_alone() {
+    let service = |name: &str, service: &str, enabled: bool| Change {
+        service: Some(service.to_string()),
+        ..change_of(name, enabled)
+    };
+    assert_eq!(
+        refused(service("HTTPS", "dav", false)),
+        "A reason is required to turn HTTPS's dav off"
+    );
+    assert!(
+        refused(service("HTTPS", "sftp", true)).contains("\"sftp\" is not a service carried on HTTPS: one of notws")
+    );
+    assert!(refused(service("SMTP", "notws", true)).contains("SMTP carries no service with a switch of its own"));
+    assert!(refused(Change {
+        port: Some("8444".to_string()),
+        ..service("HTTPS", "dav", true)
+    })
+    .contains("sets its switch alone"));
+    assert!(refused(Change {
+        end_now: true,
+        reason: "incident".to_string(),
+        ..service("HTTP", "dav", false)
+    })
+    .contains("endNow is for a listener"));
+    let plan = validate(&service("http", "MCP", true)).unwrap();
+    assert_eq!(plan.settings, [("llm-facade/mcp@server-enabled", "true".to_string())]);
+    assert!(!plan.switches());
+    assert_eq!(plan.service.map(|service| service.name), Some("mcp"));
+    assert!(
+        validate(&service("gRPC", "otlp-grpc", true)).is_ok(),
+        "the gRPC listener carries it too"
+    );
+
+    // HTTPS the only way in: DAV turned off on it is no lockout, and the pass is asked for now (no listener reads it)
+    let ec = ExecutionContextFactory::test_context_with_conf(CONF);
+    let _put_back = PutBack(ec.factory(), "dav-server@enabled");
+    let stub = Arc::new(Stub::default());
+    *lock(&stub.rows) = dev_rows();
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let dav_off = Change {
+        reason: "incident".to_string(),
+        ..service("HTTPS", "dav", false)
+    };
+    let ((answer, again), lines) = audited(|| {
+        let answer = change(ec.factory(), &dav_off, &user(Some("HTTPS"))).unwrap();
+        let again = change(ec.factory(), &dav_off, &user(Some("HTTPS"))).unwrap();
+        (answer, again)
+    });
+    assert_eq!(answer.service.map(|service| service.name), Some("dav"));
+    assert_eq!(answer.applied, Applied::Now(Vec::new()));
+    assert_eq!(
+        answer.message(),
+        "DAV: WebDAV, CalDAV and CardDAV (/dav) set off; it applies now"
+    );
+    let json = answer.to_json();
+    assert_eq!((&json["name"], &json["service"]), (&json!("HTTPS"), &json!("dav")));
+    assert_eq!(json["settingList"][0]["selector"], "dav-server@enabled");
+    assert!(!crate::listeners::carried::DAV.on(ec.factory()));
+    assert!(again.settings.is_empty(), "the second changes nothing");
+    assert_eq!(
+        *lock(&stub.asked),
+        [
+            "reconcile request by admin: incident [dav-server@enabled] end now []",
+            "reconcile request by admin: incident [] end now []",
+        ]
+    );
+    assert_eq!(
+        lines,
+        [
+            "Listener HTTPS's dav changed by admin: on to off; reason: \"incident\"; end now: false; persist: false",
+            "Listener HTTPS's dav unchanged (pass asked) by admin: asked off; reason: \"incident\"; end now: false; persist: false",
+        ]
+    );
+    let recent = recent(ec.factory());
+    assert_eq!(recent.len(), 1, "{recent:?}");
+    assert_eq!(
+        (
+            &recent[0]["name"],
+            &recent[0]["service"],
+            &recent[0]["from"],
+            &recent[0]["to"]
+        ),
+        (&json!("HTTPS"), &json!("dav"), &json!("on"), &json!("off")),
+        "{recent:?}"
+    );
+}
+
+/// SSH reached from the network as the only way in, its terminal client off, its admin shell on.
+const SSH_ONLY: &str = r#"<moqui-conf>
+    <webapp-list><webapp name="webroot" http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="false"
+        https-listen-port="8443" http-bind="" trusted-proxies=""/></webapp-list>
+    <ssh-server enabled="true" port="2222" host="0.0.0.0" access="login" tui-enabled="false" shell-enabled="true"
+        sftp-enabled="true"/>
+</moqui-conf>"#;
+
+/// A change of one of SSH's services is no listener's (plans/Runtime-Config.md §3.8): no way in closes, so the
+/// listeners' lockout guard does not apply, even over SSH on a server reached on loopback alone. Turning off SSH's
+/// admin shell while its terminal client is off and SSH is the only way in clients reach leaves no administrator a way
+/// in: refused as a lockout until confirmed, audited as one, and confirmed it says so in its notes; with the terminal
+/// client on, the shell turns off unasked.
+#[test]
+fn an_ssh_service_change_is_guarded_only_where_it_leaves_no_administrator_a_way_in() {
+    // a server reached on loopback alone: SSH's SFTP off, asked over SSH, is no lockout
+    let local = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf>
+            <webapp-list><webapp name="webroot" http-listen-enabled="false" https-listen-enabled="true"
+                https-listen-port="8443" http-bind="127.0.0.1" trusted-proxies=""/></webapp-list>
+            <ssh-server enabled="true" port="2222" host="127.0.0.1" sftp-enabled="true"/>
+        </moqui-conf>"#,
+    );
+    let _sftp = PutBack(local.factory(), "ssh-server@sftp-enabled");
+    let stub = Arc::new(Stub::default());
+    let mut ssh = row_at("SSH", Some("127.0.0.1:2222"));
+    ssh.selectors = vec!["ssh-server@sftp-enabled".to_string()];
+    *lock(&stub.rows) = vec![row_at("HTTPS", Some("127.0.0.1:8443")), ssh];
+    install(local.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let sftp_off = Change {
+        service: Some("sftp".to_string()),
+        reason: "incident".to_string(),
+        ..change_of("SSH", false)
+    };
+    let answer = change(local.factory(), &sftp_off, &user(Some("SSH"))).unwrap();
+    assert_eq!(answer.service.map(|service| service.name), Some("sftp"));
+    assert_eq!(
+        answer.applied,
+        Applied::Later,
+        "SSH reads it, and the request came over SSH"
+    );
+    assert!(
+        answer.notes.iter().all(|note| !note.contains("No way in")),
+        "{:?}",
+        answer.notes
+    );
+
+    // SSH the only way in, the terminal client off: the admin shell off is a lockout until confirmed
+    let ec = ExecutionContextFactory::test_context_with_conf(SSH_ONLY);
+    let _shell = PutBack(ec.factory(), "ssh-server@shell-enabled");
+    let stub = Arc::new(Stub::default());
+    let mut ssh = row_at("SSH", Some("0.0.0.0:2222"));
+    ssh.selectors = vec!["ssh-server@shell-enabled".to_string()];
+    *lock(&stub.rows) = vec![row_at("HTTPS", None), ssh];
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let shell_off = Change {
+        service: Some("shell".to_string()),
+        reason: "incident".to_string(),
+        ..change_of("SSH", false)
+    };
+    let (refused, lines) = audited(|| change(ec.factory(), &shell_off, &user(None)).unwrap_err());
+    assert_eq!(refused.kind, RefusalKind::Lockout);
+    assert_eq!(refused.kind.confirmation(), Some("confirmLockout"));
+    assert!(
+        refused
+            .message
+            .contains("no way in over the network for an administrator"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        refused.message.contains("`moqui operator listener HTTPS on`"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(
+        lines,
+        ["Listener \"SSH's shell\" change to off by admin refused (lockout); reason: \"incident\""]
+    );
+    assert_eq!(
+        ec.factory()
+            .conf_value("ssh-server@shell-enabled")
+            .map(|found| found.value)
+            .as_deref(),
+        Some("true"),
+        "nothing kept"
+    );
+    let confirmed = change(
+        ec.factory(),
+        &Change {
+            confirm_lockout: true,
+            ..shell_off.clone()
+        },
+        &user(None),
+    )
+    .unwrap();
+    assert!(confirmed
+        .notes
+        .iter()
+        .any(|note| note.starts_with("No way in over the network is left for an administrator")));
+
+    // with the terminal client on, the admin shell turns off unasked
+    let open = ExecutionContextFactory::test_context_with_conf(
+        &SSH_ONLY.replace("tui-enabled=\"false\"", "tui-enabled=\"true\""),
+    );
+    let _shell = PutBack(open.factory(), "ssh-server@shell-enabled");
+    let stub = Arc::new(Stub::default());
+    *lock(&stub.rows) = vec![row_at("HTTPS", None), row_at("SSH", Some("0.0.0.0:2222"))];
+    install(open.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    assert!(change(open.factory(), &shell_off, &user(None)).is_ok());
+}
+
+/// A service whose switch is the listeners' group (the OTLP receiver's) is kept with that group's hooks held, so the
+/// change runs the routes group's hooks itself, which take the carried services' switches in (plans/Runtime-Config.md
+/// §3.8).
+#[test]
+fn a_listeners_class_service_change_runs_the_routes_hooks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ec = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><telemetry><receiver enabled="true" grpc-enabled="false"/></telemetry></moqui-conf>"#,
+    );
+    let _put_back = PutBack(ec.factory(), "telemetry/receiver@enabled");
+    let stub = Arc::new(Stub::default());
+    *lock(&stub.rows) = dev_rows();
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let ran = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&ran);
+    conf_reload::on_apply(ec.factory(), Group::Routes, move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    let otlp_off = Change {
+        service: Some("otlp".to_string()),
+        reason: "incident".to_string(),
+        ..change_of("HTTPS", false)
+    };
+    let answer = change(ec.factory(), &otlp_off, &user(None)).unwrap();
+    assert_eq!(answer.settings[0].outcome.class, Class::Apply(Group::Listeners));
+    assert_eq!(ran.load(Ordering::SeqCst), 1, "the routes hooks ran once");
+}
+
+/// What turns a service on: `true`, or for Agent Code's socket `dev` too (on a dev instance only), and by default
+/// `dev` on a dev instance; a value is for turning on alone, and for a service alone.
+#[test]
+fn a_service_is_turned_on_by_one_of_its_values() {
+    let agentws = |value: Option<&str>, enabled: bool| Change {
+        service: Some("agentws".to_string()),
+        service_value: value.map(str::to_string),
+        reason: "spec".to_string(),
+        ..change_of("HTTPS", enabled)
+    };
+    let dev = validate(&agentws(Some("dev"), true)).unwrap();
+    assert_eq!(
+        dev.settings,
+        [(
+            "webapp-list/webapp[webroot]/endpoint[/agentws]@enabled",
+            "dev".to_string()
+        )]
+    );
+    let default = if crate::devtools::is_dev_instance() {
+        "dev"
+    } else {
+        "true"
+    };
+    assert_eq!(validate(&agentws(None, true)).unwrap().settings[0].1, default);
+    assert!(refused(agentws(Some("always"), true)).contains("does not turn HTTPS's agentws on: one of true, dev"));
+    assert!(refused(agentws(Some("dev"), false)).contains("A value turns HTTPS's agentws on"));
+    assert!(refused(Change {
+        service: Some("dav".to_string()),
+        service_value: Some("dev".to_string()),
+        ..change_of("HTTPS", true)
+    })
+    .contains("does not turn HTTPS's dav on: one of true"));
+    assert!(refused(Change {
+        service_value: Some("true".to_string()),
+        ..change_of("HTTPS", true)
+    })
+    .contains("A value is for a service"));
+    // dev and true differ though they read the same on a dev instance; an empty value is the default, dev
+    let service = &crate::listeners::carried::AGENTWS;
+    assert!(!service.same_value("dev", "true"));
+    assert!(service.same_value("", "dev"));
+    assert!(crate::listeners::carried::DAV.same_value("", "true"));
+}
+
+/// A service's row says whether it is on, its own switch and the one it is under, and whether this server built it
+/// (plans/Runtime-Config.md §3.8): MCP is off with the LLM facade off whatever its own switch says.
+#[test]
+fn a_carried_service_row_says_whether_it_is_on_and_built() {
+    let ec = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><llm-facade enabled="false"><mcp server-enabled="true"/></llm-facade>
+            <dav-server enabled="false"/></moqui-conf>"#,
+    );
+    let found = rows(ec.factory(), None);
+    let https = found.iter().find(|row| row["name"] == "HTTPS").unwrap();
+    let services = https["subServiceList"].as_array().unwrap();
+    let names: Vec<&str> = services.iter().filter_map(|service| service["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "notws",
+            "termws",
+            "agentws",
+            "dav",
+            "git-http",
+            "mcp",
+            "a2a",
+            "gateway",
+            "webhooks",
+            "xmpp-websocket",
+            "otlp",
+            "otlp-grpc"
+        ]
+    );
+    let of = |name: &str| services.iter().find(|service| service["name"] == name).unwrap();
+    let mcp = of("mcp");
+    assert_eq!(
+        (&mcp["on"], &mcp["switchOn"], &mcp["under"], &mcp["underOn"]),
+        (&json!(false), &json!(true), &json!("llm-facade@enabled"), &json!(false))
+    );
+    assert_eq!(mcp["listeners"], json!(["HTTPS", "HTTP"]));
+    assert_eq!(mcp["built"], json!(null), "no host said what it built");
+    let dav = of("dav");
+    assert_eq!(
+        (&dav["on"], &dav["value"], &dav["underOn"]),
+        (&json!(false), &json!("false"), &json!(null))
+    );
+    assert_eq!(of("notws")["on"], true, "its default");
+    assert_eq!(of("otlp")["on"], true, "its default");
+    crate::listeners::carried::set_built(ec.factory(), vec!["notws", "dav"]);
+    let found = rows(ec.factory(), None);
+    let https = found.iter().find(|row| row["name"] == "HTTPS").unwrap();
+    let built: Vec<(&str, bool)> = https["subServiceList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(4)
+        .map(|service| (service["name"].as_str().unwrap(), service["built"] == true))
+        .collect();
+    assert_eq!(
+        built,
+        [("notws", true), ("termws", false), ("agentws", false), ("dav", true)]
+    );
+}
+
 #[test]
 fn the_recent_changes_keep_the_last_ones() {
     let ec = ExecutionContextFactory::test_context();
@@ -849,6 +1185,7 @@ fn the_recent_changes_keep_the_last_ones() {
             RecentChange {
                 time: jiff::Timestamp::now(),
                 name: "SSH",
+                service: None,
                 who: "admin".to_string(),
                 from: "on".to_string(),
                 to: "off".to_string(),
@@ -886,6 +1223,7 @@ fn the_answer_says_where_each_setting_is_kept_and_when_it_applies() {
     let listeners = Class::Apply(Group::Listeners);
     let answer = Answer {
         name: "SSH",
+        service: None,
         enabled: false,
         settings: vec![
             SettingSet {

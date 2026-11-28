@@ -301,6 +301,9 @@ fn listener(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error>
         confirm_lockout: false,
         confirm_public_http: request.confirm_public_http,
         confirm_dependents: request.confirm_dependents,
+        // the operator socket switches listeners; a carried service is switched from the screen, the service or the conf
+        service: None,
+        service_value: None,
     };
     match moqui_core::listeners::change(&factory, &change, &Actor::Operator { uid }) {
         Ok(answer) => Ok(json!({"ok": true, "answer": answer.to_json()})),

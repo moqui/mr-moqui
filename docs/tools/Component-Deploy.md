@@ -10,7 +10,9 @@ The code: `crates/moqui-core/src/context/conf_reload/` (the catalog, the diff, t
 and the web protection hook). Services: `org.moqui.dev.ComponentServices`. Screens: System › Conf (its Settings,
 Edit and Changes tabs) and System › Components. The switches, ports and addresses of HTTP, HTTPS, gRPC, SSH and the
 cluster port apply while the server runs (class apply), so Changes applies them and does not list them as waiting for a
-restart; Conf › Services and ports switches them. A server opens HTTPS and SSH and nothing else by default, so setting
+restart; Conf › Services and ports switches them. So do the switches of the services carried on the web listeners (the
+sockets, DAV, git over HTTP, MCP, A2A, the LLM gateway, the webhooks, XMPP over WebSocket, the OTLP receiver): their
+routes read them on each request, and the `routes` group's hook ends what one turned off held open. A server opens HTTPS and SSH and nothing else by default, so setting
 one up is turning on what it needs, here or by its switch in `runtime/.env`
 ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 
@@ -113,7 +115,10 @@ an `http-port` waits whole.
 | `webapp`: `web-protection` `connections` and `requests` (listener limits) | restart |
 | `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, host and CORS attributes | live |
 | `webapp`: the listeners' switches, ports and addresses (`http-listen-enabled`, `http-listen-port`, `https-listen-enabled`, `https-listen-port`, `http-bind`, `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind`); the listener registry starts, stops or binds each again | apply |
-| `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `endpoint`, `after-startup`, session `flush` and `max` | restart |
+| `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `after-startup`, session `flush` and `max` | restart |
+| the switches of the services carried on the web listeners: `webapp`'s `endpoint` `enabled` (`/notws`, `/termws`, `/agentws`, an endpoint added whole), `dav-server@enabled`, `git-server@http-enabled`, `llm-facade/mcp@server-enabled`, `llm-facade/a2a@enabled`, `llm-facade/gateway@enabled`, `channels@webhooks-enabled`, `xmpp-server@websocket-enabled`; each route reads its switch on each request, and the `routes` hook ends the open sockets and streams of one turned off | apply |
+| `telemetry/receiver`: `enabled` and `grpc-enabled`, read on each request, and by the gRPC listener, which opens its port while a service is on | apply |
+| `webapp`: an `endpoint`'s `timeout`, read as each socket opens | live |
 | `cache-list`: a new `cache` | apply |
 | `cache-list`: a changed or removed `cache` | restart |
 | `resource-facade`: `template-renderer` | apply |
@@ -121,7 +126,7 @@ an `http-port` waits whole.
 | `artifact-execution-facade`, `user-facade`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide`, `smtp-server@arc-trusted-sealers`, `edge@smtp-tunnel-host`, `xmpp-server`'s caps (`pep-max-bytes`, `block-max-jids`, `push-max-registrations`, `turn-per-hour`) and the rest of `xmpp-server/upload`, `media-server@cascade-enabled`, `media-server/turn-server`'s `credential-hours` and `external-urls`, `sip-server/limits`' `edge-blocks-per-hour` and `edge-alerts-per-hour` | live |
 | `ssh-server`: `enabled`, `port`, `host`, `access`, the session limits, `sftp-max-file`, `git-password-auth`, `git-any-account` and the four sub-service flags; `cluster-member`: `listen`, `https-port`, `bind-address`; `smtp-server` but `arc-trusted-sealers`; `edge`: `ssh-tunnel-port`, `ssh-tunnel-host`, `xmpp-port`, `xmpp-tls-port`, `xmpp-host`; `xmpp-server`: `enabled`, `domain`, `rooms-domain`, `upload-domain`, the ports and hosts (a change starts it again), `resume-seconds`, `fast-token-days`, `turn-enabled`, `routed-rate`, `routed-burst`, `scram-decoy-key`, `upload@url`, `upload@max-bytes`; `media-server`: `enabled`, `port`, `host`, `tcp-port`, `public-address` (a change starts it again); `media-server/turn-server`: `enabled`, `port`, `tls-port`, `tls443-host`, `host`, `public-host`, `relay-ports`, `auth-secret` (a change starts a new server), `allowed-peers`, `max-allocations`, `max-kbps` (in place); `sip-server`: `enabled`, the ports and hosts, `tls-ca-file`, `rtp-ports`, `rtp-host`, `public-address`, `domain`, the flood caps of `limits` and the `registrar` (a change starts the engine again) | apply |
 | `cluster-member`: `lone-check-seconds` | live |
-| `tools`, `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, `xmpp-server`'s `websocket-enabled` and `s2s-port`, the rest of `edge`, `dev-reload`, `component-list` | restart |
+| `tools`, the rest of `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, the rest of `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, `xmpp-server`'s `s2s-port`, the rest of `edge`, `pass-authority`'s `grpc-enabled` and `grpc-insecure`, `dev-reload`, `component-list` | restart |
 | a component's own element, which the catalog does not know (basic-comms' `comms` is known; mr-pass's `pass` is not) | live |
 
 Monitor › Settings changes log levels and telemetry rates for a while

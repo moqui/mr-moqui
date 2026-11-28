@@ -13,8 +13,9 @@
  */
 
 //! `org.moqui.admin.ListenerServices` (plans/Runtime-Config.md §3.6, RC4): `get#Listeners`, each listener with its state
-//! and the settings behind it, for the `ADMIN` group; and `set#Listener`, one listener switched, moved or set, for a
-//! holder of the sealed `LISTENER_CONTROL` permission who signed in recently. The work is
+//! and the settings behind it, for the `ADMIN` group; and `set#Listener`, one listener switched, moved or set, or one
+//! service carried on it switched (`service`, §3.8, RC9), for a holder of the sealed `LISTENER_CONTROL` permission who
+//! signed in recently. The work is
 //! [`crate::listeners::rows`] and [`crate::listeners::change`], which the operator socket calls too; a refusal adds its
 //! error and answers `reasonCode`, and `confirm` names the parameter that lets a guarded change through. A refusal is
 //! on the audit log, as a change is. No Java counterpart.
@@ -110,8 +111,9 @@ fn get_listeners(
     ]))
 }
 
-/// `set#Listener`: one listener turned on or off, with its port, host and own settings (`access` for SSH), as
-/// [`crate::listeners::change`] checks and applies it. Needs the `ADMIN` group, the sealed `LISTENER_CONTROL` and a
+/// `set#Listener`: one listener turned on or off, with its port, host and own settings (`access` for SSH), or with
+/// `service` one service carried on it turned on or off in its place, as [`crate::listeners::change`] checks and applies
+/// it. Needs the `ADMIN` group, the sealed `LISTENER_CONTROL` and a
 /// recent sign-in, in that order; each refusal adds its error and answers `reasonCode` (`permission`,
 /// `reauthRequired`, or the change's own: `invalid`, `portBusy`, `lockout`, `publicHttp`, `dependents`, `failed`) and,
 /// for a guard, `confirm`. Out: `name`, `enabled`, `applied`, `message`, `settingList`, `outcomeList`, `noteList`.
@@ -125,6 +127,7 @@ fn set_listener(
         return Err(LibError::new("set#Listener needs an execution context"));
     };
     let name = param_text(parameters, "name").trim().to_string();
+    let service = given(parameters, "service");
     let enabled = flag(parameters, "enabled", false);
     let reason = param_text(parameters, "reason").trim().to_string();
     let actor = Actor::User {
@@ -136,7 +139,8 @@ fn set_listener(
         origin,
     };
     let refuse = |code: &str, message: Option<String>| {
-        crate::listeners::audit_refused(&name, &actor, Some(enabled), code, &reason);
+        let subject = crate::listeners::subject_of(&name, service.as_deref());
+        crate::listeners::audit_refused(&subject, &actor, Some(enabled), code, &reason);
         if let Some(message) = message {
             add_error(message);
         }
@@ -173,6 +177,8 @@ fn set_listener(
         confirm_lockout: flag(parameters, "confirmLockout", false),
         confirm_public_http: flag(parameters, "confirmPublicHttp", false),
         confirm_dependents: flag(parameters, "confirmDependents", false),
+        service,
+        service_value: given(parameters, "serviceValue"),
         name,
     };
     match crate::listeners::change(&factory, &change, &actor) {

@@ -50,6 +50,10 @@ pub(crate) type SiteHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[cfg(feature = "grpc")]
 pub(crate) type RefusingHost = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Whether one of the listener's gRPC services is on now ([`WebApp::grpc_serves`]).
+#[cfg(feature = "grpc")]
+pub(crate) type GrpcServes = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// What a request is served with: the router, and the limits and web protection in front of it. The listeners and the
 /// edge link's down connection share it (plans/archive/Edge-Node.md §5.3).
 #[derive(Clone)]
@@ -67,6 +71,12 @@ pub(crate) struct WebApp {
     /// that are on), which a gRPC call goes to instead of the router.
     #[cfg(feature = "grpc")]
     pub grpc: Option<tonic::service::Routes>,
+    /// Whether one of those services is on now (OTLP over gRPC, whose switches change while the server runs, or the
+    /// PASS authority), read for each call: while none is, a gRPC call goes to the router as any request does, through
+    /// the web protection, the Host check and the request log, to the screens' 404 (plans/Runtime-Config.md §3.8). None
+    /// takes every call to the services.
+    #[cfg(feature = "grpc")]
+    pub grpc_serves: Option<GrpcServes>,
     /// Whether a host refuses the framework's routes, the gRPC services among them: a call to such a host goes to the
     /// router, which answers Not Found (plans/Edge-Node2.md §4.2).
     #[cfg(feature = "grpc")]
@@ -88,6 +98,8 @@ impl WebApp {
             site_host: None,
             #[cfg(feature = "grpc")]
             grpc: None,
+            #[cfg(feature = "grpc")]
+            grpc_serves: None,
             #[cfg(feature = "grpc")]
             refusing_host: None,
         }
@@ -495,7 +507,7 @@ fn h2_answer(
     Box::pin(serve_request(web, request, &peer))
 }
 
-/// The listener's gRPC services for `request`, when it is a gRPC call (not gRPC-Web) and they are on. A request for an
+/// The listener's gRPC services for `request`, when it is a gRPC call (not gRPC-Web) and one of them is on now. A request for an
 /// edge node's terminate host is not one: it goes down its node's link as any other.
 #[cfg(feature = "grpc")]
 fn grpc_routes<B>(web: &WebApp, request: &http::Request<B>) -> Option<tonic::service::Routes> {
@@ -510,6 +522,10 @@ fn grpc_routes<B>(web: &WebApp, request: &http::Request<B>) -> Option<tonic::ser
                 || value.starts_with("application/grpc;")
         });
     if !grpc {
+        return None;
+    }
+    // no service on: an ordinary request, guarded and logged, which no route answers
+    if web.grpc_serves.as_ref().is_some_and(|serves| !serves()) {
         return None;
     }
     if web.edge.as_ref().is_some_and(|front| front.target(request).is_some()) {

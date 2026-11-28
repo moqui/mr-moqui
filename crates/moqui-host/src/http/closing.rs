@@ -17,7 +17,8 @@
 //! as an [`OnListener`]. A handler that holds a connection open (a WebSocket, an event stream, a long wait) ends it on
 //! [`closing_of`]: its listener's signal, so a listener that stops ends its own sockets and leaves the others', or the
 //! process-wide stop for a request that came over no listener (in process, down the edge link). Once a stopped
-//! listener's [`Grace`] has passed, `http::serve` drops whatever of its connections is left.
+//! listener's [`Grace`] has passed, `http::serve` drops whatever of its connections is left. A carried service's route
+//! (`super::carried`) adds its switch's turn off to the signal [`Closing`] gives its handler.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,14 +48,20 @@ pub(crate) fn closing_of(
         .map_or_else(|| process.clone(), |on| on.closing.clone())
 }
 
-/// [`closing_of`] a handler's request, with the server's process-wide stop.
+/// [`closing_of`] a handler's request, with the server's process-wide stop; on the route of a service carried on the
+/// listener (plans/Runtime-Config.md §3.8), also the turn off of that service's switch, whichever comes first
+/// ([`super::carried::closing_with`]).
 pub(crate) struct Closing(pub(crate) watch::Receiver<bool>);
 
 impl axum::extract::FromRequestParts<Arc<HttpState>> for Closing {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, state: &Arc<HttpState>) -> Result<Self, Self::Rejection> {
-        Ok(Self(closing_of(&parts.extensions, &state.shutdown)))
+        let closing = closing_of(&parts.extensions, &state.shutdown);
+        Ok(Self(match parts.extensions.get::<super::carried::TurnedOff>() {
+            Some(off) => super::carried::closing_with(closing, off.0.clone()),
+            None => closing,
+        }))
     }
 }
 

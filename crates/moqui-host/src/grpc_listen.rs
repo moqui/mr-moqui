@@ -13,8 +13,9 @@
  */
 
 //! The host's gRPC listener: one port, on tonic, for the gRPC services other programs call, each a set of routes:
-//! - the OTLP/gRPC receiver (`crate::monitor::grpc`, plans/archive/Monitoring.md), when
-//!   `<telemetry><receiver grpc-enabled>`;
+//! - the OTLP/gRPC receiver (`crate::monitor::grpc`, plans/archive/Monitoring.md), while
+//!   `<telemetry><receiver grpc-enabled>`, which each call and each pass of the listener registry read
+//!   (plans/Runtime-Config.md §3.8);
 //! - the PASS authority for direct clients (`crate::pass_authority`, plans/archive/Edge-Node.md §5.5), when
 //!   `moqui_conf__pass_authority__grpc_enabled=true` (the `edge` feature; in Maximal and Enterprise).
 //!
@@ -92,6 +93,9 @@ pub(crate) fn pass_allowed(bind: SocketAddr, tls: bool, insecure: bool, log: boo
     false
 }
 
+/// The OTLP receiver's name on a listener's row.
+const OTLP_NAME: &str = "OTLP/gRPC receiver";
+
 /// The OTLP receiver's routes when `otlp`, and the PASS authority's when `pass`.
 fn service_routes(
     factory: &Arc<ExecutionContextFactory>,
@@ -102,7 +106,7 @@ fn service_routes(
     let mut names = Vec::new();
     if otlp {
         routes = crate::monitor::grpc::add_routes(routes, factory);
-        names.push("OTLP/gRPC receiver");
+        names.push(OTLP_NAME);
     }
     if pass {
         routes = crate::pass_authority::add_direct(routes, factory);
@@ -111,19 +115,24 @@ fn service_routes(
     (routes, names)
 }
 
-/// The same services for the HTTPS listener, which carries a gRPC call over HTTP/2 to them (`crate::http::serve`):
-/// that is always TLS, so the PASS authority's are there whenever `moqui_conf__pass_authority__grpc_enabled=true`, with their names
-/// for the startup report. `None` when no service is on. The gRPC listener's own port stays, opened by the same settings.
-pub(crate) fn web_routes(factory: &Arc<ExecutionContextFactory>) -> Option<(tonic::service::Routes, String)> {
-    let (routes, names) = service_routes(
-        factory,
-        crate::monitor::grpc::enabled(factory),
-        crate::pass_authority::direct_enabled(),
-    );
-    if names.is_empty() {
-        return None;
+/// The services for the HTTPS listener, which carries a gRPC call over HTTP/2 to them (`crate::http::serve`): the OTLP
+/// receiver's always, each call answered as for no such service while its switches are off (plans/Runtime-Config.md
+/// §3.8), and, since that is always TLS, the PASS authority's whenever `moqui_conf__pass_authority__grpc_enabled=true` at
+/// the start. The gRPC listener's own port stays, opened by its settings while a service is on.
+pub(crate) fn web_routes(factory: &Arc<ExecutionContextFactory>) -> tonic::service::Routes {
+    service_routes(factory, true, crate::pass_authority::direct_enabled()).0
+}
+
+/// The names of the gRPC services the HTTPS listener serves now, for its row; none while none is on.
+pub(crate) fn web_names(factory: &ExecutionContextFactory) -> Option<String> {
+    let mut names = Vec::new();
+    if crate::http::carried::serves(factory, crate::http::carried::Carried::OtlpGrpc) {
+        names.push(OTLP_NAME);
     }
-    Some((routes, names.join(" and ")))
+    if crate::pass_authority::direct_enabled() {
+        names.push("PASS authority");
+    }
+    (!names.is_empty()).then(|| names.join(" and "))
 }
 
 /// The gRPC listener, bound, with the routes of the services it serves.
@@ -134,9 +143,10 @@ pub(crate) struct Bound {
     acceptor: Option<tokio_rustls::TlsAcceptor>,
 }
 
-/// Bind `bind` with the routes of the OTLP receiver when `otlp` and the PASS authority when `pass`, and TLS when `tls`:
-/// the listener and its address, and the names of its services. A failed bind is explained with the port check's text,
-/// the processes holding the port included.
+/// Bind `bind` with the routes of the OTLP receiver (always: each call reads its switches, `KeyFirst`) and of the PASS
+/// authority when `pass`, and TLS when `tls`: the listener and its address, and the names of its services that are on,
+/// the OTLP receiver's when `otlp` is. A failed bind is explained with the port check's text, the processes holding the
+/// port included.
 pub(crate) async fn open(
     factory: &Arc<ExecutionContextFactory>,
     bind: SocketAddr,
@@ -144,7 +154,10 @@ pub(crate) async fn open(
     services: (bool, bool),
 ) -> Result<(Bound, SocketAddr), String> {
     let (otlp, pass) = services;
-    let (routes, names) = service_routes(factory, otlp, pass);
+    let (routes, mut names) = service_routes(factory, true, pass);
+    if !otlp {
+        names.retain(|name| *name != OTLP_NAME);
+    }
     let label = names.join(" and ");
     let listener = TcpListener::bind(bind).await.map_err(|err| {
         let target = crate::port_check::Target::optional(

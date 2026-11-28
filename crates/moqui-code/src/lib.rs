@@ -47,9 +47,9 @@ pub const ADMIN_PERMISSION: &str = "AgentCodeAdmin";
 pub const ENDPOINT: &str = "/agentws";
 
 /// Whether Agent Code is on for `factory`: the webroot's `/agentws` endpoint `enabled` is `true`, or `dev` (the
-/// default) on a dev instance. The socket and the descriptor are mounted only while it is on, and every
-/// remote-callable `org.moqui.code` service refuses while it is off, so the REST resources and MCP tools built on them
-/// are off with it.
+/// default) on a dev instance, read from the running conf at each use. The socket and the descriptor answer only while
+/// it is on (as an unknown path while it is off), and every remote-callable `org.moqui.code` service refuses while it
+/// is off, so the REST resources and MCP tools built on them are off with it.
 #[must_use]
 pub fn enabled_on(factory: &moqui_core::context::ExecutionContextFactory) -> bool {
     moqui_core::web::endpoint::endpoint_on(factory, ENDPOINT, "dev")

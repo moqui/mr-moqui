@@ -17,8 +17,8 @@
 //! `/termws` and `/agentws` read it here, and so do the Agent Code services, for which `/agentws` is the one switch
 //! (plans/agent-code/14-Security.md section 1).
 
-use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::context::ExecutionContextFactory;
 
@@ -35,23 +35,49 @@ pub fn switch_on(value: &str, dev: bool) -> Option<bool> {
 }
 
 /// Whether the endpoint at `path` is on: its `enabled`, or `default` when the conf gives none. A value that is not
-/// `true`, `false` or `dev` is logged as an error (once for each path and value) and counts as off, so a typo never
-/// opens an endpoint.
+/// `true`, `false` or `dev` is logged as an error (once for each path and value, as far as [`first_sight`] tells) and
+/// counts as off, so a typo never opens an endpoint. A route reads this on each request (plans/Runtime-Config.md §3.8),
+/// so a value that is no switch costs no lock and no allocation past the first.
 #[must_use]
 pub fn endpoint_on(factory: &ExecutionContextFactory, path: &str, default: &str) -> bool {
     let value = factory.webapp_child_setting("webroot", &format!("endpoint {path}"), "enabled");
-    let value = if value.is_empty() { default.to_string() } else { value };
-    if let Some(on) = switch_on(&value, crate::devtools::is_dev_instance()) {
+    let value = if value.is_empty() { default } else { value.as_str() };
+    if let Some(on) = switch_on(value, crate::devtools::is_dev_instance()) {
         return on;
     }
-    static LOGGED: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
-    let first = moqui_lib::sync::lock(LOGGED.get_or_init(Mutex::default)).insert((path.to_string(), value.clone()));
-    if first {
+    if first_sight(path, value) {
         tracing::error!(
             "the webroot endpoint {path} has enabled=\"{value}\", which is not true, false or dev; it is off"
         );
     }
     false
+}
+
+/// How many path and value pairs that are no switch [`first_sight`] remembers.
+const SEEN_SLOTS: usize = 32;
+
+/// Whether this is the first time `path` has `value` that is no switch: the pair's hash kept in a fixed set of slots,
+/// with no lock and no allocation. Past [`SEEN_SLOTS`] pairs one is logged again now and then, and a hash shared by two
+/// pairs logs only the first: an error log, not a record.
+fn first_sight(path: &str, value: &str) -> bool {
+    static SEEN: [AtomicU64; SEEN_SLOTS] = [const { AtomicU64::new(0) }; SEEN_SLOTS];
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (path, value).hash(&mut hasher);
+    // 0 marks an empty slot
+    let key = hasher.finish().max(1);
+    if SEEN.iter().any(|slot| slot.load(Ordering::Relaxed) == key) {
+        return false;
+    }
+    let free = SEEN.iter().find(|slot| {
+        slot.compare_exchange(0, key, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    });
+    if free.is_none() {
+        // every slot taken: the pair's own slot by its hash is written over
+        let slot = usize::try_from(key % SEEN_SLOTS as u64).unwrap_or(0);
+        SEEN[slot].store(key, Ordering::Relaxed);
+    }
+    true
 }
 
 #[cfg(test)]

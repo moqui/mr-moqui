@@ -363,6 +363,61 @@ async fn a_grpc_call_to_a_refusing_host_goes_to_the_app() {
     listener.stop().await;
 }
 
+/// While none of the listener's gRPC services is on (OTLP over gRPC switched off, no PASS authority), a gRPC call is an
+/// ordinary request (plans/Runtime-Config.md §3.8): the web protection counts it, as its rate limit shows, and the app
+/// answers it 404 with no gRPC status; once a service is on the call goes to the services, past the web protection.
+#[tokio::test]
+async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let serving = Arc::new(AtomicBool::new(false));
+    let serves = Arc::clone(&serving);
+    let listener = listen(
+        "h2-grpc-off",
+        move |app, limits| {
+            let guard = crate::guard::tests::guard(
+                r#"<web-protection enabled="true"><rate-limit name="all" requests="1" seconds="60" burst="1"/></web-protection>"#,
+                "",
+            );
+            let mut web = WebApp::new(app, limits, guard);
+            web.grpc = Some(tonic::service::Routes::default());
+            web.grpc_serves = Some(Arc::new(move || serves.load(Ordering::Acquire)));
+            web
+        },
+        true,
+    )
+    .await;
+    let mut send = listener.h2().await;
+    let call = || {
+        http::Request::post("https://localhost/moqui.test.v1.Nothing/Call")
+            .version(http::Version::HTTP_2)
+            .header(http::header::CONTENT_TYPE, "application/grpc")
+            .header("te", "trailers")
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    send.ready().await.unwrap();
+    let first = send.send_request(call()).await.unwrap();
+    assert_eq!(first.status(), 404, "the app has no such route");
+    assert!(!first.headers().contains_key("grpc-status"));
+    send.ready().await.unwrap();
+    let second = send.send_request(call()).await.unwrap();
+    assert_eq!(second.status(), 429, "the web protection counted the first");
+    // a service on: the call goes to the services, which answer an unknown one as a gRPC status (on a new connection:
+    // the refusal may have closed the first)
+    serving.store(true, Ordering::Release);
+    let mut send = listener.h2().await;
+    send.ready().await.unwrap();
+    let served = send.send_request(call()).await.unwrap();
+    assert_eq!(
+        served
+            .headers()
+            .get("grpc-status")
+            .and_then(|value| value.to_str().ok()),
+        Some("12")
+    );
+    listener.stop().await;
+}
+
 /// A request to send again: `http::Request` is not `Clone`, and its extensions are needed.
 trait CloneForRetry {
     fn clone_for_retry(&self) -> Self;

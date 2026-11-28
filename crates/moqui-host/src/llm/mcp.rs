@@ -57,7 +57,8 @@ pub(crate) async fn handle(
         .get::<ClientAddr>()
         .map_or(peer.ip(), |client| client.0);
     let (parts, body) = request.into_parts();
-    // nothing of the body is read while the protocol is off (SEC-AI-88)
+    // nothing of the body is read while the protocol is off (SEC-AI-88): the route's gate (`http::carried`) answers first,
+    // with the body dropped unread, and this check stays for a request the gate let through as the switch turned
     if !moqui_llm::mcp::enabled(&state.factory) {
         return plain(404, "the MCP server is off");
     }

@@ -161,14 +161,17 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
 // The System home (plans/archive/Tools-Fancy.md §3), its one render: plain XML widgets, so html alone. `moqui test` serves no
 // requests, so the runtime report has no listeners and the page says so; a server's page has a row for each. john.doe holds
 // LISTENER_CONTROL (ADMIN_ADV), so the Listeners box has the Services and ports dialog (plans/Runtime-Config.md §3.7), which
-// includes Conf › Services and ports: this is that screen's one html render in the suite, so its checks are here, with a
-// change a guard refused kept in the session as its transition keeps one (SSH turned off, the lockout already confirmed,
-// refused for what depends on SSH). Its transition's rules are ServicesPorts.spec.js's.
+// includes Conf › Services and ports: this is that screen's one html render in the suite, so its checks are here (the
+// services carried on a listener among them), with a change a guard refused kept in the session as its transition keeps
+// one (SSH turned off, the lockout already confirmed, refused for what depends on SSH). Its transition's rules are
+// ServicesPorts.spec.js's.
 const SERVICES_LISTENERS = ["HTTP", "HTTPS", "gRPC", "SSH", "SMTP", "XMPP", "SIP", "Call media", "TURN"]
 feature("the System home shows the instance, its listeners or their absence, and what needs attention", {
     when() {
         const status = ec.factory.getStatusMap(true)
         const report = ec.factory.getStartupReport()
+        // Agent Code's socket off, so its row offers to turn it on, or on for a dev instance only
+        setConf("webapp-list/webapp[webroot]/endpoint[/agentws]@enabled", "false")
         ec.web.sessionAttributes.listenerConfirm = JSON.stringify({name: "SSH", enabled: false, port: "", host: "", access: "",
             reason: "spec: incident", persist: true, endNow: true, confirmLockout: true, confirmPublicHttp: false,
             confirmDependents: false, confirm: "confirmDependents", reasonCode: "dependents",
@@ -212,6 +215,16 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes("moqui_conf__ssh_server__access")
         page.output.includes('id="ServicesSubList_table"')
         page.output.includes("ssh-server@sftp-enabled")
+        // the services carried on the web listeners, each with its switch and its own control (plans/Runtime-Config.md
+        // §3.8): DAV on by default, so Turn off…; the MCP server off by default, so Turn on
+        page.output.includes("webapp-list/webapp[webroot]/endpoint[/notws]@enabled")
+        page.output.includes("DAV: WebDAV, CalDAV and CardDAV (/dav)")
+        page.output.includes("llm-facade/mcp@server-enabled")
+        page.output.includes('data-dialog="TurnOffService_HTTPS_dav')
+        page.output.includes('data-confirm="Turn MCP server (/mcp and its documents) on?"')
+        // Agent Code's socket, turned off above, offers on and on for a dev instance only
+        page.output.includes('data-dialog="TurnOnService_HTTPS_agentws')
+        page.output.includes("On for a dev instance only")
         page.output.includes('id="ServicesChangeList_table"') || page.output.includes("No listener was changed here since the server started")
         // the refused change again, once: what was asked (the reason, End connections now), the confirmation the refusal
         // named as a checkbox, the one already given carried, and no port, address or access the request did not carry

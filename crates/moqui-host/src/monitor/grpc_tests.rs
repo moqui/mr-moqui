@@ -51,12 +51,12 @@ impl tonic::codegen::Service<http::Request<tonic::body::Body>> for Unreached {
     }
 }
 
-/// SEC-TLS-17: a request with no key is refused by `KeyFirst` before the service that decodes its message is called,
-/// as the matching gRPC status in the response's headers; the service keeps its name for the router.
-#[test]
-fn a_request_without_a_key_is_refused_before_its_message_is_read() {
+/// The gRPC status `KeyFirst` answers a call with no key, its receiver's conf `receiver`.
+fn answer_without_a_key(receiver: &str) -> tonic::Code {
     use tonic::codegen::Service as _;
-    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let context = moqui_core::context::ExecutionContextFactory::test_context_with_conf(&format!(
+        "<moqui-conf><telemetry>{receiver}</telemetry></moqui-conf>"
+    ));
     let mut service = KeyFirst::new(Unreached, context.factory());
     assert_eq!(
         <KeyFirst<Unreached> as tonic::server::NamedService>::NAME,
@@ -69,6 +69,31 @@ fn a_request_without_a_key_is_refused_before_its_message_is_read() {
     let response = runtime
         .block_on(service.call(http::Request::new(tonic::body::Body::empty())))
         .unwrap();
-    let status = tonic::Status::from_header_map(response.headers()).expect("a gRPC status");
-    assert_eq!(status.code(), tonic::Code::Unauthenticated);
+    tonic::Status::from_header_map(response.headers())
+        .expect("a gRPC status")
+        .code()
+}
+
+/// SEC-TLS-17: a request with no key is refused by `KeyFirst` before the service that decodes its message is called,
+/// as the matching gRPC status in the response's headers; the service keeps its name for the router.
+#[test]
+fn a_request_without_a_key_is_refused_before_its_message_is_read() {
+    assert_eq!(
+        answer_without_a_key(r#"<receiver grpc-enabled="true"/>"#),
+        tonic::Code::Unauthenticated
+    );
+}
+
+/// While the receiver's gRPC switch, or the receiver's own, is off, a call is answered as one for no such service
+/// before anything else (plans/Runtime-Config.md §3.8): the services are mounted always and read the switches on each
+/// call.
+#[test]
+fn a_call_while_the_receiver_is_off_is_unimplemented() {
+    for receiver in [
+        r#"<receiver grpc-enabled="false"/>"#,
+        r#"<receiver enabled="false" grpc-enabled="true"/>"#,
+        "",
+    ] {
+        assert_eq!(answer_without_a_key(receiver), tonic::Code::Unimplemented, "{receiver}");
+    }
 }

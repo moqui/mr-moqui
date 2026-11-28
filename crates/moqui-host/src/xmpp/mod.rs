@@ -27,8 +27,9 @@
 //!   from `runtime/cert` by the name the client asks for ([`crate::tls::CertStore`]: the domain, `rooms.` and `upload.`,
 //!   else `default`). At most [`PER_SOURCE`] connections from one source at once (an IPv6 /64 is one, an IPv4-mapped
 //!   address is its IPv4 one, [`moqui_lib::source_guard::source_key`]) and [`MAX_CONNECTIONS`] in all, WebSockets
-//!   included. `/xmpp-websocket` (RFC 7395) on the HTTP listener when `xmpp-server@websocket-enabled` ([`ws`]), and
-//!   `/xmpp-upload/` for files ([`upload`]): mounted whatever the switch, they answer 404 while no node runs.
+//!   included. `/xmpp-websocket` (RFC 7395) on the web listeners while `xmpp-server@websocket-enabled` is on ([`ws`],
+//!   read on each request), and `/xmpp-upload/` for files ([`upload`]): mounted whatever the switches, they answer 404
+//!   while no node runs.
 //! - **Stop.** A node's stop takes no new connection and lets its client ports go at once, the routes and an edge
 //!   node's tunnels no longer reach it, and its sessions (over TCP, direct TLS, WebSocket and tunnels) are told
 //!   `system-shutdown` after the registry's grace, or at once with "end connections now" and at the process stop
@@ -647,27 +648,25 @@ pub(crate) fn addresses(factory: &ExecutionContextFactory) -> (Option<SocketAddr
     serving_of(factory).map_or((None, None), |serving| serving.addresses)
 }
 
-/// The HTTP routes, mounted whatever the XMPP server does: the upload URLs, and `/xmpp-websocket` with
-/// `xmpp-server@websocket-enabled` as the router is built (RC9 makes it a switch read at each request). Each answers
-/// 404 while no node runs, and serves the node that runs now (plans/Runtime-Config.md RC8).
+/// The HTTP routes, mounted whatever the XMPP server does: the upload URLs, and `/xmpp-websocket` behind its switch,
+/// `xmpp-server@websocket-enabled`, read on each request (plans/Runtime-Config.md §3.8, RC9). The uploads answer 404
+/// while no node runs, the WebSocket as an unknown path while its switch is off or no node runs; each serves the node
+/// that runs now (RC8).
 pub(crate) fn routes(
     app: axum::Router<Arc<crate::http::HttpState>>,
-    factory: &ExecutionContextFactory,
+    state: &Arc<crate::http::HttpState>,
 ) -> axum::Router<Arc<crate::http::HttpState>> {
+    use crate::http::carried::{gated, Carried};
     // a PUT's body is read only after its slot is checked, and never past the slot's size (upload.rs)
     let app = app.route(
         &format!("{}{{token}}/{{name}}", upload::PREFIX),
         axum::routing::any(upload::handle),
     );
-    if switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        "xmpp-server@websocket-enabled",
-    )) {
-        tracing::info!("XMPP over WebSocket at {}, while the XMPP server runs", ws::PATH);
-        app.route(ws::PATH, axum::routing::get(ws::upgrade).connect(ws::upgrade))
-    } else {
-        app
-    }
+    app.merge(gated(
+        state,
+        Carried::XmppWebsocket,
+        axum::Router::new().route(ws::PATH, axum::routing::get(ws::upgrade).connect(ws::upgrade)),
+    ))
 }
 
 /// The client ports XMPP will bind by the merged `conf`, for the port check before the framework is built: none while

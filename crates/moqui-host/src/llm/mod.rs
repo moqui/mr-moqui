@@ -33,24 +33,31 @@ use axum::Router;
 use crate::http::HttpState;
 
 /// Add `GET /assist/runs/{runId}/events` (SSE), `GET /assist/runs/{runId}/events.json` and `GET /assist/sandbox` (the
-/// Vue SFC frame document, [`sandbox`]), the A2A server's `/a2a`, `/a2a/{*rest}` and `/.well-known/agent-card.json`
-/// ([`a2a`]; each 404 while it is off), the MCP server's `/mcp` and its public documents ([`mcp`], 404 while it is
-/// off), and the OpenAI-compatible gateway's `/llm/v1` and `/llm/v1/{*rest}`
-/// ([`gateway`], 404 while it is off) to `app`.
-pub(crate) fn routes(app: Router<Arc<HttpState>>) -> Router<Arc<HttpState>> {
-    app.route("/assist/runs/{run_id}/events", get(sse::events))
-        .route("/assist/runs/{run_id}/events.json", get(sse::events_json))
-        .route("/assist/sandbox", get(sandbox::frame))
-        .route("/assist/sandboxHost", get(sandbox::host))
+/// Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/Runtime-Config.md §3.8: each mounted
+/// always, answering as an unknown path while it is off) the A2A server's `/a2a`, `/a2a/{*rest}` and
+/// `/.well-known/agent-card.json` ([`a2a`]), the MCP server's `/mcp` and its public documents ([`mcp`]), and the
+/// OpenAI-compatible gateway's `/llm/v1` and `/llm/v1/{*rest}` ([`gateway`]).
+pub(crate) fn routes(app: Router<Arc<HttpState>>, state: &Arc<HttpState>) -> Router<Arc<HttpState>> {
+    use crate::http::carried::{gated, Carried};
+    let a2a_routes = Router::new()
         .route("/a2a", any(a2a::handle))
         .route("/a2a/", any(a2a::handle))
         .route("/a2a/{*rest}", any(a2a::handle))
-        .route("/.well-known/agent-card.json", get(a2a::card))
+        .route("/.well-known/agent-card.json", get(a2a::card));
+    let mcp_routes = Router::new()
         .route("/mcp", any(mcp::handle))
         .route("/mcp/server-card", get(mcp::document))
         .route("/mcp/setup", get(mcp::document))
         .route("/.well-known/mcp.json", get(mcp::document))
-        .route("/.well-known/ai-catalog.json", get(mcp::document))
+        .route("/.well-known/ai-catalog.json", get(mcp::document));
+    let gateway_routes = Router::new()
         .route("/llm/v1", any(gateway::handle))
-        .route("/llm/v1/{*rest}", any(gateway::handle))
+        .route("/llm/v1/{*rest}", any(gateway::handle));
+    app.route("/assist/runs/{run_id}/events", get(sse::events))
+        .route("/assist/runs/{run_id}/events.json", get(sse::events_json))
+        .route("/assist/sandbox", get(sandbox::frame))
+        .route("/assist/sandboxHost", get(sandbox::host))
+        .merge(gated(state, Carried::A2a, a2a_routes))
+        .merge(gated(state, Carried::Mcp, mcp_routes))
+        .merge(gated(state, Carried::Gateway, gateway_routes))
 }

@@ -149,8 +149,9 @@ fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
 }
 
 /// The XMPP server's switch, domain, client ports and the settings its node takes in place apply while the server runs
-/// (plans/Runtime-Config.md RC8); the caps its services read at each call are live, and the WebSocket switch, read when
-/// the routes are built, and the unbuilt s2s port still wait for a restart.
+/// (plans/Runtime-Config.md RC8); the caps its services read at each call are live, the WebSocket switch is the
+/// `routes` group's, read on each request of `/xmpp-websocket` (RC9), and the unbuilt s2s port still waits for a
+/// restart.
 #[test]
 fn the_xmpp_settings_apply_through_the_listeners_hook() {
     let xmpp = unit(&["xmpp-server"]).expect("the xmpp-server unit");
@@ -180,12 +181,8 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
     ] {
         assert_eq!(xmpp.attr_class(setting), super::Class::Live, "{setting}");
     }
-    for setting in ["websocket-enabled", "s2s-port"] {
-        assert!(
-            matches!(xmpp.attr_class(setting), super::Class::Restart(_)),
-            "{setting}"
-        );
-    }
+    assert_eq!(xmpp.attr_class("websocket-enabled"), super::ROUTES);
+    assert!(matches!(xmpp.attr_class("s2s-port"), super::Class::Restart(_)));
     let upload = unit(&["xmpp-server", "upload"]).expect("the xmpp-server/upload unit");
     for setting in ["url", "max-bytes"] {
         assert_eq!(upload.attr_class(setting), super::LISTENERS, "{setting}");
@@ -256,6 +253,48 @@ fn the_call_media_turn_and_sip_settings_apply_through_the_listeners_hook() {
             "{setting}"
         );
     }
+}
+
+/// The switch of each service carried on a web listener applies while the server runs (plans/Runtime-Config.md §3.8,
+/// RC9): its routes read it on each request and the `routes` hook ends what one turned off held open; the OTLP
+/// receiver's are the listeners' too, since the gRPC listener opens its own port while a service is on, and SSH's are
+/// SSH's (§3.4). What else the elements hold keeps its class.
+#[test]
+fn the_switches_of_the_services_carried_on_a_listener_apply_while_the_server_runs() {
+    use super::{attribute_class, Class, Group, LISTENER, LISTENERS, LLM, ROUTES};
+    assert_eq!(Group::Routes.name(), "routes");
+    for service in crate::listeners::SUB_SERVICES {
+        let path = moqui_lib::node::path::AttrPath::parse(service.selector).unwrap();
+        let elements: Vec<&str> = path.steps.iter().map(|step| step.element.as_str()).collect();
+        let class = attribute_class(&elements, &path.attribute);
+        let expected = if service.listeners == ["SSH"] || service.selector.starts_with("telemetry/receiver@") {
+            LISTENERS
+        } else {
+            ROUTES
+        };
+        assert_eq!(class, expected, "{}", service.selector);
+    }
+    let endpoint = ["webapp-list", "webapp", "endpoint"];
+    assert_eq!(attribute_class(&endpoint, "timeout"), Class::Live);
+    assert_eq!(super::element_class(&endpoint), ROUTES, "an endpoint added whole");
+    assert_eq!(attribute_class(&["llm-facade", "mcp"], "protocol-version"), LLM);
+    assert_eq!(attribute_class(&["llm-facade", "a2a"], "public-url"), LLM);
+    assert_eq!(attribute_class(&["llm-facade", "a2a", "security"], "bearer"), LLM);
+    assert_eq!(attribute_class(&["llm-facade", "gateway"], "timeout"), LLM);
+    assert_eq!(attribute_class(&["git-server"], "max-concurrent"), LISTENER);
+    assert_eq!(attribute_class(&["git-server"], "max-request"), Class::Live);
+    assert_eq!(attribute_class(&["dav-server"], "max-file"), Class::Live);
+    assert_eq!(attribute_class(&["channels"], "webhook-max-bytes"), Class::Live);
+    assert!(matches!(
+        attribute_class(&["telemetry", "receiver"], "concurrent-requests"),
+        Class::Restart(_)
+    ));
+    assert!(matches!(
+        attribute_class(&["xmpp-server"], "s2s-port"),
+        Class::Restart(_)
+    ));
+    // the PASS authority's gRPC stays restart-class (RC9 audit)
+    assert_eq!(attribute_class(&["pass-authority"], "grpc-enabled"), LISTENER);
 }
 
 /// `attribute_class` walks the catalog as the reload's diff does: a keyed unit's own class, an attribute's class in

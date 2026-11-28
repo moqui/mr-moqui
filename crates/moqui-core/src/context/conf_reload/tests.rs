@@ -568,6 +568,7 @@ fn a_restart_class_setting_is_reported_with_its_class_and_runs_no_hook() {
         Group::Caches,
         Group::WebProtection,
         Group::Listeners,
+        Group::Routes,
     ]
     .into_iter()
     .map(|group| counting(&factory, group).0)
@@ -578,10 +579,10 @@ fn a_restart_class_setting_is_reported_with_its_class_and_runs_no_hook() {
         .remove(0);
     assert!(matches!(outcome.class, Class::Restart(_)), "{:?}", outcome.class);
     // an attribute the catalog does not name has its unit's class, the listeners' restart class still beside the
-    // attributes RC8 made live
+    // attributes RC8 and RC9 made live
     assert_eq!(
         outcome.class,
-        conf_schema::attribute_class(&["xmpp-server"], "websocket-enabled")
+        conf_schema::attribute_class(&["xmpp-server"], "s2s-port")
     );
     assert!(
         outcome.note().contains("applies at the next start"),

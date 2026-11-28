@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::switch_on;
+use super::{first_sight, switch_on};
 
 #[test]
 fn an_endpoint_switch_is_true_false_or_dev_and_nothing_else() {
@@ -22,4 +22,15 @@ fn an_endpoint_switch_is_true_false_or_dev_and_nothing_else() {
     assert_eq!(switch_on("dev", false), Some(false));
     assert_eq!(switch_on("ture", true), None);
     assert_eq!(switch_on("", true), None);
+}
+
+/// A value that is no switch is logged the first time a path has it, and not on each request after (a route reads the
+/// switch on each request, plans/Runtime-Config.md §3.8).
+#[test]
+fn a_value_that_is_no_switch_is_seen_once() {
+    assert!(first_sight("/first-sight-test", "ture"));
+    assert!(!first_sight("/first-sight-test", "ture"));
+    assert!(first_sight("/first-sight-test", "yes"));
+    assert!(first_sight("/first-sight-other", "ture"));
+    assert!(!first_sight("/first-sight-other", "ture"));
 }

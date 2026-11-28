@@ -36,8 +36,12 @@ use tokio::net::TcpListener;
 
 use crate::guard::{setting, Event, Guard, GuardConf};
 use crate::notws;
+use carried::Carried;
 
 pub(crate) mod admission;
+// the switches of the services carried on the web listeners, read on each request of their routes
+// (plans/Runtime-Config.md §3.8)
+pub(crate) mod carried;
 // each connection's listener and its closing signal, which long-lived handlers end on (plans/Runtime-Config.md §8.3)
 mod closing;
 // the web listeners' context and loops, which the listener registry starts and stops (plans/Runtime-Config.md §8.1)
@@ -50,7 +54,7 @@ pub(crate) mod upload;
 
 pub(crate) use closing::{Closing, Grace, OnListener, StopSignal};
 #[cfg(any(feature = "postgres", feature = "mysql"))]
-pub(crate) use listening::{AddressHold, ServeTask, WebContext};
+pub(crate) use listening::{AddressHold, GrpcNames, ServeTask, WebContext};
 #[cfg(feature = "edge")]
 pub(crate) use serve::h2_request_form;
 pub(crate) use serve::{http1_builder, run_connection, Activity, Http, Listening, Serving};
@@ -272,10 +276,6 @@ pub(crate) async fn listen(
     #[cfg(feature = "grpc")]
     let grpc_tls = tls.as_ref().map(|material| Arc::clone(&material.grpc_config));
     let tls_config = tls.as_ref().map(|material| Arc::clone(&material.config));
-    let notws = endpoint_enabled(&factory, "/notws");
-    let termws = cfg!(feature = "tui") && endpoint_enabled(&factory, "/termws");
-    #[cfg(feature = "code")]
-    let agentws = crate::agentws::enabled(&factory);
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let (limits, guard) = protection(&factory);
     let guard = Arc::new(guard);
@@ -305,69 +305,97 @@ pub(crate) async fn listen(
     tokio::spawn(sweep(Arc::clone(&guard), shutdown_rx.clone()));
     // the certificates of the names set up with ACME, written by each member, and the late bind's signal
     crate::acme::start(&factory, shutdown_rx.clone());
+    // the state every route is served with, made before the routes: a switched one hands a request it does not serve to
+    // the screens with it
+    let state = Arc::new(HttpState {
+        factory: Arc::clone(&factory),
+        shutdown: shutdown_rx.clone(),
+        limits,
+        guard: Arc::clone(&guard),
+        uploads: Arc::default(),
+    });
+    // the services carried on these listeners are mounted always and read their switches on each request; a switch
+    // turned off ends what its routes hold open (plans/Runtime-Config.md §3.8)
+    carried::install(&factory);
+    // what the notification socket carries (co-editing, sheets, calls), made whether or not its switch is on now, so a
+    // socket turned on while the server runs carries it too
+    notws::collab::install(&factory, shutdown_rx.clone());
+    notws::calc::install(&factory, shutdown_rx.clone());
+    notws::rtc::install(&factory, shutdown_rx.clone());
     // Text responses are compressed when the client accepts gzip (`Compressible`).
     let app = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(metrics));
-    // The notification socket, unless the webapp's `/notws` endpoint has enabled="false"; the html and qvt clients
-    // connect when the property is set.
-    let app = if notws {
-        moqui_lib::env::set_property(notws::ENDPOINT_PROPERTY, "/notws");
-        notws::collab::install(&factory, shutdown_rx.clone());
-        notws::calc::install(&factory, shutdown_rx.clone());
-        notws::rtc::install(&factory, shutdown_rx.clone());
-        // a call guest's socket (the /call/<token> page; notws/rtc.rs), with no session: the rtc feature
-        let app = notws::rtc::guest_route(app);
-        app.route("/notws", get(notws::upgrade).connect(notws::upgrade))
-    } else {
-        moqui_lib::env::set_property(notws::ENDPOINT_PROPERTY, "");
-        app
-    };
-    // The browser terminal, unless the `/termws` endpoint has enabled="false"; the account menu offers it when the
-    // property is set.
+    // The notification socket and a call guest's socket (the /call/<token> page; notws/rtc.rs, the rtc feature), while
+    // the webapp's `/notws` endpoint is on; the html and qvt clients connect while the property `carried` sets is.
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Notws,
+        notws::rtc::guest_route(Router::new()).route("/notws", get(notws::upgrade).connect(notws::upgrade)),
+    ));
+    // The browser terminal, while the `/termws` endpoint is on; the account menu offers it while its property is set.
     #[cfg(feature = "tui")]
-    let app = if termws {
-        moqui_lib::env::set_property(crate::termws::ENDPOINT_PROPERTY, "/termws");
-        app.route("/termws", get(crate::termws::upgrade).connect(crate::termws::upgrade))
-    } else {
-        moqui_lib::env::set_property(crate::termws::ENDPOINT_PROPERTY, "");
-        app
-    };
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Termws,
+        Router::new().route("/termws", get(crate::termws::upgrade).connect(crate::termws::upgrade)),
+    ));
     // The Agent Code socket and its descriptor, while the `/agentws` endpoint is on (agentws.rs: on a dev instance by
     // default).
     #[cfg(feature = "code")]
-    let app = if agentws {
-        app.route(
-            "/agentws",
-            get(crate::agentws::upgrade).connect(crate::agentws::upgrade),
-        )
-        .route("/.well-known/moqui/agent-code", get(crate::agentws::descriptor))
-    } else {
-        app
-    };
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Agentws,
+        Router::new()
+            .route(
+                "/agentws",
+                get(crate::agentws::upgrade).connect(crate::agentws::upgrade),
+            )
+            .route("/.well-known/moqui/agent-code", get(crate::agentws::descriptor)),
+    ));
+    // git over HTTP and Git LFS, while git-server@http-enabled is on
     #[cfg(feature = "git")]
-    let app = app
-        .route("/git/{*rest}", axum::routing::any(crate::git_http::handle))
-        // the runner REST of the CI engine (docs/interfaces/Pipelines.md): tokens, no session
-        .route("/ci/runner/{*rest}", axum::routing::any(crate::git_http::handle_runner));
-    // the event stream of an agent run and its catch-up (the Assist drawer)
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::GitHttp,
+        Router::new().route("/git/{*rest}", axum::routing::any(crate::git_http::handle)),
+    ));
+    // the runner REST of the CI engine (docs/interfaces/Pipelines.md): tokens, no session, no switch of its own
+    #[cfg(feature = "git")]
+    let app = app.route("/ci/runner/{*rest}", axum::routing::any(crate::git_http::handle_runner));
+    // the event stream of an agent run and its catch-up (the Assist drawer), and the A2A, MCP and gateway routes, each
+    // behind its switch
     #[cfg(feature = "llm")]
-    let app = crate::llm::routes(app);
-    // the DAV server (CalDAV, CardDAV, WebDAV over drives), with the well-known addresses clients look for
-    let app = app
-        .route("/dav", axum::routing::any(crate::dav_http::handle))
-        .route("/dav/", axum::routing::any(crate::dav_http::handle))
-        .route("/dav/{*rest}", axum::routing::any(crate::dav_http::handle))
-        .route("/.well-known/caldav", axum::routing::any(crate::dav_http::handle))
-        .route("/.well-known/carddav", axum::routing::any(crate::dav_http::handle));
+    let app = crate::llm::routes(app, &state);
+    // the DAV server (CalDAV, CardDAV, WebDAV over drives), with the well-known addresses clients look for, while
+    // dav-server@enabled is on
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Dav,
+        Router::new()
+            .route("/dav", axum::routing::any(crate::dav_http::handle))
+            .route("/dav/", axum::routing::any(crate::dav_http::handle))
+            .route("/dav/{*rest}", axum::routing::any(crate::dav_http::handle))
+            .route("/.well-known/caldav", axum::routing::any(crate::dav_http::handle))
+            .route("/.well-known/carddav", axum::routing::any(crate::dav_http::handle)),
+    ));
+    // the OTLP/HTTP receiver, while telemetry/receiver@enabled is on
     #[cfg(feature = "telemetry")]
-    let app = crate::monitor::routes(app);
-    // the chat bridges' webhooks and the files of their messages (src/channels.rs), when channels@webhooks-enabled
-    let app = crate::channels::routes(app, &factory);
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Otlp,
+        crate::monitor::routes(Router::new()),
+    ));
+    // the chat bridges' webhooks and the files of their messages (src/channels.rs), while channels@webhooks-enabled is on
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::Webhooks,
+        crate::channels::routes(Router::new()),
+    ));
     // XMPP over WebSocket and its file uploads, mounted whatever the XMPP server does: they answer 404 while it is off,
-    // and serve it once it is turned on (plans/Runtime-Config.md RC8)
+    // and serve it once it is turned on (plans/Runtime-Config.md RC8); the WebSocket while its switch is on too (RC9)
     #[cfg(feature = "xmpp")]
-    let app = crate::xmpp::routes(app, &factory);
+    let app = crate::xmpp::routes(app, &state);
     // a host whose root screen refuses the framework's routes (root-screen framework-routes="refuse", a site of its
     // own, plans/Edge-Node2.md §4.2) gets none of the routes above but git, LFS and the CI runner REST; the screens'
     // fallback decides the rest
@@ -396,13 +424,7 @@ pub(crate) async fn listen(
     let link_factory = Arc::clone(&factory);
     let app = app
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible))
-        .with_state(Arc::new(HttpState {
-            factory,
-            shutdown: shutdown_rx.clone(),
-            limits,
-            guard: Arc::clone(&guard),
-            uploads: Arc::default(),
-        }));
+        .with_state(state);
     let web = WebApp {
         allowed_hosts: serve::allowed_hosts_property(),
         ..WebApp::new(app, limits, Arc::clone(&guard))
@@ -430,22 +452,35 @@ pub(crate) async fn listen(
         edge: started.front,
         ..web
     };
-    // gRPC on the HTTPS listener over HTTP/2: the OTLP receiver's and the PASS authority's services, those that are on,
-    // whenever HTTPS can serve (it may be turned on later)
+    // gRPC on the HTTPS listener over HTTP/2 whenever HTTPS can serve (it may be turned on later): the OTLP receiver's
+    // services, which answer as for no such service while its switches are off (plans/Runtime-Config.md §3.8), and the
+    // PASS authority's while its switch was on at the start; its row names those that are on as it starts
     #[cfg(feature = "grpc")]
-    let web_grpc = (tls_config.is_some() && crate::tls::http2_enabled())
-        .then(|| crate::grpc_listen::web_routes(&grpc_factory))
-        .flatten();
+    let web_grpc =
+        (tls_config.is_some() && crate::tls::http2_enabled()).then(|| crate::grpc_listen::web_routes(&grpc_factory));
     #[cfg(feature = "grpc")]
-    let https_grpc = web_grpc.as_ref().map(|(_, names)| names.clone());
+    let https_grpc: Option<GrpcNames> = web_grpc.as_ref().map(|_| {
+        let factory = Arc::clone(&grpc_factory);
+        Arc::new(move || crate::grpc_listen::web_names(&factory)) as GrpcNames
+    });
     #[cfg(not(feature = "grpc"))]
-    let https_grpc: Option<String> = None;
+    let https_grpc: Option<GrpcNames> = None;
+    // a gRPC call reaches the services only while one is on, read for each call; while none is, it goes through the web
+    // protection to the screens' 404 as any request does
+    #[cfg(feature = "grpc")]
+    let grpc_serves: Option<serve::GrpcServes> = web_grpc.as_ref().map(|_| {
+        let factory = Arc::clone(&grpc_factory);
+        let switches = carried::switches(&grpc_factory);
+        let pass = crate::pass_authority::direct_enabled();
+        Arc::new(move || pass || switches.serves(&factory, Carried::OtlpGrpc)) as serve::GrpcServes
+    });
     // a host whose root screen refuses the framework's routes gets no gRPC service either (plans/Edge-Node2.md §4.2)
     #[cfg(feature = "grpc")]
     let web = {
         let factory = Arc::clone(&grpc_factory);
         WebApp {
-            grpc: web_grpc.map(|(routes, _)| routes),
+            grpc: web_grpc,
+            grpc_serves,
             refusing_host: Some(Arc::new(move |host: &str| {
                 moqui_core::screen::info::host_refuses_framework_routes(&factory, host)
             })),
@@ -546,12 +581,12 @@ pub(crate) async fn listen(
         posts,
         in_process: in_process.clone(),
     }));
+    // each carried service's routes are mounted whatever its switch says, and answer while it is on
     crate::startup_report::log(
         &link_factory,
         &format!(
-            "/health, /metrics, /dav, {}{}{}the webapp's servlets",
-            if notws { "/notws, " } else { "" },
-            if termws { "/termws, " } else { "" },
+            "/health, /metrics, /dav, /notws, {}{}the webapp's servlets",
+            if cfg!(feature = "tui") { "/termws, " } else { "" },
             if cfg!(feature = "git") { "/git, " } else { "" },
         ),
         true,
@@ -1927,12 +1962,6 @@ fn pool_stats(factory: &ExecutionContextFactory) -> Option<PoolStats> {
     let facade = factory.entity()?;
     let transactions = facade.transactions_for("moqui.basic.Enumeration").ok()?;
     Some(transactions.stats())
-}
-
-/// Whether the `webroot` webapp's `endpoint` at `path` is on: `enabled` `true` (the default), `false`, or `dev`; any
-/// other value is an error and off (`moqui_core::web::endpoint`).
-fn endpoint_enabled(factory: &ExecutionContextFactory, path: &str) -> bool {
-    moqui_core::web::endpoint::endpoint_on(factory, path, "true")
 }
 
 /// True when `ip` is in `configured` (the webapp's `status-ips`, comma-separated) or is a [`crate::local_peer`]: any in

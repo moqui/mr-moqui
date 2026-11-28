@@ -25,7 +25,9 @@
 //! for 60 seconds. The sign-in is checked again each minute, so a logout closes the socket.
 //!
 //! The endpoint is `<endpoint path="/agentws" enabled="..."/>` of the webroot webapp: `true`, `false`, or `dev`
-//! (the default: on only on a dev instance). The descriptor answers 404 while the socket is off.
+//! (the default: on only on a dev instance), read on each request (`http::carried`, plans/Runtime-Config.md §3.8, which
+//! [`moqui_code::switched_on`] reads for the services too). While it is off the socket and the descriptor answer as a
+//! path the server does not know, and as it turns off the open sockets end.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,12 +54,6 @@ type CoreError = moqui_core::context::Error;
 
 /// How often the sign-in is checked for a logout.
 const SESSION_CHECK: Duration = Duration::from_secs(60);
-
-/// Whether the socket is on: the endpoint's `enabled`, where `dev` (and no value) means on a dev instance only
-/// ([`moqui_code::switched_on`] reads the same for the services).
-pub(crate) fn enabled(factory: &ExecutionContextFactory) -> bool {
-    moqui_code::enabled_on(factory)
-}
 
 /// The open sockets of each user on this node.
 fn open_sockets() -> &'static Mutex<HashMap<String, usize>> {

@@ -22,9 +22,11 @@
 //!
 //! HTTPS is wanted while its switch is on and either a certificate loads (it serves, the self-signed one alone while no
 //! other does) or ACME wants it (it answers the challenges alone until one is there); which of these applies in place,
-//! with no new bind. gRPC builds its routes at each start from the services that are on; the services' own switches
-//! (`telemetry/receiver@grpc-enabled`, `pass-authority@grpc-enabled`) are read but wait for a restart (RC9), so they are
-//! not among its selectors.
+//! with no new bind. gRPC opens while one of its services is on: the OTLP receiver's switches (`telemetry/receiver@enabled`,
+//! `@grpc-enabled`) are among its selectors, and its routes are mounted at each start whatever they say, each call
+//! reading them, so a change of them opens or closes the port only when OTLP is the one service on it
+//! (plans/Runtime-Config.md §3.8, RC9); the PASS authority's (`pass-authority@grpc-enabled`) is read once and waits for
+//! a restart.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -66,6 +68,11 @@ const GRPC_ENABLED: &str = moqui_core::listeners::GRPC_SWITCH.enabled;
 const GRPC_PORT: &str = moqui_core::listeners::GRPC_SWITCH.ports[0];
 #[cfg(feature = "grpc")]
 const GRPC_BIND: &str = "webapp-list/webapp[webroot]@grpc-listen-bind";
+/// The OTLP receiver's switches, whose gRPC services the gRPC listener serves while both are on (§3.8).
+#[cfg(feature = "grpc")]
+const OTLP_ENABLED: &str = moqui_core::listeners::carried::OTLP.selector;
+#[cfg(feature = "grpc")]
+const OTLP_GRPC_ENABLED: &str = moqui_core::listeners::carried::OTLP_GRPC.selector;
 
 /// How long a bind on the axum runtime may take before it is given up (`worker::on_runtime`).
 const BIND_LIMIT: Duration = Duration::from_secs(30);
@@ -535,19 +542,21 @@ impl Listener for Https {
     }
 }
 
-/// Where the gRPC listener binds and what it serves: with the HTTPS listener's TLS while a certificate loads, the
-/// OTLP receiver's routes and the PASS authority's, each when on (`pass` only where its secrets are safe: TLS, a
-/// loopback address, or `grpc-insecure`). A change of any binds it again with its routes built anew.
+/// Where the gRPC listener binds and what it serves: with the HTTPS listener's TLS while a certificate loads, and the
+/// PASS authority's routes when on (`pass` only where its secrets are safe: TLS, a loopback address, or
+/// `grpc-insecure`). A change of any binds it again with its routes built anew. The OTLP receiver's routes are there
+/// always, each call reading its switches (`monitor::grpc::KeyFirst`), so they are not part of the bind: turning OTLP
+/// on or off opens or closes the port only when it is the one service on it, and never drops the PASS authority's
+/// clients (plans/Runtime-Config.md §3.8).
 #[cfg(feature = "grpc")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GrpcBind {
     address: SocketAddr,
     tls: bool,
-    otlp: bool,
     pass: bool,
 }
 
-/// gRPC: the services' switches as the boot read them, which wait for a restart, and its TLS, which follows HTTPS's
+/// gRPC: the PASS authority's switch as the boot read it, which waits for a restart, and its TLS, which follows HTTPS's
 /// switch and a certificate but changes only with its own settings or that switch, so a certificate coming or going
 /// does not bind it again and drop its h2c clients. The self-signed certificate does not count: a gRPC client checks
 /// the certificate it is served, so gRPC stays h2c as it was with none (plans/Runtime-Config.md §3.3).
@@ -558,12 +567,11 @@ pub(crate) struct Grpc {
     tls: std::sync::Mutex<Option<(GrpcSettings, bool)>>,
 }
 
-/// Which of gRPC's services are on, and whether the PASS authority may serve in clear, as the boot read their
-/// switches (restart-class, RC9).
+/// Whether the PASS authority's service is on, and whether it may serve in clear, as the boot read their switches
+/// (restart-class: the RC9 audit left them so); the OTLP receiver's switches are read at each pass.
 #[cfg(feature = "grpc")]
 #[derive(Clone, Copy, Debug)]
 struct GrpcServices {
-    otlp: bool,
     pass: bool,
     /// `pass-authority@grpc-insecure`.
     pass_insecure: bool,
@@ -612,10 +620,17 @@ impl Listener for Grpc {
         true
     }
 
-    /// Its switch, port and address, and `http-bind`, whose address it shares when it names none; the services' own
-    /// switches wait for a restart (RC9).
+    /// Its switch, port and address, `http-bind`, whose address it shares when it names none, and the OTLP receiver's
+    /// switches (§3.8); the PASS authority's waits for a restart.
     fn selectors(&self) -> &'static [&'static str] {
-        &[GRPC_ENABLED, GRPC_PORT, GRPC_BIND, HTTP_BIND]
+        &[
+            GRPC_ENABLED,
+            GRPC_PORT,
+            GRPC_BIND,
+            HTTP_BIND,
+            OTLP_ENABLED,
+            OTLP_GRPC_ENABLED,
+        ]
     }
 
     /// The PASS authority's h2c refusal is logged by the boot's pass only, so it is logged once; a port busy at the
@@ -666,11 +681,10 @@ impl Listener for Grpc {
             web,
         );
         let services = *self.services.get_or_init(|| GrpcServices {
-            otlp: crate::monitor::grpc::enabled(ctx.factory),
             pass: crate::pass_authority::direct_enabled(),
             pass_insecure: setting(ctx, crate::pass_authority::INSECURE_PROPERTY) == "true",
         });
-        let otlp = services.otlp;
+        let otlp = crate::monitor::grpc::enabled_by(&|path, name| setting(ctx, &format!("{path}@{name}")));
         let pass = services.pass && crate::grpc_listen::pass_allowed(address, tls, services.pass_insecure, boot);
         if !otlp && !pass {
             return Wanted::Off(
@@ -684,12 +698,7 @@ impl Listener for Grpc {
             }
         }
         Wanted::On {
-            bind: GrpcBind {
-                address,
-                tls,
-                otlp,
-                pass,
-            },
+            bind: GrpcBind { address, tls, pass },
             in_place: (),
         }
     }
@@ -699,7 +708,9 @@ impl Listener for Grpc {
             return Ok(None);
         };
         let factory = Arc::clone(ctx.factory);
-        let (address, services) = (bind.address, (bind.otlp, bind.pass));
+        // the OTLP receiver's routes are mounted always; whether it is on now only names it on the row
+        let otlp = crate::monitor::grpc::enabled_by(&|path, name| setting(ctx, &format!("{path}@{name}")));
+        let (address, services) = (bind.address, (otlp, bind.pass));
         let tls = web.grpc_tls().filter(|_| bind.tls);
         let encrypted = tls.is_some();
         let (bound, local) = super::worker::on_runtime(web.handle(), BIND_LIMIT, async move {
