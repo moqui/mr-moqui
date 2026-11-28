@@ -1530,6 +1530,12 @@ grid's mousedown in the capture phase and prevents its default), and a row's hei
 `rowFormatter`, as the row resize does). A merged cell (the layout's `merges`, and a block's) is drawn by each of its
 cells as its slice of the box: the anchor's content over the whole box, shifted by the cell's place, reaching a pixel
 into the grid lines inside it; a selection meeting one takes it whole. A cell's text is a text node, never HTML.
+Tabulator moves frozen rows into its header and gives the first the place of the first row below them, so its range
+selection would take that row: a press on a frozen row's cell is the sheet's (the capture-phase mousedown, not passed
+on), which selects the cell (its row's number, the row), outlines it and hides Tabulator's outline until the next press
+below. The grid element's classes are Tabulator's (`tabulator`, `tabulator-ranges`, which its CSS, `DataGrid.css` and
+the selection's outline need) beside the sheet's, set by hand (`m-calc-pointing`): a Vue class binding there would set
+`className` and take Tabulator's away.
 
 ## Mail sign-in popup
 

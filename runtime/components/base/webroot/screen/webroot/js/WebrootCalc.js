@@ -516,6 +516,18 @@
         }.bind(handle);
         return true;
     };
+    /**
+     * The frozen row's cell a press on the table was on: {row, column}, column 0 for the row's number (the whole row);
+     * null for a press elsewhere. Tabulator 6.7 moves frozen rows into its header and gives the first of them the place
+     * of the first row below them, so its range selection takes that row: the sheet picks a frozen cell itself. The row
+     * and column are on the elements, as the sheet's row formatter and cell formatter put them.
+     */
+    calc.frozenAt = (target) => {
+        const cell = target && target.closest ? target.closest(".tabulator-cell") : null;
+        const row = cell && cell.closest(".tabulator-frozen-rows-holder .tabulator-row");
+        if (!row || !row.dataset.calcRow) return null;
+        return { row: Number(row.dataset.calcRow), column: Number(cell.dataset.calcColumn) || 0 };
+    };
     /** The cells of `sheet` the others are on: "row:column" to the colour of whoever is there. */
     calc.peerCells = (peers, sheet) => {
         const cells = new Map();
@@ -589,7 +601,9 @@
             + '<div v-if="suggestions" class="m-calc-suggest shadow-2"><div v-for="(name, index) in suggestions.names" :key="name" class="m-calc-suggest-item"'
             + ' :class="{\'m-calc-suggest-on\': index === suggestionIndex}" @mousedown.prevent="takeSuggestion(name)">{{name}}</div></div>'
             + '</div></div>'
-            + '<div ref="grid" class="m-data-grid m-calc-grid" :class="{\'m-calc-pointing\': pointingOn}" tabindex="0" @keydown="gridKey" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
+            // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
+            // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
+            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
             + '<div class="row items-center no-wrap q-mt-xs">'
             + '<q-tabs dense no-caps inline-label align="left" class="col" :model-value="sheetIndex" @update:model-value="showSheet" @mousedown.capture="tabDown">'
             + '<q-tab v-for="sheet in visibleSheets" :key="sheet.index" :name="sheet.index" :label="sheet.name" :icon="sheet.data ? \'table_rows\' : undefined">'
@@ -692,14 +706,16 @@
                 this.build(); this.connect();
             },
             // a scratch workbook saved is the document's room, under a new id
-            "room.roomId"() { this.connect(); }
+            "room.roomId"() { this.connect(); },
+            // the grid's class while a reference is pointed at, beside Tabulator's own classes
+            pointingOn(on) { if (this.$refs.grid) this.$refs.grid.classList.toggle("m-calc-pointing", !!on); }
         },
         created() {
             this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
             this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
-            this.pointing = null; this.reselect = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
+            this.pointing = null; this.reselect = null; this.frozenPick = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
             this.clientId = "calc-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
         },
         mounted() {
@@ -826,6 +842,8 @@
                 this.boxes = (sheet.merges || []).slice(); this.boxKeys = new Set(this.boxes.map((box) => box.row + ":" + box.column));
                 this.widthsBuilt = [];
                 for (let c = 1; c <= columnCount; c++) this.widthsBuilt.push(Math.max(30, Number((sheet.widths || [])[c - 1]) || 90));
+                // a frozen row's cell picked on another table is not this one's
+                this.frozenPick = null; element.classList.remove("m-calc-frozen-pick");
                 const formatter = (cell) => {
                     const row = cell.getRow().getData().id, column = cell.getColumn().getDefinition().calcColumn;
                     const cells = vm.rows().get(row);
@@ -835,6 +853,10 @@
                     // another's place: an outline in their colour
                     const peer = vm.peerMap.get(row + ":" + column);
                     element.style.boxShadow = peer ? "inset 0 0 0 2px " + peer : "";
+                    // the column, for a press on a frozen row (calc.frozenAt), and the frozen cell picked
+                    element.dataset.calcColumn = column;
+                    const picked = vm.frozenPick;
+                    element.classList.toggle("m-calc-picked", !!picked && row >= picked.row && row <= picked.lastRow && column >= picked.column && column <= picked.lastColumn);
                     const box = vm.boxes.length ? calc.boxAt(vm.boxes, row, column) : null;
                     element.classList.toggle("m-calc-merged", !!box);
                     return box ? vm.boxSlice(box, row, column) : calc.cellNode(found);
@@ -853,8 +875,11 @@
                 for (let r = 0; r < rowCount; r++) data[r] = { id: r + 1 };
                 this.table = new root.Tabulator(element, { data, columns, index: "id", height: this.height, layout: "fitData", placeholder: "",
                     frozenRows: Number(sheet.frozenRows || 0), columnDefaults: { tooltip: false }, editTriggerEvent: "dblclick",
+                    // calcColumn is the sheet's own column option, which Tabulator does not know
+                    debugInvalidOptions: false,
                     // a row's own height, after Tabulator measured it; a row is resized by dragging its lower edge
-                    rowFormatter: (row) => calc.setRowHeight(row, vm.heights.get(row.getData().id)), resizableRows: this.editable,
+                    // and its number on its element, for a press on a frozen row (calc.frozenAt)
+                    rowFormatter: (row) => { row.getElement().dataset.calcRow = row.getData().id; calc.setRowHeight(row, vm.heights.get(row.getData().id)); }, resizableRows: this.editable,
                     selectableRange: 1, selectableRangeColumns: true, selectableRangeRows: true, selectableRangeClearCells: false, selectableRangeFill: cellEdits,
                     // a table built while pointing (another sheet chosen) leaves the focus in the formula bar
                     selectableRangeAutoFocus: !this.pointing,
@@ -940,6 +965,10 @@
                 const columnOf = (cell) => (cell.getColumn ? cell.getColumn().getDefinition() : cell.column.definition).calcColumn || 1;
                 const next = { row: Math.min(rowOf(bounds.start), rowOf(bounds.end)), column: Math.min(columnOf(bounds.start), columnOf(bounds.end)),
                     lastRow: Math.max(rowOf(bounds.start), rowOf(bounds.end)), lastColumn: Math.max(columnOf(bounds.start), columnOf(bounds.end)) };
+                this.select(next);
+            },
+            // the selection is `next` (row, column, lastRow, lastColumn): Tabulator's range, or a frozen row's cell
+            select(next) {
                 if (this.pointing) { this.pointAt(next); return; }
                 // a merged cell is selected whole, its anchor the cell typed into
                 if (this.boxes && this.boxes.length) Object.assign(next, calc.expandToMerges(next, this.boxes));
@@ -1014,17 +1043,50 @@
             // the grid pressed (in the capture phase, before Tabulator): a pointing press keeps the bar's focus and pins the
             // cell typed into, and the range Tabulator then selects is put into the bar
             pointDown(event) {
+                // a frozen row is in the table's header, where Tabulator's selection would take the row below it: the
+                // sheet selects its cell itself, and Tabulator is not given the press
+                const frozen = calc.frozenAt(event.target);
+                if (frozen) event.stopPropagation(); else this.unpickFrozen();
                 const place = this.pointPlace();
                 if (!place) {
                     // a press elsewhere than at an operator ends the formula as Enter does; on another sheet than the
                     // cell's, which is shown again, the press goes no further
-                    if (!this.pointing) return;
-                    if (this.pointing.sheet !== this.sheetIndex) { event.preventDefault(); event.stopPropagation(); }
-                    this.commitBar();
+                    if (this.pointing) {
+                        const other = this.pointing.sheet !== this.sheetIndex;
+                        if (other) { event.preventDefault(); event.stopPropagation(); }
+                        this.commitBar();
+                        if (other) return;
+                    }
+                    if (frozen) this.pickFrozen(frozen);
                     return;
                 }
                 event.preventDefault();
                 this.startPointing(place, true);
+                if (frozen) this.pickFrozen(frozen);
+            },
+            // a frozen row's cell selected (calc.frozenAt): outlined by the sheet, Tabulator's outline hidden meanwhile
+            pickFrozen(at) {
+                const next = { row: at.row, column: at.column || 1, lastRow: at.row, lastColumn: at.column || this.columnCount || 1 };
+                if (!this.pointing) { this.frozenPick = next; this.markFrozen(); }
+                this.select(next);
+            },
+            unpickFrozen() {
+                if (!this.frozenPick) return;
+                this.frozenPick = null; this.markFrozen();
+                // the press goes on to Tabulator, which selects its cell; a range it does not change is read again
+                setTimeout(() => { try { const range = this.table && this.table.getRanges()[0]; if (range && !this.frozenPick) this.rangeChanged(range); } catch (_) { /* rebuilt */ } }, 0);
+            },
+            // the grid's class while a frozen cell is picked, and its rows drawn again for the cell's outline
+            markFrozen() {
+                const grid = this.$refs.grid, table = this.table, picked = this.frozenPick;
+                if (grid) grid.classList.toggle("m-calc-frozen-pick", !!picked);
+                if (!table) return;
+                // Tabulator's highlights of its range give way to the picked cell's column (it draws them again on its next selection)
+                if (picked && grid) {
+                    for (const element of grid.querySelectorAll(".tabulator-range-highlight, .tabulator-range-selected")) element.classList.remove("tabulator-range-highlight", "tabulator-range-selected");
+                    for (let c = picked.column; c <= picked.lastColumn; c++) { try { const column = table.getColumn("c" + c); if (column) column.getElement().classList.add("tabulator-range-highlight"); } catch (_) { /* no column */ } }
+                }
+                for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { try { const row = table.getRow(r); if (row) row.reformat(); } catch (_) { /* not a row */ } }
             },
             // a sheet's tab pressed while pointing: the bar keeps its focus, and the sheet chosen is pointed into
             tabDown(event) {
@@ -1066,6 +1128,8 @@
                 const at = this.reselect, table = this.table;
                 this.reselect = null;
                 if (!at || !table) return;
+                // a frozen row's cell is picked by the sheet: Tabulator's range would take the row below it
+                if (at.row <= Number((this.sheet() || {}).frozenRows || 0)) { this.pickFrozen(at); return; }
                 try {
                     const row = table.getRow(at.row), cell = row && row.getCell("c" + at.column);
                     if (cell) table.addRange(cell, cell);

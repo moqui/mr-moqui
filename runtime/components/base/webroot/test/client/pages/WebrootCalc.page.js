@@ -342,3 +342,73 @@ test("a fill handle not taken over is taken away", async () => {
     } finally { done(); }
 });
 
+/** Until `check()` is true, at most a second and a half. */
+async function until(check, what) {
+    for (let at = 0; at < 75 && !check(); at++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(check(), what);
+}
+/**
+ * The sheet component mounted on `sheet` (of a room's layout), its cells answered from `texts` ("row:column" to a text,
+ * a number when it is one), with no server: what moqui.request and the shell's loaders answer here. The table built
+ * and its rows loaded; `done` takes it away.
+ */
+async function mountSheet(sheet, texts) {
+    const element = document.createElement("div");
+    document.body.appendChild(element);
+    const own = { request: moqui.request, loadScript: moqui.loadScript, loadStylesheet: moqui.loadStylesheet };
+    moqui.loadScript = () => Promise.resolve();
+    moqui.loadStylesheet = () => null;
+    moqui.request = (url, options) => {
+        const p = (options && options.params) || {};
+        if (url !== "cells") return Promise.resolve({ json: {} });
+        const row = Number(p.row), height = Number(p.height), width = Number(p.width), out = [];
+        for (const [key, text] of Object.entries(texts || {})) {
+            const [r, c] = key.split(":").map(Number);
+            if (r >= row && r < row + height && c <= width) out.push({ row: r, column: c, text: String(text), cell_type: typeof text === "number" ? 1 : 2 });
+        }
+        return Promise.resolve({ json: { row, column: 1, width, height, styles: [], style_indices: [], texts: out } });
+    };
+    const room = { roomId: "r1", seq: 1, sheets: [Object.assign({ index: 0, name: "Sheet1", rows: 20, columns: 6, widths: [90, 90, 90, 90, 90, 90] }, sheet)], charts: [] };
+    const app = Vue.createApp({ render() { return Vue.h(calc.sheet, { ref: "sheet", room, cellsUrl: "cells", editUrl: "edit", height: "300px" }); } });
+    app.config.globalProperties.$q = { dark: { isActive: false } };
+    app.config.warnHandler = () => null;
+    const vm = app.mount(element).$refs.sheet;
+    await until(() => vm.table && vm.table.initialized && vm.rows().size > 0, "the sheet's table is built and its rows loaded");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { vm, grid: vm.$refs.grid, cell: (r, c) => vm.table.getRow(r).getCell("c" + c).getElement(),
+        done: () => { app.unmount(); element.remove(); Object.assign(moqui, own); } };
+}
+const press = (element) => { for (const type of ["mousedown", "mouseup", "click"]) element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "mousedown" ? 1 : 0 })); };
+
+test("pointing on and off keeps Tabulator's own classes on the grid, which its CSS and the selection's outline hang on", async () => {
+    const { vm, grid, done } = await mountSheet({}, { "1:1": "a" });
+    try {
+        const classes = () => ["tabulator", "tabulator-ranges", "m-calc-pointing"].filter((name) => grid.classList.contains(name));
+        assert.deepEqual(classes(), ["tabulator", "tabulator-ranges"]);
+        vm.startPointing({ from: 1, to: 1 }, true);
+        await Vue.nextTick();
+        assert.deepEqual(classes(), ["tabulator", "tabulator-ranges", "m-calc-pointing"]);
+        vm.endPointing();
+        await Vue.nextTick();
+        assert.deepEqual(classes(), ["tabulator", "tabulator-ranges"]);
+        assert.equal(getComputedStyle(grid.querySelector(".tabulator-range-overlay")).position, "absolute", "the outline is laid over the cells");
+    } finally { done(); }
+});
+
+test("a frozen row's cell is selected itself, not the row below it, and outlined by the sheet", async () => {
+    const { vm, grid, cell, done } = await mountSheet({ frozenRows: 1 }, { "1:1": "name", "1:2": "amount", "2:1": "a", "3:1": "b" });
+    try {
+        assert.ok(cell(1, 2).closest(".tabulator-frozen-rows-holder"), "Tabulator moved the frozen row into its header");
+        assert.deepEqual(calc.frozenAt(cell(1, 2)), { row: 1, column: 2 });
+        assert.equal(calc.frozenAt(cell(3, 1)), null);
+        press(cell(1, 2));
+        assert.deepEqual(vm.active, { row: 1, column: 2, lastRow: 1, lastColumn: 2 });
+        assert.ok(cell(1, 2).classList.contains("m-calc-picked") && grid.classList.contains("m-calc-frozen-pick"));
+        assert.equal(getComputedStyle(grid.querySelector(".tabulator-range-overlay")).display, "none", "Tabulator's outline, on another cell, is hidden");
+        // a cell below: Tabulator's selection again
+        press(cell(3, 1));
+        await until(() => vm.active.row === 3, "the cell pressed is selected");
+        assert.ok(!grid.querySelector(".m-calc-picked") && !grid.classList.contains("m-calc-frozen-pick"));
+        assert.deepEqual([vm.active.row, vm.active.column], [3, 1]);
+    } finally { done(); }
+});
