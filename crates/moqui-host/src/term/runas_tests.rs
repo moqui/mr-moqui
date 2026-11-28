@@ -123,7 +123,10 @@ fn the_spec_rides_in_the_arguments_and_the_environment_is_the_accounts() {
         setup.contains("!use_pty") && setup.contains("server = moqui"),
         "{setup}"
     );
-    assert!(!setup.contains("install -o root"), "a safe binary needs no copy: {setup}");
+    assert!(
+        !setup.contains("install -o root"),
+        "a safe binary needs no copy: {setup}"
+    );
     // a binary in the server's own directory: a copy only root can change, named in the conf and in the sudoers line
     let setup = setup_text("moqui", "/opt/moqui/moqui", Some("/opt/moqui is not root's"));
     assert!(

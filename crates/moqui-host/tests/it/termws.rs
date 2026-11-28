@@ -338,7 +338,7 @@ impl Page {
         self.attach_query(&format!("session={id}&observe=1"), None)
     }
 
-    /// Attach to a thread terminal asking to start it again when its program ended (plans/Terminal-Fancy2.md §4.7).
+    /// Attach to a thread terminal asking to start it again when its program ended (plans/archive/Terminal-Fancy2.md §4.7).
     pub(crate) fn attach_restart(&self, id: &str) -> Ws {
         let uri: tungstenite::http::Uri = format!("ws://{}/termws?session={id}", self.address).parse().unwrap();
         let request = ClientRequestBuilder::new(uri)
@@ -768,7 +768,7 @@ const DRIVE_TRANSITIONS: &str = r#"<screen-extend>
 </screen-extend>
 "#;
 
-/// Sessions driven by a program (plans/Terminal-Fancy2.md §4.3): a shell typed into, waited on and read as text through
+/// Sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3): a shell typed into, waited on and read as text through
 /// the services, by its user; and through the REST by the session's own token from inside it, which reaches the user's
 /// shells and nothing with a wrong token. Another user's session answers as one that does not exist.
 #[test]
@@ -806,6 +806,12 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
 
+    // the first prompt first: keys typed before it are echoed ahead of it, and the output then follows the prompt
+    let prompted = page.call(
+        "wait",
+        Some(serde_json::json!({"sessionId": id, "pattern": "^\\$\\s*$", "timeoutSeconds": 10})),
+    );
+    assert_eq!(prompted["matched"], "pattern", "{prompted}");
     let sent = page.call(
         "send",
         Some(serde_json::json!({"sessionId": id, "text": "echo drive-$((4+5))", "keys": "Enter"})),
@@ -884,7 +890,7 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
 }
 
-/// Viewers and sharing (plans/Terminal-Fancy2.md §4.4): another user sees a shell only once its owner shares it, then
+/// Viewers and sharing (plans/archive/Terminal-Fancy2.md §4.4): another user sees a shell only once its owner shares it, then
 /// watches it beside the window that types, and what they type is dropped; typing in it is refused to a user without
 /// TERMINAL_HOST; the owner's own second window may only watch; and a revoked share closes the user's window.
 #[test]
@@ -992,7 +998,7 @@ fn a_shared_shell_is_watched_beside_its_writer_and_its_share_revoked() {
     writer.send(Message::Binary(b"exit\r".to_vec().into())).unwrap();
 }
 
-/// Recording forced by the conf (plans/Terminal-Fancy2.md §4.5, D2): every host session is recorded from its start, its
+/// Recording forced by the conf (plans/archive/Terminal-Fancy2.md §4.5, D2): every host session is recorded from its start, its
 /// owner cannot stop it, the file has its output and never what was typed beyond the echo, and nobody else plays it.
 #[test]
 fn a_forced_recording_cannot_be_stopped_and_plays_for_its_owner_alone() {
@@ -1084,7 +1090,7 @@ fn terminal_service(
     )
 }
 
-/// OS accounts (plans/Terminal-Fancy2.md §4.6): with run-as="person", a user with no account is refused host sessions;
+/// OS accounts (plans/archive/Terminal-Fancy2.md §4.6): with run-as="person", a user with no account is refused host sessions;
 /// only an administrator with TERMINAL_HOST names one, and naming one again replaces it.
 #[test]
 fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_one() {
@@ -1143,7 +1149,7 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
 }
 
-/// A host session as another OS account, live (plans/Terminal-Fancy2.md §4.6): on a Linux server set up for it (a
+/// A host session as another OS account, live (plans/archive/Terminal-Fancy2.md §4.6): on a Linux server set up for it (a
 /// root-owned copy of the moqui binary that MOQUI_RUNAS_TEST_EXEC names, its sudoers line from `moqui term-exec
 /// --print-setup`, and /etc/moqui/run-as.conf allowing the account MOQUI_RUNAS_TEST_ACCOUNT names), the program runs as
 /// that account, with its environment and in its home, and nothing of it is left once the session is ended.
@@ -1300,7 +1306,7 @@ impl moqui_core::terminal::ThreadTerminalPolicy for TestThreadPolicy {
     }
 }
 
-/// The thread kind (plans/Terminal-Fancy2.md §4.7): not available with no policy; under one, opened idempotently by its
+/// The thread kind (plans/archive/Terminal-Fancy2.md §4.7): not available with no policy; under one, opened idempotently by its
 /// conversation and client id, refused where the policy says no, started again after its program ended with its
 /// history first, cleared, and 1000 columns wide at most.
 #[test]
@@ -1447,7 +1453,7 @@ fn a_host_session_outlives_a_restart_of_the_server() {
         .unwrap();
     read_messages_until(&mut socket, "before-42").unwrap();
     assert_eq!(page.call("options", None)["options"]["hostSessionsOutliveServer"], true);
-    // recorded from here (plans/Terminal-Fancy2.md §4.5): the holder writes it, so the restart loses nothing of it
+    // recorded from here (plans/archive/Terminal-Fancy2.md §4.5): the holder writes it, so the restart loses nothing of it
     let recorded = page.call("rename", Some(serde_json::json!({"sessionId": id, "record": "Y"})));
     assert_eq!(recorded["session"]["recording"], true, "{recorded}");
     socket
@@ -1899,7 +1905,7 @@ impl Page {
     }
 }
 
-/// The dev tools' `terminal` tool (plans/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
+/// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with
 /// a card that names the session; approved, the run types and waits there with no other card; another session asks
 /// again, and refused it is not read; ending a session asks though it was approved; and a new run asks again.
 #[cfg(feature = "devtools")]
