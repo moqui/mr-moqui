@@ -356,11 +356,52 @@
                 return () => { const i = mediaListeners.indexOf(fn); if (i >= 0) mediaListeners.splice(i, 1); };
             }
         });
+        // the web links opened with the app (src/links.rs: a build with link hosts, "Open with" or "Share"): on(fn)
+        // calls fn with each link's URL, the ones that came before the page too; the page opens them itself. The app
+        // keeps a link until the page says it is done with it, so a page that loads again before then takes it again;
+        // one page gives a link once until the app forgot it.
+        const linkListeners = [];
+        const linksGiven = new Set();
+        let linksAsking = false, linksAgain = false;
+        const takeLinks = () => {
+            if (!linkListeners.length) return;
+            if (linksAsking) { linksAgain = true; return; }
+            linksAsking = true;
+            ask("opened_links", { done: [] }).then((list) => {
+                const fresh = (Array.isArray(list) ? list : []).map(String).filter((url) => !linksGiven.has(url));
+                // a listener may give a promise: the link is done when it settles (a page that loads again before
+                // then takes the link again)
+                const opening = [];
+                fresh.forEach((url) => {
+                    linksGiven.add(url);
+                    linkListeners.slice().forEach((fn) => {
+                        try { opening.push(fn(url)); } catch (err) { console.error("moquiDesktop links listener failed", err); }
+                    });
+                });
+                if (!fresh.length) return null;
+                // done: the app forgets them, and the same link shared again later is given again
+                return Promise.allSettled(opening)
+                    .then(() => ask("opened_links", { done: fresh }))
+                    .then(() => fresh.forEach((url) => linksGiven.delete(url)));
+            }).catch(() => {}).then(() => {
+                linksAsking = false;
+                if (linksAgain) { linksAgain = false; takeLinks(); }
+            });
+        };
+        Object.defineProperty(window, "__moquiOpenedLink", { configurable: false, writable: false, value: takeLinks });
+        const links = Object.freeze({
+            on: (fn) => {
+                if (typeof fn !== "function") return () => {};
+                linkListeners.push(fn);
+                takeLinks();
+                return () => { const i = linkListeners.indexOf(fn); if (i >= 0) linkListeners.splice(i, 1); };
+            }
+        });
         // the media relay (src/media.rs): the URL a media element of this page plays for a stream on one of the media
         // hosts the account's server publishes, so the app asks the host for bounded ranges (full speed) for it
         const mediaRelay = (url) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || ""));
         // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/Comms-Messaging.md §7.2 rule 7)
-        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, pushDelivers: true, location,
+        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),

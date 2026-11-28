@@ -72,6 +72,7 @@
     "allow-location-share-status",
     "allow-web-request",
     "allow-media-session",
-    "allow-fullscreen-orientation"
+    "allow-fullscreen-orientation",
+    "allow-opened-links"
   ]
 }
