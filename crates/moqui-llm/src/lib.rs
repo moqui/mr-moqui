@@ -199,7 +199,7 @@ impl LlmFacade {
     /// empty reply, a reply that does not fit the schema).
     pub fn complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<Completion, Error> {
         let prepared = self.prepare_complete(facade, ask)?;
-        self.run_complete(facade, ask, prepared, None)
+        self.run_complete(facade, ask, prepared, None, None)
     }
 
     /// The checks and the request of a [`Self::complete`], before the model is called: the user, the model, the quota
@@ -279,7 +279,9 @@ impl LlmFacade {
     /// The model call of a prepared [`Self::complete`]. With `on_text`, it is called on this thread with the whole text
     /// so far each time the model sends more of it; an attempt that starts again (a retry, the nudge of an empty reply,
     /// the re-ask of a reply that does not follow the schema) starts the text again. When `on_text` returns false the
-    /// call stops: the completion is the text so far, with finish `canceled` and no `json`.
+    /// call stops: the completion is the text so far, with finish `canceled` and no `json`. With `lend`, the steps of
+    /// the call that reach entities run inside it ([`provider::CallOptions::lend`]), for a caller that calls back on a
+    /// script engine and must lend it for those.
     ///
     /// # Errors
     ///
@@ -290,6 +292,7 @@ impl LlmFacade {
         ask: &CompleteRequest,
         prepared: PreparedComplete,
         on_text: Option<&mut dyn FnMut(&str) -> bool>,
+        lend: Option<provider::LendHook<'_>>,
     ) -> Result<Completion, Error> {
         let PreparedComplete {
             target,
@@ -325,6 +328,16 @@ impl LlmFacade {
         options.quota = Some("api");
         options.allow_in_transaction = ask.allow_in_transaction;
         options.recorder = Some(Recorder { llm: self, facade });
+        // the caller's hook behind one of this call's own, as the sink is
+        let lending = lend.is_some();
+        let mut lend = lend;
+        let mut lent = |step: &mut dyn FnMut()| match lend.as_mut() {
+            Some(lend) => lend(step),
+            None => step(),
+        };
+        if lending {
+            options.lend = Some(&mut lent);
+        }
         let mut reply = provider::call(&target, &request, &mut options);
         let mut usage = reply.usage;
         let mut call_ids = reply.call_ids.clone();

@@ -227,9 +227,9 @@ fn complete(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.llm.stream(options, onText)`: [`complete`] with `onText` called with the text so far as it comes. A leaf, so it
-/// can call back: the checks before the call (the model, the quota, which may run nested scripts) run with the engine
-/// lent, then the call runs and calls back on this thread. A callback that throws stops the call, and the error is
-/// thrown.
+/// can call back: what reaches entities, and so may run nested scripts, runs with the engine lent (the checks before
+/// the call, and each attempt's quota admission and `LlmCall` row), and the call runs and calls back on this thread
+/// between them. A callback that throws stops the call, and the error is thrown.
 fn stream(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ask = complete_request(call, "stream")?;
     let (factory, facade) = (factory()?, entity()?);
@@ -241,8 +241,10 @@ fn stream(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .ok_or_else(|| HostError::message("ec.llm.stream did not prepare the call"))?
         .map_err(HostError::Lib)?;
     let mut failed = None;
-    let ops = &mut *call.ops;
-    let mut on_text = |text: &str| match ops.call_back(0, vec![Value::String(text.to_string())]) {
+    let mut lend_failed = None;
+    // the callback and the lend share the engine's operations, one at a time: a callback never runs inside a lend
+    let ops = std::cell::RefCell::new(&mut *call.ops);
+    let mut on_text = |text: &str| match ops.borrow_mut().call_back(0, vec![Value::String(text.to_string())]) {
         Ok(Value::Bool(false)) => false,
         Ok(_) => true,
         Err(error) => {
@@ -250,8 +252,13 @@ fn stream(call: &mut Call<'_>) -> Result<Ret, HostError> {
             false
         }
     };
-    let completion = llm.run_complete(&facade, &ask, prepared, Some(&mut on_text));
-    if let Some(error) = failed {
+    let mut lend = |step: &mut dyn FnMut()| {
+        if let Err(error) = ops.borrow_mut().lend(step) {
+            lend_failed.get_or_insert(error);
+        }
+    };
+    let completion = llm.run_complete(&facade, &ask, prepared, Some(&mut on_text), Some(&mut lend));
+    if let Some(error) = failed.or(lend_failed) {
         return Err(error);
     }
     Ok(Ret::Value(completion_value(completion.map_err(HostError::Lib)?)))
