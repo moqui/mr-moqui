@@ -243,6 +243,15 @@ test("annotations map to chart positions while out-of-range markers stay outside
     assert.equal(markers[0].end, 2);
     assert.equal(report.chart(frame, { annotations }).plugins[0].id, "moquiAnnotations");
 });
+test("a panel counts its annotations in the singular for one (CG7.3)", async () => {
+    const frame = { fields: [{ name: "time", type: "time", values: [1000, 2000] }, { name: "requests", type: "number", values: [1, 2] }] };
+    for (const [annotations, summary] of [[[{ time: 1000, text: "Deployment" }], "1 annotation"], [[{ time: 1000, text: "a" }, { time: 2000, text: "b" }], "2 annotations"]]) {
+        const target = document.createElement("div"); document.body.appendChild(target);
+        const app = Vue.createApp(moqui.qvtComponents["m-report-panel"], { frame, panel: { title: "Requests", visualization: "table", annotations } });
+        try { app.mount(target); await Vue.nextTick(); assert.equal(target.querySelector("details summary").textContent, summary); }
+        finally { app.unmount(); target.remove(); }
+    }
+});
 test("panel export keeps exact range and variables and decodes server XLSX bytes", async () => {
     const target=document.createElement('div');document.body.appendChild(target);
     const previousFetch=window.fetch,previousCreate=URL.createObjectURL,previousRevoke=URL.revokeObjectURL,previousClick=HTMLAnchorElement.prototype.click;
@@ -894,6 +903,31 @@ test('table footers total all the data and sparkline cells draw their series',as
     assert.equal(report.reduce([1,null,3],'mean'),2);assert.equal(report.reduce([1,2,3,4],'p50'),2.5);assert.equal(report.reduce([],'sum'),null);assert.equal(report.reduce([null,4,null],'last'),4);
     assert.equal(report.sparklineCell({name:'trend',cellDisplay:'sparkline'},[1,2]).length,2);assert.equal(report.sparklineCell({name:'sparkline',cellDisplay:'text'},'[1]'),null);assert.equal(report.sparklineValues('[1,"x"]'),null);
     assert.deepEqual(report.footerRows([{name:'n',type:'number',values:[1]}],{totals:{n:7}})[0].values,[7]);
+});
+test('a CalcGrid range shows its numbers as their cells format them in a table, its total and a stat (CG7.2)',async()=>{
+    const frame={fields:[{name:'region',type:'string',values:['EU','US']},{name:'share',type:'number',values:[0.25,0.5],config:{texts:['25%','50%'],decimals:0,unit:'percentunit'}}]};
+    assert.equal(report.cellText(0.5,frame.fields[1],1),'50%');assert.equal(report.cellText(null,frame.fields[1],1),'—');
+    assert.equal(report.format(0.125,{type:'number',unit:'percentunit',decimals:1}),'12.5%');
+    const mount=async panel=>{const target=document.createElement('div');document.body.appendChild(target);const app=Vue.createApp(moqui.qvtComponents['m-report-panel'],{frame,panel});app.mount(target);await Vue.nextTick();return {target,app};};
+    const table=await mount({title:'Shares',visualization:'table',footer:{calculations:['sum']}});
+    try {
+        assert.deepEqual(Array.from(table.target.querySelectorAll('tbody tr')).map(row=>row.children[1].textContent),['25%','50%']);
+        assert.equal(table.target.querySelector('tfoot tr').children[1].textContent,'75%');
+    } finally {table.app.unmount();table.target.remove();}
+    const stat=await mount({title:'Share',visualization:'stat'});
+    try {assert.equal(stat.target.querySelector('.m-report-stat-series .text-h4').textContent,'50%');}
+    finally {stat.app.unmount();stat.target.remove();}
+    // a gauge's meter is of the percent, out of 100
+    const gauge=await mount({title:'Share',visualization:'gauge'});
+    try {assert.equal(gauge.target.querySelector('meter').getAttribute('value'),'50');}
+    finally {gauge.app.unmount();gauge.target.remove();}
+    // the panel's mappings, and its own unit or decimals, come before a row's text
+    const share={name:'share',type:'number',values:[0.25,0.5],config:{texts:['a quarter','a half'],decimals:0,unit:'percentunit'}};
+    assert.equal(report.cellText(0.25,share,0),'a quarter');
+    assert.equal(report.cellText(0.5,Object.assign({},share,{mappings:[{value:0.5,text:'half'}]}),1),'half');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{mappings:[{value:0.5,text:'half'}]}),0),'a quarter');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{decimals:1}),0),'25%');
+    assert.equal(report.cellText(0.25,Object.assign({},share,{unit:'percent'}),0),'25%');
 });
 test('text panels substitute dashboard variables as escaped text',async()=>{
     assert.equal(report.substituteVariables('Orders for ${customer} in $region, ${missing} and $5',{customer:'**Acme** <b>',region:['EU','US']}),'Orders for \\*\\*Acme\\*\\* \\<b\\> in EU, US, ${missing} and $5');

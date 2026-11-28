@@ -40,13 +40,14 @@
         const count = fields.reduce((n, field) => Math.max(n, (field.values || []).length), 0);
         return Array.from({ length: count }, (_, at) => fields.map((field) => (field.values || [])[at] ?? null));
     };
+    // The value mapping of a field's config (a panel's mappings) that `value` matches: an exact value, or a range.
+    report.mapping = (value, config) => (config.mappings || []).find((mapping) => (mapping.value !== undefined && String(mapping.value) === String(value)) ||
+        (finite(value) && mapping.from !== undefined && Number(value) >= mapping.from && Number(value) <= mapping.to));
     report.format = (value, field) => {
         const config = Object.assign({}, field || {}, field && field.config || {});
         if (value === null || value === undefined) return config.noValue || "—";
-        for (const mapping of config.mappings || []) {
-            if ((mapping.value !== undefined && String(mapping.value) === String(value)) ||
-                    (finite(value) && mapping.from !== undefined && Number(value) >= mapping.from && Number(value) <= mapping.to)) return mapping.text;
-        }
+        const mapping = report.mapping(value, config);
+        if (mapping) return mapping.text;
         if (config.type === "time" || config.kind === "time") {
             const date = new Date(/^\d+$/.test(String(value)) ? Number(value) : value);
             return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
@@ -57,6 +58,7 @@
         else if (config.unit === "s") suffix = " s";
         else if (config.unit === "ms") suffix = " ms";
         else if (config.unit === "percent" || config.unit === "%") suffix = "%";
+        else if (config.unit === "percentunit") { n *= 100; suffix = "%"; }
         else if (config.unit === "bytes") {
             const units = [" B", " KiB", " MiB", " GiB", " TiB"];
             let at = 0;
@@ -133,9 +135,13 @@
     };
 
     report.isMetadata=(field,role)=>["partial","__subtotal","__level"].includes(field.name) || !role && !field.role && !field.config?.role && !field.config?.bucket && (field.type || field.kind)==='boolean' && /^(?:missing|other)(?:\.\d+)?$/.test(field.name);
-    // A cell's text: a bucket's label, else the value formatted, in its row's own unit when the field has one per row (the
-    // server's `units`, from a dataset field's unitField such as currencyUomId).
+    // A cell's text: a bucket's label, else the row's own text when the field has one per row (the server's `texts`, a
+    // CalcGrid range's cells as their number formats show them) and the panel neither maps the value nor sets the field's
+    // unit or decimals, else the value formatted, in its row's own unit when the field has one per row (the server's
+    // `units`, from a dataset field's unitField such as currencyUomId).
     report.cellText=(value,field,row)=>{const config=field && field.config || {},bucket=config.bucket;if(bucket && bucket.labels && bucket.labels[row]!=null)return String(bucket.labels[row]);
+        const texts=config.texts,own=field && (field.unit ?? config.unit)===config.unit && (field.decimals ?? config.decimals)===config.decimals;
+        if(own && value!=null && Array.isArray(texts) && typeof texts[row]==='string' && !report.mapping(value,Object.assign({},config,field)))return texts[row];
         const units=config.units || field && field.units,unit=Array.isArray(units)?units[row]:null;
         return report.format(value,unit?Object.assign({},field,{unit,config:Object.assign({},config,{unit})}):field);};
     report.bucketPill=(frame,panel,fieldIndex,rowIndex,negated)=>{
@@ -1605,9 +1611,9 @@
                 content = h("div", { class: "q-pa-md" }, [!series.length?h('p',{role:'status'},'No numeric metrics in this frame.'):null,...series.slice(0,50).map((dataset,index)=>{
                     let latest=dataset._reportRows.length-1;while(latest>=0 && dataset._reportRows[latest]==null)latest--;
                     const sourceRow=latest>=0?dataset._reportRows[latest]:null,value=latest>=0?dataset.data[latest]:null,field=Object.assign({},dataset._reportField,dataset._reportField.config || {}),previous=sourceRow!=null && previousAt>=0?rows[sourceRow][previousAt]:null;
-                    return h('div',{class:'m-report-stat-series q-mb-md',key:index,'data-report-series':dataset.label},[h('div',{class:'text-subtitle2'},dataset.label),h('div',{class:'text-h4',style:{color:report.thresholdColor(value,field)}},report.format(value,field)),
+                    return h('div',{class:'m-report-stat-series q-mb-md',key:index,'data-report-series':dataset.label},[h('div',{class:'text-subtitle2'},dataset.label),h('div',{class:'text-h4',style:{color:report.thresholdColor(value,field)}},report.cellText(value,dataset._reportField,sourceRow)),
                         finite(previous) && Number(previous)!==0 && finite(value)?h('p',((Number(value)-Number(previous))/Math.abs(Number(previous))*100).toFixed(1)+'% from previous period'):null,
-                        visual!=='stat'?(finite(value)?h('meter',{min:field.min??0,max:field.max??100,value,style:{width:'100%'},'aria-label':dataset.label}):null):
+                        visual!=='stat'?(finite(value)?h('meter',{min:field.min??0,max:field.max??100,value:field.unit==='percentunit'?Number(value)*100:value,style:{width:'100%'},'aria-label':dataset.label}):null):
                             h('svg',{viewBox:'0 0 100 24',height:'36',width:'100%',role:'img','aria-label':'Recent values for '+dataset.label},[h('path',{d:report.sparkline(dataset.data),fill:'none',stroke:'var(--q-primary)','stroke-width':'1'})])]);
                 }),series.length>50?h('p',{role:'status'},'Showing 50 of '+series.length+' series. Narrow the query to inspect the remaining series.'):null]);
             } else if (["timeSeries", "timeseries", "line", "area", "bar", "pie", "donut"].includes(visual)) {
@@ -1710,7 +1716,7 @@
             }
             const annotations = (this.panel.annotations || []).slice(0, 200);
             return h("section", { class: "m-report-panel q-pa-sm q-mb-sm", style: { border: "1px solid var(--q-secondary)", borderRadius: "4px" } },
-                [header, menu, shared, this.actionError ? h("p", { role: "alert", class: "text-negative" }, this.actionError) : null, content, annotations.length ? h("details", [h("summary", annotations.length + " annotations"), h("ul", annotations.map((annotation) => h("li", report.format(annotation.time, { type: "time" }) + " · " + annotation.text)))]) : null,
+                [header, menu, shared, this.actionError ? h("p", { role: "alert", class: "text-negative" }, this.actionError) : null, content, annotations.length ? h("details", [h("summary", annotations.length === 1 ? T("1 annotation") : T("{0} annotations", annotations.length)), h("ul", annotations.map((annotation) => h("li", report.format(annotation.time, { type: "time" }) + " · " + annotation.text)))]) : null,
                 this.inspector ? h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, JSON.stringify(this.inspection || { panel: this.panel, frame }, null, 2)) : null]);
         }
     };

@@ -24,6 +24,7 @@
 //! - [`room`]: the open documents, each a workbook in memory, read a viewport at a time and dropped when idle.
 //! - [`scope`]: the fingerprint of a reader's scope, which decides who shares a room and who may be sent an export.
 //! - [`service`]: `org.moqui.calc.CalcServices`, which open, read, refresh, save, export and close a document.
+//! - [`structured`]: a range over a data sheet's table named by the table again, as a formula is read and logged.
 //! - [`upload`]: what an uploaded workbook may not name when it is the overlay of a document over a source.
 //! - [`together`]: editing together: a document's room for each scope, brought up to its log, and who is where.
 //!
@@ -40,6 +41,7 @@ pub mod profile;
 pub mod room;
 pub mod scope;
 pub mod service;
+pub mod structured;
 pub mod together;
 pub mod upload;
 

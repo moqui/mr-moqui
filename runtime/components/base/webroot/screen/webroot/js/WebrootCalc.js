@@ -432,7 +432,7 @@
         if (target && target.data) {
             const headers = target.headers || [], first = headers[range.column - 1], last = headers[range.lastColumn - 1];
             if (!first) return null;
-            const table = calc.tableName(target.name), column = calc.columnReference;
+            const table = calc.tableName(target.name, target.table), column = calc.columnReference;
             return range.lastColumn > range.column && last ? table + "[[" + column(first) + "]:[" + column(last) + "]]" : table + "[" + column(first) + "]";
         }
         return calc.rangeName(range, target && target.index !== from ? target.name : "");
@@ -471,8 +471,17 @@
         if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
         return lines.map((line) => line.split("\t"));
     };
-    /** The table a sheet gives its formulas, as the server names it: the sheet's name as an identifier. */
-    calc.tableName = (sheetName) => { const name = String(sheetName).replace(/[^\p{L}\p{N}]/gu, "_"); return /^\p{L}/u.test(name) ? name : "T" + name; };
+    /**
+     * The table a data sheet gives its formulas: the layout's (`table`, the server's name), else as the server names it,
+     * the sheet's name as an identifier with "_" before one the engine would read as other than a table's (a cell's name
+     * such as Q1 or R1C1, TRUE or FALSE, one that starts with other than a letter A to Z).
+     */
+    calc.tableName = (sheetName, table) => {
+        if (table) return String(table);
+        const name = String(sheetName).replace(/[^\p{L}\p{N}]/gu, "_");
+        const other = !/^[A-Za-z]/.test(name) || /^(TRUE|FALSE)$/i.test(name) || /^[A-Za-z]{1,3}[0-9]+$/.test(name) || /^R[0-9]+C[0-9]+$/i.test(name);
+        return other ? "_" + name : name;
+    };
 
     /** The colours the others' places are drawn in, by their order. */
     calc.PEER_COLORS = ["#e67c00", "#1e88e5", "#8e24aa", "#00897b", "#d81b60", "#6d4c41"];
@@ -771,7 +780,7 @@
             ruleFormats() { return ["cellIs", "text", "top", "bottom"].includes(this.rule.kind); },
             ruleReady() { return !!(String(this.rule.range || "").trim() && calc.ruleOf(this.rule)); },
             borderStyles() { return calc.BORDER_STYLES; },
-            tableNames() { return this.sheets.filter((sheet) => sheet.data).map((sheet) => calc.tableName(sheet.name)); }
+            tableNames() { return this.sheets.filter((sheet) => sheet.data).map((sheet) => calc.tableName(sheet.name, sheet.table)); }
         },
         watch: {
             // another room (a document opened, or opened again after a refresh): every sheet is drawn anew
