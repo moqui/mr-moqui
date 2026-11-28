@@ -222,10 +222,10 @@ impl Session {
             None => (None, Vec::new()),
         };
         let binding = if plus { self.binding.clone() } else { None };
-        let decoy: &[u8] = if self.server.config.decoy_key.is_empty() {
+        let decoy: &[u8] = if self.config.decoy_key.is_empty() {
             process_decoy_key()
         } else {
-            &self.server.config.decoy_key
+            &self.config.decoy_key
         };
         let (exchange, challenge) = ServerExchange::start(first, credentials, binding, decoy);
         self.auth.pending = Some(Pending {
@@ -490,7 +490,7 @@ impl Session {
             // a token stands for the app password signed in with, and goes with it
             if let (Some(_), Some(credential)) = (fast::binds(mechanism), self.credential.clone()) {
                 let secret = fast::new_token();
-                let lifetime = self.server.config.fast_token_lifetime.as_secs();
+                let lifetime = self.config.fast_token_lifetime.as_secs();
                 let issued = self
                     .call_internal(
                         services::ISSUE_FAST_TOKEN,

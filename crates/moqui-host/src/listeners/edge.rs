@@ -406,7 +406,7 @@ impl Listener for EdgeTunnels {
         let all_in_one = moqui_core::edge::settings(ctx.factory).all_in_one();
         let own_port = |address: SocketAddr| {
             if all_in_one {
-                tunnel::own_xmpp_clash(ctx.factory, address)
+                tunnel::own_xmpp_clash(&setting, address)
             } else {
                 None
             }

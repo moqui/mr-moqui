@@ -1162,7 +1162,7 @@ async fn every_advertised_feature_answers() {
         .chain(crate::features::ROOMS)
         .chain(crate::features::UPLOAD)
         .copied()
-        .filter(|var| crate::features::offered(&server.config, var))
+        .filter(|var| crate::features::offered(&server.config(), var))
         .filter(|var| {
             !var.starts_with("http://jabber.org/protocol/pubsub#") && *var != ns::MAM_EXTENDED && *var != ns::SID
         })
@@ -1213,7 +1213,7 @@ async fn turn_for_xmpp_is_off_by_default_and_then_neither_advertised_nor_issued(
     // off (xmpp-server@turn-enabled false, the default): the server's features have no XEP-0215, and a client that asks
     // anyway gets an empty list, without the TURN service being asked
     let (server, fake) = server();
-    assert!(!server.config.turn_enabled);
+    assert!(!server.config().turn_enabled);
     let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
     let features = disco_features(&mut john).await;
     assert!(features.iter().any(|var| var == ns::DISCO_INFO), "{features:?}");
@@ -1222,7 +1222,7 @@ async fn turn_for_xmpp_is_off_by_default_and_then_neither_advertised_nor_issued(
     let offered: Vec<&str> = crate::features::SERVER
         .iter()
         .copied()
-        .filter(|var| crate::features::offered(&server.config, var))
+        .filter(|var| crate::features::offered(&server.config(), var))
         .collect();
     assert_eq!(features, offered);
     let ice = text_of(
@@ -1252,6 +1252,35 @@ async fn turn_for_xmpp_is_off_by_default_and_then_neither_advertised_nor_issued(
             .await,
     );
     assert!(ice.contains("turn.moqui.local"), "{ice}");
+}
+
+/// Settings the server takes while it runs (plans/Runtime-Config.md RC8) reach the next session, while an open one
+/// keeps what it started with; the domain and the rooms' and uploads' domains stay the server's own.
+#[tokio::test]
+async fn settings_taken_while_running_reach_the_next_session_and_the_domain_stays() {
+    let (server, _) = server();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let mut changed = Config::for_domain("other.local");
+    changed.turn_enabled = true;
+    changed.resume_timeout = std::time::Duration::from_secs(60);
+    server.apply(changed);
+    let config = server.config();
+    assert!(config.turn_enabled);
+    assert_eq!(config.resume_timeout, std::time::Duration::from_secs(60));
+    assert_eq!(
+        (
+            config.domain.as_str(),
+            config.rooms_domain.as_str(),
+            config.upload_domain.as_str()
+        ),
+        ("moqui.local", "rooms.moqui.local", "upload.moqui.local")
+    );
+    assert!(
+        !disco_features(&mut john).await.iter().any(|var| var == ns::EXTDISCO),
+        "the open session keeps its own settings"
+    );
+    let (mut jane, _) = sign_in(&server, "jane", JANE_PASSWORD, "laptop").await;
+    assert!(disco_features(&mut jane).await.iter().any(|var| var == ns::EXTDISCO));
 }
 
 /// The salt the server gives an unknown user in the SCRAM challenge.

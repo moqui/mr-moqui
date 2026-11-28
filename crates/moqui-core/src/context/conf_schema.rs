@@ -411,8 +411,36 @@ pub static CATALOG: &[Unit] = &[
     single("maps", Class::Live),
     // shared live location (plans/archive/Location-Sharing.md §3.1): read at each share, report and clean
     single("location", Class::Live),
+    // call media's switch and bind, and the TURN server's switch, ports, addresses, relay range and secret, which the
+    // listener registry starts, stops or starts again, and TURN's relay peers and caps, which it applies to the running
+    // server (plans/Runtime-Config.md RC8); cascading is read by the call services at each bind, the credential hours
+    // and the external servers at each ICE servers asked for
     single("media-server", LISTENER)
-        .children(&[single("turn-server", LISTENER).secrets(&[("auth-secret", Secret::Generated)])]),
+        .attrs(&[
+            ("enabled", LISTENERS),
+            ("port", LISTENERS),
+            ("host", LISTENERS),
+            ("tcp-port", LISTENERS),
+            ("public-address", LISTENERS),
+            ("cascade-enabled", Class::Live),
+        ])
+        .children(&[single("turn-server", LISTENER)
+            .attrs(&[
+                ("enabled", LISTENERS),
+                ("port", LISTENERS),
+                ("tls-port", LISTENERS),
+                ("tls443-host", LISTENERS),
+                ("host", LISTENERS),
+                ("public-host", LISTENERS),
+                ("relay-ports", LISTENERS),
+                ("auth-secret", LISTENERS),
+                ("max-allocations", LISTENERS),
+                ("max-kbps", LISTENERS),
+                ("allowed-peers", LISTENERS),
+                ("credential-hours", Class::Live),
+                ("external-urls", Class::Live),
+            ])
+            .secrets(&[("auth-secret", Secret::Generated)])]),
     single("calls", Class::Live).children(&[
         single("queue", Class::Live),
         single("recording", Class::Live),
@@ -428,10 +456,67 @@ pub static CATALOG: &[Unit] = &[
         .attrs(&[("grpc-enabled", LISTENER), ("grpc-insecure", LISTENER)])
         .children(&[keyed("client", &["id"], Class::Live).secrets(&[("secret", Secret::Kept)])]),
     single("database-backup", Class::Live),
-    single("sip-server", LISTENER).children(&[single("limits", LISTENER), single("registrar", Class::Live)]),
+    // the SIP engine's settings, each taken by its user agent at its start, so the listener registry starts the engine
+    // again for a change of any (plans/Runtime-Config.md RC8); a local node's caps on its edge node's blocks and alerts
+    // are read by the voice services at each report
+    single("sip-server", LISTENER)
+        .attrs(&[
+            ("enabled", LISTENERS),
+            ("port", LISTENERS),
+            ("host", LISTENERS),
+            ("tls-port", LISTENERS),
+            ("tls-host", LISTENERS),
+            ("tls-ca-file", LISTENERS),
+            ("rtp-ports", LISTENERS),
+            ("rtp-host", LISTENERS),
+            ("public-address", LISTENERS),
+            ("domain", LISTENERS),
+        ])
+        .children(&[
+            single("limits", LISTENER).attrs(&[
+                ("request-rate", LISTENERS),
+                ("request-burst", LISTENERS),
+                ("max-transactions", LISTENERS),
+                ("max-connections", LISTENERS),
+                ("max-connections-per-source", LISTENERS),
+                ("max-connections-per-unknown-source", LISTENERS),
+                ("max-unknown-connections", LISTENERS),
+                ("unauthenticated-seconds", LISTENERS),
+                ("edge-blocks-per-hour", Class::Live),
+                ("edge-alerts-per-hour", Class::Live),
+            ]),
+            single("registrar", LISTENERS),
+        ]),
+    // the XMPP server's switch, domain and client ports, which the listener registry starts, stops or starts again with
+    // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
+    // next session (plans/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
+    // call. websocket-enabled is read when the routes are built (RC9 makes it a switch of its own), and s2s-port is
+    // not built
     single("xmpp-server", LISTENER)
+        .attrs(&[
+            ("enabled", LISTENERS),
+            ("domain", LISTENERS),
+            ("rooms-domain", LISTENERS),
+            ("upload-domain", LISTENERS),
+            ("port", LISTENERS),
+            ("host", LISTENERS),
+            ("tls-port", LISTENERS),
+            ("tls-host", LISTENERS),
+            ("resume-seconds", LISTENERS),
+            ("fast-token-days", LISTENERS),
+            ("turn-enabled", LISTENERS),
+            ("routed-rate", LISTENERS),
+            ("routed-burst", LISTENERS),
+            ("scram-decoy-key", LISTENERS),
+            ("pep-max-bytes", Class::Live),
+            ("block-max-jids", Class::Live),
+            ("push-max-registrations", Class::Live),
+            ("turn-per-hour", Class::Live),
+        ])
         .secrets(&[("scram-decoy-key", Secret::Generated)])
-        .children(&[single("upload", Class::Live).secrets(&[("secret", Secret::Generated)])]),
+        .children(&[single("upload", Class::Live)
+            .attrs(&[("url", LISTENERS), ("max-bytes", LISTENERS)])
+            .secrets(&[("secret", Secret::Generated)])]),
     // the TLS pair is made together at boot (conf_env::generate_secrets), not as two random values; the cluster port's
     // switch, port and address the listener registry applies while the server runs, and a member that is alone reads
     // lone-check-seconds before each read of the member table (plans/Runtime-Config.md §3.5, RC6)

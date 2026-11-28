@@ -12,25 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! XMPP when this build has no `xmpp` feature: nothing starts, and `xmpp-server@enabled` true is an error in the log.
+//! XMPP when this build has no `xmpp` feature: no node starts (the listener registry's entry, `listeners/xmpp_off.rs`,
+//! records it as not built and logs `xmpp-server@enabled` true), and the edge link's readers find none.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
-
-pub(crate) struct XmppNode;
-
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Option<XmppNode> {
-    if moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        moqui_core::comms::XMPP_ENABLED,
-    )) {
-        tracing::error!("xmpp-server@enabled is true but this build has no XMPP server (the xmpp feature)");
-    }
-    moqui_core::startup::listener(factory, "XMPP", moqui_core::startup::State::NotBuilt);
-    None
-}
 
 /// No XMPP server listens in this build.
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]

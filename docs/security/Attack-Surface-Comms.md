@@ -138,7 +138,7 @@ off, so captions already on then stop only with the call.
 
 ## Call media
 
-Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends.
+Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8, `listeners/media.rs`): turned off, or started again for a new port, address or public address, the node registers draining at once (no new call is placed on it), keeps its calls 5 seconds (none with "end connections now", and at the process stop), then closes its UDP and ICE-TCP sockets, removes its row and ends its calls (`expire#Calls`, `CerMediaNodeLost`). Its driver's command channel is one per process and cleared by the stop that owns it, so a frame for a stopped node is answered `noMedia`. `/callws` and the call frames on `/notws` stay mounted while it is off: a call's media may be on another member.
 
 Cascading media nodes (`media-server@cascade-enabled`, off by default) add relay links between the media nodes of a call on the
 same UDP sockets: one str0m peer a room on each side, DTLS-SRTP like a browser leg, negotiated only by `rtc-signal`
@@ -210,13 +210,20 @@ spool path or a recording of a call whose media is not on it.
 
 ## TURN
 
-The embedded TURN server (`crates/moqui-rtc` `turn/`, host `rtc/turn.rs`) runs on the media node while
-`media-server/turn-server@enabled` is true (off by default), each listener on its setting that is not empty:
+The embedded TURN server (`crates/moqui-rtc` `turn/`, host `rtc/turn.rs`, `listeners/turn.rs`) runs beside the media node while
+`media-server/turn-server@enabled` is true (off by default) and call media runs (with call media off it is a Failed row and
+binds nothing), each listener on its setting that is not empty:
 `media-server/turn-server@port` (UDP and TCP, 3478 by default), `media-server/turn-server@tls-port` (TLS, empty by
 default), and 443 on `media-server/turn-server@tls443-host` (empty by default). TLS uses the
 `runtime/cert` certificates. Relays are UDP sockets in `media-server/turn-server@relay-ports`. The listeners bind `media-server/turn-server@host`, which is
 `media-server@host` when empty. The URLs given to clients name `media-server/turn-server@public-host`, the media node's public address when
-empty. Its rules:
+empty. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): a change of its ports,
+hosts, public host, relay range or secret starts a new server (beside the old one when no port collides, else after the
+old one stopped), whose URLs the media node registers and advertises as it starts; the old one's URLs go at once and its
+listeners, connections and relays close 5 seconds later (at once with "end connections now", and at the process stop),
+which ends its allocations. A public host that is a name is compared as written and looked up as a server starts. The
+relay peers and the caps apply to the running server for new permissions and allocations; a permission it holds already
+lasts until it expires (5 minutes). Its rules:
 
 - **Credentials** are short-lived TURN REST ones: `<expiry>:<legId>`, HMAC-SHA1 with `media-server/turn-server@auth-secret` (generated
   when unset; is-secret). They go only to an admitted leg (`get#IceServers`, `get#GuestIceServers`). An expired one
@@ -261,8 +268,15 @@ The SIP engine (`crates/moqui-sip` on rsipstack, host `src/sip/`) runs beside a 
 `sip` feature (Maximal, Enterprise, Debug), and only while `sip-server@enabled` is true (off by default). Each listener is
 on while its port is not empty: `sip-server@port` (UDP and TCP on `sip-server@host`, 5060 by default),
 `sip-server@tls-port` (TLS on `sip-server@tls-host`, the `runtime/cert` certificates; empty by default). Each phone leg has a UDP RTP socket in
-`sip-server@rtp-ports` on `sip-server@rtp-host`. An exposed SIP listener is scanned within hours, so its rules are release gates
-([SIP](../interfaces/SIP.md) "Fraud controls"):
+`sip-server@rtp-ports` on `sip-server@rtp-host`. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md)
+RC8, `listeners/sip.rs`), and with call media not running it is a Failed row and binds nothing: turned off, or started
+again for any changed setting (its user agent takes them all at its start), it registers draining (the voice services
+route no new call to it), refuses a new call with 503 and new dials, hangs its calls up 5 seconds later (at once with
+"end connections now", for it or for call media, and at the process stop) and tells the voice services each ended; a
+live stop then lets its trunks' registrations go (Expires 0); last it closes its listeners and removes its `SipNode`
+row. Its command
+channel is one per process and cleared by the stop that owns it. An exposed SIP listener is scanned within hours, so its
+rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 
 - **Who is answered.** An INVITE from a trunk's host (each address of its SRV targets, for a trunk set up by name
   with no port, looked up again at each registration and ping) or listed signaling addresses is a trunk's call; any other
@@ -461,7 +475,13 @@ The XMPP server (`crates/moqui-xmpp`, host `src/xmpp/`, [XMPP](../interfaces/XMP
 (`xmpp-server@s2s-port` is declared in the default conf and no code reads it). `xmpp-server@host` defaults to `0.0.0.0`, so `xmpp-server@port`
 listens on every IPv4 address once XMPP is switched on. `xmpp-server@tls-host` is empty by default and then takes `xmpp-server@host`; an empty
 host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have 10 seconds. A connection with nothing read
-for 600 seconds is closed, and a write the client does not take for 60 seconds ends it.
+for 600 seconds is closed, and a write the client does not take for 60 seconds ends it. It starts and stops while the
+server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8, `listeners/xmpp.rs`): turned off, or started again for a
+new domain, port or host, its client ports close at once, `/xmpp-websocket`, `/xmpp-upload/` and an edge node's tunnels
+stop reaching it (both routes answer 404 while it is off), and its sessions over every transport are told
+`system-shutdown` and end 5 seconds later, at once with "end connections now", and at the process stop; a TLS handshake
+still going, an all-in-one node's domain sniff and a connection piped to a paired node end with them. The failed
+sign-ins by source are kept across its starts (one guard for every start of it), so a new start unblocks no source.
 
 - **Sign-in** takes app passwords only, never the account password (which would count toward the account's lockout
   and cannot carry a second factor): SCRAM-SHA-256 and SCRAM-SHA-256-PLUS against the verifiers stored when the

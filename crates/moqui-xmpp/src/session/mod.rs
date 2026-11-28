@@ -144,6 +144,9 @@ impl RoomMeta {
 
 pub struct Session {
     pub(crate) server: Arc<Server>,
+    /// The server's settings as this session started: settings the server takes while it runs reach the next session
+    /// ([`Server::apply`]).
+    pub(crate) config: Arc<crate::Config>,
     pub(crate) peer: IpAddr,
     pub(crate) transport: Transport,
     /// The TLS session's exporter for channel binding (RFC 9266), when this connection has one of its own.
@@ -207,6 +210,7 @@ impl Session {
     pub fn new(server: Arc<Server>, peer: IpAddr, transport: Transport, binding: Option<Vec<u8>>) -> Session {
         let (available, carbons) = crate::registry::flags();
         Session {
+            config: server.config(),
             server,
             peer,
             transport,
@@ -291,7 +295,7 @@ impl Session {
     }
 
     pub(crate) fn domain(&self) -> &str {
-        &self.server.config.domain
+        &self.config.domain
     }
 
     pub(crate) fn my_bare(&self) -> String {
@@ -374,7 +378,7 @@ impl Session {
     }
 
     fn open_header(&mut self, to: Option<&str>) {
-        let domain = self.server.config.domain.clone();
+        let domain = self.config.domain.clone();
         let header = if self.is_websocket() {
             framing::open_frame(&domain, &self.stream_id)
         } else {
@@ -699,7 +703,7 @@ impl Session {
     }
 
     pub(crate) fn room_jid(&self, chat_room_id: &str) -> String {
-        format!("{}@{}", jids::room_node(chat_room_id), self.server.config.rooms_domain)
+        format!("{}@{}", jids::room_node(chat_room_id), self.config.rooms_domain)
     }
 
     /// A room's facts, from the cache or the backend; None when the user may not read it.

@@ -30,12 +30,12 @@ fn turn_node(media: SocketAddr) -> (super::super::turn::TurnNode, String) {
         "media-server/turn-server@auth-secret" => SECRET.to_string(),
         _ => String::new(),
     };
-    let settings = super::super::turn::settings(&property, media, media, &[])
+    let (settings, live) = super::super::turn::settings(&property, media, media)
         .unwrap()
         .expect("media-server/turn-server@port is set");
     let dir = std::env::temp_dir();
-    let node = super::super::turn::start(&dir, &settings).unwrap();
-    let udp = node.bound.udp.expect("the UDP listener");
+    let (node, _) = super::super::turn::start(&dir, &settings, &live).unwrap();
+    let udp = node.bound().udp.expect("the UDP listener");
     (node, format!("turn:127.0.0.1:{}?transport=udp", udp.port()))
 }
 
@@ -43,7 +43,7 @@ fn turn_node(media: SocketAddr) -> (super::super::turn::TurnNode, String) {
 fn a_turn_with_tcp_is_checked_over_tcp() {
     let media: SocketAddr = "127.0.0.1:10000".parse().unwrap();
     let (node, _) = turn_node(media);
-    let tcp = node.bound.tcp.expect("the TCP listener");
+    let tcp = node.bound().tcp.expect("the TCP listener");
     let url = format!("turn:127.0.0.1:{}?transport=tcp", tcp.port());
     let (username, password) = moqui_rtc::turn::credential(SECRET.as_bytes(), "edgeSetupProbe.t", expiry());
     let done = probe(&url, &username, &password, &media.to_string()).unwrap();

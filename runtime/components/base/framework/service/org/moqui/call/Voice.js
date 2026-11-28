@@ -211,10 +211,12 @@ function edgeSipEnabled() {
  * The nodes a phone call can go to: a live SIP engine with a live media node that takes calls. The edge node's
  * (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8) takes phone calls also while its media row drains (the wizard's calls
  * off, edge/node@calls-enabled): its trunks and phones reach only it, and their media is there whatever the browsers do.
- * With phones off (edge/node@sip-enabled) its link-kept row stays but takes no new call.
+ * With phones off (edge/node@sip-enabled) its link-kept row stays but takes no new call. An engine that is stopping
+ * (draining, plans/Runtime-Config.md RC8) takes none either: its calls end with it.
  */
 function voiceNodes() {
-  const sip = new Map(liveSipNodes().filter((n) => n.edgeLinked !== 'Y' || edgeSipEnabled()).map((n) => [n.instanceId, n]))
+  const sip = new Map(liveSipNodes().filter((n) => (n.edgeLinked !== 'Y' || edgeSipEnabled()) && n.draining !== 'Y')
+    .map((n) => [n.instanceId, n]))
   return Array.from(find(MEDIA_NODE).condition('heartbeatDate', '>=', new Date(nowMs() - NODE_STALE_MS))
     .orderBy('-heartbeatDate').list()).filter((n) => sip.has(n.instanceId) &&
       (n.draining !== 'Y' || (n.edgeLinked === 'Y' && sip.get(n.instanceId).edgeLinked === 'Y')))
@@ -701,7 +703,8 @@ function registerNode(p) {
     return {}
   }
   const fields = { sipAddress: p.sipAddress || null, tlsAddress: p.tlsAddress || null, rtpPorts: p.rtpPorts || null, heartbeatDate: now,
-    sipDomain: p.sipDomain || null, registrarEnabled: p.registrarEnabled == null ? null : flag(p.registrarEnabled) }
+    sipDomain: p.sipDomain || null, registrarEnabled: p.registrarEnabled == null ? null : flag(p.registrarEnabled),
+    draining: flag(p.draining) }
   if (row) {
     row.setFields(fields, true, null, null)
     row.update()

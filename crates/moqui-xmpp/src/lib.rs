@@ -42,6 +42,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moqui_lib::source_guard::{GuardPolicy, SourceGuard};
+use moqui_lib::sync::lock;
+use tokio::sync::watch;
 
 /// The settings of the server, from the host's properties.
 #[derive(Debug, Clone)]
@@ -100,14 +102,18 @@ impl Config {
 
 /// What every session of the server shares.
 pub struct Server {
-    pub config: Config,
+    /// The settings each session takes as it starts and keeps ([`Server::config`]), which [`Server::apply`] replaces.
+    config: Mutex<Arc<Config>>,
     pub backend: Arc<dyn backend::Backend>,
     pub registry: registry::Registry,
     /// Failed sign-ins per source address (moqui-lib's guard, as the SIP engine counts failed digests). An account is
-    /// never locked by them.
-    pub guard: Mutex<SourceGuard>,
+    /// never locked by them. The host shares one with each server it starts ([`Server::sharing_guard`]), so a source
+    /// blocked before a new start stays blocked.
+    pub guard: Arc<Mutex<SourceGuard>>,
     /// Stanzas to other servers (push notifications to app servers).
     pub outbound: Box<dyn Outbound>,
+    /// Turns true when its sessions are to end ([`Server::stop_sessions`]).
+    stopping: watch::Sender<bool>,
 }
 
 impl Server {
@@ -120,14 +126,75 @@ impl Server {
         backend: Arc<dyn backend::Backend>,
         outbound: Box<dyn Outbound>,
     ) -> Arc<Server> {
+        Server::built(config, backend, outbound, Server::new_guard())
+    }
+
+    /// A server whose failed sign-ins are counted in `guard`, which an earlier server of the same node counted in too
+    /// (plans/Runtime-Config.md RC8: a new start for another domain or port blocks the sources the last one blocked).
+    pub fn sharing_guard(
+        config: Config,
+        backend: Arc<dyn backend::Backend>,
+        guard: Arc<Mutex<SourceGuard>>,
+    ) -> Arc<Server> {
+        Server::built(config, backend, Box::new(NoFederation), guard)
+    }
+
+    /// A guard of failed sign-ins with the server's policy, for [`Server::sharing_guard`].
+    pub fn new_guard() -> Arc<Mutex<SourceGuard>> {
+        Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default())))
+    }
+
+    fn built(
+        config: Config,
+        backend: Arc<dyn backend::Backend>,
+        outbound: Box<dyn Outbound>,
+        guard: Arc<Mutex<SourceGuard>>,
+    ) -> Arc<Server> {
         let registry = registry::Registry::with_limits(config.routed_rate, config.routed_burst);
         Arc::new(Server {
-            config,
+            config: Mutex::new(Arc::new(config)),
             backend,
             registry,
-            guard: Mutex::new(SourceGuard::new(GuardPolicy::default())),
+            guard,
             outbound,
+            stopping: watch::Sender::new(false),
         })
+    }
+
+    /// The settings now: a session takes them as it starts and keeps them to its end.
+    pub fn config(&self) -> Arc<Config> {
+        Arc::clone(&lock(&self.config))
+    }
+
+    /// Take new settings while the server runs (plans/Runtime-Config.md RC8): each session that starts after this reads
+    /// them, and each stanza routed between sessions the new limits. Its domain and its rooms' and uploads' domains are
+    /// what its sessions' addresses are made of, so they stay as they are: another domain is another server.
+    pub fn apply(&self, mut config: Config) {
+        let mut current = lock(&self.config);
+        config.domain.clone_from(&current.domain);
+        config.rooms_domain.clone_from(&current.rooms_domain);
+        config.upload_domain.clone_from(&current.upload_domain);
+        self.registry.set_limits(config.routed_rate, config.routed_burst);
+        *current = Arc::new(config);
+    }
+
+    /// End every session of the server, over whatever it came and wherever it runs: each one's stream is closed with a
+    /// `system-shutdown` stream error (RFC 6120 §4.9.3.20) and it ends as a closed stream does, and a session waiting
+    /// for its resumption ends too. A session that starts after this ends at once.
+    pub fn stop_sessions(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Whether [`Server::stop_sessions`] was called.
+    pub fn is_stopping(&self) -> bool {
+        *self.stopping.borrow()
+    }
+
+    /// What turns true when [`Server::stop_sessions`] is called: a connection the host holds for the server before or
+    /// beside a session (a handshake, an all-in-one node's domain sniff, a stream it pipes to a paired node) ends on it
+    /// too.
+    pub fn stopping(&self) -> watch::Receiver<bool> {
+        self.stopping.subscribe()
     }
 }
 

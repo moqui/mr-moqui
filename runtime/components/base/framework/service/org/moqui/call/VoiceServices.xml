@@ -127,13 +127,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="register" noun="SipNode" authenticate="false" allow-remote="false">
         <description>Internal (the host, while its SIP engine runs, every 20 seconds): this
-            server's SIP engine is up, listening on sipAddress and tlsAddress with RTP on rtpPorts. stopping: it stopped; the row
-            goes.</description>
+            server's SIP engine is up, listening on sipAddress and tlsAddress with RTP on rtpPorts. draining: it is
+            stopping and takes no new call (plans/Runtime-Config.md RC8). stopping: it stopped; the row goes.</description>
         <in-parameters>
             <parameter name="instanceId" required="true"/>
             <parameter name="sipAddress"/>
             <parameter name="tlsAddress"/>
             <parameter name="rtpPorts"/>
+            <parameter name="draining" type="Boolean" default="false"/>
             <parameter name="stopping" type="Boolean" default="false"/>
             <parameter name="sipDomain"><description>The edge node's realm (E8)</description></parameter>
             <parameter name="registrarEnabled" type="Boolean"><description>The edge node's registrar is on (E8)</description></parameter>

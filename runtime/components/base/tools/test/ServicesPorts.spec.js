@@ -1,6 +1,6 @@
 // System › Conf › Services and ports (plans/Runtime-Config.md §3.7): the listeners switched from a screen, over
 // org.moqui.admin.ListenerServices (whose rules are framework/test/AdminListeners.spec.js's and the Rust unit tests').
-// The setListener transition, as a holder of LISTENER_CONTROL: a restart-class switch (SIP) is kept and the answer's
+// The setListener transition, as a holder of LISTENER_CONTROL: a switch (SIP, live since RC8) is kept and the answer's
 // notes come back as messages; without a recent sign-in it is refused with the reauth header the browser's form answers
 // with "Confirm it is you"; a lockout is not an error but the form again, with the confirmation the answer named kept for
 // the next render, and confirmed it goes through; a value the Change form showed and the user left as it was (its *Was)
@@ -151,7 +151,7 @@ feature(
             on.messages.some(
                 message =>
                     message.startsWith("info: sip-server@enabled true: set as a process property") &&
-                    message.includes("it applies at the next start")
+                    message.includes("no listeners run in this process: they read it when they start")
             )
             sipAfter == "true"
         }

@@ -288,7 +288,7 @@ impl Session {
             .children()
             .filter(|child| child.is("x", ns::OOB))
             .map(|oob| child_text(oob, "url", ns::OOB))
-            .filter(|url| url.starts_with(&format!("{}/xmpp-upload/", self.server.config.upload_base_url)))
+            .filter(|url| url.starts_with(&format!("{}/xmpp-upload/", self.config.upload_base_url)))
             .take(MOST_PER_STANZA)
             .collect();
         let mut attachments = Vec::new();
@@ -379,7 +379,7 @@ impl Session {
 
     async fn direct_invite(&mut self, invitee: &str, room_jid: &str, message: &Element) {
         let room = jids::parse(room_jid)
-            .filter(|jid| jid.domain == self.server.config.rooms_domain)
+            .filter(|jid| jid.domain == self.config.rooms_domain)
             .and_then(|jid| jid.node)
             .and_then(|node| jids::room_id(&node));
         let Some(room) = room else {

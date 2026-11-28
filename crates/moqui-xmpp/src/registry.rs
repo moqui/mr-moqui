@@ -120,14 +120,27 @@ impl Sessions {
     }
 }
 
+/// The routed stanza allowances and the limits they are filled by, under one lock.
+struct Allowances {
+    /// Each (sender user, target user)'s allowance: what is left, and when it was last filled.
+    pairs: HashMap<(String, String), (f64, Instant)>,
+    rate: f64,
+    burst: f64,
+}
+
+impl Allowances {
+    /// `rate` and `burst` held above 0 and 1, so an allowance always refills in time.
+    fn set_limits(&mut self, rate: f64, burst: f64) {
+        self.rate = rate.max(0.001);
+        self.burst = burst.max(1.0);
+    }
+}
+
 pub struct Registry {
     sessions: Mutex<Sessions>,
     detached: Mutex<HashMap<String, (String, Handover)>>,
     next: AtomicU64,
-    /// Each (sender user, target user)'s routed stanza allowance: what is left, and when it was last filled.
-    routed: Mutex<HashMap<(String, String), (f64, Instant)>>,
-    routed_rate: f64,
-    routed_burst: f64,
+    routed: Mutex<Allowances>,
 }
 
 impl Default for Registry {
@@ -139,15 +152,25 @@ impl Default for Registry {
 impl Registry {
     /// A registry whose routed stanzas are held to `rate` a second, `burst` at once, from one user to another.
     pub fn with_limits(rate: f64, burst: f64) -> Self {
+        let mut routed = Allowances {
+            pairs: HashMap::new(),
+            rate: 0.0,
+            burst: 0.0,
+        };
+        routed.set_limits(rate, burst);
         Self {
             sessions: Mutex::default(),
             detached: Mutex::default(),
             next: AtomicU64::default(),
-            routed: Mutex::default(),
-            // above 0, so an allowance always refills in time
-            routed_rate: rate.max(0.001),
-            routed_burst: burst.max(1.0),
+            routed: Mutex::new(routed),
         }
+    }
+
+    /// Hold the routed stanzas sent from now on to `rate` a second and `burst` at once (the server's settings taken
+    /// while it runs, [`crate::Server::apply`]); an allowance already filled past a lower `burst` is cut to it as it is
+    /// next taken from.
+    pub fn set_limits(&self, rate: f64, burst: f64) {
+        lock(&self.routed).set_limits(rate, burst);
     }
 
     /// Route `stanza` from user `sender` (bare JID `sender_bare`) to another user's session `entry` (SEC-COM-19): dropped
@@ -172,21 +195,22 @@ impl Registry {
     fn take_allowance(&self, sender: &str, target: &str) -> bool {
         let now = Instant::now();
         let mut routed = lock(&self.routed);
-        if routed.len() >= ROUTED_PAIRS {
-            let (rate, burst) = (self.routed_rate, self.routed_burst);
-            routed.retain(|_, (left, at)| *left + now.duration_since(*at).as_secs_f64() * rate < burst);
+        let (rate, burst) = (routed.rate, routed.burst);
+        let pairs = &mut routed.pairs;
+        if pairs.len() >= ROUTED_PAIRS {
+            pairs.retain(|_, (left, at)| *left + now.duration_since(*at).as_secs_f64() * rate < burst);
             // none full again (a low rate): the pair used longest ago goes, so the map stays bounded
-            while routed.len() >= ROUTED_PAIRS {
-                let Some(oldest) = routed.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) else {
+            while pairs.len() >= ROUTED_PAIRS {
+                let Some(oldest) = pairs.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) else {
                     break;
                 };
-                routed.remove(&oldest);
+                pairs.remove(&oldest);
             }
         }
-        let (left, at) = routed
+        let (left, at) = pairs
             .entry((sender.to_string(), target.to_string()))
-            .or_insert((self.routed_burst, now));
-        *left = (*left + now.duration_since(*at).as_secs_f64() * self.routed_rate).min(self.routed_burst);
+            .or_insert((burst, now));
+        *left = (*left + now.duration_since(*at).as_secs_f64() * rate).min(burst);
         *at = now;
         if *left < 1.0 {
             return false;

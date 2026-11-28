@@ -131,8 +131,8 @@ mod pass_authority;
 #[cfg(all(feature = "grpc", not(feature = "edge")))]
 #[path = "pass_authority_off.rs"]
 mod pass_authority;
-// What the stops of the SMTP listener and of the edge node's conf tunnel ports wait for.
-#[cfg(any(feature = "inbound-smtp", feature = "edge"))]
+// What the stops of the SMTP listener, the edge node's conf tunnel ports and the XMPP server wait for.
+#[cfg(any(feature = "inbound-smtp", feature = "edge", feature = "xmpp"))]
 mod held;
 // The PROXY header of the SMTP listener and of the edge link's passthrough tunnels.
 #[cfg(any(feature = "inbound-smtp", feature = "edge"))]
@@ -454,43 +454,36 @@ impl Server {
         }
     }
 
-    /// The call media socket's address, when this build has the `rtc` feature and `media-server@enabled` is true.
+    /// The call media socket's address while call media runs, in a build with the `rtc` feature: it is turned on, moved
+    /// and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn rtc_address(&self) -> Option<std::net::SocketAddr> {
-        #[cfg(feature = "rtc")]
-        {
-            let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| rtc::RtcAddress::default()).0)
-        }
-        #[cfg(not(feature = "rtc"))]
-        {
-            None
-        }
+        rtc::address(self.factory.as_ref()?)
     }
 
-    /// The SIP listener's address (UDP and TCP, else TLS), when this build has the `sip` feature and `sip-server@enabled` is
-    /// true, with `sip-server@port` or `sip-server@tls-port`.
+    /// The embedded TURN server's UDP listener address (else its first stream listener's) while it runs, in a build
+    /// with the `rtc` feature: it is turned on, moved and off while the server runs (plans/Runtime-Config.md RC8).
+    #[must_use]
+    pub fn turn_address(&self) -> Option<std::net::SocketAddr> {
+        rtc::turn_address(self.factory.as_ref()?)
+    }
+
+    /// The SIP engine's listener address (UDP and TCP, else TLS) while it runs, in a build with the `sip` feature: it is
+    /// turned on, moved and off while the server runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn sip_address(&self) -> Option<std::net::SocketAddr> {
-        #[cfg(feature = "sip")]
-        {
-            let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| sip::SipAddress::default()).0)
-        }
-        #[cfg(not(feature = "sip"))]
-        {
-            None
-        }
+        sip::address(self.factory.as_ref()?)
     }
 
-    /// The XMPP listeners' addresses (STARTTLS, direct TLS), when this build has the `xmpp` feature and `xmpp-server@enabled`
-    /// is true for its domain, with `xmpp-server@port` or `xmpp-server@tls-port`.
+    /// The XMPP listeners' addresses (STARTTLS, direct TLS) now, when this build has the `xmpp` feature and its XMPP
+    /// server runs (`xmpp-server@enabled` true, for its domain) with `xmpp-server@port` or `xmpp-server@tls-port`: they
+    /// follow the server turned on, moved and off while it runs (plans/Runtime-Config.md RC8).
     #[must_use]
     pub fn xmpp_addresses(&self) -> (Option<std::net::SocketAddr>, Option<std::net::SocketAddr>) {
         #[cfg(feature = "xmpp")]
         {
             match self.factory.as_ref() {
-                Some(factory) => *lock(&factory.extension(|_| xmpp::XmppSlot::default()).addresses),
+                Some(factory) => xmpp::addresses(factory),
                 None => (None, None),
             }
         }
@@ -2351,8 +2344,8 @@ fn boot_server_factory(
     #[cfg(feature = "print")]
     ipp::install();
     // call media (media-server@enabled), after the cluster so the node registers under its instance id; phone calls
-    // (sip-server@enabled), beside the call media they join; XMPP for local users (xmpp-server@enabled);
-    // SMTP last, so mail is taken only once everything it runs is up. None of them stops the boot.
+    // (sip-server@enabled), beside the call media they join; XMPP for local users (xmpp-server@enabled, live since
+    // RC8); SMTP last, so mail is taken only once everything it runs is up. None of them stops the boot.
     if let Err(err) = registry.run(
         listeners::Scope::Stage(listeners::Stage::Comms),
         moqui_core::listeners::Cause::Boot,

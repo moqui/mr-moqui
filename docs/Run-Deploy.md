@@ -544,6 +544,51 @@ bind that could take the old one's place only after it closed (the same port) an
 this holds for SSH and every listener alike. On an edge node, its offer and the next link's Hello say whether it takes
 mail as the listener is now.
 
+**The XMPP server applies live** ([plan](../plans/Runtime-Config.md), RC8; [XMPP](interfaces/XMPP.md#settings)).
+`xmpp-server@enabled` starts and stops it while the server runs. Its `domain`, `rooms-domain`, `upload-domain`,
+`port`, `host`, `tls-port` and `tls-host` are what a start of it is made for: a change of any stops it and starts it
+again (new ports first), its client ports close at once, and its sessions, over TCP, direct TLS, `/xmpp-websocket` and
+an edge node's tunnels, are told `system-shutdown` 5 seconds later (at once with "end connections now"). A new domain
+gives its users new addresses (`username@<domain>`), so their apps must be set up again, and behind an edge node the
+wizard's Apply must run again. On with no domain it is a Failed row naming it, and setting the domain starts it. A client
+port that does not bind is named on the row while the other serves, and the 30-second retry opens it on the same start,
+its sessions undisturbed; a source blocked for failed sign-ins stays blocked across a new start. `resume-seconds`,
+`fast-token-days`, `turn-enabled`, `routed-rate`, `routed-burst`, `scram-decoy-key` and `upload@url` and `max-bytes`
+apply to the next session. `/xmpp-upload/` is always mounted and `/xmpp-websocket` is mounted when `websocket-enabled`
+was true at the start (it still waits for a restart); both answer 404 while XMPP is off, an upload's `OPTIONS` too. A
+client port that is not a port is left closed and named, and at the start XMPP is skipped only when every port it sets
+is busy. On an edge node the offer names its own XMPP ports (all-in-one) as they run, and the conf tunnel ports skip
+the server's own XMPP port by the running conf.
+
+**Call media, TURN and the SIP engine apply live** ([plan](../plans/Runtime-Config.md), RC8; [WebRTC](interfaces/WebRTC.md),
+[TURN](interfaces/TURN.md), [SIP](interfaces/SIP.md)). `media-server@enabled`, `media-server/turn-server@enabled` and
+`sip-server@enabled` start and stop each while the server runs; TURN and the SIP engine need call media, so with it off
+each is a Failed row naming it, and the pass that turns call media on starts them too. Call media's and the SIP
+engine's engines are one per process, so a change of any of their settings stops the running one before the new one
+starts: call media's `port`, `host`, `tcp-port` and `public-address`, and every `sip-server` setting (its ports and
+hosts, `tls-ca-file`, `rtp-ports`, `rtp-host`, `public-address`, `domain`, `limits` and `registrar`), which its user
+agent takes at its start. Turned off or changed, call media takes no new call at once (its node drains), keeps its
+calls for 5 seconds (none with "end connections now" and at the process stop), then lets its ports go, removes its node
+and ends its calls as a lost media node's, so their participants see the call end; the SIP engine registers draining
+(no new call is routed to it), refuses a call that still comes (503), hangs its calls up 5 seconds later and tells the
+voice services each ended, lets its trunks' registrations go when it is turned off or changed while the server runs
+(the process stop leaves them to expire), then lets its ports go. Turning call media off while the SIP engine runs is
+refused by Services and ports and the operator socket unless confirmed (the dependents confirmation), and "end
+connections now" for call media ends the SIP engine's and TURN's at once too, also while their stops drain. TURN's
+`port`, `tls-port`, `tls443-host`, `host`, `public-host`, `relay-ports` and `auth-secret` start a new TURN server: beside
+the old one when no port of the two collides (a new `port`), the media node registering the new URLs at once; else the
+old one stops first, its URLs gone at once and its relays ended 5 seconds later (at once with "end connections now"),
+and the new one starts then, so for about those 5 seconds the server gives no TURN URL. `public-host` is compared as
+written and looked up as a server starts. Its `allowed-peers`, `max-allocations` and `max-kbps` (and call
+media moved to another port, its relay peer) apply to the running server, for new permissions and allocations;
+`credential-hours` and `external-urls` are read each time ICE servers are asked for. TURN's listeners, and the SIP
+engine's, each open on their own: one that does not is named on the row, TURN's opened by the 30-second retry on the
+same server and the SIP engine's when it starts again; at the start each is skipped only when all its ports are busy
+(call media when its media port is). `/callws` and the call frames on `/notws` stay mounted whatever this node's call
+media does, since a call's media may be on another member: with it off, a frame for it is answered `noMedia`. On an
+edge node the offer and the next link's Hello carry the media node and SIP engine as they run; a link already up keeps
+its Hello, so its local node keeps the edge node's media and SIP rows until it links again.
+
 **The edge node's conf tunnel ports apply live** (RC8). `edge@ssh-tunnel-port`, `edge@xmpp-port` and
 `edge@xmpp-tls-port`, with `edge@ssh-tunnel-host` and `edge@xmpp-host`, are the "Edge tunnels" row on System Home and in
 Services and ports, which lists the ports that run. Each port is a switch of its own (set to open it, empty to close it)
@@ -560,7 +605,7 @@ also a dialog on System Home's Listeners and integrations box, is the first way:
 address, connections and the settings behind it with where each comes from, SSH's services and their switches, and the
 changes people made since the start. A holder of `LISTENER_CONTROL` turns one on or off there (turning one off asks a
 reason and offers "End connections now"), moves it, or sets SSH's access, after "Confirm it is you" when the last sign-in
-is older than five minutes. A change a guard refuses (the last way in, plain HTTP in public, what depends on SSH) comes
+is older than five minutes. A change a guard refuses (the last way in, plain HTTP in public, what depends on SSH or call media) comes
 back as its form with the refusal and the confirmation it needs, and a busy port as its form to choose another. System
 Home's Needs attention lists a listener that failed after a change, plain HTTP on a public address with no proxy, and no
 way in over the network left by a change while running (a server started with none, such as the desktop node, is not
@@ -635,7 +680,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `ssh-server@access` | `open` | Who may connect over SSH: `open` (anyone, to the sign-in dialog), `login` (a password or a key), `key` (a registered key alone); applies to new connections |
 | `ssh-server@tui-enabled`, `ssh-server@sftp-enabled`, `ssh-server@git-enabled`, `ssh-server@shell-enabled` | `true` | The SSH server's terminal client, SFTP, git and admin shell, each off for everyone when false; applies to the next channel |
 | `smtp-server@enabled`, `smtp-server@listen-port`, `smtp-server@listen-host` | `false`, `2525`, `127.0.0.1` | The SMTP listener for hosted and shared mail accounts ([Mail-Inbound](interfaces/Mail-Inbound.md)), on while its switch is true; applies while the server runs |
-| `media-server@enabled`, `media-server@port`, `media-server@host`, `media-server@public-address` | `false`, `10000`, `127.0.0.1`, empty | Call media ([WebRTC](interfaces/WebRTC.md)), on while its switch is true; the public address is what browsers are told, for a server behind 1:1 NAT |
+| `media-server@enabled`, `media-server@port`, `media-server@host`, `media-server@public-address` | `false`, `10000`, `127.0.0.1`, empty | Call media ([WebRTC](interfaces/WebRTC.md)), on while its switch is true; the public address is what browsers are told, for a server behind 1:1 NAT; applies while the server runs (a change starts it again, ending its calls) |
 | `calls@ring-seconds` | `45` | How long a call rings before it is missed |
 | `board@max-document-bytes`, `board@max-update-bytes` | 20 MB, 1 MB | Boards (wiki and meeting whiteboards): the largest scene a board holds, and the largest single co-editing update a client sends |
 | `board@max-total-image-bytes` | `209715200` | Maximum total board image bytes (200 MiB). Saving a board prunes unused images after a grace period |
@@ -648,12 +693,12 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `media-server@cascade-enabled` | `false` | Cascading media nodes ([WebRTC](interfaces/WebRTC.md#cascading-media-nodes)): a leg's media goes to the media node of its own socket, which relays to the call's node over both nodes' `media-server@port`; set it on every node |
 | `calls/captions@enabled`, `calls/captions@provider`, `calls/captions@store` | `false`, `llm`, `false` | Live captions in calls ([WebRTC, Captions](interfaces/WebRTC.md#captions)): off unless `true`; the provider is the model bound to the `transcribe` feature (`local`, speech-local, is not built yet); `true` keeps each caption as a `CallTranscript` |
 | `calls/captions@chunk-seconds`, `calls/captions@queue`, `calls/captions@workers`, `calls/captions@timeout-seconds`, `calls/captions@language` | `5`, `6`, `2`, `20`, empty | The longest chunk of speech sent, the chunks that wait (past this the oldest is dropped), how many of a call's go at once (all calls on a node together use at most half the service pool), how long one may take, and the language (empty lets the model tell) |
-| `media-server/turn-server@enabled`, `media-server/turn-server@port`, `media-server/turn-server@tls-port`, `media-server/turn-server@tls443-host`, `media-server/turn-server@public-host`, `media-server/turn-server@auth-secret`, `media-server/turn-server@external-urls`, ... | `false`, `3478`, empty (5349 by convention), empty; the secret generated | The embedded TURN server beside call media, on while its switch is true (an empty port leaves that transport closed), or coturn instead ([TURN](interfaces/TURN.md)) |
+| `media-server/turn-server@enabled`, `media-server/turn-server@port`, `media-server/turn-server@tls-port`, `media-server/turn-server@tls443-host`, `media-server/turn-server@public-host`, `media-server/turn-server@auth-secret`, `media-server/turn-server@external-urls`, ... | `false`, `3478`, empty (5349 by convention), empty; the secret generated | The embedded TURN server, on while its switch is true and call media runs (an empty port leaves that transport closed), or coturn instead ([TURN](interfaces/TURN.md)); applies while the server runs |
 | `calls/recording@enabled`, `calls/recording@ack-required`, `calls/recording@policy-revision` | `false`, `false`, `1` | Call recording by a call's host, with a notice to every leg, and whether each leg must acknowledge it ([Call recording](interfaces/Call-Recording.md)) |
 | `calls/recording@retention-days` | `90` | Recordings are deleted this long after they start; `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
-| `sip-server@enabled`, `sip-server@port`, `sip-server@host`, `sip-server@tls-port`, `sip-server@tls-host`, `sip-server@rtp-ports`, `sip-server@rtp-host`, `sip-server@public-address`, `sip-server@tls-ca-file` | `false`, `5060`, `127.0.0.1`, empty (5061 by convention), `sip-server@host`, `20000-20999`, `sip-server@host`, empty, the system bundle | Phone calls over SIP trunks ([SIP](interfaces/SIP.md)), on while its switch is true and only beside call media; an empty port leaves that transport closed; the public address is what trunks are told in Contact and SDP |
+| `sip-server@enabled`, `sip-server@port`, `sip-server@host`, `sip-server@tls-port`, `sip-server@tls-host`, `sip-server@rtp-ports`, `sip-server@rtp-host`, `sip-server@public-address`, `sip-server@tls-ca-file` | `false`, `5060`, `127.0.0.1`, empty (5061 by convention), `sip-server@host`, `20000-20999`, `sip-server@host`, empty, the system bundle | Phone calls over SIP trunks ([SIP](interfaces/SIP.md)), on while its switch is true and only beside call media; an empty port leaves that transport closed; the public address is what trunks are told in Contact and SDP; applies while the server runs (a change starts the engine again, ending its calls) |
 | `channels@webhooks-enabled`, `channels@webhook-max-bytes` | `false`, `262144` | The chat bridges' routes a provider calls: `POST /channels/{chatBridgeId}/webhook` (its body at most this many bytes) and `GET /channels/{chatBridgeId}/media/{token}` ([SMS](interfaces/SMS.md)) |
 | `chat@groupme-self-service` | `true` | Whether users connect their own GroupMe account in Settings, Chat ([GroupMe](interfaces/GroupMe.md#connect)); `false` leaves it to an administrator (System, Chat Bridges) |
 | `chat@groupme-node-max` | `50` | The most GroupMe bridges one node holds the push connections of; the others go to other nodes ([GroupMe](interfaces/GroupMe.md#how-it-works)) |
@@ -661,8 +706,8 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `channels/edge-limits@webhooks-per-minute`, `channels/edge-limits@webhooks-per-client-minute`, `channels/edge-limits@unverified-max-bytes`, `channels/edge-limits@unverified-waiting` | `600`, `120`, `32768`, `500` | On an edge node, for a bridge whose provider signs with a secret it does not hold (the local node checks them): the webhooks a minute it queues for the bridge and from one client address, the largest body, and how many of the bridge's may wait; past them 413 or 429 |
 | `sip-server/limits@request-rate`, `sip-server/limits@request-burst`, `sip-server/limits@max-transactions`, `sip-server/limits@max-connections`, `sip-server/limits@max-connections-per-source`, `sip-server/limits@max-connections-per-unknown-source`, `sip-server/limits@max-unknown-connections`, `sip-server/limits@unauthenticated-seconds` | `20`, `100`, `2000`, `500`, `100`, `10`, `250`, `30` | The SIP listener's flood caps: new requests a second per source and at once, the transactions past which new requests are dropped, TCP and TLS connections at once, from one source, and from one with no trunk's address, phone's binding or authenticated connection; an accepted connection on which nothing authenticated is closed after the seconds unless it is a trunk's ([SIP, Settings](interfaces/SIP.md#settings)) |
 | `sip-server/registrar@enabled`, `sip-server@domain` | `false`, empty | The registrar for desk and soft phones, off even with the SIP listeners on; the realm and domain phones register to (`sip-server@public-address`, else `moqui`, when empty) ([SIP, Registrar](interfaces/SIP.md#registrar)) |
-| `xmpp-server@enabled`, `xmpp-server@domain`, `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `false`, empty, `rooms.<domain>`, `upload.<domain>` | XMPP for local users ([XMPP](interfaces/XMPP.md)): on while its switch is true, for its domain (switched on with no domain it fails); users are `user@<domain>`, rooms `room@rooms.<domain>` |
-| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty; `/xmpp-websocket` on the HTTP listener when `true` |
+| `xmpp-server@enabled`, `xmpp-server@domain`, `xmpp-server@rooms-domain`, `xmpp-server@upload-domain` | `false`, empty, `rooms.<domain>`, `upload.<domain>` | XMPP for local users ([XMPP](interfaces/XMPP.md)): on while its switch is true, for its domain (switched on with no domain it fails); users are `user@<domain>`, rooms `room@rooms.<domain>`; applies while the server runs (a new domain starts it again) |
+| `xmpp-server@port`, `xmpp-server@host`, `xmpp-server@tls-port`, `xmpp-server@tls-host`, `xmpp-server@websocket-enabled` | `5222`, `0.0.0.0`, `5223`, `xmpp-server@host`, `false` | The XMPP client listeners while XMPP is on: STARTTLS and direct TLS, each closed while written empty, applied while the server runs; `/xmpp-websocket` on the HTTP listener when `true` (read at the start) |
 | `xmpp-server/upload@url`, `xmpp-server/upload@max-bytes`, `xmpp-server/upload@secret` | `https://<domain>` (with `webapp-list/webapp[webroot]@https-port`), `20971520`, generated | The HTTPS base of upload URLs (`/xmpp-upload/`), the largest upload, and the secret the URLs of chat files sent to XMPP clients are derived with |
 | `xmpp-server@resume-seconds`, `xmpp-server@fast-token-days` | `300`, `14` | How long a dropped session waits for stream resumption, and how long a FAST token lasts |
 | `xmpp-server/upload@seconds` | `300` | The longest a PUT to an upload slot may take |

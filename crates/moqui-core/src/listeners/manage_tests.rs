@@ -535,6 +535,51 @@ fn ssh_off_while_something_depends_on_it_needs_its_own_confirmation() {
     assert_eq!(check(&confirmed), Ok(()));
 }
 
+/// Call media's dependents (plans/Runtime-Config.md RC8, §3.6): turning it off while the SIP engine runs, which needs it,
+/// asks for the same confirmation, naming the engine; with nothing depending on it, it turns off with none.
+#[test]
+fn call_media_off_while_sip_runs_needs_the_dependents_confirmation() {
+    let ec = ExecutionContextFactory::test_context_with_conf(CONF);
+    let mut rows = dev_rows();
+    let mut media = row_at("Call media", Some("127.0.0.1:10000"));
+    media.dependents = vec!["SIP: phone calls need call media".to_string()];
+    rows.push(media);
+    let now = Now {
+        factory: ec.factory(),
+        rows: Some(&rows),
+    };
+    let check = |change: &Change| {
+        let plan = validate(change).unwrap().changed(ec.factory(), false, &[]);
+        guard(&now, &plan, change, &["Call media"], &user(None))
+    };
+    let refusal = check(&off("Call media")).unwrap_err();
+    assert_eq!(refusal.kind.confirmation(), Some("confirmDependents"));
+    assert!(
+        refusal
+            .message
+            .starts_with("Turning Call media off ends what depends on it: SIP"),
+        "{}",
+        refusal.message
+    );
+    let confirmed = Change {
+        confirm_dependents: true,
+        ..off("Call media")
+    };
+    assert_eq!(check(&confirmed), Ok(()));
+    if let Some(media) = rows.last_mut() {
+        media.dependents.clear();
+    }
+    let now = Now {
+        factory: ec.factory(),
+        rows: Some(&rows),
+    };
+    let plan = validate(&off("Call media")).unwrap().changed(ec.factory(), false, &[]);
+    assert_eq!(
+        guard(&now, &plan, &off("Call media"), &["Call media"], &user(None)),
+        Ok(())
+    );
+}
+
 #[test]
 fn plain_http_at_a_public_address_with_no_proxy_needs_a_confirmation() {
     let binds = [
@@ -692,7 +737,7 @@ fn a_refused_change_keeps_nothing_and_is_audited() {
     );
 }
 
-/// TURN's and SIP's switches, each changed by one test only: no other test here reads them, as neither is live yet.
+/// TURN's and SIP's switches, each changed by one test only, so no other test here reads them.
 const TURN: &str = "media-server/turn-server@enabled";
 const SIP: &str = "sip-server@enabled";
 
@@ -707,7 +752,7 @@ impl Drop for PutBack<'_> {
 
 /// A change kept and applied: audited with who, the listener, from, to and the reason, then one pass with who, why
 /// and what was set; deferred when it affects the listener the request came over, whose connections `endNow` spares.
-/// TURN, not live yet, so its switch is read by no other test here.
+/// TURN, whose switch no other test here reads.
 #[test]
 fn a_change_kept_is_audited_then_asks_for_one_pass_or_defers_it() {
     let ec = ExecutionContextFactory::test_context_with_conf(CONF);
@@ -940,6 +985,47 @@ fn a_change_that_affects_the_callers_own_listener_applies_after_its_answer() {
     assert!(!defers(None, &["HTTPS"]), "the operator socket");
 }
 
+/// Listing the rows reads a secret a listener names (XMPP's SCRAM decoy key, generated at first use) without making it:
+/// a read writes nothing to the seal's store, even with XMPP off, and the row shows it masked
+/// (plans/Runtime-Config.md RC8).
+#[test]
+fn listing_the_rows_makes_no_secret() {
+    use crate::seal::{Keeper, Mode, SealConf};
+    const DECOY_KEY: &str = "xmpp-server@scram-decoy-key";
+    let dir = std::env::temp_dir().join(format!("moqui-listener-rows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = Keeper::open(&crate::seal::file::path_in(&dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    let ec = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><xmpp-server enabled="false" scram-decoy-key="CHANGEME"/></moqui-conf>"#,
+    );
+    ec.factory().set_entity(crate::testing::open());
+    ec.factory().set_seal_keeper(Arc::new(keeper));
+    let stub = Arc::new(Stub::default());
+    let mut xmpp = row_at("XMPP", None);
+    xmpp.selectors = vec!["xmpp-server@enabled".to_string(), DECOY_KEY.to_string()];
+    *lock(&stub.rows) = vec![xmpp];
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let found = rows(ec.factory(), None);
+    let xmpp = found.iter().find(|row| row["name"] == "XMPP").unwrap();
+    let key = xmpp["settingList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|setting| setting["selector"] == DECOY_KEY)
+        .expect("the decoy key's row");
+    assert_eq!(key["value"], view::MASKED);
+    assert!(
+        crate::seal::secrets::stored(ec.factory(), DECOY_KEY).unwrap().is_none(),
+        "listing the rows made the secret"
+    );
+    // a reader of the secret itself is what makes it
+    assert!(ec.factory().secret(DECOY_KEY).unwrap().is_some());
+    assert!(crate::seal::secrets::stored(ec.factory(), DECOY_KEY).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_rows_come_from_the_conf_without_listeners_and_from_the_registry_with_them() {
     let ec = ExecutionContextFactory::test_context_with_conf(CONF);
@@ -1017,7 +1103,7 @@ fn the_rows_come_from_the_conf_without_listeners_and_from_the_registry_with_them
     cluster.selectors = vec!["cluster-member@https-port".to_string()];
     *lock(&stub.rows) = vec![row_at("HTTPS", Some("0.0.0.0:8443")), cluster];
     install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
-    // TURN rides on call media: the registry has no entry of it, its startup report row says what it is doing
+    // a listener the stub registry has no entry of (TURN's, before RC8): its startup report row says what it does
     crate::startup::listener(ec.factory(), "TURN", State::off("call media is not running"));
     let found = rows(ec.factory(), Some("HTTPS"));
     assert_eq!(found.len(), SWITCHES.len() + 1);

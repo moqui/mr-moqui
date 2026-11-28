@@ -222,6 +222,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="edgeLinked" type="text-indicator"><description>Y: the SIP engine of this node's edge node
             (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8), whose row the edge link keeps from its Hello and liveness, as
             its CallMediaNode row; the engine registers none itself</description></field>
+        <field name="draining" type="text-indicator"><description>Y: the engine is stopping (plans/Runtime-Config.md
+            RC8): it takes no new call, and its calls end with it</description></field>
     </entity>
 
     <!-- ========== V2: voicemail (plans/archive/Comms-Framework.md §5.3, §5.4; docs/interfaces/Voicemail.md) ========== -->

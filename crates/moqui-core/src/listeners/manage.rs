@@ -226,7 +226,8 @@ pub struct Change {
     pub confirm_lockout: bool,
     /// Turn plain HTTP on at a public address with no proxy believed in front anyway.
     pub confirm_public_http: bool,
-    /// Turn SSH off anyway while the edge tunnel or the cluster's SSH transport depends on it.
+    /// Turn a listener off anyway while something depends on it (SSH's edge tunnel or the cluster's SSH transport,
+    /// call media's SIP engine).
     pub confirm_dependents: bool,
 }
 
@@ -946,20 +947,21 @@ fn public_http(on_after: bool, turned_on: bool, bind_moved: bool, bind: &str, pr
     ))
 }
 
-/// The dependents guard (§3.4): turning SSH off while the edge tunnel or the cluster's SSH transport uses it.
+/// The dependents guard (§3.4, RC8): turning a listener off while something its row names depends on it, as SSH's edge
+/// tunnel or the cluster's SSH transport, or call media's SIP engine.
 fn dependents(name: &str, enabled: bool, row: Option<&ListenerInfo>) -> Option<String> {
-    if enabled || name != SSH_SWITCH.name {
+    if enabled {
         return None;
     }
     let row = row.filter(|row| !row.dependents.is_empty())?;
     Some(format!(
-        "Turning SSH off ends what depends on it: {}. Confirm it to turn it off anyway",
+        "Turning {name} off ends what depends on it: {}. Confirm it to turn it off anyway",
         row.dependents.join("; ")
     ))
 }
 
 /// The guards in order, each unless confirmed: the last way in (not for the operator socket, itself a way back), plain
-/// HTTP in public, SSH's dependents. Each message asks for the confirmation in words; the parameter that gives it is
+/// HTTP in public, a listener's dependents. Each message asks for the confirmation in words; the parameter that gives it is
 /// the kind's ([`RefusalKind::confirmation`]), which each caller names in its own terms (a screen's checkbox, a flag).
 fn guard(now: &Now, plan: &Plan, change: &Change, affected: &[&str], actor: &Actor) -> Result<(), Refusal> {
     let name = plan.entry.name;
@@ -1116,9 +1118,9 @@ struct Changing(Mutex<()>);
 /// (plans/Runtime-Config.md §3.6), one change at a time on a factory. In order: the listener and its values
 /// ([`validate`]), of which only those that change are written; a port a listener it affects would bind is free
 /// ([`ListenerControl::check_port`]); then the guards, each unless confirmed: no way in over the network left (not for
-/// the operator socket), plain HTTP at a public address with no proxy believed in front, SSH's dependents. The settings
-/// are kept as one ([`conf_reload::set_many_holding`], holding the listeners' hook), the change is logged on the audit
-/// log (a refusal too) and as a `config` annotation on the Monitor charts (written off this thread; one that cannot be
+/// the operator socket), plain HTTP at a public address with no proxy believed in front, a listener's dependents. The
+/// settings are kept as one ([`conf_reload::set_many_holding`], holding the listeners' hook), the change is logged on the
+/// audit log (a refusal too) and as a `config` annotation on the Monitor charts (written off this thread; one that cannot be
 /// written is logged and the change stands), and then one pass is asked for with the actor, the reason and the settings
 /// as its cause. A change that affects the listener the request came over is applied a second after its answer, and
 /// `end_now` spares that listener's connections so the answer gets out. With no listeners in this process the
@@ -1419,8 +1421,8 @@ fn annotate(factory: &ExecutionContextFactory, name: &str, text: &str, user_id: 
 /// `reachable` (on, and where clients reach it, as the lockout guard counts it: [`reachable`]), HTTP `plainPublic`
 /// (on at a public address with no proxy believed in front, as the public HTTP guard sees it) and SSH `openPublic` (on
 /// where clients reach it with `access` `open`, so anyone reaches its sign-in dialog: [`open_public`]). While listeners
-/// run, a
-/// listener the registry has no entry of (TURN, which call media starts) is its startup report row.
+/// run, a listener the registry has no entry of is its startup report row (TURN's was, until RC8 gave it an entry of its
+/// own).
 #[must_use]
 pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json> {
     let infos = control(factory).map(|control| control.listeners());
@@ -1447,7 +1449,7 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
         let enabled = switch_on(&conf(factory, entry.enabled));
         let mut row = match info {
             Some(info) => info.to_json(),
-            // a listener another one starts (TURN rides on call media): its own startup report row
+            // a listener the registry has no entry of (TURN's, before RC8): its own startup report row
             None if running => reported(factory, entry.name).unwrap_or_else(|| {
                 json!({"name": entry.name, "state": NOT_RUNNING,
                     "detail": "this server's registry has no such listener (not in this build)"})
@@ -1540,7 +1542,7 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
 }
 
 /// The startup report's row of the listener `name`, as a listener row answers it, for one the registry has no entry of
-/// (TURN, which call media starts): its state, detail, since and cause, and nothing it does not know.
+/// (TURN's, before RC8 gave it one): its state, detail, since and cause, and nothing it does not know.
 fn reported(factory: &ExecutionContextFactory, name: &str) -> Option<Json> {
     let entry = crate::startup::report(factory)
         .entries()
@@ -1586,14 +1588,16 @@ fn named_source(source: &'static str, boot: &[Source]) -> &'static str {
     }
 }
 
-/// One setting of a listener row: `selector`, `envName`, `value` (the running conf's, masked for a secret), `source`
+/// One setting of a listener row: `selector`, `envName`, `value` (the running conf's, masked for a secret, which this
+/// never makes in the seal's store), `source`
 /// (`conf file`, `runtime/.env`, `the environment`, `-D`, or set while running and not kept) and for a conf file its
 /// `file`, `fileLabel` and `line`. Where a value comes from is the conf view's ([`view::view`]), with the boot's
 /// environment names ([`conf_env::boot_sources`]) telling a `-D` of the start from a property set since; without the
 /// view, the boot's names alone.
 fn setting_row(factory: &ExecutionContextFactory, view: Option<&view::ConfView>, selector: &str) -> Json {
     let path = AttrPath::parse(selector).ok();
-    let running = factory.conf_value(selector);
+    // a listing writes nothing: a generated secret not made yet is not made by reading its row (it is masked anyway)
+    let running = factory.conf_value_unmade(selector);
     let secret = running
         .as_ref()
         .map_or_else(|| conf_env::selector_secret(selector), |found| found.secret);

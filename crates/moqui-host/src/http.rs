@@ -364,7 +364,8 @@ pub(crate) async fn listen(
     let app = crate::monitor::routes(app);
     // the chat bridges' webhooks and the files of their messages (src/channels.rs), when channels@webhooks-enabled
     let app = crate::channels::routes(app, &factory);
-    // XMPP over WebSocket and its file uploads, while the XMPP server runs (xmpp-server@enabled)
+    // XMPP over WebSocket and its file uploads, mounted whatever the XMPP server does: they answer 404 while it is off,
+    // and serve it once it is turned on (plans/Runtime-Config.md RC8)
     #[cfg(feature = "xmpp")]
     let app = crate::xmpp::routes(app, &factory);
     // a host whose root screen refuses the framework's routes (root-screen framework-routes="refuse", a site of its

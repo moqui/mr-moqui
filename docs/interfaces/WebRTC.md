@@ -38,6 +38,16 @@ TURN server, or coturn ([TURN](TURN.md)).
 The Calls screen says when calls are unavailable (`get#Capabilities`): supported (the binary has `rtc`), configured
 (this server's `media-server@enabled` is true) and active (a media server is up in the cluster).
 
+Call media applies while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): `media-server@enabled`
+starts and stops it, and a change of `port`, `host`, `tcp-port` or `public-address` starts it again (its engine is one a
+process, so the old node stops first). A stop takes no new call at once (the node registers draining, so `start#Call`
+places none on it), keeps the calls on it for 5 seconds (none with "end connections now", and at the process stop), then
+closes its sockets, removes its `CallMediaNode` row and ends its calls as a lost media node's (`CerMediaNodeLost`), so
+every participant sees the call end. The SIP engine and TURN need it: they fail with it off and start in the pass that
+turns it on, and turning it off while the SIP engine runs asks for a confirmation. `media-server@cascade-enabled` is
+read at each bind. `/callws` and the call frames on `/notws` stay mounted while this node's call media is off, since a
+call's media may be on another member; a frame for media that is off is answered `noMedia`.
+
 ## How a call goes
 
 1. `start#Call` (the Calls screen, the page's call store) makes the CallSession, a leg for the caller and an offered leg

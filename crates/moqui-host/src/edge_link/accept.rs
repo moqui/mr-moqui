@@ -998,11 +998,23 @@ impl EdgeServer {
     /// fingerprint and when it paired, `moqui_core::edge::media::pairing_turn_salt`), never the shared secret: the
     /// TURN server takes it only while the pairing is active and has that salt, so revoking a pairing ends its TURN
     /// access with no new `media-server/turn-server@auth-secret`, and pairing it again gives it a new secret. Empty without TURN.
+    /// The secret is the running TURN server's, read from this factory's conf as it reads it (plans/Runtime-Config.md
+    /// RC8): TURN runs, so it was made already, and this read makes none.
     fn turn_secret(&self, node: &str, salt: &str) -> String {
         if self.media().is_none_or(|advert| advert.turn_urls.is_empty()) {
             return String::new();
         }
-        let secret = moqui_core::context::conf_env::setting("media-server/turn-server@auth-secret");
+        let Some(factory) = self.factory.upgrade() else {
+            return String::new();
+        };
+        let secret = match factory.secret("media-server/turn-server@auth-secret") {
+            Ok(Some(secret)) => secret.to_string(),
+            Ok(None) => String::new(),
+            Err(err) => {
+                tracing::warn!("Edge link: the TURN secret could not be read for a local node's Hello: {err}");
+                String::new()
+            }
+        };
         let secret = secret.trim();
         if secret.is_empty() || secret.ends_with("CHANGEME") || node.is_empty() {
             return String::new();

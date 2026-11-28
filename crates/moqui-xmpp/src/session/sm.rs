@@ -132,7 +132,7 @@ impl Session {
         if resumable {
             enabled = enabled
                 .a("resume", "true")
-                .a("max", self.server.config.resume_timeout.as_secs().to_string());
+                .a("max", self.config.resume_timeout.as_secs().to_string());
         }
         self.sm = Some(sm);
         enabled.build()

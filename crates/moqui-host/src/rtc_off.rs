@@ -12,24 +12,21 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Call media when this build has no `rtc` feature: nothing starts, `media-server@enabled` true is an error in the log, and
-//! the media hook points answer `notBuilt`.
+//! Call media when this build has no `rtc` feature: nothing starts (the listener registry's `listeners/media_off.rs` and
+//! `turn_off.rs` record its rows as not built and log a switch turned on), and the media hook points answer
+//! `notBuilt`.
 
-use std::sync::Arc;
+use std::net::SocketAddr;
 
 use moqui_core::context::ExecutionContextFactory;
 
-pub(crate) struct RtcNode;
+/// No media socket runs in this build.
+pub(crate) fn address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
+    None
+}
 
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Option<RtcNode> {
-    if moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        "media-server@enabled",
-    )) {
-        tracing::error!("media-server@enabled is true but this build has no call media (the rtc feature)");
-    }
-    moqui_core::startup::listener(factory, "Call media", moqui_core::startup::State::NotBuilt);
-    moqui_core::startup::listener(factory, "TURN", moqui_core::startup::State::NotBuilt);
+/// No TURN server runs in this build.
+pub(crate) fn turn_address(_factory: &ExecutionContextFactory) -> Option<SocketAddr> {
     None
 }
 

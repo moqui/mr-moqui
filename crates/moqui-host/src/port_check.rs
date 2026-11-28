@@ -6,7 +6,8 @@
 //! cluster port became so (plans/Runtime-Config.md §3.5, §6): a busy one is warned about and the start goes on. HTTP,
 //! HTTPS, SSH and the cluster port, live (§3.3, §3.4, §3.5), try their bind anyway when they open and record it Failed,
 //! naming the holder, and try it again while it fails; the rest (gRPC, SMTP, call media, TURN, SIP, XMPP, the edge
-//! tunnels) ask [`busy`] at the start and record it skipped instead of trying the port again. A target marked required
+//! tunnels) ask [`busy`] or [`busy_ports`] at the start and record it skipped instead of trying the port again (those
+//! whose ports each open on their own only when every port, or call media's media port, was busy). A target marked required
 //! would stop the start on a busy port; no listener's is now.
 
 // Without a server boot only the busy list is read (by the optional listeners that are built).
@@ -88,11 +89,36 @@ struct Holder {
 /// (plans/Runtime-Config.md §3.3, §3.4, §3.5): not left out as skipped.
 const TRIED_ANYWAY: [&str; 4] = ["HTTP", "HTTPS", "SSH", "Cluster"];
 
+/// The live listeners of several ports each opened on its own: one busy at the check leaves the others to open, and
+/// the listener tries it again later; it is left out only when all its ports are busy ([`busy_ports`]).
+const PER_PORT: [&str; 2] = ["XMPP", "TURN"];
+
+/// The live listeners of several ports each opened on its own whose engine is the process's one, so a port that did
+/// not open is tried again only when the listener starts again (plans/Runtime-Config.md RC8): the SIP engine, left out
+/// only when all its ports are busy, and call media, left out only when its media port is (its ICE-TCP port is
+/// optional).
+const PER_PORT_ONCE: [&str; 2] = ["Call media", "SIP"];
+
 /// The optional listeners whose port was busy at the last check, with the port.
 static BUSY: Mutex<Vec<(&'static str, u16)>> = Mutex::new(Vec::new());
 
+/// The ports of `listener` busy at the start check: a listener whose ports open each on its own is left out only when
+/// all of them are (the XMPP server's two client ports, TURN's and SIP's), or call media only when its media port is.
+#[cfg_attr(not(any(feature = "xmpp", feature = "rtc")), allow(dead_code))]
+pub(crate) fn busy_ports(listener: &str) -> Vec<u16> {
+    lock(&BUSY)
+        .iter()
+        .filter(|(name, _)| *name == listener)
+        .map(|(_, port)| *port)
+        .collect()
+}
+
 /// Why `listener` is left out, when one of its ports was busy at the start check: its start records this as skipped
 /// and does not bind.
+#[cfg_attr(
+    not(any(feature = "grpc", feature = "inbound-smtp", feature = "edge")),
+    allow(dead_code)
+)]
 pub(crate) fn busy(listener: &str) -> Option<String> {
     lock(&BUSY)
         .iter()
@@ -252,6 +278,18 @@ fn check(targets: &[Target]) -> Result<Vec<(&'static str, u16)>, Error> {
                 "Port {text}; {} tries it when it opens, and says on its row that it failed while the port is held",
                 target.listener
             );
+        } else if PER_PORT.contains(&target.listener) {
+            tracing::warn!(
+                "Port {text}; {} opens its other ports, and tries this one when it opens and again later",
+                target.listener
+            );
+            busy_optional.push((target.listener, target.port));
+        } else if PER_PORT_ONCE.contains(&target.listener) {
+            tracing::warn!(
+                "Port {text}; {} opens its other ports, and tries this one when it opens and each time it starts again",
+                target.listener
+            );
+            busy_optional.push((target.listener, target.port));
         } else {
             tracing::warn!("Port {text}; {} will not start", target.listener);
             busy_optional.push((target.listener, target.port));

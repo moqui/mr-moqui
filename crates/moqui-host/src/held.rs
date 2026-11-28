@@ -12,17 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What a listener's stop waits for on a plain thread (plans/Runtime-Config.md §3.1): its accept loop, which holds its
-//! port until it ends, and each connection it took until that ends. The listener registry waits for the port to be let
-//! go before it binds the same port again ([`Held::released`]) and for the rest at the end of a pass
-//! ([`Held::finished`]). The SMTP listener's and the edge node's conf tunnel ports'.
+//! What a listener's stop waits for on a plain thread (plans/Runtime-Config.md §3.1): its accept loops, each of which
+//! holds its port until it ends, and each connection it took until that ends. The listener registry waits for the ports
+//! to be let go before it binds the same port again ([`Held::released`]) and for the rest at the end of a pass
+//! ([`Held::finished`]). The SMTP listener's, the edge node's conf tunnel ports' and the XMPP server's (its two client
+//! ports, and its sessions over them, over WebSocket and tunneled from an edge node).
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_lib::sync::lock;
 
-/// A listener's accept loop and connections, counted while each lasts.
+/// A listener's accept loops and connections, counted while each lasts.
 #[derive(Default)]
 pub(crate) struct Held {
     counts: Mutex<Counts>,
@@ -31,15 +32,15 @@ pub(crate) struct Held {
 
 #[derive(Default)]
 struct Counts {
-    /// Its accept loop runs, holding its port.
-    looping: bool,
+    /// Its accept loops that run, each holding its port.
+    loops: usize,
     connections: usize,
 }
 
 impl Held {
-    /// Count the accept loop until the guard drops: drop it once the loop has let go of its port.
+    /// Count an accept loop until the guard drops: drop it once the loop has let go of its port.
     pub(crate) fn hold_loop(self: &Arc<Self>) -> HeldGuard {
-        lock(&self.counts).looping = true;
+        lock(&self.counts).loops += 1;
         HeldGuard {
             held: Arc::clone(self),
             connection: false,
@@ -55,14 +56,14 @@ impl Held {
         }
     }
 
-    /// Wait up to `wait`, its stop begun, until its port is let go; false when it was not by then.
+    /// Wait up to `wait`, its stop begun, until its ports are let go; false when they were not by then.
     pub(crate) fn released(&self, wait: Duration) -> bool {
-        self.wait(wait, |counts| !counts.looping)
+        self.wait(wait, |counts| counts.loops == 0)
     }
 
-    /// Wait up to `wait`, its stop begun, until its loop and every connection it took have ended.
+    /// Wait up to `wait`, its stop begun, until its loops and every connection they took have ended.
     pub(crate) fn finished(&self, wait: Duration) -> bool {
-        self.wait(wait, |counts| !counts.looping && counts.connections == 0)
+        self.wait(wait, |counts| counts.loops == 0 && counts.connections == 0)
     }
 
     /// The connections it holds now.
@@ -97,7 +98,7 @@ impl Drop for HeldGuard {
         if self.connection {
             counts.connections = counts.connections.saturating_sub(1);
         } else {
-            counts.looping = false;
+            counts.loops = counts.loops.saturating_sub(1);
         }
         drop(counts);
         self.held.changed.notify_all();

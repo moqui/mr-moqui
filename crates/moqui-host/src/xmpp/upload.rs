@@ -14,7 +14,8 @@
 
 //! `/xmpp-upload/<token>/<name>` (XEP-0363): an upload slot takes one PUT of the size it was asked for, within an hour,
 //! then serves the file at the same URL; a chat file sent to an XMPP client is served the same way (`XmppServices`). The token is
-//! the capability, compared by its hash (`XmppUpload.tokenHash`). A file is served as an attachment, with no sniffing
+//! the capability, compared by its hash (`XmppUpload.tokenHash`). The route is mounted whatever the XMPP server does,
+//! and answers 404 to every method while it is off (plans/Runtime-Config.md RC8). A file is served as an attachment, with no sniffing
 //! and a sandbox, so a page uploaded here cannot run as this site; images, audio and video inline. CORS is open, as
 //! web clients upload and fetch from their own origin.
 //!
@@ -137,12 +138,14 @@ pub(crate) async fn handle(
     State(state): State<Arc<HttpState>>,
     body: Body,
 ) -> Response {
-    if method == Method::OPTIONS {
-        return status(StatusCode::NO_CONTENT, "");
-    }
+    // not found while no node runs, an OPTIONS too: the route is mounted whatever XMPP does (plans/Runtime-Config.md
+    // RC8)
     let Some(server) = super::server_of(&state.factory) else {
         return status(StatusCode::NOT_FOUND, "not found");
     };
+    if method == Method::OPTIONS {
+        return status(StatusCode::NO_CONTENT, "");
+    }
     if token.is_empty()
         || token.len() > 64
         || !token
@@ -161,7 +164,7 @@ pub(crate) async fn handle(
             token,
             &headers,
             body,
-            server.config.upload_max_bytes,
+            server.config().upload_max_bytes,
         )
         .await;
     }

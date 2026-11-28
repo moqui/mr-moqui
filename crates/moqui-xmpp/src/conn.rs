@@ -17,7 +17,9 @@
 //! upgrades). A stream need not be TCP ([`serve_stream`]): an edge node's tunnel (plans/archive/Edge-Node.md §5.4) is a byte
 //! stream with the client's TLS inside, and server-to-server (C3b) will run over the same. The TLS session's exporter
 //! is taken here for channel binding; over WebSocket the host takes it at its HTTPS accept. A connection that drops
-//! with resumption on leaves its session detached for the resumption timeout.
+//! with resumption on leaves its session detached for the resumption timeout. When the server stops
+//! ([`Server::stop_sessions`]) every session, over any of these and detached ones too, is told `system-shutdown` and
+//! ends, and a TLS handshake still going ends with it.
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -28,7 +30,7 @@ use std::time::{Duration, Instant};
 use moqui_lib::source_guard::Failure;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
@@ -47,6 +49,20 @@ const TICK: Duration = Duration::from_secs(30);
 /// A write the client takes nothing of for this long ends the connection, so a blocked write does not hold up the
 /// session's idle and sign-in timeouts (`plans/archive/High-Level-Review.md` HL-027).
 const WRITE_STALL: Duration = Duration::from_secs(60);
+
+/// How long a session the server stops has to write its `system-shutdown` stream error before it ends anyway
+/// ([`Server::stop_sessions`]).
+const STOP_WRITE: Duration = Duration::from_secs(2);
+/// How long a TLS handshake, direct or after STARTTLS, may take.
+const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// Wait until the server stops ([`Server::stop_sessions`]).
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    // the server holds the sender while a session holds the server, so it is never dropped first
+    if stop.wait_for(|stopping| *stopping).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
 
 /// `write` within [`WRITE_STALL`]: false when it failed or stalled.
 async fn written<F: Future<Output = bool>>(write: F) -> bool {
@@ -148,7 +164,16 @@ where
 {
     let stream: Box<dyn ByteStream> = Box::new(stream);
     let (io, binding) = if direct {
-        match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await {
+        // a handshake still going when the server stops ends with it, so an idle connection holds no stop open
+        let mut stop = server.stopping();
+        let accepted = tokio::select! {
+            accepted = tokio::time::timeout(HANDSHAKE, acceptor.accept(stream)) => accepted,
+            () = stopped(&mut stop) => {
+                tracing::debug!("XMPP: TLS handshake with {peer} cut short: the server stopped");
+                return;
+            }
+        };
+        match accepted {
             Ok(Ok(tls)) => {
                 let binding = exporter(tls.get_ref().1);
                 (Io::Tls(Box::new(tls)), binding)
@@ -164,7 +189,7 @@ where
     let session = Session::new(Arc::clone(&server), peer.ip(), Transport::Tcp { tls: direct }, binding);
     let link = Link::Stream(Box::new(StreamLink {
         io,
-        reader: StreamReader::new(server.config.max_stanza_bytes),
+        reader: StreamReader::new(server.config().max_stanza_bytes),
         acceptor,
     }));
     run(server, session, link).await;
@@ -218,7 +243,13 @@ async fn flush(session: &mut Session, link: &mut Link) -> bool {
                 let Io::Plain(stream) = std::mem::replace(&mut link.io, Io::Gone) else {
                     return false;
                 };
-                match tokio::time::timeout(Duration::from_secs(10), link.acceptor.accept(stream)).await {
+                let mut stop = session.server.stopping();
+                let accepted = tokio::select! {
+                    accepted = tokio::time::timeout(HANDSHAKE, link.acceptor.accept(stream)) => accepted,
+                    // the server stopped during the handshake: nothing can be told over a stream in it
+                    () = stopped(&mut stop) => return false,
+                };
+                match accepted {
                     Ok(Ok(tls)) => {
                         let binding = exporter(tls.get_ref().1);
                         link.io = Io::Tls(Box::new(tls));
@@ -242,6 +273,7 @@ async fn run(server: Arc<Server>, mut session: Session, mut link: Link) {
     tick.tick().await;
     let mut last_heard = Instant::now();
     let opened = Instant::now();
+    let mut stop = server.stopping();
     loop {
         if !flush(&mut session, &mut link).await {
             break;
@@ -287,6 +319,13 @@ async fn run(server: Arc<Server>, mut session: Session, mut link: Link) {
                 } else {
                     session.tick().await;
                 }
+            }
+            // the server stops: the client is told so, within a short wait for a client that reads nothing, and the
+            // session ends as a closed stream does (not kept for resumption)
+            () = stopped(&mut stop) => {
+                session.fail("system-shutdown", None);
+                let _ = tokio::time::timeout(STOP_WRITE, flush(&mut session, &mut link)).await;
+                break;
             }
         }
     }
@@ -342,8 +381,9 @@ async fn wait_detached(server: Arc<Server>, mut session: Session) {
         return session.end().await;
     }
     let mut rx = session.take_receiver();
-    let deadline = tokio::time::sleep(server.config.resume_timeout);
+    let deadline = tokio::time::sleep(session.config.resume_timeout);
     tokio::pin!(deadline);
+    let mut stop = server.stopping();
     loop {
         tokio::select! {
             handover = &mut handover_rx => {
@@ -368,9 +408,15 @@ async fn wait_detached(server: Arc<Server>, mut session: Session) {
                 None => rx = None,
             },
             () = &mut deadline => break,
+            // the server stops: nothing will resume it
+            () = stopped(&mut stop) => break,
         }
     }
     server.registry.forget_detached(&id);
     session.set_detached(false);
     session.end().await;
 }
+
+#[cfg(test)]
+#[path = "conn_tests.rs"]
+mod tests;

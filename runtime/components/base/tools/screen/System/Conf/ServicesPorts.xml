@@ -168,7 +168,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (row) {
                 const CONFIRMS = {confirmLockout: L('Make the change though it leaves no way in over the network'),
                     confirmPublicHttp: L('Turn plain HTTP on at a public address anyway'),
-                    confirmDependents: L('Turn SSH off though something depends on it')}
+                    // SSH's edge tunnel or cluster transport, call media's SIP engine (plans/Runtime-Config.md RC8)
+                    confirmDependents: row.name === 'SSH' ? L('Turn SSH off though something depends on it')
+                        : L('Turn it off though something depends on it')}
                 const flag = value => value ? 'Y' : ''
                 const portBusy = pending.reasonCode === 'portBusy'
                 // exactly what was asked, with the confirmation the answer named; a busy port shows the port and address to

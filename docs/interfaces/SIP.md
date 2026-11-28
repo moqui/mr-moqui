@@ -45,7 +45,7 @@ The engine needs:
 | `sip-server/limits@max-connections-per-unknown-source` | `10` | The same for a source with no trunk's address, no phone's binding and no connection that authenticated, so unauthenticated hosts hold few of the slots. `0` turns it off |
 | `sip-server/limits@max-unknown-connections` | `250` | TCP and TLS connections open at once from unknown sources (as above) all together, so many such sources do not hold every slot. `0` turns it off |
 | `sip-server/limits@unauthenticated-seconds` | `30` | An accepted TCP or TLS connection on which no request authenticated (a phone's REGISTER, a PBX trunk's digest) and that is not a trunk's is closed after this long, so a connection that only sends keepalives does not hold a slot. `0` turns it off |
-| `sip-server/registrar@enabled` | `false` | The registrar for desk and soft phones ([Registrar](#registrar)); off even with the listeners on. Read when the engine starts, as the listeners' settings are: a change takes a restart |
+| `sip-server/registrar@enabled` | `false` | The registrar for desk and soft phones ([Registrar](#registrar)); off even with the listeners on. Read when the engine starts, as the listeners' settings are: a change starts the engine again |
 | `sip-server@domain` | `sip-server@public-address`, else `moqui` | The realm of the digest challenges and the domain phones register to. The phones' verifiers are for it: after a change, each phone needs a new password |
 | `sip-server/registrar@min-expires`, `sip-server/registrar@max-expires` | `60`, `3600` | A phone binding's expiry is held between these, in seconds; under the minimum is refused (423) |
 | `sip-server/registrar@default-expires` | `600` | The expiry of a binding whose phone asks none |
@@ -56,6 +56,23 @@ The engine needs:
 | `calls@transfer-ring-seconds` | `30` | How long a blind transfer's target rings before the far end goes to the target's voicemail ([Transfer and merge](#transfer-and-merge)). 10 to 120 |
 | `calls@hold-music-location` | empty | Hold music for calls on hold and in queues without their own (any resource location; WAV or Ogg Opus, looped). Empty: a tone pattern. Use only audio you may use |
 | `calls/queue@prompt-location` | empty | A folder with `0.wav` to `9.wav`: a queue caller's place spoken as digits. Without all ten, the place is pips |
+
+The settings apply while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): the engine is a listener
+of System Home and Services and ports. `sip-server@enabled` starts and stops it; it needs call media, so turned on while
+`media-server@enabled` is off it is a Failed row naming call media, and the pass that turns call media on starts it too
+(turning call media off while it runs asks for the dependents confirmation). Every other setting above in
+`sip-server` (its ports, hosts, `tls-ca-file`, `rtp-ports`, `rtp-host`, `public-address`, `domain`, `limits`, and the
+`registrar`) is taken by the user agent at its start, so a change starts the engine again; there is one engine a
+process, so the old one stops first. A stop registers the node draining at once, so the voice services route no new
+call to it, refuses a call that still comes with 503 and a dial, keeps the calls going 5 seconds (none with "end
+connections now", for SIP or for call media, also asked while the stop drains, and at the process stop), then hangs each
+up as a hangup does (BYE, or CANCEL or a refusal before the answer) and tells the voice services each ended. Turned off
+or changed while the server runs it then lets each trunk's registration go (a REGISTER with Expires 0, waited for up to
+2 seconds), since it may stay off and the provider would go on sending calls; at the process stop registrations are
+left to expire, for the next start to take back. Last it lets the ports go and removes the node's `SipNode` row. Each
+listener opens on its own: one that does not (a busy UDP, TCP or TLS port, TLS with no certificate) is named on the row
+and opens when the engine starts again; the start fails only when none opens. `sip-server/limits@edge-blocks-per-hour` and `edge-alerts-per-hour` are read by
+the voice services at each report.
 
 Trunks, numbers, caller-ID grants, fraud limits and emergency locations are records, set up in System, Voice:
 `VoiceTrunk`, `PhoneNumber`, `PhoneNumberUser`, `VoicePolicy`, `VoiceUserSetting` and `EmergencyLocation`.

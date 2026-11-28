@@ -13,16 +13,27 @@
  */
 
 //! XMPP for local users (plans/archive/Comms-Framework.md §4.3, C3a; docs/interfaces/XMPP.md): the host's side of
-//! [`moqui_xmpp`]. On while `xmpp-server@enabled` is true, for `xmpp-server@domain` ([`moqui_core::comms::xmpp_domain`];
-//! plans/Runtime-Config.md §3.2); on with no domain it does not start and says so.
+//! [`moqui_xmpp`]. The listener registry starts and stops it while the server runs (`listeners/xmpp.rs`,
+//! plans/Runtime-Config.md RC8): on while `xmpp-server@enabled` is true, for `xmpp-server@domain`; on with no domain it is
+//! Failed, naming it. Each start is a node ([`XmppNode`]): its own runtime, its [`Server`] with its sessions, and its
+//! client ports. What a node is started for ([`XmppBind`]: the domain, the rooms' and uploads' domains and the client
+//! ports) is fixed for its life, so a change of any of it stops the node and starts another, whose sessions are new; the
+//! rest ([`XmppLive`]) applies to the sessions that start after it.
 //!
 //! - **Listeners.** `xmpp-server@port` (STARTTLS, 5222) on `xmpp-server@host` and `xmpp-server@tls-port` (direct TLS, ALPN
-//!   `xmpp-client`, 5223) on `xmpp-server@tls-host`, an empty one leaving that client port off, on a small Tokio runtime of their own; the certificates from `runtime/cert`
-//!   by the name the client asks for ([`crate::tls::CertStore`]: the domain, `rooms.` and `upload.`, else `default`).
-//!   At most [`PER_SOURCE`] connections from one source at once (an IPv6 /64 is one, an IPv4-mapped address is its IPv4
-//!   one, [`moqui_lib::source_guard::source_key`]) and [`MAX_CONNECTIONS`] in all, WebSockets included.
-//!   `/xmpp-websocket` (RFC 7395) on the HTTP listener
-//!   when `xmpp-server@websocket-enabled` ([`ws`]), and `/xmpp-upload/` for files ([`upload`]).
+//!   `xmpp-client`, 5223) on `xmpp-server@tls-host`, an empty one leaving that client port off, on the node's runtime;
+//!   each opens on its own: one that is not a port is left closed and named, and one that does not bind is named on the
+//!   row and opened by a later pass. The certificates come
+//!   from `runtime/cert` by the name the client asks for ([`crate::tls::CertStore`]: the domain, `rooms.` and `upload.`,
+//!   else `default`). At most [`PER_SOURCE`] connections from one source at once (an IPv6 /64 is one, an IPv4-mapped
+//!   address is its IPv4 one, [`moqui_lib::source_guard::source_key`]) and [`MAX_CONNECTIONS`] in all, WebSockets
+//!   included. `/xmpp-websocket` (RFC 7395) on the HTTP listener when `xmpp-server@websocket-enabled` ([`ws`]), and
+//!   `/xmpp-upload/` for files ([`upload`]): mounted whatever the switch, they answer 404 while no node runs.
+//! - **Stop.** A node's stop takes no new connection and lets its client ports go at once, the routes and an edge
+//!   node's tunnels no longer reach it, and its sessions (over TCP, direct TLS, WebSocket and tunnels) are told
+//!   `system-shutdown` after the registry's grace, or at once with "end connections now" and at the process stop
+//!   ([`Server::stop_sessions`]); a TLS handshake, an all-in-one node's domain sniff and a connection piped to a paired
+//!   node end with them. The failed sign-ins are counted across nodes ([`XmppSlot`]).
 //! - **Settings.** External services (XEP-0215) hand out TURN credentials only with `xmpp-server@turn-enabled`; the SCRAM salts
 //!   of unknown users derive from `xmpp-server@scram-decoy-key` (generated when unset), so they stay the same across restarts.
 //! - **The backend.** Each service the session names runs on a request worker ([`crate::worker`]): as the signed-in
@@ -42,19 +53,26 @@ pub(crate) mod upload;
 pub(crate) mod ws;
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use moqui_core::context::conf_env::switch_on;
 use moqui_core::context::{Error as CoreError, ExecutionContext, ExecutionContextFactory};
 use moqui_core::notify::NOTIFICATION_MESSAGE;
+use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use moqui_xmpp::backend::{Backend, BoxFuture, CallError, Caller};
 use moqui_xmpp::{Config, Server};
 use serde_json::Value as Json;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
+
+use crate::held::{Held, HeldGuard};
+use crate::port_check::{Proto, Target};
 
 /// Connections from one source (an IPv4 address, an IPv6 /64) at once.
 const PER_SOURCE: usize = 20;
@@ -64,31 +82,69 @@ const MAX_CONNECTIONS: usize = 10_000;
 /// Open connections by source, against [`PER_SOURCE`] and [`MAX_CONNECTIONS`].
 type Sources = moqui_lib::source_guard::SourceSlots;
 
-/// The running server of this process, for the HTTP routes and the tests.
+/// The startup report's name for the XMPP client listeners.
+pub(crate) const LISTENER: &str = "XMPP";
+
+/// The client ports: the port setting, the host setting, and whether the port is direct TLS (else STARTTLS).
+pub(crate) const CLIENT_PORTS: [(&str, &str, bool); 2] = [
+    ("xmpp-server@port", "xmpp-server@host", false),
+    ("xmpp-server@tls-port", "xmpp-server@tls-host", true),
+];
+
+/// The webroot webapp's public HTTPS port, the upload URLs' port while `xmpp-server/upload@url` is empty.
+const HTTPS_PORT: &str = "webapp-list/webapp[webroot]@https-port";
+
+/// How long a client port's bind may take before it is given up.
+const BIND_LIMIT: Duration = Duration::from_secs(30);
+
+/// The XMPP server of this process as the HTTP routes, the edge link's tunnels and the tests reach it.
 pub struct XmppSlot {
-    pub server: Mutex<Option<Arc<Server>>>,
-    /// The STARTTLS and direct TLS listeners' addresses.
-    pub addresses: Mutex<(Option<SocketAddr>, Option<SocketAddr>)>,
-    /// The open connections by source, TCP, WebSocket and tunneled.
+    /// The node that serves now, as its start left it; none while none runs.
+    serving: Mutex<Option<Serving>>,
+    /// The open connections by source, TCP, WebSocket and tunneled, whatever node took them.
     sources: Sources,
-    /// What a stream tunneled from an edge node is served with, while the server runs.
-    intake: Mutex<Option<Intake>>,
+    /// The failed sign-ins by source, whatever node counted them: each node's server shares it, so a new start (another
+    /// domain, port or host, or a bind kept after a new one failed) blocks the sources the last one blocked.
+    guard: Arc<Mutex<moqui_lib::source_guard::SourceGuard>>,
 }
 
 impl Default for XmppSlot {
     fn default() -> Self {
         XmppSlot {
-            server: Mutex::default(),
-            addresses: Mutex::default(),
+            serving: Mutex::default(),
             sources: Sources::new(MAX_CONNECTIONS, PER_SOURCE),
-            intake: Mutex::default(),
+            guard: Server::new_guard(),
         }
     }
 }
 
-/// The TLS settings of both kinds of client connection and the server's runtime, so a tunneled stream is served as a
-/// listener's connection would be. Each kind's TLS is made when first needed, by a listener at start or by the first
-/// tunnel, so a node that serves only the WebSocket never reads `runtime/cert` for it.
+/// A server of `factory`'s XMPP server for `config`, its sessions' service calls on the request workers, counting
+/// failed sign-ins in the guard every node of the factory shares ([`XmppSlot`]).
+fn new_server(factory: &Arc<ExecutionContextFactory>, config: Config) -> Arc<Server> {
+    let backend: Arc<dyn Backend> = Arc::new(HostBackend {
+        factory: Arc::downgrade(factory),
+    });
+    let guard = Arc::clone(&factory.extension(|_| XmppSlot::default()).guard);
+    Server::sharing_guard(config, backend, guard)
+}
+
+/// What the routes and the tunnels reach the node that serves now by.
+#[derive(Clone)]
+pub(crate) struct Serving {
+    /// Its node's number, so an older node's stop leaves a newer one's place alone.
+    node: u64,
+    pub(crate) server: Arc<Server>,
+    /// What a stream tunneled from an edge node is served with.
+    intake: Intake,
+    /// What the node's stop waits for: a session over a WebSocket or a tunnel is counted there too.
+    pub(crate) held: Arc<Held>,
+    /// The STARTTLS and direct TLS client ports' addresses, each while its loop runs.
+    addresses: (Option<SocketAddr>, Option<SocketAddr>),
+}
+
+/// The TLS settings of both kinds of client connection and the node's runtime, so a tunneled stream is served as a
+/// listener's connection would be. Each kind's TLS is made when first needed, by a client port or by the first tunnel,
+/// so a node that serves only the WebSocket never reads `runtime/cert` for it.
 #[derive(Clone)]
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]
 struct Intake {
@@ -130,154 +186,488 @@ pub(crate) fn admit_websocket(factory: &ExecutionContextFactory, ip: IpAddr) -> 
     admit(&factory.extension(|_| XmppSlot::default()).sources, ip)
 }
 
-/// The XMPP server of this node; dropping it stops the listeners and the subscription.
-pub(crate) struct XmppNode {
-    _runtime: tokio::runtime::Runtime,
-    _subscription: moqui_core::notify::Subscription,
-    factory: Weak<ExecutionContextFactory>,
+/// What a node of the XMPP server is started for (plans/Runtime-Config.md §3.1): the domain of its users' addresses,
+/// its rooms' and uploads' domains, which its sessions' addresses are made of, and its client ports. A change of any
+/// stops the node and starts another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct XmppBind {
+    pub(crate) domain: String,
+    pub(crate) rooms_domain: String,
+    pub(crate) upload_domain: String,
+    /// Each client port's host and port, in the order of [`CLIENT_PORTS`]; none while its port is empty.
+    pub(crate) ports: [Option<(String, u16)>; 2],
 }
 
-impl Drop for XmppNode {
-    fn drop(&mut self) {
-        if let Some(factory) = self.factory.upgrade() {
-            let slot = factory.extension(|_| XmppSlot::default());
-            *lock(&slot.server) = None;
-            *lock(&slot.intake) = None;
-        }
+/// The SCRAM decoy key (`xmpp-server@scram-decoy-key`), kept out of a debug print; empty while it is not set.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct DecoyKey(Vec<u8>);
+
+impl std::fmt::Debug for DecoyKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "DecoyKey(unset)"
+        } else {
+            "DecoyKey(set)"
+        })
     }
 }
 
-fn property(name: &str) -> String {
-    moqui_core::context::conf_env::setting_or_property(name)
-        .trim()
-        .to_string()
+/// What a running node takes in place (plans/Runtime-Config.md §3.1): each session that starts after it reads it, and
+/// each stanza routed between sessions after it the limits; an open session keeps what it started with.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct XmppLive {
+    /// The HTTPS base of upload slots: `xmpp-server/upload@url`, else the domain on the webroot's HTTPS port.
+    pub(crate) upload_base_url: String,
+    pub(crate) upload_max_bytes: u64,
+    pub(crate) resume_timeout: Duration,
+    pub(crate) fast_token_lifetime: Duration,
+    pub(crate) turn_enabled: bool,
+    pub(crate) routed_rate: f64,
+    pub(crate) routed_burst: f64,
+    pub(crate) decoy_key: DecoyKey,
+    /// The settings that are not what they should be, each with its default used: named on the row and logged.
+    pub(crate) problems: Vec<String>,
 }
 
-fn number<T: std::str::FromStr>(name: &str, default: T) -> T {
-    let text = property(name);
+/// What the XMPP server runs with by the running conf `setting` reads (by selector, trimmed, empty when unset), its
+/// SCRAM decoy key `decoy_key`: what its node is started for and what it takes in place; or, while it is on, what is
+/// missing or wrong (plans/Runtime-Config.md §3.2): no domain, or every client port set not a port. One client port
+/// that is not a port is left closed and named among the problems, and the other opens (AGENTS.md, failure
+/// tolerance).
+///
+/// # Errors
+///
+/// Returns why it cannot run: no `xmpp-server@domain`, or each client port that is set not a port.
+pub(crate) fn settings(setting: &dyn Fn(&str) -> String, decoy_key: &str) -> Result<(XmppBind, XmppLive), String> {
+    let domain = setting(moqui_core::comms::XMPP_DOMAIN).to_lowercase();
+    if domain.is_empty() {
+        // as the protocol readiness says it (ConfigurationProtocols.js)
+        return Err(format!("no {}", moqui_core::comms::XMPP_DOMAIN));
+    }
+    let named = |selector: &str, default: String| match setting(selector).to_lowercase() {
+        text if text.is_empty() => default,
+        text => text,
+    };
+    let mut problems = Vec::new();
+    let shared_host = setting("xmpp-server@host");
+    let mut ports = [None, None];
+    let mut not_ports = Vec::new();
+    for (port, (port_name, host_name, _)) in ports.iter_mut().zip(CLIENT_PORTS) {
+        let text = setting(port_name);
+        if text.is_empty() {
+            continue;
+        }
+        let Ok(number) = text.parse::<u16>() else {
+            not_ports.push(format!("{port_name} {text} is not a port"));
+            continue;
+        };
+        let host = [setting(host_name), shared_host.clone()]
+            .into_iter()
+            .find(|host| !host.is_empty())
+            .unwrap_or_else(|| "0.0.0.0".to_string());
+        *port = Some((host, number));
+    }
+    if !not_ports.is_empty() && ports.iter().all(Option::is_none) {
+        return Err(not_ports.join("; "));
+    }
+    problems.extend(
+        not_ports
+            .into_iter()
+            .map(|reason| format!("{reason}; that client port is closed")),
+    );
+    let defaults = Config::for_domain(&domain);
+    let upload_base_url = match setting("xmpp-server/upload@url") {
+        base if base.is_empty() => match setting(HTTPS_PORT).as_str() {
+            "" | "443" => format!("https://{domain}"),
+            port => format!("https://{domain}:{port}"),
+        },
+        base => base.trim_end_matches('/').to_string(),
+    };
+    let upload_max_bytes = number(
+        setting,
+        "xmpp-server/upload@max-bytes",
+        defaults.upload_max_bytes,
+        &mut problems,
+    );
+    let resume_seconds = number(setting, "xmpp-server@resume-seconds", 300_u64, &mut problems).min(3600);
+    let fast_token_days = number(setting, "xmpp-server@fast-token-days", 14_u64, &mut problems).clamp(1, 365);
+    let routed_rate = rate(setting, "xmpp-server@routed-rate", defaults.routed_rate, &mut problems);
+    let routed_burst = rate(
+        setting,
+        "xmpp-server@routed-burst",
+        defaults.routed_burst,
+        &mut problems,
+    );
+    let decoy_key = if decoy_key.is_empty() || decoy_key.ends_with("CHANGEME") {
+        DecoyKey::default()
+    } else {
+        DecoyKey(decoy_key.as_bytes().to_vec())
+    };
+    let bind = XmppBind {
+        rooms_domain: named("xmpp-server@rooms-domain", defaults.rooms_domain.clone()),
+        upload_domain: named("xmpp-server@upload-domain", defaults.upload_domain.clone()),
+        domain,
+        ports,
+    };
+    let live = XmppLive {
+        upload_base_url,
+        upload_max_bytes,
+        resume_timeout: Duration::from_secs(resume_seconds),
+        fast_token_lifetime: Duration::from_secs(fast_token_days * 86_400),
+        turn_enabled: switch_on(&setting("xmpp-server@turn-enabled")),
+        routed_rate: routed_rate.clamp(0.01, 10_000.0),
+        routed_burst: routed_burst.clamp(1.0, 100_000.0),
+        decoy_key,
+        problems,
+    };
+    Ok((bind, live))
+}
+
+/// The number `setting` gives `name`, else `default`; one that is not a number is a problem, and its default is used.
+fn number<T: std::str::FromStr>(
+    setting: &dyn Fn(&str) -> String,
+    name: &str,
+    default: T,
+    problems: &mut Vec<String>,
+) -> T {
+    let text = setting(name);
     if text.is_empty() {
         return default;
     }
     text.parse().unwrap_or_else(|_| {
-        tracing::error!("XMPP: {name} {text} is not a number, its default is used");
+        problems.push(format!("{name} {text} is not a number, its default is used"));
         default
     })
 }
 
-/// The server's settings from the properties, for `factory`'s XMPP domain; none while its XMPP server is off.
-pub(crate) fn config(factory: &ExecutionContextFactory) -> Option<Config> {
-    let domain = moqui_core::comms::xmpp_domain(factory)?;
-    let mut config = Config::for_domain(&domain);
-    let rooms = property("xmpp-server@rooms-domain");
-    if !rooms.is_empty() {
-        config.rooms_domain = rooms.to_lowercase();
-    }
-    let upload = property("xmpp-server@upload-domain");
-    if !upload.is_empty() {
-        config.upload_domain = upload.to_lowercase();
-    }
-    let base = property("xmpp-server/upload@url");
-    config.upload_base_url = if base.is_empty() {
-        match property("webapp-list/webapp[webroot]@https-port").as_str() {
-            "" | "443" => format!("https://{}", config.domain),
-            port => format!("https://{}:{port}", config.domain),
-        }
+/// [`number`] of a rate, which must also be finite.
+fn rate(setting: &dyn Fn(&str) -> String, name: &str, default: f64, problems: &mut Vec<String>) -> f64 {
+    let value = number(setting, name, default, problems);
+    if value.is_finite() {
+        value
     } else {
-        base.trim_end_matches('/').to_string()
-    };
-    config.upload_max_bytes = number("xmpp-server/upload@max-bytes", config.upload_max_bytes);
-    config.resume_timeout = Duration::from_secs(number("xmpp-server@resume-seconds", 300_u64).clamp(0, 3600));
-    config.fast_token_lifetime =
-        Duration::from_secs(number("xmpp-server@fast-token-days", 14_u64).clamp(1, 365) * 86_400);
+        problems.push(format!("{name} {value} is not a number, its default is used"));
+        default
+    }
+}
+
+/// The settings of a node started for `bind` with `live`.
+fn config_of(bind: &XmppBind, live: &XmppLive) -> Config {
+    let mut config = Config::for_domain(&bind.domain);
+    config.rooms_domain.clone_from(&bind.rooms_domain);
+    config.upload_domain.clone_from(&bind.upload_domain);
+    config.upload_base_url.clone_from(&live.upload_base_url);
+    config.upload_max_bytes = live.upload_max_bytes;
+    config.resume_timeout = live.resume_timeout;
+    config.fast_token_lifetime = live.fast_token_lifetime;
     config.software_version = env!("CARGO_PKG_VERSION").to_string();
-    config.turn_enabled = property("xmpp-server@turn-enabled") == "true";
-    config.routed_rate = number("xmpp-server@routed-rate", config.routed_rate).clamp(0.01, 10_000.0);
-    config.routed_burst = number("xmpp-server@routed-burst", config.routed_burst).clamp(1.0, 100_000.0);
-    let decoy = property("xmpp-server@scram-decoy-key");
-    if decoy.is_empty() || decoy.ends_with("CHANGEME") {
-        tracing::warn!(
-            "XMPP: xmpp-server@scram-decoy-key is not set; unknown users' SCRAM salts change with each start"
-        );
-    } else {
-        config.decoy_key = decoy.into_bytes();
+    config.turn_enabled = live.turn_enabled;
+    config.routed_rate = live.routed_rate;
+    config.routed_burst = live.routed_burst;
+    config.decoy_key.clone_from(&live.decoy_key.0);
+    config
+}
+
+/// The services read these, resolved from the conf (its defaults filled in): the bookmarks' room JIDs, the URLs of
+/// files sent to XMPP clients; runtime state, not settings (plans/archive/Conf-Paths.md, Decisions), set by each start
+/// and by settings taken in place.
+fn resolved(config: &Config) {
+    moqui_lib::env::set_property("xmpp_resolved_rooms_domain", config.rooms_domain.clone());
+    moqui_lib::env::set_property("xmpp_resolved_upload_url", config.upload_base_url.clone());
+    moqui_lib::env::set_property("xmpp_resolved_upload_max_bytes", config.upload_max_bytes.to_string());
+}
+
+/// The numbers of nodes, so a stopping node leaves a newer node's place in the slot alone.
+static NEXT_NODE: AtomicU64 = AtomicU64::new(1);
+
+/// One start of the XMPP server (plans/Runtime-Config.md §3.1): its own runtime, its server and sessions, its
+/// subscription to the chat pushes and its client ports' accept loops, with what counts them. The listener registry holds
+/// it in its runs: the run of a start that opened part of its client ports and the run of a later pass that opens the
+/// rest share it. Dropped with the last of them, on a plain thread (its runtime's drop blocks), it ends what is left.
+pub(crate) struct XmppNode {
+    id: u64,
+    factory: Weak<ExecutionContextFactory>,
+    bind: XmppBind,
+    server: Arc<Server>,
+    intake: Intake,
+    _subscription: moqui_core::notify::Subscription,
+    /// Turns true when its client ports take no more connections: their loops end and let the ports go.
+    accept: watch::Sender<bool>,
+    /// Its accept loops and its sessions over them, over a WebSocket or tunneled.
+    held: Arc<Held>,
+    /// Each client port's address while its loop runs, in the order of [`CLIENT_PORTS`].
+    addresses: Mutex<[Option<SocketAddr>; 2]>,
+    /// Its stop has begun: no later start takes it over.
+    stopping: AtomicBool,
+    /// An all-in-one node's: its client ports take its paired nodes' XMPP domains too (E16).
+    routes: bool,
+    /// Last, so it drops after the rest: its drop ends the tasks still on it.
+    runtime: tokio::runtime::Runtime,
+}
+
+impl XmppNode {
+    /// Start a node of `factory`'s XMPP server for `bind` with `live`: its runtime, its server and its subscription to
+    /// the chat pushes. No client port opens here ([`XmppNode::open_missing`]), and nothing reaches it until
+    /// [`XmppNode::publish`].
+    ///
+    /// # Errors
+    ///
+    /// Returns why when the notification bus refuses its subscription or its runtime does not start.
+    pub(crate) fn new(factory: &Arc<ExecutionContextFactory>, bind: &XmppBind, live: &XmppLive) -> Result<Self, Error> {
+        let config = config_of(bind, live);
+        if config.decoy_key.is_empty() {
+            tracing::warn!(
+                "XMPP: xmpp-server@scram-decoy-key is not set; unknown users' SCRAM salts change with each start"
+            );
+        }
+        let server = new_server(factory, config);
+        let pushed = Arc::downgrade(&server);
+        let subscription = moqui_core::notify::subscribe(
+            NOTIFICATION_MESSAGE,
+            Arc::new(move |message: &moqui_core::notify::TopicMessage| {
+                if let Some(server) = pushed.upgrade() {
+                    server.registry.deliver_notice(&message.body);
+                }
+            }),
+        )
+        .map_err(|err| {
+            Error::new(format!(
+                "the notification bus refused the XMPP server's subscription: {err}"
+            ))
+        })?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("moqui-xmpp")
+            .enable_all()
+            .build()
+            .map_err(|err| Error::new("the XMPP server's runtime did not start").with_source(err))?;
+        // both kinds' TLS, made for a client port here or for the first stream an edge node tunnels here
+        let intake = Intake {
+            runtime_dir: Arc::from(factory.runtime_dir()),
+            starttls: Arc::default(),
+            direct: Arc::default(),
+            runtime: runtime.handle().clone(),
+        };
+        Ok(Self {
+            id: NEXT_NODE.fetch_add(1, Ordering::SeqCst),
+            factory: Arc::downgrade(factory),
+            bind: bind.clone(),
+            server,
+            intake,
+            _subscription: subscription,
+            accept: watch::Sender::new(false),
+            held: Arc::new(Held::default()),
+            addresses: Mutex::new([None, None]),
+            stopping: AtomicBool::new(false),
+            routes: moqui_core::edge::settings(factory).all_in_one(),
+            runtime,
+        })
     }
-    Some(config)
+
+    /// Whether a start for `bind` takes this node over to open the client ports it lacks: it was started for the same,
+    /// and its stop has not begun.
+    pub(crate) fn takes_over(&self, bind: &XmppBind) -> bool {
+        !self.stopping.load(Ordering::SeqCst) && self.bind == *bind
+    }
+
+    /// Open each client port of its bind that does not run, each on its own on this plain thread (failure tolerance):
+    /// one that does not open is left for a later pass. Why each that did not open did not, by its setting.
+    pub(crate) fn open_missing(&self) -> Vec<String> {
+        let mut failed = Vec::new();
+        for (index, (port_name, _, direct)) in CLIENT_PORTS.into_iter().enumerate() {
+            let Some((host, port)) = &self.bind.ports[index] else {
+                continue;
+            };
+            if lock(&self.addresses)[index].is_some() {
+                continue;
+            }
+            match self.open(port_name, host, *port, direct) {
+                Ok(address) => lock(&self.addresses)[index] = Some(address),
+                Err(err) => failed.push(format!("{port_name} did not open: {err}")),
+            }
+        }
+        failed
+    }
+
+    /// Bind `host` and `port` on the node's runtime and serve it with an accept loop that ends at the node's stop.
+    fn open(&self, port_name: &'static str, host: &str, port: u16, direct: bool) -> Result<SocketAddr, String> {
+        let acceptor = self
+            .intake
+            .acceptor(direct)
+            .ok_or_else(|| "it has no TLS settings (the error above says why)".to_string())?;
+        let target = Target::optional(LISTENER, port_name, host, port, Proto::Tcp);
+        // host and port apart, so an IPv6 address needs no brackets; bound on the node's runtime from the pass's plain
+        // thread, never by blocking on it (plans/Runtime-Config.md §8.1)
+        let address = (host.to_string(), port);
+        let listener = crate::edge::on_runtime(self.runtime.handle(), BIND_LIMIT, async move {
+            TcpListener::bind(address).await
+        })?
+        .map_err(|err| crate::port_check::explain(&target, &err))?;
+        let local = listener
+            .local_addr()
+            .map_err(|err| format!("it has no address: {err}"))?;
+        // counted from now, so a stop begun before the loop's first poll waits for it
+        let looping = self.held.hold_loop();
+        let listening = Listening {
+            direct,
+            sources: self.factory.upgrade().map_or_else(
+                || Sources::new(MAX_CONNECTIONS, PER_SOURCE),
+                |factory| factory.extension(|_| XmppSlot::default()).sources.clone(),
+            ),
+            factory: self.factory.clone(),
+            routes: self.routes,
+            held: Arc::clone(&self.held),
+        };
+        self.runtime.spawn(accept_loop(
+            listener,
+            Arc::clone(&self.server),
+            acceptor,
+            listening,
+            self.accept.subscribe(),
+            looping,
+        ));
+        tracing::info!(
+            "XMPP: {} on {local}, for {}",
+            if direct { "direct TLS" } else { "STARTTLS" },
+            self.bind.domain
+        );
+        Ok(local)
+    }
+
+    /// Take new settings in place: the sessions that start after this read them ([`Server::apply`]).
+    pub(crate) fn apply(&self, live: &XmppLive) {
+        let config = config_of(&self.bind, live);
+        resolved(&config);
+        self.server.apply(config);
+    }
+
+    /// Serve from now on: the HTTP routes, an edge node's tunnels and the tests reach this node, with the client ports
+    /// that run, in the place of any other.
+    pub(crate) fn publish(&self, factory: &ExecutionContextFactory) {
+        let [starttls, direct] = self.addresses();
+        *lock(&factory.extension(|_| XmppSlot::default()).serving) = Some(Serving {
+            node: self.id,
+            server: Arc::clone(&self.server),
+            intake: self.intake.clone(),
+            held: Arc::clone(&self.held),
+            addresses: (starttls, direct),
+        });
+        resolved(&self.server.config());
+    }
+
+    /// Its place in the slot goes, unless a newer node has it: nothing reaches it any more.
+    fn leave(&self) {
+        let Some(factory) = self.factory.upgrade() else {
+            return;
+        };
+        let slot = factory.extension(|_| XmppSlot::default());
+        let mut serving = lock(&slot.serving);
+        if serving.as_ref().is_some_and(|serving| serving.node == self.id) {
+            *serving = None;
+        }
+    }
+
+    /// Begin to stop: its client ports take no new connection and are let go at once, nothing reaches it any more, and
+    /// its sessions are told `system-shutdown` after `grace`, or at once with none. Never waits.
+    pub(crate) fn begin_stop(&self, grace: Option<Duration>) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.accept.send_replace(true);
+        self.leave();
+        let Some(grace) = grace else {
+            self.server.stop_sessions();
+            return;
+        };
+        let server = Arc::clone(&self.server);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(grace).await;
+            server.stop_sessions();
+        });
+    }
+
+    /// What tells its sessions to end now, also once a stop has begun with a grace.
+    pub(crate) fn end_now_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let server = Arc::clone(&self.server);
+        Arc::new(move || server.stop_sessions())
+    }
+
+    /// Wait up to `wait`, its stop begun, until its client ports are let go; false when they were not by then.
+    pub(crate) fn released(&self, wait: Duration) -> bool {
+        self.held.released(wait)
+    }
+
+    /// Wait up to `wait`, its stop begun, until its loops and every session it took have ended.
+    pub(crate) fn finished(&self, wait: Duration) -> bool {
+        self.held.finished(wait)
+    }
+
+    /// The sessions it holds now: over its client ports, WebSocket and tunnels.
+    pub(crate) fn sessions(&self) -> usize {
+        self.held.connections()
+    }
+
+    /// Each client port's address while its loop runs, in the order of [`CLIENT_PORTS`].
+    pub(crate) fn addresses(&self) -> [Option<SocketAddr>; 2] {
+        *lock(&self.addresses)
+    }
+
+    pub(crate) fn domain(&self) -> &str {
+        &self.bind.domain
+    }
 }
 
-/// The running server, when there is one.
+/// Dropped, it stops at once if its stop has not ended it already; its runtime goes last, with the tasks still on it.
+impl Drop for XmppNode {
+    fn drop(&mut self) {
+        self.accept.send_replace(true);
+        self.server.stop_sessions();
+        self.leave();
+    }
+}
+
+/// No node runs (plans/Runtime-Config.md §3.1, off means closed): the routes, an edge node's tunnels, the edge offer
+/// and the tests see none. The listener registry's XMPP entry tells it after each action that leaves nothing running.
+pub(crate) fn now_off(factory: &ExecutionContextFactory) {
+    if let Some(slot) = factory.extension_if_present::<XmppSlot>() {
+        *lock(&slot.serving) = None;
+    }
+}
+
+/// The node that serves now, when one does.
+pub(crate) fn serving_of(factory: &ExecutionContextFactory) -> Option<Serving> {
+    lock(&factory.extension(|_| XmppSlot::default()).serving).clone()
+}
+
+/// The server of the node that serves now, when one does.
 pub(crate) fn server_of(factory: &ExecutionContextFactory) -> Option<Arc<Server>> {
-    lock(&factory.extension(|_| XmppSlot::default()).server).clone()
+    serving_of(factory).map(|serving| serving.server)
 }
 
-/// The HTTP routes while the server runs: the upload URLs, and `/xmpp-websocket` with `xmpp-server@websocket-enabled`.
+/// The STARTTLS and direct TLS client ports' addresses of the node that serves now, each while it runs.
+pub(crate) fn addresses(factory: &ExecutionContextFactory) -> (Option<SocketAddr>, Option<SocketAddr>) {
+    serving_of(factory).map_or((None, None), |serving| serving.addresses)
+}
+
+/// The HTTP routes, mounted whatever the XMPP server does: the upload URLs, and `/xmpp-websocket` with
+/// `xmpp-server@websocket-enabled` as the router is built (RC9 makes it a switch read at each request). Each answers
+/// 404 while no node runs, and serves the node that runs now (plans/Runtime-Config.md RC8).
 pub(crate) fn routes(
     app: axum::Router<Arc<crate::http::HttpState>>,
     factory: &ExecutionContextFactory,
 ) -> axum::Router<Arc<crate::http::HttpState>> {
-    if server_of(factory).is_none() {
-        return app;
-    }
     // a PUT's body is read only after its slot is checked, and never past the slot's size (upload.rs)
     let app = app.route(
         &format!("{}{{token}}/{{name}}", upload::PREFIX),
         axum::routing::any(upload::handle),
     );
-    if property("xmpp-server@websocket-enabled") == "true" {
-        tracing::info!("XMPP over WebSocket at {}", ws::PATH);
+    if switch_on(&moqui_core::context::conf_env::setting_on(
+        factory,
+        "xmpp-server@websocket-enabled",
+    )) {
+        tracing::info!("XMPP over WebSocket at {}, while the XMPP server runs", ws::PATH);
         app.route(ws::PATH, axum::routing::get(ws::upgrade).connect(ws::upgrade))
     } else {
         app
     }
-}
-
-/// Start the listeners and the subscription while `xmpp-server@enabled` is true, for `xmpp-server@domain`. Never on a
-/// dedicated edge node, whose client
-/// ports tunnel to its local node (checked for this factory, as a test runs both ends in one process). An all-in-one
-/// node starts its own, on its own ports, beside the tunnel ports of its paired node's domain (plans/archive/Edge-Node.md §10).
-pub(crate) fn start(factory: &Arc<ExecutionContextFactory>) -> Option<XmppNode> {
-    let node = start_node(factory);
-    // a start that recorded nothing returned early on an error it logged
-    moqui_core::startup::report(factory).record_default(
-        moqui_core::startup::Section::Listener,
-        LISTENER,
-        moqui_core::startup::State::failed("see the XMPP error above"),
-    );
-    node
-}
-
-/// The startup report's name for the XMPP client listeners.
-pub(crate) const LISTENER: &str = "XMPP";
-
-/// The client ports: the port property, the host property, and whether the port is direct TLS (else STARTTLS).
-const CLIENT_PORTS: [(&str, &str, bool); 2] = [
-    ("xmpp-server@port", "xmpp-server@host", false),
-    ("xmpp-server@tls-port", "xmpp-server@tls-host", true),
-];
-
-/// Where the client port `port_name` listens by the settings `setting` gives: None while it is empty (that client port
-/// off), else its address or why that listener is off.
-fn client_address(
-    setting: &dyn Fn(&str) -> String,
-    port_name: &str,
-    host_name: &str,
-) -> Option<Result<SocketAddr, String>> {
-    let port = setting(port_name).trim().to_string();
-    if port.is_empty() {
-        return None;
-    }
-    let Ok(port) = port.parse::<u16>() else {
-        return Some(Err(format!("{port_name} {port} is not a port; that listener is off")));
-    };
-    let host = Some(setting(host_name).trim().to_string())
-        .filter(|host| !host.is_empty())
-        .unwrap_or_else(|| setting("xmpp-server@host").trim().to_string());
-    let host = if host.is_empty() { "0.0.0.0".to_string() } else { host };
-    Some(
-        match (host.as_str(), port).to_socket_addrs().map(|mut found| found.next()) {
-            Ok(Some(bind)) => Ok(bind),
-            _ => Err(format!("{host_name} {host} does not resolve; {port_name} is off")),
-        },
-    )
 }
 
 /// The client ports XMPP will bind by the merged `conf`, for the port check before the framework is built: none while
@@ -290,157 +680,18 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
     if moqui_core::comms::xmpp_domain_by(&setting).is_none() || edge_node {
         return Vec::new();
     }
+    let trimmed = |selector: &str| setting(selector).trim().to_string();
+    let Ok((bind, _)) = settings(&trimmed, "") else {
+        return Vec::new();
+    };
     CLIENT_PORTS
         .iter()
-        .filter_map(|(port_name, host_name, _)| {
-            let bind = client_address(&setting, port_name, host_name)?.ok()?;
-            Some(crate::port_check::Target::optional(
-                LISTENER,
-                port_name,
-                bind.ip(),
-                bind.port(),
-                crate::port_check::Proto::Tcp,
-            ))
+        .zip(&bind.ports)
+        .filter_map(|((port_name, _, _), port)| {
+            let (host, port) = port.as_ref()?;
+            Some(Target::optional(LISTENER, port_name, host, *port, Proto::Tcp))
         })
         .collect()
-}
-
-fn start_node(factory: &Arc<ExecutionContextFactory>) -> Option<XmppNode> {
-    use moqui_core::startup::{listener, State};
-    if !moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::setting_on(
-        factory,
-        moqui_core::comms::XMPP_ENABLED,
-    )) {
-        listener(factory, LISTENER, State::off("xmpp-server@enabled is false"));
-        return None;
-    }
-    if moqui_core::comms::xmpp_domain(factory).is_none() {
-        listener(factory, LISTENER, State::failed("no xmpp-server@domain"));
-        return None;
-    }
-    if moqui_core::edge::settings(factory).edge_node() {
-        tracing::warn!(
-            "XMPP: xmpp-server@enabled is true on a dedicated edge node (instance@node-role {}), which starts no XMPP server: \
-             edge@xmpp-port and edge@xmpp-tls-port tunnel clients to the local node",
-            moqui_core::edge::settings(factory).role.as_str()
-        );
-        listener(factory, LISTENER, State::off("an edge node starts no XMPP server"));
-        return None;
-    }
-    if let Some(busy) = crate::port_check::busy(LISTENER) {
-        listener(factory, LISTENER, State::Skipped(busy));
-        return None;
-    }
-    let config = config(factory)?;
-    // the services read these, resolved from the conf (its defaults filled in): the bookmarks' room JIDs, the URLs of
-    // files sent to XMPP clients; runtime state, not settings (plans/archive/Conf-Paths.md, Decisions)
-    moqui_lib::env::set_property("xmpp_resolved_rooms_domain", config.rooms_domain.clone());
-    moqui_lib::env::set_property("xmpp_resolved_upload_url", config.upload_base_url.clone());
-    moqui_lib::env::set_property("xmpp_resolved_upload_max_bytes", config.upload_max_bytes.to_string());
-    let backend: Arc<dyn Backend> = Arc::new(HostBackend {
-        factory: Arc::downgrade(factory),
-    });
-    let server = Server::new(config, backend);
-    let pushed = Arc::downgrade(&server);
-    let subscription = match moqui_core::notify::subscribe(
-        NOTIFICATION_MESSAGE,
-        Arc::new(move |message: &moqui_core::notify::TopicMessage| {
-            if let Some(server) = pushed.upgrade() {
-                server.registry.deliver_notice(&message.body);
-            }
-        }),
-    ) {
-        Ok(subscription) => subscription,
-        Err(err) => {
-            tracing::error!("XMPP not started: the notification bus refused the subscription: {err}");
-            return None;
-        }
-    };
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("moqui-xmpp")
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            tracing::error!("XMPP not started: its runtime did not start: {err}");
-            return None;
-        }
-    };
-    let slot = factory.extension(|_| XmppSlot::default());
-    *lock(&slot.server) = Some(Arc::clone(&server));
-    let runtime_dir = factory.runtime_dir().to_path_buf();
-    let sources = slot.sources.clone();
-    // both kinds' TLS, made for a listener here or for the first stream an edge node tunnels here
-    let intake = Intake {
-        runtime_dir: Arc::from(runtime_dir.as_path()),
-        starttls: Arc::default(),
-        direct: Arc::default(),
-        runtime: runtime.handle().clone(),
-    };
-    let mut addresses = (None, None);
-    let mut opened = Vec::new();
-    for (port_name, host_name, direct) in CLIENT_PORTS {
-        let setting = |selector: &str| moqui_core::context::conf_env::setting_on(factory, selector);
-        let bind = match client_address(&setting, port_name, host_name) {
-            None => continue,
-            Some(Ok(bind)) => bind,
-            Some(Err(reason)) => {
-                tracing::error!("XMPP: {reason}");
-                continue;
-            }
-        };
-        let Some(acceptor) = intake.acceptor(direct) else {
-            tracing::error!("XMPP: {port_name} is off: it has no TLS settings");
-            continue;
-        };
-        let listener = match runtime.block_on(TcpListener::bind(bind)) {
-            Ok(listener) => listener,
-            Err(err) => {
-                tracing::error!("XMPP: {port_name} could not bind {bind}: {err}");
-                continue;
-            }
-        };
-        let local = listener.local_addr().ok();
-        if direct {
-            addresses.1 = local;
-        } else {
-            addresses.0 = local;
-        }
-        opened.push(format!(
-            "tcp {} {}",
-            local.unwrap_or(bind),
-            if direct { "direct TLS" } else { "STARTTLS" }
-        ));
-        runtime.spawn(accept_loop(
-            listener,
-            Arc::clone(&server),
-            acceptor,
-            Listening {
-                direct,
-                sources: sources.clone(),
-                factory: Arc::downgrade(factory),
-                routes: moqui_core::edge::settings(factory).all_in_one(),
-            },
-        ));
-    }
-    *lock(&slot.addresses) = addresses;
-    *lock(&slot.intake) = Some(intake);
-    listener(
-        factory,
-        LISTENER,
-        State::On(if opened.is_empty() {
-            format!("for {}, no client port", server.config.domain)
-        } else {
-            format!("{}, for {}", opened.join(", "), server.config.domain)
-        }),
-    );
-    Some(XmppNode {
-        _runtime: runtime,
-        _subscription: subscription,
-        factory: Arc::downgrade(factory),
-    })
 }
 
 fn tls_acceptor(runtime_dir: &std::path::Path, direct: bool) -> Result<TlsAcceptor, String> {
@@ -469,12 +720,14 @@ struct Listening {
     /// An all-in-one node's port: a paired node's XMPP domain goes down its link (E16).
     #[cfg_attr(not(feature = "edge"), allow(dead_code))]
     routes: bool,
+    /// Its node's count of the sessions it takes.
+    held: Arc<Held>,
 }
 
 /// The client ports this node's own XMPP server listens on now: STARTTLS and direct TLS, each `None` while off.
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn client_ports(factory: &ExecutionContextFactory) -> (Option<u16>, Option<u16>) {
-    let (starttls, direct) = *lock(&factory.extension(|_| XmppSlot::default()).addresses);
+    let (starttls, direct) = addresses(factory);
     (starttls.map(|a| a.port()), direct.map(|a| a.port()))
 }
 
@@ -494,22 +747,37 @@ async fn serve_routed(
 ) {
     let direct = listening.direct;
     let mut stream = stream;
-    let (domain, seen) =
-        match tokio::time::timeout(DOMAIN_WAIT, crate::edge_link::xmpp_domain::sniff(&mut stream, direct)).await {
-            Ok(Ok(read)) => read,
-            Ok(Err(err)) => {
-                tracing::debug!("XMPP connection from {peer}: its start did not read: {err}");
-                return;
-            }
-            Err(_) => {
-                tracing::debug!("XMPP connection from {peer} named no domain in time");
-                return;
-            }
-        };
+    // the node's stop ends a connection still naming its domain, and one piped to a paired node, as it ends a session
+    let mut stop = server.stopping();
+    let sniffed = tokio::select! {
+        sniffed = tokio::time::timeout(DOMAIN_WAIT, crate::edge_link::xmpp_domain::sniff(&mut stream, direct)) => sniffed,
+        () = stopped(&mut stop) => {
+            tracing::debug!("XMPP connection from {peer} closed before it named its domain: the server stopped");
+            return;
+        }
+    };
+    let (domain, seen) = match sniffed {
+        Ok(Ok(read)) => read,
+        Ok(Err(err)) => {
+            tracing::debug!("XMPP connection from {peer}: its start did not read: {err}");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!("XMPP connection from {peer} named no domain in time");
+            return;
+        }
+    };
     let mut held = Some(stream);
-    if crate::edge_link::tunnel::xmpp_to_pairing(&listening.factory, &mut held, peer, domain.as_deref(), &seen, direct)
-        .await
-    {
+    let routed = crate::edge_link::tunnel::xmpp_to_pairing(
+        &listening.factory,
+        &mut held,
+        peer,
+        domain.as_deref(),
+        &seen,
+        direct,
+        server.stopping(),
+    );
+    if routed.await {
         return;
     }
     if let Some(stream) = held {
@@ -519,17 +787,36 @@ async fn serve_routed(
     }
 }
 
-async fn accept_loop(listener: TcpListener, server: Arc<Server>, acceptor: TlsAcceptor, listening: Listening) {
+/// Wait until `stop` turns true: the node's accept stop, or its server's stop of the sessions.
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    // the node or the server holds the sender while this waits; dropped, it has stopped
+    let _ = stop.wait_for(|stop| *stop).await;
+}
+
+/// Accept until the node's stop (`accept`), then let the port go before `looping` says the loop has ended. Each
+/// session it takes is counted on the node until it ends; the node's server ends it ([`Server::stop_sessions`]).
+async fn accept_loop(
+    listener: TcpListener,
+    server: Arc<Server>,
+    acceptor: TlsAcceptor,
+    listening: Listening,
+    mut accept: watch::Receiver<bool>,
+    looping: HeldGuard,
+) {
     let listening = Arc::new(listening);
     let (direct, sources) = (listening.direct, listening.sources.clone());
+    let address = listener.local_addr().ok();
     loop {
-        let (stream, peer) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(err) => {
-                tracing::debug!("XMPP accept failed: {err}");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            }
+        let (stream, peer) = tokio::select! {
+            () = stopped(&mut accept) => break,
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(err) => {
+                    tracing::debug!("XMPP accept failed: {err}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
         };
         if moqui_xmpp::conn::blocked(&server, peer.ip()) {
             continue;
@@ -540,7 +827,9 @@ async fn accept_loop(listener: TcpListener, server: Arc<Server>, acceptor: TlsAc
         };
         let (server, acceptor) = (Arc::clone(&server), acceptor.clone());
         let listening = Arc::clone(&listening);
+        let hold = listening.held.hold_connection();
         tokio::spawn(async move {
+            let _hold = hold;
             #[cfg(feature = "edge")]
             if listening.routes {
                 serve_routed(server, stream, peer, acceptor, &listening).await;
@@ -552,28 +841,35 @@ async fn accept_loop(listener: TcpListener, server: Arc<Server>, acceptor: TlsAc
             drop(admitted);
         });
     }
+    drop(listener);
+    drop(looping);
+    if let Some(address) = address {
+        tracing::info!("XMPP client port {address} stopped");
+    }
 }
 
 /// Whether this node's XMPP server runs and has the TLS of `direct` (or STARTTLS) connections, to take
 /// [`serve_tunneled`] of that kind.
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn running(factory: &ExecutionContextFactory, direct: bool) -> bool {
-    let intake = lock(&factory.extension(|_| XmppSlot::default()).intake).clone();
-    intake.is_some_and(|intake| intake.acceptor(direct).is_some())
+    serving_of(factory).is_some_and(|serving| serving.intake.acceptor(direct).is_some())
 }
 
 /// Serve a stream an edge node tunneled here (plans/archive/Edge-Node.md §5.4) as a client connection from `client`, on the
 /// server's runtime: STARTTLS first, or TLS at once when `direct`. The client's address is the one the edge node
 /// names, so a source blocked for failed sign-ins is refused and the connection is counted against it, as at
-/// [`accept_loop`]. False when it was not taken (the server stopped, that kind has no TLS settings, the source is
-/// blocked or has too many open); the stream is then dropped, which closes it.
+/// [`accept_loop`]. False when it was not taken (no node runs, that kind has no TLS settings, the source is blocked or
+/// has too many open); the stream is then dropped, which closes it.
 #[cfg_attr(not(feature = "edge"), allow(dead_code))]
 pub(crate) fn serve_tunneled<S>(factory: &ExecutionContextFactory, stream: S, client: SocketAddr, direct: bool) -> bool
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let slot = factory.extension(|_| XmppSlot::default());
-    let (Some(server), Some(intake)) = (lock(&slot.server).clone(), lock(&slot.intake).clone()) else {
+    let Some(Serving {
+        server, intake, held, ..
+    }) = lock(&slot.serving).clone()
+    else {
         return false;
     };
     let Some(acceptor) = intake.acceptor(direct) else {
@@ -589,7 +885,10 @@ where
         tracing::debug!("XMPP: a tunneled connection from {client} refused: too many are open from there or in all");
         return false;
     };
+    // counted on the node, whose stop ends it as it ends the sessions of its own ports
+    let hold = held.hold_connection();
     intake.runtime.spawn(async move {
+        let _hold = hold;
         moqui_xmpp::conn::serve_stream(server, stream, client, acceptor, direct).await;
         drop(admitted);
     });

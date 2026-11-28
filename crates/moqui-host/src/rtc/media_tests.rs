@@ -288,7 +288,7 @@ fn fake_driver(commands: Receiver<Command>) {
 #[test]
 fn a_consumer_hears_a_pcm_source_through_the_hooks() {
     let (tx, rx) = sync_channel(64);
-    *lock(super::super::media()) = Some(tx);
+    *lock(super::super::media()) = Some((super::super::next_generation(), tx));
     let driver = std::thread::spawn(move || fake_driver(rx));
 
     let consumer = attach("CS9", Kinds::Audio, 64).expect("attached");
@@ -324,7 +324,7 @@ fn a_consumer_hears_a_pcm_source_through_the_hooks() {
     // with no media node, the hooks say so
     let _ = lock(super::super::media())
         .take()
-        .map(|tx| tx.send(Command::Stop).is_ok());
+        .map(|(_, tx)| tx.send(Command::Stop).is_ok());
     driver.join().expect("the driver stops");
     assert_eq!(attach("CS9", Kinds::Audio, 8).err(), Some("noMedia"));
     assert_eq!(add_pcm_source("CS9", "PH").err(), Some("noMedia"));

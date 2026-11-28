@@ -51,7 +51,7 @@ impl Session {
         let Some(address) = jids::parse(to) else {
             return Target::Unknown;
         };
-        let config = &self.server.config;
+        let config = &self.config;
         if address.domain == config.domain {
             return match address.node {
                 None => Target::Server,
@@ -259,7 +259,7 @@ impl Session {
                 )
             }
             Target::Upload => {
-                let max = self.server.config.upload_max_bytes.to_string();
+                let max = self.config.upload_max_bytes.to_string();
                 (
                     E::new("identity", ns::DISCO_INFO)
                         .a("category", "store")
@@ -279,7 +279,7 @@ impl Session {
                 .a("type", "pep"));
         }
         for var in list {
-            if !features::offered(&self.server.config, var) {
+            if !features::offered(&self.config, var) {
                 continue;
             }
             query = query.c(E::new("feature", ns::DISCO_INFO).a("var", *var));
@@ -294,7 +294,7 @@ impl Session {
         let mut query = E::new("query", ns::DISCO_ITEMS);
         match target {
             Target::Server => {
-                let config = &self.server.config;
+                let config = &self.config;
                 query = query
                     .c(E::new("item", ns::DISCO_ITEMS)
                         .a("jid", config.rooms_domain.clone())
@@ -333,7 +333,7 @@ impl Session {
     }
 
     fn version(&mut self, iq: &Element) {
-        let version = self.server.config.software_version.clone();
+        let version = self.config.software_version.clone();
         if version.is_empty() {
             return self.refuse(iq, "cancel", "service-unavailable", None);
         }
@@ -486,7 +486,7 @@ impl Session {
     /// XEP-0215: the embedded TURN server (and any external ones) with a credential for this user.
     async fn external_services(&mut self, iq: &Element) {
         let mut services_el = E::new("services", ns::EXTDISCO);
-        if !self.server.config.turn_enabled {
+        if !self.config.turn_enabled {
             // not advertised, and no TURN while off (`xmpp-server@turn-enabled`): an empty list, as for a user refused
             return self.send(iq_result(iq).c(services_el).build());
         }
@@ -553,8 +553,8 @@ impl Session {
         if size == 0 {
             return self.refuse(iq, "modify", "bad-request", Some("a size is required"));
         }
-        if size > self.server.config.upload_max_bytes {
-            let max = self.server.config.upload_max_bytes.to_string();
+        if size > self.config.upload_max_bytes {
+            let max = self.config.upload_max_bytes.to_string();
             let error = super::xml::stanza_error(iq, "modify", "not-acceptable", Some("the file is too large"));
             let mut error = error;
             if let Some(inner) = error.get_child_mut("error", ns::CLIENT) {
@@ -578,7 +578,7 @@ impl Session {
         };
         let url = format!(
             "{}/xmpp-upload/{}/{}",
-            self.server.config.upload_base_url,
+            self.config.upload_base_url,
             backend::text(&found, "token"),
             backend::text(&found, "urlName")
         );

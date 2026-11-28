@@ -2,7 +2,7 @@
 
 Status 2026-11-28: reviewed against the code and being built, RC0 to RC10 in one run. Its open points were decided
 with the user on 2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8.
-Built so far: RC0 to RC7; RC8 in progress (RC8-a, SMTP and the edge conf tunnels, built; RC8-b and RC8-c to come).
+Built so far: RC0 to RC8 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -527,6 +527,154 @@ SSH, SMTP and the tunnels; the services' port pre-check takes SMTP's empty host 
 in `live_matches_the_conf_schema`), `held_tests.rs`, moqui-mail's `auth_tests.rs`, `it/smtp.rs` (the kept bind takes mail
 with no 530 and a retry leaves it alone) and `it/edge_web.rs` (a busy port named while the others open, opened alone by
 the retry; a connection on a port taken over stays open).
+
+As built (RC8-b): **XMPP** is live (`listeners/xmpp.rs`; `listeners/xmpp_off.rs` in a build without `xmpp`, live too,
+whose row says not built). Each start is a node (`xmpp::XmppNode`: its own runtime, its `moqui_xmpp::Server`, its
+subscription to the chat pushes, its client ports' accept loops, one `Held` for the loops and every session, which now
+counts several loops). The bind is `XmppBind { domain, rooms_domain, upload_domain, ports }`, each port its host and
+number: the domain and the two service domains are what the sessions' JIDs, disco and room addresses are made of, so
+they are not changed under running sessions; a change of any stops the node and starts another (new first when no
+port overlaps, `host_overlaps` on each pair of ports), and the old node's sessions end with it. `domain` is a bind
+setting rather than restart-class: XMPP off with no domain, then `domain` and `enabled` set, starts it; enabled with no
+domain is `Wanted::Failed("no xmpp-server@domain")` (the protocol readiness's words), as is a client port that is not
+one. The in-place `XmppLive` (upload base and size, resumption and FAST token times, `turn-enabled`, the routed limits,
+the SCRAM decoy key read through `factory.secret` and kept out of `Debug`, the problems of numbers that are not, each
+taking its default) goes to `Server::apply`: moqui-xmpp's `Server` keeps its `Config` behind a lock (`config()`), keeps
+its own domain and service domains on an apply, and each `Session` takes a snapshot at its start, so an open session
+keeps what it started with; the registry's routed limits are set in place. The webroot `https-port`, the upload base's
+port while `upload@url` is empty, is read at each pass but is not a selector. A dedicated edge node is Off (its refusal
+logged when the switch turns on), and a port busy at the start check Skipped at boot. Each client port opens on its own:
+one that does not is named on the row and is `Running::incomplete`, and the refill pass's start takes the running node
+over (a `Weak` to the last node, taken while its bind is the same and its stop has not begun) and opens only the missing
+port; a run whose node a newer run holds stops nothing (`Arc::strong_count`). A new node fails only when none of the
+ports set opens; with none set it serves the WebSocket and tunnels alone. A stop ends the accept loops (the ports are
+let go at once), takes the node out of `XmppSlot` unless a newer node is there, and tells the sessions to end after
+`LIVE_STOP_GRACE` (at once for "end connections now" and the process stop) through `Server::stop_sessions`: every
+session, TCP, direct TLS, WebSocket and tunneled, is sent a `system-shutdown` stream error (its write given 2 s) and
+ends as a closed stream does, and a detached one waiting for resumption ends too; a session that starts after it ends at
+once. The node's drop stops it at once and drops the runtime, on the registry's plain thread; XMPP keeps
+`StopPhase::BeforeFactory`, rank 0. `/xmpp-upload/` and (with `websocket-enabled` read as the router is built, its
+meaning until RC9) `/xmpp-websocket` are always mounted and answer 404 while no node runs, the WebSocket before its
+upgrade is checked; a WebSocket session is counted on the node that ran as it opened and still ends with its HTTP
+listener's `Closing`. Readers follow the running node: `Server::xmpp_addresses`, `xmpp::client_ports` (the all-in-one
+offer), `xmpp::running` and `serve_tunneled` (the edge probe and tunnels) read the slot, which a stop or `published`
+off clears; the edge tunnels' all-in-one note about the server's own XMPP port reads the pass's conf
+(`own_xmpp_clash` takes a setting reader); the services' pre-check binds XMPP's `host` (`conf_host`); the port check
+at boot and ACME's names, the edge claims and setup read `xmpp_domain` from the conf at each use. On an all-in-one node a
+tunnel port XMPP newly wants is held by the tunnels until their entry, later in the same pass, lets it go, so XMPP takes
+it at the 30 s retry. The `xmpp-server` unit stays restart-class with its attributes listed: `enabled`, `domain`, the
+service domains, ports, hosts, the in-place settings, `scram-decoy-key` and `upload@url` and `max-bytes` are
+`Apply(Listeners)`; `pep-max-bytes`, `block-max-jids`, `push-max-registrations` and `turn-per-hour` (read by
+`XmppServices` at each call) `Live`; `websocket-enabled` and `s2s-port` restart. The five `protocol.xmpp.*` rows lost
+`restartRequired`. Tests: `listeners/xmpp_tests.rs`, `held_tests.rs`, `conf_schema_tests`, moqui-xmpp's `conn_tests.rs`
+and a session test of `apply`, and `it/xmpp_live.rs` (off with a 404 route, on without a domain Failed, on with it, a
+client on the port, moved with "end connections now", off with the grace for TCP and WebSocket sessions).
+
+After review (RC8-b): a client port that is not a port is left closed and named among the in-place problems, the
+other opening; Failed only when no port that is set is one (or no domain). At boot XMPP is Skipped only when every port
+it sets was busy at the start check (`port_check::busy_ports`, its warning says the other ports open); otherwise it
+starts and the busy one is refilled by the retry. A stop ends what the node's `Held` counts and `stop_sessions` alone did
+not reach: a direct TLS handshake and a STARTTLS one race `Server::stopping()` (now public), as do an all-in-one node's
+domain sniff and the pipe of a connection routed to a paired node (`xmpp_to_pairing` takes the stop, `stopped(.., Some)`),
+so an idle connection to 5223 holds no stop open. At the process stop each user's last session calls `DISCONNECT` as it
+ends, and the stop waits for those calls (on the request workers' queue) within the phase's wait. The failed sign-ins
+are counted in one guard per factory, `XmppSlot`'s, which each node's server shares (`Server::sharing_guard`), so a new
+start, or a kept bind started again, unblocks no source. `XmppNode::open` binds through `edge::on_runtime`, the
+registry's helper moved out of `listeners::worker` (which re-exports it), since `crate::xmpp` is built with the `xmpp`
+feature alone, where the registry is not. `/xmpp-upload/` answers 404 to every method while off, `OPTIONS` included.
+Reading a secret a listener's selectors name no longer makes it: `setting_row` reads
+`ExecutionContextFactory::conf_value_unmade` (the seal's store read by the new `secrets::stored`, which makes nothing),
+so viewing Services and ports with XMPP off no longer generates and stores the SCRAM decoy key; the decoy key is the only
+secret among the registry entries' selectors. Tests: `manage_tests` (listing the rows makes no secret), xmpp's unit tests
+(a bad port left closed, the boot's skip, a block kept across servers), moqui-xmpp's `conn_tests` (a handshake ends at
+the stop), and `it/xmpp_live.rs` (`/xmpp-upload/` 404 while off; a busy `tls-port` at boot named, then opened by the retry
+with a STARTTLS session left open; `resume-seconds` Applied on the same node; "end connections now" ends a WebSocket and
+a TCP session at once).
+
+As built (RC8-c): **call media**, **TURN** and **SIP** are live entries, in that order in the Comms stage, each with an
+off stub for a build without its feature (`listeners/media_off.rs`, `turn_off.rs`, `sip_off.rs`, live too, whose rows
+say not built); `listeners/comms.rs`, whose wrapped starts recorded their own rows, is gone, as is the TURN row call
+media recorded (`extra_rows` is now no entry's). The engine of call media (the driver's command channel) and of SIP (the
+engine's) is one per process, so both overlap always and stop before they start again; each static now holds the
+starting node's generation and a stop clears it only while it is its own, and per factory `rtc::MediaSlot` and
+`sip::SipSlot` hold what runs (`Server::rtc_address`, `sip_address`, the new `turn_address`; set by a start, cleared as a
+stop begins, so SIP and TURN find no media in the pass that turns it off). Their stops run on a thread each after the
+grace (`rtc::stop::GraceStop`; at once for "end connections now" and the process stop), so `released` and `finished`
+both wait for the whole stop: the ports go with the calls, and a new start registers only after the old one's calls
+ended. **Call media** (`listeners/media.rs`, `rtc::MediaNode`): its bind is `MediaConfig` (`port`, `host`, `tcp-port`,
+`public-address`), with nothing in place; on but unable is Failed (a port that is not one, every address with no public
+address), a front node Off, and the boot skips it only when its media port was busy (`port_check::PER_PORT_ONCE`; an
+ICE-TCP port that does not bind is named on its row and tried when call media starts again). A stop leaves the slot,
+registers the node draining at once (the register loop now wakes on a nudge, so `start#Call` places no new call on it),
+keeps the calls through the grace, then waits up to 3 s for a SIP engine stopping in the same pass (`sip::wait_stopped`,
+so SIP hangs up first), stops the driver, ICE-TCP and the registration (whose last act removes the row), clears the
+advert while it is its own, and runs `expire#Calls`, which ends its calls as `CerMediaNodeLost` (participants told as at
+any end). Its `dependents` name SIP while the engine runs; the services' dependents guard (`manage::dependents`) now takes
+any listener's (`Turning <name> off ends what depends on it`), and the registry refreshes every row's dependents at the
+end of a pass (`Inner::refresh_dependents`), since SIP starts after call media in it. The recording spool is swept only
+at the process's first start, the SFU gauges registered once per factory (`SfuGaugesOf`). `/callws` and the call frames
+on `/notws` stay mounted and unchecked: a call's media may be on another member, and a frame for a stopped node is
+answered `noMedia`. **TURN** (`listeners/turn.rs`, `rtc::turn`) is its own listener: it needs call media, whose port is
+its relay peer and whose row and advert alone carry its URLs to browsers and to XMPP's `get#IceServers`, so with call
+media not running it is `Wanted::Failed` naming it. Its bind is `TurnBind` (ports, host, public host and realm, relay
+range, the secret kept out of `Debug`, the node role's pairings), new first unless a port collides (each server's state
+is its own); in place is `TurnLive` (the relay peers, including call media's port, so call media moved does not restart
+it, the allocation and bandwidth caps, this host's own addresses), sent to the server's thread and applied by
+moqui-rtc's new `Turn::set_policy`. Each listener opens on its own (`TurnNode::open_missing`, the server started with
+none and told each with `In::Udp` and `In::Listen`, moqui-rtc's new `Turn::add_listener` giving it every username taken
+so far), so a busy or invalid port is named and the retry opens it on the same server (`Running::incomplete`, a `Weak`
+to the last server); the boot skips it only when every listener was busy (`all_busy`, the one port counted for UDP and
+TCP). Its start puts it in `rtc::TurnSlot` (a `Weak`, its URLs), which the media node's registration and advert read and
+the driver revokes legs through; its `published` tells the media node its URLs (`rtc::turn_changed`) after each pass,
+which the node's first registration waits for (up to 2 s). A stop takes its URLs out at once, keeps its allocations
+through the grace, then `TurnNode::shut` closes its listeners, connections and relays. The secret is read through
+`factory.secret` only while TURN can start, as the edge Hello's pairing secret now is. **SIP** (`listeners/sip.rs`,
+`sip::SipNode`): every setting it reads is taken by the user agent at its start, so its bind is the whole `SipSettings`
+and nothing is in place; on with call media off is `Wanted::Failed("call media is off: …")`, and as call media turns on
+or off in a pass it starts or fails in the same pass. moqui-sip's `Ua::start` now binds each listener on its own
+(`Ua::failed`), failing only when none binds; one that did not (TLS with no certificate too) is named on the row and
+opens when the engine starts again (no refill: its engine is the process's). A stop refuses new calls (503) and dials,
+keeps its calls through the grace, then `Command::EndCalls` hangs each leg up and notes it `ended` to the voice services
+(waited for up to 2 s), the registration's last act removes the `SipNode` row, and the user agent and runtime stop;
+trunks are not unregistered, as at the process stop. `Listener::depends_on` lets "end connections now" asked of call
+media end SIP's and TURN's at once in the same pass. Stop ranks before the factory: XMPP, SIP, call media, TURN. The
+services' port pre-check binds call media's and SIP's hosts (127.0.0.1 when empty) and TURN's (call media's when empty).
+The conf classes: `media-server`'s `enabled`, `port`, `host`, `tcp-port`, `public-address`, TURN's `enabled`, ports,
+hosts, `public-host`, `relay-ports`, `auth-secret`, `allowed-peers`, `max-allocations`, `max-kbps`, `sip-server`'s ten
+attributes, its eight flood caps and the `registrar` (no longer `Live`, as its engine reads it at start) are
+`Apply(Listeners)`; `cascade-enabled`, TURN's `credential-hours` and `external-urls` and SIP's `edge-blocks-per-hour`
+and `edge-alerts-per-hour` `Live`; an attribute the catalog does not name stays restart-class. The seventeen
+`protocol.rtc.*`, `protocol.turn.*` and `protocol.sip.*` rows lost `restartRequired`. Not done: an edge node's link
+already up keeps its Hello, so its local node keeps the edge node's media and SIP rows until it links again (as RC8-a
+left SMTP's mail area). Tests: `listeners/media_tests.rs`, `turn_tests.rs`, `sip_tests.rs`, `tests.rs` (the order and
+ranks, `depends_on`, `all_busy`), `rtc/stop_tests.rs`, `rtc/turn_tests.rs` (the split, a listener opened later),
+moqui-rtc's `turn/tests.rs`, moqui-sip's `ua_tests.rs`, `conf_schema_tests`, `manage_tests` (call media's dependents)
+and `it/comms_live.rs` (call media on and moved with its call ended, off with the grace taking no new call; TURN on,
+moved with its allocation's relay closed, Failed with call media off; SIP Failed until the pass that turns call media on,
+the turn-off refused while SIP depends on it, SIP off with the grace).
+
+After review (RC8-c): TURN's bind holds `public-host` as written and no address: a name is looked up only as a server
+starts (`turn::public_ip_of`, call media's public address, `TurnLive::fallback_ip`, when it does not resolve), so a
+lookup that answers another address, or none, at a pass starts no new server and a pass never waits on the resolver.
+A stop draining is kept in `Draining` under its name and its `depends_on` names, so "end connections now" for call media
+ends SIP's and TURN's stops at once also when it comes while they drain. moqui-sip's TCP listener is bound once and let go
+before rsipstack takes it (`tcp_transport`), so a busy TCP port is named on SIP's row rather than shown as listening.
+TURN's take-over counts its runs on the server (`TurnNode::hold`, `let_go`, `runs`) rather than reading its `Arc`'s
+count, which the driver's revocations and `Server::turn_address` upgrade for a moment; a run dropped with no stop stops
+its server there. XMPP's refill is left as it is: its node's only `Weak` is the entry's own, upgraded only in its start,
+on the pass's thread under the registry's lock, and its slot holds the `Server`, not the node. `Listener::stop_margin`
+(2 s by default) is 10 s for call media and SIP and 4 s for TURN, whose stops do their own work after the grace, so a
+stop that runs as it should is not logged as one that did not finish. `GraceStop` runs its finish under `catch_unwind`, so
+its done gate always opens, and a SIP stop is counted for call media's wait by a drop guard. The SFU gauges read nothing
+once the driver ends. The SIP engine registers draining as its stop begins (`SipNode.draining`, `register#SipNode`
+`draining`, `voiceNodes` leaves such a node out), so dials go elsewhere during its grace, and a live stop lets its trunks'
+registrations go (moqui-sip's `Ua::unregister_trunks`, each loop's own REGISTER with Expires 0, waited for up to 2 s);
+the process stop still leaves them to expire. A TURN server starts its search for relay ports at an offset of its own
+and tries up to 2,048, as a new one beside an old one shares the range. SIP's Failed row says "call media is not
+running". Tests: `listeners/tests.rs` (end-now during a drain), `turn_tests.rs`, `rtc/turn_tests.rs` (a name compared
+as written), moqui-sip's `ua_tests.rs` (a busy TCP port, trunks unregistered), and `it/comms_live.rs` (a busy TURN
+listener opened by the retry with its allocation kept; SIP draining and refusing a call with 503 in its grace, then
+hanging the call up and unregistering its trunk).
 
 ## 5 Tests
 
