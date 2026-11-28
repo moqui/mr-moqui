@@ -20,6 +20,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
@@ -39,6 +40,23 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     private const val PERMISSION_REQUEST_DEFAULT = 0
     private const val PERMISSION_REQUEST_ALLOW = 1
     private const val PERMISSION_REQUEST_DENY = 2
+
+    // MR Moqui patch: how the phone is held ([turnOf])
+    private const val TURN_OTHER = 0
+    private const val TURN_UPRIGHT = 1
+    private const val TURN_LANDSCAPE = 2
+
+    /**
+     * MR Moqui patch: how the phone is held at [angle] (OrientationEventListener's degrees, or ORIENTATION_UNKNOWN flat):
+     * upright within 25 degrees of portrait, landscape within 25 degrees of either side, or neither.
+     */
+    @JvmStatic
+    fun turnOf(angle: Int): Int = when {
+      angle < 0 -> TURN_OTHER
+      angle % 360 <= 25 || angle % 360 >= 335 -> TURN_UPRIGHT
+      angle % 360 in 65..115 || angle % 360 in 245..295 -> TURN_LANDSCAPE
+      else -> TURN_OTHER
+    }
 
     // MR Moqui patch (crates/moqui-mobile/patches/README.md, SEC-CLI-119): the app's own origins, as RustWebView's
     // PAGE_ORIGINS: the shell's, and every account's server pages'
@@ -99,10 +117,18 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
   // MR Moqui patch (crates/moqui-mobile/patches/README.md): a page's fullscreen (a video's fullscreen button, or
   // requestFullscreen) shows its view over the activity, in landscape (or the orientation the page asked for,
   // [fullscreenOrientation]), with the system bars hidden, until the page leaves it or Android's back does
-  // ([leaveFullscreen]). wry refused it (the view hidden at once).
+  // ([leaveFullscreen]). wry refused it (the view hidden at once). A landscape fullscreen also ends when the phone is
+  // turned upright again; when it ends, the app goes back to portrait and stays there until the phone is upright, then
+  // takes the orientation it had before ([turned]).
   private var fullView: View? = null
   private var fullCallback: CustomViewCallback? = null
   private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+  // MR Moqui patch: the phone's turns, while a landscape fullscreen shows or the app waits in portrait after one
+  private var turns: OrientationEventListener? = null
+  // whether the phone was seen in landscape in this fullscreen: only then does a turn upright end it
+  private var landscapeSeen = false
+  // the orientation the app takes again once the phone is upright, after a landscape fullscreen; null when none waits
+  private var releaseTo: Int? = null
 
   override fun onShowCustomView(view: View, callback: CustomViewCallback) {
     val decor = activity.window.decorView as? FrameLayout
@@ -115,7 +141,10 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     fullView = view
     fullCallback = callback
     fullscreen = java.lang.ref.WeakReference(this)
-    orientationBefore = activity.requestedOrientation
+    // the portrait the last fullscreen left is not the app's own orientation
+    orientationBefore = releaseTo ?: activity.requestedOrientation
+    releaseTo = null
+    landscapeSeen = false
     orientFull()
     WindowCompat.getInsetsController(activity.window, decor).apply {
       hide(WindowInsetsCompat.Type.systemBars())
@@ -131,6 +160,47 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
       "auto" -> orientationBefore
       else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
+    if (isLandscape(activity.requestedOrientation)) watchTurns() else if (releaseTo == null) stopTurns()
+  }
+
+  private fun isLandscape(orientation: Int): Boolean =
+    orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+
+  private fun watchTurns() {
+    if (turns != null) return
+    val listener = object : OrientationEventListener(activity) {
+      override fun onOrientationChanged(angle: Int) {
+        activity.runOnUiThread { turned(turnOf(angle)) }
+      }
+    }
+    if (!listener.canDetectOrientation()) return
+    listener.enable()
+    turns = listener
+  }
+
+  private fun stopTurns() {
+    turns?.disable()
+    turns = null
+  }
+
+  /**
+   * MR Moqui patch: the phone turned to [turn] ([turnOf]). In a landscape fullscreen, a turn upright after landscape
+   * ends it; after one, a turn upright gives the app its own orientation again.
+   */
+  private fun turned(turn: Int) {
+    if (fullView != null) {
+      if (!isLandscape(activity.requestedOrientation)) return
+      if (turn == TURN_LANDSCAPE) landscapeSeen = true
+      else if (turn == TURN_UPRIGHT && landscapeSeen) leave()
+      return
+    }
+    val to = releaseTo ?: return stopTurns()
+    if (turn != TURN_UPRIGHT) return
+    releaseTo = null
+    activity.requestedOrientation = to
+    stopTurns()
   }
 
   /** MR Moqui patch: the page left its fullscreen. */
@@ -146,11 +216,25 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     fullCallback = null
     fullOrientation = null
     (view.parent as? ViewGroup)?.removeView(view)
-    activity.requestedOrientation = orientationBefore
+    // out of a landscape fullscreen the app is in portrait at once, while the phone may still be held sideways: it takes
+    // its own orientation again when the phone is upright ([turned]). A portrait lock of its own is taken at once.
+    if (isLandscape(activity.requestedOrientation) && turns != null && !isPortrait(orientationBefore)) {
+      releaseTo = orientationBefore
+      activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    } else {
+      activity.requestedOrientation = orientationBefore
+      stopTurns()
+    }
     WindowCompat.getInsetsController(activity.window, activity.window.decorView).show(WindowInsetsCompat.Type.systemBars())
     callback?.onCustomViewHidden()
     return true
   }
+
+  private fun isPortrait(orientation: Int): Boolean =
+    orientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
 
   override fun onPermissionRequest(request: PermissionRequest) {
     val requestedResources = request.resources

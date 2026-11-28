@@ -49,7 +49,9 @@ invoke key and could call the app's commands as the page, with the account's dev
   leaves it or Android's back does (`leaveFullscreen`). wry hid the view at once, so fullscreen never showed. The
   page asks for another orientation before it calls `requestFullscreen`, with
   `moquiDesktop.fullscreenOrientation("portrait" | "landscape" | "auto")` (src/commands.rs): `portrait` for a
-  vertical video, `auto` for the orientation before. It holds until the fullscreen ends.
+  vertical video, `auto` for the orientation before. It holds until the fullscreen ends. A landscape fullscreen also
+  ends when the phone is turned upright after it was seen in landscape. When a landscape fullscreen ends, the app is
+  in portrait at once; it takes its own orientation again when the phone is upright (an OrientationEventListener).
 - `src/android/kotlin/WryActivity.kt`: `keepWebViewRunning()` (false unless the app says so): while it is true the
   activity's pause does not pause the webview, so a page's audio and its timers go on in the background
   (`MediaPlayback.kt`, src/media.rs).
