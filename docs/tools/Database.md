@@ -276,8 +276,13 @@ What a person reads there is set in the authorization data, not in a document. A
   through the search's cursor, up to the sheet's 100,000 rows. The dataset's own policy decides the rows: the reader's
   own grant of `org.moqui.report.dataset.<id>`, its documents' groups and its row filter ([The Dashboards
   app](Monitoring.md#the-dashboards-app)); the profile is not entered, and only says the dataset is offered
-  (`org.moqui.calc.dataset.<id>`); the Tools app's own access offers every dataset its holder reads. The columns are
-  the sheet's `columns`, or the first page's fields but `_id` and `_type`. A dataset a service makes (`calcgrid`
+  (`org.moqui.calc.dataset.<id>`); the Tools app's own access offers every dataset its holder reads. Under a profile
+  whose grant has filter sets, a dataset whose policy filters no row is refused, as an offered entity no filter applies
+  to is (`get#DatasetScope` `rowFiltered`). The columns are the sheet's `columns`, else the fields the dataset declares
+  (`get#Dataset`), else its first page's, but `_id`, `_type` and `_timestamp`; a new document keeps the columns its
+  first read found in its spec, so every later read, room and the saved document have the same ones whatever documents
+  a window holds, and a window with no document is a sheet of its header. A page after the first that does not read
+  ends the sheet there, its rows kept, marked as cut and the opener told. A dataset a service makes (`calcgrid`
   itself) is refused, as is an `index:` alias. Its scope is the reader's effective row filter: `get#DatasetScope`
   answers its fingerprint, so readers with other row filters have other scopes and rooms of one document. The New
   dialog (`find#CalcEntities` `datasets`) and the Tools grid's chooser offer the datasets; in the Tools grid a
@@ -351,12 +356,13 @@ The profiles that ship are Mantle's **`sales`** (`mr-mantle/data/10-seed/Sales.x
 orders by their part (`OrderPart`, `OrderHeaderAndPart`, `OrderHeaderAndPartSummary`, `OrderItemAndPartSummary`),
 returns, invoices (`Invoice`, `InvoiceSummary`), payments, parties (`Party`, `PartyDetail`), products, categories and
 stores. It ships with no grant. BOSS grants it to its Sales administrators, managers and readers with
-`MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `MANTLE_PRIVATE_CONTACT`, and `CALC_GRID_AUTHOR` to the administrators
-alone; each reaches CalcGrid as an Insights user. Mantle's **`accounting`** (`10-seed/Accounting.xml`,
+`MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG`, `MANTLE_PRIVATE_CONTACT` and `CALC_NO_PAYROLL` (below: no invoice or payment
+of a person's pay; `InvoiceSummary` aliases `payrollOrigin` for it, and a find that names its fields groups by none of
+it), and `CALC_GRID_AUTHOR` to the administrators alone; each reaches CalcGrid as an Insights user. Mantle's **`accounting`** (`10-seed/Accounting.xml`,
 `CALC_PROFILE_ACCOUNTING`): invoices, payments, financial accounts, ledger transactions (with their entries, through
 `AcctgTransAndEntry`) and time periods; beside it the filter set `CALC_NO_PAYROLL`, which keeps a payroll-origin invoice,
 payment or transaction (a person's pay, `PAYROLL_VIEW`'s alone) off the sheet and refuses a view of them without the
-`payrollOrigin` alias (so `InvoiceSummary` is not offered). BOSS grants it to the groups that read the books
+`payrollOrigin` alias (`InvoiceSummary` has it, and is offered). BOSS grants it to the groups that read the books
 (`BOSS_ACCOUNTING_ADMIN`, `_GL`, `_READ`) with `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `CALC_NO_PAYROLL`. Mantle's
 **`marketing`** (`10-seed/MarketingAndCommerce.xml`, `CALC_PROFILE_MARKETING`): campaigns, contact lists and market
 segments; beside it `CALC_NO_MAILBOX`, since the organization filters let every mailbox list through to the Inbox's own

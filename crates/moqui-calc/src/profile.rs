@@ -279,7 +279,11 @@ impl Profile {
     }
 
     /// Whether any grant of the profile's groups has a filter set.
-    fn scoped(&self, facade: &EntityFacade) -> Result<bool, Error> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the facade's error.
+    pub(crate) fn scoped(&self, facade: &EntityFacade) -> Result<bool, Error> {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         for (group, _) in profile_groups(facade, &format!("{PROFILE_PREFIX}{}", self.id))? {
             let grants = facade

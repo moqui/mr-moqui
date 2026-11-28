@@ -2,8 +2,10 @@
 // profiles; crates/moqui-calc/src/dataset.rs), through org.moqui.calc.CalcServices as a screen would call them, with authorization
 // on: a profile that offers a dataset reads its documents as the reader, under the dataset's own row filter (the framework's
 // ReportUserGroups policy: the documents whose enumCode is one of the reader's groups), so two readers of other groups read
-// other rows and are of other scopes and rooms of one document; a dataset made by a service and one the profile does not offer
-// are refused; the New dialog's listing offers the dataset. Run: ./moq test tools --spec CalcGridDataset
+// other rows and are of other scopes and rooms of one document; a new document keeps its sheet's columns (the dataset's
+// declared fields), and a window with no document is a sheet of its header; a dataset made by a service, one the profile does
+// not offer, and under a scoped profile one whose policy filters no row are refused; the New dialog's listing offers the
+// dataset. Run: ./moq test tools --spec CalcGridDataset
 const CALC = "org.moqui.calc.CalcServices."
 const R = "org.moqui.report.ReportServices."
 const PROFILE = "cgds"
@@ -78,12 +80,19 @@ feature("three documents of two groups, two readers of a group each, a profile o
                 authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
             make("moqui.security.ArtifactAuthz", {artifactAuthzId: "CGDS_AUTHOR", artifactGroupId: "CALC_GRID_AUTHOR", userGroupId: "CGDS_READERS",
                 authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
-            grant("CGDS_REPORT", ["run#Query", "get#DatasetScope", "list#Datasets", "get#Definition", "check#DefinitionRead",
+            grant("CGDS_REPORT", ["run#Query", "get#DatasetScope", "list#Datasets", "get#Dataset", "get#Definition", "check#DefinitionRead",
                 "save#Definition", "delete#Definition"].map((name) => R + name), "AUTHZT_ALLOW", "AUTHZA_ALL")
-            grant("CGDS_DATASETS", ["cgds-rows", "cgds-other", "calcgrid"].map((id) => "org.moqui.report.dataset." + id), "AUTHZT_ALLOW", "AUTHZA_VIEW")
+            grant("CGDS_DATASETS", ["cgds-rows", "cgds-other", "cgds-open", "calcgrid"].map((id) => "org.moqui.report.dataset." + id), "AUTHZT_ALLOW", "AUTHZA_VIEW")
             // the profile: unscoped (no filter set), offering the dataset and the service dataset calcgrid, not cgds-other
             grant("CGDS_PROFILE", ["org.moqui.calc.profile." + PROFILE, "org.moqui.calc.dataset.cgds-rows", "org.moqui.calc.dataset.calcgrid"],
                 "AUTHZT_ALWAYS", "AUTHZA_VIEW", true)
+            // a scoped profile (its grant has a filter set) offering the dataset and one whose policy filters no row
+            make("moqui.security.EntityFilterSet", {entityFilterSetId: "CGDS_SET", description: "CalcGrid dataset spec"})
+            make("moqui.security.EntityFilter", {entityFilterId: "CGDS_SET_1", entityFilterSetId: "CGDS_SET", entityName: "moqui.basic.Enumeration",
+                filterMap: "({enumTypeId: 'CgdsFixture'})"})
+            grant("CGDS_SCOPED", ["org.moqui.calc.profile.cgdsscoped", "org.moqui.calc.dataset.cgds-rows", "org.moqui.calc.dataset.cgds-open"],
+                "AUTHZT_ALWAYS", "AUTHZA_VIEW", true)
+            make("moqui.security.ArtifactAuthzFilter", {artifactAuthzId: "CGDS_SCOPED", entityFilterSetId: "CGDS_SET"})
             for (const [enumId, enumCode] of [["CGDS_1", "CGDS_A"], ["CGDS_2", "CGDS_A"], ["CGDS_3", "CGDS_B"]])
                 make("moqui.basic.Enumeration", {enumId, enumTypeId: "CgdsFixture", enumCode, description: "Document " + enumId})
         })
@@ -91,6 +100,8 @@ feature("three documents of two groups, two readers of a group each, a profile o
             rowFilterParameters: {groupField: "enumCode"}}
         for (const id of ["cgds-rows", "cgds-other"])
             call(R + "save#Definition", {definition: {id, type: "dataset", title: id, userGroupId: "CGDS_READERS", body: policy}})
+        call(R + "save#Definition", {definition: {id: "cgds-open", type: "dataset", title: "cgds-open", userGroupId: "CGDS_READERS",
+            body: {documentType: "CgdsFixture", timeField: "_timestamp"}}})
         const indexed = sys(() => ec.search.indexDocuments(["CGDS_1", "CGDS_2", "CGDS_3"].map((enumId) => ({_type: "CgdsFixture", _id: enumId, enumId,
             enumCode: enumId === "CGDS_3" ? "CGDS_B" : "CGDS_A", description: "Document " + enumId}))))
         return {indexed}
@@ -105,6 +116,12 @@ feature("each reader's data sheet holds the documents of their groups; their sco
         const ann = as("ann", "open#CalcDocument", {source: source("cgds-rows")})
         const annTexts = texts("ann", ann.out.roomId)
         const saved = as("ann", "save#CalcDocument", {roomId: ann.out.roomId, definitionId: "cgds-doc", title: "Dataset rows", userGroupId: "CGDS_READERS"})
+        // the columns its first read found are the saved document's
+        ec.user.internalLoginUser(users.ann.username)
+        let stored = []
+        try {
+            stored = Array.from(call(R + "get#Definition", {definitionId: "cgds-doc"}).definition.body.dataSheets[0].columns || [])
+        } finally { login("john.doe") }
         as("ann", "close#CalcDocument", {roomId: ann.out.roomId})
         const annDoc = as("ann", "open#CalcDocument", {definitionId: "cgds-doc"})
         const ottoDoc = as("otto", "open#CalcDocument", {definitionId: "cgds-doc"})
@@ -116,9 +133,9 @@ feature("each reader's data sheet holds the documents of their groups; their sco
         ec.user.internalLoginUser(users.ann.username)
         try { call(R + "delete#Definition", {definitionId: "cgds-doc"}) } finally { login("john.doe") }
         const sheet = (ann.out.sheets || [])[0] || {}
-        return {ann, annTexts, saved, annDoc, ottoDoc, ottoTexts, scopes, sheet}
+        return {ann, annTexts, saved, stored, annDoc, ottoDoc, ottoTexts, scopes, sheet}
     },
-    then({ann, annTexts, saved, annDoc, ottoDoc, ottoTexts, scopes, sheet}) {
+    then({ann, annTexts, saved, stored, annDoc, ottoDoc, ottoTexts, scopes, sheet}) {
         ann.errors == ""
         sheet.name == "cgds-rows"
         sheet.dataRows == 2
@@ -128,6 +145,7 @@ feature("each reader's data sheet holds the documents of their groups; their sco
         annTexts.includes("enumCode")
         !annTexts.includes("_id")
         saved.errors == ""
+        stored.join(",") == "description,enumCode,enumId"
         annDoc.errors == ""
         ottoDoc.errors == ""
         ottoTexts.includes("CGDS_3")
@@ -138,18 +156,39 @@ feature("each reader's data sheet holds the documents of their groups; their sco
     },
 })
 
-feature("a dataset made by a service and one the profile does not offer are refused; the listing offers the dataset", {
+feature("a window with no document is a sheet of its header", {
+    when() {
+        const empty = as("ann", "open#CalcDocument", {source: {type: "dataset", datasetId: "cgds-rows", query: {from: "now-3y", thru: "now-2y"}}})
+        const header = empty.out.roomId ? texts("ann", empty.out.roomId) : []
+        if (empty.out.roomId) as("ann", "close#CalcDocument", {roomId: empty.out.roomId})
+        return {empty, header, sheet: (empty.out.sheets || [])[0] || {}}
+    },
+    then({empty, header, sheet}) {
+        empty.errors == ""
+        sheet.dataRows == 0
+        header.join(",") == "description,enumCode,enumId"
+    },
+})
+
+feature("a dataset made by a service, one the profile does not offer and under a scoped profile one that filters no row are refused; the listing offers the dataset", {
     when() {
         const service = as("ann", "open#CalcDocument", {source: source("calcgrid")})
         const other = as("ann", "open#CalcDocument", {source: source("cgds-other")})
+        const open = as("ann", "open#CalcDocument", {profileId: "cgdsscoped", source: source("cgds-open")})
+        const scoped = as("ann", "open#CalcDocument", {profileId: "cgdsscoped", source: source("cgds-rows")})
+        if (scoped.out.roomId) as("ann", "close#CalcDocument", {profileId: "cgdsscoped", roomId: scoped.out.roomId})
         const listed = as("ann", "find#CalcEntities", {term: "cgds"})
-        return {service, other, datasetIds: Array.from(listed.out.datasets || []).map((found) => found.datasetId)}
+        return {service, other, open, scoped, datasetIds: Array.from(listed.out.datasets || []).map((found) => found.datasetId)}
     },
-    then({service, other, datasetIds}) {
+    then({service, other, open, scoped, datasetIds}) {
         service.errors.includes("a dataset made by a service is not a data sheet's source")
         !service.out.roomId
         other.errors.includes("Not available")
         !other.out.roomId
+        open.errors.includes("Not available")
+        !open.out.roomId
+        scoped.errors == ""
+        !!scoped.out.roomId
         datasetIds.join(",") == "cgds-rows"
     },
 })

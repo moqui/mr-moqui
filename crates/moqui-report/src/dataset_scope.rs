@@ -41,13 +41,13 @@ fn canonical(value: &Json) -> String {
     }
 }
 
-/// The fingerprint of the rows of dataset `id` the caller reads: None for a service dataset, whose rows its service
-/// makes for each call.
+/// The fingerprint of the rows of dataset `id` the caller reads, and whether its policy filters them at all (a row
+/// filter that is more than "every row"): None for a service dataset, whose rows its service makes for each call.
 ///
 /// # Errors
 ///
 /// The dataset's refusal of the caller ([`super::resolve_dataset`]), or of its records ([`semantics::check_rows`]).
-pub fn scope_of(ec: &ExecutionContext, id: &str) -> Result<Option<String>, Error> {
+pub fn scope_of(ec: &ExecutionContext, id: &str) -> Result<Option<(String, bool)>, Error> {
     let dataset = resolve_dataset(ec, id, true)?;
     if dataset.service.is_some() {
         return Ok(None);
@@ -74,11 +74,19 @@ pub fn scope_of(ec: &ExecutionContext, id: &str) -> Result<Option<String>, Error
                 let _ = write!(hex, "{byte:02x}");
                 hex
             });
-    Ok(Some(hex))
+    let filtered = match &dataset.filter {
+        moqui_core::search::Query::MatchAll => false,
+        moqui_core::search::Query::Bool { all, any, none, .. } => {
+            !(all.is_empty() && any.is_empty() && none.is_empty())
+        }
+        _ => true,
+    };
+    Ok(Some((hex, filtered)))
 }
 
 /// `get#DatasetScope` (`datasetId`): `scope`, the fingerprint of the rows of the dataset the caller reads
-/// ([`scope_of`]), and `serviceDataset`, true (and no scope) for a dataset whose rows a service makes.
+/// ([`scope_of`]), `rowFiltered`, whether its policy filters them, and `serviceDataset`, true (and no scope) for a
+/// dataset whose rows a service makes.
 pub fn get_dataset_scope(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -88,8 +96,9 @@ pub fn get_dataset_scope(
     let id = text(&params, "datasetId", "");
     let scope = scope_of(ec, id)?;
     let mut out = output(serde_json::json!({"serviceDataset": scope.is_none()}));
-    if let Some(scope) = scope {
+    if let Some((scope, filtered)) = scope {
         out.insert("scope".into(), Value::String(scope));
+        out.insert("rowFiltered".into(), Value::Bool(filtered));
     }
     Ok(out)
 }

@@ -38,6 +38,7 @@ use crate::service::{Access, SheetAccess, SheetSource};
 const RUN_QUERY: &str = "org.moqui.report.ReportServices.run#Query";
 const DATASET_SCOPE: &str = "org.moqui.report.ReportServices.get#DatasetScope";
 const LIST_DATASETS: &str = "org.moqui.report.ReportServices.list#Datasets";
+const GET_DATASET: &str = "org.moqui.report.ReportServices.get#Dataset";
 /// The report engine's largest page of documents.
 const PAGE: usize = 1_000;
 
@@ -75,9 +76,13 @@ fn call_quietly(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTre
     }
 }
 
-/// What makes a dataset sheet's rows the caller's: the fingerprint of the dataset's row filter for them.
+/// What makes a dataset sheet's rows the caller's: the fingerprint of the dataset's row filter for them, and whether
+/// its policy filters them at all.
 pub(crate) enum RowScope {
-    Rows(String),
+    Rows {
+        scope: String,
+        filtered: bool,
+    },
     /// A dataset whose rows a service makes: not a source.
     Service,
 }
@@ -94,7 +99,10 @@ pub(crate) fn row_scope(id: &str) -> Result<RowScope, String> {
         return Ok(RowScope::Service);
     }
     match out.get("scope").map(to_plain_string).filter(|scope| !scope.is_empty()) {
-        Some(scope) => Ok(RowScope::Rows(scope)),
+        Some(scope) => Ok(RowScope::Rows {
+            scope,
+            filtered: matches!(out.get("rowFiltered"), Some(Value::Bool(true))),
+        }),
         None => Err(format!("dataset {id} answered no scope")),
     }
 }
@@ -125,6 +133,37 @@ pub(crate) fn readable() -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
+/// The fields dataset `id` declares, as `get#Dataset` answers them for the caller (its documents' mapping and its field
+/// defaults), in order, but those of the search's own (`_id`, `_type`, `_timestamp`); none when it does not answer.
+fn declared_columns(id: &str) -> Vec<String> {
+    let parameters = BTreeMap::from([("datasetId".to_string(), Value::string(id))]);
+    let out = match call_quietly(GET_DATASET, &parameters) {
+        Ok(out) => out,
+        Err(reason) => {
+            tracing::info!(dataset = id, reason = %reason, "A dataset's fields could not be read; its first page's are a sheet's columns");
+            return Vec::new();
+        }
+    };
+    let dataset = out.get("dataset").map(to_json).unwrap_or(Json::Null);
+    dataset["fields"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|field| field["name"].as_str())
+        .filter(|name| !name.starts_with('_'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A dataset sheet's rows as read: its columns, its rows, and whether a page after the first did not read (the rows
+/// before it are kept and the sheet is marked as cut).
+pub(crate) struct DatasetRows {
+    pub(crate) columns: Vec<String>,
+    pub(crate) rows: Vec<Vec<CellData>>,
+    pub(crate) cut: bool,
+}
+
 /// A frame's value as a cell: a time field's text a time stamp in the reader's zone, a number, a flag, a text; a map or
 /// a list as its JSON text.
 fn cell(value: &Json, time: bool, zone: &jiff::tz::TimeZone) -> CellData {
@@ -139,18 +178,16 @@ fn cell(value: &Json, time: bool, zone: &jiff::tz::TimeZone) -> CellData {
     }
 }
 
-/// The rows of dataset `id`'s `query` as a data sheet's: the columns (`requested`, or the first page's fields) and at
-/// most `max` rows, read a page at a time through the search's cursor by `run#Query` as the caller.
+/// The rows of dataset `id`'s `query` as a data sheet's: the columns and at most `max` rows, read a page at a time
+/// through the search's cursor by `run#Query` as the caller. The columns are the sheet's own (`requested`, which a
+/// document keeps once it opened: see `service.rs` `keep_dataset_columns`), else the fields the dataset declares, else
+/// its first page's, so a window with no document is a sheet of its header and a field no document of the first page
+/// holds is a column still. A page after the first that does not read ends the rows there, kept, and marks them cut.
 ///
 /// # Errors
 ///
-/// The report engine's refusal, as text.
-pub(crate) fn read(
-    id: &str,
-    query: &Json,
-    requested: &[String],
-    max: usize,
-) -> Result<(Vec<String>, Vec<Vec<CellData>>), String> {
+/// The report engine's refusal of the first page, as text.
+pub(crate) fn read(id: &str, query: &Json, requested: &[String], max: usize) -> Result<DatasetRows, String> {
     let zone = moqui_core::l10n::time_zone();
     let mut options = match query {
         Json::Object(_) => query.clone(),
@@ -173,10 +210,23 @@ pub(crate) fn read(
     options["mode"] = json!("documents");
     options["pageSize"] = json!(PAGE);
     let mut columns: Vec<String> = requested.to_vec();
+    if columns.is_empty() {
+        columns = declared_columns(id);
+    }
     let mut rows: Vec<Vec<CellData>> = Vec::new();
+    let mut cut = false;
     loop {
         let parameters = BTreeMap::from([("query".to_string(), from_json(&options))]);
-        let out = call_quietly(RUN_QUERY, &parameters)?;
+        let out = match call_quietly(RUN_QUERY, &parameters) {
+            Ok(out) => out,
+            Err(reason) if rows.is_empty() => return Err(reason),
+            // the rows read so far are the sheet's, marked as cut (AGENTS.md failure tolerance)
+            Err(reason) => {
+                tracing::warn!(dataset = id, rows = rows.len(), reason = %reason, "A page of a CalcGrid dataset sheet did not read; the rows before it are kept");
+                cut = true;
+                break;
+            }
+        };
         let frames = out.get("frames").map(to_json).unwrap_or(Json::Null);
         let fields = frames[0]["fields"].as_array().cloned().unwrap_or_default();
         if columns.is_empty() {
@@ -215,13 +265,21 @@ pub(crate) fn read(
             _ => break,
         }
     }
-    Ok((columns, rows))
+    Ok(DatasetRows { columns, rows, cut })
 }
 
 /// [`crate::service::sheet_access`] for a dataset's query: the Tools app's own access, or a profile that offers the dataset
 /// (`org.moqui.calc.dataset.<id>`). The profile is not entered: the dataset's own policy decides its rows, read as the
-/// caller, and its row scope is the sheet's. A dataset whose rows a service makes is refused.
-pub(crate) fn sheet_access(sheet: &DataSheet, access: &Access, id: &str, spec: &Value) -> Result<SheetAccess, String> {
+/// caller, and its row scope is the sheet's. A dataset whose rows a service makes is refused, and under a profile whose
+/// grant has filter sets one whose policy filters no row, as an offered entity no filter applies to is
+/// ([`crate::profile::Profile::check_scoped`]): a scoped profile reads nothing whole.
+pub(crate) fn sheet_access(
+    facade: &moqui_core::entity::EntityFacade,
+    sheet: &DataSheet,
+    access: &Access,
+    id: &str,
+    spec: &Value,
+) -> Result<SheetAccess, String> {
     let not_available = || format!("{}: Not available", sheet.name);
     if !crate::dataset::plain_id(id) {
         return Err(not_available());
@@ -239,7 +297,15 @@ pub(crate) fn sheet_access(sheet: &DataSheet, access: &Access, id: &str, spec: &
         }
     }
     let row_scope = match crate::dataset::row_scope(id) {
-        Ok(crate::dataset::RowScope::Rows(scope)) => scope,
+        Ok(crate::dataset::RowScope::Rows { scope, filtered }) => {
+            if let Access::Profile(profile) = access {
+                if !filtered && profile.scoped(facade).unwrap_or(true) {
+                    tracing::warn!(profile = %profile.id, dataset = id, "A scoped CalcGrid profile offers a dataset whose policy filters no row; refused");
+                    return Err(not_available());
+                }
+            }
+            scope
+        }
         Ok(crate::dataset::RowScope::Service) => {
             return Err(format!(
                 "{}: a dataset made by a service is not a data sheet's source",

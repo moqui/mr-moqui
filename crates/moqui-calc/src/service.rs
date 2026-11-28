@@ -372,7 +372,7 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
         _ => None,
     };
     if let Some(id) = crate::dataset::source_id(part("source").as_ref()) {
-        return crate::dataset::sheet_access(sheet, access, &id, &spec);
+        return crate::dataset::sheet_access(facade, sheet, access, &id, &spec);
     }
     let source = Source::parse(part("source").as_ref(), facade).map_err(|refusal| refusal.0)?;
     let entity = match &source {
@@ -434,11 +434,20 @@ fn read_sheet(facade: &EntityFacade, sheet: &DataSheet, access: &Access) -> Resu
     let (source, sort, filter) = match &checked.source {
         SheetSource::Grid { source, sort, filter } => (source, sort, filter),
         SheetSource::Dataset { id, query } => {
-            let (columns, mut rows) = crate::dataset::read(id, query, &checked.columns, MAX_DATA_ROWS + 1)?;
+            let read = crate::dataset::read(id, query, &checked.columns, MAX_DATA_ROWS + 1)?;
+            let (columns, mut rows) = (read.columns, read.rows);
             if columns.is_empty() {
                 return Err(format!("The source of {} has no column to show", sheet.name));
             }
-            let truncated = rows.len() > MAX_DATA_ROWS;
+            if read.cut {
+                let message = format!(
+                    "{}: only the first {} rows could be read; read it again later",
+                    sheet.name,
+                    rows.len()
+                );
+                ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
+            }
+            let truncated = read.cut || rows.len() > MAX_DATA_ROWS;
             rows.truncate(MAX_DATA_ROWS);
             return Ok(SheetRows {
                 name: sheet.name.clone(),
@@ -478,6 +487,28 @@ fn read_sheet(facade: &EntityFacade, sheet: &DataSheet, access: &Access) -> Resu
         rows,
         truncated,
     })
+}
+
+/// A new document's data sheets with a dataset sheet's columns kept in its spec, as its first read found them (the
+/// dataset's declared fields, or its first page's) when it named none: its later reads, the saved document and every
+/// room of it then have the same columns, whatever documents a window holds, so the overlay's formulas over them hold. A
+/// sheet that did not read (its one "Not available" column) keeps none.
+fn keep_dataset_columns(sheets: Vec<DataSheet>, rows: &[SheetRows]) -> Vec<DataSheet> {
+    sheets
+        .into_iter()
+        .zip(rows)
+        .map(|(mut sheet, read)| {
+            let dataset = sheet.spec["source"]["type"] == "dataset";
+            let named = sheet.spec["columns"]
+                .as_array()
+                .is_some_and(|columns| !columns.is_empty());
+            let unavailable = read.rows.is_empty() && read.columns == ["Not available"];
+            if dataset && !named && !unavailable && !read.columns.is_empty() {
+                sheet.spec["columns"] = json!(read.columns);
+            }
+            sheet
+        })
+        .collect()
 }
 
 /// The rows of each data sheet. With `lenient` (a saved document, whose reader may hold less than its author) a sheet
@@ -892,6 +923,13 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let rows = match read_sheets(facade, &sheets, &access, !definition_id.is_empty()) {
         Ok(rows) => rows,
         Err(message) => return refused(message),
+    };
+    // a new document's dataset sheets keep the columns read; a saved one's spec is as saved, which its scope and room
+    // id are made of
+    let sheets = if definition_id.is_empty() {
+        keep_dataset_columns(sheets, &rows)
+    } else {
+        sheets
     };
     // an uploaded workbook over a source takes its data sheet's stub, its formulas over the data typed again, and is
     // held to what a document stores
