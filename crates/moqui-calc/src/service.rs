@@ -163,7 +163,6 @@ const MAX_EDIT_OPS: usize = 2_000;
 pub const MAX_OVERLAY_BYTES: usize = 8 * 1024 * 1024;
 /// The largest workbook file opened as a document.
 pub(crate) const MAX_WORKBOOK_BYTES: usize = 32 * 1024 * 1024;
-const PAGE: usize = grid::MAX_PAGE_SIZE;
 const DEFINITION_TYPE: &str = "calcgrid";
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -405,39 +404,35 @@ pub(crate) fn sheet_access(facade: &EntityFacade, sheet: &DataSheet, access: &Ac
     })
 }
 
-/// The rows of a data sheet, read through the data grid's reader as the caller, a page at a time, up to
-/// [`MAX_DATA_ROWS`], after the checks of [`sheet_access`].
+/// The rows of a data sheet, read through the data grid's reader as the caller in one pass ([`grid::each_row`]: an
+/// entity through the find's cursor, SQL as one capped query), up to [`MAX_DATA_ROWS`], after the checks of
+/// [`sheet_access`]. One row more is asked for, to tell a source that has more (the sheet is then marked).
 fn read_sheet(facade: &EntityFacade, sheet: &DataSheet, access: &Access) -> Result<SheetRows, String> {
     let checked = sheet_access(facade, sheet, access)?;
     let (source, columns, sort, filter) = (&checked.source, &checked.columns, &checked.sort, &checked.filter);
     let actor = Actor::current();
     let zone = moqui_core::l10n::time_zone();
-    let mut rows = Vec::new();
-    let mut truncated = false;
-    let mut page = 1;
-    loop {
-        let found =
-            grid::rows(facade, source, columns, page, PAGE, sort, filter, &actor).map_err(|refusal| refusal.0)?;
-        let count = found.data.len();
-        for row in found.data {
-            let Value::Map(map) = row else { continue };
+    let mut rows: Vec<Vec<CellData>> = Vec::new();
+    grid::each_row(
+        facade,
+        source,
+        columns,
+        sort,
+        filter,
+        MAX_DATA_ROWS + 1,
+        &actor,
+        |map| {
             rows.push(
                 columns
                     .iter()
                     .map(|name| map.get(name).map_or(CellData::Empty, |value| cell_data(value, &zone)))
                     .collect(),
             );
-        }
-        if count < PAGE {
-            break;
-        }
-        if rows.len() >= MAX_DATA_ROWS {
-            rows.truncate(MAX_DATA_ROWS);
-            truncated = true;
-            break;
-        }
-        page += 1;
-    }
+        },
+    )
+    .map_err(|refusal| refusal.0)?;
+    let truncated = rows.len() > MAX_DATA_ROWS;
+    rows.truncate(MAX_DATA_ROWS);
     Ok(SheetRows {
         name: sheet.name.clone(),
         columns: checked.columns.clone(),

@@ -121,8 +121,11 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
 
 - **The data sheet** is the source with the columns shown and the sort and filters set when Calc is opened: a header
   row of the columns' names, then a row for each record, typed (numbers, dates and times by their formats, text as it
-  is), read through the grid's reader as the user, with its refusals. It takes at most 100,000 rows and says so when a
-  source has more. Encrypted and binary columns are left out.
+  is), read through the grid's reader as the user, with its refusals, in one pass (`grid::each_row`: an entity through
+  the find's cursor, SQL as one query capped at the sheet's rows, a file as its query). It takes at most 100,000 rows
+  and says so when a source has more (it asks for one more to know). Encrypted and binary columns are left out. A
+  data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
+  profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
   its formulas, styles and names, calculated by the engine. An xls, xlsb or ods, and an xlsx the engine does not
   take, open as values; a sheet of one that cannot be read (or spans more than 10 million cells) is left out, logged
