@@ -280,6 +280,32 @@ pub fn client_settings() -> Map<String, serde_json::Value> {
         .collect()
 }
 
+/// The checks of [`set_client`], with nothing stored: each name and its stored text (`None` restores the default).
+///
+/// # Errors
+///
+/// Why the patch is refused, in words a user can act on: a name not in the schema, a device setting, a value of the
+/// wrong type or too long.
+pub fn client_writes(patch: &Map<String, serde_json::Value>) -> Result<Vec<(&String, Option<String>)>, String> {
+    let mut writes = Vec::new();
+    for (name, value) in patch {
+        if store_of(name) == Some("device") {
+            return Err(format!("{name} is kept on each device, not on the server"));
+        }
+        if value.is_null() {
+            writes.push((name, None));
+            continue;
+        }
+        check(Kind::Client, name, value).map_err(|err| err.0)?;
+        let text = json_text(value);
+        if text.chars().count() > USER_VALUE_MAX {
+            return Err(format!("the value of {name} is over {USER_VALUE_MAX} characters"));
+        }
+        writes.push((name, Some(text)));
+    }
+    Ok(writes)
+}
+
 /// Store the current user's client settings in `patch` (`Null` restores a default). All are checked before any is
 /// stored.
 ///
@@ -287,24 +313,7 @@ pub fn client_settings() -> Map<String, serde_json::Value> {
 ///
 /// A name not in the schema, a device setting, a value of the wrong type or too long, or a write failing.
 pub fn set_client(patch: &Map<String, serde_json::Value>) -> Result<(), Error> {
-    let mut writes = Vec::new();
-    for (name, value) in patch {
-        if store_of(name) == Some("device") {
-            return Err(Error::new(format!("{name} is kept on each device, not on the server")));
-        }
-        if value.is_null() {
-            writes.push((name, None));
-            continue;
-        }
-        check(Kind::Client, name, value).map_err(|err| Error::new(err.0))?;
-        let text = json_text(value);
-        if text.chars().count() > USER_VALUE_MAX {
-            return Err(Error::new(format!(
-                "the value of {name} is over {USER_VALUE_MAX} characters"
-            )));
-        }
-        writes.push((name, Some(text)));
-    }
+    let writes = client_writes(patch).map_err(Error::new)?;
     for (name, text) in writes {
         moqui_core::user::set_preference(&format!("{PREFERENCE_PREFIX}{name}"), text.as_deref())?;
     }

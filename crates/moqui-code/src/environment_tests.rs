@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{capabilities, machine_of, new_id, read_file, valid, write_file};
+use super::{capabilities, machine_of, new_id, platform, read_file, valid, version_of, write_file};
 
 #[test]
 fn a_new_id_is_valid_and_the_cache_file_round_trips() {
@@ -39,4 +39,12 @@ fn the_machine_kind_is_one_of_four_and_empty_is_server() {
     assert_eq!(machine_of(""), Some("server"));
     assert_eq!(machine_of(" laptop "), Some("laptop"));
     assert_eq!(machine_of("mainframe"), None);
+}
+
+#[test]
+fn the_public_descriptor_gives_major_minor_and_the_machine_alone() {
+    assert_eq!(version_of("1.4.27", false), "1.4");
+    assert_eq!(version_of("1.4.27", true), "1.4.27");
+    assert!(platform(false).get("os").is_none());
+    assert!(platform(true).get("os").is_some());
 }

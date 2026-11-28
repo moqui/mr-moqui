@@ -21,7 +21,7 @@
 //!
 //! | From | Frame |
 //! |---|---|
-//! | server | `{"hello":{environmentId, protocol, serverVersion, capabilities, user}}`, first |
+//! | server | `{"hello":{environmentId, protocol, serverVersion, label, platform, capabilities, user}}`, first |
 //! | client | `{"id":7,"m":"<method>","p":{..}}` request; with `"s":true` it opens a stream |
 //! | server | `{"id":7,"r":{..}}` answer, `{"id":7,"e":{code, message, requiredScope, requiredPermission}}` error |
 //! | server | `{"id":8,"i":{..}}` stream item, `{"id":8,"end":true}` stream end |
@@ -103,6 +103,9 @@ pub fn rate_limited(text: &str) -> String {
     error_frame(&id, "rate_limited", "too many frames: wait and send again")
 }
 
+/// What a `failed` error frame says; the detail is logged, not sent.
+pub const FAILED_MESSAGE: &str = "the request failed on the server";
+
 /// An error frame waiting for its request id.
 type ErrorFrame = Box<dyn Fn(&Value) -> String>;
 
@@ -132,7 +135,14 @@ fn refusal_frame(id: &Value, refusal: &Refusal) -> String {
 }
 
 fn command_error_frame(id: &Value, err: &CommandError) -> String {
-    let mut e = json!({"code": err.code, "message": err.message});
+    // a refusal (invalid_command, not_found, conflict, ...) is for the client; a failure's text is for the log
+    let message = if err.code == "failed" {
+        tracing::warn!("agent code: a command failed: {}", err.message);
+        FAILED_MESSAGE
+    } else {
+        err.message.as_str()
+    };
+    let mut e = json!({"code": err.code, "message": message});
     if let Some(permission) = err.required_permission {
         e["requiredPermission"] = json!(permission);
     }
@@ -153,7 +163,8 @@ impl Session {
         }
     }
 
-    /// The first frame.
+    /// The first frame, to a caller signed in with `AgentCodeUse`: with the exact version, the label (the host name when
+    /// none is set) and the full platform, which the public descriptor leaves out.
     ///
     /// # Errors
     ///
@@ -162,7 +173,9 @@ impl Session {
         Ok(json!({"hello": {
             "environmentId": environment::environment_id(env.facade, env.runtime)?,
             "protocol": crate::PROTOCOL,
-            "serverVersion": env!("CARGO_PKG_VERSION"),
+            "serverVersion": environment::server_version(true),
+            "label": environment::label(env.facade, true),
+            "platform": environment::platform(true),
             "capabilities": environment::capabilities(),
             "user": {"userId": self.user_id},
         }})
@@ -242,17 +255,23 @@ impl Session {
     }
 
     fn call(&self, env: &Env<'_>, method: &str, params: &Value) -> Result<Value, ErrorFrame> {
+        // the detail of a failure is for the log; the client is told only that it failed
         let failed = |err: moqui_lib::error::Error| -> ErrorFrame {
-            let text = err.to_string();
-            Box::new(move |id| error_frame(id, "failed", &text))
+            tracing::warn!("agent code: {method} for {} failed: {err}", self.user_id);
+            Box::new(|id| error_frame(id, "failed", FAILED_MESSAGE))
         };
         let invalid =
             |text: &'static str| -> ErrorFrame { Box::new(move |id| error_frame(id, "invalid_params", text)) };
+        // a refusal the user can act on (a name or value the schema refuses) keeps its words
+        let refused = |text: String| -> ErrorFrame { Box::new(move |id| error_frame(id, "invalid_params", &text)) };
         match method {
-            "server.getDescriptor" => environment::descriptor(env.facade, env.runtime).map_err(failed),
+            "server.getDescriptor" => environment::descriptor(env.facade, env.runtime, true).map_err(failed),
             "server.getConfig" => Ok(json!({
                 "environmentId": environment::environment_id(env.facade, env.runtime).map_err(failed)?,
                 "protocol": crate::PROTOCOL,
+                "serverVersion": environment::server_version(true),
+                "label": environment::label(env.facade, true),
+                "platform": environment::platform(true),
                 "user": {"userId": self.user_id},
                 "permissions": {
                     "use": has_permission(crate::USE_PERMISSION),
@@ -274,6 +293,7 @@ impl Session {
                     .get("patch")
                     .and_then(Value::as_object)
                     .ok_or_else(|| invalid("p.patch is an object"))?;
+                settings::client_writes(patch).map_err(refused)?;
                 settings::set_client(patch).map_err(failed)?;
                 Ok(Value::Object(settings::client_settings()))
             }
@@ -286,7 +306,7 @@ impl Session {
                 for (name, value) in patch {
                     settings::check(settings::Kind::Server, name, value)
                         .or_else(|err| if value.is_null() { Ok(()) } else { Err(err) })
-                        .map_err(|err| failed(moqui_lib::error::Error::new(err.0)))?;
+                        .map_err(|err| refused(err.0))?;
                 }
                 crate::support::in_tx(env.facade, settings::SETTING, || {
                     for (name, value) in patch {
@@ -316,7 +336,10 @@ impl Session {
                             frames.push(json!({"id": id, "i": {"kind": "snapshot", "snapshot": snapshot}}).to_string());
                             Cursor::after(sequence)
                         }
-                        Err(err) => return vec![error_frame(id, "failed", &err.to_string())],
+                        Err(err) => {
+                            tracing::warn!("agent code: the shell snapshot of {} failed: {err}", self.user_id);
+                            return vec![error_frame(id, "failed", FAILED_MESSAGE)];
+                        }
                     },
                 };
                 self.streams.insert(stream_id, Stream::Shell(cursor));

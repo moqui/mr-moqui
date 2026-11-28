@@ -124,7 +124,7 @@ pub(crate) async fn descriptor(State(state): State<Arc<HttpState>>) -> Response 
             .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
         let _authz =
             moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-        moqui_code::environment::descriptor(&facade, factory.runtime_dir())
+        moqui_code::environment::descriptor(&facade, factory.runtime_dir(), false)
             .map_err(|err| CoreError::new(err.to_string()))
     })
     .await;
@@ -193,14 +193,23 @@ pub(crate) async fn upgrade(
     };
     let factory = Arc::clone(&state.factory);
     let lookup = credential.clone();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Option<String>, CoreError> {
+    // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
+    let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<String>, bool), CoreError> {
         match (key, lookup) {
-            (Some(key), _) => Ok(crate::notws::key_user(factory, key)?.0),
-            (None, Credential::Session(id)) => session_user(factory, id),
-            (None, Credential::KeyHash(_)) => Ok(None),
+            (Some(key), _) => crate::notws::key_user(factory, key),
+            (None, Credential::Session(id)) => Ok((session_user(factory, id)?, false)),
+            (None, Credential::KeyHash(_)) => Ok((None, false)),
         }
     })
     .await;
+    let loaded = loaded.map(|result| {
+        result.map(|(user, failed)| {
+            if failed {
+                site.record_auth_failure(&state);
+            }
+            user
+        })
+    });
     let user_id = match loaded {
         Ok(Ok(Some(user_id))) => user_id,
         Ok(Ok(None)) => return plain(401, "unauthorized"),

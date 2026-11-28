@@ -66,7 +66,7 @@ failed effect tries again after 5 seconds, doubled each time, up to 8 tries.
 `login_key` header. The first frame is the hello:
 
 ```json
-{"hello": {"environmentId": "...", "protocol": 1, "serverVersion": "...", "capabilities": {...}, "user": {"userId": "..."}}}
+{"hello": {"environmentId": "...", "protocol": 1, "serverVersion": "...", "label": "...", "platform": {"os": "linux", "arch": "x64", "machine": "server"}, "capabilities": {...}, "user": {"userId": "..."}}}
 ```
 
 | From | Frame |
@@ -90,8 +90,10 @@ server sends a ping each 25 seconds. A user holds at most 16 sockets on a node (
 most 600 frames a minute on a socket and 1,200 over all their sockets; a frame over that is answered with the error
 `rate_limited` and does not run.
 
-`GET /.well-known/moqui/agent-code` answers the environment descriptor: the environment id, label, platform, server
-version, protocol and capabilities. It has no user data.
+`GET /.well-known/moqui/agent-code` answers the environment descriptor: the environment id, label, the machine kind
+(`agent-code@machine-kind`: server, cloud, desktop or laptop), the server's major.minor version, the protocol and the
+capabilities. Anyone can read it, so it has no user data and does not name the host, its OS or arch, or the exact
+version; the hello and `server.getConfig` carry those to a signed-in user.
 
 ## Settings
 

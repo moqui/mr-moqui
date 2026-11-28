@@ -112,9 +112,10 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
     Ok(id)
 }
 
-/// The label: the `environment.label` row, else the host name.
+/// The label: the `environment.label` row, else the host name for a signed-in caller (`full`) and "MR Moqui" for the
+/// public descriptor, which does not name the host.
 #[must_use]
-pub fn label(facade: &EntityFacade) -> String {
+pub fn label(facade: &EntityFacade, full: bool) -> String {
     let stored = facade
         .find(SETTING)
         .and_then(|find| {
@@ -125,7 +126,7 @@ pub fn label(facade: &EntityFacade) -> String {
         .ok()
         .flatten()
         .and_then(|row| text_of(&row, "settingValue"));
-    stored.unwrap_or_else(host_name)
+    stored.unwrap_or_else(|| if full { host_name() } else { "MR Moqui".to_string() })
 }
 
 fn host_name() -> String {
@@ -214,17 +215,43 @@ fn arch() -> &'static str {
     }
 }
 
-/// The descriptor of this environment.
+/// This node's platform: `machine` alone for the public descriptor, with the OS and arch for a signed-in caller.
+#[must_use]
+pub fn platform(full: bool) -> serde_json::Value {
+    if full {
+        json!({"os": std::env::consts::OS, "arch": arch(), "machine": machine()})
+    } else {
+        json!({"machine": machine()})
+    }
+}
+
+/// The server's version: exact for a signed-in caller, major.minor for the public descriptor (enough to tell what a
+/// client can expect, not which patch release to aim at).
+#[must_use]
+pub fn server_version(full: bool) -> String {
+    version_of(env!("CARGO_PKG_VERSION"), full)
+}
+
+fn version_of(version: &str, full: bool) -> String {
+    if full {
+        return version.to_string();
+    }
+    version.split('.').take(2).collect::<Vec<_>>().join(".")
+}
+
+/// The descriptor of this environment. `full` false is `GET /.well-known/moqui/agent-code`, which anyone can read:
+/// no host name, OS, arch or exact version. `full` true is for a signed-in caller with `AgentCodeUse` (the socket's
+/// `server.getDescriptor`).
 ///
 /// # Errors
 ///
 /// When the environment id cannot be had.
-pub fn descriptor(facade: &EntityFacade, runtime: &Path) -> Result<serde_json::Value, Error> {
+pub fn descriptor(facade: &EntityFacade, runtime: &Path, full: bool) -> Result<serde_json::Value, Error> {
     Ok(json!({
         "environmentId": environment_id(facade, runtime)?,
-        "label": label(facade),
-        "platform": {"os": std::env::consts::OS, "arch": arch(), "machine": machine()},
-        "serverVersion": env!("CARGO_PKG_VERSION"),
+        "label": label(facade, full),
+        "platform": platform(full),
+        "serverVersion": server_version(full),
         "protocol": crate::PROTOCOL,
         "databaseMigration": null,
         "capabilities": capabilities(),

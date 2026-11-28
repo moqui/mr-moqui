@@ -191,8 +191,8 @@ Every new route is added to `docs/security/Attack-Surface-Routes.md` with its au
 {
   "environmentId": "env_…",
   "label": "build box",
-  "platform": {"os": "linux", "arch": "x64", "machine": "server"},
-  "serverVersion": "<moqui version>",
+  "platform": {"machine": "server"},
+  "serverVersion": "<major.minor>",
   "protocol": 1,
   "databaseMigration": null,
   "capabilities": {"pullRequests": true, "...": true}
@@ -200,7 +200,12 @@ Every new route is added to `docs/security/Attack-Surface-Routes.md` with its au
 ```
 
 - `environmentId`: [13 §1](13-Servers-Linking.md#1-environment).
-- `label`: the `AgentCodeSetting` row `environment.label`, else the host name.
+- `label`: the `AgentCodeSetting` row `environment.label`, else "MR Moqui".
+- Anyone can read the descriptor, so it does not name the host, its OS or arch, or the exact version (the review of PR
+  #213). The hello frame and `server.getConfig`, to a caller signed in with `AgentCodeUse`, carry the label with the
+  host name as its fallback, the full `platform` (`os`, `arch`, `machine`) and the exact `serverVersion`; so does
+  `server.getDescriptor` on the socket. A field added here later (`serverInstallation.baseDir`, `endpoints`) follows
+  the same rule: what only a signed-in client needs goes in the hello.
 - Capabilities: the T3 list ([t3:environment.ts]) is kept by name, so a T3-trained client reads them. Agent Code
   answers true only for what it has built. A capability added in a later phase starts false.
 - Agent Code extras: `moquiNativeEngine`, `moquiHosting`, `edgeLink`, `clusterNodes`.

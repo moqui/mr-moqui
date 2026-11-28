@@ -162,7 +162,7 @@ fn get_descriptor(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(crate::OFF_MESSAGE);
         return Ok(BTreeMap::new());
     }
-    let descriptor = environment::descriptor(facade, &runtime_dir())?;
+    let descriptor = environment::descriptor(facade, &runtime_dir(), false)?;
     Ok(out([("descriptor", from_json(&descriptor))]))
 }
 
