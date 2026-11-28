@@ -377,25 +377,52 @@ pub fn path_problem(path: &str) -> Option<String> {
     None
 }
 
+/// Why a screen path is refused ([`refused_screen_path`]): the words for the model, and whether the path names no
+/// screen at all, where the nearest screens of the user's menus are a help (not for an action or a malformed path).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathRefused {
+    pub message: String,
+    pub missing: bool,
+}
+
 /// Refuse a `go` to anything that is not a screen: a path [`path_problem`] refuses, one that names no screen, a
 /// transition or a file. Whether the user may open it is the render's to say (a permission error is the answer).
 ///
 /// # Errors
 ///
 /// The refusal, worded for the model.
-pub fn check_screen_path(factory: &moqui_core::context::ExecutionContextFactory, path: &str) -> Result<(), String> {
+pub fn refused_screen_path(
+    factory: &moqui_core::context::ExecutionContextFactory,
+    path: &str,
+) -> Result<(), PathRefused> {
+    let refused = |message: String, missing: bool| Err(PathRefused { message, missing });
     if let Some(problem) = path_problem(path) {
-        return Err(problem);
+        return refused(problem, false);
     }
     let bare = path.split(['?', '#']).next().unwrap_or(path);
     match moqui_core::screen::locate(factory, &root_screen(factory), bare) {
-        Ok(hit) if hit.transition.is_some() => Err(format!(
-            "{bare} is an action ({}), not a screen; open its screen and press its button with do",
-            hit.transition.unwrap_or_default()
-        )),
+        Ok(hit) if hit.transition.is_some() => refused(
+            format!(
+                "{bare} is an action ({}), not a screen; open its screen and press its button with do",
+                hit.transition.unwrap_or_default()
+            ),
+            false,
+        ),
         Ok(_) => Ok(()),
-        Err(_) => Err(format!("there is no screen at {bare}; use a path a tool returned")),
+        Err(_) => refused(
+            format!("there is no screen at {bare}; use a path a tool returned"),
+            true,
+        ),
     }
+}
+
+/// [`refused_screen_path`] with only its words.
+///
+/// # Errors
+///
+/// The refusal, worded for the model.
+pub fn check_screen_path(factory: &moqui_core::context::ExecutionContextFactory, path: &str) -> Result<(), String> {
+    refused_screen_path(factory, path).map_err(|refused| refused.message)
 }
 
 /// The root screen the agents' paths are under: the `webroot` webapp's root screen for any host (its `.*` entry), as

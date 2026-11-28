@@ -87,6 +87,14 @@ pub fn render(
 /// # Errors
 ///
 /// Returns an error when the status is not 200 or the body is not JSON.
+/// The screens of the user's menus nearest `path` (its query and fragment left out), at most `max`: a tool's
+/// did-you-mean for a path that names no screen.
+pub fn nearest_screens(ctx: &TurnContext<'_>, path: &str, max: usize) -> Vec<String> {
+    let bare = path.split(['?', '#']).next().unwrap_or(path);
+    let entries = shell_entries(ctx);
+    super::suggest::nearest(bare, entries.screens.iter().map(|entry| entry.path.as_str()), max)
+}
+
 pub fn render_json(ctx: &TurnContext<'_>, path: &str, parameters: BTreeMap<String, Value>) -> Result<Json, Error> {
     let output = render(ctx, path, parameters, None)?;
     if output.status != 200 {

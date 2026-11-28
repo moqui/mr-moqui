@@ -683,11 +683,9 @@ fn read_list(ctx: &TurnContext<'_>, path: &str, list: Option<&str>, read: &Read<
     // a screen only: the screen tool's check refuses other hosts, `..`, transitions and files
     let factory = apps::factory().map_err(|_| ToolError::new("unavailable", "The screens are not available now."))?;
     if let Err(problem) = crate::screen::check_screen_path(&factory, &path) {
-        let entries = apps::shell_entries(ctx);
-        let paths: Vec<&str> = entries.screens.iter().map(|entry| entry.path.as_str()).collect();
         return Err(
             ToolError::new("no_screen", format!("data reads a list on a screen, and {problem}."))
-                .did_you_mean(suggest::nearest(screen, paths.iter().copied(), 3)),
+                .did_you_mean(apps::nearest_screens(ctx, screen, 3)),
         );
     }
     let mut parameters: BTreeMap<String, Value> = BTreeMap::new();
@@ -1068,13 +1066,11 @@ fn not_permitted(screen: &str) -> ToolError {
 
 /// A path that is not a screen: the nearest screens of the user's menus.
 fn no_screen(ctx: &TurnContext<'_>, screen: &str) -> ToolError {
-    let entries = apps::shell_entries(ctx);
-    let paths: Vec<&str> = entries.screens.iter().map(|entry| entry.path.as_str()).collect();
     ToolError::new(
         "no_screen",
         format!("There is no screen at {screen}. Use a path that search or a screen returned."),
     )
-    .did_you_mean(suggest::nearest(screen, paths.iter().copied(), 3))
+    .did_you_mean(apps::nearest_screens(ctx, screen, 3))
 }
 
 fn render_error(ctx: &TurnContext<'_>, screen: &str, error: &moqui_core::context::Error) -> ToolError {
