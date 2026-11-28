@@ -235,13 +235,7 @@ pub(crate) fn open(
         env,
         ..Profile::default()
     };
-    let run_as = plan.run_as.as_ref().map(|account| RunAs {
-        sudo: Some(factory.conf_setting("terminal", "run-as-sudo"))
-            .map(|sudo| sudo.trim().to_string())
-            .filter(|sudo| !sudo.is_empty())
-            .unwrap_or_else(|| "sudo".to_string()),
-        account: account.clone(),
-    });
+    let run_as = plan.run_as.as_ref().map(|account| RunAs::of(factory, account.clone()));
     let id = match id {
         Some(id) => id,
         None => super::registry::new_id().map_err(|err| ("limit", err))?,

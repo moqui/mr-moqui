@@ -436,12 +436,8 @@ pub(crate) fn run_as_for(factory: &ExecutionContextFactory, username: &str) -> R
             .and_then(|row| row.get("osUsername").map(moqui_lib::object::to_plain_string))
             .filter(|account| !account.is_empty())
     });
-    let sudo = Some(factory.conf_setting("terminal", "run-as-sudo"))
-        .map(|sudo| sudo.trim().to_string())
-        .filter(|sudo| !sudo.is_empty())
-        .unwrap_or_else(|| "sudo".to_string());
     account
-        .map(|account| Some(RunAs { sudo, account }))
+        .map(|account| Some(RunAs::of(factory, account)))
         .ok_or("noOsAccount")
 }
 
@@ -450,7 +446,23 @@ pub(crate) fn run_as_for(factory: &ExecutionContextFactory, username: &str) -> R
 pub(crate) struct RunAs {
     /// The sudo program (`terminal@run-as-sudo`).
     pub sudo: String,
+    /// The binary sudo runs as root (`terminal@run-as-exec`, a copy only root can change); `None` is this one.
+    pub exec: Option<String>,
     pub account: String,
+}
+
+impl RunAs {
+    /// `account`, started through the conf's sudo and binary.
+    pub fn of(factory: &ExecutionContextFactory, account: String) -> Self {
+        let setting = |name: &str| {
+            Some(factory.conf_setting("terminal", name).trim().to_string()).filter(|value| !value.is_empty())
+        };
+        Self {
+            sudo: setting("run-as-sudo").unwrap_or_else(|| "sudo".to_string()),
+            exec: setting("run-as-exec"),
+            account,
+        }
+    }
 }
 
 /// What a host program is started with.
@@ -550,7 +562,7 @@ impl Launch {
                         .unwrap_or_default(),
                     account_shell: self.account_shell,
                 };
-                super::runas::helper(&run_as.sudo, &run_as.account, &spec)
+                super::runas::helper(&run_as.sudo, run_as.exec.as_deref(), &run_as.account, &spec)
             }
         }
     }
@@ -575,15 +587,17 @@ impl Launch {
             mut child,
         } = started;
         let (done, ended) = tokio::sync::oneshot::channel();
-        // the program is waited for, so nothing is left a zombie
+        let (exited, exit) = tokio::sync::oneshot::channel();
+        // the program is waited for, so nothing is left a zombie, and its output ends with it
         let _ = std::thread::Builder::new()
             .name("term-host-wait".to_string())
             .spawn(move || {
                 let status = child.wait();
+                let _ = exited.send(());
                 let _ = done.send(status);
             });
         Ok(Program {
-            output: Box::pin(reader),
+            output: Box::pin(exec::UntilExit::new(reader, exit)),
             input: Box::pin(writer),
             resize: Box::new(move |cols, rows| exec::resize(&master, cols, rows)),
             redraw: None,

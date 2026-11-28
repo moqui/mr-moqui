@@ -688,9 +688,17 @@ fn a_host_session_runs_a_program_on_a_pty() {
         texts[0].contains(r#""reset":true"#) && texts[0].contains(r#""kind":"host""#),
         "{texts:?}"
     );
+    // the session ends with its program, though a job it left in the background still holds the terminal (sh passes
+    // no hang-up to its jobs)
+    back.send(Message::Binary(b"sleep 20 &\r".to_vec().into())).unwrap();
     back.send(Message::Binary(b"exit 3\r".to_vec().into())).unwrap();
     let mut ended = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
     let reason = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the session did not end with its program: {ended:?}"
+        );
         match back.read() {
             Ok(Message::Text(text)) => ended.push(text.to_string()),
             Ok(Message::Close(frame)) => break frame.map(|frame| frame.reason.to_string()).unwrap_or_default(),
@@ -1135,24 +1143,43 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
     assert!(listed["accounts"].as_array().unwrap().is_empty(), "{listed}");
 }
 
-/// A host session as another OS account, live (plans/Terminal-Fancy2.md §4.6): on a Linux server set up for it
-/// (`moqui term-exec --print-setup`: the sudoers line for this test binary, and /etc/moqui/run-as.conf allowing the
-/// account MOQUI_RUNAS_TEST_ACCOUNT names), the program runs as that account, in its home, and ends when the session is
-/// ended. Opt-in: `cargo test -p moqui-host --test it -- --ignored termws::a_host_session_runs_as_another_account`.
+/// A host session as another OS account, live (plans/Terminal-Fancy2.md §4.6): on a Linux server set up for it (a
+/// root-owned copy of the moqui binary that MOQUI_RUNAS_TEST_EXEC names, its sudoers line from `moqui term-exec
+/// --print-setup`, and /etc/moqui/run-as.conf allowing the account MOQUI_RUNAS_TEST_ACCOUNT names), the program runs as
+/// that account, with its environment and in its home, and nothing of it is left once the session is ended.
+/// `scripts/test-runas-docker.sh` sets that up in a container and runs this; by hand:
+/// `cargo test -p moqui-host --test it -- --ignored --exact termws::a_host_session_runs_as_another_account`.
 #[test]
-#[ignore = "needs a Linux server set up for run-as and MOQUI_RUNAS_TEST_ACCOUNT"]
+#[ignore = "needs a Linux server set up for run-as, MOQUI_RUNAS_TEST_ACCOUNT and MOQUI_RUNAS_TEST_EXEC"]
 fn a_host_session_runs_as_another_account() {
     if !crate::common::own_process() {
         return;
     }
-    let Ok(account) = std::env::var("MOQUI_RUNAS_TEST_ACCOUNT") else {
-        panic!("MOQUI_RUNAS_TEST_ACCOUNT names the account /etc/moqui/run-as.conf allows");
+    let (Ok(account), Ok(exec)) = (
+        std::env::var("MOQUI_RUNAS_TEST_ACCOUNT"),
+        std::env::var("MOQUI_RUNAS_TEST_EXEC"),
+    ) else {
+        panic!(
+            "MOQUI_RUNAS_TEST_ACCOUNT names the account /etc/moqui/run-as.conf allows, MOQUI_RUNAS_TEST_EXEC the \
+             root-owned moqui binary the sudoers line names"
+        );
     };
+    let id_of = |flag: &str| {
+        let out = std::process::Command::new("id")
+            .args([flag, &account])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let uid: u32 = id_of("-u").parse().expect("the account exists");
+    let helper = helper_property();
     let gate = crate::common::start_with_conf_files(
         "termws-runas-live",
         None,
-        r#"<terminal run-as="person"><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
-        &[("moqui_conf__instance__purpose", "dev")],
+        &format!(
+            r#"<terminal run-as="person" run-as-exec="{exec}"><host-profile name="bash" title="bash" command="bash"/></terminal>"#
+        ),
+        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
         &[],
     );
     let page = Page::signed_in(gate.server.address(), "john.doe");
@@ -1164,21 +1191,82 @@ fn a_host_session_runs_as_another_account() {
         &[("username", "john.doe"), ("osUsername", &account)],
     );
     assert!(errors.is_empty(), "{errors}");
-    let opened = page.call(
-        "open",
-        Some(serde_json::json!({"kind": "host", "profileName": "plain"})),
-    );
+    let opened = page.call("open", Some(serde_json::json!({"kind": "host", "profileName": "bash"})));
     let id = opened["sessionId"]
         .as_str()
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
     let mut socket = page.attach(&id, None);
     socket
-        .send(Message::Binary(b"echo \"as=$(id -un) home=$HOME\"\r".to_vec().into()))
+        .send(Message::Binary(
+            b"echo \"as=$(id -un) user=$USER home=$HOME pwd=$(pwd) shell=$SHELL\"\r"
+                .to_vec()
+                .into(),
+        ))
         .unwrap();
-    read_messages_until(&mut socket, &format!("as={account} home=")).unwrap();
+    let home = std::process::Command::new("getent")
+        .args(["passwd", &account])
+        .output()
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .split(':')
+                .nth(5)
+                .unwrap_or_default()
+                .to_string()
+        })
+        .unwrap();
+    read_messages_until(
+        &mut socket,
+        &format!("as={account} user={account} home={home} pwd={home} shell="),
+    )
+    .unwrap();
+    // a program of its own in the background, which the end takes too: bash passes the hang-up to its jobs
+    socket.send(Message::Binary(b"sleep 300 &\r".to_vec().into())).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!processes_of(uid).is_empty(), "the account's programs run");
     page.call("close", Some(serde_json::json!({"sessionId": id})));
     assert!(read_messages_until(&mut socket, "never").is_err(), "it ends when ended");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !processes_of(uid).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "left running as {account}: {:?}",
+            processes_of(uid)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The processes running as `uid`, by /proc: their pids and names.
+fn processes_of(uid: u32) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        })
+        .filter_map(|entry| {
+            let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
+            let real = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))?
+                .split_whitespace()
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            let name = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Name:"))?
+                .trim()
+                .to_string();
+            (real == uid).then(|| format!("{} {name}", entry.file_name().to_string_lossy()))
+        })
+        .collect()
 }
 
 /// The Terminal screen with the openings and actions of a thread terminal, as Agent Code's wire would call them.

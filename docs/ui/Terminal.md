@@ -118,6 +118,9 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   address; another user's id is no such session.
 - **The pty.** `moqui term-exec` (a hidden mode of every server binary, the Desktop app's too) makes itself the session
   leader with the pty as its terminal and then becomes the program. Windows servers have no host sessions yet.
+- **The end.** A session ends with its program, as a terminal window does: what it wrote is read out for a second
+  after it exited, though a job it left in the background still holds the terminal (`sh` passes no hang-up to its
+  jobs; bash does). Ending a session hangs its program up, and kills it 5 seconds later if it is still there.
 
 ## Attention and agents
 
@@ -213,8 +216,12 @@ shell (for the shell profile, the account's own), and starts in the profile's di
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
 <account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
 (a group's members, accounts one by one, never root or the server's own), gives the account the pty, drops to it for
-the program, and ends the program when the session ends. Setting it up is root's, once
-([Run-Deploy](../Run-Deploy.md#host-sessions-as-peoples-own-accounts)). Agent Code's `run-as` account takes the same
+the program, and ends the program when the session ends. sudo runs `terminal@run-as-exec` (empty: the server's own
+binary), and `term-exec` refuses to run when that file or a directory above it is not root's or is writable by anyone
+else, since whoever could replace it would have root: where the binary is in the server user's own directory
+(`/opt/moqui`), a copy only root can change is installed for it. Setting it up is root's, once
+([Run-Deploy](../Run-Deploy.md#host-sessions-as-peoples-own-accounts)); `scripts/test-runas-docker.sh` sets it up in
+a container and runs the live test. Agent Code's `run-as` account takes the same
 path.
 
 ## Recording
@@ -284,7 +291,7 @@ apps session cannot be driven.
 
 ```xml
 <terminal max-sessions="16" max-sessions-per-user="4" detach-seconds="120" replay-kb="2048" screen-scrollback="1000"
-        recording="offer" recording-days="30" recording-max-mb="256" run-as="server" run-as-sudo="sudo"
+        recording="offer" recording-days="30" recording-max-mb="256" run-as="server" run-as-sudo="sudo" run-as-exec=""
         command-line="dev" host-sessions="dev" remote="false"
         remote-reauth-minutes="60" host-max-sessions="32" host-max-sessions-per-user="16" host-detach-hours="72"
         host-directory="">

@@ -414,11 +414,11 @@ async fn open(mut stream: UnixStream, request: &serde_json::Value, sessions: &Se
         }
     };
     let exec::Started {
-        mut reader,
+        reader,
         writer,
         master,
         pid,
-        child,
+        mut child,
     } = started;
     let size = (dimension(request, "cols", 80), dimension(request, "rows", 24));
     let recorder = request
@@ -445,6 +445,14 @@ async fn open(mut stream: UnixStream, request: &serde_json::Value, sessions: &Se
     let pump = Arc::clone(&held);
     let writer = Arc::new(tokio::sync::Mutex::new(writer));
     tokio::spawn(async move {
+        // the program is waited for from its start: its output ends with it (exec::UntilExit)
+        let (exited, exit) = tokio::sync::oneshot::channel();
+        let waited = tokio::task::spawn_blocking(move || {
+            let status = child.wait();
+            let _ = exited.send(());
+            status
+        });
+        let mut reader = exec::UntilExit::new(reader, exit);
         let mut buffer = vec![0u8; 16 * 1024];
         loop {
             let read = match reader.read(&mut buffer).await {
@@ -473,9 +481,7 @@ async fn open(mut stream: UnixStream, request: &serde_json::Value, sessions: &Se
                 }
             }
         }
-        let mut child = child;
-        let status = tokio::task::spawn_blocking(move || child.wait()).await;
-        let status = match status {
+        let status = match waited.await {
             Ok(Ok(status)) => exit_status(status),
             _ => 1,
         };
