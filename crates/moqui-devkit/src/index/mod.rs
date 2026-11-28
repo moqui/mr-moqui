@@ -1064,21 +1064,17 @@ fn listen(factory: &Arc<ExecutionContextFactory>) {
         return;
     }
     let weak = Arc::downgrade(factory);
-    moqui_core::context::conf_reload::on_apply(
-        factory,
-        moqui_core::context::conf_schema::Group::Screens,
-        move |_| {
-            let Some(factory) = weak.upgrade() else {
-                return;
-            };
-            if factory.is_shutting_down() {
-                return;
-            }
-            // never waits on a build or update, which would hold the reload up: one that holds the lock reads them
-            state(&factory).conf_pending.store(true, Ordering::SeqCst);
-            refresh(&factory);
-        },
-    );
+    moqui_core::context::conf_reload::on_apply(factory, moqui_core::context::conf_schema::Group::Screens, move |_| {
+        let Some(factory) = weak.upgrade() else {
+            return;
+        };
+        if factory.is_shutting_down() {
+            return;
+        }
+        // never waits on a build or update, which would hold the reload up: one that holds the lock reads them
+        state(&factory).conf_pending.store(true, Ordering::SeqCst);
+        refresh(&factory);
+    });
     super::reload::on_reload(factory, |factory, report| {
         if factory.is_shutting_down() || !state(factory).built.load(Ordering::SeqCst) {
             return;

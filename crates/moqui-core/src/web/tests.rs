@@ -700,7 +700,10 @@ fn a_request_another_site_started_is_told_by_its_fetch_site_or_referer() {
     assert!(!request(&[("Sec-Fetch-Site", "same-origin")]));
     assert!(!request(&[("Sec-Fetch-Site", "none")]));
     // the fetch site wins over a referer
-    assert!(!request(&[("Sec-Fetch-Site", "same-origin"), ("Referer", "https://evil.example/")]));
+    assert!(!request(&[
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Referer", "https://evil.example/")
+    ]));
     assert!(request(&[("Referer", "https://evil.example/page")]));
     assert!(request(&[("Referer", "https://app.example.com.evil.example/")]));
     assert!(!request(&[("Referer", "https://APP.example.com/apps/tools")]));
@@ -991,13 +994,25 @@ fn a_get_loaded_as_a_part_of_a_page_changes_nothing() {
 /// has none; an empty one adds nothing.
 #[test]
 fn a_deployments_csp_directives_join_the_responses_policy() {
-    let mut headers = vec![("Content-Security-Policy".to_string(), "frame-ancestors 'none'; form-action 'self';".to_string())];
+    let mut headers = vec![(
+        "Content-Security-Policy".to_string(),
+        "frame-ancestors 'none'; form-action 'self';".to_string(),
+    )];
     super::append_csp(&mut headers, "upgrade-insecure-requests");
     super::append_csp(&mut headers, "upgrade-insecure-requests");
-    assert_eq!(headers[0].1, "frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests");
+    assert_eq!(
+        headers[0].1,
+        "frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests"
+    );
     let mut none = vec![("Content-Type".to_string(), "text/html".to_string())];
     super::append_csp(&mut none, " upgrade-insecure-requests; ");
-    assert_eq!(none[1], ("Content-Security-Policy".to_string(), "upgrade-insecure-requests".to_string()));
+    assert_eq!(
+        none[1],
+        (
+            "Content-Security-Policy".to_string(),
+            "upgrade-insecure-requests".to_string()
+        )
+    );
     let mut unchanged = headers.clone();
     super::append_csp(&mut unchanged, "");
     assert_eq!(unchanged, headers);

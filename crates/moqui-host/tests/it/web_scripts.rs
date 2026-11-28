@@ -86,7 +86,6 @@ fn serve_upstream(listener: TcpListener) {
     }
 }
 
-
 #[test]
 fn the_proxy_servlet_passes_requests_on_and_streams_a_large_answer() {
     if !crate::common::own_process() {

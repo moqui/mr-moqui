@@ -1832,7 +1832,10 @@ mod tests {
             assert_eq!(call.join().unwrap().unwrap(), Value::I32(2));
         }
         std::thread::sleep(IDLE_RUNTIME + Duration::from_millis(600));
-        assert!(crate::script::engine_stats().oxide_released_idle > released, "one let its runtime go");
+        assert!(
+            crate::script::engine_stats().oxide_released_idle > released,
+            "one let its runtime go"
+        );
     }
 
     #[test]

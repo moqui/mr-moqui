@@ -29,8 +29,14 @@ fn account(id: &str) -> Account {
 /// A debug build takes plain http to this machine only, for a development server.
 #[test]
 fn plain_http_is_for_this_machine_only() {
-    assert_eq!(base_url_with("http://localhost:8080/", true).unwrap(), "http://localhost:8080");
-    assert_eq!(base_url_with("erp.example.com", true).unwrap(), "https://erp.example.com");
+    assert_eq!(
+        base_url_with("http://localhost:8080/", true).unwrap(),
+        "http://localhost:8080"
+    );
+    assert_eq!(
+        base_url_with("erp.example.com", true).unwrap(),
+        "https://erp.example.com"
+    );
     assert_eq!(
         base_url_with(" https://erp.example.com/moqui/ ", true).unwrap(),
         "https://erp.example.com/moqui"
@@ -46,11 +52,19 @@ fn plain_http_is_for_this_machine_only() {
 /// on a loopback port and be handed the password and then the key.
 #[test]
 fn a_release_build_takes_no_plain_http_even_to_this_machine() {
-    for server in ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "http://erp.example.com"] {
+    for server in [
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+        "http://erp.example.com",
+    ] {
         let err = base_url_with(server, false).unwrap_err().to_string();
         assert!(err.contains("use https"), "{server}: {err}");
     }
-    assert_eq!(base_url_with("https://localhost:8443", false).unwrap(), "https://localhost:8443");
+    assert_eq!(
+        base_url_with("https://localhost:8443", false).unwrap(),
+        "https://localhost:8443"
+    );
     assert_eq!(base_url("http://localhost:8080").is_ok(), cfg!(debug_assertions));
 }
 

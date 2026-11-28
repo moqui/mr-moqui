@@ -126,7 +126,10 @@ fn a_form_value_is_anded_with_the_finds_own_and_the_cache_is_off_unless_asked_fo
         .eq("testId", Value::string("A"))
         .search_form_map(&input(&[("testId", "B")]), &BTreeMap::new(), "", "", false)
         .unwrap();
-    let both = [Condition::equals("testId", Value::string("A")), Condition::equals("testId", Value::string("B"))];
+    let both = [
+        Condition::equals("testId", Value::string("A")),
+        Condition::equals("testId", Value::string("B")),
+    ];
     assert_eq!(conditions(&anded), both);
     // Java's `useCache(false)` when the find did not choose, so a paged form never reads a cached list.
     assert_eq!(anded.find.use_cache, Some(false));
@@ -311,8 +314,14 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
             false,
         )
         .unwrap();
-    assert_eq!(conditions(&account), [Condition::equals("username", Value::string("u1"))]);
-    assert_eq!(account.context.get("orderByField").and_then(Value::as_str), Some("username"));
+    assert_eq!(
+        conditions(&account),
+        [Condition::equals("username", Value::string("u1"))]
+    );
+    assert_eq!(
+        account.context.get("orderByField").and_then(Value::as_str),
+        Some("username")
+    );
 
     let sync = || facade.find("moqui.entity.sync.EntitySync").unwrap();
     let guess = input(&[("targetPassword", "guess"), ("orderByField", "targetPassword")]);
@@ -323,7 +332,10 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
     assert!(conditions(&generic).is_empty());
     let screen = sync().search_form_map(&guess, &BTreeMap::new(), "", "", false).unwrap();
     assert_eq!(conditions(&screen).len(), 1, "a screen's own find keeps an equals");
-    assert!(!screen.context.contains_key("orderByField"), "no order by an encrypted field");
+    assert!(
+        !screen.context.contains_key("orderByField"),
+        "no order by an encrypted field"
+    );
     let pattern = sync()
         .search_form_map(
             &input(&[("targetPassword", "gu"), ("targetPassword_op", "begins")]),

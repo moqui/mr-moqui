@@ -730,8 +730,20 @@ pub(crate) fn open_external(url: String) -> Result<(), String> {
 /// The schemes never opened outside the app, though a phone app may say it handles them: the phone's files and data,
 /// scripts, intents and pages of the WebView.
 const SCHEMES_KEPT: [&str; 14] = [
-    "file", "content", "intent", "javascript", "data", "blob", "about", "android-app", "jar", "view-source", "chrome",
-    "ws", "wss", "ftp",
+    "file",
+    "content",
+    "intent",
+    "javascript",
+    "data",
+    "blob",
+    "about",
+    "android-app",
+    "jar",
+    "view-source",
+    "chrome",
+    "ws",
+    "wss",
+    "ftp",
 ];
 
 /// `text` as a URL the system may open: http and https with a host that is not the app's, mailto, tel, sip and geo,
@@ -761,7 +773,9 @@ pub(crate) fn external_url(text: &str) -> Result<Url, String> {
 fn app_scheme(scheme: &str) -> bool {
     (2..=32).contains(&scheme.len())
         && scheme.starts_with(|c: char| c.is_ascii_lowercase())
-        && scheme.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '+' || c == '-')
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '+' || c == '-')
         && !SCHEMES_KEPT.contains(&scheme)
 }
 
@@ -799,8 +813,17 @@ pub(crate) async fn web_request(
     let account = page_account(&app, &webview)?;
     let (asking, handle) = (account.clone(), app.clone());
     let answer = tauri::async_runtime::spawn_blocking(move || {
-        let hosts = moqui_client_tauri::state(&handle)?.core.server_sync_of(&asking).web_hosts;
-        crate::web::request(method.as_deref().unwrap_or("GET"), &url, &headers.unwrap_or_default(), body.as_deref(), &hosts)
+        let hosts = moqui_client_tauri::state(&handle)?
+            .core
+            .server_sync_of(&asking)
+            .web_hosts;
+        crate::web::request(
+            method.as_deref().unwrap_or("GET"),
+            &url,
+            &headers.unwrap_or_default(),
+            body.as_deref(),
+            &hosts,
+        )
     })
     .await
     .map_err(|err| format!("The web request stopped: {err}"))??;
@@ -815,7 +838,11 @@ pub(crate) async fn web_request(
 /// media notification and its foreground service. The main webview's server pages only (`moqui-app`), not the shell
 /// and not a frame.
 #[tauri::command(async)]
-pub(crate) fn media_session(webview: tauri::Webview, action: String, info: Option<crate::media::MediaInfo>) -> Result<(), String> {
+pub(crate) fn media_session(
+    webview: tauri::Webview,
+    action: String,
+    info: Option<crate::media::MediaInfo>,
+) -> Result<(), String> {
     let page = webview.url().map_err(|err| err.to_string())?;
     if webview.label() != crate::host::MAIN || page.origin().ascii_serialization() != moqui_client_tauri::APP_ORIGIN {
         return Err("Not a server page".to_string());

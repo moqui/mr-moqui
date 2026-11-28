@@ -74,11 +74,7 @@ const REVOKE_RETRY_MILLIS: i64 = 5 * 60 * 1000;
 /// as does one past its life ([`crate::keys::PENDING_MILLIS`]); the rest wait, tried again at most every five minutes,
 /// so a sign-out with the server unreachable does not leave the key good there for months (plans/archive/Security-Review.md
 /// SEC-CLI-108). How many were revoked.
-pub fn revoke_pending(
-    keys: &crate::keys::Keys,
-    now: i64,
-    revoke: &dyn Fn(&str, &str) -> Result<(), Error>,
-) -> usize {
+pub fn revoke_pending(keys: &crate::keys::Keys, now: i64, revoke: &dyn Fn(&str, &str) -> Result<(), Error>) -> usize {
     let pending = keys.pending_revokes();
     if pending.is_empty() {
         return 0;
@@ -100,7 +96,10 @@ pub fn revoke_pending(
         match revoke(&entry.server, &entry.key) {
             Ok(()) => revoked += 1,
             Err(err) => {
-                tracing::info!("A signed-out device key of {} is still to revoke there: {err}", entry.server);
+                tracing::info!(
+                    "A signed-out device key of {} is still to revoke there: {err}",
+                    entry.server
+                );
                 entry.tried = now;
                 kept.push(entry);
             }

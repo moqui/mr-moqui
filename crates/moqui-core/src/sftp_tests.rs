@@ -329,8 +329,18 @@ fn the_client_keeps_the_java_behavior() {
     client.set_max_read(1000);
     assert_eq!(client.get_binary("/in/big.txt").unwrap().len(), 1000);
     // a server that says the file is small is cut off as the file is read, chunk by chunk
-    connector.disk.lock().unwrap().files.insert("/in/grows.txt".to_string(), vec![b'x'; 600 * 1024]);
-    connector.disk.lock().unwrap().told_sizes.insert("/in/grows.txt".to_string(), 10);
+    connector
+        .disk
+        .lock()
+        .unwrap()
+        .files
+        .insert("/in/grows.txt".to_string(), vec![b'x'; 600 * 1024]);
+    connector
+        .disk
+        .lock()
+        .unwrap()
+        .told_sizes
+        .insert("/in/grows.txt".to_string(), 10);
     client.set_max_read(300 * 1024);
     let cut = client.get_binary("/in/grows.txt").unwrap_err();
     assert!(cut.message().contains("larger than"), "{}", cut.message());

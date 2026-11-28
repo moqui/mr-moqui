@@ -279,9 +279,7 @@ fn a_find_condition_on_an_encrypted_field_matches_the_stored_value() {
         host.create();"#,
     )
     .unwrap();
-    holds(
-        r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "Secret").list().length === 1"#,
-    );
+    holds(r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "Secret").list().length === 1"#);
     holds(
         r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "in", ["Secret", "Other"]).list().length === 1"#,
     );
@@ -976,7 +974,10 @@ fn a_resource_expression_ends_what_it_disables() {
     run_script("ec.resource.expression('ec.artifactExecution.disableAuthz()', '')").unwrap();
     assert!(!context.authz_disabled(), "an expression left authorization disabled");
     run_script("ec.resource.expand('${ec.artifactExecution.disableEntityEca()}', '')").unwrap();
-    assert!(!context.entity_eca_disabled(), "a template left entity ECA rules disabled");
+    assert!(
+        !context.entity_eca_disabled(),
+        "a template left entity ECA rules disabled"
+    );
     run_script("ec.resource.condition('ec.artifactExecution.disableTarpit() === false', '')").unwrap();
     assert!(!context.tarpit_disabled(), "a condition left tarpit counting disabled");
 }
@@ -1736,9 +1737,15 @@ fn bulk_deletes_run_each_rows_rule_and_a_purge_passes_over_a_failed_chunk() {
 fn no_script_starts_a_process() {
     let context = database();
     let _entered = context.enter();
-    for script in [r#"ec.resource.runTokenCommand("printf tok")"#, r#"ec.resource.runCommand("printf tok")"#] {
+    for script in [
+        r#"ec.resource.runTokenCommand("printf tok")"#,
+        r#"ec.resource.runCommand("printf tok")"#,
+    ] {
         let err = run_script(script).unwrap_err();
-        assert!(err.message().contains("not a function") || err.message().contains("run"), "{script}: {err}");
+        assert!(
+            err.message().contains("not a function") || err.message().contains("run"),
+            "{script}: {err}"
+        );
     }
     clear_context_stack();
 }

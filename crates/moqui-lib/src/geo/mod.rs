@@ -37,8 +37,8 @@ pub mod overlay;
 pub mod postal;
 pub mod proj;
 pub mod simplify;
-pub mod tiff;
 pub mod text;
+pub mod tiff;
 pub mod tiles;
 
 use crate::error::Error;

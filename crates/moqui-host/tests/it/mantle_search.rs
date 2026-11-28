@@ -744,7 +744,10 @@ fn temp_dir(prefix: &str) -> PathBuf {
     SHARED.call_once(|| {
         moqui_lib::env::set_property(
             "MOQUI_INSTALL",
-            crate::common::profile_dir().join("moqui-test-install").display().to_string(),
+            crate::common::profile_dir()
+                .join("moqui-test-install")
+                .display()
+                .to_string(),
         );
     });
     let nanos = SystemTime::now()

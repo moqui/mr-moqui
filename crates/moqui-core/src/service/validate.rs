@@ -373,9 +373,7 @@ fn declared(
     kept: &ExpandedParams,
     facade: Option<&EntityFacade>,
 ) -> Result<Arc<[ParamDef]>, Error> {
-    let reads_entity = params
-        .iter()
-        .any(|param| param.name.is_empty() && param.auto.is_some());
+    let reads_entity = params.iter().any(|param| param.name.is_empty() && param.auto.is_some());
     let key = facade.filter(|_| reads_entity).map(facade_key);
     let generation = facade
         .filter(|_| reads_entity)

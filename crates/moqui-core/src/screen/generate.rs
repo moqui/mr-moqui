@@ -436,11 +436,22 @@ fn dump_unit(key: &str, location: &str, unit: &Unit) {
     let dir = std::path::PathBuf::from(dir);
     let name: String = format!("{location}|{key}")
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' { ch } else { '_' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
         .collect();
     let written = std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join(format!("{name}.js")), &unit.source))
-        .and_then(|()| std::fs::write(dir.join(format!("runtime-{}.js", unit.runtime_id)), unit.runtime.as_bytes()));
+        .and_then(|()| {
+            std::fs::write(
+                dir.join(format!("runtime-{}.js", unit.runtime_id)),
+                unit.runtime.as_bytes(),
+            )
+        });
     if let Err(err) = written {
         tracing::error!("Could not write the unit of {location} to {}: {err}", dir.display());
     }
@@ -452,10 +463,7 @@ fn dump_unit(key: &str, location: &str, unit: &Unit) {
 /// # Errors
 ///
 /// Returns an error when the module cannot be loaded or the form's code cannot be generated.
-pub fn unit_for_dynamic_form(
-    request: &UnitRequest<'_>,
-    form: &FormInstance,
-) -> Result<Arc<Unit>, Error> {
+pub fn unit_for_dynamic_form(request: &UnitRequest<'_>, form: &FormInstance) -> Result<Arc<Unit>, Error> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     form.xml.hash(&mut hasher);
@@ -699,7 +707,9 @@ pub fn generate_xml(mode: &str, xml: &str, debug_comments: bool) -> Result<Strin
         .map(|(_, source)| *source)
         .ok_or_else(|| Error::new("missing built-in module"))?;
     let root = MNode::parse_text("fixture", xml)?;
-    with_module(source, mode, debug_comments, |module| generate_body(module, &root, None, mode))
+    with_module(source, mode, debug_comments, |module| {
+        generate_body(module, &root, None, mode)
+    })
 }
 
 /// The complete function source for a tree of widgets, as a unit would run it. For tests.
@@ -816,7 +826,10 @@ mod tests {
     fn stamped(file: &str, node: &MNode) -> MNode {
         fn stamp(node: &MNode, file: &str, count: &mut usize) {
             *count += 1;
-            node.set_attribute(crate::screen::stamp::ATTRIBUTE, format!("component://test/screen/{file}:{count}:1"));
+            node.set_attribute(
+                crate::screen::stamp::ATTRIBUTE,
+                format!("component://test/screen/{file}:{count}:1"),
+            );
             for child in node.child_iter() {
                 stamp(&child, file, count);
             }
@@ -835,7 +848,10 @@ mod tests {
             if mode == super::super::statics::UNIT_MODE && (name == "section-include" || name == "include-screen") {
                 let included = MNode::new("container");
                 let label = MNode::new("label");
-                label.set_attribute("text", format!("included {}", node.attribute("name").unwrap_or_default()));
+                label.set_attribute(
+                    "text",
+                    format!("included {}", node.attribute("name").unwrap_or_default()),
+                );
                 included.append_node(label);
                 return Ok(Some(included));
             }
@@ -862,7 +878,9 @@ mod tests {
             Ok(trees
                 .iter()
                 .map(|root| {
-                    match generate_unit_body(module, root, Some(&resolve), mode).and_then(|body| make_unit(module, body)) {
+                    match generate_unit_body(module, root, Some(&resolve), mode)
+                        .and_then(|body| make_unit(module, body))
+                    {
                         Ok(unit) => unit.source,
                         Err(err) => format!("ERROR {}", err.message()),
                     }
@@ -876,12 +894,18 @@ mod tests {
     /// fixture element out of its place may fail), html with its elements stamped.
     fn assert_generate(trees: &[(String, MNode)]) {
         let roots: Vec<MNode> = trees.iter().map(|(_, root)| root.clone()).collect();
-        let runs = MODES.iter().map(|&(mode, file)| (mode, file, false)).chain([("html", "ScreenHtml.js", true)]);
+        let runs = MODES
+            .iter()
+            .map(|&(mode, file)| (mode, file, false))
+            .chain([("html", "ScreenHtml.js", true)]);
         for (mode, file, debug) in runs {
             let units = units_of(mode, file, debug, &roots);
             let failed = units.iter().filter(|unit| unit.starts_with("ERROR ")).count();
             if mode == "html" {
-                assert!(units.iter().any(|unit| unit.contains("sri.stamp(")), "no stamped element");
+                assert!(
+                    units.iter().any(|unit| unit.contains("sri.stamp(")),
+                    "no stamped element"
+                );
             }
             assert!(failed * 4 < units.len(), "{mode}: {failed} of {} failed", units.len());
         }
@@ -948,7 +972,9 @@ mod tests {
     /// `xml` generated in html with the macro module `module` (a source as a mode file is).
     fn generated(module: &str, xml: &str) -> Result<String, Error> {
         let root = MNode::parse_text("fixture", xml)?;
-        with_module(module, "html", false, |module| generate_body(module, &root, None, "html"))
+        with_module(module, "html", false, |module| {
+            generate_body(module, &root, None, "html")
+        })
     }
 
     /// A macro runs with `this` undefined, as a plain function call.
@@ -962,7 +988,10 @@ mod tests {
             };
             return { macros, opaque: [] };
         })"#;
-        assert_eq!(generated(MODULE, "<widgets><probe/></widgets>").unwrap(), "sri.write(\"undefined\");\n");
+        assert_eq!(
+            generated(MODULE, "<widgets><probe/></widgets>").unwrap(),
+            "sri.write(\"undefined\");\n"
+        );
     }
 
     /// A macro module whose macros fail in the ways a mode file's may: they throw, or return what is not a string.
@@ -1056,7 +1085,9 @@ mod tests {
             ("throwobj", "{ a: 1 }"),
         ] {
             assert_eq!(
-                generated(FAILING_MODULE, &format!("<widgets><{name}/></widgets>")).unwrap_err().message(),
+                generated(FAILING_MODULE, &format!("<widgets><{name}/></widgets>"))
+                    .unwrap_err()
+                    .message(),
                 format!("Exception generated by quickjs: {shown}\n"),
                 "{name}"
             );
@@ -1112,11 +1143,19 @@ mod tests {
             let _deadline = crate::script::DeadlineGuard::new(Some(std::time::Duration::from_millis(200)));
             generated(MODULE, "<widgets><spin/></widgets>")
         };
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
         let oxide = oxide.unwrap_err();
         assert!(oxide.message().contains("interrupted"), "{}", oxide.message());
         let oxide = generated(MODULE, "<widgets><hungry/></widgets>").unwrap_err();
-        assert!(oxide.message().starts_with("Error: out of memory"), "{}", oxide.message());
+        assert!(
+            oxide.message().starts_with("Error: out of memory"),
+            "{}",
+            oxide.message()
+        );
         // the generator that ran out is replaced: the next generation starts a new runtime
         let starts = crate::script::oxide::walker::generator_starts();
         let oxide = generated(MODULE, "<widgets><fine/></widgets>");
@@ -1124,7 +1163,11 @@ mod tests {
         assert_eq!(oxide.unwrap(), "sri.write('fine');\n");
         let starts = crate::script::oxide::walker::generator_starts();
         let oxide = generated(MODULE, "<widgets><fine/></widgets>");
-        assert_eq!(crate::script::oxide::walker::generator_starts(), starts, "a runtime that did not run out is kept");
+        assert_eq!(
+            crate::script::oxide::walker::generator_starts(),
+            starts,
+            "a runtime that did not run out is kept"
+        );
         assert_eq!(oxide.unwrap(), "sri.write('fine');\n");
     }
 

@@ -836,7 +836,10 @@ mod enabled {
             "moqui_request_pool_busy",
             "moqui_request_queue_depth",
         ] {
-            let lines = text.lines().filter(|line| *line == format!("# TYPE {name} gauge")).count();
+            let lines = text
+                .lines()
+                .filter(|line| *line == format!("# TYPE {name} gauge"))
+                .count();
             assert_eq!(lines, 1, "{name}\n{text}");
         }
         // what Linux reports; elsewhere a reading that is missing records nothing
@@ -1191,7 +1194,9 @@ fn queue_reserves_capacity_for_local_roots_and_bounds_total_records_and_bytes() 
             true,
         )
         .unwrap();
-    assert!(shared.try_enqueue("otel_logs", vec![Document::default()], true).is_err());
+    assert!(shared
+        .try_enqueue("otel_logs", vec![Document::default()], true)
+        .is_err());
     assert!(
         shared
             .try_enqueue("otel_spans", vec![admission_root(false)], false)
@@ -1212,7 +1217,9 @@ fn queue_reserves_capacity_for_local_roots_and_bounds_total_records_and_bytes() 
     shared
         .queued_bytes
         .store(MAX_BUFFER_BYTES - ROOT_RESERVED_BYTES, Ordering::Relaxed);
-    assert!(shared.try_enqueue("otel_logs", vec![Document::default()], true).is_err());
+    assert!(shared
+        .try_enqueue("otel_logs", vec![Document::default()], true)
+        .is_err());
     assert_eq!(
         shared.queued_records.load(Ordering::Relaxed),
         0,
@@ -1247,7 +1254,10 @@ fn a_root_admitted_counts_its_children_the_full_queue_refused() {
     let dropped = admit_spans(&mut ready, &Capacity::default(), &mut count, &mut bytes);
     // the root first, then the children up to the ordinary records: the rest of trace a, and b's child
     assert_eq!(dropped, MAX_QUEUE - (MAX_QUEUE - ROOT_RESERVED_RECORDS - 1) + 1);
-    let root = ready.iter().find(|document| mandatory_root(document)).expect("the root is admitted");
+    let root = ready
+        .iter()
+        .find(|document| mandatory_root(document))
+        .expect("the root is admitted");
     let Some(Value::Map(attributes)) = root.get("attributes") else {
         panic!("the root has attributes: {root:?}")
     };
@@ -1527,7 +1537,9 @@ fn a_configured_queue_bounds_admission_with_its_own_root_reserve() {
         .try_enqueue("otel_logs", vec![Document::default(); 60], true)
         .unwrap();
     assert!(
-        shared.try_enqueue("otel_logs", vec![Document::default()], true).is_err(),
+        shared
+            .try_enqueue("otel_logs", vec![Document::default()], true)
+            .is_err(),
         "60 of 64 are ordinary"
     );
     shared
@@ -1698,7 +1710,10 @@ mod configured {
         assert_eq!(names.len(), 4, "{names:?}");
         assert!(!names.contains(&"quiet.child".to_string()), "{names:?}");
         // the trace not kept, its request root is stored with no count of dropped spans (MON-UI-003)
-        let quiet = spans.iter().find(|span| text(span, "name") == "quiet").expect("a request root is stored");
+        let quiet = spans
+            .iter()
+            .find(|span| text(span, "name") == "quiet")
+            .expect("a request root is stored");
         let Some(Value::Map(attributes)) = quiet.get("attributes") else {
             panic!("the root has attributes: {quiet:?}")
         };
@@ -1793,7 +1808,10 @@ mod configured {
         root.finish();
         telemetry.flush();
         let names = span_names(&memory);
-        assert!(names.contains(&"first".to_string()) && names.contains(&"second".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"first".to_string()) && names.contains(&"second".to_string()),
+            "{names:?}"
+        );
         assert!(!names.contains(&"third".to_string()), "{names:?}");
         assert!(names.contains(&"failing".to_string()), "{names:?}");
         assert_eq!(telemetry.counters().dropped, 1);

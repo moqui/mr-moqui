@@ -1481,7 +1481,11 @@ fn deliver_one(
                 let took = started.elapsed();
                 tracing::info!(subscription_id = %subscription, "chat push {id} was taken only after {took:?}");
             }
-            let result = if slow { DeviceResult::Failed } else { DeviceResult::Delivered };
+            let result = if slow {
+                DeviceResult::Failed
+            } else {
+                DeviceResult::Delivered
+            };
             device_result(facade, &subscription, result, now);
             Ok(Step::Sent)
         }

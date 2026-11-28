@@ -736,7 +736,10 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
          return Array.from(bar.children).filter((el) => el.offsetParent !== null && el.getBoundingClientRect().right > right + 1).map((el) => el.id || el.className).join(' | ') \
          + (bar.scrollWidth > bar.clientWidth + 1 ? ' scroll ' + bar.scrollWidth + '>' + bar.clientWidth : ''); })()",
     );
-    assert_eq!(overflow, "", "nothing in the header overflows at 390 px, a shell indicator in it");
+    assert_eq!(
+        overflow, "",
+        "nothing in the header overflows at 390 px, a shell indicator in it"
+    );
     browser.eval("moqui.shellIndicators.remove('gateSpec'), true");
     browser.click("the tray button", "document.getElementById('m-counter-tray')");
     browser.wait_for(
@@ -4198,7 +4201,9 @@ module.exports = {
             "no-referrer"
         );
         assert_eq!(
-            browser.eval(&format!("{frame}.getAttribute('src').indexOf('/assist/sandboxHost?v=')")),
+            browser.eval(&format!(
+                "{frame}.getAttribute('src').indexOf('/assist/sandboxHost?v=')"
+            )),
             0
         );
 
@@ -4376,7 +4381,11 @@ module.exports = {
 
         // the user allows other sites: the frame restarts and may now load another site's image, but the proxy refuses
         // every read, so a read cannot be carried out in an image URL (once the write's confirm has gone, as it covers the page)
-        browser.wait_for("the write's confirm closed", "!document.querySelector('.q-dialog')", WAIT);
+        browser.wait_for(
+            "the write's confirm closed",
+            "!document.querySelector('.q-dialog')",
+            WAIT,
+        );
         browser.click(
             "Other sites",
             "document.querySelector('[data-assist-sfc-external] [role=switch], [data-assist-sfc-external]')",
@@ -4453,7 +4462,9 @@ module.exports = {
         // Assist.md names), and the holder frame's allow-scripts with allow-same-origin, as it is this site's own document
         let host = |problem: &super::Problem| {
             (problem.text.contains("/assist/sandboxHost") || problem.text.contains("/js/WebrootAssistSandboxHost.js"))
-                && (problem.text.contains("Unrecognized Content-Security-Policy directive 'webrtc'")
+                && (problem
+                    .text
+                    .contains("Unrecognized Content-Security-Policy directive 'webrtc'")
                     || problem.text.contains("both allow-scripts and allow-same-origin"))
         };
         let problems: Vec<_> = browser

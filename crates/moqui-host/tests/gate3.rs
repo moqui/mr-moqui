@@ -134,7 +134,10 @@ fn artifact_group_detail_renders_as_text_csv_xml_and_html_print() {
         xml.starts_with("<webroot>\n<System>\n<Access>\n<ArtifactGroupDetail>\n    <ArtifactGroupMemberList>\n"),
         "{xml}"
     );
-    assert!(xml.ends_with("</ArtifactGroupDetail>\n</Access>\n</System>\n</webroot>\n"), "{xml}");
+    assert!(
+        xml.ends_with("</ArtifactGroupDetail>\n</Access>\n</System>\n</webroot>\n"),
+        "{xml}"
+    );
     for wanted in [
         "        <ArtifactGroupMemberListEntry artifactTypeEnumId=\"Screen\" artifactName=\"component://tools/screen/System.xml\" nameIsPattern=\"N\" inheritAuthz=\"Y\" filterMap=\"\" deleteLink=\" \"/>",
         "    </ArtifactGroupMemberList>\n    <ArtifactAuthzList>",
@@ -192,7 +195,8 @@ fn artifact_group_detail_renders_as_text_csv_xml_and_html_print() {
     assert_eq!(content_type.as_deref(), Some("text/html;charset=UTF-8"));
     assert_eq!(xsl_fo, print);
     // The renderMode parameter takes either name, and the layout comes from layoutMaster.
-    let path = "/System/Access/ArtifactGroupDetail?artifactGroupId=SYSTEM_APP&renderMode=xsl-fo&layoutMaster=legal-landscape";
+    let path =
+        "/System/Access/ArtifactGroupDetail?artifactGroupId=SYSTEM_APP&renderMode=xsl-fo&layoutMaster=legal-landscape";
     let (status, _, landscape) = exchange(address, &http_request("GET", path, &[("Authorization", &john)], ""));
     assert_eq!(status, 200, "{landscape}");
     assert!(
@@ -234,10 +238,7 @@ fn artifact_group_detail_renders_as_html_with_the_shared_client() {
     let client = &html[html.find("<script src=\"/js/moqui-html.js?v=").unwrap()..];
     assert!(client[..client.find("</script>").unwrap()].ends_with("\">"), "{html}");
     assert!(html.contains("<meta name=\"moquiSessionToken\" content=\""), "{html}");
-    assert!(
-        html.contains("<title>Access - Artifact Group Detail</title>"),
-        "{html}"
-    );
+    assert!(html.contains("<title>Access - Artifact Group Detail</title>"), "{html}");
     assert!(html.trim_end().ends_with("</body>\n</html>"), "{html}");
 
     // the form-single
@@ -285,9 +286,7 @@ fn artifact_group_detail_renders_as_html_with_the_shared_client() {
     assert!(html.contains("data-dialog=\"AddAuthzDialog\""), "{html}");
     // link forms saved for the end of the page are markup and not text
     assert!(
-        html.contains(
-            "<form method=\"post\" action=\"/System/Access/ArtifactGroupDetail/deleteArtifactAuthz\""
-        ),
+        html.contains("<form method=\"post\" action=\"/System/Access/ArtifactGroupDetail/deleteArtifactAuthz\""),
         "{html}"
     );
     assert!(!html.contains("&lt;form"), "{html}");
@@ -799,8 +798,7 @@ fn artifact_group_detail_renders_as_qvt_and_answers_qjs_and_qvue() {
         ("qjs", "application/javascript;charset=UTF-8"),
         ("qvue", "text/html;charset=UTF-8"),
     ] {
-        let path =
-            format!("/apps/System/Access/ArtifactGroupDetail.{extension}?artifactGroupId=SYSTEM_APP");
+        let path = format!("/apps/System/Access/ArtifactGroupDetail.{extension}?artifactGroupId=SYSTEM_APP");
         let (status, headers, body) = get(&path);
         assert_eq!(status, 200, "{extension}: {body}");
         assert_eq!(header(&headers, "content-type").as_deref(), Some(content_type));
@@ -1128,11 +1126,7 @@ fn the_qapps_shell_and_its_menu_data_work_for_a_signed_in_user() {
         .iter()
         .map(|item| item["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        ["apps", "System", "Access", "ArtifactGroupDetail"],
-        "{body}"
-    );
+    assert_eq!(names, ["apps", "System", "Access", "ArtifactGroupDetail"], "{body}");
     let system = &menu[1];
     assert_eq!(system["path"], "/apps/System");
     let subscreens = system["subscreens"].as_array().unwrap();

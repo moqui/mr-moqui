@@ -512,7 +512,10 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
     }
     sheet.run_requests();
     // the first row of the sheet, its value at the end (the screen's text has no trailing spaces)
-    let first_row = |text: &str| text.lines().any(|line| line.contains("│   1 ") && line.trim_end().ends_with(" 42"));
+    let first_row = |text: &str| {
+        text.lines()
+            .any(|line| line.contains("│   1 ") && line.trim_end().ends_with(" 42"))
+    };
     let typed = sheet.screen_text(180, 60);
     assert!(first_row(&typed) && typed.contains("1 unsaved edit"), "{typed}");
     press(&mut sheet, Key::Char('u'));
@@ -734,12 +737,18 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
     );
     let traces = row_urls(&logs, "ExploreDocuments", "TraceDetail");
     assert!(
-        !traces.is_empty() && traces.iter().all(|url| url.starts_with("/apps/system/Monitor/TraceDetail?")),
+        !traces.is_empty()
+            && traces
+                .iter()
+                .all(|url| url.starts_with("/apps/system/Monitor/TraceDetail?")),
         "{traces:?}"
     );
     let contexts = row_urls(&logs, "ExploreDocuments", "LogContext");
     assert!(
-        !contexts.is_empty() && contexts.iter().all(|url| url.starts_with("/apps/system/Monitor/LogContext?")),
+        !contexts.is_empty()
+            && contexts
+                .iter()
+                .all(|url| url.starts_with("/apps/system/Monitor/LogContext?")),
         "{contexts:?}"
     );
     // a log row opens its Surrounding entries (the list's row-open-field), not the user's account or the trace
@@ -779,7 +788,10 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
     );
 
     // A Monitor dashboard inspects and exports through its own transitions; Esc leaves the single-panel view.
-    let mut overview = open(&link, "/apps/system/Monitor/Overview?panelId=errors&from=now-1h&thru=now");
+    let mut overview = open(
+        &link,
+        "/apps/system/Monitor/Overview?panelId=errors&from=now-1h&thru=now",
+    );
     assert_eq!(
         props(&overview, "report-dashboard")["dashboard"]["screenUrl"],
         "/apps/system/Monitor/Overview"
@@ -881,7 +893,10 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
     );
     assert_eq!(traces.session().list_page("TraceList").len(), 1);
     for narrowed in ["statusCode=OK", "minDuration=20", "serviceName=other-service"] {
-        let view = open(&link, &format!("/apps/system/Monitor/Traces?from=now-1h&thru=now&{narrowed}"));
+        let view = open(
+            &link,
+            &format!("/apps/system/Monitor/Traces?from=now-1h&thru=now&{narrowed}"),
+        );
         assert!(view.session().list_page("TraceList").is_empty(), "{narrowed}");
     }
 
@@ -986,7 +1001,10 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
     );
     let contexts = row_urls(&logs, "ExploreDocuments", "LogContext");
     assert!(
-        !contexts.is_empty() && contexts.iter().all(|url| url.starts_with("/apps/system/Monitor/LogContext?")),
+        !contexts.is_empty()
+            && contexts
+                .iter()
+                .all(|url| url.starts_with("/apps/system/Monitor/LogContext?")),
         "{contexts:?}"
     );
     logs.session_mut().navigate(&contexts[0], true);

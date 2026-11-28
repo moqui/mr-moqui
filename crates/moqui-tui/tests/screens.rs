@@ -927,7 +927,11 @@ fn a_fields_link_is_drawn_after_its_label() {
         .find(|line| line.contains("Lathe 3"))
         .unwrap_or_else(|| panic!("{text}"));
     assert!(line.contains("Equipment or fa") && line.contains(": "), "{text}");
-    assert!(text.lines().any(|line| line.contains("Reported by") && line.contains("Joe")), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("Reported by") && line.contains("Joe")),
+        "{text}"
+    );
     for _ in 0..5 {
         if view.session().focus_id() == "Facts.target" {
             break;

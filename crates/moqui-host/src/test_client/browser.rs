@@ -797,7 +797,9 @@ fn managed_leaf_pin(runtime: Option<&Path>) -> Option<String> {
     use rustls::pki_types::{pem::PemObject as _, CertificateDer};
     use sha2::Digest as _;
 
-    let runtime = runtime.map(Path::to_path_buf).unwrap_or_else(moqui_lib::dev_ca::runtime_dir);
+    let runtime = runtime
+        .map(Path::to_path_buf)
+        .unwrap_or_else(moqui_lib::dev_ca::runtime_dir);
     let dir = runtime.join("cert");
     let chain = std::fs::read(dir.join("localhost.crt")).ok()?;
     let marker = std::fs::read_to_string(dir.join("dev-ca/managed-leaves")).ok()?;

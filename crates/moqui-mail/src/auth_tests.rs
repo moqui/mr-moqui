@@ -295,7 +295,10 @@ fn the_from_address_is_the_first_address_of_the_from_field() {
         Some("ann@desk.example")
     );
     assert_eq!(from_address(b"From: nobody\r\n\r\nbody"), None);
-    assert_eq!(from_domain(b"From: Ann <ann@Desk.Example.>\r\n\r\nx").as_deref(), Some("desk.example"));
+    assert_eq!(
+        from_domain(b"From: Ann <ann@Desk.Example.>\r\n\r\nx").as_deref(),
+        Some("desk.example")
+    );
 }
 
 /// A reverse path with a quoted local part that holds `;` and `=` (valid SMTP) cannot put results of its own into this

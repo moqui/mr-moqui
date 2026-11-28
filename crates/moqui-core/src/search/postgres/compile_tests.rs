@@ -121,8 +121,7 @@ fn child_query_binds_one_element() {
         .text
         .starts_with("EXISTS (SELECT 1 FROM jsonb_array_elements(body -> 'classifications') AS e0 WHERE ("));
     assert!(
-        sql.text
-            .contains("(e0 ->> 'partyClassificationId') = ?"),
+        sql.text.contains("(e0 ->> 'partyClassificationId') = ?"),
         "{}",
         sql.text
     );
@@ -152,9 +151,16 @@ fn a_child_date_text_is_epoch_millis_a_bare_date_or_a_time() {
 fn only_a_negation_wraps_its_leaf() {
     let mapping = party();
     let compiler = Compiler::new(&mapping);
-    let sql = compiler.where_sql(&parse_query_string("combinedName:*mit* AND NOT partyId:AB*").unwrap()).unwrap();
-    assert_eq!(sql.text, "(\"f_combinedName\" ILIKE ? AND NOT COALESCE(\"f_partyId\" LIKE ?, FALSE))");
-    let sql = compiler.where_sql(&parse_query_string("-partyId:AB*").unwrap()).unwrap();
+    let sql = compiler
+        .where_sql(&parse_query_string("combinedName:*mit* AND NOT partyId:AB*").unwrap())
+        .unwrap();
+    assert_eq!(
+        sql.text,
+        "(\"f_combinedName\" ILIKE ? AND NOT COALESCE(\"f_partyId\" LIKE ?, FALSE))"
+    );
+    let sql = compiler
+        .where_sql(&parse_query_string("-partyId:AB*").unwrap())
+        .unwrap();
     assert_eq!(sql.text, "(NOT COALESCE(\"f_partyId\" LIKE ?, FALSE))");
 }
 
@@ -213,10 +219,7 @@ fn should_only_bool_needs_one() {
     let sql = Compiler::new(&mapping)
         .where_sql(&parse_query_string("partyId:(A OR B)").unwrap())
         .unwrap();
-    assert_eq!(
-        sql.text,
-        "((\"f_partyId\" = ? OR \"f_partyId\" = ?))"
-    );
+    assert_eq!(sql.text, "((\"f_partyId\" = ? OR \"f_partyId\" = ?))");
 }
 
 #[test]

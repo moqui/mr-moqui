@@ -148,7 +148,11 @@ pub(super) fn flush_writes(
             .with_group(&held.entity_name, |entity, dialect, _, _| {
                 let mysql = moqui_db::sql::is_mysql(dialect);
                 if write.if_missing && moqui_db::sql::supports_insert_if_missing(dialect) {
-                    return Ok(Some((if_missing_statement(facade, entity, dialect, &write.sealed)?, mysql, true)));
+                    return Ok(Some((
+                        if_missing_statement(facade, entity, dialect, &write.sealed)?,
+                        mysql,
+                        true,
+                    )));
                 }
                 Ok(
                     cached_statement(facade, entity, dialect, write.operation, &write.sealed)?
@@ -205,7 +209,9 @@ fn if_missing_statement(
 ) -> Result<Statement, Error> {
     let columns: Vec<&str> = entity.fields.iter().map(|field| field.name.as_str()).collect();
     let key = format!("{}|{}|txc-insert-if-missing", entity.full_name, dialect.name);
-    let sql = sql_cache::cached(facade, &key, || moqui_db::sql::insert_if_missing(entity, dialect, &columns))?;
+    let sql = sql_cache::cached(facade, &key, || {
+        moqui_db::sql::insert_if_missing(entity, dialect, &columns)
+    })?;
     Ok((sql, bind_columns(&columns, values)))
 }
 

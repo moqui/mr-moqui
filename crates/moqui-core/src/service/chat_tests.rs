@@ -1435,7 +1435,9 @@ fn pushes_go_only_to_the_room_members_and_only_after_the_commit() {
     );
     let replies = tape.take("chatRoom:");
     assert_eq!(replies.len(), 2, "{replies:?}");
-    let personal_replies = replies.iter().filter(|(_, _, message)| message["event"]["replyForViewer"] == true);
+    let personal_replies = replies
+        .iter()
+        .filter(|(_, _, message)| message["event"]["replyForViewer"] == true);
     assert_eq!(personal_replies.count(), 1);
     for (sub_topic, routed, message) in replies {
         assert_eq!(sub_topic, room_topic);
@@ -2020,11 +2022,20 @@ fn a_file_put_over_xmpp_goes_with_the_last_message_that_has_it() {
         ids.sort();
         ids
     };
-    ok("redact#Message", &[("chatRoomId", text(&chat)), ("eventSeq", int(first))]);
+    ok(
+        "redact#Message",
+        &[("chatRoomId", text(&chat)), ("eventSeq", int(first))],
+    );
     assert!(dir.join("xmpp/7/photo.png").exists(), "another message still has it");
     assert_eq!(uploads(), ["XF1"], "the first chat file's own URL is gone");
-    ok("redact#Message", &[("chatRoomId", text(&chat)), ("eventSeq", int(second))]);
-    assert!(!dir.join("xmpp/7/photo.png").exists(), "the file is gone with the last message");
+    ok(
+        "redact#Message",
+        &[("chatRoomId", text(&chat)), ("eventSeq", int(second))],
+    );
+    assert!(
+        !dir.join("xmpp/7/photo.png").exists(),
+        "the file is gone with the last message"
+    );
     assert!(uploads().is_empty(), "its upload URL is gone");
     moqui_lib::env::clear_property("moqui_conf__xmpp_server__upload__root");
     moqui_lib::env::clear_property("moqui_conf__chat__attachment_root");

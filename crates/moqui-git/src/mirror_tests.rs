@@ -350,7 +350,11 @@ fn mirrors_are_capped_and_a_pass_of_the_queue_is_bounded_by_time() {
     let three = format!("{base}/git/three.git");
     let (_, errors) = store(&[("repositoryId", s("src")), ("url", s(&three))]);
     assert!(errors.contains("max-mirrors"), "{errors}");
-    let (_, errors) = store(&[("repositoryId", s("src")), ("mirrorId", s(&ids[0])), ("enabled", s("Y"))]);
+    let (_, errors) = store(&[
+        ("repositoryId", s("src")),
+        ("mirrorId", s(&ids[0])),
+        ("enabled", s("Y")),
+    ]);
     assert!(errors.trim().is_empty(), "a change is no new mirror: {errors}");
 
     let pass = |until: Option<i64>| {

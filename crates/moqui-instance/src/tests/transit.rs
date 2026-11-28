@@ -194,7 +194,11 @@ fn a_first_pin_after_the_first_start_and_a_method_not_the_managers_are_not_unsea
         ""
     );
     let operator = new_id("operator");
-    create(&facade, "moqui.security.UserAccount", json!({ "userId": operator, "username": operator }));
+    create(
+        &facade,
+        "moqui.security.UserAccount",
+        json!({ "userId": operator, "username": operator }),
+    );
     login(&operator);
     sys(|| transit::approve(&facade, &action_of(&why))).unwrap();
     assert!(matches!(

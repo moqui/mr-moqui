@@ -262,11 +262,7 @@ pub fn hosted_domains(
     facade: &moqui_core::entity::EntityFacade,
     role: moqui_core::edge::NodeRole,
 ) -> Result<std::collections::BTreeSet<String>, moqui_lib::error::Error> {
-    role_domains(
-        role,
-        || own_addresses(facade),
-        || replicated_copies(facade, None),
-    )
+    role_domains(role, || own_addresses(facade), || replicated_copies(facade, None))
 }
 
 /// The hosted and shared accounts' addresses among the copies of paired node `node` (every paired node's with none),
@@ -341,7 +337,10 @@ fn own_addresses(facade: &moqui_core::entity::EntityFacade) -> Result<Vec<String
     // (only a mail administrator makes one delivered here, SEC-MAIL-01), the rule `implementation::client_signs` keeps
     let stored: std::collections::HashSet<String> = facade
         .find(super::implementation::SERVER)?
-        .condition(moqui_core::entity::Condition::not_equals("storeHost", Value::string("")))
+        .condition(moqui_core::entity::Condition::not_equals(
+            "storeHost",
+            Value::string(""),
+        ))
         .condition(moqui_core::entity::Condition::is_not_null("storeHost"))
         .select_field("emailServerId")
         .disable_authz()
@@ -651,7 +650,9 @@ fn author_refusal(raw: &[u8], addresses: &[String]) -> Option<String> {
     match domains.len() {
         0 => Some("The message names no From address: one author is required".to_string()),
         1 => None,
-        _ => Some("The message's From addresses are of more than one domain: one author domain is required".to_string()),
+        _ => {
+            Some("The message's From addresses are of more than one domain: one author domain is required".to_string())
+        }
     }
 }
 

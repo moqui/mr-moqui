@@ -274,9 +274,15 @@ fn a_step_user_needs_a_root_runner_and_is_not_root() {
             gid: 1002
         })
     );
-    assert!(step_user_of("ci", "1000\n", "1001\n", "1002\n").unwrap_err().contains("root"));
-    assert!(step_user_of("nobody-here", "0\n", "", "").unwrap_err().contains("no such user"));
-    assert!(step_user_of("root", "0\n", "0\n", "0\n").unwrap_err().contains("is root"));
+    assert!(step_user_of("ci", "1000\n", "1001\n", "1002\n")
+        .unwrap_err()
+        .contains("root"));
+    assert!(step_user_of("nobody-here", "0\n", "", "")
+        .unwrap_err()
+        .contains("no such user"));
+    assert!(step_user_of("root", "0\n", "0\n", "0\n")
+        .unwrap_err()
+        .contains("is root"));
 }
 
 /// A workspace (`<root>/src`) whose files a step made links in, beside a directory outside it (`<root>/outside`) that

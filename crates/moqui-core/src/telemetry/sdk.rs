@@ -245,7 +245,10 @@ impl Runtime {
     ) -> Span {
         // An unsampled span of a trace whose root is open on this thread waits there as a record, made a span only if
         // the trace is kept (plans/Profiling3.md R60): most such traces are dropped whole at their root.
-        if let Some(parent) = parent.as_ref().filter(|parent| parent.local && !retain && started.is_none()) {
+        if let Some(parent) = parent
+            .as_ref()
+            .filter(|parent| parent.local && !retain && started.is_none())
+        {
             if !sampled_by(&parent.trace_id, sample_ratio) && tail_open(&parent.trace_id.0) {
                 return pending_span(&self.tracer, name, kind, parent);
             }
@@ -580,7 +583,10 @@ fn attribute_value(key: &str, value: Value) -> Option<KeyValue> {
 
 /// An error message as a span keeps it, clipped and redacted.
 fn error_message(message: &str) -> String {
-    super::redact_text(&clip_text(message, 4096)).chars().take(4096).collect()
+    super::redact_text(&clip_text(message, 4096))
+        .chars()
+        .take(4096)
+        .collect()
 }
 
 /// The error of a span: its status, an `exception.message` and an `exception` event.
@@ -627,7 +633,8 @@ impl OwnedSpan {
                 (super::UNKEPT_SPANS, dropped + spans.len() as u64)
             };
             if lost > 0 {
-                self.span.set_attribute(KeyValue::new(key, i64::try_from(lost).unwrap_or(i64::MAX)));
+                self.span
+                    .set_attribute(KeyValue::new(key, i64::try_from(lost).unwrap_or(i64::MAX)));
             }
             if keep {
                 root.shared
@@ -748,7 +755,13 @@ impl super::tail::Waiting for DoneSpan {
 impl DoneSpan {
     /// The span it would have been: its ids, times, attributes and error, unsampled at the head.
     fn materialize(self, tracer: &SdkTracer) {
-        let parent = SpanContext::new(self.trace, self.parent, TraceFlags::default(), true, TraceState::default());
+        let parent = SpanContext::new(
+            self.trace,
+            self.parent,
+            TraceFlags::default(),
+            true,
+            TraceState::default(),
+        );
         let mut attributes = self.attributes;
         attributes.push(KeyValue::new("moqui.head.sampled", false));
         let mut builder = tracer.span_builder(self.name);
@@ -895,7 +908,9 @@ impl opentelemetry_sdk::trace::IdGenerator for PresetIds {
         self.0.new_trace_id()
     }
     fn new_span_id(&self) -> SpanId {
-        PRESET_SPAN_ID.with(std::cell::Cell::take).unwrap_or_else(|| self.0.new_span_id())
+        PRESET_SPAN_ID
+            .with(std::cell::Cell::take)
+            .unwrap_or_else(|| self.0.new_span_id())
     }
 }
 

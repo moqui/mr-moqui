@@ -123,7 +123,10 @@ pub fn read_file(path: &Path) -> Result<Option<(Arc<Value>, String)>, String> {
     let text = moqui_lib::vfs::read_to_string(path).map_err(|error| format!("it could not be read: {error}"))?;
     let (document, hash) = checked(&text)?;
     if let Ok(mut cache) = cache.lock() {
-        cache.insert(path.to_path_buf(), (stamp.0, stamp.1, Arc::clone(&document), hash.clone()));
+        cache.insert(
+            path.to_path_buf(),
+            (stamp.0, stamp.1, Arc::clone(&document), hash.clone()),
+        );
     }
     Ok(Some((document, hash)))
 }
@@ -250,7 +253,9 @@ pub fn resolve(factory: &ExecutionContextFactory, scope: Scope<'_>) -> Result<Re
         }
         Err(problem) => {
             tracing::error!("the shipped Constitution {} cannot be used: {problem}", path.display());
-            diagnostics.push(format!("The shipped Constitution cannot be used ({problem}), so no Constitution applies."));
+            diagnostics.push(format!(
+                "The shipped Constitution cannot be used ({problem}), so no Constitution applies."
+            ));
             Err(diagnostics)
         }
     }

@@ -47,7 +47,6 @@ pub mod dns;
 #[cfg(feature = "imap")]
 pub mod edge_dns;
 pub mod edge_mail;
-mod relay;
 #[cfg(feature = "imap")]
 mod export;
 #[cfg(feature = "imap")]
@@ -61,6 +60,7 @@ mod inbound;
 pub mod mx;
 #[cfg(feature = "imap")]
 mod oauth;
+mod relay;
 #[cfg(feature = "imap")]
 mod remote;
 pub mod report;

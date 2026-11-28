@@ -633,15 +633,13 @@ fn policy_rule(agent_id: &str, row: &EntityValue) -> Option<PolicyRule> {
     };
     let mode = match super::text_of(row, "approvalModeEnumId") {
         None => ApprovalMode::Ask,
-        Some(text) => {
-            match ApprovalMode::parse(&text) {
-                Some(mode) => mode,
-                None => {
-                    tracing::error!("tool policy {sequence} of agent {agent_id} has an unknown approval mode {text}, so {pattern} is never offered");
-                    return Some(never(pattern));
-                }
+        Some(text) => match ApprovalMode::parse(&text) {
+            Some(mode) => mode,
+            None => {
+                tracing::error!("tool policy {sequence} of agent {agent_id} has an unknown approval mode {text}, so {pattern} is never offered");
+                return Some(never(pattern));
             }
-        }
+        },
     };
     Some(PolicyRule {
         sequence,

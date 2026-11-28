@@ -21,9 +21,9 @@ use moqui_lib::object::Value;
 
 mod convert;
 mod decimal;
-mod encode;
 #[cfg(test)]
 mod ec_extra_tests;
+mod encode;
 #[cfg(test)]
 mod entities_tests;
 mod facades;
@@ -37,14 +37,16 @@ mod localize;
 mod metadata_tests;
 mod values;
 
-pub(crate) use crate::script::text::ScriptText;
-pub(crate) use convert::{converts_with_script, has_special_key, temporal_text, MAX_NESTING, SAFE_INTEGER, SET_KEY, TOO_DEEP, WRAP_KEY};
-pub(crate) use crate::script::host::rounding_strategy_named as rounding_named;
-pub(crate) use decimal::{arith, decimal_of, decimals_compare, decimals_equal, Arith};
-pub(crate) use encode::{code128_options, encode_html_js_safe, flatten_nested_map, js_safe_map, url_safe_chars};
 pub(crate) use crate::script::host::entities::{
     entity_field_names, entity_is_field, entity_set_field, EntityCell, EntityField,
 };
+pub(crate) use crate::script::host::rounding_strategy_named as rounding_named;
+pub(crate) use crate::script::text::ScriptText;
+pub(crate) use convert::{
+    converts_with_script, has_special_key, temporal_text, MAX_NESTING, SAFE_INTEGER, SET_KEY, TOO_DEEP, WRAP_KEY,
+};
+pub(crate) use decimal::{arith, decimal_of, decimals_compare, decimals_equal, Arith};
+pub(crate) use encode::{code128_options, encode_html_js_safe, flatten_nested_map, js_safe_map, url_safe_chars};
 pub use facades::{forget_scripts, run_script_location};
 pub(crate) use facades::{module_cache_on, read_module};
 pub(crate) use helpers::{java_type_of, now_timestamp, timestamp_of, HELPERS_JS};
@@ -58,11 +60,11 @@ pub use values::{value_items, value_map};
 
 use crate::context::{Error, ErrorKind};
 use crate::script::engine::EntryKind;
-pub use crate::script::run::{interrupt_thread_on, limit_thread_scripts, thread_interrupted, DeadlineGuard};
 pub(crate) use crate::script::run::STACK;
+pub use crate::script::run::{interrupt_thread_on, limit_thread_scripts, thread_interrupted, DeadlineGuard};
+pub(crate) use crate::script::run::{mark_request_thread, script_time_remaining};
 #[cfg(test)]
 use crate::script::run::{script_limit_for, stack_budget, NESTED_STACK, REQUEST_SCRIPT_STACK, SCRIPT_LIMIT};
-pub(crate) use crate::script::run::{mark_request_thread, script_time_remaining};
 
 pub(crate) const VALUE_OF_MESSAGE: &str =
     "decimal valueOf is not supported; use add, subtract, multiply, divide, eq, compare, isZero, or toNumber";
@@ -260,7 +262,6 @@ pub fn set_context_name(name: &str, value: Value) -> Result<(), Error> {
 pub fn clear_context_stack() {
     STACK.with(|stack| *stack.borrow_mut() = ContextStack::new());
 }
-
 
 /// What the script engine of this thread holds: its quickjs-oxide runtime (0 or 1), the bytes its heap reserves and
 /// the live bytes its last collection left, its compiled units and their instruction, position and source bytes, and
@@ -668,7 +669,10 @@ pub(crate) const RETRY_AFTER_PROPERTY: &str = "moquiRetryAfter";
 
 /// The kind a thrown error names `name` ([`KIND_PROPERTY`]), for an error that crossed a script.
 pub(crate) fn carried_kind(name: &str) -> Option<ErrorKind> {
-    CARRIED_KINDS.iter().find(|(_, known)| *known == name).map(|(kind, _)| *kind)
+    CARRIED_KINDS
+        .iter()
+        .find(|(_, known)| *known == name)
+        .map(|(kind, _)| *kind)
 }
 
 /// A framework error from a JS engine error.

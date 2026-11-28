@@ -23,8 +23,8 @@ mod login;
 mod password;
 pub(crate) mod policy;
 mod preference;
-mod setup;
 pub mod session;
+mod setup;
 mod system;
 mod totp;
 mod visit;
@@ -33,8 +33,8 @@ pub use setup::{initial_admin_allowed, initial_admin_local, log_initial_admin_se
 pub use system::as_system;
 pub(crate) use system::system_scope_allowed;
 
-pub use authz::{current_user_groups, held_beyond};
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, context_entered, group_permits, permitted_own};
+pub use authz::{current_user_groups, held_beyond};
 pub(crate) use authz::{
     denied, entity_permitted, is_authz_entity, is_permitted, note_entity_write, AuthInfo, Permit, RegisteredAuthz,
     StackAuthz,
@@ -49,29 +49,28 @@ pub use factor::{
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 pub(crate) use filter::apply_view_filters;
 pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
-pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub(crate) use login::login_user_local;
-pub(crate) use login::stop_key_location_shares;
+#[cfg(test)]
+pub(crate) use login::note_recent_auth;
 pub use login::stamp_value;
-pub use login::{check_counted_code, count_failed_login, take_factor_code};
+pub(crate) use login::stop_key_location_shares;
+pub use login::{account_may_sign_in, user_account_closed, username_account_closed};
+pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
     apply_header_keys, change_password, check_old_password, get_device_key, get_login_key, header_login_session,
-    internal_login_queued_user, internal_login_user, internal_login_user_verified, issue_device_key, login_anonymous, login_app_password,
-    login_external_user, login_key_user_by_hash, login_ssh_key_user, login_user, login_user_key, login_verified_app_password,
-    logout, logout_anonymous_only,
-    logout_local, looks_like_app_password, new_app_password, note_header_login, now_value, renew_device_key,
-    revoke_login_key, with_client_ip,
+    internal_login_queued_user, internal_login_user, internal_login_user_verified, issue_device_key, login_anonymous,
+    login_app_password, login_external_user, login_key_user_by_hash, login_ssh_key_user, login_user, login_user_key,
+    login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
+    new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
 };
 pub use login::{
-    apply_header_keys_scoped, get_scoped_key, login_user_key_for, request_key_scopes, scoped_login_is_not, LoginKeyKind,
-    ACCESS_TOKEN_SCOPE, KEY_SCOPES,
+    apply_header_keys_scoped, get_scoped_key, login_user_key_for, request_key_scopes, scoped_login_is_not,
+    LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES,
 };
+pub use login::{check_counted_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
-pub use login::{account_may_sign_in, user_account_closed, username_account_closed};
-#[cfg(test)]
-pub(crate) use login::note_recent_auth;
 pub(crate) use login::{AUTHC_FACTOR_REQUIRED, PRE_AUTHC_USERNAME};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
@@ -81,7 +80,6 @@ pub use preference::{
     is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,
 };
 pub use session::derived_cookie_key;
-pub use session::{login_key_id, login_key_kind};
 pub(crate) use session::Memory;
 pub use session::{
     bind, csrf_token, current_log_actor, current_user_id, current_username, end_request, end_user_sessions,
@@ -91,6 +89,7 @@ pub use session::{
     time_zone, verify_session_cookie, visit_id, visitor_id, HttpLogIdentity, SessionCookies, SessionGuard,
     SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
+pub use session::{login_key_id, login_key_kind};
 pub use visit::record_visit;
 
 /// The minimums of the password policy.

@@ -241,9 +241,15 @@ fn a_tool_is_an_exotic_object_of_its_methods() -> Result<(), RuntimeError> {
         ("Object.keys(tool).length", "0"),
         ("'wave' in tool && 'toString' in tool && !('other' in tool)", "true"),
         ("typeof tool.hasOwnProperty", "function"),
-        ("(() => { 'use strict'; try { tool.greet = 1; return 'set'; } catch (e) { return e.name; } })()", "TypeError"),
+        (
+            "(() => { 'use strict'; try { tool.greet = 1; return 'set'; } catch (e) { return e.name; } })()",
+            "TypeError",
+        ),
         ("delete tool.greet", "false"),
-        ("(() => { try { return tool.other; } catch (e) { return e.message; } })()", "no execution context is entered"),
+        (
+            "(() => { try { return tool.other; } catch (e) { return e.message; } })()",
+            "no execution context is entered",
+        ),
     ] {
         assert_eq!(eval_text(&context, script)?, expected, "{script}");
     }

@@ -1208,8 +1208,16 @@ fn a_container_dialog_in_a_list_cell_is_a_dialog_of_its_row() {
             .unwrap_or_else(|| panic!("no dialog in row {row}: {}", rows[row]))
             .to_string()
     };
-    assert!(dialog(0).contains("not for Alpha") && !dialog(0).contains("inner"), "{}", dialog(0));
-    assert!(dialog(1).contains("inner Beta") && !dialog(1).contains("not for"), "{}", dialog(1));
+    assert!(
+        dialog(0).contains("not for Alpha") && !dialog(0).contains("inner"),
+        "{}",
+        dialog(0)
+    );
+    assert!(
+        dialog(1).contains("inner Beta") && !dialog(1).contains("not for"),
+        "{}",
+        dialog(1)
+    );
     assert!(dialog(1).contains("\"qty\""), "{}", dialog(1));
     assert!(!body.contains("\"error\""), "{body}");
     assert!(body.contains("after the list"), "{body}");
@@ -1986,8 +1994,16 @@ fn the_envelope_gives_each_levels_menu_title() {
     let extra = render("BillsOfMaterials/FindBom/Getting%20started+more/a%2Fb/100%25");
     let _ = std::fs::remove_dir_all(&dir);
     let doc = document(&output);
-    assert_eq!(doc["screen"]["pathList"], json!(["BillsOfMaterials", "FindBom"]), "{doc}");
-    assert_eq!(doc["screen"]["pathTitles"], json!(["Bills of Materials", "Find BOM"]), "{doc}");
+    assert_eq!(
+        doc["screen"]["pathList"],
+        json!(["BillsOfMaterials", "FindBom"]),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["screen"]["pathTitles"],
+        json!(["Bills of Materials", "Find BOM"]),
+        "{doc}"
+    );
     let model = client_model(&output.body_text());
     assert_eq!(model.screen.path_titles, ["Bills of Materials", "Find BOM"]);
     let extra = document(&extra);
@@ -2283,7 +2299,10 @@ fn list_views_open_the_first_navigation_link_instead_of_a_leading_row_action() {
         .into_iter()
         .find(|node| node.get("text") == Some(&json!("Here")))
         .unwrap_or_else(|| panic!("the link back: {doc}"));
-    assert!(here["url"].as_str().is_some_and(|url| url.starts_with("/?id=R1")), "{doc}");
+    assert!(
+        here["url"].as_str().is_some_and(|url| url.starts_with("/?id=R1")),
+        "{doc}"
+    );
     for view in ["board", "calendar"] {
         let rows = &list["views"][view][if view == "calendar" { "events" } else { "rows" }];
         // the link back to this screen comes first, but a card opens the one to another screen

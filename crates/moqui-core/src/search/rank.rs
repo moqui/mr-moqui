@@ -62,7 +62,12 @@ impl VectorCache {
     /// # Errors
     ///
     /// Returns the model's error, or an error when it gives another number of vectors than texts.
-    pub fn vectors(&mut self, embedder: &dyn Embedder, prefix: &str, texts: &[String]) -> Result<Vec<Arc<Vec<f32>>>, Error> {
+    pub fn vectors(
+        &mut self,
+        embedder: &dyn Embedder,
+        prefix: &str,
+        texts: &[String],
+    ) -> Result<Vec<Arc<Vec<f32>>>, Error> {
         let model = embedder.model().to_string();
         let mut missing: Vec<String> = Vec::new();
         for text in texts {
@@ -89,7 +94,12 @@ impl VectorCache {
         }
         Ok(texts
             .iter()
-            .map(|text| self.vectors.get(&(model.clone(), text.clone())).cloned().unwrap_or_default())
+            .map(|text| {
+                self.vectors
+                    .get(&(model.clone(), text.clone()))
+                    .cloned()
+                    .unwrap_or_default()
+            })
             .collect())
     }
 }
@@ -100,7 +110,13 @@ pub fn clip(text: &str) -> String {
 }
 
 /// The texts by score, best first, at most `limit`; ties keep their order in `texts`.
-pub fn rank(query: &str, query_vector: &[f32], texts: &[String], vectors: &[Arc<Vec<f32>>], limit: usize) -> Vec<RankedText> {
+pub fn rank(
+    query: &str,
+    query_vector: &[f32],
+    texts: &[String],
+    vectors: &[Arc<Vec<f32>>],
+    limit: usize,
+) -> Vec<RankedText> {
     let words = query_words(query);
     let mut ranked: Vec<RankedText> = texts
         .iter()

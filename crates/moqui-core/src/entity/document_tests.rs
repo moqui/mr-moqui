@@ -166,7 +166,11 @@ fn a_document_leaves_out_encrypted_fields_and_takes_only_the_listed_functions() 
             ("primaryEntityName", "moqui.entity.sync.EntitySync"),
         ],
     );
-    for (seq, path) in [("01", "entitySyncId"), ("02", "targetUsername"), ("03", "targetPassword")] {
+    for (seq, path) in [
+        ("01", "entitySyncId"),
+        ("02", "targetUsername"),
+        ("03", "targetPassword"),
+    ] {
         create_row(
             &facade,
             "moqui.entity.document.DataDocumentField",

@@ -108,6 +108,9 @@ fn the_llm_line_names_the_model_assist_is_bound_to() {
         Some(("claude-haiku".to_string(), "claude-haiku-5-5".to_string()))
     );
     let bound_default = conf.replace(r#"model="claude-haiku" reasoning"#, r#"model="default" reasoning"#);
-    assert_eq!(assist_model(&bound_default).map(|(id, _)| id), Some("default".to_string()));
+    assert_eq!(
+        assist_model(&bound_default).map(|(id, _)| id),
+        Some("default".to_string())
+    );
     assert_eq!(assist_model("<moqui-conf/>"), None);
 }

@@ -1276,7 +1276,12 @@ static METHODS: &[Method] = &[
     method!("tools", "disableEntityEca", [], disable_entity_eca),
     method!("tools", "enableEntityEca", [], enable_entity_eca),
     method!("tools", "artifactStack", [], None, leaf, artifact_stack),
-    method!("tools", "artifactPush", [Text, OptValue, OptValue, OptValue], artifact_push),
+    method!(
+        "tools",
+        "artifactPush",
+        [Text, OptValue, OptValue, OptValue],
+        artifact_push
+    ),
     method!("tools", "artifactPop", [], artifact_pop),
     method!("tools", "artifactAnonymous", [Value], None, leaf, artifact_anonymous),
     method!("tools", "disableAuthz", [], disable_authz),
@@ -2611,7 +2616,10 @@ fn text_diff(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn markdown_html(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let text = call.text_or_empty(0);
     let base = call.text_or_empty(1);
-    Ok(Ret::from(moqui_lib::markdown::to_html_with_base(&text, Some(base.as_str()))))
+    Ok(Ret::from(moqui_lib::markdown::to_html_with_base(
+        &text,
+        Some(base.as_str()),
+    )))
 }
 
 // ---- SQL on a database named by a conf map (InstanceServices) ----

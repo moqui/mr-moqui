@@ -202,7 +202,9 @@ pub fn runner_token_days() -> Option<u64> {
 }
 
 fn days_millis(days: u64) -> i64 {
-    i64::try_from(days).unwrap_or(i64::MAX / 86_400_000).saturating_mul(86_400_000)
+    i64::try_from(days)
+        .unwrap_or(i64::MAX / 86_400_000)
+        .saturating_mul(86_400_000)
 }
 
 /// When a runner token made at `now` (epoch milliseconds) expires; `None` with no expiry.
@@ -244,7 +246,10 @@ pub fn rotate(entity: &EntityFacade, runner_id: &str) -> Result<Option<(String, 
         Some("active"),
         vec![
             ("tokenHash", Value::string(hashed)),
-            ("tokenExpireDate", expires.map_or(Value::Null, moqui_core::user::stamp_value)),
+            (
+                "tokenExpireDate",
+                expires.map_or(Value::Null, moqui_core::user::stamp_value),
+            ),
         ],
     )?;
     Ok(rotated.then_some((plain, expires)))
@@ -265,11 +270,13 @@ pub fn pool_admits(entity: &EntityFacade, pool_id: &str, client_ip: &str) -> Res
         return Ok(true);
     };
     let ranges = moqui_core::web::address::parse_cidrs(&allowed, &format!("runner pool {pool_id} allowedAddresses"));
-    let address = client_ip
-        .trim()
-        .parse::<std::net::IpAddr>()
-        .ok()
-        .or_else(|| client_ip.trim().parse::<std::net::SocketAddr>().ok().map(|socket| socket.ip()));
+    let address = client_ip.trim().parse::<std::net::IpAddr>().ok().or_else(|| {
+        client_ip
+            .trim()
+            .parse::<std::net::SocketAddr>()
+            .ok()
+            .map(|socket| socket.ip())
+    });
     Ok(address.is_some_and(|address| ranges.iter().any(|range| range.contains(address))))
 }
 
@@ -281,7 +288,14 @@ pub fn pool_admits(entity: &EntityFacade, pool_id: &str, client_ip: &str) -> Res
 pub fn note_address(entity: &EntityFacade, runner_id: &str, client_ip: &str) -> Result<(), Error> {
     let _rows = crate::rows_guard();
     let address: String = client_ip.chars().take(60).collect();
-    super::set_fields(entity, RUNNER, "runnerId", runner_id, None, vec![("lastAddress", Value::string(address))])?;
+    super::set_fields(
+        entity,
+        RUNNER,
+        "runnerId",
+        runner_id,
+        None,
+        vec![("lastAddress", Value::string(address))],
+    )?;
     Ok(())
 }
 
@@ -307,9 +321,11 @@ pub fn claim(entity: &EntityFacade, runner_token: &str, step_user: bool) -> Resu
 /// registered runners and takes untrusted runs (plans/archive/Security-Review-Low.md SEC-GIT-19).
 pub fn needs_step_user(entity: &EntityFacade, pool_id: &str) -> Result<bool, Error> {
     let _rows = crate::rows_guard();
-    Ok(super::one(entity, RUNNER_POOL, "runnerPoolId", pool_id)?.is_some_and(|pool| {
-        field(&pool, "poolKind").as_deref() == Some("registered") && !super::is_yes(&pool, "trusted")
-    }))
+    Ok(
+        super::one(entity, RUNNER_POOL, "runnerPoolId", pool_id)?.is_some_and(|pool| {
+            field(&pool, "poolKind").as_deref() == Some("registered") && !super::is_yes(&pool, "trusted")
+        }),
+    )
 }
 
 /// [`claim`] for the active runner `runner_id` of pool `pool_id`, its token already looked up (the runner REST counts

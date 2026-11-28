@@ -1571,7 +1571,10 @@ fn webhooks_are_capped_and_a_pass_of_the_retries_is_bounded_by_time() {
             std::thread::sleep(std::time::Duration::from_millis(1200));
             *counted.lock().unwrap() += 1;
             let mut stream = stream;
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
         }
     });
     let store = |webhook_id: Option<&str>| {
@@ -1579,7 +1582,12 @@ fn webhooks_are_capped_and_a_pass_of_the_retries_is_bounded_by_time() {
         if let Some(id) = webhook_id {
             parameters.push(("webhookId", s(id)));
         }
-        call(&fixture, WRITER, "org.moqui.git.GitServices.store#GitWebhook", &parameters)
+        call(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitServices.store#GitWebhook",
+            &parameters,
+        )
     };
     let (stored, errors) = store(None);
     assert!(errors.trim().is_empty(), "{errors}");

@@ -1758,7 +1758,10 @@ fn get_webhook_limits(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     Ok(out([
         ("maxWebhooks", Value::I64(if most == i64::MAX { 0 } else { most })),
         ("passSeconds", Value::I64(pass.unwrap_or(0))),
-        ("passMayStart", Value::Bool(!start || crate::queue_pass_may_start("webhooks"))),
+        (
+            "passMayStart",
+            Value::Bool(!start || crate::queue_pass_may_start("webhooks")),
+        ),
     ]))
 }
 

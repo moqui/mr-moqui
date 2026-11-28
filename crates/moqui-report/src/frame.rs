@@ -1254,7 +1254,14 @@ mod tests {
             values,
         };
         // a time axis in milliseconds, as a date histogram gives it
-        let time = || field("time", "time", None, vec![json!(1_794_356_040_000_i64), json!(1_794_356_100_000_i64)]);
+        let time = || {
+            field(
+                "time",
+                "time",
+                None,
+                vec![json!(1_794_356_040_000_i64), json!(1_794_356_100_000_i64)],
+            )
+        };
         let left = Frame {
             fields: vec![time(), field("count", "number", None, vec![json!(1), json!(2)])],
         };

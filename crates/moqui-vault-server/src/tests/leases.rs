@@ -1253,17 +1253,28 @@ fn the_machine_run_hook_opens_only_what_the_environment_holds_and_ends_its_lease
     let mut fixture = fixture(&facade, "machinerun");
     let registry = LeaseRegistry::new("member-1");
     super::login(&fixture.maker.user);
-    let grant = crate::machine::ask_grant(&registry, &facade, "env-ci-runners", &fixture.vault_id, &[PASSWORD.to_string()])
-        .unwrap();
+    let grant = crate::machine::ask_grant(
+        &registry,
+        &facade,
+        "env-ci-runners",
+        &fixture.vault_id,
+        &[PASSWORD.to_string()],
+    )
+    .unwrap();
     approve(&mut fixture, &grant.lease_id).unwrap();
     crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
     super::login(&fixture.maker.user);
     let binding = PASSWORD.to_string();
     let mut lease_id = None;
-    let value = moqui_core::vault_hooks::machine_run("env-ci-runners", std::slice::from_ref(&binding), "CI run on InstanceHost H", || {
-        lease_id = crate::lease::current_lease();
-        moqui_core::vault_hooks::leased(&binding, Some("password"))
-    })
+    let value = moqui_core::vault_hooks::machine_run(
+        "env-ci-runners",
+        std::slice::from_ref(&binding),
+        "CI run on InstanceHost H",
+        || {
+            lease_id = crate::lease::current_lease();
+            moqui_core::vault_hooks::leased(&binding, Some("password"))
+        },
+    )
     .unwrap();
     assert_eq!(value, Value::string(SECRET));
     let lease_id = lease_id.unwrap();
@@ -1271,10 +1282,11 @@ fn the_machine_run_hook_opens_only_what_the_environment_holds_and_ends_its_lease
     let events = lease_events(&facade, &lease_id);
     assert!(events.contains(&"VeMachineUsed".to_string()), "{events:?}");
     // another environment, and an item the environment was not given
-    let refused = moqui_core::vault_hooks::machine_run("env-other", std::slice::from_ref(&binding), "CI run", || Ok(()))
-        .unwrap_err();
-    assert!(refused.message().contains("machineAccessMissing"), "{refused}");
     let refused =
-        moqui_core::vault_hooks::machine_run("env-ci-runners", &[LOG_LEVEL.to_string()], "CI run", || Ok(())).unwrap_err();
+        moqui_core::vault_hooks::machine_run("env-other", std::slice::from_ref(&binding), "CI run", || Ok(()))
+            .unwrap_err();
+    assert!(refused.message().contains("machineAccessMissing"), "{refused}");
+    let refused = moqui_core::vault_hooks::machine_run("env-ci-runners", &[LOG_LEVEL.to_string()], "CI run", || Ok(()))
+        .unwrap_err();
     assert!(refused.message().contains("machineAccessMissing"), "{refused}");
 }

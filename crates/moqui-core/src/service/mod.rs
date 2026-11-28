@@ -29,10 +29,10 @@ mod call_media;
 mod chat;
 pub mod chat_bridge;
 pub mod chat_expiry;
-pub mod chat_push;
-pub mod chat_schedule;
 mod chat_keys;
 mod chat_link;
+pub mod chat_push;
+pub mod chat_schedule;
 #[cfg(test)]
 mod chat_tests;
 mod contacts;
@@ -68,10 +68,9 @@ mod outbox;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
-mod web_protection;
 mod recent_auth;
-mod replay_store;
 mod remote;
+mod replay_store;
 mod request_pool;
 mod rest;
 pub(crate) mod rule_actions;
@@ -80,11 +79,11 @@ mod schedule;
 mod script_ports_tests;
 mod seca;
 mod security_checks;
+pub(crate) mod semaphore;
+pub mod shell;
 mod sign_in_policy;
 mod sip_credential;
 mod speech;
-pub(crate) mod semaphore;
-pub mod shell;
 #[cfg(feature = "xlsx")]
 pub mod spreadsheet;
 #[cfg(not(feature = "xlsx"))]
@@ -97,6 +96,7 @@ mod tools;
 mod user_keys;
 pub mod util;
 mod validate;
+mod web_protection;
 pub(crate) mod web_push;
 
 pub use call::is_service_defined;
@@ -137,8 +137,9 @@ pub use seca::run_seca_rules;
 pub use security_checks::security_checks_run;
 pub(crate) use security_checks::{
     assert_document_condition, assert_document_expression, assert_document_template,
-    assert_privileged_group_membership, assert_stored_expression, assert_stored_template, assert_translation, assert_sealed_group_membership, assert_sealed_permission_grant,
-    membership_ends_sooner, privileged_groups, sealed_permissions,
+    assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
+    assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
+    sealed_permissions,
 };
 pub(crate) use system_sync::receive_rest_message;
 // The test client signs with these, the same functions the server uses.

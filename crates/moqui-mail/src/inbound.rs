@@ -324,7 +324,10 @@ pub(super) fn store_steps(
         session_deadline: None,
     };
     // this server's own refusal of a store with no TLS is shown as it is; any other failure as its kind only
-    let own = [plain_refused("POP3", &host, "STLS"), plain_refused("IMAP", &host, "STARTTLS")];
+    let own = [
+        plain_refused("POP3", &host, "STLS"),
+        plain_refused("IMAP", &host, "STARTTLS"),
+    ];
     if pop {
         // as the sync signs in: USER and PASS, or AUTH XOAUTH2 for a provider sign-in
         let how = if oauth { " with XOAUTH2" } else { "" };

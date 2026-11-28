@@ -809,7 +809,10 @@ fn the_drawer_calls_over_http_on_postgres() {
             .filter_map(|row| row.get("eventType").map(to_plain_string))
             .collect();
         for wanted in ["question.asked", "question.answered", "run.done"] {
-            assert!(stored.iter().any(|event| event == wanted), "{wanted} not stored: {stored:?}");
+            assert!(
+                stored.iter().any(|event| event == wanted),
+                "{wanted} not stored: {stored:?}"
+            );
         }
     }
 

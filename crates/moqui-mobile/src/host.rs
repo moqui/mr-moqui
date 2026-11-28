@@ -625,8 +625,12 @@ impl MobileHost {
     /// Tell the main webview's server page (`moqui-app`) something, as the media notification's buttons do; nothing
     /// when the shell or no page shows.
     pub(crate) fn tell_app_page(&self, script: &str) {
-        let Some(window) = self.app.get_webview_window(MAIN) else { return };
-        let on_app = window.url().is_ok_and(|url| url.origin().ascii_serialization() == APP_ORIGIN);
+        let Some(window) = self.app.get_webview_window(MAIN) else {
+            return;
+        };
+        let on_app = window
+            .url()
+            .is_ok_and(|url| url.origin().ascii_serialization() == APP_ORIGIN);
         if on_app {
             if let Err(err) = window.eval(script) {
                 log::debug!("The page was not told: {err}");

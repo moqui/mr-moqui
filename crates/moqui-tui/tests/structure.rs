@@ -551,7 +551,9 @@ fn a_card_opens_a_relative_url_under_its_screen() {
     focus(&mut session, &link, "Queue");
     press(&mut session, &link, Key::Enter);
     assert!(
-        link.calls().iter().any(|call| matches!(call, LinkCall::Level { path, parameters }
+        link.calls()
+            .iter()
+            .any(|call| matches!(call, LinkCall::Level { path, parameters }
             if path == "/apps/M/ShopFloor/OperationExecution"
                 && parameters.get("operationWorkEffortId").map(String::as_str) == Some("OP1"))),
         "{:?}",

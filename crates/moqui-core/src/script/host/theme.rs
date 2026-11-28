@@ -39,13 +39,7 @@ use crate::script::theme::{self, Limits, Package, RenderRequest, ValidateOptions
 pub(super) static THEME: HostClass = HostClass {
     name: "host:Theme",
     methods: &[
-        method!(
-            "ec.resource.theme",
-            "validate",
-            [Value, OptValue],
-            None,
-            validate
-        ),
+        method!("ec.resource.theme", "validate", [Value, OptValue], None, validate),
         method!("ec.resource.theme", "render", [Value, Value], None, render),
         method!("ec.resource.theme", "engines", [], engines),
         method!("ec.resource.theme", "engineInfo", [], engine_info),

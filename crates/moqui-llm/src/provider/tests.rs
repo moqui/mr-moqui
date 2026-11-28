@@ -861,7 +861,9 @@ fn bad_tool_arguments_are_reported_and_a_cut_stream_with_calls_is_a_failure() {
 #[test]
 fn a_private_address_needs_allow_private_network_and_loopback_is_allowed() {
     // a host name is looked up, so its addresses are checked too (SEC-OUT-11)
-    assert!(super::resolved("http://localhost:1234").iter().all(std::net::IpAddr::is_loopback));
+    assert!(super::resolved("http://localhost:1234")
+        .iter()
+        .all(std::net::IpAddr::is_loopback));
     assert!(!super::resolved("http://localhost:1234").is_empty());
     let mut target = target("lan", ProtocolId::ChatCompletions, "http://192.168.1.20:1234");
     let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));

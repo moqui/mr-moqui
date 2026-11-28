@@ -378,7 +378,13 @@ fn leases(rest: &str) -> Result<Outcome, Error> {
             .map(moqui_lib::object::to_plain_string)
             .unwrap_or_default()
             .chars()
-            .map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() })
+            .map(|c| {
+                if c.is_control() {
+                    c.escape_default().to_string()
+                } else {
+                    c.to_string()
+                }
+            })
             .collect::<String>(),
         _ => String::new(),
     };

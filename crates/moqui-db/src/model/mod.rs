@@ -337,7 +337,10 @@ impl EntityModel {
                         let (entity_name, package_name) = match entity_identity(&node) {
                             Ok(identity) => identity,
                             Err(err) => {
-                                left_out(&mut problems, format!("Left out the entity at {}: {err}", where_of(&node)));
+                                left_out(
+                                    &mut problems,
+                                    format!("Left out the entity at {}: {err}", where_of(&node)),
+                                );
                                 continue;
                             }
                         };
@@ -600,7 +603,11 @@ impl EntityModel {
 }
 
 /// The indexes of `entities`: by full name, by entity name, and by `short-alias` (the first that has it).
-type Indexes = (HashMap<String, usize>, HashMap<String, Vec<usize>>, HashMap<String, usize>);
+type Indexes = (
+    HashMap<String, usize>,
+    HashMap<String, Vec<usize>>,
+    HashMap<String, usize>,
+);
 
 fn indexes_of(entities: &[EntityDefinition]) -> Indexes {
     let mut by_full = HashMap::with_capacity(entities.len());

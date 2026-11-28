@@ -450,7 +450,10 @@ fn function(js: &mut impl Js, binder: &Rc<Binder>, method: &'static Method) -> J
 fn trampoline(binder: &Rc<Binder>, method: &'static Method, scope: &mut Scope<'_>) -> JsResult<JsValue> {
     // a run that fell back makes no more side effects: a `catch` or `finally` of the throw does not reach the host
     if super::engine::fallback_pending() {
-        return Err(super::engine::host_error(scope, super::convert::Conv::Unsupported(FELL_BACK)));
+        return Err(super::engine::host_error(
+            scope,
+            super::convert::Conv::Unsupported(FELL_BACK),
+        ));
     }
     if !crate::script::host_call_allowed(method.path) {
         let message = format!("{} is not available to this script", method.path);
@@ -617,7 +620,9 @@ fn call_method(binder: &Rc<Binder>, method: &'static Method, scope: &mut Scope<'
                 if passes_context {
                     ops.flush(FlushBefore::Keep)?;
                 }
-                let mut lent = LentOps { flushed: passes_context };
+                let mut lent = LentOps {
+                    flushed: passes_context,
+                };
                 // A panic in the body's own code is caught inside the lend and thrown as an error. One that unwinds
                 // out of the lend came through the engine's frames (a nested script, whose trampoline resumed it
                 // marked): the runtime is poisoned, so it goes on to the embedder ([`EngineCall`]).
@@ -705,7 +710,10 @@ fn convert_args(
             continue;
         }
         // text read from the heap with no handle and one copy
-        if matches!(kind, ArgKind::Text | ArgKind::OptText | ArgKind::NullableText | ArgKind::OptNullableText) {
+        if matches!(
+            kind,
+            ArgKind::Text | ArgKind::OptText | ArgKind::NullableText | ArgKind::OptNullableText
+        ) {
             if let Some(text) = scope.arg_text(index) {
                 converted.push(Arg::Text(text));
                 continue;
@@ -924,7 +932,9 @@ struct LentOps {
 
 impl LentOps {
     fn refused() -> HostError {
-        HostError::message("a host call that may run nested scripts cannot call back into its script (it is not a leaf)")
+        HostError::message(
+            "a host call that may run nested scripts cannot call back into its script (it is not a leaf)",
+        )
     }
 }
 
@@ -1020,7 +1030,10 @@ impl EngineOps for OxideOps<'_, '_> {
         // the job queue is the runtime's: it runs inside a lend, above this call's frames
         let _engine = EngineCall;
         let ran = self.scope.lend(|| {
-            debug_assert!(engine.runtime().is_lent(), "a job run on a runtime this call did not lend");
+            debug_assert!(
+                engine.runtime().is_lent(),
+                "a job run on a runtime this call did not lend"
+            );
             engine.runtime().run_pending_job()
         });
         match ran {

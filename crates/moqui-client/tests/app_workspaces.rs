@@ -65,7 +65,9 @@ fn patches(manifest: &Path) -> BTreeMap<String, String> {
             let (name, spec) = line.split_once('=').unwrap_or_else(|| panic!("{line}"));
             let source = if let Some(path) = inline_value(spec, "path") {
                 let full = dir.join(path);
-                let full = full.canonicalize().unwrap_or_else(|err| panic!("{}: {err}", full.display()));
+                let full = full
+                    .canonicalize()
+                    .unwrap_or_else(|err| panic!("{}: {err}", full.display()));
                 format!("path {}", full.display())
             } else {
                 let git = inline_value(spec, "git").unwrap_or_else(|| panic!("no git or path: {line}"));
@@ -100,10 +102,14 @@ fn app_workspaces() -> Vec<PathBuf> {
 #[test]
 fn an_app_that_builds_the_framework_in_its_own_workspace_takes_every_patch_of_the_repository() {
     let wanted = patches(&root().join("Cargo.toml"));
-    assert!(wanted.contains_key("yrs"), "the repository patches yrs (SEC-TLS-95): {wanted:?}");
+    assert!(
+        wanted.contains_key("yrs"),
+        "the repository patches yrs (SEC-TLS-95): {wanted:?}"
+    );
     let apps = app_workspaces();
     assert!(
-        apps.iter().any(|manifest| manifest.ends_with("moqui-desktop/Cargo.toml")),
+        apps.iter()
+            .any(|manifest| manifest.ends_with("moqui-desktop/Cargo.toml")),
         "the desktop app builds the framework in a workspace of its own: {apps:?}"
     );
     for manifest in apps {

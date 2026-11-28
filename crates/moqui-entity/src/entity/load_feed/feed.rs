@@ -273,8 +273,7 @@ fn touch_feeds(target: &DocTarget, touch: &Touch, fields: &FieldMap) -> bool {
 /// record changed in an autocommit write (an order part's status set outside a transaction) kept the value an earlier
 /// delivery read, with no pending row left to correct it. A failure is logged and the write stands, as at a commit.
 fn feed_autocommit(facade: &EntityFacade, tx: &TransactionManager, touch: Touch) {
-    let inserted =
-        crate::entity::exec::with_reserve_tx(tx, |conn| insert_touches(facade, conn, vec![touch], true));
+    let inserted = crate::entity::exec::with_reserve_tx(tx, |conn| insert_touches(facade, conn, vec![touch], true));
     match inserted {
         Ok(ids) => {
             if let Err(err) = (crate::hooks::get().schedule_feed_receive)(facade, ids) {

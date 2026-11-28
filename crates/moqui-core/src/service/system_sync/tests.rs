@@ -139,14 +139,19 @@ fn entity_sync_data_keeps_login_keys_and_password_hashes_from_a_partner() {
         "moqui.security.UserAccount",
         &[("userId", "U1"), ("username", "u1"), ("currentPassword", "stored-hash")],
     );
-    seed(facade, "moqui.security.UserLoginKey", &[("loginKey", "key-hash"), ("userId", "U1")]);
-    let include = |name: &str| {
-        Value::Map([("entityName".to_string(), Value::string(name))].into_iter().collect())
-    };
+    seed(
+        facade,
+        "moqui.security.UserLoginKey",
+        &[("loginKey", "key-hash"), ("userId", "U1")],
+    );
+    let include = |name: &str| Value::Map([("entityName".to_string(), Value::string(name))].into_iter().collect());
     let mut parameters = params(&[("delayBufferMillis", "-60000")]);
     parameters.insert(
         "entityIncludeList".to_string(),
-        Value::List(vec![include("moqui.security.UserAccount"), include("moqui.security.UserLoginKey")]),
+        Value::List(vec![
+            include("moqui.security.UserAccount"),
+            include("moqui.security.UserLoginKey"),
+        ]),
     );
     let out = super::entity_sync::get_data(&parameters, facade).unwrap();
     let data = out.get("entityData").map(to_plain_string).unwrap_or_default();

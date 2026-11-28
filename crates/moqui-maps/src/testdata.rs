@@ -472,11 +472,20 @@ pub fn spec_places_r1() -> Vec<u8> {
     for index in 0..1200u32 {
         let id: &'static str = Box::leak(format!("08f1e2a0-0000-4000-9000-{index:012}").into_boxed_str());
         let name: &'static str = Box::leak(format!("Roma {index}").into_boxed_str());
-        rome.push(FixturePlace::new(id, 12.4 + f64::from(index) / 10_000.0, 41.9, name, "cafe"));
+        rome.push(FixturePlace::new(
+            id,
+            12.4 + f64::from(index) / 10_000.0,
+            41.9,
+            name,
+            "cafe",
+        ));
     }
     write(
         PLACES_SCHEMA,
-        &[place_leaves(&[duomo, bar, uffizi, broken, outside]), place_leaves(&rome)],
+        &[
+            place_leaves(&[duomo, bar, uffizi, broken, outside]),
+            place_leaves(&rome),
+        ],
         &Writer {
             page_rows: 500,
             ..Writer::default()

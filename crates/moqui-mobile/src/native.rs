@@ -203,7 +203,10 @@ pub(crate) fn media_action(what: &str, position: f64) {
     match (crate::media::action_script(what, position), host()) {
         // the session's callbacks run on the main thread: the page's URL is asked of that thread, so not from it
         (Some(script), Some(host)) => {
-            if let Err(err) = std::thread::Builder::new().name("media-action".into()).spawn(move || host.tell_app_page(&script)) {
+            if let Err(err) = std::thread::Builder::new()
+                .name("media-action".into())
+                .spawn(move || host.tell_app_page(&script))
+            {
                 log::warn!("Media: the page is not told {what}: {err}");
             }
         }

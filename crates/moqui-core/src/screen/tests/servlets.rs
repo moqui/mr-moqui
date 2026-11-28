@@ -223,7 +223,11 @@ fn a_filter_chain_runs_around_its_servlet() {
 
         let response = serve_at(&world.factory, request("GET", "/chain/fail"), &root);
         assert_eq!(response.status, 500, "{}", response.body_text());
-        assert!(response.body_text().contains("servlet failed"), "{}", response.body_text());
+        assert!(
+            response.body_text().contains("servlet failed"),
+            "{}",
+            response.body_text()
+        );
         assert_eq!(header_value(&response, "X-Inner-After").as_deref(), Some("500"));
         assert_eq!(header_value(&response, "X-Outer-After").as_deref(), Some("500"));
     }
