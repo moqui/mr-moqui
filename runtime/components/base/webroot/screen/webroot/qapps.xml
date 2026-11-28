@@ -31,7 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
         takes the app's push keys and pushes to it are encrypted to them), ack (ackClientPush)}, and what each
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
-        §2.5). A
+        §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
+        app's web request and media relay). A
         transition runs none of the pre-actions below. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
@@ -63,6 +64,10 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.logger.warn(`Client config features not read: ${err && err.message ? err.message : err}`)
                 }
                 if (ec.message.hasError()) { ec.logger.warn(`Client config features: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                // what the server's pages may reach through the app (client-pages): the conf's, never a provider's
+                const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
+                features.webHosts = hostList('web-hosts')
+                features.mediaHosts = hostList('media-hosts')
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>

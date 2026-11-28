@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="demo"/>
                 <xs:element minOccurs="0" ref="acme"/>
                 <xs:element minOccurs="0" ref="client-sync"/>
+                <xs:element minOccurs="0" ref="client-pages"/>
                 <xs:element minOccurs="0" ref="board"/>
                 <xs:element minOccurs="0" ref="chat"/>
                 <xs:element minOccurs="0" ref="channels"/>
@@ -2333,6 +2334,17 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="upload-min-chunk-bytes" type="non-neg-int-expandable" default="262144"/>
             <xs:attribute name="upload-max-count" type="non-neg-int-expandable" default="20"/>
             <xs:attribute name="upload-max-mb" type="non-neg-int-expandable" default="100"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="client-pages">
+        <xs:annotation><xs:documentation>What this server's pages may reach through a client app, published in
+            /qapps/clientConfig (server.features.webHosts and mediaHosts): DNS names, comma or space separated,
+            *.example.com for the subdomains of example.com; empty allows none.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="web-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
+                moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
+                the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="board">

@@ -64,6 +64,11 @@ fn the_server_sync_is_read_from_the_client_config() {
         "features": {"internalSendRef": true, "mailChangesUncovered": ["internal"], "nativePush": {}}}}));
     assert!(boss.internal_send());
     assert_eq!(boss.mail_uncovered, vec!["internal".to_string()]);
+    assert!(boss.web_hosts.is_empty() && boss.media_hosts.is_empty(), "none allows nothing");
+    let hosts = ServerSync::of(&json!({"server": {"clientApi": 4,
+        "features": {"webHosts": ["api.example.com", 7], "mediaHosts": ["*.media.example.com"]}}}));
+    assert_eq!(hosts.web_hosts, vec!["api.example.com".to_string()]);
+    assert_eq!(hosts.media_hosts, vec!["*.media.example.com".to_string()]);
     assert_eq!(ServerSync::default().client_api, 0);
 }
 

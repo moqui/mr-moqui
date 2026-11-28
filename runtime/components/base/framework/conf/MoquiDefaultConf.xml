@@ -59,6 +59,13 @@
     <client-sync mail-change-keep-days="30" request-keep-days="30" upload-expire-hours="24" upload-min-chunk-bytes="262144"
             upload-max-count="20" upload-max-mb="100"/>
 
+    <!-- What this server's pages may reach through a client app (docs/ui/Mobile-Client.md, web requests and media),
+        published in /qapps/clientConfig as server.features.webHosts and mediaHosts; the app takes no host from a page.
+        web-hosts, the hosts of moquiDesktop.webRequest (a page that relays a sandboxed script's API calls); media-hosts,
+        the hosts of the media its pages play through the app's media relay (moquiDesktop.mediaRelay). Each a list of
+        DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
+    <client-pages web-hosts="" media-hosts=""/>
+
     <!-- Chat (docs/interfaces/Chat-Keys.md, plans/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
         of the browsers' crypto devices (@user:name); set it before the first device, as a change makes every device new
         (the Matrix client API, C6a, needs it to be the domain). to-device-retention-days: how long a to-device message

@@ -164,6 +164,12 @@ pub struct ServerSync {
     /// `server.features.placeRef`: Maps' `savePlace` keeps a place once by its `clientRef`, so a place saved offline
     /// may be queued (`map-place`, plans/archive/Maps-Offline.md §2.5).
     pub place_ref: bool,
+    /// `server.features.webHosts`: the hosts a server page may ask the app to reach (the mobile app's
+    /// `moquiDesktop.webRequest`), from the server's `client-pages@web-hosts`; none allows nothing.
+    pub web_hosts: Vec<String>,
+    /// `server.features.mediaHosts`: the hosts of the media a server page plays through the app's media relay
+    /// (`moquiDesktop.mediaRelay`), from `client-pages@media-hosts`.
+    pub media_hosts: Vec<String>,
 }
 
 impl ServerSync {
@@ -175,13 +181,9 @@ impl ServerSync {
             client_api: server_client_api(config),
             internal_send_ref: features["internalSendRef"].as_bool() == Some(true),
             place_ref: features["placeRef"].as_bool() == Some(true),
-            mail_uncovered: features["mailChangesUncovered"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_string)
-                .collect(),
+            mail_uncovered: strings(&features["mailChangesUncovered"]),
+            web_hosts: strings(&features["webHosts"]),
+            media_hosts: strings(&features["mediaHosts"]),
         }
     }
 
@@ -202,6 +204,16 @@ impl ServerSync {
     pub fn place_queue(&self) -> bool {
         self.syncs() && self.place_ref
     }
+}
+
+/// The strings of a JSON list; none for anything else.
+fn strings(list: &serde_json::Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_string)
+        .collect()
 }
 
 /// The server's `clientApi` in its client config, 1 when it sends none.
