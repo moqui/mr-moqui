@@ -79,6 +79,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (!Object.hasOwn(operations, operation)) throw new Error('Unknown conversation operation');
             const row = ec.entity.find('moqui.agent.AgentConversation').condition('conversationId', conversationId).disableAuthz().one();
             if (!row || row.get('userId') !== ec.user.userId) throw new Error('No agent conversation ' + conversationId);
+            // The row names the service this runs, as the caller. Only an admin can write the four *ServiceName fields
+            // today: no service, screen or Agent Code command sets them, and no artifact group grants the entity. A new
+            // path that writes them (an import, an Agent Code engine choice) must check the name against a list of
+            // implementations first, or any owner could run any service through here (docs/security/Attack-Surface-AI.md).
             const [field, nativeService] = operations[operation], service = row.get(field) || nativeService;
             if (service.startsWith('org.moqui.agent.ConversationServices.')) throw new Error('Name an implementation service for ' + field);
             const input = Object.assign({}, context);
