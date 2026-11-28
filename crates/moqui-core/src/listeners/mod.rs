@@ -26,7 +26,9 @@
 //! for `org.moqui.admin.ListenerServices` and the operator socket (§3.6); [`recent`] lists the changes people made
 //! since the server started, for System › Conf › Services and ports (§3.7). [`carried`] names the services carried on
 //! a listener that a switch of their own turns off (SSH's, §3.4, and the web listeners' routes, §3.8), which a change
-//! may name in place of the listener's switch.
+//! may name in place of the listener's switch. `members` carries a change made for every member of the cluster
+//! ([`Change::all_members`], [`receive`]) and writes what this member's listeners are doing on its member row
+//! ([`summary`], RC10).
 
 use std::cell::OnceCell;
 use std::fmt;
@@ -42,11 +44,13 @@ use crate::startup::State;
 
 pub mod carried;
 mod manage;
+mod members;
 pub use carried::{sub_service, SubService, SUB_SERVICES};
 pub use manage::{
     audit_refused, change, origin, recent, rows, subject_of, Actor, Answer, Applied, Change, OwnSetting, RecentChange,
     Refusal, RefusalKind, SettingSet, OWN_SETTINGS, WAYS_IN,
 };
+pub use members::{receive, summary, summary_of, MemberChange, Published, CLUSTER_LISTENER, NONE_ON, SUMMARY_MAX};
 
 /// A listener's switch and the settings that turned it on before it had one (plans/Runtime-Config.md §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

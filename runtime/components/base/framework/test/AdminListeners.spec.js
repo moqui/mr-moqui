@@ -5,7 +5,8 @@
 // listener off needs a reason; leaving no way in over the network (SSH on loopback is none, nor is HTTP moved to loopback,
 // which HTTPS shares), and turning plain HTTP on at a public address with no proxy, are refused until confirmed; endNow
 // is taken; get#Listeners lists a row per switch with where each setting comes from; a service carried on a listener is
-// switched by set#Listener's service (plans/Runtime-Config.md §3.8), its switch alone and with a reason. No listeners run
+// switched by set#Listener's service (plans/Runtime-Config.md §3.8), its switch alone and with a reason; allMembers is
+// refused for the cluster listener and, with no cluster under moqui test, applies here and says so (RC10). No listeners run
 // under moqui test, so a change is kept for their start (persist false here, a process property) and each setting this
 // spec changes is put back by the testkit when it ends.
 // Run: ./moq test framework --spec AdminListeners
@@ -286,5 +287,26 @@ feature("a service carried on a listener is switched by set#Listener's service: 
         recent.from == "on"
         recent.to == "off"
         recent.reason == "spec: DAV off"
+    }
+})
+
+feature("allMembers is refused for the cluster listener; on a server in no cluster it applies here and says it went to no member", {
+    when() {
+        signIn(HOLDER)
+        confirm()
+        const cluster = set({name: "Cluster", enabled: false, reason: "spec: cluster off", allMembers: true})
+        const ssh = set({name: "SSH", enabled: true, allMembers: true})
+        return {cluster, ssh, sshAfter: conf(SSH)}
+    },
+    then({cluster, ssh, sshAfter}) {
+        cluster.reasonCode == "invalid"
+        cluster.errors.includes("allMembers is refused for the cluster listener")
+        // moqui test starts no cluster: published to no member, applied here
+        ssh.errors == ""
+        ssh.enabled == true
+        ssh.publishedTo == 0
+        ssh.changeId == null
+        ssh.noteList.some(note => note.startsWith("Not published to the cluster: this server has not joined a cluster"))
+        sshAfter == "true"
     }
 })

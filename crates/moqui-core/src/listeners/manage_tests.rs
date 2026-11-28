@@ -1253,6 +1253,7 @@ fn the_answer_says_where_each_setting_is_kept_and_when_it_applies() {
             detail: String::new(),
         }]),
         notes: Vec::new(),
+        published: None,
     };
     let json = answer.to_json();
     assert_eq!(json["applied"], "now");
@@ -1321,6 +1322,81 @@ fn a_change_that_affects_the_callers_own_listener_applies_after_its_answer() {
     );
     assert!(!defers(Some("SSH"), &["HTTPS"]), "another listener");
     assert!(!defers(None, &["HTTPS"]), "the operator socket");
+}
+
+const SMTP: &str = "smtp-server@enabled";
+const SMTP_PORT: &str = "smtp-server@listen-port";
+
+/// A change another member published for every member (plans/Runtime-Config.md §3.6, RC10) meets this member's own
+/// guards: one that leaves this member no way in over the network is refused (no member takes `confirmLockout` from
+/// another, `MemberChange::to_change`), and plain HTTP in public unless `confirmPublicHttp` came with it. Its port is not checked
+/// before it is kept, as a person's change here is: a port this member cannot bind is the pass's Failed row, which the
+/// retry tries again. It is audited naming the user, the member it came from and that it came from the cluster, and it
+/// came over none of this member's listeners. SMTP, whose switch no other test here writes.
+#[test]
+fn a_change_from_another_member_meets_this_members_guards_with_the_confirmations_it_carries() {
+    let ec = ExecutionContextFactory::test_context_with_conf(CONF);
+    let member = Actor::Member {
+        member: "M1".to_string(),
+        username: "admin".to_string(),
+    };
+    assert_eq!(member.who(), "admin on member M1 (from the cluster)");
+    assert_eq!(member.origin(), None);
+    let rows = dev_rows();
+    let now = Now {
+        factory: ec.factory(),
+        rows: Some(&rows),
+    };
+    let check = |change: &Change| {
+        let plan = validate(change).unwrap().changed(ec.factory(), false, &[]);
+        let affected = affected(ec.factory(), &plan, now.rows);
+        guard(&now, &plan, change, &affected, &member)
+    };
+    assert_eq!(check(&off("HTTPS")).unwrap_err().kind, RefusalKind::Lockout);
+    let http = change_of("HTTP", true);
+    assert_eq!(check(&http).unwrap_err().kind, RefusalKind::PublicHttp);
+    let confirmed = Change {
+        confirm_public_http: true,
+        ..http
+    };
+    assert_eq!(check(&confirmed), Ok(()));
+
+    let _put_back = PutBack(ec.factory(), SMTP);
+    let _port_back = PutBack(ec.factory(), SMTP_PORT);
+    let stub = Arc::new(Stub {
+        rows: Mutex::new(vec![row_at("SMTP", None)]),
+        busy: vec![2525],
+        ..Stub::default()
+    });
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let smtp = Change {
+        port: Some("2525".to_string()),
+        ..change_of("SMTP", true)
+    };
+    let busy = change(ec.factory(), &smtp, &user(None)).unwrap_err();
+    assert_eq!(busy.kind, RefusalKind::PortBusy, "{}", busy.message);
+    let (answer, lines) = audited(|| change(ec.factory(), &smtp, &member).unwrap());
+    assert_eq!(answer.applied, Applied::Now(Vec::new()));
+    assert_eq!(answer.published, None, "a received change is not published again");
+    assert_eq!(
+        *lock(&stub.asked),
+        [
+            "check SMTP none 2525",
+            "reconcile request by admin on member M1 (from the cluster) [smtp-server@enabled smtp-server@listen-port] \
+             end now []",
+        ]
+    );
+    assert_eq!(
+        lines,
+        [
+            "Listener SMTP changed by admin on member M1 (from the cluster): off (listen-port none) to on (listen-port \
+             2525); reason: \"\"; end now: false; persist: false"
+        ]
+    );
+    assert_eq!(
+        ec.factory().conf_value(SMTP_PORT).map(|found| found.value).as_deref(),
+        Some("2525")
+    );
 }
 
 /// Listing the rows reads a secret a listener names (XMPP's SCRAM decoy key, generated at first use) without making it:

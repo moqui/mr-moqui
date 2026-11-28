@@ -279,12 +279,26 @@ along with this software (see the LICENSE.md file). If not, see
             })
 
             // ---- cluster members: only when there is more than one (the Cluster listener is on for every server) ----
+            // each member's listeners as its row's summary had them at its last heartbeat (plans/Runtime-Config.md 3.6):
+            // "NAME on PORT; NAME failed; ..." or "none on", shown as "NAME PORT · NAME Failed", so a member that missed a
+            // change made for all members stands out; empty before its first heartbeat or from a build without it
+            const LISTENER_WORDS = {on: '', failed: L('Failed'), skipped: L('Skipped')}
+            const listenersText = summary => {
+                const text = String(summary ?? '').trim()
+                if (!text) return DASH
+                if (text === 'none on') return L('Off')
+                return text.split('; ').map(part => {
+                    const found = /^(.+) (on|failed|skipped)(?: ([0-9]+))?$/.exec(part)
+                    return found ? [found[1], LISTENER_WORDS[found[2]], found[3] || ''].filter(piece => piece).join(' ') : part
+                }).join(' · ')
+            }
             clusterRows = read('cluster members', () => {
                 const members = Array.from(ec.entity.find('moqui.server.ClusterMember').limit(50).list())
                 if (members.length < 2) return []
                 return members.map(member => ({instanceId: String(member.instanceId) + (member.instanceId === instanceId ? ' (' + L('this server') + ')' : ''),
                     clusterBaseUrl: member.clusterBaseUrl || DASH,
-                    heartbeatText: member.heartbeat != null ? duration(Date.now() - Number(String(member.heartbeat))) + ' ' + L('ago') : DASH}))
+                    heartbeatText: member.heartbeat != null ? duration(Date.now() - Number(String(member.heartbeat))) + ' ' + L('ago') : DASH,
+                    listenersText: listenersText(member.listenerSummary)}))
             }, [])
 
             // ---- listeners and integrations: failed and skipped first, each with the screen that configures it ----
@@ -514,9 +528,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="instanceId"><default-field title="Instance"><display/></default-field></field>
                                 <field name="clusterBaseUrl"><default-field title="Address"><display/></default-field></field>
                                 <field name="heartbeatText"><default-field title="Last heartbeat"><display/></default-field></field>
+                                <field name="listenersText"><default-field title="Listeners"><display/></default-field></field>
                                 <columns type="mobile">
                                     <column><field-ref name="instanceId"/><field-ref name="clusterBaseUrl"/></column>
-                                    <column><field-ref name="heartbeatText"/></column>
+                                    <column><field-ref name="heartbeatText"/><field-ref name="listenersText"/></column>
                                 </columns>
                             </form-list>
                         </widgets></section>

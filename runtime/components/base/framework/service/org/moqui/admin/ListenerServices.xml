@@ -81,9 +81,28 @@ along with this software (see the LICENSE.md file). If not, see
             except those of the listener the request came over. A change that affects that listener applies a second
             after this answer. A switch has
             no timer: what is turned off stays off until someone turns it on. Logged on moqui.monitor.audit, a refusal
-            too, and as a config annotation on the Monitor charts. Out: name, enabled, applied (now, deferred, no-listeners, failed),
-            message, settingList (each selector, envName, value, previous, kept, outrankedBy, applies, note),
-            outcomeList (each listener's name, action, detail) and noteList.</description>
+            too, and as a config annotation on the Monitor charts. allMembers (plans/Runtime-Config.md 3.6) makes the
+            change on every member of the cluster: once this server's own checks pass (a change refused here goes
+            nowhere) it is published on the cluster topic listener-change, before it is kept and applied here as above.
+            The message carries the selectors and values the change writes (never a secret: none of them is one), the
+            reason, the user, this member's id, the public HTTP and dependents confirmations, persist, endNow, a change id
+            and the time, signed with an HMAC under a key derived from the cluster's shared cluster-member@tls-key. Each
+            other member takes it only well signed, made within the last two minutes, from a live member of its own
+            cluster (the same session key and certificate), once and in order, as a change of itself: it keeps the
+            settings in its own runtime/.env (or until its restart where its environment names one), its registry
+            applies them, and its own guards apply: a change that would leave it no way in over the network is refused
+            there always (confirmLockout holds for this server alone, so locking out every member takes a change on
+            each), and plain HTTP in public or a listener off under what depends on it unless the confirmation came with
+            the change; a port it cannot bind is a Failed listener there, not a refusal. It audits the change or its
+            refusal naming the user (the sending member's claim), the member and that it came from the cluster, and one
+            member's failure is its own. allMembers is refused (invalid) for the cluster listener, for SSH turned off or
+            moved while the cluster's transport is SSH, for an address other than none, every address or loopback (one
+            machine's own), from the operator socket, and on a member with no cluster key to sign with. System Home's
+            members table shows each member's listeners from its next heartbeat. Out: name, enabled,
+            applied (now, deferred, no-listeners, failed), message, settingList (each selector, envName, value, previous,
+            kept, outrankedBy, applies, note), outcomeList (each listener's name, action, detail) and noteList; with
+            allMembers also changeId and publishedTo (the other members of this cluster it was published to, live by
+            their rows, not whether they applied it: 0 on a server in no cluster, which applies it here only).</description>
         <in-parameters>
             <parameter name="name" required="true"/>
             <parameter name="service"/>
@@ -98,6 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="confirmLockout" type="Boolean" default-value="false"/>
             <parameter name="confirmPublicHttp" type="Boolean" default-value="false"/>
             <parameter name="confirmDependents" type="Boolean" default-value="false"/>
+            <parameter name="allMembers" type="Boolean" default-value="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="name"/>
@@ -108,6 +128,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="settingList" type="List"><parameter name="setting" type="Map"/></parameter>
             <parameter name="outcomeList" type="List"><parameter name="outcome" type="Map"/></parameter>
             <parameter name="noteList" type="List"/>
+            <parameter name="changeId"/>
+            <parameter name="publishedTo" type="Integer"/>
             <parameter name="reasonCode"/>
             <parameter name="confirm"/>
         </out-parameters>

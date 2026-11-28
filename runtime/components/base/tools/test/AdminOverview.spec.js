@@ -159,7 +159,8 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
 })
 
 // The System home (plans/archive/Tools-Fancy.md §3), its one render: plain XML widgets, so html alone. `moqui test` serves no
-// requests, so the runtime report has no listeners and the page says so; a server's page has a row for each. john.doe holds
+// requests, so the runtime report has no listeners and the page says so; a server's page has a row for each. Two cluster
+// member rows written for the render show the members table with each member's listener summary. john.doe holds
 // LISTENER_CONTROL (ADMIN_ADV), so the Listeners box has the Services and ports dialog (plans/Runtime-Config.md §3.7), which
 // includes Conf › Services and ports: this is that screen's one html render in the suite, so its checks are here (the
 // services carried on a listener among them), with a change a guard refused kept in the session as its transition keeps
@@ -176,7 +177,25 @@ feature("the System home shows the instance, its listeners or their absence, and
             reason: "spec: incident", persist: true, endNow: true, confirmLockout: true, confirmPublicHttp: false,
             confirmDependents: false, confirm: "confirmDependents", reasonCode: "dependents",
             message: "Turning SSH off ends what depends on it: the edge node's SSH tunnel. Confirm it to turn it off anyway"})
-        const page = render("Home")
+        // two members of a cluster with what their listeners did at their last heartbeat (plans/Runtime-Config.md §3.6,
+        // RC10): the members table names each one's listeners, so one that missed a change made for all members stands out
+        const members = [["SPEC_MEMBER_A", "HTTPS on 8443; SSH on 2222; SMTP on 2525"], ["SPEC_MEMBER_B", "HTTPS on 8443; SSH on 2222; SMTP failed"]]
+        sys(() => {
+            for (const [instanceId, listenerSummary] of members) {
+                const member = ec.entity.makeValue("moqui.server.ClusterMember")
+                member.setFields({instanceId, clusterBaseUrl: "https://" + instanceId.toLowerCase() + ".invalid:8444",
+                    heartbeat: ec.user.nowTimestamp, listenerSummary}, true, null, null)
+                member.createOrUpdate()
+            }
+        })
+        let page
+        try {
+            page = render("Home")
+        } finally {
+            sys(() => {
+                for (const [instanceId] of members) ec.entity.find("moqui.server.ClusterMember").condition("instanceId", instanceId).deleteAll()
+            })
+        }
         return {
             keptAfter: ec.web.sessionAttributes.listenerConfirm ?? null,
             page,
@@ -200,6 +219,11 @@ feature("the System home shows the instance, its listeners or their absence, and
             ? page.output.includes('id="ListenerList_table"') && page.output.includes(">" + listeners[0].name + "<") &&
                 page.output.includes("Conf/ServicesPorts")
             : page.output.includes("This process reported no listeners")
+        // the cluster members, each with its listeners from its row's summary: a port where it is on, the state where not
+        page.output.includes('id="ClusterMemberList_table"')
+        page.output.includes("SPEC_MEMBER_A")
+        page.output.includes("HTTPS 8443 · SSH 2222 · SMTP 2525")
+        page.output.includes("HTTPS 8443 · SSH 2222 · SMTP Failed")
         // the Services and ports button and its dialog: each listener with a switch, its state from the conf (no listeners
         // run here), a control on the HTTPS row, the settings with where each comes from, SSH's services, the recent changes
         listenerControl

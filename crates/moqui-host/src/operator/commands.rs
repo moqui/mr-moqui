@@ -304,6 +304,9 @@ fn listener(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error>
         // the operator socket switches listeners; a carried service is switched from the screen, the service or the conf
         service: None,
         service_value: None,
+        // this server's own way back, with no network: a change for every member is made from a signed-in session
+        // (set#Listener's allMembers), which core refuses from here (plans/Runtime-Config.md §3.6, RC10)
+        all_members: false,
     };
     match moqui_core::listeners::change(&factory, &change, &Actor::Operator { uid }) {
         Ok(answer) => Ok(json!({"ok": true, "answer": answer.to_json()})),
