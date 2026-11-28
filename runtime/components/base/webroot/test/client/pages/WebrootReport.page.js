@@ -895,6 +895,20 @@ test('table footers total all the data and sparkline cells draw their series',as
     assert.equal(report.sparklineCell({name:'trend',cellDisplay:'sparkline'},[1,2]).length,2);assert.equal(report.sparklineCell({name:'sparkline',cellDisplay:'text'},'[1]'),null);assert.equal(report.sparklineValues('[1,"x"]'),null);
     assert.deepEqual(report.footerRows([{name:'n',type:'number',values:[1]}],{totals:{n:7}})[0].values,[7]);
 });
+test('a CalcGrid range shows its numbers as their cells format them in a table, its total and a stat (CG7.2)',async()=>{
+    const frame={fields:[{name:'region',type:'string',values:['EU','US']},{name:'share',type:'number',values:[0.25,0.5],config:{texts:['25%','50%'],decimals:0,unit:'percentunit'}}]};
+    assert.equal(report.cellText(0.5,frame.fields[1],1),'50%');assert.equal(report.cellText(null,frame.fields[1],1),'—');
+    assert.equal(report.format(0.125,{type:'number',unit:'percentunit',decimals:1}),'12.5%');
+    const mount=async panel=>{const target=document.createElement('div');document.body.appendChild(target);const app=Vue.createApp(moqui.qvtComponents['m-report-panel'],{frame,panel});app.mount(target);await Vue.nextTick();return {target,app};};
+    const table=await mount({title:'Shares',visualization:'table',footer:{calculations:['sum']}});
+    try {
+        assert.deepEqual(Array.from(table.target.querySelectorAll('tbody tr')).map(row=>row.children[1].textContent),['25%','50%']);
+        assert.equal(table.target.querySelector('tfoot tr').children[1].textContent,'75%');
+    } finally {table.app.unmount();table.target.remove();}
+    const stat=await mount({title:'Share',visualization:'stat'});
+    try {assert.equal(stat.target.querySelector('.m-report-stat-series .text-h4').textContent,'50%');}
+    finally {stat.app.unmount();stat.target.remove();}
+});
 test('text panels substitute dashboard variables as escaped text',async()=>{
     assert.equal(report.substituteVariables('Orders for ${customer} in $region, ${missing} and $5',{customer:'**Acme** <b>',region:['EU','US']}),'Orders for \\*\\*Acme\\*\\* \\<b\\> in EU, US, ${missing} and $5');
     assert.equal(report.substituteVariables('[x](${url})',{url:'javascript:alert(1)'}),'[x](javascript\\:alert\\(1\\))');

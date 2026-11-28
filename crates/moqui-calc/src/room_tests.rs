@@ -710,3 +710,53 @@ fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now
     );
     assert_eq!(room.model().get_formatted_cell_value(0, 1, 1).unwrap(), "360");
 }
+
+/// plans/IronCalc-DB2.md CG7.2: a range as a frame keeps each number as the cell holds it, with the texts its number
+/// format shows; one plain format for a whole column gives its decimals, and a percent its unit too.
+#[test]
+fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 2)).unwrap();
+    let mut room = lock(&room);
+    let style = |column: i32, height: i32, format: &str| json!({"op": "style", "sheet": 1, "row": 2, "column": column, "width": 1, "height": height, "path": "num_fmt", "value": format});
+    room.edit(
+        "alice",
+        &[
+            json!({"op": "addSheet"}),
+            json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
+            json!({"op": "paste", "sheet": 1, "row": 1, "column": 1, "rows": [
+                ["name", "share", "amount", "plain", "mixed"],
+                ["a", "0.5", "1234.5", "3", "0.25"],
+                ["b", "0.125", "2", "4", "7"],
+            ]}),
+            style(2, 2, "0.0%"),
+            style(3, 2, "#,##0.00"),
+            style(5, 1, "0%"),
+        ],
+    )
+    .unwrap();
+    let frame = room.frame("Summary!A1:E3", 100).unwrap();
+    let field = |name: &str| {
+        frame["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let share = field("share");
+    assert_eq!(share["values"], json!([0.5, 0.125]));
+    assert_eq!(
+        share["config"],
+        json!({"texts": ["50.0%", "12.5%"], "decimals": 1, "unit": "percentunit"})
+    );
+    assert_eq!(
+        field("amount")["config"],
+        json!({"texts": ["1,234.50", "2.00"], "decimals": 2})
+    );
+    // a format on one cell only: its texts, and no decimals for the column
+    assert_eq!(field("mixed")["config"], json!({"texts": ["25%", "7"]}));
+    assert!(field("plain")["config"].is_null(), "the General format adds nothing");
+    assert!(field("name")["config"].is_null());
+}

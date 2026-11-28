@@ -105,6 +105,68 @@ fn user_model(model: Model<'static>) -> UserModel<'static> {
     model
 }
 
+/// How a frame's column of numbers from row `first` down is shown (plans/IronCalc-DB2.md CG7.2): when any of its cells
+/// has a number format, `texts`, each row's text as the engine formats it (null for an empty cell); and when every
+/// number has the same plain format (`0`, `#,##0.00`, `0.0%`), its `decimals` and for a percent the unit
+/// `percentunit` (the value times 100), so a panel's totals and reductions of the column are shown as its cells are.
+/// Nothing for a column in the General format.
+fn number_config(
+    model: &Model<'_>,
+    sheet: u32,
+    column: i32,
+    first: i32,
+    values: &[Json],
+) -> serde_json::Map<String, Json> {
+    let mut config = serde_json::Map::new();
+    let mut formats: Vec<String> = Vec::new();
+    let mut texts = Vec::with_capacity(values.len());
+    for (row, value) in (first..).zip(values) {
+        if value.is_null() {
+            texts.push(Json::Null);
+            continue;
+        }
+        let format = model
+            .get_style_for_cell(sheet, row, column)
+            .map(|style| style.num_fmt)
+            .unwrap_or_default();
+        if !formats.contains(&format) {
+            formats.push(format);
+        }
+        texts.push(
+            model
+                .get_formatted_cell_value(sheet, row, column)
+                .map_or(Json::Null, Json::String),
+        );
+    }
+    if formats
+        .iter()
+        .all(|format| format.is_empty() || format.eq_ignore_ascii_case("general"))
+    {
+        return config;
+    }
+    config.insert("texts".to_string(), Json::Array(texts));
+    if let [format] = formats.as_slice() {
+        if let Some((decimals, percent)) = plain_format(format) {
+            config.insert("decimals".to_string(), json!(decimals));
+            if percent {
+                config.insert("unit".to_string(), json!("percentunit"));
+            }
+        }
+    }
+    config
+}
+
+/// The decimals of a plain number format (`0`, `0.00`, `#,##0.0`, each optionally a percent), and whether it is a
+/// percent; none for any other.
+fn plain_format(format: &str) -> Option<(usize, bool)> {
+    let (body, percent) = format.strip_suffix('%').map_or((format, false), |body| (body, true));
+    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
+    (whole.ends_with('0')
+        && whole.chars().all(|ch| matches!(ch, '#' | ',' | '0'))
+        && fraction.chars().all(|ch| ch == '0'))
+    .then_some((fraction.len(), percent))
+}
+
 /// The milliseconds since `started`.
 fn elapsed_ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
@@ -1404,7 +1466,8 @@ impl Room {
     }
 
     /// A range as a table for a report: its first row the columns' names, each row below a record. Every value is as
-    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows.
+    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows. A column of numbers shown in a
+    /// number format has its texts ([`number_config`]), which a panel shows.
     ///
     /// # Errors
     ///
@@ -1432,7 +1495,16 @@ impl Room {
             let values: Vec<Json> = ((area.row + 1)..=last_row).map(|row| value(row, column)).collect();
             let number =
                 values.iter().any(Json::is_number) && values.iter().all(|value| value.is_number() || value.is_null());
-            fields.push(json!({"name": name, "type": if number { "number" } else { "string" }, "values": values}));
+            let config = if number {
+                number_config(model, area.sheet, column, area.row + 1, &values)
+            } else {
+                serde_json::Map::new()
+            };
+            let mut field = json!({"name": name, "type": if number { "number" } else { "string" }, "values": values});
+            if !config.is_empty() {
+                field["config"] = Json::Object(config);
+            }
+            fields.push(field);
         }
         Ok(json!({ "fields": fields }))
     }

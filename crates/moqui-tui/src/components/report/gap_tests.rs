@@ -435,6 +435,16 @@ fn currency_units_format_as_the_browser_does() {
     );
     assert_eq!(formatted(&json!(5), &field("usd")), "5", "not a currency code");
 }
+/// plans/IronCalc-DB2.md CG7.2: a CalcGrid range's numbers show as their cells' formats do, and a total of them in the
+/// format's decimals and unit.
+#[test]
+fn a_rows_own_text_and_a_percent_unit_format_as_the_browser_does() {
+    let field = json!({"type":"number","texts":["50%", "12.5%"],"decimals":0,"unit":"percentunit"});
+    assert_eq!(formatted_at(&json!(0.5), &field, 0), "50%");
+    assert_eq!(formatted_at(&json!(0.125), &field, 1), "12.5%");
+    assert_eq!(formatted_at(&Value::Null, &field, 0), "—");
+    assert_eq!(formatted(&json!(0.626), &field), "63%");
+}
 #[test]
 fn dashboard_charts_replace_the_table_except_in_table_mode() {
     let props = json!({"dashboard":{"definitionId":"d","panels":{"p":{"title":"By status","visualization":"bar"}}},

@@ -114,8 +114,13 @@ fn currency_text(value: f64, code: &str, decimals: Option<u64>) -> String {
     }
 }
 
-/// [`formatted`] in the row's own unit, when the field has one per row (`units`, from a dataset field's `unitField`).
+/// The row's own text when the field has one per row (`texts`, a CalcGrid range's cells as their number formats show
+/// them), else [`formatted`] in the row's own unit, when the field has one per row (`units`, from a dataset field's
+/// `unitField`).
 fn formatted_at(value: &Value, field: &Value, row: usize) -> String {
+    if let Some(text) = field["texts"][row].as_str().filter(|_| !value.is_null()) {
+        return text.into();
+    }
     match field["units"][row].as_str() {
         Some(unit) => {
             let mut field = field.clone();
@@ -158,6 +163,10 @@ fn formatted(value: &Value, field: &Value) -> String {
             "ms" => " ms",
             "s" => " s",
             "percent" | "%" => "%",
+            "percentunit" => {
+                value *= 100.0;
+                "%"
+            }
             "bytes" => {
                 let units = [" B", " KiB", " MiB", " GiB", " TiB"];
                 let mut at = 0;

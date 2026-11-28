@@ -352,6 +352,11 @@ What a person reads there is set in the authorization data, not in a document. A
   `datasetId: "calcgrid"` and the parameters `definitionId` and `range` (as in a formula, `Summary!A1:D20`; the first
   row names the columns), which the dataset declares, so the panel editors offer the documents and the profiles as
   choices ([A dataset's parameters](Monitoring.md#the-dashboards-app)), and the table, chart and stat panels draw it.
+  A column's values are the cells' own (a number stays a number), and a column of numbers in a number format also
+  carries each cell's text as the format shows it (`config.texts`), which the table and stat panels show, in the
+  browser and the terminal (`50%` for 0.5 in `0%`); when every number of it has one plain format (`0`, `#,##0.00`,
+  `0.0%`) its `decimals` and, for a percent, the unit `percentunit` (the value times 100) format totals and
+  reductions too. A sort or filter of the panel keeps each row's text with its row.
   With `chart` (a chart's id) in place of `range` it answers one of the document's charts as a table: a column
   `Label` of its labels (a point past the last label is labelled by its place, from 1) and a column of numbers for each series, a row for
   each point, with the chart's type and title (`chartType`, `chartTitle`); the bar, line, area and pie panels draw
