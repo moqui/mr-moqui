@@ -478,12 +478,11 @@ pub(crate) fn register_push(core: &Client, dir: &Path, again: Option<&str>) -> b
 /// [`register_push`], and when an account is still not registered, the native code's retry worker scheduled
 /// (`RegisterWorker.kt`, only then: a worker scheduled at every start would start the process again after it ended).
 pub(crate) fn register_or_retry(core: &Client, dir: &Path, again: Option<&str>) {
-    if register_push(core, dir, again) {
-        return;
-    }
-    #[cfg(target_os = "android")]
-    if let Err(err) = crate::android::register_worker_start() {
-        log::warn!("Push: the registration's retry was not scheduled: {err}");
+    if !register_push(core, dir, again) {
+        #[cfg(target_os = "android")]
+        if let Err(err) = crate::android::register_worker_start() {
+            log::warn!("Push: the registration's retry was not scheduled: {err}");
+        }
     }
 }
 
