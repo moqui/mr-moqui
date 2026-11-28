@@ -350,10 +350,22 @@ orders by their part (`OrderPart`, `OrderHeaderAndPart`, `OrderHeaderAndPartSumm
 returns, invoices (`Invoice`, `InvoiceSummary`), payments, parties (`Party`, `PartyDetail`), products, categories and
 stores. It ships with no grant. BOSS grants it to its Sales administrators, managers and readers with
 `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `MANTLE_PRIVATE_CONTACT`, and `CALC_GRID_AUTHOR` to the administrators
-alone; each reaches CalcGrid as an Insights user. Another profile is data in the
-application that owns its entities: the group, its offers, and a grant with its filter sets.
+alone; each reaches CalcGrid as an Insights user. Mantle's **`accounting`** (`10-seed/Accounting.xml`,
+`CALC_PROFILE_ACCOUNTING`): invoices, payments, financial accounts, ledger transactions (with their entries, through
+`AcctgTransAndEntry`) and time periods; beside it the filter set `CALC_NO_PAYROLL`, which keeps a payroll-origin invoice,
+payment or transaction (a person's pay, `PAYROLL_VIEW`'s alone) off the sheet and refuses a view of them without the
+`payrollOrigin` alias (so `InvoiceSummary` is not offered). BOSS grants it to the groups that read the books
+(`BOSS_ACCOUNTING_ADMIN`, `_GL`, `_READ`) with `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and `CALC_NO_PAYROLL`. Mantle's
+**`marketing`** (`10-seed/MarketingAndCommerce.xml`, `CALC_PROFILE_MARKETING`): campaigns, contact lists and market
+segments; beside it `CALC_NO_MAILBOX`, since the organization filters let every mailbox list through to the Inbox's own
+rules. BOSS grants it to `BOSS_MARKETING_ADMIN`, `_ANALYST` and `_READ` with `MANTLE_USER_ORG`, `MANTLE_ACTIVE_ORG` and
+`CALC_NO_MAILBOX`. The administrators of each author documents, and each reaches CalcGrid as an Insights user. Another
+profile is data in the application that owns its entities: the group, its offers, and a grant with its filter sets.
 
-Specs: `mr-mantle/test/order/CalcGridSales.spec.js` (the profile's rules: own organization only, an entity not
+Specs: `mr-mantle/test/account/CalcGridAccounting.spec.js` and `test/marketing/CalcGridMarketing.spec.js` (each
+organization's own rows, no payroll invoice, no other organization's mailbox, an entity not offered),
+`tools/test/CalcGridDataset.spec.js` (a dataset's sheet under a profile, two readers' row filters and rooms, a service
+dataset and one not offered refused), `mr-mantle/test/order/CalcGridSales.spec.js` (the profile's rules: own organization only, an entity not
 offered, one no filter applies to, no organization, an author and a viewer, a shared document, the scope a scheduled
 export may go to, two organizations editing one document, an author's uploaded workbook), `tools/test/CalcGrid.spec.js`
 (the Dashboards screen, the edit log, undo and discard, a scheduled export, the dataset's parameters, a chart panel, an
