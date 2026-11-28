@@ -112,3 +112,19 @@ feature("a client setting is checked against the schema, and a server setting ne
         read.result.settings.appearanceContrast == 100
     }
 })
+
+feature("while the /agentws switch is off the services refuse, though the user holds AgentCodeUse", {
+    when() {
+        return withConf("webapp-list/webapp[webroot]/endpoint[/agentws]@enabled", "false", () => ({
+            snapshot: as(OWNER, "org.moqui.code.ShellServices.get#ShellSnapshot", {}),
+            settings: as(OWNER, SET + "get#Settings", {kind: "client"}),
+            descriptor: as(OWNER, "org.moqui.code.ShellServices.get#Descriptor", {}),
+        }))
+    },
+    then({snapshot, settings, descriptor}) {
+        snapshot.errors.includes("Agent Code is off")
+        snapshot.result.snapshot == null
+        settings.errors.includes("Agent Code is off")
+        descriptor.errors.includes("Agent Code is off")
+    }
+})

@@ -671,9 +671,10 @@
             <!-- The browser terminal: the terminal client on the /termws WebSocket, opened from the account menu's Terminal
                 UI (/qapps/Terminal) by any signed in user; enabled="false" turns the socket and the menu item off. -->
             <endpoint path="/termws" enabled="true"/>
-            <!-- Agent Code (plans/agent-code): the /agentws socket and GET /.well-known/moqui/agent-code. enabled: true,
-                false, or dev (on a dev instance only, the default until the app is finished). Each user still needs
-                AgentCodeUse. -->
+            <!-- Agent Code (plans/agent-code): the one switch of all of it. While it is on, the /agentws socket and GET
+                /.well-known/moqui/agent-code are mounted; while it is off they are 404 and the org.moqui.code services
+                refuse. enabled: true, false, or dev (on a dev instance only, the default until the app is finished); a
+                change waits for a restart. Each user still needs AgentCodeUse. -->
             <endpoint path="/agentws" enabled="dev"/>
 
             <!-- Default response headers, for override keyed on type+name -->

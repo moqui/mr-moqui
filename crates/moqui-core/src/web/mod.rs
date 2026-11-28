@@ -71,6 +71,7 @@ pub fn http_url_port(raw: &str) -> String {
 }
 
 pub mod address;
+pub mod endpoint;
 pub mod error_info;
 #[cfg(test)]
 mod misconfig;

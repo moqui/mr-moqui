@@ -334,8 +334,11 @@ pub(crate) async fn listen(
     // default).
     #[cfg(feature = "code")]
     let app = if agentws {
-        app.route("/agentws", get(crate::agentws::upgrade).connect(crate::agentws::upgrade))
-            .route("/.well-known/moqui/agent-code", get(crate::agentws::descriptor))
+        app.route(
+            "/agentws",
+            get(crate::agentws::upgrade).connect(crate::agentws::upgrade),
+        )
+        .route("/.well-known/moqui/agent-code", get(crate::agentws::descriptor))
     } else {
         app
     };
@@ -1916,9 +1919,10 @@ fn pool_stats(factory: &ExecutionContextFactory) -> Option<PoolStats> {
     Some(transactions.stats())
 }
 
-/// False only when the `webroot` webapp's `endpoint` at `path` has `enabled="false"`.
+/// Whether the `webroot` webapp's `endpoint` at `path` is on: `enabled` `true` (the default), `false`, or `dev`; any
+/// other value is an error and off (`moqui_core::web::endpoint`).
 fn endpoint_enabled(factory: &ExecutionContextFactory, path: &str) -> bool {
-    factory.webapp_child_setting("webroot", &format!("endpoint {path}"), "enabled") != "false"
+    moqui_core::web::endpoint::endpoint_on(factory, path, "true")
 }
 
 /// True when `ip` is in `configured` (the webapp's `status-ips`, comma-separated) or is a [`crate::local_peer`]: any in

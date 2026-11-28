@@ -21,10 +21,10 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
+use moqui_db::sql::Condition;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::json::{from_json, to_json};
 use moqui_lib::object::Value;
-use moqui_db::sql::Condition;
 
 use crate::support::{add_error, current_user, has_permission, now_millis, out, stamp, text, Parameters};
 use crate::{command, effect, environment, settings, shell, ADMIN_PERMISSION, USE_PERMISSION};
@@ -41,8 +41,12 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, clean_feed)
 }
 
-/// The current user when they hold `permission`; else an error on the context and `None`.
+/// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
 fn user_with(permission: &str) -> Option<String> {
+    if !crate::switched_on() {
+        add_error(crate::OFF_MESSAGE);
+        return None;
+    }
     let Some(user_id) = current_user() else {
         add_error("Agent Code needs a logged-in user");
         return None;
@@ -117,7 +121,11 @@ fn get_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// and policies need `AgentCodeAdmin`.
 fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let kind = text(parameters, "kind").unwrap_or_else(|| "client".into());
-    let permission = if kind == "client" { USE_PERMISSION } else { ADMIN_PERMISSION };
+    let permission = if kind == "client" {
+        USE_PERMISSION
+    } else {
+        ADMIN_PERMISSION
+    };
     let Some(user_id) = user_with(permission) else {
         return Ok(BTreeMap::new());
     };
@@ -138,7 +146,9 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
             Ok(())
         }),
-        other => Err(LibError::new(format!("{other} is not a settings kind: client, server or policy"))),
+        other => Err(LibError::new(format!(
+            "{other} is not a settings kind: client, server or policy"
+        ))),
     };
     if let Err(err) = written {
         add_error(err.to_string());
@@ -146,8 +156,12 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(BTreeMap::new())
 }
 
-/// `EnvironmentServices.get#Descriptor`: the descriptor of the well-known route (no user data).
+/// `ShellServices.get#Descriptor`: the descriptor of the well-known route (no user data).
 fn get_descriptor(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !crate::switched_on() {
+        add_error(crate::OFF_MESSAGE);
+        return Ok(BTreeMap::new());
+    }
     let descriptor = environment::descriptor(facade, &runtime_dir())?;
     Ok(out([("descriptor", from_json(&descriptor))]))
 }

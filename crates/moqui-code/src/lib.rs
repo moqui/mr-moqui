@@ -43,6 +43,27 @@ pub const HOST_PERMISSION: &str = "AgentCodeHost";
 /// The permission to change the environment: provider instances, policies, server settings, diagnostics.
 pub const ADMIN_PERMISSION: &str = "AgentCodeAdmin";
 
+/// The endpoint whose `enabled` is the one switch of Agent Code (plans/agent-code/14-Security.md section 1).
+pub const ENDPOINT: &str = "/agentws";
+
+/// Whether Agent Code is on for `factory`: the webroot's `/agentws` endpoint `enabled` is `true`, or `dev` (the
+/// default) on a dev instance. The socket and the descriptor are mounted only while it is on, and every
+/// remote-callable `org.moqui.code` service refuses while it is off, so the REST resources and MCP tools built on them
+/// are off with it.
+#[must_use]
+pub fn enabled_on(factory: &moqui_core::context::ExecutionContextFactory) -> bool {
+    moqui_core::web::endpoint::endpoint_on(factory, ENDPOINT, "dev")
+}
+
+/// [`enabled_on`] for the current execution context's factory; off with no context.
+#[must_use]
+pub fn switched_on() -> bool {
+    moqui_core::context::ExecutionContext::with_current(|ec| enabled_on(ec.factory())).unwrap_or(false)
+}
+
+/// The refusal while [`switched_on`] is false.
+pub const OFF_MESSAGE: &str = "Agent Code is off on this instance (the webroot endpoint /agentws)";
+
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
         features: &["code"],

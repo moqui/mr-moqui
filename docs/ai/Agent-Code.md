@@ -11,7 +11,10 @@ crate [crates/moqui-code](../../crates/moqui-code), and the socket in `crates/mo
 
 ## Turn it on
 
-The socket and the descriptor are on where the `/agentws` endpoint of the webroot webapp is on:
+The `/agentws` endpoint of the webroot webapp is the one switch of Agent Code: while it is on, the socket and the
+descriptor are mounted; while it is off, they are 404 and every `org.moqui.code` service a client can call refuses
+("Agent Code is off on this instance"), so the REST resources and MCP tools built on those services are off too
+(`moqui_code::switched_on`). A change waits for a restart.
 
 ```xml
 <webapp name="webroot">
@@ -23,7 +26,8 @@ The socket and the descriptor are on where the `/agentws` endpoint of the webroo
 |---|---|
 | `dev` (default) | On only on a dev instance (`<instance purpose="dev"/>`) |
 | `true` | On |
-| `false` | Off; `/agentws` and the descriptor are 404 |
+| `false` | Off; `/agentws` and the descriptor are 404, and the services refuse |
+| anything else | An error in the log, and off |
 
 Give each user a group:
 

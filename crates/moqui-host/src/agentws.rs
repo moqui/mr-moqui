@@ -53,14 +53,10 @@ type CoreError = moqui_core::context::Error;
 /// How often the sign-in is checked for a logout.
 const SESSION_CHECK: Duration = Duration::from_secs(60);
 
-/// Whether the socket is on: the endpoint's `enabled`, where `dev` (and no value) means on a dev instance only.
+/// Whether the socket is on: the endpoint's `enabled`, where `dev` (and no value) means on a dev instance only
+/// ([`moqui_code::switched_on`] reads the same for the services).
 pub(crate) fn enabled(factory: &ExecutionContextFactory) -> bool {
-    let value = factory.webapp_child_setting("webroot", "endpoint /agentws", "enabled");
-    match value.trim() {
-        "true" => true,
-        "false" => false,
-        _ => moqui_core::devtools::is_dev_instance(),
-    }
+    moqui_code::enabled_on(factory)
 }
 
 /// The open sockets of each user on this node.

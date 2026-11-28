@@ -714,7 +714,10 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="enabled" type="boolean-expandable" default="true"/>
+                        <xs:attribute name="enabled" type="endpoint-enabled" default="true"><xs:annotation><xs:documentation>
+                            true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
+                            section 1). Any other value is logged as an error and the endpoint is off. A change waits for a
+                            restart.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
