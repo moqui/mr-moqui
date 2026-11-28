@@ -36,6 +36,44 @@ val appId = buildEnv("MOQUI_ANDROID_APP_ID") ?: "org.moqui.mobile"
 val appLabel = buildEnv("MOQUI_ANDROID_APP_LABEL")
 val appRes = buildEnv("MOQUI_ANDROID_RES")
 
+// The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
+// host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
+// them ("Open with") and as a share target for text that holds one ("Share"); the link goes to the server page
+// (src/links.rs, which takes the same list at compile time). src/main's manifest names none: the build makes the
+// manifest with the filters (linksManifest) and merges it.
+val hostName = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+val linkHosts = (buildEnv("MOQUI_ANDROID_LINK_HOSTS") ?: "").split(',').map { it.trim().lowercase() }
+    .filter { it.isNotEmpty() }.distinct()
+linkHosts.forEach { require(hostName.matches(it)) { "MOQUI_ANDROID_LINK_HOSTS: not a host name: $it" } }
+val linksManifest = layout.buildDirectory.file("generated/moqui-links/AndroidManifest.xml").get().asFile
+if (linkHosts.isNotEmpty()) {
+    linksManifest.parentFile.mkdirs()
+    val hosts = linkHosts.joinToString("\n") { "                <data android:host=\"$it\" />" }
+    linksManifest.writeText(
+        """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="org.moqui.mobile.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+$hosts
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
+    )
+}
+
 android {
     if (releaseKeystore != null) {
         signingConfigs {
@@ -60,6 +98,8 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
+        // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
+        buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:
         // docs/ui/Mobile-Client.md#tests)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -109,10 +149,11 @@ android {
     }
 }
 
-// src/fcm's manifest (PushService) merged only with Firebase.
+// src/fcm's manifest (PushService) merged only with Firebase, and the links' only with link hosts.
 androidComponents {
     onVariants { variant ->
         if (fcm) variant.sources.manifests.addStaticManifestFile("src/fcm/AndroidManifest.xml")
+        if (linkHosts.isNotEmpty()) variant.sources.manifests.addStaticManifestFile(linksManifest.path)
     }
 }
 

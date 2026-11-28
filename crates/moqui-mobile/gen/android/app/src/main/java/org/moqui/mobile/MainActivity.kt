@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -98,6 +99,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     ActivityEnd.started()
     replayed(intent)
+    shared(intent)
     // a call answered on the ring screen: the app shows over the lock screen until the call is over
     showOverLock(CallManager.ownsLink(intent?.data))
     enableEdgeToEdge()
@@ -128,6 +130,7 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     replayed(intent)
+    shared(intent)
     if (CallManager.ownsLink(intent.data)) showOverLock(true)
     super.onNewIntent(intent)
   }
@@ -144,6 +147,20 @@ class MainActivity : TauriActivity() {
     }
     // a number from the phone's dialer came: its notification, if one was shown, goes
     if (data.scheme == "org.moqui.mobile" && data.path == "/dial") DialAccount.handedOver(this)
+  }
+
+  /** Text shared to the app (a build with link hosts, README "Links to the app"): its first link to one of the hosts
+   *  goes on as the link opened (VIEW), before tao reads the intent; other text is not taken. */
+  private fun shared(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND || BuildConfig.LINK_HOSTS.isEmpty()) return
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
+    val link = SharedLinks.first(text, BuildConfig.LINK_HOSTS)
+    intent.action = if (link != null) Intent.ACTION_VIEW else Intent.ACTION_MAIN
+    intent.data = link?.let { Uri.parse(it) }
+    intent.removeExtra(Intent.EXTRA_TEXT)
+    // a sender's preview (a content: image in the clip or the stream) is not a link of the app's
+    intent.clipData = null
+    intent.removeExtra(Intent.EXTRA_STREAM)
   }
 
   override fun onResume() {

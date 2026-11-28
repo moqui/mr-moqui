@@ -711,6 +711,22 @@ pub(crate) fn page_server(host: Option<&str>) -> Result<(), String> {
     })
 }
 
+/// The orientation of the page's next fullscreen (`RustWebChromeClient.fullscreenOrientation`, wry's patch):
+/// `portrait`, `landscape` or `auto`.
+pub(crate) fn fullscreen_orientation(orientation: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.RustWebChromeClient"))?;
+        let orientation = env.new_string(orientation)?;
+        env.call_static_method(
+            &class,
+            jni_str!("fullscreenOrientation"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&orientation)],
+        )?;
+        Ok(())
+    })
+}
+
 /// The phone's model (`android.os.Build.MODEL`), for its name in the user's device list.
 pub(crate) fn device_model() -> Result<String, String> {
     with_context(|env, _| {

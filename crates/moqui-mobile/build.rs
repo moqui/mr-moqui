@@ -97,12 +97,16 @@ const COMMANDS: &[&str] = &[
     "location_share_status",
     "web_request",
     "media_session",
+    "fullscreen_orientation",
+    "opened_links",
 ];
 
 fn main() {
     let staged = Path::new("../../target/mobile-shell");
     println!("cargo:rerun-if-changed=../../target/mobile-shell");
     println!("cargo:rerun-if-env-changed=MOQUI_CLIENT_CONF");
+    // the web hosts whose links the build opens (src/links.rs takes them with option_env!)
+    println!("cargo:rerun-if-env-changed=MOQUI_ANDROID_LINK_HOSTS");
     let conf = std::env::var("MOQUI_CLIENT_CONF")
         .ok()
         .filter(|path| !path.trim().is_empty());

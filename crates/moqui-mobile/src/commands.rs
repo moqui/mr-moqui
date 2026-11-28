@@ -859,6 +859,46 @@ pub(crate) fn media_session(
     }
 }
 
+/// The orientation of the page's next fullscreen (`moquiDesktop.fullscreenOrientation`): `portrait`, `landscape` (the
+/// default) or `auto` (the orientation before). The page asks before it calls requestFullscreen; the fullscreen view
+/// takes it as it shows, or at once when one shows. It holds until the fullscreen ends. The main webview only, not a
+/// frame.
+#[tauri::command(async)]
+pub(crate) fn fullscreen_orientation(webview: tauri::Webview, orientation: String) -> Result<(), String> {
+    if webview.label() != crate::host::MAIN {
+        return Err("Not the app's page".to_string());
+    }
+    let orientation = orientation_of(&orientation)?;
+    #[cfg(target_os = "android")]
+    return crate::android::fullscreen_orientation(orientation);
+    #[cfg(not(target_os = "android"))]
+    {
+        log::debug!("Fullscreen orientation {orientation} (no orientation here)");
+        Ok(())
+    }
+}
+
+/// The web links opened with the app that the page has not opened yet (src/links.rs, `moquiDesktop.links`), oldest
+/// first, once the ones in `done` (the page opened them) are gone. A server page in the main webview only.
+#[tauri::command(async)]
+pub(crate) fn opened_links(webview: tauri::Webview, done: Option<Vec<String>>) -> Result<Vec<String>, String> {
+    let page = webview.url().map_err(|err| err.to_string())?;
+    if webview.label() != crate::host::MAIN || page.origin().ascii_serialization() != moqui_client_tauri::APP_ORIGIN {
+        return Err("Not a server page".to_string());
+    }
+    Ok(crate::links::kept(&done.unwrap_or_default()))
+}
+
+/// A fullscreen orientation the page may ask for, or an error.
+pub(crate) fn orientation_of(given: &str) -> Result<&'static str, String> {
+    match given.trim() {
+        "portrait" => Ok("portrait"),
+        "landscape" => Ok("landscape"),
+        "auto" => Ok("auto"),
+        other => Err(format!("Not a fullscreen orientation: {}", clip(other, 20))),
+    }
+}
+
 /// The shell's page, or an error: the screen share is the call's, which the shell owns.
 fn require_shell(app: &AppHandle, webview: &tauri::Webview, nonce: Option<&str>) -> Result<(), String> {
     let host = host(app)?;

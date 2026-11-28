@@ -77,6 +77,7 @@ name and icon, installs beside the main app. Set these when you build:
 | `MOQUI_ANDROID_APP_ID` | the Android `applicationId` (default `org.moqui.mobile`) |
 | `MOQUI_ANDROID_APP_LABEL` | the name under the icon and in the task list (default the `app_name` string) |
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
+| `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
 
 ```sh
 cat > ~/feed-conf.xml <<'XML'
@@ -91,6 +92,19 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 - Both apps take the `org.moqui.mobile:` links (SSO, rooms, calls), so Android can ask which app opens one.
 - Native push needs the new package id in `google-services.json`. Push registration still names `org.moqui.mobile`.
 - `./moq android dev` starts `org.moqui.mobile`, so use `build` and `adb install` for the other app.
+
+### Links to the app
+
+A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) takes web links to those hosts:
+
+- Android offers the app for an http or https link to one of them ("Open with"), and as a share target for text.
+- A shared text's first link to one of the hosts opens; text without one opens only the app.
+- The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
+  gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
+- The page opens the link itself. The app checks only the scheme (http or https), the host (exactly one of the list),
+  the port and that the link has no user or password.
+
+Without the variable, the app has no such filter and takes no web link.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.
 
 ## Test
