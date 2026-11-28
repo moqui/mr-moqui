@@ -22,12 +22,12 @@ One workspace, one `src/` tree per crate. The cut and its reasons are in
 [Crate-Split](../../plans/archive/Crate-Split.md). Dependencies point one way:
 
 ```
-moqui (bin) → moqui-host → moqui-llm, moqui-git, moqui-mail, moqui-tui, moqui-calc, moqui-maps (optional features), moqui-report, moqui-collab, moqui-tools, moqui-dav, moqui-devkit, moqui-embedded
+moqui (bin) → moqui-host → moqui-llm, moqui-code, moqui-git, moqui-mail, moqui-tui, moqui-calc, moqui-maps (optional features), moqui-report, moqui-collab, moqui-tools, moqui-dav, moqui-devkit, moqui-embedded
               moqui-host → moqui-drivers → moqui-core
               moqui-host → moqui-core → moqui-entity → moqui-db → moqui-lib
 moqui-llm → moqui-devkit
 moqui-calc → moqui-tools
-moqui-llm, moqui-git, moqui-mail, moqui-report, moqui-collab, moqui-tools, moqui-dav, moqui-devkit, moqui-maps → moqui-core
+moqui-llm, moqui-code, moqui-git, moqui-mail, moqui-report, moqui-collab, moqui-tools, moqui-dav, moqui-devkit, moqui-maps → moqui-core
 moqui-browser → moqui-core (default-features = false), moqui-report, moqui-dav
 moqui-client → moqui-lib
 ```
@@ -39,6 +39,7 @@ moqui-client → moqui-lib
 | `moqui-entity` | The entity facade, the transaction manager and the `DbDriver` port. No ExecutionContext: what it needs of the thread's context (the user, authorization, scripts, services, entity ECA rules) it calls through `moqui_entity::hooks`, which core fills. Core re-exports it at `moqui_core::entity`, `transaction`, `driver` and `context::Error`; code above core uses those paths. |
 | `moqui-core` | The framework: the ExecutionContext and facades, screens, services, scripts. Synchronous, on `std::thread`. |
 | `moqui-llm` | The agent runtime and model providers. Core reaches it only through the hook traits in `moqui_core::llm_hooks`, so an edit here does not rebuild the framework. |
+| `moqui-code` | Agent Code ([Agent-Code](../ai/Agent-Code.md)): the command pipeline and its receipts, the change feed, the effect worker, the settings, the scopes, the environment descriptor and the `/agentws` frame protocol, with no transport (the socket is the host's `agentws.rs`, since only `moqui-host` uses Tokio and axum). A framework crate, as `moqui-git`; the host links it under its `code` feature, in every package. |
 | `moqui-git` | `git://` locations, `org.moqui.git.GitServices` and the git server, on gitoxide. A framework crate: core reaches it only through its `moqui_core::extension` entry ([Crate-Split](../../plans/archive/Crate-Split.md)). |
 | `moqui-mail` | The email services: outbound SMTP and, under its `imap` feature, IMAP and POP3, the mail client's sync, IDLE, import and OAuth sign-in, and the delivery of mail the host's SMTP listener received. A framework crate, as `moqui-git`. |
 | `moqui-report` | Reports, dashboards and their alerts and annotations, scheduled report delivery and the monitoring sources' ingest keys. A framework crate, as `moqui-git`, linked in every build and in the browser. |
