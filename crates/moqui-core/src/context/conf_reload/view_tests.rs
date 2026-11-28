@@ -225,3 +225,26 @@ fn the_view_names_each_attributes_environment_name_and_what_set_it() {
     assert_eq!(attr(ssh, "host-key").value, MASKED);
     assert!(attr(webapp, "name").set_by.is_none());
 }
+
+/// What last set an attribute: the default conf, a component's or the runtime conf, else a `runtime/.env` name over
+/// them all (Monitor › Settings tells the shipped value by it).
+#[test]
+fn the_setters_name_the_file_or_environment_name_that_set_each_value() {
+    let held = files();
+    let env_file = held._runtime.path().join(".env");
+    std::fs::write(&env_file, "moqui_conf__smtp_server__enabled=true\n").unwrap();
+    let setters = Setters::merge(&held.files, &env_file).unwrap();
+    let set_in = |selector: &str| setters.set_in(&AttrPath::parse(selector).unwrap());
+    assert_eq!(set_in("smtp-server@password"), Some(SetIn::File(ConfRole::Default)));
+    assert_eq!(
+        set_in("webapp-list/webapp[webroot]/session-config@timeout"),
+        Some(SetIn::File(ConfRole::Component("app".to_string())))
+    );
+    assert_eq!(set_in("instance@purpose"), Some(SetIn::File(ConfRole::Runtime)));
+    match set_in("smtp-server@enabled") {
+        Some(SetIn::Name(set_by)) => assert_eq!(set_by.source, "runtime/.env"),
+        other => panic!("smtp-server@enabled set by {other:?}"),
+    }
+    assert_eq!(set_in("instance@nonesuch"), None);
+    assert_eq!(set_in("nonesuch@enabled"), None);
+}

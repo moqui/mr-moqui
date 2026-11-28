@@ -18,10 +18,12 @@
 
 use std::sync::OnceLock;
 
+use moqui_lib::node::path::AttrPath;
 use moqui_lib::node::MNode;
 
 use super::log_filter::{self, Console};
-use crate::context::ExecutionContextFactory;
+use crate::context::conf_reload::view::{SetIn, Setters};
+use crate::context::{ConfRole, ExecutionContextFactory};
 
 /// The box a setting shows in on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,8 +376,9 @@ pub fn lookup(key: &str) -> Result<Entry, String> {
 /// Where an on-disk value comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    /// A conf file other than the default conf, `runtime/.env` or an environment name sets it.
     Conf,
-    /// The attribute is absent.
+    /// The shipped value: the attribute is absent, or only the default conf (`MoquiDefaultConf.xml`) sets it.
     Default,
     Env,
     /// Fixed when the process started (the console).
@@ -396,8 +399,10 @@ impl Source {
     }
 }
 
-/// The on-disk value of `entry` and where it comes from.
-pub fn on_disk(factory: &ExecutionContextFactory, entry: &Entry) -> (String, Source) {
+/// The on-disk value of `entry` and where it comes from. `setters` tells a value only the default conf sets from one
+/// that another conf file or an environment name sets; without it (only the value is wanted, or the conf files did not
+/// merge) a value the conf has is [`Source::Conf`].
+pub fn on_disk(factory: &ExecutionContextFactory, entry: &Entry, setters: Option<&Setters>) -> (String, Source) {
     if target_of(&entry.key).is_some() {
         return (String::new(), Source::None);
     }
@@ -428,13 +433,25 @@ pub fn on_disk(factory: &ExecutionContextFactory, entry: &Entry) -> (String, Sou
                     if value.is_empty() {
                         (entry.default.to_string(), Source::Default)
                     } else {
-                        (value, Source::Conf)
+                        (value, conf_source(setters, key))
                     }
                 }
-                Applies::Telemetry => telemetry_on_disk(factory, entry, path, attr),
+                Applies::Telemetry => telemetry_on_disk(factory, entry, path, attr, setters),
                 Applies::Logging => (String::new(), Source::None),
             }
         }
+    }
+}
+
+/// Where a value the running conf has comes from: [`Source::Default`] when the default conf is the last conf file to
+/// set it and no environment name does, else [`Source::Conf`].
+fn conf_source(setters: Option<&Setters>, key: &str) -> Source {
+    let set_in = setters
+        .zip(AttrPath::parse(key).ok())
+        .and_then(|(setters, path)| setters.set_in(&path));
+    match set_in {
+        Some(SetIn::File(ConfRole::Default)) => Source::Default,
+        _ => Source::Conf,
     }
 }
 
@@ -451,8 +468,15 @@ pub(crate) fn split_selector(path: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// A telemetry setting's value from the config the factory started with, and whether the conf names it.
-fn telemetry_on_disk(factory: &ExecutionContextFactory, entry: &Entry, path: &str, attr: &str) -> (String, Source) {
+/// A telemetry setting's value from the config the factory started with, and where it comes from when the conf names it
+/// ([`conf_source`]).
+fn telemetry_on_disk(
+    factory: &ExecutionContextFactory,
+    entry: &Entry,
+    path: &str,
+    attr: &str,
+    setters: Option<&Setters>,
+) -> (String, Source) {
     let telemetry = crate::telemetry::for_factory(factory);
     let config = telemetry.config();
     let (base, selector) = split_selector(path);
@@ -493,7 +517,12 @@ fn telemetry_on_disk(factory: &ExecutionContextFactory, entry: &Entry, path: &st
     } else {
         value
     };
-    (value, if named { Source::Conf } else { Source::Default })
+    let source = if named {
+        conf_source(setters, &entry.key)
+    } else {
+        Source::Default
+    };
+    (value, source)
 }
 
 /// Whether the merged conf has a non-empty `attr` on the element at `base` (below the root), selected by its `type`

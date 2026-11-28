@@ -32,7 +32,7 @@ use crate::context::conf_env::{compare_key, Override};
 use crate::context::conf_schema;
 use crate::context::conf_schema::{Class, Key, Unit, CATALOG, UNKNOWN};
 use crate::context::{Error, ExecutionContextFactory};
-use moqui_lib::node::path::AttrPath;
+use moqui_lib::node::path::{resolve, AttrPath};
 
 /// The text shown for a value that is not shown.
 pub const MASKED: &str = "••••••";
@@ -87,7 +87,7 @@ pub struct ViewAttr {
 }
 
 /// An environment name that set an attribute over the conf files (plans/archive/Conf-Paths.md §3).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetBy {
     /// The name as given.
@@ -357,6 +357,64 @@ struct Walk<'a> {
     changes: &'a [ConfChange],
     /// The attributes an environment name set, by [`compare_key`].
     set_by: HashMap<String, SetBy>,
+}
+
+/// What last set an attribute of the merged conf files ([`Setters::set_in`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetIn {
+    /// A conf file, by its role.
+    File(ConfRole),
+    /// An environment name, over every conf file.
+    Name(SetBy),
+}
+
+/// The conf files merged again with what set each value, for a caller that asks of a few attributes (Monitor ›
+/// Settings): the merge of [`view`], without its walk of the whole tree or its preview against the running conf.
+pub struct Setters {
+    merged: MNode,
+    /// The role of each conf file, by its location.
+    roles: HashMap<String, ConfRole>,
+    set_by: HashMap<String, SetBy>,
+}
+
+impl Setters {
+    /// The conf files of `factory` merged as [`view`] merges them, with `runtime/.env` and the environment's names.
+    ///
+    /// # Errors
+    ///
+    /// When the runtime conf named is missing, or a conf file does not parse.
+    pub fn of(factory: &ExecutionContextFactory) -> Result<Self, Error> {
+        Self::merge(&files(factory)?, &factory.runtime_dir().join(".env"))
+    }
+
+    /// `files` merged with the names of `env_file` (a runtime's `runtime/.env`) and of the environment.
+    ///
+    /// # Errors
+    ///
+    /// When a conf file does not parse.
+    pub fn merge(files: &[ConfFile], env_file: &Path) -> Result<Self, Error> {
+        let (merged, overrides) = with_merge_sources(|| merge_files_with(files, None, Some(env_file)))?;
+        Ok(Self {
+            merged,
+            roles: files.iter().map(|file| (file.location(), file.role.clone())).collect(),
+            set_by: set_by_of(&overrides),
+        })
+    }
+
+    /// What last set the attribute at `path`: an environment name, else the last conf file that has it; `None` when
+    /// neither has it.
+    #[must_use]
+    pub fn set_in(&self, path: &AttrPath) -> Option<SetIn> {
+        if let Some(set_by) = self.set_by.get(&compare_key(path)) {
+            return Some(SetIn::Name(set_by.clone()));
+        }
+        let target = resolve(&self.merged, path, &conf_schema::keying, false).ok()?;
+        if !target.attribute_existed {
+            return None;
+        }
+        let source = target.node.attribute_source(&target.attribute)?;
+        self.roles.get(source.location.as_ref()).cloned().map(SetIn::File)
+    }
 }
 
 /// The attributes `overrides` set, by [`compare_key`] of their path.
