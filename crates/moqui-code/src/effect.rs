@@ -153,7 +153,10 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
         .disable_authz()
         .list()?;
     let mut claimed = Vec::new();
-    for row in due(rows.values(), now).into_iter().take(usize::try_from(CLAIM_LIMIT).unwrap_or(50)) {
+    for row in due(rows.values(), now)
+        .into_iter()
+        .take(usize::try_from(CLAIM_LIMIT).unwrap_or(50))
+    {
         let effect_id = text_of(row, "effectId").unwrap_or_default();
         let status = text_of(row, "statusId").unwrap_or_default();
         let attempt = int_of(row, "attemptCount").unwrap_or(0) + 1;
@@ -201,7 +204,10 @@ fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(
             let status = if effect.attempt >= MAX_ATTEMPTS { FAILED } else { QUEUED };
             fields.push(("statusId".to_string(), Value::string(status)));
             fields.push(("lastErrorText".to_string(), Value::string(text)));
-            fields.push(("nextAttemptDate".to_string(), stamp(now + backoff_millis(effect.attempt))));
+            fields.push((
+                "nextAttemptDate".to_string(),
+                stamp(now + backoff_millis(effect.attempt)),
+            ));
         }
     }
     facade
@@ -288,7 +294,9 @@ pub fn open_counts(facade: &EntityFacade) -> Result<BTreeMap<String, i64>, Error
         .list()?;
     let mut counts = BTreeMap::new();
     for row in rows.iter() {
-        *counts.entry(text_of(row, "effectType").unwrap_or_default()).or_insert(0) += 1;
+        *counts
+            .entry(text_of(row, "effectType").unwrap_or_default())
+            .or_insert(0) += 1;
     }
     Ok(counts)
 }

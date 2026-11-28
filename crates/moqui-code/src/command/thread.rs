@@ -28,8 +28,8 @@ use crate::change::ChangeSpec;
 use crate::effect::EffectSpec;
 use crate::order_key;
 use crate::shell::{
-    interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER,
-    SURFACE, TAG,
+    interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
+    TAG,
 };
 use crate::support::{int_of, parse_iso, stamp, text_of};
 
@@ -198,7 +198,13 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
     let object = selection
         .as_object()
         .ok_or_else(|| CommandError::invalid("modelSelection is not an object"))?;
-    let text = |key: &str| object.get(key).and_then(serde_json::Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
     let instance = text("instanceId").unwrap_or("native");
     let mut fields = Vec::new();
     if instance == "native" {
@@ -232,7 +238,9 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     match call.text("threadId") {
         Some(id) => {
             if !super::valid_id(&id) {
-                return Err(CommandError::invalid("threadId is not a plain id of 40 characters or less"));
+                return Err(CommandError::invalid(
+                    "threadId is not a plain id of 40 characters or less",
+                ));
             }
             let taken = facade
                 .find(CONVERSATION)
@@ -263,7 +271,10 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         }
         row.set("title", Value::string(title));
     }
-    row.set("titleSourceEnumId", Value::string(if title.is_some() { "AgtsUser" } else { "AgtsDefault" }));
+    row.set(
+        "titleSourceEnumId",
+        Value::string(if title.is_some() { "AgtsUser" } else { "AgtsDefault" }),
+    );
     let default_mode = crate::settings::server_value(facade, "defaultRuntimeMode");
     let mode_name = call
         .text("runtimeMode")
@@ -310,11 +321,17 @@ fn archive(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         return upserted(call, &call.thread_id());
     }
     let now = call.now;
-    set_thread(call, vec![("statusId", Value::string("AgcArchived")), ("archivedDate", stamp(now))])
+    set_thread(
+        call,
+        vec![("statusId", Value::string("AgcArchived")), ("archivedDate", stamp(now))],
+    )
 }
 
 fn unarchive(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
-    set_thread(call, vec![("statusId", Value::string("AgcActive")), ("archivedDate", Value::Null)])
+    set_thread(
+        call,
+        vec![("statusId", Value::string("AgcActive")), ("archivedDate", Value::Null)],
+    )
 }
 
 fn delete(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
@@ -370,11 +387,16 @@ fn latest_run(call: &Call<'_>) -> Result<Option<String>, CommandError> {
 fn settle(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if let Some(expected) = call.text("expectedLatestRunId") {
         if latest_run(call)?.as_deref() != Some(expected.as_str()) {
-            return Err(CommandError::conflict("the thread has a newer run than expectedLatestRunId"));
+            return Err(CommandError::conflict(
+                "the thread has a newer run than expectedLatestRunId",
+            ));
         }
     }
     let at = date_field(call, "settledAt")?.unwrap_or(call.now);
-    set_user(call, vec![("settledDate", stamp(at)), ("unsettleRestoreDate", Value::Null)])
+    set_user(
+        call,
+        vec![("settledDate", stamp(at)), ("unsettleRestoreDate", Value::Null)],
+    )
 }
 
 fn unsettle(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
@@ -402,8 +424,13 @@ fn unsnooze(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
 }
 
 fn auto_settle_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
-    let enabled = call.flag("enabled").ok_or_else(|| CommandError::invalid("enabled is true or false"))?;
-    set_thread(call, vec![("autoSettleDisabled", Value::string(if enabled { "N" } else { "Y" }))])
+    let enabled = call
+        .flag("enabled")
+        .ok_or_else(|| CommandError::invalid("enabled is true or false"))?;
+    set_thread(
+        call,
+        vec![("autoSettleDisabled", Value::string(if enabled { "N" } else { "Y" }))],
+    )
 }
 
 /// The lowest key of `field` among the user's threads, so a new pin goes on top.
@@ -420,7 +447,11 @@ fn top_key(call: &Call<'_>, field: &str) -> Result<Option<String>, CommandError>
                 .list()
         })
         .map_err(|err| failed(&err))?;
-    let key = rows.iter().next().and_then(|row| text_of(row, field)).filter(|key| order_key::is_valid(key));
+    let key = rows
+        .iter()
+        .next()
+        .and_then(|row| text_of(row, field))
+        .filter(|key| order_key::is_valid(key));
     Ok(key)
 }
 
@@ -493,7 +524,10 @@ fn tag_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
 }
 
 fn visit(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
-    if call.text("searchQuery").is_some_and(|query| query.chars().count() > SEARCH_MAX) {
+    if call
+        .text("searchQuery")
+        .is_some_and(|query| query.chars().count() > SEARCH_MAX)
+    {
         return Err(CommandError::invalid("searchQuery is 200 characters or less"));
     }
     let at = date_field(call, "visitedAt")?.unwrap_or(call.now);
@@ -538,7 +572,9 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let mut fields = Vec::new();
     if call.command.get("title").is_some() {
         expect(call, "title", "title")?;
-        let title = call.text("title").ok_or_else(|| CommandError::invalid("title is empty"))?;
+        let title = call
+            .text("title")
+            .ok_or_else(|| CommandError::invalid("title is empty"))?;
         if title.chars().count() > TITLE_MAX || !one_line(&title) {
             return Err(CommandError::invalid("title is one line of 255 characters or less"));
         }
@@ -572,17 +608,33 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
 }
 
 fn title_complete(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
-    let title = call.text("title").ok_or_else(|| CommandError::invalid("title is empty"))?;
+    let title = call
+        .text("title")
+        .ok_or_else(|| CommandError::invalid("title is empty"))?;
     // a user's own title wins over a generated one
     if text_of(call.thread()?, "titleSourceEnumId").as_deref() == Some("AgtsUser") {
         return upserted(call, &call.thread_id());
     }
-    let title: String = title.lines().next().unwrap_or_default().chars().take(TITLE_MAX).collect();
-    set_thread(call, vec![("title", Value::string(title)), ("titleSourceEnumId", Value::string("AgtsGenerated"))])
+    let title: String = title
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(TITLE_MAX)
+        .collect();
+    set_thread(
+        call,
+        vec![
+            ("title", Value::string(title)),
+            ("titleSourceEnumId", Value::string("AgtsGenerated")),
+        ],
+    )
 }
 
 fn runtime_mode_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
-    let name = call.text("runtimeMode").ok_or_else(|| CommandError::invalid("runtimeMode is missing"))?;
+    let name = call
+        .text("runtimeMode")
+        .ok_or_else(|| CommandError::invalid("runtimeMode is missing"))?;
     let mode = runtime_mode(call, &name)?;
     set_thread(call, vec![("runtimeModeEnumId", Value::string(mode))])
 }

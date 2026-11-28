@@ -245,7 +245,9 @@ pub fn dispatch(
         .get("commandId")
         .and_then(serde_json::Value::as_str)
         .filter(|id| valid_id(id))
-        .ok_or_else(|| CommandError::invalid("the command needs a commandId of 1 to 40 letters, digits, '-', '_' or '.'"))?
+        .ok_or_else(|| {
+            CommandError::invalid("the command needs a commandId of 1 to 40 letters, digits, '-', '_' or '.'")
+        })?
         .to_string();
     let kind = command_type(name).ok_or_else(|| CommandError {
         code: "unknown_command",

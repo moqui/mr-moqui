@@ -94,7 +94,10 @@ fn midpoint(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
         }
     }
     let digit_a = a.first().and_then(|d| digit(*d)).unwrap_or(0);
-    let digit_b = b.and_then(|b| b.first()).and_then(|d| digit(*d)).unwrap_or(DIGITS.len());
+    let digit_b = b
+        .and_then(|b| b.first())
+        .and_then(|d| digit(*d))
+        .unwrap_or(DIGITS.len());
     if digit_b - digit_a > 1 {
         // round half up, as Math.round
         return vec![DIGITS[(digit_a + digit_b).div_ceil(2)]];

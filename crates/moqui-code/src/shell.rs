@@ -198,7 +198,11 @@ fn tags_of(facade: &EntityFacade, user_id: &str, ids: &[String]) -> Result<BTree
 /// # Errors
 ///
 /// When a find fails.
-pub fn thread_for(facade: &EntityFacade, conversation_id: &str, user_id: &str) -> Result<Option<serde_json::Value>, Error> {
+pub fn thread_for(
+    facade: &EntityFacade,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Option<serde_json::Value>, Error> {
     let Some(conversation) = facade
         .find(CONVERSATION)?
         .eq("conversationId", Value::string(conversation_id))

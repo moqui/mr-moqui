@@ -41,7 +41,10 @@ fn valid(id: &str) -> bool {
 fn new_id() -> Result<String, Error> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|err| Error::new(format!("no random bytes for the environment id: {err}")))?;
-    Ok(format!("env_{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+    Ok(format!(
+        "env_{}",
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ))
 }
 
 fn read_file(runtime: &Path) -> Option<String> {
@@ -61,7 +64,10 @@ fn write_file(runtime: &Path, id: &str) {
         .and_then(|()| std::fs::write(&temp, id))
         .and_then(|()| std::fs::rename(&temp, &path));
     if let Err(err) = written {
-        tracing::warn!("agent code: the environment id cache {} was not written: {err}", path.display());
+        tracing::warn!(
+            "agent code: the environment id cache {} was not written: {err}",
+            path.display()
+        );
     }
 }
 
@@ -111,7 +117,11 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
 pub fn label(facade: &EntityFacade) -> String {
     let stored = facade
         .find(SETTING)
-        .and_then(|find| find.eq("settingName", Value::string(LABEL_SETTING)).disable_authz().one())
+        .and_then(|find| {
+            find.eq("settingName", Value::string(LABEL_SETTING))
+                .disable_authz()
+                .one()
+        })
         .ok()
         .flatten()
         .and_then(|row| text_of(&row, "settingValue"));

@@ -47,13 +47,19 @@ fn a_key_holds_only_its_scopes_and_a_session_all_its_permissions_allow() {
     let read = method_spec("orchestration.getShellSnapshot").unwrap();
     let operate = method_spec("orchestration.dispatchCommand").unwrap();
     let server = method_spec("settings.updateServer").unwrap();
-    let session = Grant { key_scopes: None, is_browser_session: true };
+    let session = Grant {
+        key_scopes: None,
+        is_browser_session: true,
+    };
     assert!(session.check(read, user).is_ok());
     assert!(session.check(operate, user).is_ok());
     let refused = session.check(server, user).unwrap_err();
     assert_eq!(refused.required_permission, ADMIN_PERMISSION);
     assert!(session.check(server, |_| true).is_ok());
-    let key = Grant { key_scopes: Some(vec![Scope::Read]), is_browser_session: false };
+    let key = Grant {
+        key_scopes: Some(vec![Scope::Read]),
+        is_browser_session: false,
+    };
     assert!(key.check(read, user).is_ok());
     let refused = key.check(operate, user).unwrap_err();
     assert_eq!(refused.required_scope, Scope::Operate);

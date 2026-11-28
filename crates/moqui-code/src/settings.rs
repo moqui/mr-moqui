@@ -41,7 +41,8 @@ pub const PREFERENCE_PREFIX: &str = "code.";
 /// The largest stored value of a user setting (the `preferenceValue` field is 4000 characters).
 pub const USER_VALUE_MAX: usize = 4000;
 
-const SCHEMA_TEXT: &str = include_str!("../../../runtime/components/base/agent-code/service/org/moqui/code/settings-schema.json");
+const SCHEMA_TEXT: &str =
+    include_str!("../../../runtime/components/base/agent-code/service/org/moqui/code/settings-schema.json");
 
 /// The parsed schema.
 ///
@@ -111,7 +112,10 @@ pub fn check(kind: Kind, name: &str, value: &serde_json::Value) -> Result<(), Se
             number_in_range(n as f64)
         }),
         "string" => value.as_str().is_some_and(|text| {
-            let max = spec.get("maxLength").and_then(serde_json::Value::as_u64).unwrap_or(4096);
+            let max = spec
+                .get("maxLength")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(4096);
             u64::try_from(text.chars().count()).unwrap_or(u64::MAX) <= max
         }),
         "list" => value.is_array(),
@@ -144,7 +148,13 @@ fn stored(text: Option<String>) -> Option<serde_json::Value> {
     text.and_then(|text| serde_json::from_str(&text).ok())
 }
 
-fn row_value(facade: &EntityFacade, entity: &str, key_field: &str, value_field: &str, name: &str) -> Option<serde_json::Value> {
+fn row_value(
+    facade: &EntityFacade,
+    entity: &str,
+    key_field: &str,
+    value_field: &str,
+    name: &str,
+) -> Option<serde_json::Value> {
     let row = facade
         .find(entity)
         .and_then(|find| find.eq(key_field, Value::string(name)).disable_authz().one())
@@ -199,7 +209,15 @@ pub fn server_settings(facade: &EntityFacade) -> Map<String, serde_json::Value> 
 ///
 /// A refused value, or the write failing.
 pub fn set_server(facade: &EntityFacade, name: &str, value: &serde_json::Value, user_id: &str) -> Result<(), Error> {
-    set_row(facade, Kind::Server, SETTING, ("settingName", "settingValue"), name, value, Some(user_id))
+    set_row(
+        facade,
+        Kind::Server,
+        SETTING,
+        ("settingName", "settingValue"),
+        name,
+        value,
+        Some(user_id),
+    )
 }
 
 /// Store `value` for policy `name` (`Null` restores the default).
@@ -208,7 +226,15 @@ pub fn set_server(facade: &EntityFacade, name: &str, value: &serde_json::Value, 
 ///
 /// A refused value, or the write failing.
 pub fn set_policy(facade: &EntityFacade, name: &str, value: &serde_json::Value) -> Result<(), Error> {
-    set_row(facade, Kind::Policy, POLICY, ("policyKey", "policyValue"), name, value, None)
+    set_row(
+        facade,
+        Kind::Policy,
+        POLICY,
+        ("policyKey", "policyValue"),
+        name,
+        value,
+        None,
+    )
 }
 
 fn set_row(
@@ -273,7 +299,9 @@ pub fn set_client(patch: &Map<String, serde_json::Value>) -> Result<(), Error> {
         check(Kind::Client, name, value).map_err(|err| Error::new(err.0))?;
         let text = json_text(value);
         if text.chars().count() > USER_VALUE_MAX {
-            return Err(Error::new(format!("the value of {name} is over {USER_VALUE_MAX} characters")));
+            return Err(Error::new(format!(
+                "the value of {name} is over {USER_VALUE_MAX} characters"
+            )));
         }
         writes.push((name, Some(text)));
     }

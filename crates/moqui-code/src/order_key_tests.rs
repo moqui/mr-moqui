@@ -59,7 +59,10 @@ fn keys_stay_ordered_when_inserted_repeatedly() {
 fn bad_keys_are_refused() {
     assert_eq!(key_between(Some("a1"), Some("a0")), Err(OrderKeyError::NotOrdered));
     assert_eq!(key_between(Some("a1"), Some("a1")), Err(OrderKeyError::NotOrdered));
-    assert!(matches!(key_between(Some("a00"), Some("a1")), Err(OrderKeyError::Invalid(_))));
+    assert!(matches!(
+        key_between(Some("a00"), Some("a1")),
+        Err(OrderKeyError::Invalid(_))
+    ));
     assert!(matches!(key_between(Some("a10"), None), Err(OrderKeyError::Invalid(_))));
     assert!(matches!(key_between(Some("0"), None), Err(OrderKeyError::Invalid(_))));
     assert!(matches!(key_between(Some("a!"), None), Err(OrderKeyError::Invalid(_))));

@@ -236,10 +236,7 @@ pub fn wake(facade: &EntityFacade) {
 }
 
 fn wake_after_commit(facade: &EntityFacade) {
-    let open = facade
-        .transactions_for(CHANGE)
-        .ok()
-        .filter(|tx| tx.in_transaction());
+    let open = facade.transactions_for(CHANGE).ok().filter(|tx| tx.in_transaction());
     match open {
         Some(tx) => {
             let facade = facade.clone();
