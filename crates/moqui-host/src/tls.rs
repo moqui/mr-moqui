@@ -462,6 +462,15 @@ impl CertStore {
             );
         }
     }
+
+    /// Read the directory again now, however recent the last read: a key just held in memory ([`hold_key`]) counts at
+    /// once, as the start needs (`crate::acme::load`). It reads the directory: call it off an async thread.
+    #[cfg(feature = "axum")]
+    pub(crate) fn read_again(&self) {
+        let _refreshing = sync::lock(&self.refreshing);
+        let index = Arc::clone(&sync::read(&self.index));
+        *sync::write(&self.index) = Arc::new(scan(&self.dir, Some(&index), self.self_signed.is_some()));
+    }
 }
 
 impl ResolvesServerCert for CertStore {

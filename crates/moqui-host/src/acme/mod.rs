@@ -396,30 +396,52 @@ where
     let _ = tokio::time::timeout(Duration::from_secs(5), stream.shutdown()).await;
 }
 
-/// Start this process's part: each member writes the certificates' files from their rows now and every
+/// Bring this member's certificate files, and the keys held for them, up to date with the rows ([`store::sync_files`]),
+/// and want the HTTPS listener when a certificate file is there. It reads the database and the directory: call it off
+/// an async thread.
+fn sync(factory: &ExecutionContextFactory) {
+    let dir = store::cert_dir(factory);
+    if !crate::tls::pairs_in(&dir).is_empty() {
+        Acme::of(factory).files_found();
+    }
+    if let Err(err) = store::sync_files(factory) {
+        tracing::error!("The ACME certificates' files could not be brought up to date: {err}");
+    }
+}
+
+/// The first [`sync`], awaited as the listeners start (`crate::http::listen`), before the HTTPS listener and the edge
+/// link read the certificates: an ACME certificate's key is held in memory from its row, never written to
+/// `runtime/cert`, so until it is held a node whose only certificate came from ACME has none, and an edge node would
+/// come up taking no links. `certs`, the HTTPS listener's, then reads its directory again rather than serving its
+/// listing from before the keys were held.
+pub(crate) async fn load(factory: &Arc<ExecutionContextFactory>, certs: Option<Arc<crate::tls::CertStore>>) {
+    let factory = Arc::clone(factory);
+    let loaded = tokio::task::spawn_blocking(move || {
+        sync(&factory);
+        if let Some(certs) = certs {
+            certs.read_again();
+        }
+    })
+    .await;
+    if let Err(err) = loaded {
+        tracing::error!("The ACME certificates were not loaded at the start: {err}");
+    }
+}
+
+/// Start this process's part after [`load`]: each member writes the certificates' files from their rows every
 /// [`SYNC_EVERY`], and wants the HTTPS listener once a name is set up (on any member), until `shutdown`.
 pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
     let factory = Arc::downgrade(factory);
     tokio::spawn(async move {
         loop {
-            let Some(strong) = factory.upgrade() else {
-                return;
-            };
-            let synced = tokio::task::spawn_blocking(move || {
-                let dir = store::cert_dir(&strong);
-                if !crate::tls::pairs_in(&dir).is_empty() {
-                    Acme::of(&strong).files_found();
-                }
-                store::sync_files(&strong)
-            })
-            .await;
-            if let Ok(Err(err)) = synced {
-                tracing::error!("The ACME certificates' files could not be brought up to date: {err}");
-            }
             tokio::select! {
                 _ = shutdown.wait_for(|stopped| *stopped) => return,
                 () = tokio::time::sleep(SYNC_EVERY) => {}
             }
+            let Some(strong) = factory.upgrade() else {
+                return;
+            };
+            let _ = tokio::task::spawn_blocking(move || sync(&strong)).await;
         }
     });
 }

@@ -1140,3 +1140,104 @@ fn acceptance_certificates_for_an_edge_node_and_its_local_node() {
     assert_eq!(authority.issued.load(Ordering::SeqCst), 4);
     drop(dialer);
 }
+
+/// The ALPN protocol `address` agrees to in a handshake for `host` that offers only `alpn`, its certificate checked
+/// against `root`, or the handshake's error.
+#[cfg(all(feature = "edge", feature = "ssh"))]
+fn agreed(
+    rt: &tokio::runtime::Runtime,
+    address: SocketAddr,
+    host: &str,
+    alpn: &[u8],
+    root: &rustls::pki_types::CertificateDer<'static>,
+) -> Result<Vec<u8>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(root.clone()).unwrap();
+    let mut config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    config.alpn_protocols = vec![alpn.to_vec()];
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).unwrap();
+    rt.block_on(async move {
+        let tcp = tokio::net::TcpStream::connect(address)
+            .await
+            .map_err(|err| err.to_string())?;
+        let tls = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp),
+        )
+        .await
+        .map_err(|_| "timed out".to_string())?
+        .map_err(|err| err.to_string())?;
+        tls.get_ref()
+            .1
+            .alpn_protocol()
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| "no ALPN protocol agreed".to_string())
+    })
+}
+
+/// An edge node whose only certificate came from ACME takes links after a restart. The key of an ACME certificate is
+/// held in memory from its row and never written to `runtime/cert`, so the start holds it before the edge link decides
+/// whether the HTTPS listener has a certificate to pair with; the node must not come up as one with none.
+#[cfg(all(feature = "edge", feature = "ssh"))]
+#[test]
+fn an_edge_node_whose_only_certificate_came_from_acme_takes_links_after_a_restart() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const HOST: &str = "edge.localhost";
+    const DIRECTORY: &str = "https://ca.example.test/dir";
+    let (root, chain, key) = issued(&[HOST]);
+    // the rows an order left: the name set up and its certificate, the key encrypted
+    let data = format!(
+        r#"<entity-facade-xml type="seed">
+    <moqui.server.AcmeName hostName="{HOST}" directoryUrl="{DIRECTORY}" statusId="AcmeIssued" renewing="N"/>
+    <moqui.server.AcmeCertificate hostName="{HOST}" directoryUrl="{DIRECTORY}">
+        <certificatePem><![CDATA[{chain}]]></certificatePem>
+        <privateKeyPem><![CDATA[{key}]]></privateKeyPem>
+    </moqui.server.AcmeCertificate>
+</entity-facade-xml>"#
+    );
+    // and the files the run before wrote from them: the chain and the marker, no key
+    let chain_file = format!("cert/{HOST}/fullchain.pem");
+    let marker_file = format!("cert/{HOST}/.moqui-acme");
+    let port = crate::common::free_port();
+    let port_text = port.to_string();
+    let _edge = crate::common::start_with_files(
+        "acme-edge-restart",
+        Some(&data),
+        &[
+            ("moqui_conf__instance__node_role", "front_edge"),
+            (
+                "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port",
+                &port_text,
+            ),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
+        ],
+        &[
+            (&chain_file, &chain),
+            (&marker_file, "Written by System › Certificates (ACME).\n"),
+        ],
+    );
+    let rt = runtime();
+    let https = SocketAddr::from(([127, 0, 0, 1], port));
+    wait_until(
+        Duration::from_secs(12),
+        "the HTTPS listener serves the ACME certificate",
+        || {
+            served(&rt, https, HOST, b"http/1.1")
+                .is_ok_and(|leaf| leaf.windows(HOST.len()).any(|w| w == HOST.as_bytes()))
+        },
+    );
+    // a pairing connection's handshake, on the same certificate: taken by the edge link, not refused as the web's
+    let pairing = moqui_host::edge_link::ALPN_PAIR;
+    assert_eq!(
+        agreed(&rt, https, HOST, pairing, &root),
+        Ok(pairing.to_vec()),
+        "the edge node takes pairing and link connections on the HTTPS listener"
+    );
+}

@@ -258,6 +258,9 @@ pub(crate) async fn listen(
     termination: Termination,
     ready: Sender<Result<ListenReport, String>>,
 ) -> Result<(), Error> {
+    // the keys of the certificates set up with ACME, held in memory from their rows, before anything below reads the
+    // certificates: a node whose only certificate came from ACME starts with it, as one with its key in a file does
+    crate::acme::load(&factory, tls.as_ref().map(|material| Arc::clone(&material.certs))).await;
     // the certificates are an edge node's link's only when HTTPS serves one at boot that is not the self-signed one:
     // with HTTPS off, or with no certificate to pair with (the self-signed one does not count), the node takes no links
     // until a restart; its listener, turned on, serving the self-signed certificate or waiting for ACME, answers the
@@ -303,7 +306,8 @@ pub(crate) async fn listen(
     reload_conf_on_hangup(&factory, shutdown_rx.clone());
     crate::monitor::register_guard_gauges(&factory, &guard);
     tokio::spawn(sweep(Arc::clone(&guard), shutdown_rx.clone()));
-    // the certificates of the names set up with ACME, written by each member, and the late bind's signal
+    // the certificates of the names set up with ACME, written by each member, and the late bind's signal, from now on
+    // (the first sync was `acme::load`'s above)
     crate::acme::start(&factory, shutdown_rx.clone());
     // the state every route is served with, made before the routes: a switched one hands a request it does not serve to
     // the screens with it
