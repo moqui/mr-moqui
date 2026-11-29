@@ -121,6 +121,8 @@ scripts/android-location-share.sh # acceptance LocationShareWalk's phone half, w
                                   # confirmed in the app's dialog, sent in the background, stopped by its notification
 ```
 
-The Kotlin has JVM tests (`./gradlew :app:testUniversalDebugUnitTest` in `gen/android`) and, on the emulator when
-asked, the instrumented `CallTelecomTest`, `DialAccountTest` and `ChatNotificationsTest`
-([Mobile-Client, Tests](../../docs/ui/Mobile-Client.md#tests)).
+The Kotlin has JVM tests (`./gradlew :app:testUniversalDebugUnitTest` in `gen/android`) and instrumented tests on
+Android. Run `CallTelecomTest`, `DialAccountTest`, `ChatNotificationsTest` and `PageStorageTest` as described in
+[Mobile-Client, Tests](../../docs/ui/Mobile-Client.md#tests).
+
+Run `PageStorageTest` on a disposable app installation. It clears storage for the shared app origin.

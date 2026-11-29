@@ -25,9 +25,9 @@ import java.util.concurrent.TimeUnit
  * `packages_download` hands it here (src/host.rs, `PackageDownloadWorker.start` through JNI), and the worker has Rust
  * download it (`Native.packageDownload`, src/native.rs `package_download`): ranges into a part file resumed from its
  * length, the checks, the unpack and the swap, with the account's key, as the outbox's [FlushWorker] sends with it.
- * Resumable: a cut, a server error or WorkManager's stop (its network lost, Wi-Fi gone with "only on Wi-Fi", its ten
- * minutes up) pauses the run with its part kept (`Native.packagePause`), and the next run goes on from there, backing
- * off from 30 seconds. One work per account and package; a new revision asked replaces the run of another.
+ * Resumable: a cut, a server error or WorkManager's stop (its network lost, the unmetered one gone with `wifiOnly`,
+ * its ten minutes up) pauses the run with its part kept (`Native.packagePause`), and the next run goes on from there,
+ * backing off from 30 seconds. One work per account and package; a new revision asked replaces the run of another.
  *
  * A [ListenableWorker] on an executor of its own, one download at a time ([DOWNLOADS]): a download takes minutes, and
  * WorkManager's own threads stay for [FlushWorker] and [RegisterWorker]. Its stop pauses its own run only (the work's
@@ -181,7 +181,10 @@ object PackageDownloadRules {
 
   enum class Outcome { SUCCESS, RETRY, FAILURE }
 
-  /** A network for every download; an unmetered one (Wi-Fi) for one asked "only on Wi-Fi"; never on low storage. */
+  /**
+   * A network for every download; an unmetered one for one asked `wifiOnly` (the label says Wi-Fi or other
+   * unmetered networks); never on low storage.
+   */
   fun networkType(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
   fun constraints(wifiOnly: Boolean): Constraints =

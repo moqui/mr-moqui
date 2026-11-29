@@ -19,7 +19,8 @@
 #       scripts/android-smoke.sh      # a signed release build (./moq android build --release --target x86_64 --apk)
 # ANDROID_SERIAL names the device (default: the first adb lists); MOQUI_MOBILE_APK the APK (default: the universal
 # debug APK of ./moq android build --apk); MOQUI_SMOKE_APP a server path (/qapps/...) the frame check opens first, with
-# an account signed in, so the frames go into a server page.
+# an account signed in, so the frames go into a server page. MOQUI_DEVTOOLS_PORT overrides 9229.
+# MOQUI_SMOKE_SERVER_PORT overrides the optional 8080 reverse.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shot=${1:-target/android-smoke.png}
@@ -62,7 +63,7 @@ JNI_NAMES=(
     org/moqui/mobile/PhoneBook#search org/moqui/mobile/PhoneBook#names
     org/moqui/mobile/ScreenSecurity#set org/moqui/mobile/CalendarIntent#insert org/moqui/mobile/Push#startFcm
     org/moqui/mobile/CallManager#busyNow org/moqui/mobile/Native#instanceOf org/moqui/mobile/Native#accountOf
-    org/moqui/mobile/DeviceLock#isSecure org/moqui/mobile/PageStorage#clear org/moqui/mobile/RustWebChromeClient#pageServer
+    org/moqui/mobile/DeviceLock#isSecure org/moqui/mobile/PageStorage#prepare org/moqui/mobile/PageStorage#prepared org/moqui/mobile/RustWebChromeClient#pageServer
     org/moqui/mobile/ChatNotifications#forgetAccount org/moqui/mobile/Push#stopFcm
     org/moqui/mobile/LocationShare#allow org/moqui/mobile/LocationShare#start org/moqui/mobile/LocationShare#stop
     org/moqui/mobile/LocationShare#forgetAccount org/moqui/mobile/LocationShare#sending org/moqui/mobile/Native#reportLocation
@@ -119,7 +120,8 @@ fi
 adb shell am force-stop "$package"
 adb logcat -c
 # the server on this machine, if one runs, as the app's http://localhost:8080
-adb reverse tcp:8080 tcp:8080 >/dev/null || true
+server_port=${MOQUI_SMOKE_SERVER_PORT:-8080}
+adb reverse "tcp:$server_port" "tcp:$server_port" >/dev/null || true
 echo "== starting $package" >&2
 adb shell am start -W -n "$package/.MainActivity" >/dev/null
 wait_shell 1 || { echo "FAILED: the shell did not load in 30 seconds" >&2; failed=1; }
@@ -165,7 +167,7 @@ elif [ -z "$pid" ]; then
     echo "FAILED: the app is not running" >&2
     failed=1
 else
-    port=9229
+    port=${MOQUI_DEVTOOLS_PORT:-9229}
     adb forward "tcp:$port" "localabstract:webview_devtools_remote_$pid" >/dev/null
     python3 scripts/android-frames.py "$port" ${MOQUI_SMOKE_APP:+"$MOQUI_SMOKE_APP"} >&2 || failed=1
     adb forward --remove "tcp:$port" >/dev/null || true

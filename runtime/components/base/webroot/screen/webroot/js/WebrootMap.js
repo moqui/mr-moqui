@@ -240,7 +240,7 @@
         const kind = text(basemap.kind).toLowerCase();
         const urls = basemap.attributionUrls;
         return { id: text(basemap.id) || "basemap" + index, label: text(basemap.label) || text(basemap.id) || kind, kind, url: text(basemap.url),
-            styleUrl: text(basemap.styleUrl), attribution: text(basemap.attribution),
+            archiveBytes: num(basemap.archiveBytes), styleUrl: text(basemap.styleUrl), attribution: text(basemap.attribution),
             attributionUrls: Array.isArray(urls) ? urls.map(text) : text(urls) ? text(urls).split("\n").map((url) => url.trim()) : [],
             minZoom: num(basemap.minZoom), maxZoom: num(basemap.maxZoom), raster: basemap.raster === true || basemap.raster === "true",
             ogc: map.normalizeOgc(basemap.ogc, kind), cog: kind === "cog" ? map.normalizeRaster(basemap.raster) : null };
@@ -250,7 +250,7 @@
         if (!layer || typeof layer !== "object") return null;
         const kind = text(layer.kind).toLowerCase();
         return { id: text(layer.id) || "layer" + index, label: text(layer.label) || text(layer.id), kind, url: text(layer.url),
-            styleUrl: text(layer.styleUrl), attribution: text(layer.attribution), visible: layer.visible !== false && layer.visible !== "false",
+            archiveBytes: num(layer.archiveBytes), styleUrl: text(layer.styleUrl), attribution: text(layer.attribution), visible: layer.visible !== false && layer.visible !== "false",
             ogc: map.normalizeOgc(layer.ogc, kind), maxZoom: num(layer.maxZoom), cog: kind === "cog" ? map.normalizeRaster(layer.raster) : null };
     };
 
@@ -494,6 +494,10 @@
             JSON.parse(JSON.stringify(manifest.configuration)) : {};
         const sources = Array.isArray(manifest && manifest.sources) ? manifest.sources : [];
         const profile = given.profile && typeof given.profile === "object" ? given.profile : {};
+        const sizes = new Map((Array.isArray(manifest && manifest.members) ? manifest.members : []).filter((member) => member && Number.isSafeInteger(member.size))
+            .map((member) => [member.path, member.size]));
+        const localLayer = (layer) => Object.assign({}, layer, { url: map.packageUrl(layer.url, base), archiveBytes: sizes.get(layer.url),
+            styleUrl: layer.styleUrl ? map.packageUrl(layer.styleUrl, base) : "" });
         const notice = (member) => {
             const source = sources.find((one) => one && text(one.member) === member);
             return source ? map.attributionText(map.plainText(source.sourceAttribution, 300)) : "";
@@ -501,14 +505,13 @@
         profile.basemaps = (Array.isArray(profile.basemaps) ? profile.basemaps : []).filter((basemap) => basemap && typeof basemap === "object").map((basemap) => {
             const own = notice(text(basemap.url));
             const lines = text(basemap.attribution).split("\n").map((line) => line.trim()).filter((line) => line);
-            return Object.assign({}, basemap, { url: map.packageUrl(basemap.url, base), styleUrl: basemap.styleUrl ? map.packageUrl(basemap.styleUrl, base) : "",
-                attribution: lines.concat(own && !lines.includes(own) ? [own] : []).join("\n") });
+            return Object.assign(localLayer(basemap), { attribution: lines.concat(own && !lines.includes(own) ? [own] : []).join("\n") });
         });
         profile.allowedOrigins = [];
         if (profile.notice && typeof profile.notice === "object") profile.notice = { text: text(profile.notice.text) };
         given.profile = profile;
         given.layers = (Array.isArray(given.layers) ? given.layers : []).filter((layer) => layer && typeof layer === "object")
-            .map((layer) => Object.assign({}, layer, { url: map.packageUrl(layer.url, base), styleUrl: layer.styleUrl ? map.packageUrl(layer.styleUrl, base) : "" }));
+            .map(localLayer);
         // what a page of the server's would ask again or send: nothing of it offline
         ["recordLayers", "features", "points", "record", "adapter", "recordKey", "layerErrors", "projections"].forEach((key) => { delete given[key]; });
         given.projection = "EPSG:3857";
@@ -686,14 +689,25 @@
     };
     // A PMTiles source of this server's archive at url (pmtiles' FetchSource, the session's cookies), whose 409 calls
     // changed: the archive is no longer the revision the URL names.
-    map.pinnedSource = (O, url, changed) => {
+    map.pinnedSource = (O, url, changed, member) => {
         const fetched = new O.FetchSource(url);
         return {
             getKey: () => url,
-            getBytes: (offset, length, signal, etag) => fetched.getBytes(offset, length, signal, etag).catch((error) => {
-                if (error && /\b409\b/.test(String(error.message))) changed();
-                throw error;
-            })
+            getBytes: async (offset, length, signal, etag) => {
+                // PMTiles asks for 16 KiB even for a tiny extract. CEF advertises the length requested,
+                // so bound reads of an installed package to the size verified at installation.
+                try {
+                    if (member && Number.isSafeInteger(member.size)) {
+                        if (offset >= member.size) throw new Error(L("The requested data is outside the packaged archive"));
+                        length = Math.min(length, member.size - offset);
+                    }
+                    return await fetched.getBytes(offset, length, signal, etag);
+                } catch (error) {
+                    if (error && /\b409\b/.test(String(error.message))) changed();
+                    else if (member && error && error.name !== "AbortError") member.failed(error);
+                    throw error;
+                }
+            }
         };
     };
     // Whether a URL is the page's own (a PMTiles archive must be: its ranges are read with the session's access).
@@ -1112,6 +1126,8 @@
                 const others = this.layerStatus.filter((status) => status.id !== id);
                 this.layerStatus = others.concat([{ id, label: label || id, state, error: error || "" }]);
             },
+            // a layer whose data did not load: named in the map's list of what is not shown, with Retry
+            layerFailed(entry) { this.status(entry.id, entry.label, "failed", L("Its data did not load")); },
             build(O, config) {
                 const canvas = this.$refs.canvas;
                 if (!canvas) return;
@@ -1218,12 +1234,15 @@
             watchSource(source, entry, kind) {
                 let loaded = false;
                 source.on(kind === "vector" ? "featuresloadend" : "tileloadend", () => {
-                    if (!loaded) { loaded = true; this.status(entry.id, entry.label, "ready"); }
+                    if (loaded) return;
+                    loaded = true;
+                    if (!this.packageBase() || !this.failedLayers.some((failed) => failed.id === entry.id))
+                        this.status(entry.id, entry.label, "ready");
                 });
                 let errors = 0;
                 source.on(kind === "vector" ? "featuresloaderror" : "tileloaderror", () => {
                     errors++;
-                    if (kind === "vector" || (!loaded && errors >= 4)) this.status(entry.id, entry.label, "failed", L("Its data did not load"));
+                    if (kind === "vector" || this.packageBase() || (!loaded && errors >= 4)) this.layerFailed(entry);
                 });
             },
             outlineLayer(O, group, basemap, attributions) {
@@ -1290,7 +1309,7 @@
                     const source = new O.ImageWMS(Object.assign(options, { ratio: 1 }));
                     let loaded = false;
                     source.on("imageloadend", () => { if (!loaded) { loaded = true; this.status(entry.id, entry.label, "ready"); } });
-                    source.on("imageloaderror", () => this.status(entry.id, entry.label, "failed", L("Its data did not load")));
+                    source.on("imageloaderror", () => this.layerFailed(entry));
                     group.getLayers().push(new O.ImageLayer({ source }));
                     return;
                 }
@@ -1432,7 +1451,11 @@
                 let drawn = null;
                 const live = () => this.olMap === olMap && (group === this.basemapGroup || this.overlayGroup.getLayers().getArray().includes(group)) &&
                     (!drawn || group.getLayers().getArray().includes(drawn));
-                const archive = new O.PMTiles(map.pinnedSource(O, url, () => { if (live()) this.sourceChanged(entry); }));
+                // ol-pmtiles can finish a tile without emitting tileloaderror after its underlying range read failed.
+                const member = this.packageBase() ? { size: entry.archiveBytes, failed: () => {
+                    if (live()) this.layerFailed(entry);
+                } } : null;
+                const archive = new O.PMTiles(map.pinnedSource(O, url, () => { if (live()) this.sourceChanged(entry); }, member));
                 return archive.getHeader().then(() => {
                     if (entry.raster) {
                         const source = new O.PMTilesRasterSource({ url: archive.source, attributions });
@@ -1454,7 +1477,7 @@
                     return O.applyStyle(layer, style, { source: sourceId, updateSource: false, styleUrl: new URL(entry.styleUrl, this.pageOrigin() + "/").href,
                         webfonts: this.webfonts(), transformRequest: this.transformRequest() })
                         .then(() => O.applyBackground(layer, style));
-                }).then(() => this.status(entry.id, entry.label, "ready"));
+                }).then(() => { if (!this.packageBase()) this.status(entry.id, entry.label, "ready"); });
             },
             // A registered archive answered 409: it has another revision now (registered again) or its file changed. The
             // configuration is asked again, once in a while, so the map draws the new revision whole; with no config-url,

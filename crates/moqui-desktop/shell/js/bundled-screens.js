@@ -3842,7 +3842,7 @@ module.exports = {
                                     "onUpdate:modelValue": $event => ((_ctx.wifiOnly) = $event),
                                     dense: "",
                                     class: "m-maps-offline-wifi",
-                                    label: _ctx.t('Download only on Wi-Fi')
+                                    label: _ctx.t('Download only on Wi-Fi or other unmetered networks')
                                   }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
                                 : _createCommentVNode("", true),
                               (_ctx.error)

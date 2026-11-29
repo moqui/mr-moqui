@@ -72,10 +72,13 @@ pub enum ApprovalStatus {
     /// It began (Executing) and the step running it stopped before it recorded what the write came to: it may have
     /// taken effect, and it never runs again.
     UnknownOutcome,
+    /// It ran (Executed) and was undone afterwards: an application's undo of what it changed, such as a skill
+    /// change put back to its earlier version (`revertedDate`).
+    Reverted,
 }
 
 impl ApprovalStatus {
-    pub const ALL: [ApprovalStatus; 10] = [
+    pub const ALL: [ApprovalStatus; 11] = [
         ApprovalStatus::Pending,
         ApprovalStatus::Approved,
         ApprovalStatus::Executing,
@@ -86,6 +89,7 @@ impl ApprovalStatus {
         ApprovalStatus::Conflict,
         ApprovalStatus::HandedOff,
         ApprovalStatus::UnknownOutcome,
+        ApprovalStatus::Reverted,
     ];
 
     pub fn status_id(self) -> &'static str {
@@ -100,6 +104,7 @@ impl ApprovalStatus {
             ApprovalStatus::Conflict => "AgaConflict",
             ApprovalStatus::HandedOff => "AgaHandedOff",
             ApprovalStatus::UnknownOutcome => "AgaUnknownOutcome",
+            ApprovalStatus::Reverted => "AgaReverted",
         }
     }
 
@@ -116,6 +121,7 @@ impl ApprovalStatus {
             ApprovalStatus::Conflict => "conflict",
             ApprovalStatus::HandedOff => "handed-off",
             ApprovalStatus::UnknownOutcome => "unknown-outcome",
+            ApprovalStatus::Reverted => "reverted",
         }
     }
 
@@ -130,7 +136,8 @@ impl ApprovalStatus {
 
 /// Every allowed move, the `StatusFlowTransition` rows of `data/AgentTypeData.xml` (a test compares the two). Approved
 /// goes to Failed when the arguments about to run do not hash to the approved ones, and to Expired when its run ends
-/// before it runs; Executing goes to UnknownOutcome when the step running it stopped before it recorded the result.
+/// before it runs; Executing goes to UnknownOutcome when the step running it stopped before it recorded the result;
+/// Executed goes to Reverted when an application undoes what it ran.
 pub const TRANSITIONS: &[(ApprovalStatus, ApprovalStatus)] = &[
     (ApprovalStatus::Pending, ApprovalStatus::Approved),
     (ApprovalStatus::Pending, ApprovalStatus::Rejected),
@@ -146,6 +153,7 @@ pub const TRANSITIONS: &[(ApprovalStatus, ApprovalStatus)] = &[
     (ApprovalStatus::Executing, ApprovalStatus::UnknownOutcome),
     (ApprovalStatus::HandedOff, ApprovalStatus::Executed),
     (ApprovalStatus::HandedOff, ApprovalStatus::Expired),
+    (ApprovalStatus::Executed, ApprovalStatus::Reverted),
 ];
 
 /// What an approval runs (`targetKind`).
@@ -777,7 +785,8 @@ pub fn resumed(view: &ApprovalView) -> Result<Resumed, Error> {
         | ApprovalStatus::Executed
         | ApprovalStatus::Failed
         | ApprovalStatus::HandedOff
-        | ApprovalStatus::UnknownOutcome => Resumed::Done(format!(
+        | ApprovalStatus::UnknownOutcome
+        | ApprovalStatus::Reverted => Resumed::Done(format!(
             "This approval is {} already, so it was not run again.",
             view.status.as_str()
         )),

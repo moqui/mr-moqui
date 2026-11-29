@@ -460,3 +460,17 @@ feature("on a member with others live the forms offer the change for every membe
         assert.equal(alone.servicesConfirm, null)
     }
 })
+
+feature("an HTTP listener its start address holds on with the switch off offers to enable the configuration", {
+    expect() {
+        const http = {name: "HTTP", enabled: false, state: "on", switchable: true, switchHeld: true, cause: "conf reload", port: "8080"}
+        const row = screenActions({running: true, listenerList: [http]}, null).servicesRows[0]
+        assert.equal(row.stateText, "On (configured off)")
+        assert.equal(row.turnOn, "Enable in configuration")
+        assert(row.startupAddress && row.canTurnOn && !row.canTurnOff)
+        // a listener on with its switch off for another reason (waiting for a restart) keeps the plain texts
+        const pending = screenActions({running: true, listenerList: [Object.assign({}, http, {switchHeld: false})]}, null).servicesRows[0]
+        assert.equal(pending.turnOn, "Turn on")
+        assert(!pending.startupAddress)
+    }
+})

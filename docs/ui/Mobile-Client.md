@@ -23,6 +23,11 @@ own `/qapps`), never both:
   while a navigation is under way. A switch, sign-in or sign-out closes the server's pages before the current account
   changes. A socket whose account was read before the page's sockets were closed (a load, a switch) is refused as it
   starts, so none outlives its page.
+- **Account changes clear the shared origin.** The app waits for the shell to replace the old document before
+  clearing app-origin storage. It blocks server pages until cleanup finishes (SEC-CLI-81).
+  Current WebViews use AndroidX site-data deletion. Older WebViews use a native-served document to clear Local
+  Storage, IndexedDB, Cache Storage and service worker registrations. The app records the storage owner after cleanup
+  so it can retry an interrupted switch at startup.
 - **The bundled comms screens** (Chat, Mail, Compose, Calls, My devices) are the shell's, as on the desktop; an encrypted
   room in a server page offers Open in Chat, which shows it in the shell (`open_in_shell`). The app's crypto device is
   made when Chat opens; on a new phone an encrypted room says Set up this device until the key backup is restored with
@@ -113,14 +118,16 @@ own `/qapps`), never both:
 The phone keeps downloaded map regions as the desktop does ([Desktop-Client](Desktop-Client.md#offline-map-packages):
 the store under `client/data/`, `packages-max-mb`, the checks, the shell's `/__moqui-app/maps/` path and the
 commands, and the bundled offline Maps screen: [Maps, Offline packages](../tools/Maps.md#offline-packages)); what differs is who
-runs the download (plans/archive/Maps-Offline.md §2.4) and the screen's "Download only on Wi-Fi" choice, the phone's alone.
+runs the download (plans/archive/Maps-Offline.md §2.4) and the screen's "Download only on Wi-Fi or other unmetered
+networks" choice, the phone's alone.
 
 - **`PackageDownloadWorker`** (WorkManager, `PackageDownloadWorker.kt`, a `ListenableWorker` on a thread of its own, so
   one map download runs at a time and WorkManager's threads stay for `FlushWorker` and `RegisterWorker`; a second
   package's download waits until the first's run ends): `packages_download` hands it the account, package and revision
   (`MobileHost::start_package_download`, `PackageDownloadWorker.start` through JNI), one work per account and package, a
-  new revision replacing the work of another, and a tap on Download again replacing a work that has not run (its "only
-  on Wi-Fi" choice with it). It waits for a network, an unmetered one when the shell asks `wifiOnly` ("only on Wi-Fi"),
+  new revision replacing the work of another, and a tap on Download again replacing a work that has not run (its
+  unmetered-only choice with it). It waits for a network, an unmetered one when the shell asks `wifiOnly` (WorkManager's
+  `UNMETERED`: a metered Wi-Fi hotspot waits, an unmetered network of another kind does not),
   and storage not low, and calls Rust (`Native.packageDownload`, `native::package_download`) with the process's client,
   made from the store when WorkManager started the process. A cut, a server error or WorkManager's stop (the network or
   Wi-Fi gone, its ten minutes up: `onStopped` pauses the run at its next range, `Native.packagePause`, its own run only:
@@ -218,6 +225,8 @@ answered (plans/Mobile-Desktop.md MD6, MT2; a Rust native audio client is later)
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
   new join or ring ([WebRTC, On a bad network](../interfaces/WebRTC.md#on-a-bad-network)). Not yet checked on a device.
+  On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
+  If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
   `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
@@ -789,6 +798,11 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   adb install -r -g app/build/outputs/apk/androidTest/universal/debug/app-universal-debug-androidTest.apk
   adb shell am instrument -w org.moqui.mobile.test/androidx.test.runner.AndroidJUnitRunner   # all; -e class one
   ```
+- `PageStorageTest` registers a fixture service worker and checks all four storage types on a disposable installation.
+  On 2026-11-29, a Pixel 2 XL with Android 11 and WebView 98 passed that test and the account-switch walk.
+  The fixture server received `same-origin` for the main document and its fetch. It received `cross-site` for the
+  cross-origin frame's GET.
+  [Row 109 evidence](https://github.com/moqui/mr-moqui/tree/evidence/2026-11-29-row109-sol-e/android-checks/2026-11-29-row109-sol-e)
 - `scripts/android-smoke.sh`: on the emulator when asked (not in `./moq test-all`): install, start, the shell's ready
   line in logcat, a screenshot, a notification tap another app makes up (`am start` with the plugin's extras) refused
   with no page opened, the frame check, then back out and start again. With a release APK

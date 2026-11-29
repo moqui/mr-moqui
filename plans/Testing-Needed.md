@@ -106,7 +106,6 @@ The parts of the security review's last findings that need a device, a build or 
 
 | Item | Source |
 |---|---|
-| On an Android phone: an account switch clears the shared app origin (`deleteOrigin`: localStorage, service workers), and the WebView hands the app scheme a fetch's own headers and the main frame's mark, so a cross-origin frame's GET is told apart (SEC-CLI-81, SEC-CLI-102; the Kotlin is not compiled here, no SDK platform 37) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | On a built CEF desktop app: the per-account Chromium profiles keep accounts apart, and a subframe's request carries no origin of the window (SEC-CLI-81, SEC-CLI-102) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | On a machine with the Android toolchain: Gradle dependency verification (`verification-metadata.xml`, from an Android build of the Tauri settings files) and the desktop's lock (SEC-CLI-104) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | With cargo-deny installed: a run over the whole graph (`--all-features`, no target filter), to see whether the licenses check passes on the feature-gated crates (SEC-DAT-13) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
@@ -174,7 +173,6 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 | Shell | The 390 px header check (`gate3_browser` tray test) runs without theme plugins: mr-marble's `ActiveOrgNav.qvue` adds a button and its organization's pseudoId as a label, which a long id can still push past a phone's width | framework gaps 2026-10-19 |
 | Co-editing | Co-editing across servers has no test: `cluster::publish` giving a message its `message_id` (without one a peer refuses `collab-update` posts) is checked only by a unit test of the post. A two-server test of a co-edited document should edit on one and see it on the other | `notws/collab.rs`, `cluster/mod.rs` |
 | BOSS walks | Projects and Commons have no golden-path client walk in the regression suite (one per app) | [Test-Reduction, Order of work](archive/Test-Reduction.md#order-of-work) |
-| Android screen share | A committed acceptance walk of the native share on the emulator (consent through `appops`, a browser leg seeing the screen, Stop, leave, rotation; and an encrypted call once the app's crypto device is set up in the walk) | [MM-Spike](archive/MM-Spike.md) §6, §7 |
 
 ## Checks to run, after v0.1.0
 

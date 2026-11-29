@@ -299,12 +299,25 @@ pub(crate) fn server_path(path: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+/// Wait for the outgoing page to leave before clearing its origin. Each new account change invalidates any
+/// cleanup already in flight. Startup checks the persisted owner, in case a switch was interrupted.
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct StorageReset {
+    generation: u64,
+    ready: bool,
+    running: bool,
+    shell: Option<Url>,
+}
+
 /// The mobile app as the core's host and as the shell commands' [`ShellHost`].
 pub(crate) struct MobileHost {
     pub(crate) app: AppHandle,
     /// The client, once made (the host is made first, as the client's state holds it).
     pub(crate) client: Mutex<Option<Arc<Client>>>,
     pub(crate) page: PageState,
+    #[cfg(target_os = "android")]
+    storage: Mutex<StorageReset>,
     /// The host's navigation whose page clears the webview's history ([`Self::navigate_fresh`]).
     pub(crate) fresh: FreshLoad,
     /// The TLS verifier is set up: requests may be made.
@@ -327,6 +340,8 @@ impl MobileHost {
             app,
             client: Mutex::new(None),
             page: PageState::default(),
+            #[cfg(target_os = "android")]
+            storage: Mutex::default(),
             fresh: FreshLoad::default(),
             network: AtomicBool::new(network),
             dir,
@@ -733,8 +748,69 @@ impl MobileHost {
 
     /// The shell's load of `url` finished: its document gets the load's nonce.
     pub(crate) fn shell_loaded(&self, url: &Url) {
+        #[cfg(target_os = "android")]
+        {
+            let mut storage = moqui_lib::sync::lock(&self.storage);
+            if !storage.ready {
+                storage.shell = Some(url.clone());
+                drop(storage);
+                self.prepare_page_storage();
+                return;
+            }
+        }
         if let Some(nonce) = self.page.shell_loaded(url) {
             self.eval(&nonce_script(&nonce));
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn prepare_page_storage(&self) {
+        let generation = {
+            let mut storage = moqui_lib::sync::lock(&self.storage);
+            if storage.running || storage.shell.is_none() {
+                return;
+            }
+            storage.running = true;
+            storage.generation
+        };
+        let account = self.signed_in().unwrap_or_default();
+        if let Err(err) = crate::android::prepare_page_storage(&account, generation) {
+            log::error!("The app origin cleanup did not start: {err}");
+            self.page_storage_prepared(generation, false);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn page_storage_prepared(&self, generation: u64, cleared: bool) {
+        let mut storage = moqui_lib::sync::lock(&self.storage);
+        storage.running = false;
+        if storage.generation != generation {
+            drop(storage);
+            self.prepare_page_storage();
+            return;
+        }
+        let Some(url) = storage.shell.take() else {
+            return;
+        };
+        if !cleared {
+            log::error!("The app origin was not cleared. Server pages remain closed.");
+        }
+        storage.ready = cleared;
+        // Keep the generation locked while granting the shell access.
+        let nonce = self.page.shell_loaded(&url);
+        if let Some(nonce) = nonce {
+            self.eval(&nonce_script(&nonce));
+        }
+    }
+
+    pub(crate) fn page_storage_ready(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            moqui_lib::sync::lock(&self.storage).ready
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            true
         }
     }
 
@@ -804,9 +880,6 @@ impl ShellHost for MobileHost {
         if theirs {
             tell_page_server(None);
         }
-        if theirs && self.page.origin().as_deref() != Some(SHELL_ORIGIN) {
-            self.navigate_fresh(&moqui_client_tauri::shell_url(None, None));
-        }
     }
 
     fn open_remote(&self, path: &str) -> Result<(), String> {
@@ -817,6 +890,9 @@ impl ShellHost for MobileHost {
             log::warn!("The native code was not told the call screen went: {err}");
         }
         let account = self.signed_in().ok_or("No account is signed in")?;
+        if !self.page_storage_ready() {
+            return Err("The app origin is not ready. Reopen the app to retry storage cleanup.".to_string());
+        }
         let url = Url::parse(&format!("{APP_ORIGIN}{path}")).map_err(|err| err.to_string())?;
         // the pages' dialogs and notifications name their server, which the app origin does not (SEC-CLI-119)
         let server = self
@@ -939,15 +1015,16 @@ impl ShellHost for MobileHost {
         unified_register_all();
     }
 
-    /// The server pages' origin, which every account's pages share in the one webview, loses what the last account's
-    /// pages kept there (`PageStorage.clear`, SEC-CLI-81).
+    /// Block server pages until the shell has replaced the old document and cleanup finishes (SEC-CLI-81).
     fn clear_page_storage(&self) {
         #[cfg(target_os = "android")]
-        if let Err(err) = crate::android::clear_page_storage() {
-            log::warn!("The server pages' storage was not cleared for the change of account: {err}");
+        {
+            let mut storage = moqui_lib::sync::lock(&self.storage);
+            storage.generation += 1;
+            moqui_lib::sync::lock(&self.page.shown).nonce = None;
+            storage.ready = false;
+            storage.shell = None;
         }
-        #[cfg(not(target_os = "android"))]
-        log::info!("The server pages' storage is cleared");
     }
 
     /// An offline map package's download goes to `PackageDownloadWorker` (WorkManager: resumable, with a network,

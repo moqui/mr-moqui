@@ -128,7 +128,7 @@ Desktop.ini
 /crates/moqui-mobile/gen/schemas/
 # Local screenshots used during UI review; keep evidence outside repository history.
 /plans/ui-refinement-evidence/
-# Reviewer reports and prompts of the security review (plans/archive/Security-Review.md); working record, not history.
+# The security review's working record (plans/archive/Security-Review.md); it is kept in mr-moqui-info, security-review/.
 /plans/security-review-evidence/
 
 # Verified browser output from ./moq build-js

@@ -4,7 +4,7 @@
 > finding here has its final status in its entry. What is open is in
 > [Remaining-Work](../Remaining-Work.md#sessions-notifications-and-security).
 
-The Low and Info findings of the [security review](Security-Review.md), by area, in short form: what happens, where, and the suggested fix. The evidence each reviewer quoted is in the reports (`plans/security-review-evidence/slice-N.md`).
+The Low and Info findings of the [security review](Security-Review.md), by area, in short form: what happens, where, and the suggested fix. The evidence each reviewer quoted is in the reports ([mr-moqui-info, `security-review/slice-N.md`](https://github.com/moqui/mr-moqui-info/tree/master/security-review)).
 
 
 ## Web authentication and controls

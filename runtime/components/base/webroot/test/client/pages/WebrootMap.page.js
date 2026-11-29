@@ -723,7 +723,7 @@ const packageManifest = () => ({
     notice: "This package holds what its owner could read when it was built."
 });
 
-test("a package's manifest is its map's configuration: every URL the package's, its path the only one asked, its attribution text", () => {
+test("a package's manifest is its map's configuration: every URL the package's, its path the only one asked, its attribution text", async () => {
     assert.equal(map.packageBase("P7"), PACKAGE);
     for (const bad of ["", "..", "a/b", "a b", "x".repeat(65)]) assert.equal(map.packageBase(bad), "", bad);
     const config = map.normalizeConfig({ packageBase: PACKAGE, manifest: packageManifest(), zoom: 12 });
@@ -741,6 +741,15 @@ test("a package's manifest is its map's configuration: every URL the package's, 
     assert.equal(config.adapter, "", "no record of the server's");
     // the archive's own notice, HTML in its metadata, joins the attribution as plain text
     const light = config.profile.basemaps[0];
+    const slices = [], failures = [];
+    const source = map.pinnedSource({ FetchSource: class {
+        async getBytes(offset, length) { slices.push([offset, length]); }
+    } }, light.url, () => {}, { size: light.archiveBytes, failed: (error) => failures.push(error.message) });
+    await source.getBytes(0, 16384);
+    await source.getBytes(7, 3);
+    await assert.rejects(source.getBytes(10, 1), /outside the packaged archive/);
+    assert.deepEqual(slices, [[0, 10], [7, 3]]);
+    assert.equal(failures.length, 1);
     assert.equal(light.attribution, "Protomaps\n© OpenStreetMap", "a notice already named is not added twice");
     const html = map.attributionHtml(light.attribution, light.attributionUrls);
     assert.ok(!/<img|onerror/.test(html), html);

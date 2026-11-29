@@ -31,6 +31,16 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="minZoom"/>
     <parameter name="maxZoom"/>
     <parameter name="profileId"/>
+    <parameter name="includePlaces"/>
+    <parameter name="includeOverlays"/>
+    <parameter name="includePostal"/>
+    <parameter name="includeOverture"/>
+    <parameter name="basemapLayerIds"/>
+
+    <!-- the basemaps chosen, as the form posts them (one per checkbox) or a redirect carries them (comma separated) -->
+    <always-actions>
+        <set field="basemapLayerIdList" from="[].concat(basemapLayerIds ?? []).flatMap(value =&gt; String(value).split(',')).map(id =&gt; id.trim()).filter(id =&gt; id)"/>
+    </always-actions>
 
     <!-- the basemap and layers the region's map draws (get#EffectiveConfig, as LocalMap's getConfig) -->
     <transition name="getConfig" method="get" read-only="true">
@@ -60,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 const flag = value => [].concat(value ?? []).map(String).includes('Y') ? 'Y' : 'N'
                 packageRequest = {name: name || null, west, south, east, north, minZoom, maxZoom, profileId: profileId || null,
-                    basemapLayerIds: [].concat(basemapLayerIds ?? []).flatMap(value => String(value).split(',')).map(id => id.trim()).filter(id => id),
+                    basemapLayerIds: basemapLayerIdList,
                     includePlaces: flag(includePlaces), includeOverlays: flag(includeOverlays), includePostal: flag(includePostal),
                     includeOverture: flag(includeOverture)}
                 const service = estimateButton ? 'estimate#Package' : 'create#Package'
@@ -75,8 +85,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             ]]></script>
         </actions>
-        <default-response url="." parameter-map="{name:name, west:west, south:south, east:east, north:north, minZoom:minZoom, maxZoom:maxZoom, profileId:profileId}"/>
-        <error-response url="." parameter-map="{name:name, west:west, south:south, east:east, north:north, minZoom:minZoom, maxZoom:maxZoom, profileId:profileId}"/>
+        <!-- the form again as it was sent, its cleared boxes N -->
+        <default-response url="." parameter-map="{...packageRequest, basemapLayerIds: basemapLayerIdList.join(',')}"/>
+        <error-response url="." parameter-map="{...(packageRequest ?? {}), basemapLayerIds: basemapLayerIdList.join(',')}"/>
     </transition>
     <transition name="updatePackage">
         <service-call name="org.moqui.maps.MapSourceServices.update#Package" in-map="{packageId:packageId}" out-map="updated"/>
@@ -157,8 +168,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const round = value => String(Math.round(Number(value) * 10000) / 10000)
             regionValues = {name: name || '', west: round(box[0]), south: round(box[1]), east: round(box[2]), north: round(box[3]),
-                minZoom: minZoom || '0', maxZoom: maxZoom || '14', profileId: profileId || '', basemapLayerIds: [],
-                includePlaces: 'Y', includeOverlays: 'Y', includePostal: 'Y', includeOverture: 'Y'}
+                minZoom: minZoom || '0', maxZoom: maxZoom || '14', profileId: profileId || '', basemapLayerIds: basemapLayerIdList,
+                includePlaces: includePlaces ?? 'Y', includeOverlays: includeOverlays ?? 'Y', includePostal: includePostal ?? 'Y', includeOverture: includeOverture ?? 'Y'}
             regionExtent = [box[0], box[1], box[2], box[3]].join(',')
             const [w, s, e, n] = box
             regionFeatures = {type: 'FeatureCollection', features: [{type: 'Feature', id: 'region', properties: {label: ec.l10n.localize('The offline map\'s region')},

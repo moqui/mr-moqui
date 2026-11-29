@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The offline Maps screen of the desktop and mobile apps (plans/archive/Maps-Offline.md §2.5): the map packages of the account,
     as the server lists them and as this device holds them (moquiDesktop.packages: list, status), each to download (on the
-    phone, only on Wi-Fi if asked), update, cancel and delete; and a package opened, drawn by m-map in package mode from
+    phone, only on an unmetered network if asked), update, cancel and delete; and a package opened, drawn by m-map in package mode from
     its manifest and its files at /__moqui-app/maps/<packageId>/ on the shell's origin (js/WebrootMap.js), never asking
     another host. It says when it is offline and when the package was built, and shows the package's sources and licenses
     as text. Search runs in the page over the package's places, postal codes and Overture places (bounded by its region),
@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
             <div class="text-body2 m-muted">{{t('A package holds what you could read when it was built, and stays readable on this device until you delete it here. Record layers are not included.')}}</div>
             <div v-if="serverError && !offline" role="status" class="text-body2 text-warning m-maps-offline-server">{{t('The server\'s list did not load: only the maps on this device are listed.')}}</div>
-            <q-checkbox v-if="phone" v-model="wifiOnly" dense class="m-maps-offline-wifi" :label="t('Download only on Wi-Fi')"></q-checkbox>
+            <q-checkbox v-if="phone" v-model="wifiOnly" dense class="m-maps-offline-wifi" :label="t('Download only on Wi-Fi or other unmetered networks')"></q-checkbox>
             <div v-if="error" role="alert" class="text-negative">{{error}}</div>
         </div>
         <q-list separator class="m-maps-offline-list">

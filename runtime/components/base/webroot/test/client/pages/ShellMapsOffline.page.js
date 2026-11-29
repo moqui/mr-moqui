@@ -113,7 +113,7 @@ const mount = () => {
 };
 const row = (holder, id) => holder.querySelector(".m-maps-offline-row[data-package='" + id + "']");
 
-test("the server's and the device's packages are one list: Download (only on Wi-Fi on the phone), Update, Cancel and Delete", async () => {
+test("the server's and the device's packages are one list: Download (only on an unmetered network on the phone), Update, Cancel and Delete", async () => {
     const { vm, holder, done } = mount();
     try {
         await until(() => row(holder, "P8"), "the list");
@@ -121,7 +121,7 @@ test("the server's and the device's packages are one list: Download (only on Wi-
         assert.ok(harbor.textContent.includes("A newer version is on the server"), harbor.textContent);
         assert.ok(button(harbor, "Open") && button(harbor, "Update"), "installed, and a newer revision on the server");
         assert.ok(!button(row(holder, "P8"), "Open") && button(row(holder, "P8"), "Download"));
-        // the phone: only on Wi-Fi when asked
+        // the phone: only on an unmetered network when asked
         assert.ok(holder.querySelector(".m-maps-offline-wifi"), "the phone's Wi-Fi choice");
         vm.wifiOnly = true;
         button(row(holder, "P8"), "Download").click();
