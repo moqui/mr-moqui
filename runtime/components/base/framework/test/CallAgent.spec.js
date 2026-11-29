@@ -1,0 +1,152 @@
+// Voice agents in calls (org.moqui.call.CallAgentServices and Calls.js; docs/interfaces/Call-Agent.md): an agent member
+// of a room is asked to join its calls only through a service of calls/agent@services (the moqui.call.agentService
+// preference alone is anyone's to set), join#AgentLeg refuses a user who is not an agent of the room and repeats an
+// agent already in, and an agent leg does not keep a call open. No speech worker runs: the media node's part is not
+// tested here.
+// Run: ./moq test framework --spec CallAgent
+const A = "CALL_AGENT_SPEC_A"
+const B = "CALL_AGENT_SPEC_B"
+const AGENT = "CALL_AGENT_SPEC_AGENT"
+const NODE = "call-agent-spec-node"
+const JOIN = "org.moqui.call.CallAgentServices.join#AgentLeg"
+const LEG = "moqui.call.CallLeg"
+
+function sys(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+function as(userId, name, parameters) {
+    ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    let out = {}
+    let thrown = ""
+    try {
+        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.CallServices." + name).parameters(parameters || {}).call()) || {}
+    } catch (err) {
+        thrown = String(err.message || err)
+    }
+    const errors = thrown + (ec.message.hasError() ? ec.message.errorsString : "")
+    ec.message.clearErrors()
+    return Object.assign({errors}, out)
+}
+function makeUser(userId) {
+    sys(() => {
+        if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count() > 0) return
+        const account = ec.entity.makeValue("moqui.security.UserAccount")
+        const username = userId.toLowerCase().replace(/_/g, ".")
+        account.setFields({userId, username, userFullName: "Call agent " + userId.slice(-1), disabled: "N"}, true, null, null)
+        account.create()
+    })
+}
+// the agent service runs on another thread once the call's start commits (registerOnCommit)
+function waitFor(test, millis) {
+    const until = Date.now() + millis
+    while (!test() && Date.now() < until) sleep(20)
+    return test()
+}
+const agentLegs = id => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, legTypeEnumId: "CltAgent"}).list()))
+const takesCalls = (room) => (as(A, "org.moqui.chat.ChatServices.get#Room", {chatRoomId: room}).memberList || [])
+    .find(m => m.userId === AGENT)?.takesCalls
+function endAll() {
+    sys(() => {
+        for (const s of ec.entity.find("moqui.call.CallSession").condition("startedByUserId", "in", [A, B]).condition("statusId", "!=", "CssEnded").list()) {
+            s.set("statusId", "CssEnded")
+            s.update()
+        }
+    })
+}
+
+spec({
+    stepwise: true,
+    setupSpec() {
+        for (const id of [A, B, AGENT]) makeUser(id)
+        endAll()
+        sys(() => {
+            ec.entity.find("moqui.security.UserPreference").condition({userId: AGENT, preferenceKey: "moqui.call.agentService"}).deleteAll()
+            // the agent names a service, as its user could: join#AgentLeg itself, which takes callSessionId and agentUserId
+            ec.entity.makeValue("moqui.security.UserPreference").setAll({userId: AGENT, preferenceKey: "moqui.call.agentService",
+                preferenceValue: JOIN}).create()
+        })
+        sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
+    },
+    cleanupSpec() {
+        endAll()
+        sys(() => {
+            ec.entity.find("moqui.security.UserPreference").condition({userId: AGENT, preferenceKey: "moqui.call.agentService"}).deleteAll()
+            ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll()
+        })
+    }
+})
+
+let room = null
+let callId = null
+
+feature("an agent's preference counts only for a service of calls/agent@services", {
+    when() {
+        ec.user.internalLoginUser("call.agent.spec.a")
+        room = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Call agent spec", memberUserIdList: [B, AGENT]}).call()).chatRoomId
+        ec.message.clearErrors()
+        sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: AGENT}).updateAll({roleEnumId: "CmrAgent"}))
+        const notListed = takesCalls(room)
+        const first = as(A, "start#Call", {chatRoomId: room})
+        // the listed case below waits for its join; one asked here would have joined by then too
+        const firstId = first.callSessionId
+        as(A, "end#Call", {callSessionId: first.callSessionId})
+        const listed = withConf("calls/agent@services", "some.Other.service#Name, " + JOIN, () => {
+            const started = as(A, "start#Call", {chatRoomId: room})
+            return {started, takes: takesCalls(room)}
+        })
+        callId = listed.started.callSessionId
+        waitFor(() => agentLegs(callId).length > 0, 5000)
+        return {notListed, first, notAsked: agentLegs(firstId).length, listed, legs: agentLegs(callId), view: as(A, "get#Call", {callSessionId: callId})}
+    },
+    then({notListed, first, notAsked, listed, legs, view}) {
+        notListed == false
+        first.errors == ""
+        notAsked == 0
+        listed.started.errors == ""
+        listed.takes == true
+        legs.length == 1
+        legs[0].statusId == "ClsAnswered"
+        view.call.participants.find(p => p.userId === AGENT).agent == true
+    }
+})
+
+feature("join#AgentLeg repeats an agent already in and refuses a user who is not an agent of the room", {
+    when() {
+        const again = as(A, JOIN, {callSessionId: callId, agentUserId: AGENT})
+        const notAgent = as(A, JOIN, {callSessionId: callId, agentUserId: B})
+        const sent = as(A, "org.moqui.call.CallAgentServices.send#AgentLeg", {callLegId: agentLegs(callId)[0].callLegId, message: {type: "clear"}})
+        const notAgentLeg = as(A, "org.moqui.call.CallAgentServices.send#AgentLeg", {callLegId: "no-such-leg", message: {type: "clear"}})
+        return {again, notAgent, sent, notAgentLeg, legs: agentLegs(callId)}
+    },
+    then({again, notAgent, sent, notAgentLeg, legs}) {
+        again.repeated == true
+        again.callLegId == legs[0].callLegId
+        legs.length == 1
+        notAgent.reasonCode == "notAllowed"
+        sent.errors == ""
+        sent.reasonCode == null
+        notAgentLeg.reasonCode == "notFound"
+    }
+})
+
+feature("an agent leg does not keep a call open: the last person's leaving ends it", {
+    when() {
+        const b = as(B, "join#Call", {callSessionId: callId})
+        const aLeft = as(A, "leave#Call", {callSessionId: callId})
+        const bLeft = as(B, "leave#Call", {callSessionId: callId})
+        const afterEnd = as(A, "org.moqui.call.CallAgentServices.leave#AgentLeg", {callLegId: agentLegs(callId)[0].callLegId})
+        return {b, aLeft, bLeft, afterEnd}
+    },
+    then({b, aLeft, bLeft, afterEnd}) {
+        b.call.myLegStatus == "answered"
+        aLeft.call.status == "active"
+        bLeft.call.status == "ended"
+        afterEnd.repeated == true
+    }
+})

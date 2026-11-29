@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "ced5fdc5", make: function (Vue) {
+        "m-call": { hash: "46ef0dcd", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -24,6 +24,7 @@
               const _component_q_toggle = _resolveComponent("q-toggle")
               const _component_m_call_presentation = _resolveComponent("m-call-presentation")
               const _component_m_call_compact = _resolveComponent("m-call-compact")
+              const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_q_menu = _resolveComponent("q-menu")
               const _component_q_badge = _resolveComponent("q-badge")
               const _component_m_call_actions = _resolveComponent("m-call-actions")
@@ -510,28 +511,36 @@
                                   mirror: !!tile.mirror,
                                   style: _normalizeStyle(tile.screen ? 'width:100%;height:100%;object-fit:contain' : 'width:100%;height:100%;object-fit:cover')
                                 }, null, 8, ["stream", "mirror", "style"]))
-                              : (_openBlock(), _createElementBlock("div", {
-                                  key: 1,
-                                  class: "fit flex flex-center text-white text-subtitle1"
-                                }, [
-                                  (tile.phone)
-                                    ? (_openBlock(), _createBlock(_component_q_icon, {
-                                        key: 0,
-                                        name: "sym_o_call",
-                                        class: "q-mr-xs"
-                                      }))
-                                    : _createCommentVNode("", true),
-                                  _createTextVNode(_toDisplayString(tile.name), 1)
-                                ])),
+                              : (tile.agent && _ctx.call.agentFaceVersion)
+                                ? (_openBlock(), _createBlock(_component_m_call_agent_face, {
+                                    key: 1,
+                                    "leg-id": tile.legId,
+                                    name: tile.name,
+                                    version: _ctx.call.agentFaceVersion,
+                                    class: "fit"
+                                  }, null, 8, ["leg-id", "name", "version"]))
+                                : (_openBlock(), _createElementBlock("div", {
+                                    key: 2,
+                                    class: "fit flex flex-center text-white text-subtitle1"
+                                  }, [
+                                    (tile.phone)
+                                      ? (_openBlock(), _createBlock(_component_q_icon, {
+                                          key: 0,
+                                          name: "sym_o_call",
+                                          class: "q-mr-xs"
+                                        }))
+                                      : _createCommentVNode("", true),
+                                    _createTextVNode(_toDisplayString(tile.name), 1)
+                                  ])),
                             (tile.reaction)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 2,
+                                  key: 3,
                                   class: "absolute-center text-h3"
                                 }, _toDisplayString(tile.reaction), 1))
                               : _createCommentVNode("", true),
                             (tile.audioOnly)
                               ? (_openBlock(), _createBlock(_component_q_chip, {
-                                  key: 3,
+                                  key: 4,
                                   dense: "",
                                   square: "",
                                   class: "absolute-top-right q-ma-xs",
@@ -589,28 +598,36 @@
                                   mirror: !!tile.mirror,
                                   style: _normalizeStyle(tile.screen ? 'width:100%;height:100%;object-fit:contain' : 'width:100%;height:100%;object-fit:cover')
                                 }, null, 8, ["stream", "mirror", "style"]))
-                              : (_openBlock(), _createElementBlock("div", {
-                                  key: 1,
-                                  class: "fit flex flex-center text-white text-subtitle1"
-                                }, [
-                                  (tile.phone)
-                                    ? (_openBlock(), _createBlock(_component_q_icon, {
-                                        key: 0,
-                                        name: "sym_o_call",
-                                        class: "q-mr-xs"
-                                      }))
-                                    : _createCommentVNode("", true),
-                                  _createTextVNode(_toDisplayString(tile.name), 1)
-                                ])),
+                              : (tile.agent && _ctx.call.agentFaceVersion)
+                                ? (_openBlock(), _createBlock(_component_m_call_agent_face, {
+                                    key: 1,
+                                    "leg-id": tile.legId,
+                                    name: tile.name,
+                                    version: _ctx.call.agentFaceVersion,
+                                    class: "fit"
+                                  }, null, 8, ["leg-id", "name", "version"]))
+                                : (_openBlock(), _createElementBlock("div", {
+                                    key: 2,
+                                    class: "fit flex flex-center text-white text-subtitle1"
+                                  }, [
+                                    (tile.phone)
+                                      ? (_openBlock(), _createBlock(_component_q_icon, {
+                                          key: 0,
+                                          name: "sym_o_call",
+                                          class: "q-mr-xs"
+                                        }))
+                                      : _createCommentVNode("", true),
+                                    _createTextVNode(_toDisplayString(tile.name), 1)
+                                  ])),
                             (tile.reaction)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 2,
+                                  key: 3,
                                   class: "absolute-center text-h3"
                                 }, _toDisplayString(tile.reaction), 1))
                               : _createCommentVNode("", true),
                             (tile.audioOnly)
                               ? (_openBlock(), _createBlock(_component_q_chip, {
-                                  key: 3,
+                                  key: 4,
                                   dense: "",
                                   square: "",
                                   class: "absolute-top-right q-ma-xs",
@@ -1463,6 +1480,16 @@
               ]))
             }
         } },
+        "m-call-agent-face": { hash: "7a50df34", make: function (Vue) {
+            const { openBlock: _openBlock, createElementBlock: _createElementBlock } = Vue
+
+            return function render(_ctx, _cache) {
+              return (_openBlock(), _createElementBlock("div", {
+                ref: "el",
+                class: "m-call-agent-face relative-position"
+              }, null, 512))
+            }
+        } },
         "m-call-audio": { hash: "ea53b625", make: function (Vue) {
             const { openBlock: _openBlock, createElementBlock: _createElementBlock } = Vue
 
@@ -1473,7 +1500,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "288f9e58", make: function (Vue) {
+        "m-call-compact": { hash: "f9ee8c95", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -1486,6 +1513,7 @@
               const _component_q_chip = _resolveComponent("q-chip")
               const _component_m_call_presentation = _resolveComponent("m-call-presentation")
               const _component_m_call_video = _resolveComponent("m-call-video")
+              const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item = _resolveComponent("q-item")
@@ -1655,11 +1683,21 @@
                             key: 1,
                             class: "absolute-full column flex-center text-white m-call-voice"
                           }, [
-                            _createVNode(_component_m_avatar, {
-                              name: _ctx.person.displayName,
-                              "user-id": _ctx.person.userId || undefined,
-                              size: "120px"
-                            }, null, 8, ["name", "user-id"]),
+                            (_ctx.personAgentLeg && _ctx.call.agentFaceVersion)
+                              ? (_openBlock(), _createBlock(_component_m_call_agent_face, {
+                                  key: 0,
+                                  "leg-id": _ctx.personAgentLeg,
+                                  "user-id": _ctx.person.userId || undefined,
+                                  name: _ctx.person.displayName,
+                                  version: _ctx.call.agentFaceVersion,
+                                  style: {"width":"min(86vw,52vh)","height":"min(86vw,52vh)","border-radius":"16px","overflow":"hidden"}
+                                }, null, 8, ["leg-id", "user-id", "name", "version"]))
+                              : (_openBlock(), _createBlock(_component_m_avatar, {
+                                  key: 1,
+                                  name: _ctx.person.displayName,
+                                  "user-id": _ctx.person.userId || undefined,
+                                  size: "120px"
+                                }, null, 8, ["name", "user-id"])),
                             _createElementVNode("div", { class: "text-h6 q-mt-md text-center q-px-md" }, _toDisplayString(_ctx.person.displayName), 1),
                             _createElementVNode("div", {
                               class: "text-caption",

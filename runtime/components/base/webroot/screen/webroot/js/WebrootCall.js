@@ -100,6 +100,10 @@
         // live captions of the current call (W6): whether the CC button shows (allowed), whether they are on, who
         // transcribes (the notice), why they are unavailable, and the last lines {key, leg, name, text, gap, at}
         captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [] },
+        // a voice agent's legs in the current call (docs/interfaces/Call-Agent.md), by legId: its played clock
+        // {playedMs, queuedMs, at (performance.now() when it came)} and whether it speaks now
+        agents: {},
+        agentFaceVersion: 0,
         // recording (W5), by callSessionId: {enabled, ackRequired, canRecord, recording: {callRecordingId, state, pauseReason,
         // kind, ackRequired} or null, myConsent: {acknowledged, withdrawn, ackRequired} or null, failed}
         recordingOf: {},
@@ -991,6 +995,7 @@
             if (moqui.callKeys && moqui.callKeys.state.active && moqui.callKeys.state.callSessionId !== toCallSessionId) moqui.callKeys.end();
             state.current = toCallSessionId;
             state.remotes = {};
+            state.agents = {};
             call.trackSources = {};
             call.tracks = {};
             state.phase = "joining";
@@ -1366,6 +1371,9 @@
                     break;
                 case "quality":
                     state.quality = frame.kbps;
+                    break;
+                case "agent":
+                    call.agentFrame(frame);
                     break;
                 case "caption":
                 case "captions":
@@ -2185,7 +2193,7 @@
             call.unwatch();
             if (state.localStream) state.localStream.getTracks().forEach((track) => track.stop());
             if (call.screenStream) call.screenStream.getTracks().forEach((track) => track.stop());
-            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, muted: false, cameraOff: false,
+            Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [] };
             call.trackSources = {};
@@ -2297,6 +2305,47 @@
                 return json;
             });
         },
+        // ---- voice agents (docs/interfaces/Call-Agent.md) ----
+        // A voice agent's frame: its played clock, or one of its worker's events (mouth shapes, clear, barge). An app
+        // listens with onAgent(fn) and draws the agent with setAgentFace(fn).
+        agentListeners: new Set(),
+        agentFace: null,
+        agentFrame(frame) {
+            if (!frame.leg) return;
+            const a = state.agents[frame.leg] || (state.agents[frame.leg] = { playedMs: 0, queuedMs: 0, at: 0, speaking: false });
+            if (frame.clock) {
+                Object.assign(a, { playedMs: Number(frame.clock.playedMs) || 0, queuedMs: Number(frame.clock.queuedMs) || 0,
+                    at: root.performance ? root.performance.now() : Date.now() });
+                a.speaking = a.queuedMs > 0;
+            }
+            for (const fn of call.agentListeners) {
+                try { fn(frame); } catch (err) { console.warn("call agent listener failed", err); }
+            }
+        },
+        // fn(frame) for each agent frame of the current call; the answer stops it
+        onAgent(fn) {
+            call.agentListeners.add(fn);
+            return () => call.agentListeners.delete(fn);
+        },
+        // Where an agent leg's audio is now on its played clock (ms), as its last clock frame and the time since show;
+        // what a talking face is timed by (less the audio's own delay, which the app knows best).
+        agentPlayedMs(legId) {
+            const a = state.agents[legId];
+            if (!a || !a.at) return 0;
+            const now = root.performance ? root.performance.now() : Date.now();
+            return a.playedMs + Math.min(Math.max(0, now - a.at), a.queuedMs);
+        },
+        // fn(el, {legId, userId, name}) draws an agent in el (a call tile, the voice view) and answers a function that
+        // takes it down; null puts the avatar back
+        setAgentFace(fn) {
+            call.agentFace = typeof fn === "function" ? fn : null;
+            state.agentFaceVersion = (state.agentFaceVersion || 0) + 1;
+        },
+        isAgentLeg(legId) {
+            const view = state.current ? state.calls[state.current] : null;
+            return !!(view && (view.participants || []).some((p) => p.agent && (p.legs || []).some((l) => l.callLegId === legId && l.type === "agent")));
+        },
+
         // A caption, a gap where one was dropped, or the captions' state: on (the notice), off, unavailable
         onCaption(frame) {
             const c = state.captions;
@@ -2939,6 +2988,34 @@
         template: '<video ref="video" autoplay playsinline :muted="muted" class="m-call-video" :style="mirror ? \'transform:scaleX(-1)\' : \'\'"></video>'
     };
 
+    // A voice agent's face (docs/interfaces/Call-Agent.md): what the app's setAgentFace(fn) draws in el, taken down with it.
+    components["m-call-agent-face"] = {
+        name: "mCallAgentFace",
+        props: { legId: String, userId: String, name: String, version: Number },
+        watch: { version() { this.mount(); }, legId() { this.mount(); } },
+        mounted() { this.mount(); },
+        beforeUnmount() { this.unmount(); },
+        methods: {
+            mount() {
+                this.unmount();
+                const draw = moqui.call.agentFace;
+                if (!draw || !this.$refs.el) return;
+                try {
+                    this.down = draw(this.$refs.el, { legId: this.legId, userId: this.userId || null, name: this.name || "" });
+                } catch (err) {
+                    console.warn("call agent face failed", err);
+                }
+            },
+            unmount() {
+                if (typeof this.down === "function") {
+                    try { this.down(); } catch (err) { console.warn("call agent face did not close", err); }
+                }
+                this.down = null;
+            }
+        },
+        template: '<div ref="el" class="m-call-agent-face relative-position"></div>'
+    };
+
     // An audio element for one remote: it lives in the dock, so the call is heard on every screen.
     components["m-call-audio"] = {
         name: "mCallAudio",
@@ -3328,7 +3405,7 @@
                 for (const r of this.remotes) {
                     list.push({ key: r.legId, legId: r.legId, name: r.name, stream: r.stream && r.stream.getVideoTracks().length && !r.cameraOff ? r.stream : null,
                         muted: r.muted, hand: r.hand, reaction: r.reaction, audioOnly: r.audioOnly && !this.phoneLegs.has(r.legId),
-                        phone: this.phoneLegs.has(r.legId), speaking: this.call.speaker === r.legId });
+                        phone: this.phoneLegs.has(r.legId), speaking: this.call.speaker === r.legId, agent: moqui.call.isAgentLeg(r.legId) });
                 }
                 return list;
             },
@@ -3575,6 +3652,7 @@
             '<div v-if="inThis && !compactLayout && mainTile && !(call.stage.kind === \'screen\' && call.stage.callLegId !== call.legId)" style="height:60vh" class="q-mb-sm">' +
             '<div v-for="tile in [mainTile]" :key="\'main\' + tile.key" class="fit">' + '<div class="m-call-tile" :style="tileStyle(tile)">' +
             '<m-call-video v-if="tile.stream" :stream="tile.stream" muted :mirror="!!tile.mirror" :style="tile.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
+            '<m-call-agent-face v-else-if="tile.agent && call.agentFaceVersion" :leg-id="tile.legId" :name="tile.name" :version="call.agentFaceVersion" class="fit"></m-call-agent-face>' +
             '<div v-else class="fit flex flex-center text-white text-subtitle1"><q-icon v-if="tile.phone" name="sym_o_call" class="q-mr-xs"></q-icon>{{tile.name}}</div>' +
             '<div v-if="tile.reaction" class="absolute-center text-h3">{{tile.reaction}}</div>' +
             '<q-chip v-if="tile.audioOnly" dense square class="absolute-top-right q-ma-xs" color="grey-9" text-color="white" icon="sym_o_signal_cellular_alt_1_bar">{{t(\'Audio only: low bandwidth\')}}</q-chip>' +
@@ -3583,6 +3661,7 @@
             '<div v-if="inThis && !compactLayout" :style="gridStyle">' +
             '<div v-for="tile in stripTiles" :key="tile.key">' + '<div class="m-call-tile" :style="tileStyle(tile)">' +
             '<m-call-video v-if="tile.stream" :stream="tile.stream" muted :mirror="!!tile.mirror" :style="tile.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
+            '<m-call-agent-face v-else-if="tile.agent && call.agentFaceVersion" :leg-id="tile.legId" :name="tile.name" :version="call.agentFaceVersion" class="fit"></m-call-agent-face>' +
             '<div v-else class="fit flex flex-center text-white text-subtitle1"><q-icon v-if="tile.phone" name="sym_o_call" class="q-mr-xs"></q-icon>{{tile.name}}</div>' +
             '<div v-if="tile.reaction" class="absolute-center text-h3">{{tile.reaction}}</div>' +
             '<q-chip v-if="tile.audioOnly" dense square class="absolute-top-right q-ma-xs" color="grey-9" text-color="white" icon="sym_o_signal_cellular_alt_1_bar">{{t(\'Audio only: low bandwidth\')}}</q-chip>' +
@@ -3646,6 +3725,11 @@
             // the others with video beside the stage (a group call)
             strip() { return this.seen.filter((r) => !this.main || r.legId !== this.main.key); },
             person() { return this.others.find((p) => p.inCall) || this.others[0] || { displayName: t("Call") }; },
+            // the person's voice agent leg (docs/interfaces/Call-Agent.md): the app's agent face shows in place of the avatar
+            personAgentLeg() {
+                const legs = (this.person.legs || []).filter((l) => l.type === "agent" && l.status === "answered");
+                return legs.length ? legs[legs.length - 1].callLegId : null;
+            },
             hasVideo() { return !!(this.call.localStream && this.call.localStream.getVideoTracks().length) && !this.call.cameraOff; },
             selfVideo() { return this.hasVideo ? this.call.localStream : null; },
             statusText() {
@@ -3706,7 +3790,8 @@
             '<div v-if="main" :key="main.key" class="m-call-tile absolute-full"><m-call-video :stream="main.stream" muted :style="main.screen ? \'width:100%;height:100%;object-fit:contain\' : \'width:100%;height:100%;object-fit:cover\'"></m-call-video>' +
             '<div class="absolute-bottom-left q-pa-sm text-white text-caption">{{main.name}}</div></div>' +
             '<div v-else class="absolute-full column flex-center text-white m-call-voice">' +
-            '<m-avatar :name="person.displayName" :user-id="person.userId || undefined" size="120px"></m-avatar>' +
+            '<m-call-agent-face v-if="personAgentLeg && call.agentFaceVersion" :leg-id="personAgentLeg" :user-id="person.userId || undefined" :name="person.displayName" :version="call.agentFaceVersion" style="width:min(86vw,52vh);height:min(86vw,52vh);border-radius:16px;overflow:hidden"></m-call-agent-face>' +
+            '<m-avatar v-else :name="person.displayName" :user-id="person.userId || undefined" size="120px"></m-avatar>' +
             '<div class="text-h6 q-mt-md text-center q-px-md">{{person.displayName}}</div><div class="text-caption" style="opacity:.8">{{view.video ? t(\'Video call\') : t(\'Voice call\')}}</div></div>' +
             '<div v-if="strip.length" class="absolute-top-left row no-wrap q-gutter-xs q-pa-xs">' +
             '<div v-for="r in strip" :key="r.legId" class="m-call-tile" style="width:72px;height:96px;border-radius:8px;overflow:hidden;background:#222">' +

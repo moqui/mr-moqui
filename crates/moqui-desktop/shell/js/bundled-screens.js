@@ -4486,6 +4486,10 @@ const messageTemplate = `
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
             <chat-sticker v-if="item.event.sticker" :item="item" :room="room"></chat-sticker>
             <chat-location-card v-if="item.event.location" :item="item" :room="room"></chat-location-card>
+            <!-- an agent member's card (content.assist, ChatServices.send#AssistCard): its approval, question or reply, drawn by
+                 WebrootChat.js's m-chat-assist-card, which says who may decide or answer, and the asker answers a form
+                 question here (LLM-A2A-Assist2 AS11) -->
+            <m-chat-assist-card v-if="item.event.assist" :event="item.event" :chat-room-id="room.roomId"></m-chat-assist-card>
             <!-- a text's one-time code (Comms-Messaging §18.3 phase 21): Copy, and its delete after a day with Keep -->
             <div v-if="item.event.otp && item.event.otp.code" class="row items-center q-mt-xs m-chat-otp" style="gap:6px">
                 <q-chip dense outline color="primary" icon="sym_o_password" class="q-ma-none">{{room.otpLine(item)}}</q-chip>
@@ -4534,9 +4538,17 @@ const messageTemplate = `
                     <img v-if="room.isImage(file)" :src="room.fileUrl(file, true)" :alt="file.fileName" class="rounded-borders cursor-pointer q-mt-xs"
                             style="max-width:min(280px, 100%);max-height:200px" @load="room.imageLoaded()" @click.stop="room.preview(file, item.attachments, item.eventSeq)">
                     <!-- a voice note or other sound plays here (an encrypted room's once decrypted) -->
-                    <div v-else-if="room.isAudio(file)" class="row items-center no-wrap q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
-                        <audio v-if="room.mediaUrl(file)" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"></audio>
-                        <q-btn v-else flat dense no-caps icon="sym_o_play_arrow" class="m-tonal" :label="room.t('Play the voice note')" @click="room.openMedia(file)"></q-btn>
+                    <div v-else-if="room.isAudio(file)" class="column q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
+                        <div class="row items-center no-wrap">
+                            <audio v-if="room.mediaUrl(file)" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"></audio>
+                            <q-btn v-else flat dense no-caps icon="sym_o_play_arrow" class="m-tonal" :label="room.t('Play the voice note')" @click="room.openMedia(file)"></q-btn>
+                            <!-- its text (transcribe#VoiceNote): not in an encrypted room, whose files the server cannot read -->
+                            <q-btn v-if="!(file.sealed || file.encrypted)" flat dense round size="sm" icon="sym_o_subtitles" class="q-ml-xs m-chat-voice-text-btn"
+                                    :loading="!!(room.voiceTexts[file.chatAttachmentId] && room.voiceTexts[file.chatAttachmentId].loading)"
+                                    :aria-label="room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')" @click="room.toggleVoiceText(file)">
+                                <q-tooltip>{{room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')}}</q-tooltip></q-btn>
+                        </div>
+                        <div v-if="room.voiceTextOpen(file)" class="text-body2 q-mt-xs q-px-sm m-chat-voice-text" style="max-width:min(340px, 100%);white-space:pre-wrap">{{room.voiceTexts[file.chatAttachmentId].text}}</div>
                     </div>
                     <q-chip v-else dense square clickable :icon="room.fileIcon(file)" class="m-tonal q-ml-none"
                             @click.stop="room.isVideo(file) ? room.preview(file, item.attachments, item.eventSeq) : room.download(file)">
@@ -6807,7 +6819,7 @@ const chatRoom = {
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
-            swipeKey: null, swipeDx: 0,
+            swipeKey: null, swipeDx: 0, voiceTexts: {},
             threadView: { rootSeq: null, events: [], loading: false }, pinned: { list: [], loading: false },
             boardsPane:{list:[],canCreate:false,loading:false,busy:false,name:""},
             threadsPane: { list: [], loading: false, hasMore: false, mine: false, next: null },
@@ -6890,7 +6902,8 @@ const chatRoom = {
             return this.room && this.room.bridged ? t('Invites eligible room members on this server only. Their call settings determine which devices ring.')
                 : t('Invites eligible members of this room. Their call settings determine which devices ring.');
         },
-        callees() { return this.members.filter((person) => person.userId && !person.isAgent && person.userId !== (this.me && this.me.userId)); },
+        // the people a call rings, and the agents that take calls (an agent is not rung: its service is asked to join)
+        callees() { return this.members.filter((person) => person.userId && (!person.isAgent || person.takesCalls) && person.userId !== (this.me && this.me.userId)); },
         isMember() { return !!this.access.isMember; },
         canPost() { return !!this.access.canPost; },
         // Spam & blocked (Comms-Messaging §18.3 phase 11): my room's filter (spam, blocked), what the banner says, the menu's Block
@@ -6948,7 +6961,7 @@ const chatRoom = {
         leftOutBySeq() { void this.leftOutTick; return this.sealed ? moqui.chat.leftOutOf(this.roomId) : {}; },
         verifications() { return (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || []; },
         // ---- E2EE by default (Comms-Messaging §6.5) ----
-        otherIds() { return this.callees.map((person) => person.userId); },
+        otherIds() { return this.callees.filter((person) => !person.isAgent).map((person) => person.userId); },
         // an encrypted direct room's plain one with the same people, and a plain one's encrypted one
         plainSibling() { return this.sealed && this.isDirect ? moqui.chat.directRoomFor(this.rooms, this.otherIds, this.me && this.me.userId, true) : null; },
         encryptedSibling() {
@@ -8631,6 +8644,23 @@ const chatRoom = {
             if (!file) return '';
             if (file.sealed || file.encrypted) return file.blobUrl || '';
             return this.fileUrl(file, true);
+        },
+        // the text of a voice note: asked once (voiceNoteText), then shown and hidden here
+        voiceTextOpen(file) { const v = file && this.voiceTexts[file.chatAttachmentId]; return !!(v && v.open && v.text); },
+        toggleVoiceText(file) {
+            const id = file && file.chatAttachmentId;
+            if (!id) return;
+            const v = this.voiceTexts[id];
+            if (v && v.loading) return;
+            if (v && v.text) { v.open = !v.open; return; }
+            this.voiceTexts[id] = { loading: true, open: false, text: null };
+            this.post('voiceNoteText', { chatAttachmentId: id }).then((json) => {
+                const text = json && json.text ? String(json.text) : '';
+                this.voiceTexts[id] = { loading: false, open: !!text, text: text || null };
+                if (!text) moqui.notifyMessages([{ type: 'warning', message: json && json.reasonCode === 'notConfigured' ? t('Speech to text is not set up here')
+                    : json && json.reasonCode === 'notLocal' ? t('Speech to text here is not on this server: another person\'s voice note does not go to it')
+                    : json && json.reasonCode ? t('The voice note could not be turned into text') : t('The voice note has no words') }]);
+            }, () => { this.voiceTexts[id] = { loading: false, open: false, text: null }; });
         },
         // an encrypted room's file decrypted for its player or the viewer (nothing to do for a plain room's)
         openMedia(file) {
@@ -17943,6 +17973,7 @@ module.exports = {
                   const _component_chat_cal_card = _resolveComponent("chat-cal-card")
                   const _component_chat_sticker = _resolveComponent("chat-sticker")
                   const _component_chat_location_card = _resolveComponent("chat-location-card")
+                  const _component_m_chat_assist_card = _resolveComponent("m-chat-assist-card")
                   const _component_q_item_section = _resolveComponent("q-item-section")
                   const _component_q_item_label = _resolveComponent("q-item-label")
                   const _component_q_linear_progress = _resolveComponent("q-linear-progress")
@@ -18254,9 +18285,16 @@ module.exports = {
                                     room: _ctx.room
                                   }, null, 8, ["item", "room"]))
                                 : _createCommentVNode("", true),
+                              (_ctx.item.event.assist)
+                                ? (_openBlock(), _createBlock(_component_m_chat_assist_card, {
+                                    key: 9,
+                                    event: _ctx.item.event,
+                                    "chat-room-id": _ctx.room.roomId
+                                  }, null, 8, ["event", "chat-room-id"]))
+                                : _createCommentVNode("", true),
                               (_ctx.item.event.otp && _ctx.item.event.otp.code)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 9,
+                                    key: 10,
                                     class: "row items-center q-mt-xs m-chat-otp",
                                     style: {"gap":"6px"}
                                   }, [
@@ -18303,7 +18341,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.event.calChange)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 10,
+                                    key: 11,
                                     class: "row items-center no-wrap q-mt-xs m-chat-cal-changed"
                                   }, [
                                     _createVNode(_component_q_chip, {
@@ -18324,7 +18362,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.poll)
                                 ? (_openBlock(), _createBlock(_component_q_card, {
-                                    key: 11,
+                                    key: 12,
                                     flat: "",
                                     bordered: "",
                                     class: "q-mt-xs q-pa-sm m-chat-poll",
@@ -18430,7 +18468,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.viewOnce)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 12,
+                                    key: 13,
                                     class: "row items-center no-wrap q-mt-xs q-pa-sm rounded-borders m-tonal m-chat-view-once",
                                     "data-view-once": _ctx.room.viewOnceState(_ctx.item),
                                     style: {"max-width":"280px"}
@@ -18458,7 +18496,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.attachments.length && !_ctx.item.event.rich && !_ctx.item.event.sticker)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 13,
+                                    key: 14,
                                     class: "row q-gutter-xs q-mt-none"
                                   }, [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.item.attachments, (file) => {
@@ -18478,29 +18516,62 @@ module.exports = {
                                           : (_ctx.room.isAudio(file))
                                             ? (_openBlock(), _createElementBlock("div", {
                                                 key: 1,
-                                                class: "row items-center no-wrap q-mt-xs m-chat-audio",
+                                                class: "column q-mt-xs m-chat-audio",
                                                 "data-file": file.chatAttachmentId,
                                                 onClick: _withModifiers(() => {}, ["stop"])
                                               }, [
-                                                (_ctx.room.mediaUrl(file))
-                                                  ? (_openBlock(), _createElementBlock("audio", {
+                                                _createElementVNode("div", { class: "row items-center no-wrap" }, [
+                                                  (_ctx.room.mediaUrl(file))
+                                                    ? (_openBlock(), _createElementBlock("audio", {
+                                                        key: 0,
+                                                        src: _ctx.room.mediaUrl(file),
+                                                        controls: "",
+                                                        preload: "metadata",
+                                                        "aria-label": file.fileName,
+                                                        style: {"max-width":"min(300px, 100%)","height":"40px"}
+                                                      }, null, 8, ["src", "aria-label"]))
+                                                    : (_openBlock(), _createBlock(_component_q_btn, {
+                                                        key: 1,
+                                                        flat: "",
+                                                        dense: "",
+                                                        "no-caps": "",
+                                                        icon: "sym_o_play_arrow",
+                                                        class: "m-tonal",
+                                                        label: _ctx.room.t('Play the voice note'),
+                                                        onClick: $event => (_ctx.room.openMedia(file))
+                                                      }, null, 8, ["label", "onClick"])),
+                                                  (!(file.sealed || file.encrypted))
+                                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                        key: 2,
+                                                        flat: "",
+                                                        dense: "",
+                                                        round: "",
+                                                        size: "sm",
+                                                        icon: "sym_o_subtitles",
+                                                        class: "q-ml-xs m-chat-voice-text-btn",
+                                                        loading: !!(_ctx.room.voiceTexts[file.chatAttachmentId] && _ctx.room.voiceTexts[file.chatAttachmentId].loading),
+                                                        "aria-label": _ctx.room.voiceTextOpen(file) ? _ctx.room.t('Hide the text') : _ctx.room.t('Show the text'),
+                                                        onClick: $event => (_ctx.room.toggleVoiceText(file))
+                                                      }, {
+                                                        default: _withCtx(() => [
+                                                          _createVNode(_component_q_tooltip, null, {
+                                                            default: _withCtx(() => [
+                                                              _createTextVNode(_toDisplayString(_ctx.room.voiceTextOpen(file) ? _ctx.room.t('Hide the text') : _ctx.room.t('Show the text')), 1)
+                                                            ]),
+                                                            _: 2
+                                                          }, 1024)
+                                                        ]),
+                                                        _: 2
+                                                      }, 1032, ["loading", "aria-label", "onClick"]))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                (_ctx.room.voiceTextOpen(file))
+                                                  ? (_openBlock(), _createElementBlock("div", {
                                                       key: 0,
-                                                      src: _ctx.room.mediaUrl(file),
-                                                      controls: "",
-                                                      preload: "metadata",
-                                                      "aria-label": file.fileName,
-                                                      style: {"max-width":"min(300px, 100%)","height":"40px"}
-                                                    }, null, 8, ["src", "aria-label"]))
-                                                  : (_openBlock(), _createBlock(_component_q_btn, {
-                                                      key: 1,
-                                                      flat: "",
-                                                      dense: "",
-                                                      "no-caps": "",
-                                                      icon: "sym_o_play_arrow",
-                                                      class: "m-tonal",
-                                                      label: _ctx.room.t('Play the voice note'),
-                                                      onClick: $event => (_ctx.room.openMedia(file))
-                                                    }, null, 8, ["label", "onClick"]))
+                                                      class: "text-body2 q-mt-xs q-px-sm m-chat-voice-text",
+                                                      style: {"max-width":"min(340px, 100%)","white-space":"pre-wrap"}
+                                                    }, _toDisplayString(_ctx.room.voiceTexts[file.chatAttachmentId].text), 1))
+                                                  : _createCommentVNode("", true)
                                               ], 8, ["data-file", "onClick"]))
                                             : (_openBlock(), _createBlock(_component_q_chip, {
                                                 key: 2,
@@ -18532,7 +18603,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.linkPreviews.length)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 14,
+                                    key: 15,
                                     class: "q-mt-xs",
                                     style: {"max-width":"440px"}
                                   }, [
@@ -18603,7 +18674,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.records.length)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 15,
+                                    key: 16,
                                     class: "q-mt-xs",
                                     style: {"max-width":"440px"}
                                   }, [
@@ -18621,7 +18692,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.reactions.length)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 16,
+                                    key: 17,
                                     class: "row items-center q-mt-xs"
                                   }, [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.item.reactions, (reaction) => {
@@ -18662,7 +18733,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (!_ctx.inThread && _ctx.item.threadReplyCount)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 17,
+                                    key: 18,
                                     class: "q-mt-xs"
                                   }, [
                                     _createElementVNode("a", {
@@ -18675,7 +18746,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.mine && _ctx.room.leftOutBySeq[_ctx.item.eventSeq])
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 18,
+                                    key: 19,
                                     class: "row items-center no-wrap q-mt-xs text-caption text-warning m-chat-left-out"
                                   }, [
                                     _createVNode(_component_q_icon, {
@@ -18698,7 +18769,7 @@ module.exports = {
                                 : _createCommentVNode("", true),
                               (_ctx.item.event.delivery)
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 19,
+                                    key: 20,
                                     class: _normalizeClass(["row items-center no-wrap q-mt-xs text-caption m-chat-delivery", _ctx.room.deliveryClass(_ctx.item)]),
                                     "data-delivery": _ctx.item.event.delivery.state
                                   }, [

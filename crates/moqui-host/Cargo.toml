@@ -19,9 +19,9 @@ default = ["maximal", "devtools"]
 # dev = ["lite", "git", "ssh", "devtools"]
 # Lite package (`./moq build --lite`): the web server on embedded Postgres, PDF, outbound mail, the terminal client, and
 # gRPC (the cluster's transport, and the OTLP receiver when it is turned on).
-lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage"]
+lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
-enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture"]
+enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite"]
 # Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded.
 maximal = ["enterprise", "embedded-postgres"]
 
@@ -84,6 +84,8 @@ web-push = ["moqui-core/web-push"]
 # The encrypted S3 mirror of the embedded database backup, in every package.
 backup-s3 = ["moqui-core/backup-s3"]
 xlsx = ["moqui-core/xlsx", "moqui-report/xlsx", "dep:moqui-calc"]
+# ec.resource.readSqlite, in every package.
+sqlite = ["moqui-core/sqlite"]
 # Optional Overture data for Maps (crates/moqui-maps, plans/archive/Maps-Overture.md): the GeoParquet reader and the import of a
 # region's Places and Buildings. In Maximal and Enterprise; not Lite.
 overture = ["dep:moqui-maps"]
@@ -93,8 +95,8 @@ llm = ["dep:moqui-llm"]
 code = ["dep:moqui-code"]
 # Calls (crates/moqui-rtc, plans/archive/Comms-Framework.md §6): the media socket and its SFU (src/rtc/), and the call signaling
 # on /notws (src/notws/rtc.rs). The media socket starts only when media-server@enabled is true. In Maximal, Enterprise
-# and Debug; not Lite.
-rtc = ["axum", "dep:moqui-rtc", "dep:turn-client-proto", "dep:if-addrs"]
+# and Debug; not Lite. tungstenite is the voice agent's bridge to its speech worker (src/rtc/agent.rs).
+rtc = ["axum", "dep:moqui-rtc", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
 # Local speech to text for call captions (Whisper on candle, plans/archive/Comms-Framework.md §6.4): not built yet, off in every
 # package; src/speech_local.rs answers notBuiltIn. Captions go through the moqui-llm endpoint meanwhile.
 speech-local = []

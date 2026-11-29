@@ -37,7 +37,7 @@ const QUEUE_ENTRY = 'moqui.call.CallQueueEntry'
 const OPEN_TRANSFER = ['CtsRinging', 'CtsConsulting']
 const TRANSFER_CODES = { CtsRinging: 'ringing', CtsConsulting: 'consulting', CtsCompleted: 'completed', CtsCanceled: 'canceled', CtsFailed: 'failed' }
 const IDENTITY_CODES = { CikLocal: 'local', CikGuest: 'guest', CikPhone: 'phone' }
-const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen' }
+const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen', CltAgent: 'agent' }
 
 /** Seconds a call rings before it is missed. */
 const ringSeconds = () => Math.max(10, Number(ec.factory.getConfValue('calls@ring-seconds') || 45))
@@ -77,7 +77,9 @@ const rows = (entity, fields) => Array.from(find(entity).condition(fields).list(
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
-const isTabLeg = (leg) => !isDeviceLeg(leg) && leg.legTypeEnumId !== 'CltPstn' && leg.legTypeEnumId !== 'CltScreen'
+const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent'].includes(leg.legTypeEnumId)
+/** A voice agent's leg (join#AgentLeg): its media is the media node's own, not a socket's. */
+const isAgentLeg = (leg) => leg.legTypeEnumId === 'CltAgent'
 /** A native screen share's leg (add#ScreenLeg): it publishes the screen of its page leg's participant and ends with that leg. */
 const isScreenLeg = (leg) => leg.legTypeEnumId === 'CltScreen'
 /**
@@ -319,6 +321,7 @@ function view(session, forUserId) {
       identity: IDENTITY_CODES[p.identityKindEnumId] || 'local',
       admission: ADMISSION_CODES[p.admissionStatusId] || null,
       inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg)),
+      agent: own.some(isAgentLeg),
       ringing: own.some((leg) => leg.statusId === 'ClsOffered'),
       legs: own.map((leg) => Object.assign({ callLegId: leg.callLegId, status: LEG_CODES[leg.statusId] || null,
         type: LEG_TYPE_CODES[leg.legTypeEnumId] || 'web', held: !!leg.heldDate && leg.statusId === 'ClsAnswered',
@@ -709,9 +712,108 @@ function answeredLegOfMine(session, userId, callLegId) {
 }
 
 function answeredLegCount(callSessionId) {
-  // a screen leg is its participant's share, not a way they are in the call
+  // a screen leg is its participant's share, not a way they are in the call; a voice agent is not a person in it, so
+  // the call ends when the last person leaves
   return find(LEG).condition('callSessionId', callSessionId).condition('statusId', 'ClsAnswered')
-    .condition('legTypeEnumId', 'not-equals', 'CltScreen').count()
+    .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent']).count()
+}
+
+// ---------- voice agents (docs/interfaces/Call-Agent.md) ----------
+
+/** The UserPreference of an agent user naming the service that decides whether it joins a call of its room. */
+const AGENT_SERVICE_PREF = 'moqui.call.agentService'
+/**
+ * The services an agent's preference may name (calls/agent@services). A user sets their own preferences and a room
+ * owner may make a member an agent, so the preference alone would let anyone run any service as a call's starter.
+ */
+const agentServices = () => new Set(String(ec.factory.getConfValue('calls/agent@services') || '').split(',')
+  .map((name) => name.trim()).filter((name) => name))
+
+/**
+ * A call started in a room with agent members: each agent whose user has the moqui.call.agentService preference has
+ * that service called after the commit, with { callSessionId, agentUserId, startedByUserId, video }. The service decides
+ * (its own rules: who may call, when) and joins with join#AgentLeg, or does nothing. No preference, no agent in the call.
+ */
+function offerAgents(session, agentUserIds, startedByUserId) {
+  let allowed = null
+  for (const agentUserId of new Set(agentUserIds)) {
+    const pref = one('moqui.security.UserPreference', { userId: agentUserId, preferenceKey: AGENT_SERVICE_PREF })
+    const service = String(pref?.preferenceValue || '').trim()
+    if (!service) continue
+    if (!allowed) allowed = agentServices()
+    if (!allowed.has(service)) {
+      ec.logger.warn(`The agent service ${service} of user ${agentUserId} is not in calls/agent@services: the agent is not asked to join call ${session.callSessionId}`)
+      continue
+    }
+    ec.service.special().name(service).parameters({ callSessionId: session.callSessionId, agentUserId, startedByUserId,
+      video: session.video === 'Y' }).registerOnCommit()
+  }
+}
+
+/** The answered agent leg of a call, by its id, with its session locked; or a refusal. */
+function agentLegOf(callLegId) {
+  const found = callLegId ? one(LEG, { callLegId }) : null
+  if (!found || !isAgentLeg(found)) return { refusal: refuse('notFound', 'Call not found') }
+  const session = lockSession(found.callSessionId)
+  const leg = one(LEG, { callLegId })
+  if (!session) return { refusal: refuse('notFound', 'Call not found') }
+  return { session, leg }
+}
+
+/**
+ * Internal (join#AgentLeg): an agent member of the call's room joins it as an answered CltAgent leg, and the call's
+ * media node starts its media (rtc/agent.rs: the speech worker of calls/agent@url) after the commit.
+ */
+function joinAgent(p) {
+  const session = p.callSessionId ? lockSession(p.callSessionId) : null
+  if (!session) return refuse('notFound', 'Call not found')
+  if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
+  if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so an agent cannot hear it')
+  if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
+  const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
+    .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
+  if (!member || member.roleEnumId !== 'CmrAgent' || member.leftDate) return refuse('notAllowed', 'Only an agent of the call\'s room can join it as an agent')
+  let participant = participantOf(session.callSessionId, p.agentUserId)
+  if (participant) {
+    const open = rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).find(isAgentLeg)
+    if (open) return { callLegId: open.callLegId, callParticipantId: participant.callParticipantId, repeated: true }
+  } else {
+    participant = makeParticipant(session, p.agentUserId, 'CprMember', 'CasAdmitted')
+  }
+  const leg = makeLeg(session, participant, 'ClsAnswered', 'CltAgent')
+  leg.set('joinedDate', ec.user.nowTimestamp)
+  leg.update()
+  if (session.statusId === 'CssRinging') session.setFields({ statusId: 'CssActive', answeredDate: ec.user.nowTimestamp }, true, null, null)
+  else if (!session.answeredDate) session.set('answeredDate', ec.user.nowTimestamp)
+  bump(session)
+  session.update()
+  mediaControl(session, {
+    action: 'startAgent', callLegId: leg.callLegId, eventService: p.eventService || null, session: p.sessionOptions || {},
+    events: p.eventList || null, roomEvents: p.roomEventList || null,
+  })
+  pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
+  return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }
+}
+
+/** Internal (send#AgentLeg): a JSON message to the agent leg's speech worker (say, clear), after the commit. */
+function sendAgent(p) {
+  const { refusal, session, leg } = agentLegOf(p.callLegId)
+  if (refusal) return refusal
+  if (leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return refuse('notInCall', 'The agent is not in the call')
+  if (!p.message || typeof p.message !== 'object') return refuse('invalid', 'The message must be an object')
+  mediaControl(session, { action: 'agentMessage', callLegId: leg.callLegId, message: p.message })
+  return {}
+}
+
+/** Internal (leave#AgentLeg): the agent leaves; its media stops. The call goes on while a person is in it. */
+function leaveAgent(p) {
+  const { refusal, session, leg } = agentLegOf(p.callLegId)
+  if (refusal) return refusal
+  if (leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return { repeated: true }
+  mediaControl(session, { action: 'stopAgent', callLegId: leg.callLegId })
+  const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
+  leaveLeg(session, leg, 'CerHangup', participant?.userId || null)
+  return {}
 }
 
 // ---------- end-to-end encrypted calls (W8) ----------
@@ -864,6 +966,7 @@ function start(p) {
 
   let chatRoomId = p.chatRoomId || null
   let invitees = []
+  let agents = []
   let kind
   if (chatRoomId) {
     const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
@@ -879,9 +982,12 @@ function start(p) {
     if (current) return { callSessionId: current.callSessionId, call: view(current, me), reasonCode: 'callActive' }
     const room = one('moqui.chat.ChatRoom', { chatRoomId })
     const isDirect = room.roomTypeEnumId === 'CrtDirect'
-    invitees = Array.from(find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).selectField('userId')
+    const members = Array.from(find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).selectField('userId')
       .selectField('leftDate').selectField('roleEnumId').list())
-      .filter((m) => m.userId && (isDirect || !m.leftDate) && m.userId !== me && m.roleEnumId !== 'CmrAgent').map((m) => m.userId)
+      .filter((m) => m.userId && (isDirect || !m.leftDate) && m.userId !== me)
+    invitees = members.filter((m) => m.roleEnumId !== 'CmrAgent').map((m) => m.userId)
+    // an agent member is not rung: its agent service, when it has one, is asked after the commit (offerAgents)
+    agents = members.filter((m) => m.roleEnumId === 'CmrAgent' && !m.leftDate).map((m) => m.userId)
     kind = isDirect && invitees.length === 1 ? 'CskDirect' : 'CskGroup'
     // a member who blocked the caller is not invited: no leg, no ring and no callee log (no missed call); the caller is
     // told nothing, the call rings on until it ends
@@ -939,6 +1045,7 @@ function start(p) {
   }
   roomEvent(session, 'started')
   ring(session, invitees, me)
+  offerAgents(session, agents, me)
   updatePresence([me])
   return { callSessionId: session.callSessionId, callLegId: myLeg.callLegId, call: view(session, me) }
 }
@@ -1627,8 +1734,8 @@ function expire() {
   const closedSince = new Date(now - RECONNECT_GRACE_MS)
   const answered = Array.from(find(LEG).condition('statusId', 'ClsAnswered').selectField('callLegId')
     .selectField('answeredDate').selectField('legTypeEnumId').selectField('heldDate').limit(2000).list())
-    // a phone's leg has no socket here: the SIP engine reports its end
-    .filter((leg) => leg.legTypeEnumId !== 'CltPstn' && leg.legTypeEnumId !== 'CltSipDevice')
+    // a phone's leg has no socket here: the SIP engine reports its end; an agent's leg ends with its media (leave#AgentLeg)
+    .filter((leg) => !['CltPstn', 'CltSipDevice', 'CltAgent'].includes(leg.legTypeEnumId))
   const lost = []
   for (const leg of answered) {
     const conns = rows(CONNECTION, { callLegId: leg.callLegId })
@@ -2993,6 +3100,7 @@ const operations = {
   addPhoneLeg, offerUsers, closeUserLegs, closePhoneLeg, transferLeave, setHeld, setKind, mergeInto, context,
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
+  joinAgent, sendAgent, leaveAgent,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

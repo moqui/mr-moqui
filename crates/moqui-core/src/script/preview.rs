@@ -377,6 +377,7 @@ const LOCATION_FIRST: &[&str] = &[
     "resourceTextIn",
     "resourceStream",
     "resourceInfo",
+    "resourceRefInfo",
     "resourceStat",
     "resourceEntries",
     "resourceSupportsVersion",
