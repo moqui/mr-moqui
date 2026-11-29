@@ -672,11 +672,10 @@ impl Peer {
                 });
             }
         }
-        // No sustained padding beyond str0m's own floor: its probes find the capacity for the desired rate, and padding
-        // kept up toward a layer that does not fit holds the estimate up on a link that cannot carry it.
-        self.rtc
-            .bwe()
-            .set_bitrate(Bitrate::ZERO, Bitrate::kbps(desired.max(config.layer_kbps[0])));
+        // Keep probing for startup capacity while the cameras are off. An audio-only demand can cap probes too low
+        // to send the first screen keyframe promptly. The measured estimate still controls pacing and layer selection.
+        let probe_target = desired.max(config.layer_kbps[0]).max(config.initial_kbps);
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::kbps(probe_target));
     }
 
     pub fn handle_track_open(&mut self, track_in: Weak<TrackIn>) {

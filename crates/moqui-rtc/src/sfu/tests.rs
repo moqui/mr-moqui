@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use str0m::change::SdpAnswer;
-use str0m::media::MediaKind;
+use str0m::format::Codec;
+use str0m::media::{Frequency, MediaKind, MediaTime};
 use str0m::net::Protocol;
 
 use super::testnet::{Net, LAYER_BYTES, ROOM, SCREEN_BYTES};
@@ -1082,5 +1083,52 @@ fn a_screen_leg_only_publishes_and_its_video_is_the_screen() {
         net.received("B", "S", MediaKind::Video),
         video,
         "off the stage, the screen stops"
+    );
+}
+
+#[test]
+fn first_screen_keyframe_reaches_an_audio_only_call_promptly() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    // Keep the negotiated video streams idle, as when both cameras are off.
+    net.client_mut("A").video_mid = None;
+    net.client_mut("B").video_mid = None;
+    net.run(secs(1));
+    for (subscriber, publisher) in [("A", "B"), ("B", "A")] {
+        net.sfu
+            .subscribe(net.now, &LegKey::new(ROOM, subscriber), 1, publisher, None)
+            .unwrap();
+    }
+    net.run(secs(10));
+    net.screen_of_join = Some("A");
+    net.join("S", false);
+    net.screen_of_join = None;
+    let mid = net.client_mut("S").video_mid.take().unwrap();
+    net.client_mut("S").audio_mid = None;
+    net.sfu.set_screen_stage(ROOM, Some("S"));
+    net.run(Duration::from_millis(150));
+    assert!(net.client("S").connected);
+    net.sfu
+        .subscribe(net.now, &LegKey::new(ROOM, "B"), 1, "S", Some(Layer::Mid))
+        .unwrap();
+
+    let since = net.now;
+    let writer = net.client_mut("S").rtc.writer(mid).unwrap();
+    let pt = writer
+        .payload_params()
+        .find(|p| p.spec().codec == Codec::Vp8)
+        .unwrap()
+        .pt();
+    // The Android encoder's first VP8 keyframe can span more than 30 RTP packets.
+    let bytes = 37_109;
+    writer
+        .write(pt, since, MediaTime::new(90_000, Frequency::NINETY_KHZ), vec![0; bytes])
+        .unwrap();
+    // On this fixed-latency link the warm probe estimate can deliver the full frame in 200 ms.
+    net.run(Duration::from_millis(200));
+    assert!(
+        net.client("B").video_after("S", since, |n| n == bytes).is_some(),
+        "the first screen keyframe did not reach B within 200 ms"
     );
 }
