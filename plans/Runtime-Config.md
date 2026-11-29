@@ -1,9 +1,10 @@
 # Runtime Config: services and ports on and off while running
 
-Status 2026-11-28: built, RC0 to RC10 in one run; the plan is complete. Its open points were decided with the user on
-2026-11-27 (§6). The review's corrections are in place below, and the implementation design is §8. Built: RC0 to RC10
-(RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP; RC9, the services carried on the
-web listeners; RC10, `allMembers` and the member listener summary, its As built in §3.6).
+Status 2026-11-28: RC0 to RC10 built in one run; RC11, the follow-ups they left (§4 "RC11 follow-ups"), in
+progress. Its open points were decided with the user on 2026-11-27 (§6). The review's corrections are in place below,
+and the implementation design is §8. Built: RC0 to RC10 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c,
+call media, TURN and SIP; RC9, the services carried on the web listeners; RC10, `allMembers` and the member listener
+summary, its As built in §3.6).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -619,6 +620,7 @@ for gRPC with no gRPC URL.
 | RC8 | SMTP, XMPP, SIP, call media, TURN and the edge conf tunnels live (TURN split out of call media and the conf tunnels out of `edge_link::start`; call media and SIP stop before they start again, as their engines are process-wide) |
 | RC9 | Services carried on a listener (§3.8); built, its As built in §3.8 |
 | RC10 | `allMembers` and the member listener summary (§3.6); built, its As built in §3.6 |
+| RC11 | The follow-ups RC0 to RC10 left (§4 "RC11 follow-ups"): the operator socket and the all-members control for the carried services, the services in the member summary, a `/ci/runner/` switch, startup rows that follow the switches, edge links already up told of a change, and the SIP, ICE-TCP and all-in-one XMPP ports opened by the retry |
 
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's
 defaults. RC6 and RC7 change the defaults and wait for it, since a server that opens only 8443 and 2222 needs the
@@ -835,6 +837,51 @@ running". Tests: `listeners/tests.rs` (end-now during a drain), `turn_tests.rs`,
 as written), moqui-sip's `ua_tests.rs` (a busy TCP port, trunks unregistered), and `it/comms_live.rs` (a busy TURN
 listener opened by the retry with its allocation kept; SIP draining and refusing a call with 503 in its grace, then
 hanging the call up and unregistering its trunk).
+
+
+### RC11 follow-ups
+
+Decided with the user on 2026-11-28: the five open points RC0 to RC10 left, and three smaller ones from the RC8 and
+RC9 notes. Four batches, each reviewed and committed on its own.
+
+**RC11-a, the control surface.**
+- The operator socket switches a carried service: `moqui operator listener NAME on|off --service S [--service-value V]`
+  (the request's `service` and `service_value`; `value` is the secret's), into core's `Change`, which already checks a
+  service change and refuses `allMembers` from the socket; a refusal is audited under `subject_of(name, service)`.
+  `moqui operator listeners` prints each row's `subServiceList` under it (on or off, not in this build, off while its
+  parent is off).
+- Services and ports offers `allMembers`: `get#Listeners` answers `clusterMembers` (the other live members of this
+  cluster, null outside one), and while it is above 0 the turn-off, change and turn-on forms carry an "On every member of
+  the cluster" check (the one-click Turn on links become small dialogs then); the kept confirmation carries it, and the
+  published note shows through the answer's notes.
+- The member summary names each built carried service whose own switch is not as shipped, `+name` or `-name` in
+  `SUB_SERVICES` order after the listeners, one 255-character cap (`SubService::shipped_on`, with `Reading::Switch` given
+  the shipped default it lacked: SSH's four on, the XMPP websocket off). Home shows them as "name On" or "name Off".
+- `/ci/runner/` gets a switch of its own (Routes class, its default written in the conf, on as before), gated as git over
+  HTTP is and listed on Services and ports.
+- The startup rows of the agent protocols (MCP, A2A, the gateway) follow their switches as the webhooks row does.
+
+**RC11-b, edge links already up.** The Ping answer gains `Hello hello = 3; string turn_secret = 4;` (additive, no
+`LINK_VERSION` change). Each up connection's `LinkService` keeps the Hello it last told and TURN's generation (never the
+secret); a Ping rebuilds `EdgeServer::hello` and, only on a difference, reads the pairing's SIP realm and TURN secret
+and answers both. The local node checks the update names its edge node, keeps a Configure's SIP realm, updates its
+status, and feeds `keep_media_node` through a `watch` of the edge's Hello, so the `CallMediaNode` and `SipNode` rows
+follow media and SIP turned on or off within a Ping (15 s) rather than at the next link; the keeper idles while both are
+off instead of ending. The secret travels only in a Hello answer or a Ping answer on the pinned up connection, and is
+never logged.
+
+**RC11-c, ICE-TCP and the all-in-one XMPP port.** Call media's ICE-TCP port that did not open is opened by the retry on
+the running engine: `Sfu::set_tcp_candidates` and a driver `Command::Tcp`, sent on the engine's own channel, so calls that
+join after it are offered TCP; the media node is taken over for the same settings (a run counter as TURN's, never
+`strong_count`), never a second engine. A pass that leaves an entry failing on a port a later entry in the same pass let
+go (an all-in-one node's edge tunnels and XMPP) asks for one more pass at once instead of the 30 s retry.
+
+**RC11-d, SIP.** A SIP listener that did not open is opened by the retry on the running engine: moqui-sip's
+`Ua::open_missing` serves a late UDP (`serve_connection`), TCP (`TcpListenerConnection::serve_listener`, which returns the
+bind error, so the probe goes) or TLS (`accept_tls`) listener on the serving endpoint, adds it to `listens` and to the
+ports the block inspector counts as accepted (SEC-COM-26 and the connection caps); the host refreshes the SIP address,
+the register addresses and the advert, and reads the TLS pair again, so a certificate added later opens TLS. Calls and
+trunk registrations stay.
 
 ## 5 Tests
 
