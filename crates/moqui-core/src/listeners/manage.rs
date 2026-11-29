@@ -1746,7 +1746,9 @@ fn annotate(factory: &ExecutionContextFactory, name: &str, text: &str, user_id: 
 /// Each listener with a switch in the startup report's order, then the registry's others (the cluster port), as
 /// `get#Listeners` answers them: its row ([`ListenerInfo::to_json`]) while listeners run in this process, else the
 /// conf's alone with `state` `not-running`; with `running` (listeners run in this process), `switchable`, `wayIn`,
-/// `enabled` (its switch in the running conf), `ownRequest` (the caller's request came over it, by `origin`),
+/// `enabled` (its switch in the running conf), `switchHeld` (the address the server was started on holds its switch, so
+/// it runs whatever the switch says until the switch is set: HTTP under `moqui test --serve`, [`ListenerControl::held`]),
+/// `ownRequest` (the caller's request came over it, by `origin`),
 /// `settingList` (each setting behind it with its running value and where that comes from, [`setting_row`]), and for
 /// a listener with a switch `portSelector` and `port`, `hostSelector` and `host` (the running conf's; null for one it
 /// has none of), `ownSettingList` (each [`OWN_SETTINGS`] entry's `name`, `selector`, `value` and `values`) and
@@ -1761,7 +1763,9 @@ fn annotate(factory: &ExecutionContextFactory, name: &str, text: &str, user_id: 
 /// own).
 #[must_use]
 pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json> {
-    let infos = control(factory).map(|control| control.listeners());
+    let control = control(factory);
+    let infos = control.as_ref().map(|control| control.listeners());
+    let held = control.as_ref().map(|control| control.held()).unwrap_or_default();
     let view = match view::view(factory) {
         Ok(found) => Some(found),
         Err(err) => {
@@ -1820,6 +1824,8 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
             fields.insert("switchable".to_string(), json!(true));
             fields.insert("wayIn".to_string(), json!(WAYS_IN.contains(&entry.name)));
             fields.insert("enabled".to_string(), json!(enabled));
+            let switch_held = held.iter().any(|held| conf_env::same_selector(held, entry.enabled));
+            fields.insert("switchHeld".to_string(), json!(switch_held));
             fields.insert("ownRequest".to_string(), json!(origin == Some(entry.name)));
             fields.insert("portSelector".to_string(), json!(port));
             fields.insert("port".to_string(), json!(port.map(|port| conf(factory, port))));

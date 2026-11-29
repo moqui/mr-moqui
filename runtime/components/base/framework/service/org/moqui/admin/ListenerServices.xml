@@ -25,9 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
             cause (who or what changed it last, and why), address, live (a change applies while the server runs; until
             then it waits for a restart, pending), lastError, connections, dependents (what turning it off would end:
             the edge node's SSH tunnel, the cluster's SSH transport), switchable, wayIn (HTTPS, HTTP and SSH), enabled
-            (its switch in the running conf), ownRequest (the caller's request came over it) and settingList: each
-            setting behind it with selector, envName, value, source (conf file with file, fileLabel and line;
-            runtime/.env; the environment; -D; or set while running and not kept past a restart). A listener with a
+            (its switch in the running conf), switchHeld (the address the server was started on holds its
+            switch, so it runs whatever the switch says until it is set), ownRequest (the caller's request came over
+            it) and settingList: each setting behind it with selector, envName, value, source (conf file with
+            file, fileLabel and line; runtime/.env; the environment; -D; or set while running and not kept past a restart). A listener with a
             switch also has portSelector and port, hostSelector and host (null where it has none), ownSettingList
             (each own setting a change takes: name, selector, value, values) and subServiceList (the services carried
             on it that a switch of their own turns off for everyone, each listed under the first listener that carries

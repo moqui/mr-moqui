@@ -130,6 +130,9 @@ along with this software (see the LICENSE.md file). If not, see
             const own = Array.from(row.ownSettingList || [])
             const access = own.find(setting => setting.name === 'access') || null
             const switchable = row.switchable === true
+            // on with its switch off because the address the server was started on holds the switch (test --serve)
+            const runningWithSwitchOff = switchable && !enabled && row.switchHeld === true && row.state === 'on'
+            const turnOn = runningWithSwitchOff ? L('Enable in configuration') : L('Turn on')
             // a listener with a port setting and no port written cannot be turned on without one
             const needsMore = !!row.portSelector && !port
             const movable = !!row.portSelector || !!row.hostSelector || own.length > 0
@@ -138,11 +141,12 @@ along with this software (see the LICENSE.md file). If not, see
             return {
                 name, key: name.replace(/\W/g, '_'), enabled, switchable,
                 ownText: row.ownRequest ? L('You are connected through it') : '',
-                stateText: state.text, stateColor: state.color,
+                stateText: runningWithSwitchOff ? L('On (configured off)') : state.text, stateColor: state.color,
                 addressText: row.address || (port ? (host ? host + ' ' : '') + L('port') + ' ' + port : DASH),
                 sinceText: [row.since ? L('since') + ' ' + time(row.since) : '', row.cause || ''].filter(part => part).join(' · '),
                 connectionsText: row.connections != null ? String(row.connections) : DASH,
                 detail: String(row.detail || ''),
+                startupAddress: runningWithSwitchOff,
                 problemText: problems.filter(part => part).join(' · '),
                 dependentsText: Array.from(row.dependents || []).join('; '),
                 port, host, hasPort: !!row.portSelector, hasHost: !!row.hostSelector,
@@ -154,11 +158,12 @@ along with this software (see the LICENSE.md file). If not, see
                 canChange: servicesAllowed && switchable && (enabled ? movable : needsMore),
                 // in a cluster Turn on is a dialog with the check for every member (the cluster port has no switch)
                 turnOnDialog: inCluster, inCluster, clusterText: servicesClusterText, clusterChangeText,
-                turnOnTitle: L('Turn on') + ' ' + name,
+                turnOn, turnOnDialogButton: turnOn + '…', turnOnTitle: turnOn + ' ' + name,
+                turnOnConfirm: runningWithSwitchOff ? L('Enable this running listener in configuration and keep the setting after restart?') : L('Turn on') + ' ' + name + '?',
                 turnOffTitle: L('Turn off') + ' ' + name,
-                changeButton: enabled ? L('Change…') : L('Turn on…'),
-                changeTitle: (enabled ? L('Change') : L('Turn on')) + ' ' + name,
-                changeSubmit: enabled ? L('Change') : L('Turn on')
+                changeButton: enabled ? L('Change…') : turnOn + '…',
+                changeTitle: (enabled ? L('Change') : turnOn) + ' ' + name,
+                changeSubmit: enabled ? L('Change') : turnOn
             }
         })
 
@@ -337,14 +342,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="connectionsText"><default-field title="Connections"><display/></default-field></field>
                     <field name="detail"><default-field title="Detail">
                         <label text="${detail}"/>
+                        <label text="HTTP is listening on the address supplied at startup. Enable it in configuration to keep it on when starting without an explicit address."
+                                type="div" style="text-caption" condition="startupAddress"/>
                         <label text="${problemText}" type="div" style="text-negative" condition="problemText"/>
                         <label text="Depends on it: ${dependentsText}" type="div" style="text-caption m-muted" condition="dependentsText"/>
                     </default-field></field>
                     <field name="actions"><default-field title="">
-                        <link url="setListener" text="Turn on" link-type="hidden-form" icon="sym_o_power_settings_new" condition="canTurnOn &amp;&amp; !turnOnDialog"
-                                parameter-map="{name: name, enabled: 'true', persist: 'Y'}" confirmation="Turn ${name} on?"/>
+                        <link url="setListener" text="${turnOn}" link-type="hidden-form" icon="sym_o_power_settings_new" condition="canTurnOn &amp;&amp; !turnOnDialog"
+                                parameter-map="{name: name, enabled: 'true', persist: 'Y'}" confirmation="${turnOnConfirm}"/>
                         <!-- in a cluster: the check for every member, an optional reason, kept after a restart -->
-                        <container-dialog id="TurnOn_${key}" button-text="Turn on…" icon="sym_o_power_settings_new" width="600"
+                        <container-dialog id="TurnOn_${key}" button-text="${turnOnDialogButton}" icon="sym_o_power_settings_new" width="600"
                                 title="${turnOnTitle}" condition="canTurnOn &amp;&amp; turnOnDialog">
                             <form-single name="TurnOnListener" transition="setListener" map="{name: name, enabled: 'true', persist: 'Y'}">
                                 <field name="name"><default-field><hidden/></default-field></field>
@@ -352,7 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="reason"><default-field title="Reason" tooltip="Optional: it goes on the audit log"><text-line size="60"/></default-field></field>
                                 <field name="persist"><default-field title=""><check><option key="Y" text="Keep it after a restart (runtime/.env)"/></check></default-field></field>
                                 <field name="allMembers"><default-field title=""><check><option key="Y" text="${clusterText}"/></check></default-field></field>
-                                <field name="submitButton"><default-field title="Turn on"><submit/></default-field></field>
+                                <field name="submitButton"><default-field title="${turnOn}"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
                         <container-dialog id="TurnOff_${key}" button-text="Turn off…" icon="sym_o_power_off" width="600"

@@ -33,6 +33,7 @@ struct Stub {
     rows: Mutex<Vec<ListenerInfo>>,
     busy: Vec<u16>,
     asked: Mutex<Vec<String>>,
+    held: Vec<String>,
 }
 
 /// A request as the stub keeps it: its cause, the settings it set and the listeners it ends now.
@@ -65,6 +66,10 @@ impl ListenerControl for Stub {
         } else {
             Ok(())
         }
+    }
+
+    fn held(&self) -> Vec<String> {
+        self.held.clone()
     }
 }
 
@@ -1541,6 +1546,29 @@ fn the_rows_come_from_the_conf_without_listeners_and_from_the_registry_with_them
     let last = found.last().unwrap();
     assert_eq!((&last["name"], &last["switchable"]), (&json!("Cluster"), &json!(false)));
     assert_eq!(last["settingList"][0]["selector"], "cluster-member@https-port");
+}
+
+#[test]
+fn a_switch_the_start_address_holds_is_said_on_its_row() {
+    let ec = ExecutionContextFactory::test_context_with_conf(CONF);
+    // HTTP's switch is false in the conf, but `moqui test --serve` started it on an address that holds the switch
+    let stub = Arc::new(Stub {
+        held: vec![HTTP_SWITCH.enabled.to_string()],
+        ..Stub::default()
+    });
+    *lock(&stub.rows) = vec![
+        row_at("HTTP", Some("127.0.0.1:18753")),
+        row_at("HTTPS", Some("0.0.0.0:8443")),
+    ];
+    install(ec.factory(), Arc::clone(&stub) as Arc<dyn ListenerControl>);
+    let found = rows(ec.factory(), None);
+    let http = found.iter().find(|row| row["name"] == "HTTP").unwrap();
+    assert_eq!(
+        (&http["state"], &http["enabled"], &http["switchHeld"]),
+        (&json!("on"), &json!(false), &json!(true))
+    );
+    let https = found.iter().find(|row| row["name"] == "HTTPS").unwrap();
+    assert_eq!(https["switchHeld"], false);
 }
 
 #[test]
