@@ -133,6 +133,12 @@ fn client_specs_run_against_a_server_and_a_failure_fails_the_run() {
         "{text}"
     );
     assert!(
+        lines.iter().any(|line| line.starts_with(
+            "Sessions > a session with a server of its own sends its paths there, and plain http only to this machine  PASSED"
+        )),
+        "{text}"
+    );
+    assert!(
         lines
             .iter()
             .any(|line| line.starts_with("WebSocket > a logged-in session opens /notws, sends and closes  PASSED")),

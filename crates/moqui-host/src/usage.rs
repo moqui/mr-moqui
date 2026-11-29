@@ -555,10 +555,15 @@ proofs and their results. A passing feature filed under no requirement fails the
 says what the specs may assume of the server: fixtures with --serve, whose server made the suite's
 fixtures, else deployment, where no fixture user signs in and a spec takes an account from --param.
 
+--compare runs the specs of test/compare instead, which run each step on a Moqui Java server
+(--param java=URL) and on the run's server and fail where the answers differ, after the masks and
+the reviewed differences of the component's test/compare/rules.json (docs/dev/JS-Test-Client.md).
+
   moqui test-client framework
   moqui test-client framework --serve
   moqui test-client framework --proofs --serve
   moqui test-client framework --proofs --server https://test.example.com --param user=auditor
+  moqui test-client framework --compare --serve --param java=http://localhost:8080
   moqui test-client framework --spec SecurityAuthn --param user=john.doe
   moqui test-client runtime/components/addon/my-site/test/client --server https://test.example.com
   moqui test-client --server http://localhost:8081 --wait 120 --junit build/test-results
@@ -580,6 +585,8 @@ Options:
                                   across test/ and test/acceptance/.
   --proofs                        Run the security proofs of test/proofs in place of test/client,
                                   and write the summary by requirement (proofs.json, proofs.md).
+  --compare                       Run the specs of test/compare in place of test/client: each step
+                                  on the Java server of --param java=URL and on this run's server.
   --profile fixtures|deployment   What the specs may assume of the server (the profile global):
                                   fixtures with --serve, else deployment; needsFixtures(what) skips
                                   a feature in the deployment profile.

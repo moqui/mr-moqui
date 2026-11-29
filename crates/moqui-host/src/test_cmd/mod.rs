@@ -289,7 +289,7 @@ pub(crate) struct TestComponent {
 
 /// The components in each of the runtime's component sets (`context::layout`; the dev set loads on a dev instance)
 /// that have specs in `sub`: `test` for `moqui test`, `test/client` for `moqui test-client`, `test/acceptance` and
-/// `test/acceptance/client` for their `--acceptance`, `test/proofs` for `moqui test-client --proofs`. By directory name within each set. Not a template, whose name is a
+/// `test/acceptance/client` for their `--acceptance`, `test/proofs` for `moqui test-client --proofs`, `test/compare` for its `--compare`. By directory name within each set. Not a template, whose name is a
 /// placeholder (the dev set's `template`).
 pub(crate) fn discover(runtime: &Path, sub: &str) -> Result<Vec<TestComponent>, Error> {
     let mut found = Vec::new();
@@ -348,13 +348,14 @@ pub(crate) fn component_name(dir: &Path) -> String {
         .unwrap_or(dir_name)
 }
 
-/// The subdirectories of a test directory that hold another command's files: `test/client` and `test/proofs`
-/// (`moqui test-client`) and `test/agent` (`--agents`) under `test`, `test/client/process` (named process specs) under
+/// The subdirectories of a test directory that hold another command's files: `test/client`, `test/proofs` and
+/// `test/compare` (`moqui test-client`) and `test/agent` (`--agents`) under `test`, `test/client/process` (named process specs) under
 /// `test/client`.
 fn reserved_subdirs(sub: &str) -> &'static [&'static str] {
     match sub {
         // test/load holds load scripts, another command's (moqui test-load)
-        "test" => &["client", "agent", "acceptance", "load", "proofs"],
+        // test/compare holds specs that compare Moqui Java with MR Moqui (moqui test-client --compare)
+        "test" => &["client", "agent", "acceptance", "load", "proofs", "compare"],
         "test/acceptance" => &["client", "agent"],
         "test/client" | "test/acceptance/client" => &["process"],
         _ => &[],
@@ -364,6 +365,10 @@ fn reserved_subdirs(sub: &str) -> &'static [&'static str] {
 /// The tree of the security proofs (docs/security/proofs/README.md): client specs filed by requirement, which
 /// `moqui test-client --proofs` runs, a suite of their own beside `test/client` and `test/acceptance/client`.
 pub(crate) const PROOFS_TREE: &str = "test/proofs";
+
+/// The tree of the specs that compare a Moqui Java server with an MR Moqui one (`moqui test-client --compare`,
+/// docs/dev/JS-Test-Client.md#comparing-with-moqui-java): client specs that run each step on both.
+pub(crate) const COMPARE_TREE: &str = "test/compare";
 
 /// The tree of a suite: `test` for the regression suite, `test/acceptance` for the acceptance suite; with `client`, its
 /// `client` subdirectory.

@@ -57,3 +57,18 @@ feature("a session of its own logs in by opts, and logout ends its login", {
         refused.startsWith("login of no.such.user failed: HTTP 401")
     },
 })
+
+feature("a session with a server of its own sends its paths there, and plain http only to this machine", {
+    when() {
+        if (params.slowServer == null) skip("no slowServer param: a second server on this machine")
+        const res = session({ server: params.slowServer }).get("/slow")
+        let refused = null
+        try { session({ server: "http://example.com" }) } catch (e) { refused = e.message }
+        return { res, refused }
+    },
+    then({ res, refused }) {
+        res.url.startsWith(params.slowServer)
+        res.text == "ok"
+        refused.includes("plain http")
+    },
+})

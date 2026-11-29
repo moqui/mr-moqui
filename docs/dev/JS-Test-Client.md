@@ -269,7 +269,7 @@ Every call blocks until it is done; there is no `await`. Conditions are plain va
 | `profile` | `"fixtures"` or `"deployment"` (`--profile`): whether the server has the suite's fixtures |
 | `needsFixtures(what)` | Unless the profile is `fixtures`, skip the feature (or in `setupSpec` the spec), naming `what` it needs, so that no spec signs in to someone's deployment with a fixture's password |
 | `http` | The current session: the spec's default, or in `load` and `parallel` the thread's own |
-| `session(opts)` | A new session with its own cookie jar and token. `opts.headers` go on each of its requests; `opts.user` (and `opts.password`, `moqui` by default) logs it in |
+| `session(opts)` | A new session with its own cookie jar and token. `opts.headers` go on each of its requests; `opts.user` (and `opts.password`, `moqui` by default) logs it in; `opts.server`, a URL, is the server its relative paths go to in place of `server.url` (HTTP requests only, [Comparing with Moqui Java](#comparing-with-moqui-java)) |
 | `login(user, password = "moqui")`, `logout()` | `http.login` and `http.logout` |
 | `hmac` | `sha256Base64` and `sha256Timestamp`, the System Message signers ([HTTP](#http)) |
 | `vault` | `vault.client()`: a vault client, the vault crate's own session (`crates/moqui-vault` `ops`) run natively, as `moqui vault` runs it, holding its personal key and opened vault keys and refusing what a real client refuses. `client.call(op, args)` answers the op's result or throws the module's refusal; `client.try(op, args)` answers `{ ok, result, error }`; `close()`. The ops and their JSON are `ops.rs`; a client ends with its spec ([Vaults](../security/Vaults.md)) |
@@ -752,6 +752,41 @@ that a builder or a certifier runs against their own deployment. What a proof is
   row for gets a row of its own, with a note. The console gives a line per component and the summary's path.
 - **Budget and time.** They are regression specs: each under 15 seconds, run by `./moq test-framework` and `./moq
   test-apps`, against the component's `proofs` budget in `test/budget` when it has that line.
+
+## Comparing with Moqui Java
+
+A component's `test/compare/` holds client specs that run each step on a Moqui Java server and on MR Moqui and fail
+where the answers differ: the Java server's answer is the expectation, so a spec holds no expected values. It is for
+finding where MR Moqui does not yet do what Java does, not part of either suite: `./moq test-framework`, `./moq
+test-apps` and the acceptance runs leave it out, and it has no budget. `--compare` runs it, with the Java server in
+`--param java=URL` and MR Moqui as the run's server (`--server`, or `--serve` for the server
+`test/compare/suite.js` declares):
+
+```sh
+# a Moqui Java checkout, its data loaded, on plain HTTP
+cd ../moqui && java -Dmoqui.conf=conf/MoquiDevConf.xml -jar moqui.war port=8080
+moqui test-client framework --compare --serve --param java=http://localhost:8080
+moqui test-client framework --compare --server https://localhost:8443 --param java=http://localhost:8080 --spec Uom
+```
+
+Both sides sign in through the login form as `params.user` (`john.doe` by default) with `params.password`
+(`MOQUI_TEST_PASSWORD`, `moqui` by default). With no `java` param a compare spec is skipped. The `both` global:
+
+| | |
+|---|---|
+| `both.service(name, parameters)` | The service through Tools > Service > Run (its `runJson` transition) on both; compares the status, whether it ran without errors, and its outputs or errors |
+| `both.rows(entity, conditions)` | The rows of the entity that match, over `/rest/e1`, on both, in a stable order |
+| `both.get(path, opts)` | A GET on both: the status, the redirect as a path, and the body (JSON, else text) |
+| `both.same(label, fn)` | `fn(side)` on each side, its answers compared under `label` |
+| `both.sides` | `{ java, rust }`, each with `url`, `http` (its signed-in session) and its own `service` and `rows`, which compare nothing: for `setupSpec` and `cleanupSpec`, which remove what a stopped run left on each server |
+
+Each returns `{ java, rust }`, the two answers. A null value and a field one side leaves out are the same. The
+component's `test/compare/rules.json` masks what differs between any two runs (`fields`, anywhere, such as
+`lastUpdatedStamp`; `entityFields`, by entity) and lists the reviewed differences in `known`, each `{ step, path,
+reason }`: a difference at `path` or under it, in that step (`service create#moqui.basic.Uom`, `rows moqui.basic.Uom`)
+or in any step when `step` is left out, prints a note under the feature in place of failing it. The Java server keeps
+its data: the specs work on rows of their own (`COMPARE_*`) and remove them before and after. See
+`runtime/components/base/framework/test/compare/`.
 
 ## Examples in the repository
 

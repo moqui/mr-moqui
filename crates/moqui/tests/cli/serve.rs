@@ -134,8 +134,9 @@ fn serve_starts_the_declared_server_runs_the_specs_and_stops_it() {
         "{out}"
     );
     assert!(out.contains("Http > an anonymous GET /Login is HTML"), "{out}");
-    // Skipped's fixture-user feature, and Load's rate feature, which needs a slow server this run has none of
-    assert!(out.contains(" 0 failed, 0 ignored, 2 skipped; 7 specs in "), "{out}");
+    // Skipped's fixture-user feature, and Load's rate feature and Sessions' session-server feature, which need a slow
+    // server this run has none of
+    assert!(out.contains(" 0 failed, 0 ignored, 3 skipped; 7 specs in "), "{out}");
     // the ready file's ssh line: the served server's SSH listener, on a port of its own, is the specs' server.ssh
     assert!(
         out.contains(

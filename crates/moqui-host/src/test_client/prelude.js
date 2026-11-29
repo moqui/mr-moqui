@@ -393,10 +393,11 @@
         token() { return host("session.token", { session: this.id }); }
     }
 
-    // A new session with its own cookie jar and token; opts.headers go on each request, opts.user logs it in.
+    // A new session with its own cookie jar and token; opts.headers go on each request, opts.user logs it in, and
+    // opts.server is the server its paths go to in place of the run's (a run that compares two servers).
     const newSession = (opts) => {
         const o = options(opts);
-        const s = new Session(host("session.new", { headers: o.headers || {} }));
+        const s = new Session(host("session.new", { headers: o.headers || {}, server: o.server == null ? null : String(o.server) }));
         if (o.user != null) s.login(o.user, o.password);
         return s;
     };

@@ -383,12 +383,14 @@ fn find_key(value: &Value, key: &str) -> Option<String> {
     }
 }
 
-/// A session: its cookies, its token, and the headers it sends on each request.
+/// A session: its cookies, its token, the headers it sends on each request, and the server its paths go to when it is
+/// not the run's (`session({ server })`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Session {
     pub(crate) jar: CookieJar,
     pub(crate) token: Option<String>,
     pub(crate) headers: Vec<(String, String)>,
+    pub(crate) server: Option<Server>,
 }
 
 impl Session {

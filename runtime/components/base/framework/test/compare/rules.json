@@ -1,0 +1,22 @@
+{
+    "description": "What the compare specs (moqui test-client --compare) leave out or accept. fields: masked wherever they are, as they differ from one run to the next by design. entityFields: masked in one entity's rows. known: reviewed differences between Moqui Java and MR Moqui, each { step, feature, path, reason }; a difference at path or under it (anywhere with no path), in that step (any with no step), in a feature whose name contains feature (any with no feature), is a note, not a failure.",
+    "fields": ["lastUpdatedStamp"],
+    "entityFields": {},
+    "known": [
+        {
+            "step": "service create#moqui.basic.Enumeration",
+            "feature": "a second create",
+            "reason": "Java's runJson sends only a service's results, so it answers an error as an empty 200: a refusal is compared by the rows it left"
+        },
+        {
+            "step": "service update#moqui.basic.Enumeration",
+            "path": "body",
+            "reason": "MR Moqui's entity-auto update answers the primary key fields, as its create and store do; Java's answers none (kept as is)"
+        },
+        {
+            "step": "service org.moqui.impl.BasicServices.update#UomConversion",
+            "path": "body",
+            "reason": "an entity-auto update: MR Moqui answers the primary key fields, Java none (kept as is)"
+        }
+    ]
+}

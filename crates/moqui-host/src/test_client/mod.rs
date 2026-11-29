@@ -63,11 +63,14 @@ use serde_json::{json, Value};
 
 use crate::test_cmd::{
     acceptance_only, component_name, component_specs, discover, discover_suite, report, run_order_in, select_across,
-    select_specs, skipped_spec, suite_tree, TestComponent, PROOFS_TREE,
+    select_specs, skipped_spec, suite_tree, TestComponent, COMPARE_TREE, PROOFS_TREE,
 };
 use http::{Ask, Server, Session, SshTarget};
 
 const PRELUDE: &str = include_str!("prelude.js");
+/// The prelude of a `--compare` run: the client's, then `both`, which runs each step on a Moqui Java server and on
+/// the run's server and fails where they differ.
+const COMPARE_PRELUDE: &str = concat!(include_str!("prelude.js"), include_str!("compare.js"));
 
 /// The server when neither `--server` nor `MOQUI_TEST_SERVER` names one.
 const DEFAULT_SERVER: &str = "https://localhost:8443";
@@ -95,6 +98,9 @@ pub struct ClientArgs {
     /// `--proofs`: run the security proofs (`test/proofs/`) in place of `test/client/`; with `--serve`, against the
     /// server `test/proofs/suite.js` declares. The run writes its summary by requirement ([`proofs`]).
     pub proofs: bool,
+    /// `--compare`: run the specs of `test/compare/` in place of `test/client/`, which compare a Moqui Java server
+    /// (`--param java=URL`) with the run's server; with `--serve`, against the server `test/compare/suite.js` declares.
+    pub compare: bool,
     /// `--profile`: what the specs may assume of the server's data; [`ClientArgs::profile`] when not given.
     pub profile: Option<Profile>,
     /// `--param name=value`, in order; a later one wins.
@@ -155,11 +161,13 @@ impl ClientArgs {
         })
     }
 
-    /// The client tree the run reads: `test/proofs` with `--proofs`, `test/acceptance/client` with `--acceptance`,
-    /// else `test/client`.
+    /// The client tree the run reads: `test/proofs` with `--proofs`, `test/compare` with `--compare`,
+    /// `test/acceptance/client` with `--acceptance`, else `test/client`.
     fn tree(&self) -> &'static str {
         if self.proofs {
             PROOFS_TREE
+        } else if self.compare {
+            COMPARE_TREE
         } else {
             suite_tree(self.acceptance, true)
         }
@@ -209,6 +217,7 @@ pub fn parse_client_args(args: &[String]) -> Result<ClientArgs, Error> {
             "--feature" => parsed.feature = Some(value("--feature")?),
             "--acceptance" => parsed.acceptance = true,
             "--proofs" => parsed.proofs = true,
+            "--compare" => parsed.compare = true,
             "--profile" => {
                 let name = value("--profile")?;
                 parsed.profile = Some(match name.as_str() {
@@ -251,9 +260,15 @@ pub fn parse_client_args(args: &[String]) -> Result<ClientArgs, Error> {
             target => parsed.targets.push(target.to_string()),
         }
     }
-    if parsed.proofs && parsed.acceptance {
+    if [parsed.proofs, parsed.acceptance, parsed.compare]
+        .iter()
+        .filter(|given| **given)
+        .count()
+        > 1
+    {
         return Err(Error::new(
-            "--proofs and --acceptance each run a suite of their own (test/proofs, test/acceptance/client): give one",
+            "--proofs, --acceptance and --compare each run a suite of their own (test/proofs, test/acceptance/client, \
+             test/compare): give one",
         ));
     }
     if parsed.serve && parsed.offline {
@@ -330,8 +345,8 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
         print(line);
     }
     // the regression budget of the client specs (test/budget's client line, or its proofs line for the proofs); not
-    // the acceptance suite
-    if !args.acceptance {
+    // the acceptance suite, nor the compare specs, which wait on a second server
+    if !args.acceptance && !args.compare {
         let key = if args.proofs { "proofs" } else { "client" };
         let (text, over) = report::budget_check(&results, &|name| {
             crate::test_cmd::component_dir_named(&runtime, name).and_then(|dir| report::read_budget(&dir, key))
@@ -389,6 +404,8 @@ fn new_host(args: &ClientArgs, server: Server, client: reqwest::blocking::Client
     Arc::new_cyclic(|me| ClientHost {
         me: me.clone(),
         server,
+        compare: args.compare,
+        allow_http: args.allow_http,
         params: params(args),
         profile: args.profile(),
         client,
@@ -545,8 +562,8 @@ fn select(runtime: &Path, args: &ClientArgs) -> Result<Vec<TestComponent>, Error
     let named: Vec<String> = args.targets.iter().filter(|target| !is_path(target)).cloned().collect();
     crate::test_cmd::check_stale_acceptance(runtime, args.acceptance, &named)?;
     let mut discovered = if args.targets.iter().any(|target| !is_path(target)) || args.targets.is_empty() {
-        let pool = if args.proofs {
-            discover(runtime, PROOFS_TREE)?
+        let pool = if args.proofs || args.compare {
+            discover(runtime, tree)?
         } else {
             discover_suite(runtime, true, args.acceptance)?
         };
@@ -560,6 +577,7 @@ fn select(runtime: &Path, args: &ClientArgs) -> Result<Vec<TestComponent>, Error
     };
     // Process specs (<tree>/process/<businessProcessId>.spec.js) run only when --spec names them
     if !args.proofs
+        && !args.compare
         && !args.specs.is_empty()
         && (args.targets.iter().any(|target| !is_path(target)) || args.targets.is_empty())
     {
@@ -628,12 +646,15 @@ fn is_path(target: &str) -> bool {
 fn path_component(path: &Path, args: &ClientArgs) -> Result<TestComponent, Error> {
     let missing = || {
         Error::new(format!(
-            "{} is not a test/client, test/acceptance/client or test/proofs directory or a client .spec.js file",
+            "{} is not a test/client, test/acceptance/client, test/proofs or test/compare directory or a client .spec.js file",
             path.display()
         ))
     };
     let is_client_dir = |dir: &Path| {
-        dir.ends_with("test/client") || dir.ends_with("test/acceptance/client") || dir.ends_with(PROOFS_TREE)
+        dir.ends_with("test/client")
+            || dir.ends_with("test/acceptance/client")
+            || dir.ends_with(PROOFS_TREE)
+            || dir.ends_with(COMPARE_TREE)
     };
     let path = std::fs::canonicalize(path).map_err(|_| missing())?;
     let process_dir = path
@@ -669,9 +690,21 @@ fn path_component(path: &Path, args: &ClientArgs) -> Result<TestComponent, Error
         "test/acceptance/client"
     } else if client_dir.ends_with(PROOFS_TREE) {
         PROOFS_TREE
+    } else if client_dir.ends_with(COMPARE_TREE) {
+        COMPARE_TREE
     } else {
         "test/client"
     };
+    if (tree == COMPARE_TREE) != args.compare {
+        return Err(Error::new(if args.compare {
+            format!(
+                "{} is not a test/compare directory or a compare .spec.js file, which --compare runs",
+                path.display()
+            )
+        } else {
+            format!("{} is a compare spec: run it with --compare", path.display())
+        }));
+    }
     if (tree == PROOFS_TREE) != args.proofs {
         return Err(Error::new(if args.proofs {
             format!(
@@ -864,6 +897,10 @@ pub(crate) struct ClientHost {
     /// This host, for the threads of `load` and `parallel`.
     me: Weak<ClientHost>,
     server: Server,
+    /// `--compare`: the prelude has `both`.
+    compare: bool,
+    /// `--allow-http`, for the server a session names (`session({ server })`).
+    allow_http: bool,
     params: BTreeMap<String, String>,
     /// `--profile`, the `profile` of the specs; deployment for a load run in a server.
     profile: Profile,
@@ -1143,6 +1180,9 @@ impl ClientHost {
         Ok(Arc::new_cyclic(|me| ClientHost {
             me: me.clone(),
             server,
+            compare: false,
+            // in_server checks every URL
+            allow_http: true,
             params,
             profile: Profile::Deployment,
             client,
@@ -1234,9 +1274,13 @@ impl ClientHost {
     fn request(&self, args: &Value) -> Result<Value, String> {
         let session = self.session(args)?;
         let path = text_field(args, "path");
+        let url = match &lock(&session).server {
+            Some(server) => server.join(&path),
+            None => self.server.join(&path),
+        };
         let mut ask = Ask {
             method: text_field(args, "method"),
-            url: self.server.join(&path),
+            url,
             opts: field(args, "opts").as_object().cloned().unwrap_or_default(),
         };
         load::before_request()?;
@@ -1719,8 +1763,16 @@ impl ClientHost {
                         headers.push((PEER_HEADER.to_string(), peer));
                     }
                 }
+                // a server of its own: a run that compares two servers has a session on each
+                let server = match field(args, "server").as_str().filter(|text| !text.is_empty()) {
+                    Some(text) => Some(Server::parse(text, self.allow_http).map_err(|err| {
+                        format!("session server: {}", err.to_string().trim_start_matches("--server "))
+                    })?),
+                    None => None,
+                };
                 let session = Session {
                     headers,
+                    server,
                     ..Session::default()
                 };
                 lock(&self.sessions).insert(id, Arc::new(Mutex::new(session)));
@@ -1830,6 +1882,11 @@ impl ClientHost {
                     .map(Value::String)
                     .map_err(|err| format!("files: {}: {err}", path.display()))
             }
+            // a line under the feature's result (compare's known differences)
+            "case.note" => {
+                lock(&self.output).push(text_field(args, "text"));
+                Ok(Value::Null)
+            }
             "sleep" => {
                 let ms = field(args, "ms").as_f64().unwrap_or(0.0).clamp(0.0, 3_600_000.0);
                 if load::is_user() || self.in_server.is_some() {
@@ -1858,7 +1915,11 @@ impl ClientHost {
 
 impl SpecHost for ClientHost {
     fn prelude(&self) -> &str {
-        PRELUDE
+        if self.compare {
+            COMPARE_PRELUDE
+        } else {
+            PRELUDE
+        }
     }
 
     fn call(&self, name: &str, args: &str) -> Result<String, String> {
@@ -2047,6 +2108,7 @@ mod tests {
             (&["--offline", "--serve"][..], "leave out --serve"),
             (&["--chromium"][..], "--chromium needs a value"),
             (&["--proofs", "--acceptance"][..], "give one"),
+            (&["--compare", "--proofs"][..], "give one"),
             (
                 &["--profile", "staging"][..],
                 "--profile is fixtures or deployment, not 'staging'",
@@ -2061,6 +2123,9 @@ mod tests {
         assert!(proofs.proofs && !proofs.acceptance);
         assert_eq!((proofs.tree(), proofs.trees()), (PROOFS_TREE, vec![PROOFS_TREE]));
         assert_eq!(proofs.profile(), Profile::Deployment);
+        let compare = parse_client_args(&args(&["framework", "--compare"])).unwrap();
+        assert!(compare.compare && !compare.proofs);
+        assert_eq!((compare.tree(), compare.trees()), (COMPARE_TREE, vec![COMPARE_TREE]));
         assert_eq!(
             parse_client_args(&args(&["--serve"])).unwrap().profile(),
             Profile::Fixtures
