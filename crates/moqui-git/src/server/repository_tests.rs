@@ -91,7 +91,7 @@ fn usage_is_current_after_a_push_and_a_deleted_repository_is_gone() {
     let fixture = fixture_in("repo-usage", moqui_core::context::framework_dir());
     grant_entities(&fixture);
     define(&fixture, "depot", "db");
-    // a repository on disk under the runtime directory (the crate's, in a test), as one with no localPath is
+    // a repository on disk under the runtime directory (target/tmp/test-runtime, in a test), as one with no localPath is
     let disk_path = format!("tmp/git-delete-test-{}/disk.git", std::process::id());
     {
         let _entered = fixture.context.enter();
@@ -347,7 +347,7 @@ fn usage_is_current_after_a_push_and_a_deleted_repository_is_gone() {
     works[1].ok(&["fetch", "origin"]);
 
     // a repository on disk: its directory goes when it is under the runtime directory, and stays when it is not
-    let disk_dir = std::path::Path::new(".").join(&disk_path);
+    let disk_dir = fixture.context.factory().runtime_dir().join(&disk_path);
     assert!(disk_dir.join("HEAD").is_file());
     let deleted = ok(
         &fixture,
@@ -399,8 +399,8 @@ fn bare_at(dir: &std::path::Path) {
 fn a_delete_removes_only_a_directory_that_is_its_own_and_a_rollback_keeps_everything() {
     let fixture = fixture_in("repo-delete-rules", moqui_core::context::framework_dir());
     grant_entities(&fixture);
-    // the runtime directory of a test is the crate's
-    let runtime = std::fs::canonicalize(".").unwrap();
+    // the runtime directory of a test context (target/tmp/test-runtime)
+    let runtime = std::fs::canonicalize(fixture.context.factory().runtime_dir()).unwrap();
     let base = format!("tmp/git-delete-rules-{}", std::process::id());
     let under = |name: &str| format!("{base}/{name}");
     let at = |name: &str| runtime.join(&base).join(name);
@@ -445,7 +445,10 @@ fn a_delete_removes_only_a_directory_that_is_its_own_and_a_rollback_keeps_everyt
     // the runtime directory itself, and a directory that is no repository: kept
     define_at(&fixture, "root", ".");
     assert!(kept(&delete("root")).is_some());
-    assert!(runtime.join("Cargo.toml").is_file());
+    assert!(
+        runtime.join(&base).join("x").is_dir(),
+        "what is in the runtime directory stays"
+    );
     std::fs::create_dir_all(at("plain")).unwrap();
     std::fs::write(at("plain/notes.txt"), "not a repository").unwrap();
     define_at(&fixture, "plain", &under("plain"));

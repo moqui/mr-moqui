@@ -2160,7 +2160,7 @@ impl ExecutionContextFactory {
         let conf_text = conf.write_string();
         let conf_text = conf_text.as_str();
         let entity = Arc::new(RwLock::new(None));
-        let runtime_dir = PathBuf::from(".");
+        let runtime_dir = test_runtime_dir();
         let executor = if pools.is_inline() {
             Executor::Inline
         } else {
@@ -2211,6 +2211,32 @@ impl ExecutionContextFactory {
         crate::live_settings::install(&factory);
         factory.new_context()
     }
+}
+
+/// The runtime directory of a test context: `tmp/test-runtime` in the cargo target directory the test binary runs from
+/// (the first ancestor of the binary with a `CACHEDIR.TAG`), so what a test writes under `runtime://` is build output
+/// that `cargo clean` removes, never files in the crate the test runs in. The system temporary directory when the binary
+/// is not in a target directory. Shared by the test processes, as the crate directory was; tests name what they make
+/// there with their process id.
+fn test_runtime_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let target = std::env::current_exe().ok().and_then(|exe| {
+            exe.ancestors()
+                .skip(1)
+                .find(|dir| dir.join("CACHEDIR.TAG").is_file())
+                .map(Path::to_path_buf)
+        });
+        let dir = match target {
+            Some(target) => target.join("tmp").join("test-runtime"),
+            None => std::env::temp_dir().join("moqui-test-runtime"),
+        };
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("Could not make the test runtime directory {}: {err}", dir.display());
+        }
+        dir
+    })
+    .clone()
 }
 
 /// Put the render modes of `MoquiDefaultConf.xml` into a test conf, as a boot merges them, before the test's own

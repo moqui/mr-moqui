@@ -199,6 +199,12 @@ fn read(location: &str) -> String {
     ExecutionContext::with_current(|ec| ec.factory().resource().get(location).unwrap().read_text().unwrap()).unwrap()
 }
 
+/// The file a `runtime://` location names, under the test factory's runtime directory.
+fn on_disk(location: &str) -> std::path::PathBuf {
+    let relative = location.strip_prefix("runtime://").expect("a runtime:// location");
+    ExecutionContext::with_current(|ec| ec.factory().runtime_dir().join(relative)).unwrap()
+}
+
 #[test]
 fn a_drive_is_reached_by_its_owner_and_members_by_permission_and_not_by_a_stranger() {
     let (context, facade) = setup();
@@ -1145,7 +1151,7 @@ fn shares_and_public_links_with_password_expiry_revoke_and_a_file_drop() {
             &[("token", text(&token)), ("grant", text(&grant))],
         );
         assert_eq!(out_text(&zip, "contentType"), "application/zip");
-        let _ = std::fs::remove_file(out_text(&zip, "location").replace("runtime://", "./"));
+        let _ = std::fs::remove_file(on_disk(&out_text(&zip, "location")));
         refused(
             "upload#PublicShare",
             &[
@@ -1938,7 +1944,7 @@ fn an_image_preview_is_a_thumbnail_made_once() {
         ],
     );
     assert_eq!(out_text(&again, "previewLocation"), location, "the cached thumbnail");
-    let _ = std::fs::remove_file(location.replace("runtime://", "./"));
+    let _ = std::fs::remove_file(on_disk(&location));
     ok(
         "upload#Resource",
         &[
@@ -2062,7 +2068,7 @@ fn move_copy_rename_favorites_tags_zip_and_find() {
     let zip = ok("download#Zip", &[("driveId", text(&two)), ("path", text("papers"))]);
     assert_eq!(number(zip.get("fileCount")), 2);
     assert_eq!(out_text(&zip, "zipFilename"), "papers.zip");
-    let zip_path = out_text(&zip, "zipLocation").replace("runtime://", "./");
+    let zip_path = on_disk(&out_text(&zip, "zipLocation"));
     let archive = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
     let mut entries: Vec<String> = archive.file_names().map(|name| name.unwrap().into_owned()).collect();
     entries.sort();
@@ -2359,9 +2365,9 @@ impl moqui_core::screen::PdfEngine for FakePdf {
     }
 }
 
-/// The file under `./tmp/preview` (runtime://tmp in a test) whose text holds `marker`.
+/// The file under `runtime://tmp/preview` whose text holds `marker`.
 fn cached_preview(marker: &str) -> Option<std::path::PathBuf> {
-    std::fs::read_dir("tmp/preview")
+    std::fs::read_dir(on_disk("runtime://tmp/preview"))
         .ok()?
         .flatten()
         .map(|entry| entry.path())

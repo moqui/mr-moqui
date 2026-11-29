@@ -135,7 +135,8 @@ fn empty_facade() -> ResourceFacade {
 
 #[test]
 fn relative_file_children_are_read_and_written_under_the_relative_root() {
-    let root = format!("target/file-resource-{}", std::process::id());
+    // relative to the crate a test runs in, in the repository's target/ so the crate is left as it was
+    let root = format!("../../target/tmp/file-resource-{}", std::process::id());
     let resources = empty_facade();
     let location = format!("file:{root}/nested/value.txt");
     resources.write_bytes(&location, b"local").unwrap();
@@ -208,7 +209,7 @@ fn a_location_splits_into_its_scheme_path_and_version() {
 /// there is left as it was (SEC-PFS-82, SEC-BAP-82).
 #[test]
 fn a_write_at_a_location_with_a_hash_is_refused() {
-    let root = format!("target/file-resource-hash-{}", std::process::id());
+    let root = format!("../../target/tmp/file-resource-hash-{}", std::process::id());
     let resources = empty_facade();
     let file = format!("file:{root}/screen/App.xml");
     resources.write_bytes(&file, b"<screen/>").unwrap();
