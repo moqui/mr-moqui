@@ -541,7 +541,7 @@ pub fn note_own_listener(port: u16) {
     lock(own_listeners()).push(port);
 }
 
-/// A bind of the host's SMTP listener to `port` has stopped (plans/Runtime-Config.md RC8): a send there is mail to
+/// A bind of the host's SMTP listener to `port` has stopped (plans/archive/Runtime-Config.md RC8): a send there is mail to
 /// this node itself only while another bind of the port is noted.
 pub fn forget_own_listener(port: u16) {
     let mut ports = lock(own_listeners());

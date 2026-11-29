@@ -300,7 +300,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:documentation></xs:annotation>
             <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false answers the receiver paths
                 as paths the server does not know (404), and its gRPC services as no such service. Read on each request,
-                so it switches while the server runs (plans/Runtime-Config.md 3.8). Default true.</xs:documentation></xs:annotation></xs:attribute>
+                so it switches while the server runs (plans/archive/Runtime-Config.md 3.8). Default true.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="body-limit" type="xs:positiveInteger"><xs:annotation><xs:documentation>The largest
                 request body in bytes, after gzip is undone. Default 4194304 (4 MiB).</xs:documentation></xs:annotation>
             </xs:attribute>
@@ -314,7 +314,7 @@ along with this software (see the LICENSE.md file). If not, see
                 It takes the same ingest keys (authorization: Bearer or api_key metadata), limits and queue; refusals
                 are gRPC statuses (UNAUTHENTICATED, RESOURCE_EXHAUSTED, UNAVAILABLE, INVALID_ARGUMENT). With the HTTPS
                 listener's certificates it is TLS, else plain h2c. Read on each call, and the gRPC listener's port opens
-                and closes as it changes, so it switches while the server runs (plans/Runtime-Config.md 3.8); off, a
+                and closes as it changes, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); off, a
                 call is UNIMPLEMENTED. Default false.</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType></xs:element>
@@ -722,7 +722,7 @@ along with this software (see the LICENSE.md file). If not, see
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
                             section 1). Any other value is logged as an error and the endpoint is off. Read on each request, so
                             it switches while the server runs: off, the path answers as one the server does not know (404) and
-                            its open sockets end at once (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+                            its open sockets end at once (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
@@ -749,7 +749,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="https-enabled" default="false" type="xs:string"><xs:annotation><xs:documentation>true
                 makes the URLs the server writes https (https-host, else http-host, on https-port, 443 when empty),
                 redirects a screen asked for over http to https and refuses a writing transition over http. Left false,
-                the URLs follow the listeners (plans/Runtime-Config.md 3.9): https on https-port, else https-listen-port,
+                the URLs follow the listeners (plans/archive/Runtime-Config.md 3.9): https on https-port, else https-listen-port,
                 while plain HTTP is off and HTTPS on, as by default; http on http-port otherwise.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="https-port" type="xs:string"/>
             <xs:attribute name="https-host" type="xs:string"/>
@@ -794,7 +794,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (first hop), as before. No Java counterpart.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http-listen-enabled" type="boolean" default="false"><xs:annotation><xs:documentation>
-                Whether the built-in plain HTTP listener is on (plans/Runtime-Config.md 3.2, 3.9). Off by default, so a
+                Whether the built-in plain HTTP listener is on (plans/archive/Runtime-Config.md 3.2, 3.9). Off by default, so a
                 server listens on HTTPS (https-listen-port, 8443); turn it on behind a reverse proxy or load balancer
                 that reaches the server over plain HTTP, with trusted-proxies naming it. Applies while the server runs;
                 turning it off keeps http-listen-port.
@@ -807,7 +807,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="grpc-listen-enabled" type="boolean" default="false"><xs:annotation><xs:documentation>
                 Whether the dedicated gRPC listener may open: it opens when this is true and the OTLP receiver
                 (telemetry/receiver@grpc-enabled) or the PASS authority (pass-authority@grpc-enabled) is on. Off by
-                default (plans/Runtime-Config.md 3.9): the services answer gRPC over HTTP/2 on the HTTPS listener.
+                default (plans/archive/Runtime-Config.md 3.9): the services answer gRPC over HTTP/2 on the HTTPS listener.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="grpc-listen-port" type="port" default="4317"><xs:annotation><xs:documentation>The port
                 of the dedicated gRPC listener, shared by the OTLP receiver and the PASS authority. off or empty is
@@ -818,7 +818,7 @@ along with this software (see the LICENSE.md file). If not, see
                 the dedicated gRPC listener binds; empty is http-bind's. Replaces pass-authority@grpc-host and
                 telemetry/receiver@grpc-bind, which a conf may no longer set.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="https-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the built-in HTTPS listener is on: on by default, with SSH the only listener a server opens (plans/Runtime-Config.md 3.9). With no certificate of its own in runtime/cert a production server makes a self-signed one there, which gives way to an installed or ACME certificate. Turning it off keeps https-listen-port. https-enabled is apart: the scheme of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="https-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the built-in HTTPS listener is on: on by default, with SSH the only listener a server opens (plans/archive/Runtime-Config.md 3.9). With no certificate of its own in runtime/cert a production server makes a self-signed one there, which gives way to an installed or ACME certificate. Turning it off keeps https-listen-port. https-enabled is apart: the scheme of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="https-listen-port" type="port" default="8443"><xs:annotation><xs:documentation>The port the built-in HTTPS listener binds when https-listen-enabled is true, with certificates from runtime/cert; 0 is one of the kernel's choosing. off or empty is refused: set https-listen-enabled="false". https-port is the port clients see in generated URLs, which differs behind a reverse proxy.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http-bind" type="xs:string"><xs:annotation><xs:documentation>The IP address the HTTP and HTTPS listeners bind, and the gRPC listener's when grpc-listen-bind is empty: every address when empty; 127.0.0.1 (or localhost) keeps them local. http-host stays the host name of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allowed-hosts" type="xs:string"><xs:annotation><xs:documentation>The Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a listener must name, comma separated, or it is answered 421; empty takes any.</xs:documentation></xs:annotation></xs:attribute>
@@ -1833,7 +1833,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:sequence>
                 <xs:attribute name="enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
                     Serve the A2A server at /a2a and its agent card; off, they answer as paths the server does not know (404) and an open stream ends.
-                    Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); the
+                    Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); the
                     llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="public-url" type="xs:string"/>
                 <xs:attribute name="default-agent" type="xs:string" default="assist"/>
@@ -1860,7 +1860,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element name="mcp" minOccurs="0"><xs:complexType>
                 <xs:attribute name="server-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
                     Serve the MCP server at /mcp and its public documents; off, they answer as paths the server does not
-                    know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8);
+                    know (404). Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8);
                     the llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="protocol-version" type="xs:string" default="2026-07-28"/>
                 <xs:attribute name="tools-ttl-ms" type="xs:string" default="300000"/>
@@ -1891,7 +1891,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:sequence>
                 <xs:attribute name="enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
                     Serve the gateway at /llm/v1; off, they answer as paths the server does not know (404) and an open stream ends.
-                    Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); the
+                    Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); the
                     llm-facade's own enabled is read once.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="require-client" type="boolean-expandable" default="true"/>
                 <xs:attribute name="timeout" type="non-neg-int-expandable" default="300"/>
@@ -2028,7 +2028,7 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="ssh-server">
         <xs:annotation><xs:documentation>The built-in SSH server: the terminal client, SFTP, git and the admin shell.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the SSH server is on (plans/Runtime-Config.md 3.2, 3.9): on by default, beside HTTPS the one other way in. Off, git clone and sync addresses show no SSH; turning it off keeps the port.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the SSH server is on (plans/archive/Runtime-Config.md 3.2, 3.9): on by default, beside HTTPS the one other way in. Off, git clone and sync addresses show no SSH; turning it off keeps the port.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port" default="2222"><xs:annotation><xs:documentation>The port to bind when enabled is true; 0 binds a port of the kernel's choosing. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="0.0.0.0"><xs:annotation><xs:documentation>The address to bind: every address by default; 127.0.0.1 keeps it on this machine, as the dev conf does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key" type="xs:string"><xs:annotation><xs:documentation>The base64 of a 32-byte Ed25519 seed, or an OpenSSH private key.</xs:documentation></xs:annotation></xs:attribute>
@@ -2044,7 +2044,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="git-password-auth" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Git over SSH on a connection that logged in by password; by key only when false.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-any-account" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Git over SSH for any account that logs in by key, without the SSH_GIT permission
                 (a public site's accounts); each repository's own check still decides. A password login still needs SSH_GIT and git-password-auth. SFTP and the shell are not opened by it.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="access" default="open"><xs:annotation><xs:documentation>Who may connect (plans/Runtime-Config.md 3.4): open, anyone, a client with no key or
+            <xs:attribute name="access" default="open"><xs:annotation><xs:documentation>Who may connect (plans/archive/Runtime-Config.md 3.4): open, anyone, a client with no key or
                 password let in with no user for the terminal client's login dialog (within max-dialog-sessions); login, an account's password or one of its
                 keys; key, a registered key (UserSshKey) alone, so no password or app password logs in. The cluster's own key logs in under each. Applies to new
                 connections; those still at the login dialog end when it leaves open, and one signed in by a password opens no new channel under key. Replaces login-dialog (true is open, false is login).</xs:documentation></xs:annotation>
@@ -2120,7 +2120,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The git server, over smart HTTP and SSH, and the storage of db kind
             repositories (docs/interfaces/Git-Hosting.md).</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="http-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve git over HTTP and Git LFS at /git/; when false they answer as a path the server does not know (404) and a transfer in progress is cut. Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8). Git over SSH is the SSH server's git-enabled; the CI runner REST under /ci/runner/ is git-ci's runner-enabled.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="http-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve git over HTTP and Git LFS at /git/; when false they answer as a path the server does not know (404) and a transfer in progress is cut. Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8). Git over SSH is the SSH server's git-enabled; the CI runner REST under /ci/runner/ is git-ci's runner-enabled.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL clone URLs show; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-storage" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>runtime/git (and every localPath) is on storage every cluster member mounts. A local or remote repository is one directory, so on a cluster member without this a new one is refused (GitNeedsSharedStorage) and the ones there are named in a warning at start; with it the writers of one take its lease (moqui.resource.GitLease) as well as this process's lock, and the pass of mirror fetches runs on one member at a time. db repositories need nothing (docs/interfaces/Git-Hosting.md, Shared storage in a cluster).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-lock-wait-seconds" type="non-neg-int-expandable" default="120"><xs:annotation><xs:documentation>With shared-storage, how long a push or write waits for another member's write to the same repository before it is refused (GitLeaseBusy).</xs:documentation></xs:annotation></xs:attribute>
@@ -2203,7 +2203,7 @@ along with this software (see the LICENSE.md file). If not, see
             (docs/interfaces/Pipelines.md).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string"><xs:annotation><xs:documentation>true or false; empty: on while there is an enabled GitRunnerPool.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="runner-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve the runner REST at /ci/runner/; when false it answers as a path the server does not know (404), so no runner claims, logs or ends a job over it while the engine still queues runs; a download in progress is cut, and a request already on a worker completes. Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="runner-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve the runner REST at /ci/runner/; when false it answers as a path the server does not know (404), so no runner claims, logs or ends a job over it while the engine still queues runs; a download in progress is cut, and a request already on a worker completes. Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="server-url" type="xs:string"><xs:annotation><xs:documentation>The URL runners reach this server by; the git public URL when empty. A pool may have its own.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="server-id" type="xs:string"><xs:annotation><xs:documentation>The label that tells this server's containers from another's on a shared host; the public URL's host when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="run-check-service" type="xs:string"><xs:annotation><xs:documentation>Asked before a run is queued, and again before a job of an ended run runs again: allow, wait or refuse, trust, owner and pool (org.moqui.git.GitCiServices.check#PipelineRun). A server whose accounts sign themselves up sets it: the application decides whether a public account's own repository runs without approval.</xs:documentation></xs:annotation></xs:attribute>
@@ -2261,7 +2261,7 @@ along with this software (see the LICENSE.md file). If not, see
             calendars and address books of the adapter services named here (docs/interfaces/Sync.md). Devices log in with app
             passwords.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve /dav and the well-known CalDAV and CardDAV addresses; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve /dav and the well-known CalDAV and CardDAV addresses; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL the Sync settings show devices; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="calendar-services" type="xs:string"><xs:annotation><xs:documentation>The service class of the CalDAV adapter (get#DavCollections, get#DavObjects,
                 put#DavObject, delete#DavObject); no CalDAV when empty.</xs:documentation></xs:annotation></xs:attribute>
@@ -2443,7 +2443,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="media-max-bytes" type="non-neg-int-expandable" default="5242880"/>
                 <xs:attribute name="media-node-megabytes" type="non-neg-int-expandable" default="256"/>
             </xs:complexType></xs:element></xs:sequence>
-            <xs:attribute name="webhooks-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Serve the bridges' webhooks and the files of their messages at /channels/; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/Runtime-Config.md 3.8); an edge node's link offers the webhooks as it links.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="webhooks-enabled" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Serve the bridges' webhooks and the files of their messages at /channels/; when false they answer as a path the server does not know (404). Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8); an edge node's link offers the webhooks as it links.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="webhook-max-bytes" type="non-neg-int-expandable" default="262144"/>
             <xs:attribute name="public-url" type="xs:string"/>
             <xs:attribute name="media-key" type="xs:string"><xs:annotation><xs:documentation>A secret, generated into runtime/.env.</xs:documentation></xs:annotation></xs:attribute>
@@ -2557,7 +2557,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="transport" type="xs:string"><xs:annotation><xs:documentation>Empty (the cluster port), ssh or notify.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="protocol" type="xs:string"><xs:annotation><xs:documentation>Empty or grpc, or rest.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="bind-address" type="xs:string"><xs:annotation><xs:documentation>The address the cluster port binds; empty for every interface.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="listen" default="auto"><xs:annotation><xs:documentation>Whether the cluster port is open (plans/Runtime-Config.md 3.5): auto, only while
+            <xs:attribute name="listen" default="auto"><xs:annotation><xs:documentation>Whether the cluster port is open (plans/archive/Runtime-Config.md 3.5): auto, only while
                 another live member with the same session key and cluster certificate is in the member table, opened within lone-check-seconds of its start and
                 closed once the last other member's row is deleted as dead, and never for a member peers reach elsewhere (transport ssh or notify, or a base-url
                 that is not https://); on, always; off, never. Applies while the server runs. Only these three values are taken; another is off, named on its row.</xs:documentation></xs:annotation>
@@ -2581,7 +2581,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="secret" type="xs:string"><xs:annotation><xs:documentation>A secret.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
-            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the XMPP server is on (plans/Runtime-Config.md 3.2); on with no domain it does not start and says so.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the XMPP server is on (plans/archive/Runtime-Config.md 3.2); on with no domain it does not start and says so.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="domain" type="xs:string"/>
             <xs:attribute name="rooms-domain" type="xs:string"/>
             <xs:attribute name="upload-domain" type="xs:string"/>
@@ -2590,7 +2590,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="tls-port" type="port-optional" default="5223"><xs:annotation><xs:documentation>The direct TLS client port; empty leaves it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls-host" type="xs:string"/>
             <xs:attribute name="s2s-port" type="xs:string"/>
-            <xs:attribute name="websocket-enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>true serves XMPP over WebSocket at /xmpp-websocket on the web listeners while the XMPP server runs; otherwise it answers as a path the server does not know (404). Read on each request, so it switches while the server runs, and turned off it ends the WebSocket sessions at once (plans/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="websocket-enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>true serves XMPP over WebSocket at /xmpp-websocket on the web listeners while the XMPP server runs; otherwise it answers as a path the server does not know (404). Read on each request, so it switches while the server runs, and turned off it ends the WebSocket sessions at once (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="resume-seconds" type="xs:string" default="300"/>
             <xs:attribute name="fast-token-days" type="xs:string" default="14"/>
             <xs:attribute name="pep-max-bytes" type="xs:string" default="20971520"/>
@@ -2627,7 +2627,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="nat-expires" type="xs:string" default="60"/>
                 </xs:complexType></xs:element>
             </xs:sequence>
-            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SIP engine is on (plans/Runtime-Config.md 3.2); it needs this server's call media.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SIP engine is on (plans/archive/Runtime-Config.md 3.2); it needs this server's call media.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port-optional" default="5060"><xs:annotation><xs:documentation>UDP and TCP; empty leaves them off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="127.0.0.1"/>
             <xs:attribute name="tls-port" type="port-optional"><xs:annotation><xs:documentation>TLS, 5061 by convention; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
@@ -2644,7 +2644,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" name="turn-server"><xs:complexType>
-                    <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the embedded TURN server is on (plans/Runtime-Config.md 3.2); it needs this server's call media, which it relays to and which advertises its URLs.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the embedded TURN server is on (plans/archive/Runtime-Config.md 3.2); it needs this server's call media, which it relays to and which advertises its URLs.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="port" type="port-optional" default="3478"><xs:annotation><xs:documentation>UDP and TCP; empty leaves them off.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="tls-port" type="port-optional"><xs:annotation><xs:documentation>TLS, 5349 by convention; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="tls443-host" type="xs:string"/>
@@ -2659,7 +2659,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="auth-secret" type="xs:string"><xs:annotation><xs:documentation>A secret.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
-            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether call media is on (plans/Runtime-Config.md 3.2).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether call media is on (plans/archive/Runtime-Config.md 3.2).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port" default="10000"><xs:annotation><xs:documentation>The UDP port of the browser legs' media; 0 is a free port. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="127.0.0.1"/>
             <xs:attribute name="tcp-port" type="port-optional"><xs:annotation><xs:documentation>ICE-TCP; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
@@ -2780,7 +2780,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The inbound SMTP listener for hosted and shared mail accounts, behind the edge
             gateway (docs/interfaces/Mail-Inbound.md).</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SMTP listener is on (plans/Runtime-Config.md 3.2); turning it off keeps listen-port. On with no allowed-addresses (and not in internet mode), it does not start and says why.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the SMTP listener is on (plans/archive/Runtime-Config.md 3.2); turning it off keeps listen-port. On with no allowed-addresses (and not in internet mode), it does not start and says why.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="listen-port" type="port" default="2525"><xs:annotation><xs:documentation>The port to bind when enabled is true; 0 binds a port of the kernel's choosing. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="listen-host" type="xs:string" default="127.0.0.1"><xs:annotation><xs:documentation>The address to bind.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allowed-addresses" type="xs:string"><xs:annotation><xs:documentation>The gateway's IPs and CIDRs, comma separated; an empty list does not start the listener, except in internet mode, where it takes any address.</xs:documentation></xs:annotation></xs:attribute>

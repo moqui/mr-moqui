@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A stop after a grace, on a thread of its own, for call media, TURN and the SIP engine (plans/Runtime-Config.md RC8):
+//! A stop after a grace, on a thread of its own, for call media, TURN and the SIP engine (plans/archive/Runtime-Config.md RC8):
 //! each carries its calls on the ports it holds, so a live stop keeps them through the grace and then lets the ports go
 //! and ends the calls at once, as one act. The listener registry's pass only begins it ([`GraceStop::begin`]) and waits
 //! for it with the other stops ([`GraceStop::finished`]); "end connections now" ends the grace at once

@@ -14,7 +14,7 @@
 
 use super::xmpp_domain_by;
 
-/// The domain counts only while the switch is on (plans/Runtime-Config.md §3.2): off, or on with none, there is no XMPP
+/// The domain counts only while the switch is on (plans/archive/Runtime-Config.md §3.2): off, or on with none, there is no XMPP
 /// domain.
 #[test]
 fn the_xmpp_domain_is_the_servers_only_while_its_switch_is_on() {

@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
             (runtime/db/edge_member_key), which a linked member tells its edge node with its cluster's member list: the
             edge node admits that member id only with that key (SEC-CLU-81).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
-            written with its heartbeat from its listener registry (plans/Runtime-Config.md 3.6): each that is not off as
+            written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
             NAME STATE[ PORT] (on, failed or skipped, the port while it is bound), or "none on"; then each service
             carried on a listener that its build has and whose own switch is not as MoquiDefaultConf.xml ships it, as
             +name (turned on) or -name (turned off), in the services' order (RC11); all joined by "; ", at most 255

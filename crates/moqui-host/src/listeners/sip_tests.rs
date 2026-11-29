@@ -58,7 +58,7 @@ fn on_with(more: &[(&'static str, &'static str)]) -> SipSettings {
     }
 }
 
-/// Off while the switch is off; on with call media off it is Failed naming it (plans/Runtime-Config.md §3.2), and on with
+/// Off while the switch is off; on with call media off it is Failed naming it (plans/archive/Runtime-Config.md §3.2), and on with
 /// call media its settings.
 #[test]
 fn the_switch_decides_and_it_needs_call_media() {
@@ -130,7 +130,7 @@ fn the_boot_skips_it_only_when_every_listener_was_busy() {
     assert_eq!(skipped_at_boot(&tls, &[5060, 5060]), None);
 }
 
-/// The row names each listener, and one that did not open, which the retry opens (plans/Runtime-Config.md RC11-d).
+/// The row names each listener, and one that did not open, which the retry opens (plans/archive/Runtime-Config.md RC11-d).
 #[test]
 fn its_row_names_its_listeners_and_one_that_did_not_open() {
     let bound = moqui_sip::ua::Bound {
@@ -152,7 +152,7 @@ fn its_row_names_its_listeners_and_one_that_did_not_open() {
 }
 
 /// A listener that did not open is logged once for each reason while the engine is taken over by the retry, and again
-/// for an engine started anew (plans/Runtime-Config.md RC11-d).
+/// for an engine started anew (plans/archive/Runtime-Config.md RC11-d).
 #[test]
 fn a_reason_is_logged_once_until_it_changes_or_the_engine_is_new() {
     let sip = Sip::new();
@@ -224,7 +224,7 @@ fn on_port(port: u16) -> SipSettings {
     }
 }
 
-/// A TCP port another socket holds (plans/Runtime-Config.md RC11-d): the start runs the engine on UDP, names the port on
+/// A TCP port another socket holds (plans/archive/Runtime-Config.md RC11-d): the start runs the engine on UDP, names the port on
 /// its row and in `incomplete`, which the registry keeps as its last error; once the port is free, a start for the same
 /// settings takes the running engine over (the same address) and opens it, and the old run's stop then stops nothing,
 /// with nothing to end now. A start of other settings while it runs is refused, never a second engine; the last run's

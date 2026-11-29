@@ -31,13 +31,13 @@
         here, a message the edge node passes on without one is filtered the same way, and this node warns at startup
         while it is empty. -->
 
-    <!-- SSH on this machine only (the default conf binds every address, plans/Runtime-Config.md §3.9): the edge node's
+    <!-- SSH on this machine only (the default conf binds every address, plans/archive/Runtime-Config.md §3.9): the edge node's
         SSH tunnel is served in process, so this node opens no inbound port (plans/Sealed-Secrets.md §3.9). Set
         ssh-server@host in .env to reach it straight from your network. -->
     <ssh-server host="127.0.0.1"/>
 
     <!-- XMPP clients come through the edge node's tunnel ports and the WebSocket, so this node opens no XMPP client port
-        of its own (plans/Runtime-Config.md §3.2: with xmpp-server@enabled true, 5222 and 5223 open unless written empty).
+        of its own (plans/archive/Runtime-Config.md §3.2: with xmpp-server@enabled true, 5222 and 5223 open unless written empty).
         To open its own ports, set them to the edge node's numbers, which Chat apps shows. -->
     <xmpp-server port="" tls-port=""/>
 

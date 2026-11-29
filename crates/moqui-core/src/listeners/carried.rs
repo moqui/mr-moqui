@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The services carried on a listener that a switch of their own turns off for everyone (plans/Runtime-Config.md §3.4,
+//! The services carried on a listener that a switch of their own turns off for everyone (plans/archive/Runtime-Config.md §3.4,
 //! §3.8): SSH's terminal client, SFTP, git and admin shell, and the routes of the web listeners: the sockets, DAV, git
 //! over HTTP, the CI runner REST, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP over WebSocket and the
 //! OTLP receiver. Each is listed beside its listener ([`super::rows`]) and switched by a change that names it

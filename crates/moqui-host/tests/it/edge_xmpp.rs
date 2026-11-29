@@ -125,7 +125,7 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
     let local = crate::common::start_with_conf_files(
         "edge-xmpp-local",
         Some(DATA),
-        // only the direct TLS client port, as before the written 5222 (plans/Runtime-Config.md §3.2)
+        // only the direct TLS client port, as before the written 5222 (plans/archive/Runtime-Config.md §3.2)
         r#"<xmpp-server port=""/>"#,
         &[
             (

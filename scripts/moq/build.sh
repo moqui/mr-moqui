@@ -78,7 +78,7 @@ parse_run_opts() {
                 else
                     port=${arg#*=}
                 fi
-                # off is the listener's switch, its port kept (plans/Runtime-Config.md 3.2)
+                # off is the listener's switch, its port kept (plans/archive/Runtime-Config.md 3.2)
                 case $port in
                     off) OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled=false") ;;
                     '' | *[!0-9]*) die "port '$port' is not a number or off" ;;

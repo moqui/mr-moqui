@@ -111,7 +111,7 @@ fn every_runtime_conf_parses_merges_over_the_default_and_passes_the_schema() {
             .map(line),
     );
     let base_count = problems.len();
-    // no retired property, attribute or value (plans/Runtime-Config.md §8.2): the boot would refuse it
+    // no retired property, attribute or value (plans/archive/Runtime-Config.md §8.2): the boot would refuse it
     if let Err(err) = moqui_core::context::conf_env::refuse_retired(&base) {
         problems.push(format!("MoquiDefaultConf.xml: {err}"));
     }
@@ -161,7 +161,7 @@ fn every_runtime_conf_parses_merges_over_the_default_and_passes_the_schema() {
     }
 }
 
-/// Less attack surface (plans/Sealed-Secrets.md §3.9 and S12, plans/Runtime-Config.md §3.9): the default conf opens
+/// Less attack surface (plans/Sealed-Secrets.md §3.9 and S12, plans/archive/Runtime-Config.md §3.9): the default conf opens
 /// HTTPS and SSH and nothing else. Every listener with a switch has it written off but those two; the cluster port
 /// opens only while there is a cluster; the edge node's conf tunnel ports are empty; and the gRPC services, which the
 /// dedicated gRPC port serves, are off.

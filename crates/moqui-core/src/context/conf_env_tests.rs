@@ -243,12 +243,12 @@ fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_envi
         assert!(err.contains(retired) && err.contains(replacement), "{err}");
         assert!(err.contains(&super::env_name_of(replacement)), "{err}");
         assert!(err.contains(hint), "{err}");
-        // a set while running is refused the same way (plans/Runtime-Config.md §8.2)
+        // a set while running is refused the same way (plans/archive/Runtime-Config.md §8.2)
         let path = moqui_lib::node::path::AttrPath::parse(retired).unwrap();
         let refused = super::retired_attribute(&path).unwrap();
         assert!(refused.contains(replacement) && refused.contains(hint), "{refused}");
     }
-    // the SSH login dialog's flag names the access mode each value became (plans/Runtime-Config.md §3.4)
+    // the SSH login dialog's flag names the access mode each value became (plans/archive/Runtime-Config.md §3.4)
     let dialog = MNode::parse_text(
         "moqui-conf",
         r#"<moqui-conf><ssh-server login-dialog="false"/></moqui-conf>"#,
@@ -291,7 +291,7 @@ fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_envi
     assert!(super::refuse_retired(&current).is_ok());
 }
 
-/// A retired value is refused by name wherever it is set (plans/Runtime-Config.md §8.2): in a conf file, under a keyed
+/// A retired value is refused by name wherever it is set (plans/archive/Runtime-Config.md §8.2): in a conf file, under a keyed
 /// element or not, and by an environment name, which the merged conf holds too; the message names the attribute and its
 /// environment name, and the replacement and its own. Another value of the attribute is not refused.
 #[test]
@@ -369,7 +369,7 @@ fn every_retired_value_row_names_attributes_and_compares_its_values() {
 }
 
 /// The web listeners' old spellings of "off" (a port of `off` or empty) are refused, from a conf file or by an
-/// environment name, naming the switch that replaced them; a written port is not (plans/Runtime-Config.md §8.2).
+/// environment name, naming the switch that replaced them; a written port is not (plans/archive/Runtime-Config.md §8.2).
 #[test]
 fn the_web_listeners_old_spellings_of_off_are_refused() {
     for listener in ["http", "https", "grpc"] {
@@ -428,7 +428,7 @@ fn an_environment_name_resolves_to_its_attribute_in_any_spelling() {
 }
 
 /// SSH's and SMTP's old "off", an empty port, is refused naming the switch; a written port with the switch off is not
-/// (plans/Runtime-Config.md §8.2).
+/// (plans/archive/Runtime-Config.md §8.2).
 #[test]
 fn an_empty_ssh_or_smtp_port_is_refused() {
     for (element, port) in [("ssh-server", "port"), ("smtp-server", "listen-port")] {
@@ -453,7 +453,7 @@ fn an_empty_ssh_or_smtp_port_is_refused() {
 }
 
 /// Call media's empty port, its old "off", is refused naming its switch; an empty plain port of SIP, XMPP or TURN stays
-/// valid, that one transport off beside the other (plans/Runtime-Config.md §8.2).
+/// valid, that one transport off beside the other (plans/archive/Runtime-Config.md §8.2).
 #[test]
 fn an_empty_media_port_is_refused_and_an_empty_comms_transport_port_is_not() {
     let empty = MNode::parse_text("moqui-conf", r#"<moqui-conf><media-server port=" "/></moqui-conf>"#).unwrap();

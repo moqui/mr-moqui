@@ -85,7 +85,7 @@ fn a_request_without_a_key_is_refused_before_its_message_is_read() {
 }
 
 /// While the receiver's gRPC switch, or the receiver's own, is off, a call is answered as one for no such service
-/// before anything else (plans/Runtime-Config.md §3.8): the services are mounted always and read the switches on each
+/// before anything else (plans/archive/Runtime-Config.md §3.8): the services are mounted always and read the switches on each
 /// call.
 #[test]
 fn a_call_while_the_receiver_is_off_is_unimplemented() {

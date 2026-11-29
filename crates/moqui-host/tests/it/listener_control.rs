@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The web listeners switched while the server runs (plans/Runtime-Config.md §3.3, §8.3, RC2): HTTP turned off
+//! The web listeners switched while the server runs (plans/archive/Runtime-Config.md §3.3, §8.3, RC2): HTTP turned off
 //! closes its `/notws` sockets at once and its requests in flight after the 5 s grace, while HTTPS goes on serving;
 //! turned on again it accepts; a port change binds the new port while the old one's connections finish; a busy port
 //! keeps the old and says so; "end connections now" ends them at once; and a busy HTTP port at boot is a Failed row
@@ -406,7 +406,7 @@ fn busy_http_properties(busy: &str) {
     }
 }
 
-/// A busy HTTP port at boot no longer stops a server whose listeners come from its conf (plans/Runtime-Config.md §6):
+/// A busy HTTP port at boot no longer stops a server whose listeners come from its conf (plans/archive/Runtime-Config.md §6):
 /// HTTP's row is Failed, naming the port, and the server answers on HTTPS.
 #[test]
 fn a_busy_http_port_at_boot_is_a_failed_row_and_https_serves() {

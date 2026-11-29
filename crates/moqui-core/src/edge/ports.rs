@@ -62,7 +62,7 @@ const FRONT_NEVER: [&str; 10] = [
 /// The settings of this node's own listeners (a conf selector, or a property not yet moved to the conf), whose ports
 /// no row may take, each with its port when it is unset (0 for none): the port set, else that usual one. A usual port
 /// set elsewhere is free for a row (SSH on 2222 leaves 22 to a paired Git host, docs/interfaces/Git-Hosting.md). The
-/// web listeners' ports are written in the conf (plans/Runtime-Config.md §3.2), so theirs are the ports set.
+/// web listeners' ports are written in the conf (plans/archive/Runtime-Config.md §3.2), so theirs are the ports set.
 const OWN_PORTS: [(&str, u16); 20] = [
     ("webapp-list/webapp[webroot]@http-port", 80),
     ("webapp-list/webapp[webroot]@http-listen-port", 80),
@@ -90,7 +90,7 @@ const OWN_PORTS: [(&str, u16); 20] = [
 const WELL_KNOWN: [(u16, &str); 3] = [(465, "SMTPS"), (587, "mail submission"), (5269, "XMPP federation")];
 
 /// Ports no row may take except on a front node: port 25, the MX port of a node that takes mail, kept for its SMTP
-/// listener whatever port the conf writes (2525 by default, plans/Runtime-Config.md §3.2), as it was while that port was
+/// listener whatever port the conf writes (2525 by default, plans/archive/Runtime-Config.md §3.2), as it was while that port was
 /// empty by default. A front node's smtp rows take 25 for an edge cluster's mail ([`SMTP`]).
 const NOT_FRONT: [(u16, &str); 1] = [(25, "SMTP, the mail port")];
 

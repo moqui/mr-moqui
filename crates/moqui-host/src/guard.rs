@@ -41,7 +41,7 @@
 //! ([`Guard::banned_for`]). Each rule counts what it refused, and [`Guard::report`] lists the counts and the bans for
 //! System › Security › Web Protection, which can lift a ban ([`Guard::lift`]).
 //!
-//! **SSH** (plans/Runtime-Config.md §3.9): the SSH server, in the same process, asks the web listeners' guard
+//! **SSH** (plans/archive/Runtime-Config.md §3.9): the SSH server, in the same process, asks the web listeners' guard
 //! ([`of`], published by `http::listen`): a denied or banned client is refused at accept ([`Guard::ssh_admits`]), each
 //! password login and each sign-in or code request of the login dialog counts toward the rate limits a POST of the web
 //! sign-in form counts toward ([`Guard::ssh_login`]), and one refused for credentials that were not valid toward the

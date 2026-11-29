@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The registry behind core's `moqui_core::listeners` slot (plans/Runtime-Config.md §8.1), so the services in core and
+//! The registry behind core's `moqui_core::listeners` slot (plans/archive/Runtime-Config.md §8.1), so the services in core and
 //! devkit read and reconcile the listeners without depending on the host. A service runs with an ExecutionContext
 //! entered, so a reconcile asked here only enqueues to the worker and waits for its answer; it never runs a pass on the
 //! service's thread. The conf's `listeners` group hook (§3.2, §8.2) only enqueues too: a conf reload or a setting set

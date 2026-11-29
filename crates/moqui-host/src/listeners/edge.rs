@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The edge node's conf tunnel ports' entry, "Edge tunnels" (plans/Runtime-Config.md §3.2, RC8), live, on a node that
+//! The edge node's conf tunnel ports' entry, "Edge tunnels" (plans/archive/Runtime-Config.md §3.2, RC8), live, on a node that
 //! takes edge links: `edge@ssh-tunnel-port` (on `edge@ssh-tunnel-host`), `edge@xmpp-port` and `edge@xmpp-tls-port` (on
 //! `edge@xmpp-host`) are each a port of their own, open while set (by each port, as before: empty is off), and opened,
 //! closed and moved while the server runs. Each port is a bind with its own stop ([`PortRun`]): a new start takes over

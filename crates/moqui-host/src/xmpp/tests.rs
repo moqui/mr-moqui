@@ -41,7 +41,7 @@ fn the_per_source_cap_counts_a_64_as_one_source() {
 }
 
 /// The port check takes XMPP's client ports by the merged conf: none while the switch is off, no domain is set or the
-/// conf's role is a dedicated edge node, and an empty port leaves that client port off (plans/Runtime-Config.md §3.2).
+/// conf's role is a dedicated edge node, and an empty port leaves that client port off (plans/archive/Runtime-Config.md §3.2).
 #[test]
 fn the_client_ports_are_checked_only_while_xmpp_is_on_for_a_domain() {
     let conf =
@@ -71,7 +71,7 @@ fn the_client_ports_are_checked_only_while_xmpp_is_on_for_a_domain() {
 
 /// The failed sign-ins are the factory's, not one node's: a source a node blocked is blocked by the next node too, so
 /// a new start for another domain, port or host (or a bind kept after a new one failed) unblocks no brute-force source
-/// (plans/Runtime-Config.md RC8).
+/// (plans/archive/Runtime-Config.md RC8).
 #[test]
 fn a_source_blocked_by_one_node_stays_blocked_by_the_next() {
     let context = moqui_core::context::ExecutionContextFactory::test_context();

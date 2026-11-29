@@ -78,7 +78,7 @@ fn the_switch_decides_and_a_front_node_runs_none() {
     assert_eq!(public.public.to_string(), "203.0.113.5:10000");
 }
 
-/// On but unable to run is Failed, naming what is wrong (plans/Runtime-Config.md §3.2): a port that is not one, and
+/// On but unable to run is Failed, naming what is wrong (plans/archive/Runtime-Config.md §3.2): a port that is not one, and
 /// every address bound with no public address browsers reach.
 #[test]
 fn on_but_unable_to_run_is_failed_naming_it() {
@@ -168,7 +168,7 @@ fn pass_ctx<'a>(
     }
 }
 
-/// An ICE-TCP port another socket holds (plans/Runtime-Config.md RC11-c): the start runs the UDP media, names the port
+/// An ICE-TCP port another socket holds (plans/archive/Runtime-Config.md RC11-c): the start runs the UDP media, names the port
 /// on its row and in `incomplete`, which the registry keeps as its last error; once the port is free, a start for the
 /// same settings takes the running node over (the same media socket) and opens it, and the old run's stop then stops
 /// nothing, with nothing to end now. A start of other settings while it runs is refused, never a second engine; the

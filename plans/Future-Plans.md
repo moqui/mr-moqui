@@ -74,6 +74,20 @@ the plan's [Later row](Edge-Node2.md#5-phases): a PASS read cache on the edge no
 queued items, media cascading between a local node and the edge node, the voicemail fallback following rules and
 schedules, QUIC and DANE.
 
+## Services and ports
+
+[Runtime-Config](archive/Runtime-Config.md) (RC0 to RC11 built, archived 2026-11-28) left these, by design or out of its
+scope:
+
+- A page already open keeps the sockets it was rendered with: `/notws` or another carried socket turned on while it is
+  open is used once it reloads.
+- Settings still read at the start: HTTPS turned on while an edge-role node runs serves at once but takes edge links
+  after a restart; `pass-authority@grpc-enabled` and `@grpc-insecure`; `llm-facade@enabled`;
+  `xmpp-server@websocket-enabled` and `@s2s-port`; `edge` beyond its tunnel ports and hosts; the web, chat and pass areas
+  of an edge node's Hello.
+- From its §7: a timer that turns a service back on; a Postgres NOTIFY for a faster cluster join; OpenSSH CA-signed user
+  certificates; restarting a production server from the UI; HTTP/3 and XMPP s2s.
+
 ## Monitoring
 
 From [Monitoring](archive/Monitoring.md), archived 2026-11-12. M1–M7 and the Later stages (browser RUM and replay,

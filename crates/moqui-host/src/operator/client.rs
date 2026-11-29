@@ -18,7 +18,7 @@
 //! [`UNIT_SOCKET`] or `--socket`, never one a conf, `runtime/.env` or the environment names, so whoever can write those
 //! cannot point root's passphrase at a socket of their own. `moqui operator bind` makes the socket as root for a
 //! server that drops to its own user (a container's entrypoint). `moqui operator listeners` and `moqui operator listener
-//! <name> on|off` list and switch the server's listeners (plans/Runtime-Config.md §3.6), and with `--service` the
+//! <name> on|off` list and switch the server's listeners (plans/archive/Runtime-Config.md §3.6), and with `--service` the
 //! services carried on one (§3.8): the way back to a server with no listener open, since the socket needs none.
 
 use std::io::{BufRead as _, BufReader, Write as _};

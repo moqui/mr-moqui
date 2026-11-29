@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The listener registry as core sees it (plans/Runtime-Config.md §3.1, §8.1): what each listener is doing now, and a
+//! The listener registry as core sees it (plans/archive/Runtime-Config.md §3.1, §8.1): what each listener is doing now, and a
 //! reconcile that makes the listeners match the running conf. The registry is the host's (`moqui_host::listeners`); it
 //! installs its control on the factory when its listeners start, as the web protection view does
 //! (`crate::web::protection_view`), so the services in core and devkit reach it without depending on the host. A
@@ -54,7 +54,7 @@ pub use members::{
     other_members, receive, summary, summary_of, MemberChange, Published, CLUSTER_LISTENER, NONE_ON, SUMMARY_MAX,
 };
 
-/// A listener's switch and the settings that turned it on before it had one (plans/Runtime-Config.md §3.2).
+/// A listener's switch and the settings that turned it on before it had one (plans/archive/Runtime-Config.md §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListenerSwitch {
     /// Its row's name in the startup report.
@@ -151,7 +151,7 @@ pub trait ListenerControl: Send + Sync {
     /// on) or the registry has stopped.
     fn reconcile(&self, request: ReconcileRequest, wait: Duration) -> Result<Vec<Outcome>, String>;
     /// Reconcile after `delay`, without waiting: a change that closes the connection its request came over is
-    /// answered first and applied a little later (plans/Runtime-Config.md §3.6).
+    /// answered first and applied a little later (plans/archive/Runtime-Config.md §3.6).
     fn reconcile_later(&self, request: ReconcileRequest, delay: Duration);
     /// Whether the listener `name` could bind `port` now, on `host` or, with none, where it binds now (its running
     /// address, else its conf's): the services' check before a change that binds a new port (§3.6). Err says why not:
@@ -333,7 +333,7 @@ pub fn control(factory: &ExecutionContextFactory) -> Option<Arc<dyn ListenerCont
         .and_then(|slot| moqui_lib::sync::lock(&slot.0).clone())
 }
 
-// The upgrade warning (plans/Runtime-Config.md §8.2, §3.9). Remove it after one release: by then a deployment that set
+// The upgrade warning (plans/archive/Runtime-Config.md §8.2, §3.9). Remove it after one release: by then a deployment that set
 // a port, or XMPP's domain, to turn a listener on has been told to set its switch, one whose SSH the new defaults opened
 // to the network has been told so, and one whose proxy spoke plain HTTP to the old default has been told to turn HTTP on.
 
@@ -458,7 +458,7 @@ pub fn upgrade_warnings(conf: &MNode, overrides: &[Override], files: &[ConfFile]
         warnings.push(UpgradeWarning {
             name: ssh.name,
             message: format!(
-                "SSH is on at {ssh_host}:{} with access open, by the default conf (plans/Runtime-Config.md §3.9): \
+                "SSH is on at {ssh_host}:{} with access open, by the default conf (plans/archive/Runtime-Config.md §3.9): \
                  anyone who reaches it gets its sign-in dialog. Set {} to login or key, {SSH_HOST} to 127.0.0.1 to \
                  keep it on this machine, or {}=false",
                 conf_env::conf_attribute(conf, "ssh-server@port"),
@@ -485,7 +485,7 @@ pub fn upgrade_warnings(conf: &MNode, overrides: &[Override], files: &[ConfFile]
             warnings.push(UpgradeWarning {
                 name: http.name,
                 message: format!(
-                    "{selector} is set ({place}) but {enabled} is false: HTTP is off by default now (plans/Runtime-Config.md \
+                    "{selector} is set ({place}) but {enabled} is false: HTTP is off by default now (plans/archive/Runtime-Config.md \
                      §3.9), so a proxy that reached this server over plain HTTP on {port} reaches nothing; set {env}=true, \
                      or {enabled} false for a proxy that reaches HTTPS",
                     enabled = http.enabled,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The SSH server's life while the server runs (plans/Runtime-Config.md §3.4, §8.4): what serves its connections for
+//! The SSH server's life while the server runs (plans/archive/Runtime-Config.md §3.4, §8.4): what serves its connections for
 //! as long as it is the factory's ([`Intake`]: the shared state, the counts and the settings applied in place), each
 //! bind's accept loop and stop ([`serve`], [`SshListener`]), the russh settings of each access mode made at each bind
 //! with the host key read again ([`Configs`]), and the edge node's tunnel streams, taken while a bind runs and ended
@@ -50,7 +50,7 @@ use super::server::{host_key, serve_connection, Counts, IDLE};
 #[derive(Default)]
 pub(crate) struct SshAddress(pub(crate) std::sync::Mutex<Option<SocketAddr>>);
 
-/// How a bind's sessions end when its stop begins (plans/Runtime-Config.md §3.1): at once (the process stop, as before
+/// How a bind's sessions end when its stop begins (plans/archive/Runtime-Config.md §3.1): at once (the process stop, as before
 /// the registry, and "end connections now"), or after a grace (a live stop or a bind made again).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ending {
@@ -235,7 +235,7 @@ pub(super) struct Shared {
 }
 
 /// The russh settings one bind serves with, one for each access mode, all with the host key read at that bind
-/// (plans/Runtime-Config.md §8.4): a connection takes the one for the mode it sees at accept.
+/// (plans/archive/Runtime-Config.md §8.4): a connection takes the one for the mode it sees at accept.
 pub(super) struct Configs {
     open: Arc<russh::server::Config>,
     login: Arc<russh::server::Config>,
@@ -278,7 +278,7 @@ impl Configs {
 
 /// Serve `listener`, bound to the conf's `ssh-server` host and port, as a bind of this factory's SSH server with the
 /// settings `live`, the host key read again from `ssh-server@host-key`: the listener registry's start
-/// (plans/Runtime-Config.md §8.4). The server's [`Intake`] is made at the first start (with `runtime_dir`'s SFTP root
+/// (plans/archive/Runtime-Config.md §8.4). The server's [`Intake`] is made at the first start (with `runtime_dir`'s SFTP root
 /// and `cluster_posts`) and kept for the next. Sets the address `Server::ssh_address` answers and the properties this
 /// member's cluster row carries; the caller rewrites the row.
 ///
@@ -346,7 +346,7 @@ pub(crate) fn now_running(factory: &ExecutionContextFactory) {
     }
 }
 
-/// SSH is off, or its start failed (plans/Runtime-Config.md §3.4, off means closed): the edge tunnels' sessions end as
+/// SSH is off, or its start failed (plans/archive/Runtime-Config.md §3.4, off means closed): the edge tunnels' sessions end as
 /// the last bind's stop ended its own and no tunnel stream is taken; on the change to off (the first pass that finds it
 /// off included), the address and the process-wide properties of the cluster row go too, which a pass that finds it
 /// still off leaves alone. The row keeps what it had, as nothing can stand for an SSH server that is not there.
@@ -370,7 +370,7 @@ pub(crate) fn now_off(factory: &ExecutionContextFactory) {
 struct MemberRewrites(Mutex<()>);
 
 /// Rewrite this member's cluster row, which names the SSH server's address and host key, after a start or a new bind
-/// (`moqui_core::cluster::refresh_member`, plans/Runtime-Config.md §3.4): on a thread of its own, so a database that
+/// (`moqui_core::cluster::refresh_member`, plans/archive/Runtime-Config.md §3.4): on a thread of its own, so a database that
 /// is slow or down holds no listener change behind the registry's lock. The rewrites run one at a time and each reads
 /// the properties as it runs, so the last one writes what is current. Before the cluster starts it writes nothing.
 pub(crate) fn rewrite_member_row(factory: &Arc<ExecutionContextFactory>) {

@@ -230,7 +230,7 @@ fn ice_tcp_reaches_a_client_without_udp() {
     assert!(net.received("A", "T", MediaKind::Audio) > 20);
 }
 
-/// An ICE-TCP port that opened only after the media node started (plans/Runtime-Config.md RC11-c): a leg that joins
+/// An ICE-TCP port that opened only after the media node started (plans/archive/Runtime-Config.md RC11-c): a leg that joins
 /// after the SFU is told its address is offered it and reaches the SFU over TCP alone, while a leg that joined before
 /// keeps what it was offered (a TCP-only one stays unconnected) and one on UDP goes on.
 #[test]

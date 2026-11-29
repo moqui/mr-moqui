@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The XMPP server switched while the server runs (plans/Runtime-Config.md RC8, docs/interfaces/XMPP.md): turned on,
+//! The XMPP server switched while the server runs (plans/archive/Runtime-Config.md RC8, docs/interfaces/XMPP.md): turned on,
 //! moved and off, with the grace and at once; a client port busy at the start opened by the retry on the same node; a
 //! setting applied in place; on an all-in-one node, a port the edge tunnels let go taken in the next pass (RC11-c).
 
@@ -221,7 +221,7 @@ fn certificate() -> (String, String) {
     )
 }
 
-/// XMPP switched while the server runs (plans/Runtime-Config.md RC8): off at the start, its client port closed and
+/// XMPP switched while the server runs (plans/archive/Runtime-Config.md RC8): off at the start, its client port closed and
 /// `/xmpp-websocket` not found; turned on with no domain it is Failed naming it, and once the domain is set it runs and
 /// a client connects; moved to another port with "end connections now", the open session is told `system-shutdown` at
 /// once and the old port refuses; turned off, the port refuses and the route answers 404 at once, and the open sessions,
@@ -317,7 +317,7 @@ fn the_xmpp_server_turns_on_moves_and_off_while_the_server_runs() {
     );
 }
 
-/// A client port busy at the start leaves the other to open (plans/Runtime-Config.md RC8): the server starts at boot,
+/// A client port busy at the start leaves the other to open (plans/archive/Runtime-Config.md RC8): the server starts at boot,
 /// its row names the busy port, and once the port is let go the retry opens it on the same node, so a session on the
 /// other port stays open; a setting in place applies to that node with no new start; and turned off with "end
 /// connections now", its TCP and WebSocket sessions are told `system-shutdown` at once.
@@ -398,7 +398,7 @@ fn a_busy_client_port_is_opened_by_the_retry_and_settings_apply_in_place() {
 }
 
 /// On an all-in-one node a port XMPP newly wants is held by the edge tunnels until their entry, later in the same pass,
-/// lets it go as the server's own XMPP port (plans/Runtime-Config.md RC8-b, RC11-c): XMPP is named as missing it in that
+/// lets it go as the server's own XMPP port (plans/archive/Runtime-Config.md RC8-b, RC11-c): XMPP is named as missing it in that
 /// pass, which then asks for one more at once, and XMPP opens it there on the node that runs, with no wait for the
 /// 30-second retry.
 #[cfg(feature = "edge")]

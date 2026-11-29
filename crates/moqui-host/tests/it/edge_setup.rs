@@ -83,7 +83,7 @@ const SIP_DOMAIN: &str = "sip.edge.example.test";
 const SIP_NUMBER: &str = "+15551230100";
 const SIP_PLAIN_NUMBER: &str = "+15551230101";
 
-// no XMPP client ports of its own (plans/Runtime-Config.md §3.2): the edge node's tunnel ports are free ones, and Apply
+// no XMPP client ports of its own (plans/archive/Runtime-Config.md §3.2): the edge node's tunnel ports are free ones, and Apply
 // warns when this node's written 5222 and 5223 differ from them
 const LOCAL_CONF: &str = r#"<edge queue-retry-seconds="0.1"/>
     <email-client idle-enabled="false"/>

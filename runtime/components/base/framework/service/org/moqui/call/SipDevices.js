@@ -100,7 +100,7 @@ function liveMediaNode(instanceId) {
 
 /** What a phone is set up with: the domain, the server's ports, and the transport to choose. */
 function serverSetup() {
-  // a running engine's port, else the conf's while the engine's switch is on (plans/Runtime-Config.md 3.2)
+  // a running engine's port, else the conf's while the engine's switch is on (plans/archive/Runtime-Config.md 3.2)
   const sipOn = property('sip-server@enabled').toLowerCase() === 'true'
   const port = (address, name) => {
     const fromNode = address ? Number(String(address).split(':').pop()) : null

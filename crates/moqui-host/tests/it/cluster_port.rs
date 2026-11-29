@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The cluster port on `cluster-member@listen` (plans/Runtime-Config.md §3.5, RC6): under `auto` a member alone opens
+//! The cluster port on `cluster-member@listen` (plans/archive/Runtime-Config.md §3.5, RC6): under `auto` a member alone opens
 //! none, a member that starts into a cluster opens it before it reports ready, and one alone notices a second member
 //! within `lone-check-seconds` and opens it then; the joiner's posts to a member whose port is still closed fail and
 //! back off, and its first that arrive come after a clear of every entity cache. A busy cluster port, at the start or
@@ -305,7 +305,7 @@ fn a_lone_member_opens_its_cluster_port_when_a_second_member_starts() {
 }
 
 /// With `listen="on"` a cluster port held by another at the start is a Failed row naming it, and the server starts
-/// without it (plans/Runtime-Config.md §6); once the port is let go, a pass opens it. `listen` set to `off` while the
+/// without it (plans/archive/Runtime-Config.md §6); once the port is let go, a pass opens it. `listen` set to `off` while the
 /// server runs closes it, and `on` opens it again.
 #[test]
 fn a_busy_cluster_port_at_the_start_is_a_failed_row_and_the_server_starts() {

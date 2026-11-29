@@ -14,7 +14,7 @@
 
 //! The chat bridges' web routes (plans/archive/Comms-Framework.md §4.3 "Webhooks", C4-SMS; docs/interfaces/SMS.md), mounted
 //! always and answering as an unknown path unless `channels@webhooks-enabled` is true, read on each request
-//! (plans/Runtime-Config.md §3.8, `http::carried`):
+//! (plans/archive/Runtime-Config.md §3.8, `http::carried`):
 //!
 //! - `POST /channels/{chatBridgeId}/webhook`: a network's webhook. The raw body is read first, within
 //!   `channels@webhook-max-bytes` (a larger declared or sent body is 413 before anything else), then handed with the

@@ -197,7 +197,7 @@ pub(crate) fn start(
             }
         }
         // the self-signed certificate an instance makes for want of one does not count: nothing to pair with
-        // (plans/Runtime-Config.md §3.3)
+        // (plans/archive/Runtime-Config.md §3.3)
         (true, None) => {
             tracing::error!(
                 "instance@node-role is {}, but the HTTPS listener has no certificate to pair with (none in runtime/cert \
@@ -362,7 +362,7 @@ pub(crate) fn start(
                 super::tunnel::watch_rows(&server, Arc::clone(&guard), Arc::downgrade(factory));
             }
             // the conf tunnel ports are the listener registry's "Edge tunnels" entry's, which opens and closes each
-            // while the server runs (plans/Runtime-Config.md RC8)
+            // while the server runs (plans/archive/Runtime-Config.md RC8)
             let tunnels = super::tunnel::ConfTunnels {
                 server: Arc::clone(&server),
                 guard,

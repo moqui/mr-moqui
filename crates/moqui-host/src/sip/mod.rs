@@ -13,7 +13,7 @@
  */
 
 //! Phone calls over SIP trunks (plans/archive/Comms-Framework.md §5.1, §5.2, §6.5; docs/interfaces/SIP.md): the SIP engine of
-//! this node. On while `sip-server@enabled` is true (plans/Runtime-Config.md §3.2), and only beside this node's call media
+//! this node. On while `sip-server@enabled` is true (plans/archive/Runtime-Config.md §3.2), and only beside this node's call media
 //! (`media-server@enabled`), since a phone leg's audio joins the call's SFU room here.
 //!
 //! - **Listeners.** `sip-server@port` (UDP and TCP) on `sip-server@host`, `sip-server@tls-port` (TLS, the certificate from `runtime/cert`
@@ -40,7 +40,7 @@
 //!   keys, a queue's music and ticks, ringback during a ring step or a blind transfer, hold music, a transfer's timer,
 //!   a merge's move to another room (the controls `route`, `ringback`, `connect`, `transferTimer`, `move`), and a desk
 //!   phone's REFER.
-//! - **Turned on and off while the server runs** (plans/Runtime-Config.md RC8, `listeners/sip.rs`): the listener registry
+//! - **Turned on and off while the server runs** (plans/archive/Runtime-Config.md RC8, `listeners/sip.rs`): the listener registry
 //!   starts the engine ([`SipNode::start`]) once its settings and call media allow it, and stops it before it starts
 //!   another, since its command channel is the process's one ([`engine`]). A stop registers the node draining, refuses
 //!   a call that still comes (503) and dials, keeps the calls through the grace, then hangs each up as a hangup does and
@@ -278,7 +278,7 @@ pub(crate) fn install_crypto() {
     moqui_sip::install_crypto();
 }
 
-/// The SIP engine as it runs now, per factory (plans/Runtime-Config.md RC8): its listener address, for
+/// The SIP engine as it runs now, per factory (plans/archive/Runtime-Config.md RC8): its listener address, for
 /// `Server::sip_address`, call media's dependents and the rows, and the engine, which a start for the same settings
 /// takes over (RC11-d). Set by a start, cleared as its stop begins.
 #[derive(Default)]
@@ -317,7 +317,7 @@ const END_CALLS_WAIT: Duration = Duration::from_secs(2);
 const UNREGISTER_WAIT: Duration = Duration::from_secs(2);
 
 /// The engines whose stop has begun and not finished, in the process, so call media stopping in the same pass waits for
-/// them: the SIP engine stops before the call media its legs are in (plans/Runtime-Config.md RC8).
+/// them: the SIP engine stops before the call media its legs are in (plans/archive/Runtime-Config.md RC8).
 static STOPPING: Mutex<usize> = Mutex::new(0);
 static STOPPED: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -436,7 +436,7 @@ enum Command {
     Paired(Vec<(String, String)>),
     /// E16: a pairing's setup changed (its Configure): read the pairings again now.
     ReadPairings,
-    /// The engine stops (plans/Runtime-Config.md RC8): every leg is hung up and the voice services told it ended; `done`
+    /// The engine stops (plans/archive/Runtime-Config.md RC8): every leg is hung up and the voice services told it ended; `done`
     /// is answered once they have been, or a while has passed.
     EndCalls {
         done: std::sync::mpsc::SyncSender<()>,
@@ -454,7 +454,7 @@ fn engine() -> &'static Mutex<Option<EngineChannel>> {
 type EngineChannel = (u64, UnboundedSender<Command>);
 
 /// A run of the engine, as the listener registry holds it: the engine it started, or took over to open a listener an
-/// earlier start of the same settings could not (plans/Runtime-Config.md RC11-d), as call media's ICE-TCP port and
+/// earlier start of the same settings could not (plans/archive/Runtime-Config.md RC11-d), as call media's ICE-TCP port and
 /// TURN's listeners are. Its stop ([`SipNode::begin_stop`]) keeps the calls through the grace on a thread of its own
 /// ([`crate::rtc::stop::GraceStop`]), unless a newer run holds the engine, which goes on with it; dropped, it stops the
 /// engine at once (before the factory: its last act deregisters the node) when it was the engine's last run.
@@ -485,7 +485,7 @@ struct SipShared {
     /// On a dedicated edge node (E8): its advert names its realm.
     dedicated: bool,
     /// The registry's runs that hold it ([`SipNode`]): a run's stop stops it only while no newer run took it over.
-    /// Counted, not read off its `Arc`, which [`SipSlot`] holds too (plans/Runtime-Config.md RC11-d).
+    /// Counted, not read off its `Arc`, which [`SipSlot`] holds too (plans/archive/Runtime-Config.md RC11-d).
     runs: AtomicUsize,
     running: Mutex<Option<SipRunning>>,
 }
@@ -505,7 +505,7 @@ struct SipRunning {
 }
 
 /// The addresses the engine's registration and advert tell, which a listener opened by a later pass changes
-/// (plans/Runtime-Config.md RC11-d).
+/// (plans/archive/Runtime-Config.md RC11-d).
 struct Addresses {
     now: Mutex<Vec<(&'static str, String)>>,
     /// Counts the changes: the registration loop registers again at its next turn after one.
@@ -563,7 +563,7 @@ impl SipShared {
         self.runs.fetch_sub(1, Ordering::AcqRel).saturating_sub(1)
     }
 
-    /// Open each listener set that is not open, on the running engine (plans/Runtime-Config.md RC11-d), with the
+    /// Open each listener set that is not open, on the running engine (plans/archive/Runtime-Config.md RC11-d), with the
     /// engine held, so a stop that took it already leaves them closed and one that comes later waits: TLS's
     /// certificate is read again, so one added since the start opens it, and the user agent opens the rest on its own
     /// runtime, its calls and trunk registrations going on. What is open then is told ([`SipShared::tell`]), at each
@@ -854,7 +854,7 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
     targets
 }
 
-/// Why the SIP engine of `settings` cannot run (plans/Runtime-Config.md §3.2), when it cannot: it binds every address
+/// Why the SIP engine of `settings` cannot run (plans/archive/Runtime-Config.md §3.2), when it cannot: it binds every address
 /// with no public address trunks reach, or its RTP ports are not a range.
 pub(crate) fn refusal(settings: &SipSettings) -> Option<String> {
     let bind_any = |a: Option<SocketAddr>| a.is_some_and(|a| a.ip().is_unspecified());
@@ -868,7 +868,7 @@ pub(crate) fn refusal(settings: &SipSettings) -> Option<String> {
 
 impl SipNode {
     /// Take over the engine of `factory` that runs for `settings`, opening each listener set that is not open (a pass
-    /// after a start one of whose listeners did not open, plans/Runtime-Config.md RC11-d), its calls and trunk
+    /// after a start one of whose listeners did not open, plans/archive/Runtime-Config.md RC11-d), its calls and trunk
     /// registrations going on; or, with none running, start the engine for `settings`, which [`refusal`] found none in,
     /// beside call media: each listener opens on its own ([`SipNode::failed`] names one that did not, TLS with no
     /// certificate in `runtime/cert` among them).
@@ -1061,7 +1061,7 @@ fn public_of(bound: SocketAddr, public: Option<IpAddr>) -> SocketAddr {
 }
 
 /// The node's registration: every [`REGISTER_EVERY`], at once when its stop begins (`draining`: the voice services place
-/// no new call on it, plans/Runtime-Config.md RC8) and when a listener opened later changed its `addresses` (RC11-d),
+/// no new call on it, plans/archive/Runtime-Config.md RC8) and when a listener opened later changed its `addresses` (RC11-d),
 /// and last its row's removal as it stops.
 fn register_loop(
     factory: &Arc<ExecutionContextFactory>,
@@ -1242,7 +1242,7 @@ struct Leg {
 struct Engine {
     factory: Arc<ExecutionContextFactory>,
     ua: Ua,
-    /// The engine is stopping (plans/Runtime-Config.md RC8): a new call is refused with 503 and a dial refused.
+    /// The engine is stopping (plans/archive/Runtime-Config.md RC8): a new call is refused with 503 and a dial refused.
     stopping: Arc<AtomicBool>,
     own: String,
     /// A node that takes links (a dedicated edge node, E8, or an all-in-one node, E12): the paired node's trunks from
@@ -1454,7 +1454,7 @@ impl Engine {
         });
     }
 
-    /// The engine stops (plans/Runtime-Config.md RC8): every leg is hung up as a hangup does (BYE once answered, a
+    /// The engine stops (plans/archive/Runtime-Config.md RC8): every leg is hung up as a hangup does (BYE once answered, a
     /// refusal or CANCEL before) and the voice services are told it ended, which they take as the far end hanging up;
     /// waited for up to [`END_CALLS_WAIT`], so they hear it before the engine goes.
     async fn end_calls(&mut self) {
@@ -1702,7 +1702,7 @@ impl Engine {
 
     async fn event(&mut self, event: UaEvent) {
         match event {
-            // the engine is stopping (plans/Runtime-Config.md RC8): a trunk or phone tries elsewhere or later
+            // the engine is stopping (plans/archive/Runtime-Config.md RC8): a trunk or phone tries elsewhere or later
             UaEvent::Incoming(call) if self.stopping.load(Ordering::Acquire) => {
                 let _ = call.reply.send(Decision::Reject(503));
             }

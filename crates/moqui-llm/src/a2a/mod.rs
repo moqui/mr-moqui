@@ -166,7 +166,7 @@ impl std::fmt::Debug for Answer {
 }
 
 /// Whether the server is on: the `llm-facade` and its `a2a` are both enabled. The switch is read from the running
-/// conf, so it changes while the server runs (plans/Runtime-Config.md §3.8); the facade's is read once.
+/// conf, so it changes while the server runs (plans/archive/Runtime-Config.md §3.8); the facade's is read once.
 pub fn enabled(factory: &ExecutionContextFactory) -> bool {
     crate::facade(factory).enabled() && factory.conf_flag("llm-facade/a2a", "enabled", false)
 }

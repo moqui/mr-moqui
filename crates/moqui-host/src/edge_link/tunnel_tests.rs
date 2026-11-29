@@ -51,7 +51,7 @@ async fn a_passthrough_tunnel_starts_with_the_clients_address_then_its_hello() {
 }
 
 /// A passthrough connection ends with the listener it came over, while the others' and the listeners' stop are still
-/// to come (plans/Runtime-Config.md §8.3).
+/// to come (plans/archive/Runtime-Config.md §8.3).
 #[tokio::test]
 async fn a_passthrough_tunnel_ends_when_its_listener_closes() {
     let (client_side, _client) = tokio::io::duplex(4096);

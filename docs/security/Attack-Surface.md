@@ -40,7 +40,7 @@ This server terminates TLS itself with rustls (`crates/moqui-host/src/tls.rs`) w
 
 **Defaults** are `runtime/components/base/framework/conf/MoquiDefaultConf.xml`. **On** and **off** mean those defaults. Rows say what untrusted input can reach, and what to keep in mind during a review. Designed admin tools are privileged on purpose.
 
-The default conf opens two listeners and nothing else: HTTPS on 8443 and SSH on 2222, both on every address, SSH with `ssh-server@access` `open` (plans/Runtime-Config.md §3.9). Plain HTTP (8080), the dedicated gRPC port (4317), SMTP, XMPP, SIP, call media, TURN and the edge tunnel ports are off, and the cluster port (8444) opens only while another member is live. `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
+The default conf opens two listeners and nothing else: HTTPS on 8443 and SSH on 2222, both on every address, SSH with `ssh-server@access` `open` (plans/archive/Runtime-Config.md §3.9). Plain HTTP (8080), the dedicated gRPC port (4317), SMTP, XMPP, SIP, call media, TURN and the edge tunnel ports are off, and the cluster port (8444) opens only while another member is live. `the_default_conf_opens_only_https_and_ssh` (`crates/moqui-devkit/src/runtime_conf_tests.rs`) keeps it so.
 
 `./moq run` merges `runtime/conf/MoquiDevConf.xml` on top of that file. The dev file sets `instance@purpose` to `dev`, `webapp-list/webapp[webroot]@allow-origins` to `localhost,127.0.0.1` (this machine on any port), and `ssh-server@host` to `127.0.0.1` (SSH on 2222 on this machine only), and it sets `tarpit-enabled` false for screens, screen transitions, and services. It does not declare an H2 console. The tables below stay on the default conf unless a row says otherwise.
 

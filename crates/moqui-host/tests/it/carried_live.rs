@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The services carried on the web listeners switched while the server runs (plans/Runtime-Config.md §3.8, RC9): each
+//! The services carried on the web listeners switched while the server runs (plans/archive/Runtime-Config.md §3.8, RC9): each
 //! route is mounted always and reads its switch on each request; turned off it answers as a path the server does not
 //! know (the screens' 404, its status and type), and its open sockets end at once; turned on it serves the next
 //! request. Each change is set as System › Conf sets it (`set_conf_value`, which runs the `routes` hook, or the

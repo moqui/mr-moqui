@@ -13,7 +13,7 @@
  */
 
 //! The embedded TURN server's sockets (plans/archive/Comms-Framework.md §6.5, W4; docs/interfaces/TURN.md), a listener of
-//! its own beside call media (plans/Runtime-Config.md RC8): UDP and TCP on `media-server/turn-server@port`, TLS on
+//! its own beside call media (plans/archive/Runtime-Config.md RC8): UDP and TCP on `media-server/turn-server@port`, TLS on
 //! `media-server/turn-server@tls-port` and on 443 of `media-server/turn-server@tls443-host` (an address of its own, since
 //! the HTTPS listener does not share its port), while `media-server/turn-server@enabled` is true and call media runs,
 //! each transport off while its setting is empty, and the UDP relay sockets in `media-server/turn-server@relay-ports`.
@@ -108,7 +108,7 @@ impl Default for StreamLimits {
     }
 }
 
-/// What a TURN server is started for (plans/Runtime-Config.md RC8): its listeners, the address it relays from, its
+/// What a TURN server is started for (plans/archive/Runtime-Config.md RC8): its listeners, the address it relays from, its
 /// realm (the public host) and its secret, which each username it takes is checked with for its life. A change of any
 /// starts a new server. The public host is compared as written, never as a lookup resolves it: the address a server
 /// reports its relays at is looked up as it starts ([`public_ip_of`]), so a name that resolves to another address at
@@ -142,7 +142,7 @@ impl std::fmt::Debug for TurnBind {
     }
 }
 
-/// What a running TURN server takes in place (plans/Runtime-Config.md RC8): the relay peers (the media node's media
+/// What a running TURN server takes in place (plans/archive/Runtime-Config.md RC8): the relay peers (the media node's media
 /// port and `media-server/turn-server@allowed-peers`) and the caps for new permissions and allocations, and this host's
 /// own addresses from the settings (SEC-COM-18); and the settings that are not what they should be, each named, the
 /// others in force.
@@ -856,7 +856,7 @@ fn run(
     }
 }
 
-/// The most relay ports one allocation tries: a server started beside another (plans/Runtime-Config.md RC8) shares the
+/// The most relay ports one allocation tries: a server started beside another (plans/archive/Runtime-Config.md RC8) shares the
 /// range with it, whose relays may hold many of its ports in a row.
 const RELAY_TRIES: u32 = 2_048;
 

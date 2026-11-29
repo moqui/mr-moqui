@@ -428,7 +428,7 @@ fn up_refusals() -> u32 {
 /// The default of `edge@up-refusals`.
 const DEFAULT_UP_REFUSALS: u32 = 30;
 
-/// The conf tunnel ports (plans/Runtime-Config.md RC8): the tunnel kind, the port setting, the host setting, and what
+/// The conf tunnel ports (plans/archive/Runtime-Config.md RC8): the tunnel kind, the port setting, the host setting, and what
 /// the tunnel is for its errors. The listener registry's "Edge tunnels" entry opens each while its port is set.
 pub(crate) const TUNNEL_PORTS: [(&str, &str, &str, &str); 3] = [
     (

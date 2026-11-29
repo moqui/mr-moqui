@@ -35,7 +35,7 @@ fn on_at(address: &str) -> Wanted<SocketAddr, ()> {
 }
 
 /// `auto` opens the port only while this member is in a cluster, `on` always and `off` never; a node reached in
-/// process only has none whatever the conf says (plans/Runtime-Config.md §3.5).
+/// process only has none whatever the conf says (plans/archive/Runtime-Config.md §3.5).
 #[test]
 fn the_cluster_port_is_wanted_by_its_mode_and_the_cluster() {
     let bind = ListenBind::Property;

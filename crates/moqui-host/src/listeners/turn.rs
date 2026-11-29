@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The embedded TURN server's entry (plans/Runtime-Config.md §3.1, §3.2, §3.7, RC8), live and its own listener since
+//! The embedded TURN server's entry (plans/archive/Runtime-Config.md §3.1, §3.2, §3.7, RC8), live and its own listener since
 //! RC8, after call media in the entries' order: `media-server/turn-server@enabled` starts and stops it while the server
 //! runs. It needs call media: its relay peer is the media node's media port, its defaults are the media node's
 //! addresses, and its URLs reach browsers and XMPP clients (XEP-0215) only through the media node's row and advert, so
@@ -51,7 +51,7 @@ const NAME: &str = crate::rtc::TURN_LISTENER;
 /// How long TURN's stop may take past its grace ([`Listener::stop_margin`]).
 const TURN_STOP_MARGIN: Duration = Duration::from_secs(4);
 
-/// Why it does not run while call media does not (plans/Runtime-Config.md §3.2).
+/// Why it does not run while call media does not (plans/archive/Runtime-Config.md §3.2).
 pub(super) const MEDIA_OFF: &str =
     "call media is not running (media-server@enabled): TURN relays to call media and is advertised by it";
 

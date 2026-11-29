@@ -370,7 +370,7 @@ impl Acceptor {
     }
 
     /// Serve a link connection until it closes, the listeners stop, or `closing` turns true: the closing of the
-    /// listener it came over, which ends it with that listener alone (plans/Runtime-Config.md §8.3).
+    /// listener it came over, which ends it with that listener alone (plans/archive/Runtime-Config.md §8.3).
     pub(crate) async fn serve<S: ManageStream>(
         &self,
         stream: TlsStream<S>,

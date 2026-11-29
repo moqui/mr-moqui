@@ -411,7 +411,7 @@ function jidUsername(local) {
  */
 function checkJids(jids) {
     if (!jids.length) return {jidUsers: {}}
-    // this server's XMPP domain while its XMPP server is on (plans/Runtime-Config.md 3.2)
+    // this server's XMPP domain while its XMPP server is on (plans/archive/Runtime-Config.md 3.2)
     const xmppOn = text(ec.factory.getConfValue("xmpp-server@enabled")).toLowerCase() === "true"
     const domain = xmppOn ? text(ec.factory.getConfValue("xmpp-server@domain")).toLowerCase() : ""
     if (!domain) return refuse("XMPP_OFF", "This server has no XMPP")

@@ -130,7 +130,7 @@ impl Server {
     }
 
     /// A server whose failed sign-ins are counted in `guard`, which an earlier server of the same node counted in too
-    /// (plans/Runtime-Config.md RC8: a new start for another domain or port blocks the sources the last one blocked).
+    /// (plans/archive/Runtime-Config.md RC8: a new start for another domain or port blocks the sources the last one blocked).
     pub fn sharing_guard(
         config: Config,
         backend: Arc<dyn backend::Backend>,
@@ -166,7 +166,7 @@ impl Server {
         Arc::clone(&lock(&self.config))
     }
 
-    /// Take new settings while the server runs (plans/Runtime-Config.md RC8): each session that starts after this reads
+    /// Take new settings while the server runs (plans/archive/Runtime-Config.md RC8): each session that starts after this reads
     /// them, and each stanza routed between sessions the new limits. Its domain and its rooms' and uploads' domains are
     /// what its sessions' addresses are made of, so they stay as they are: another domain is another server.
     pub fn apply(&self, mut config: Config) {

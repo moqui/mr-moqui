@@ -435,7 +435,7 @@ boot refuses a conf file or an environment name that still sets an old one, nami
 ports are separate from the ports of generated URLs: `http-listen-port` and `https-listen-port` are what the server
 binds, `http-port` and `https-port` what its URLs say.
 
-**Upgrading to the listener switches** ([plan](../plans/Runtime-Config.md), §3.2). Each listener has a switch,
+**Upgrading to the listener switches** ([plan](../plans/archive/Runtime-Config.md), §3.2). Each listener has a switch,
 `enabled` beside its ports, and its ports are written in `MoquiDefaultConf.xml`: on the webroot webapp
 `https-listen-enabled` (8443), on, and `http-listen-enabled` (8080) and `grpc-listen-enabled` (4317), off;
 `ssh-server@enabled` (2222), on; and, all off, `smtp-server@enabled` (2525), `xmpp-server@enabled` (5222 and 5223),
@@ -453,7 +453,7 @@ binds, `http-port` and `https-port` what its URLs say.
   setting, where it was set and the switch to set, and that listener's row on System Home says it. Setting the switch
   either way ends it.
 
-**Upgrading to the new defaults** ([plan](../plans/Runtime-Config.md), §3.9). A server opens HTTPS (8443) and SSH
+**Upgrading to the new defaults** ([plan](../plans/archive/Runtime-Config.md), §3.9). A server opens HTTPS (8443) and SSH
 (2222) and nothing else, so a new server is set up by turning on what it needs, in the conf beforehand or while it
 runs. What changed from the defaults before:
 
@@ -481,7 +481,7 @@ runs. What changed from the defaults before:
 - **Generated URLs follow the listeners** while `https-enabled` is false: https on the HTTPS listener's port while plain
   HTTP is off ([listen ports and URL ports](#listen-ports-and-url-ports)).
 
-**The web listeners apply live** ([plan](../plans/Runtime-Config.md), §3.3). The webroot webapp's
+**The web listeners apply live** ([plan](../plans/archive/Runtime-Config.md), §3.3). The webroot webapp's
 `http-listen-enabled`, `http-listen-port`, `http-bind`, `https-listen-enabled`, `https-listen-port`,
 `grpc-listen-enabled`, `grpc-listen-port` and `grpc-listen-bind` take effect while the server runs, from System › Conf,
 `systemctl reload moqui` (SIGHUP) or a setting a service sets, and Conf › Changes no longer lists them as waiting for a
@@ -503,7 +503,7 @@ certificate at all HTTPS binds while ACME wants it. The TLS settings are made at
 start only after a restart. The OTLP receiver's switches open and close the gRPC listener as below; the PASS
 authority's (`pass-authority@grpc-enabled`) still waits for a restart.
 
-**The services carried on the web listeners apply live** ([plan](../plans/Runtime-Config.md), §3.8). Their routes are
+**The services carried on the web listeners apply live** ([plan](../plans/archive/Runtime-Config.md), §3.8). Their routes are
 mounted always and each request reads its switch from the running conf, so a change from System › Conf, Services and
 ports, `runtime/.env` and SIGHUP, or a setting a service sets, takes effect at the next request, and Conf › Changes does
 not list them as waiting for a restart:
@@ -540,7 +540,7 @@ startup report's integration rows of the webhooks, the MCP server, A2A and the g
 Home says what is on now (the LLM facade's own row says what started). What else a switch turns on stays as it was: an
 edge node's link offers the webhooks as it links.
 
-**The SSH server applies live** ([plan](../plans/Runtime-Config.md), §3.4). `ssh-server@enabled`, `port` and `host`
+**The SSH server applies live** ([plan](../plans/archive/Runtime-Config.md), §3.4). `ssh-server@enabled`, `port` and `host`
 start, stop and bind it again while the server runs, as the web listeners do: its old socket's sessions end 5 seconds
 later (at once with "end connections now"), the host key is read again at each bind, and the start or new bind
 rewrites this member's cluster row, which carries its address and host key. A port that cannot bind, at the start or
@@ -569,7 +569,7 @@ and the admin shell off for everyone, each checked when a channel asks for it; t
 user. `ssh-server@login-dialog` is retired: a conf that sets it is
 refused at boot, naming `access` (`true` was `open`, `false` was `login`).
 
-**The SMTP listener applies live** ([plan](../plans/Runtime-Config.md), RC8). `smtp-server@enabled` starts and stops it
+**The SMTP listener applies live** ([plan](../plans/archive/Runtime-Config.md), RC8). `smtp-server@enabled` starts and stops it
 while the server runs, and a new `listen-port`, `listen-host`, `protocol` (smtp or lmtp) or STARTTLS certificate
 (`starttls`, `tls-cert-file` and `tls-key-file`, or the `runtime/cert` one found by `hostname`) binds it again, new port
 first. Turned off or moved, it takes no new connection at once and tells its open sessions `421` 5 seconds later (at
@@ -584,7 +584,7 @@ bind that could take the old one's place only after it closed (the same port) an
 this holds for SSH and every listener alike. On an edge node, its offer and the next link's Hello say whether it takes
 mail as the listener is now, and a link already up is told within a Ping (15 s).
 
-**The XMPP server applies live** ([plan](../plans/Runtime-Config.md), RC8; [XMPP](interfaces/XMPP.md#settings)).
+**The XMPP server applies live** ([plan](../plans/archive/Runtime-Config.md), RC8; [XMPP](interfaces/XMPP.md#settings)).
 `xmpp-server@enabled` starts and stops it while the server runs. Its `domain`, `rooms-domain`, `upload-domain`,
 `port`, `host`, `tls-port` and `tls-host` are what a start of it is made for: a change of any stops it and starts it
 again (new ports first), its client ports close at once, and its sessions, over TCP, direct TLS, `/xmpp-websocket` and
@@ -602,7 +602,7 @@ the server's own XMPP port by the running conf: a port XMPP newly takes from the
 the same pass, which then asks for one more pass at once, where XMPP opens it, and a port XMPP lets go as it is turned
 off or moved is taken by the tunnels the same way.
 
-**Call media, TURN and the SIP engine apply live** ([plan](../plans/Runtime-Config.md), RC8; [WebRTC](interfaces/WebRTC.md),
+**Call media, TURN and the SIP engine apply live** ([plan](../plans/archive/Runtime-Config.md), RC8; [WebRTC](interfaces/WebRTC.md),
 [TURN](interfaces/TURN.md), [SIP](interfaces/SIP.md)). `media-server@enabled`, `media-server/turn-server@enabled` and
 `sip-server@enabled` start and stop each while the server runs; TURN and the SIP engine need call media, so with it off
 each is a Failed row naming it, and the pass that turns call media on starts them too. Call media's and the SIP
@@ -647,7 +647,7 @@ of the three takes already is named on the row and left closed. The offer names 
 pairing each (`EdgePort` rows, System › Edge Clients › Ports) open and close as before, and bind again on
 `edge@ssh-tunnel-host`, `edge@smtp-tunnel-host` or `edge@xmpp-host` within seconds of a change of it.
 
-**Listeners switched from a screen** ([plan](../plans/Runtime-Config.md), §3.7). System › Conf › Services and ports,
+**Listeners switched from a screen** ([plan](../plans/archive/Runtime-Config.md), §3.7). System › Conf › Services and ports,
 also a dialog on System Home's Listeners and integrations box, is the first way: it lists each listener with its state,
 address, connections and the settings behind it with where each comes from, the services carried on a listener and
 their switches (SSH's, and the web listeners' routes above), and the changes people made since the start. A holder of
@@ -659,7 +659,7 @@ Home's Needs attention lists a listener that failed after a change, plain HTTP o
 way in over the network left by a change while running (a server started with none, such as the desktop node, is not
 listed), each linked there. The screen calls the service below.
 
-**Listeners switched from a service** ([plan](../plans/Runtime-Config.md), §3.6). `org.moqui.admin.ListenerServices`
+**Listeners switched from a service** ([plan](../plans/archive/Runtime-Config.md), §3.6). `org.moqui.admin.ListenerServices`
 changes the same settings as the conf, `runtime/.env` and SIGHUP, and the listener registry applies them.
 `get#Listeners` (the `ADMIN` group) lists each listener with its state, address, connections, what depends on it,
 whether the caller's own request came over it, and the settings behind it with where each value comes from: a conf file
@@ -689,7 +689,7 @@ switch has no timer: a listener turned off stays off until someone turns it on. 
 `moqui.monitor.audit` (who, the listener, from, to, the reason, `endNow`, `persist`), and so is each refusal, and the
 change as a `config` annotation on the Monitor charts.
 
-**A change on every member of a cluster** ([plan](../plans/Runtime-Config.md), §3.6). `set#Listener` with `allMembers`
+**A change on every member of a cluster** ([plan](../plans/archive/Runtime-Config.md), §3.6). `set#Listener` with `allMembers`
 is checked on the member it is made on as any change is (the permission, the recent sign-in, the values, the port check,
 the guards), and a change refused there goes nowhere. Once it passes it is published on the cluster topic
 `listener-change`, over whatever transport the cluster uses, before it is kept and applied there. The message carries
@@ -1263,7 +1263,7 @@ local or the shared runtime. Windows supports checkout-local operation.
 
 ### Ports
 
-A server opens HTTPS (8443) and SSH (2222) and nothing else by default ([plan](../plans/Runtime-Config.md), §3.9):
+A server opens HTTPS (8443) and SSH (2222) and nothing else by default ([plan](../plans/archive/Runtime-Config.md), §3.9):
 each other listener is turned on by its switch, in the conf beforehand or while it runs (System › Conf › Services and
 ports, `moqui operator listener`). A firewall in front opens 8443, and 2222 to whoever uses SSH.
 
@@ -1360,7 +1360,7 @@ naming the fix: `moqui dev-cert --replace` (`./moq moqui dev-cert --replace` in 
 `cert/replaced-<time>` and issues a managed leaf; a key the seal held for that pair is replaced at the server's next
 renewal.
 
-**The self-signed certificate** ([plan](../plans/Runtime-Config.md), §3.3). Outside dev, with HTTPS switched on, the
+**The self-signed certificate** ([plan](../plans/archive/Runtime-Config.md), §3.3). Outside dev, with HTTPS switched on, the
 server makes a self-signed one in `runtime/cert`, `self-signed.crt` and `self-signed.key` (a
 new P-256 key, mode 0600), at the start or when HTTPS is turned on while it runs; with HTTPS off it makes none. It
 names `localhost`, 127.0.0.1 and ::1 alone (no name the server serves, nor the machine's own: a scan of the address
@@ -1429,7 +1429,7 @@ asked for a name nobody set up there.
 
 `webapp-list/webapp[webroot]@https-listen-port` is the port the server binds. `webapp-list/webapp[webroot]@https-port` is the port clients see in generated URLs
 and https redirects; empty is 443, as in Moqui Java. To make generated URLs use https, set `moqui_conf__webapp_list__webapp__WEBROOT__https_enabled=true`.
-Left false, the URLs follow the listeners ([plan](../plans/Runtime-Config.md), §3.9): while plain HTTP is off and HTTPS
+Left false, the URLs follow the listeners ([plan](../plans/archive/Runtime-Config.md), §3.9): while plain HTTP is off and HTTPS
 on, as by default, an http:// URL would reach nothing, so the URLs (in mail, notifications, a render with no request)
 are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS listener's own port (8443); only
 `https-enabled` makes the server redirect a screen asked for over http, or refuse a writing transition over http.

@@ -296,7 +296,7 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
     let gate = crate::common::start_with_conf_files(
         "xmpp",
         Some(DATA),
-        // only the direct TLS client port, as before the written 5222 (plans/Runtime-Config.md §3.2)
+        // only the direct TLS client port, as before the written 5222 (plans/archive/Runtime-Config.md §3.2)
         r#"<xmpp-server port=""/>"#,
         &[
             ("moqui_conf__xmpp_server__enabled", "true"),
@@ -561,7 +561,7 @@ fn an_upload_put_is_checked_before_its_body_kept_to_its_size_and_deadline_and_pu
     let gate = crate::common::start_with_conf_files(
         "xmpp-upload",
         Some(DATA),
-        // the uploads alone, no client port, as before the written ports (plans/Runtime-Config.md §3.2)
+        // the uploads alone, no client port, as before the written ports (plans/archive/Runtime-Config.md §3.2)
         r#"<xmpp-server port="" tls-port=""/>"#,
         &[
             ("moqui_conf__xmpp_server__enabled", "true"),

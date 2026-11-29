@@ -897,7 +897,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const prop = (selector) => String(ec.factory.getConfValue(selector) || '').trim()
-            // this server's XMPP domain while its XMPP server is on (plans/Runtime-Config.md 3.2)
+            // this server's XMPP domain while its XMPP server is on (plans/archive/Runtime-Config.md 3.2)
             const domain = prop('xmpp-server@enabled').toLowerCase() === 'true' ? prop('xmpp-server@domain').toLowerCase() : ''
             enabled = !!domain
             server = domain || null

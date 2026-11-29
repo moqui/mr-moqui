@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! One listener's wanted-against-running diff, held once for every listener (plans/Runtime-Config.md §3.1):
+//! One listener's wanted-against-running diff, held once for every listener (plans/archive/Runtime-Config.md §3.1):
 //!
 //! | Wanted against running | Action |
 //! |---|---|
@@ -347,7 +347,7 @@ impl<L: Listener> Slot<L> {
         match self.running.take() {
             Some(current) => {
                 // a conf reload goes ahead whatever uses the listener (the services and the operator socket refuse
-                // first, plans/Runtime-Config.md §3.4), and says what it ends with it
+                // first, plans/archive/Runtime-Config.md §3.4), and says what it ends with it
                 let dependents = self
                     .guard("dependents", || self.listener.dependents(ctx))
                     .unwrap_or_default();
@@ -370,7 +370,7 @@ impl<L: Listener> Slot<L> {
         }
     }
 
-    /// The conf wants it on but it lacks something it needs (plans/Runtime-Config.md §3.2): what runs stops, its row
+    /// The conf wants it on but it lacks something it needs (plans/archive/Runtime-Config.md §3.2): what runs stops, its row
     /// (and those it owns) says Failed naming what is missing, logged in a boot pass or when it is new, and a later pass
     /// starts it once the conf has it.
     fn lacking(&mut self, ctx: &Ctx, pass: &Pass, reason: String, stopping: &mut Vec<Stopping>) -> Outcome {

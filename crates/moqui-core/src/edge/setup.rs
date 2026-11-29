@@ -1047,7 +1047,7 @@ fn property_on(name: &str) -> bool {
 
 /// Why the edge node's SMTP listener takes no mail now, or none while it runs: as the listener registry last left it
 /// where the server's listeners are the registry's, so a listener turned on or off while the server runs, or one that
-/// failed, is answered as it is (plans/Runtime-Config.md RC8); else by its switch.
+/// failed, is answered as it is (plans/archive/Runtime-Config.md RC8); else by its switch.
 fn smtp_not_running(factory: &ExecutionContextFactory) -> Option<String> {
     let switch =
         crate::context::conf_env::switch_on(&crate::context::conf_env::setting_on(factory, "smtp-server@enabled"));

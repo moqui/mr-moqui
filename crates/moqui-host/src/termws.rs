@@ -67,7 +67,7 @@ const PIPE: usize = 1 << 20;
 
 /// What the upgrade request says about where it came from, for a command or host session
 /// (plans/archive/Terminal-Fancy.md §8.2), and the listener it came over (`OnListener`), which a session of its own
-/// says its calls came over (plans/Runtime-Config.md §3.6).
+/// says its calls came over (plans/archive/Runtime-Config.md §3.6).
 pub(crate) struct UpgradeFacts(Facts, Option<&'static str>);
 
 impl FromRequestParts<Arc<HttpState>> for UpgradeFacts {
@@ -244,7 +244,7 @@ struct Opened {
     /// `observe=1`: to watch the session, not type in it (plans/archive/Terminal-Fancy2.md §4.4).
     observe: bool,
     /// The listener the upgrade request came over (`OnListener`), which a session of its own says its calls came over
-    /// (plans/Runtime-Config.md §3.6).
+    /// (plans/archive/Runtime-Config.md §3.6).
     listener: Option<&'static str>,
 }
 

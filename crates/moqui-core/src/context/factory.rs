@@ -345,7 +345,7 @@ impl ExecutionContextFactory {
         super::conf_env::log_overrides(&overrides);
         super::conf_env::refuse_retired(&conf_node)?;
         let artifacts_only = options.artifacts_only;
-        // a port set to turn a listener on whose switch is still off, kept for its Off row (plans/Runtime-Config.md
+        // a port set to turn a listener on whose switch is still off, kept for its Off row (plans/archive/Runtime-Config.md
         // §8.2; remove after one release); a factory for the artifacts alone starts no listener
         let upgrade_warnings = if artifacts_only {
             Vec::new()
@@ -462,7 +462,7 @@ impl ExecutionContextFactory {
             secrets_in_env: false,
         });
         // what set each overridden value, for the listeners' upgrade warning and their settings' sources
-        // (plans/Runtime-Config.md §8.2)
+        // (plans/archive/Runtime-Config.md §8.2)
         super::conf_env::keep_boot_overrides(&factory, overrides);
         crate::listeners::keep_upgrade_warnings(&factory, upgrade_warnings);
         if artifacts_only {
@@ -855,7 +855,7 @@ impl ExecutionContextFactory {
         }
     }
 
-    /// The https host and port of the links of a conf `webapp` when they are https (plans/Runtime-Config.md §3.9):
+    /// The https host and port of the links of a conf `webapp` when they are https (plans/archive/Runtime-Config.md §3.9):
     /// `https-enabled` true, with its `https-host` (else `http-host`) and `https-port` (empty for 443); or, when the
     /// deployment left `https-enabled` false, the webroot webapp's listeners as they are now: its HTTPS listener's switch
     /// on and its plain HTTP listener off (its switch, and while listeners run here its row), so an http:// link would
@@ -1100,7 +1100,7 @@ impl ExecutionContextFactory {
 
     /// One reading of the running conf, for a reader of several settings that must see them as one: a set of several
     /// settings, or a reload, after it is not in it, half or whole (the listener registry's pass,
-    /// plans/Runtime-Config.md §8.3). Its live overrides are those of now.
+    /// plans/archive/Runtime-Config.md §8.3). Its live overrides are those of now.
     pub fn conf_snapshot(&self) -> ConfSnapshot {
         let overlay = self
             .conf_overlaid
@@ -1351,7 +1351,7 @@ impl ExecutionContext {
     }
 
     /// The listener this context's work came over, as its host set it ([`Self::set_listener_origin`]); a served
-    /// request's own is on the request ([`crate::listeners::origin`] reads both, plans/Runtime-Config.md §3.6).
+    /// request's own is on the request ([`crate::listeners::origin`] reads both, plans/archive/Runtime-Config.md §3.6).
     pub fn listener_origin(&self) -> Option<String> {
         self.state.listener_origin.borrow().clone()
     }

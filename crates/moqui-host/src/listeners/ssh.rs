@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The SSH server's entry (plans/Runtime-Config.md §3.4, §8.4, RC3), live: its switch, host and port start, stop and
+//! The SSH server's entry (plans/archive/Runtime-Config.md §3.4, §8.4, RC3), live: its switch, host and port start, stop and
 //! bind it again while the server runs, and its access mode, limits, git settings, SFTP to the drives and sub-service
 //! flags apply in place ([`SshLive`]). It starts before the cluster, whose member row carries its address and host
 //! key; a start or a new bind sets them again and rewrites the row. A failed bind is a Failed row and the boot goes on
@@ -35,7 +35,7 @@ use crate::ssh::live::SshLive;
 /// The startup report's name, as [`moqui_core::listeners::SWITCHES`] has it.
 const NAME: &str = "SSH";
 
-/// Its switch, port and host (plans/Runtime-Config.md §3.2).
+/// Its switch, port and host (plans/archive/Runtime-Config.md §3.2).
 const ENABLED: &str = "ssh-server@enabled";
 const PORT: &str = "ssh-server@port";
 const HOST: &str = "ssh-server@host";
@@ -222,7 +222,7 @@ impl Listener for Ssh {
     }
 
     /// The cluster's SSH transport, whose peers post over it, and the edge node's SSH tunnel to this node: turned off,
-    /// SSH ends their sessions too (plans/Runtime-Config.md §3.4).
+    /// SSH ends their sessions too (plans/archive/Runtime-Config.md §3.4).
     fn dependents(&self, ctx: &Ctx) -> Vec<String> {
         let mut dependents = Vec::new();
         let transport = ctx.conf.value("cluster-member@transport").unwrap_or_default();

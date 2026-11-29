@@ -28,15 +28,15 @@ runs on the result of the one before; a failure stops the release until it is fi
    `conf_env.rs`): `pass-authority@grpc-host` and `telemetry/receiver@grpc-bind` to
    `webapp-list/webapp[webroot]@grpc-listen-bind`, `pass-authority@grpc-port` and `telemetry/receiver@grpc-port` to
    `webapp-list/webapp[webroot]@grpc-listen-port`, `ssh-server@login-dialog` to `ssh-server@access` (`true` is `open`,
-   `false` is `login`, plans/Runtime-Config.md §3.4); check the runtime's conf files, `.env` and the service
+   `false` is `login`, plans/archive/Runtime-Config.md §3.4); check the runtime's conf files, `.env` and the service
    environment.
-   The listener switches (plans/Runtime-Config.md §3.2; `RETIRED_VALUES` in `conf_env.rs`): `off` or an empty
+   The listener switches (plans/archive/Runtime-Config.md §3.2; `RETIRED_VALUES` in `conf_env.rs`): `off` or an empty
    `http-listen-port`, `https-listen-port` or `grpc-listen-port`, and an empty `ssh-server@port`,
    `smtp-server@listen-port` or `media-server@port`, refuse the start naming the switch to set; a port alone, or
    `xmpp-server@domain` alone, no longer turns a listener on, so write each listener's `enabled` (the boot's upgrade
    warning names any that was set without it); `http-listen-port` no longer follows `http-port`; XMPP switched on
    listens on 5222 and 5223 unless they are written empty.
-   The new defaults (plans/Runtime-Config.md §3.9): a server opens HTTPS (8443) and SSH (2222, every address, access
+   The new defaults (plans/archive/Runtime-Config.md §3.9): a server opens HTTPS (8443) and SSH (2222, every address, access
    `open`) and nothing else; plain HTTP and the dedicated gRPC port are off. A proxy or load balancer that speaks plain
    HTTP needs `http-listen-enabled` true (the boot warns when `trusted-proxies` or `client-ip-header` is set with HTTP
    off and its switch never written); a health check on 8080 moves to `https://...:8443/health` (`curl -k` by IP

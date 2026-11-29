@@ -853,7 +853,7 @@ moqui operator <command> [--socket PATH]
              [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] [--no-persist]
                              Turn a listener (HTTP, HTTPS, gRPC, SSH, SMTP, XMPP, SIP, \"Call media\", TURN) on or
                              off, move it or set SSH's access, as System's Services and ports does: the way back
-                             to a server with every listener off (plans/Runtime-Config.md 3.6). Off needs
+                             to a server with every listener off (plans/archive/Runtime-Config.md 3.6). Off needs
                              --reason; --now ends its connections at once; kept in runtime/.env unless
                              --no-persist. Plain HTTP on a public address with no trusted proxy, and SSH off
                              under the edge tunnel or the cluster's SSH transport, need their confirmation.
@@ -1050,7 +1050,7 @@ impl ServerOptions {
 }
 
 /// The webroot webapp's HTTP listener's port and switch, and `http-port` (the port of the URLs it writes), by their
-/// environment names, which `-p` sets (plans/archive/Conf-Paths.md §1, plans/Runtime-Config.md §3.2).
+/// environment names, which `-p` sets (plans/archive/Conf-Paths.md §1, plans/archive/Runtime-Config.md §3.2).
 pub const HTTP_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port";
 pub const HTTP_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled";
 pub const HTTP_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_port";
@@ -1137,7 +1137,7 @@ fn require_conf(value: &str) -> Result<(), Error> {
 }
 
 /// `-p N`: the HTTP listener on, at N, which the URLs name too; `-p off`: the listener off, its port kept (shorthand for
-/// the switch, plans/Runtime-Config.md §3.2). An explicit empty or non-numeric port is an error.
+/// the switch, plans/archive/Runtime-Config.md §3.2). An explicit empty or non-numeric port is an error.
 fn set_http_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
     if raw.trim() == "off" {
         opts.push(HTTP_LISTEN_ENABLED, "false");

@@ -26,7 +26,7 @@ fn on(bind: &str) -> Wanted<SocketAddr, ()> {
 }
 
 /// HTTP's wants: off for a node reached in process only, or by its switch, which the row names; on its written port
-/// and `http-bind`; a setting that does not parse is the row's reason (plans/Runtime-Config.md §3.2).
+/// and `http-bind`; a setting that does not parse is the row's reason (plans/archive/Runtime-Config.md §3.2).
 #[test]
 fn http_follows_its_switch_port_and_address() {
     let none = [false; 3];
@@ -105,7 +105,7 @@ fn a_set_names_the_held_settings_however_spelled() {
     assert_eq!(set_selectors(&joined).collect::<Vec<_>>(), [HTTP_PORT, HTTP_BIND]);
 }
 
-/// HTTPS serves while a certificate loads, its own or the self-signed one alone (plans/Runtime-Config.md §3.3, so it
+/// HTTPS serves while a certificate loads, its own or the self-signed one alone (plans/archive/Runtime-Config.md §3.3, so it
 /// serves at once rather than stand by), answers ACME alone while it wants the listener with none, and is off with
 /// neither, or by its switch, or with no TLS settings, or for a node reached in process only.
 #[test]

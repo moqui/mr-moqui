@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The SIP engine's entry (plans/Runtime-Config.md §3.1, §3.2, RC8), live, after call media in the entries' order:
+//! The SIP engine's entry (plans/archive/Runtime-Config.md §3.1, §3.2, RC8), live, after call media in the entries' order:
 //! `sip-server@enabled` starts and stops it while the server runs. Every `sip-server` setting it reads is one its user
 //! agent takes at its start (the listeners, the realm phones register in, the flood caps of its request gate, the
 //! registrar's limits, the public address in its headers, the CA for TLS to trunks, the RTP ports), so a change of any
@@ -53,7 +53,7 @@ use crate::sip::{SipNode, SipSettings};
 /// The startup report's name, as [`moqui_core::listeners::SWITCHES`] has it.
 const NAME: &str = crate::sip::LISTENER;
 
-/// Its switch and ports (plans/Runtime-Config.md §3.2).
+/// Its switch and ports (plans/archive/Runtime-Config.md §3.2).
 const ENABLED: &str = "sip-server@enabled";
 const PORT: &str = "sip-server@port";
 const TLS_PORT: &str = "sip-server@tls-port";
@@ -61,7 +61,7 @@ const TLS_PORT: &str = "sip-server@tls-port";
 /// How long the SIP engine's stop may take past its grace ([`Listener::stop_margin`]).
 const SIP_STOP_MARGIN: Duration = Duration::from_secs(10);
 
-/// Why it does not run while call media does not (plans/Runtime-Config.md §3.2).
+/// Why it does not run while call media does not (plans/archive/Runtime-Config.md §3.2).
 pub(super) const MEDIA_OFF: &str =
     "call media is not running: phone calls need this server's call media (media-server@enabled)";
 

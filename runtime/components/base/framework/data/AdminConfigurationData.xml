@@ -213,7 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The configuration each protocol runs with (design-admin §9 EffectiveProtocolSettings), shown read only: nonsecret
         settings of the conf, in the groups named "Protocols: ..." that the integration administrator and the
         operations operator read too. No key, host key, key file or shared secret is registered. The SMTP listener's
-        settings apply while the server runs (plans/Runtime-Config.md RC8): a conf reload or a set starts, stops or binds
+        settings apply while the server runs (plans/archive/Runtime-Config.md RC8): a conf reload or a set starts, stops or binds
         it again, or applies them to the next connection, so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.smtp.enabled" title="SMTP listener" settingGroup="Protocols: mail reception"
             description="Whether the listener for hosted and shared mail accounts runs; off by default" valueTypeEnumId="IsvText"
@@ -248,7 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
             propertyName="smtp-server@tls-cert-file" sequenceNum="3070"
             operatorNote="Set moqui_conf__smtp_server__tls_cert_file in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it binds again with the certificate"/>
     <!-- The SSH server's switch, port, address, access and sub-service flags apply while the server runs
-        (plans/Runtime-Config.md 3.4): a conf reload or a set starts, stops or binds it again, or applies them to the next
+        (plans/archive/Runtime-Config.md 3.4): a conf reload or a set starts, stops or binds it again, or applies them to the next
         connection, login or channel, so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.ssh.enabled" title="SSH server" settingGroup="Protocols: SSH and Git"
             description="Whether the built-in SSH server (SFTP, the terminal client, git over SSH) runs; on by default" valueTypeEnumId="IsvText"
@@ -294,7 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="The base of the clone URLs shown; made from the public host name when empty" valueTypeEnumId="IsvText"
             propertyName="git-server@public-url" restartRequired="Y" sequenceNum="3120"
             operatorNote="Set moqui_conf__git_server__public_url in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
-    <!-- The XMPP server's switch, domain and client ports apply while the server runs (plans/Runtime-Config.md RC8): a
+    <!-- The XMPP server's switch, domain and client ports apply while the server runs (plans/archive/Runtime-Config.md RC8): a
         conf reload or a set starts or stops it, or starts it again for a new domain or port (its sessions end with the
         old one, after 5 seconds), so their rows say no restart. -->
     <moqui.server.InstanceSetting settingKey="protocol.xmpp.enabled" title="XMPP server" settingGroup="Protocols: chat"
@@ -317,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="The direct TLS port for chat apps, 5223 by default; empty leaves it closed" valueTypeEnumId="IsvText"
             propertyName="xmpp-server@tls-port" sequenceNum="3160"
             operatorNote="Set moqui_conf__xmpp_server__tls_port in the environment or runtime/.env, or the attribute in the runtime conf, and reload the conf; it starts again on the new port at once, and the old one's sessions end after 5 seconds"/>
-    <!-- Call media's, TURN's and the SIP engine's settings apply while the server runs (plans/Runtime-Config.md RC8): a
+    <!-- Call media's, TURN's and the SIP engine's settings apply while the server runs (plans/archive/Runtime-Config.md RC8): a
         conf reload or a set starts or stops each, or starts it again with the new settings (call media and the SIP
         engine after their calls end, 5 seconds; TURN beside the old one where no port of the two collides, else after
         the old one's relays end), so their rows say no restart. The external TURN servers are read each time ICE
@@ -431,7 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
         ADMIN_OPERATION_MANAGE. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(get#WebProtection|lift#WebBan)"/>
-    <!-- The listeners (plans/Runtime-Config.md 3.6, org.moqui.admin.ListenerServices), for the ADMIN group: get#Listeners
+    <!-- The listeners (plans/archive/Runtime-Config.md 3.6, org.moqui.admin.ListenerServices), for the ADMIN group: get#Listeners
         checks ADMIN again, set#Listener ADMIN, the sealed LISTENER_CONTROL and a recent sign-in, each in Rust. Not
         inheritable: neither calls anything that needs a grant. -->
     <moqui.security.ArtifactGroup artifactGroupId="AdminListenerServices" description="Admin listener services"/>

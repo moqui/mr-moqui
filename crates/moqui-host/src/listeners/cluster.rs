@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The cluster port's entry (plans/Runtime-Config.md §3.5, RC6), live: `cluster-member@listen` opens it always (`on`),
+//! The cluster port's entry (plans/archive/Runtime-Config.md §3.5, RC6), live: `cluster-member@listen` opens it always (`on`),
 //! never (`off`) or, by default, only while this member is in a cluster (`auto`): while the member table has another
 //! live member with this member's session key and certificate fingerprints, from [`cluster::start`]'s read before the
 //! boot's pass, so a member that starts into a cluster opens it before it reports ready, until the last other member's
@@ -41,7 +41,7 @@ use crate::ListenBind;
 /// The startup report's name, which `crate::Server::cluster_address` asks the registry's addresses by.
 const NAME: &str = "Cluster";
 
-/// Its switch, port and address (plans/Runtime-Config.md §3.2, §3.5).
+/// Its switch, port and address (plans/archive/Runtime-Config.md §3.2, §3.5).
 const LISTEN: &str = "cluster-member@listen";
 const PORT: &str = "cluster-member@https-port";
 const BIND_ADDRESS: &str = "cluster-member@bind-address";
@@ -52,7 +52,7 @@ const TRANSPORT: &str = "cluster-member@transport";
 /// The settings the entry reads.
 const SELECTORS: [&str; 3] = [LISTEN, PORT, BIND_ADDRESS];
 
-/// Its row under `auto` while this member is alone, as the startup report says it (plans/Runtime-Config.md §3.5).
+/// Its row under `auto` while this member is alone, as the startup report says it (plans/archive/Runtime-Config.md §3.5).
 const NO_OTHER_MEMBER: &str = "no other member";
 
 /// The cause of the pass a change of this member's cluster asks for.
@@ -157,7 +157,7 @@ fn target_of(bind: SocketAddr) -> Target {
     Target::optional(NAME, PORT, bind.ip(), bind.port(), Proto::Tcp)
 }
 
-/// Ask `registry` for a pass each time this member joins a cluster or is left alone (plans/Runtime-Config.md §3.5):
+/// Ask `registry` for a pass each time this member joins a cluster or is left alone (plans/archive/Runtime-Config.md §3.5):
 /// core's cluster module tells the hook installed here, on the thread that read the member table, which only queues
 /// the request. The hook holds the registry weakly, so it neither keeps the listeners nor makes a cycle with the
 /// factory the registry holds; installed before `cluster::start`, so the start's read is told too.

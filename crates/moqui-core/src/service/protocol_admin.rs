@@ -98,7 +98,7 @@ const ATTRIBUTES: [(&str, &str); 22] = [
 
 /// A probe target: its key, whether it leaves the server (a public name, looked up and connected to from here), the
 /// conf properties its host and its port are read from (the first with a value), the port when none has one, and the
-/// listener's switch, without which it is not configured (plans/Runtime-Config.md §3.2; none for a listener with no
+/// listener's switch, without which it is not configured (plans/archive/Runtime-Config.md §3.2; none for a listener with no
 /// switch yet).
 struct Target {
     key: &'static str,
@@ -414,7 +414,7 @@ fn target_address_by(target: &Target, property: &dyn Fn(&str) -> String) -> Resu
     let mut host = first_property(target.hosts);
     let port_text = if target.key == "web.public" {
         // the links' scheme: https-enabled, or https while the HTTPS listener is on and plain HTTP off, on its own port
-        // when the URLs name none (ExecutionContextFactory::webapp_link_https, plans/Runtime-Config.md §3.9)
+        // when the URLs name none (ExecutionContextFactory::webapp_link_https, plans/archive/Runtime-Config.md §3.9)
         let enabled = property("webapp-list/webapp[webroot]@https-enabled") == "true";
         let switch = |name: &str| crate::context::conf_env::switch_on(&property(name));
         let by_listeners = !enabled
@@ -613,7 +613,7 @@ mod tests {
         }
     }
 
-    /// A listener's target is configured only while its switch is on (plans/Runtime-Config.md §3.2): its written port
+    /// A listener's target is configured only while its switch is on (plans/archive/Runtime-Config.md §3.2): its written port
     /// alone names nothing to probe.
     #[test]
     fn a_target_is_configured_only_while_its_listener_is_on() {
@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(target_address_by(smtp, &conf("true")), Err("notConfigured"));
     }
 
-    /// The public web address is where the links point (plans/Runtime-Config.md §3.9): https on its URL port when
+    /// The public web address is where the links point (plans/archive/Runtime-Config.md §3.9): https on its URL port when
     /// `https-enabled` says so; https on the HTTPS listener's own port when the server listens only on HTTPS; http on
     /// its URL port while plain HTTP is on.
     #[test]

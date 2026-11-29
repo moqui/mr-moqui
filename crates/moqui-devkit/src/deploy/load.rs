@@ -390,7 +390,7 @@ fn load_held(
     // 2. the component registered, its `component://` root first
     factory.replace_components(plan.components.clone());
     // 3. the conf merged again with it, what can be live applied: merged now, with the component registered, under the
-    // lock a setting set while running holds, so one set since the preview is not undone (plans/Runtime-Config.md §8.2)
+    // lock a setting set while running holds, so one set since the preview is not undone (plans/archive/Runtime-Config.md §8.2)
     match conf_reload::apply(factory) {
         Ok(applied) => {
             report.problems.extend(applied.problems.iter().cloned());

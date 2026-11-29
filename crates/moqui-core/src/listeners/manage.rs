@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Listing and switching the listeners as a person asks (plans/Runtime-Config.md §3.6, RC4): what
+//! Listing and switching the listeners as a person asks (plans/archive/Runtime-Config.md §3.6, RC4): what
 //! `org.moqui.admin.ListenerServices` and the operator socket share. [`rows`] lists each listener with its state and the
 //! settings behind it, each with where its running value comes from. [`change`] checks a change of one listener (its
 //! switch, port, host and own settings) and refuses one that would leave no way in over the network, open plain HTTP
@@ -211,7 +211,7 @@ pub struct Change {
     /// The value that turns the service on, one of its [`SubService::on_values`] (`dev` for Agent Code's socket, on a
     /// dev instance only); none writes [`SubService::on_default`]. Only with `service` turned on.
     pub service_value: Option<String>,
-    /// Make the change on every member of the cluster (plans/Runtime-Config.md §3.6, RC10): once this member's own
+    /// Make the change on every member of the cluster (plans/archive/Runtime-Config.md §3.6, RC10): once this member's own
     /// checks pass it is published, signed, on the cluster topic before it is kept here, and each other member makes it
     /// of itself with its own guards and the public HTTP and dependents confirmations given here, never this one's
     /// `confirm_lockout` ([`super::members`]). Refused from the operator socket, for the cluster listener, for SSH turned
@@ -247,7 +247,7 @@ pub enum Actor {
     /// network listener, so it is itself a way back.
     Operator { uid: u32 },
     /// Another member of this server's cluster, which made the change of itself as its user asked for every member
-    /// (`allMembers`, plans/Runtime-Config.md §3.6, RC10) and published it here, signed with the cluster's key: the
+    /// (`allMembers`, plans/archive/Runtime-Config.md §3.6, RC10) and published it here, signed with the cluster's key: the
     /// user's permission and recent sign-in, and that member's own guards, were checked there. This member's guards
     /// apply again, with the public HTTP and dependents confirmations given there; its port check does not, since a
     /// port it cannot bind is the pass's Failed row. The user is that member's claim: named on the audit line and in
@@ -982,7 +982,7 @@ fn proxy_on_loopback(text: &str) -> bool {
 pub(super) const SSH_ACCESS: &str = "ssh-server@access";
 
 /// Whether SSH, `on` at `host`, takes anyone who reaches it to its sign-in dialog from the network: not on loopback,
-/// with `access` (`text`, trimmed and in any case) `open` (plans/Runtime-Config.md §3.4, §3.9). For Needs attention,
+/// with `access` (`text`, trimmed and in any case) `open` (plans/archive/Runtime-Config.md §3.4, §3.9). For Needs attention,
 /// which points at the ways out: access `login` or `key`, or the host `127.0.0.1`.
 pub(super) fn open_public(on: bool, host: &str, access: &str) -> bool {
     on && !on_loopback(host) && access.trim().eq_ignore_ascii_case("open")
@@ -1338,7 +1338,7 @@ fn notes(plan: &Plan, spared: Option<&str>, ways_back: Option<String>, after: Op
 struct Changing(Mutex<()>);
 
 /// Check `change` of one listener, keep its settings and apply them through the listener registry, as `actor` asks
-/// (plans/Runtime-Config.md §3.6), one change at a time on a factory. In order: the listener and its values
+/// (plans/archive/Runtime-Config.md §3.6), one change at a time on a factory. In order: the listener and its values
 /// ([`validate`]), of which only those that change are written; a port a listener it affects would bind is free
 /// ([`ListenerControl::check_port`]); then the guards, each unless confirmed: no way in over the network left (not for
 /// the operator socket), plain HTTP at a public address with no proxy believed in front, a listener's dependents. The

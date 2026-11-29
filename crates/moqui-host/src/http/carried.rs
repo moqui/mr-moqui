@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The switches of the services carried on the web listeners (plans/Runtime-Config.md §3.8, RC9). Each route of such a
+//! The switches of the services carried on the web listeners (plans/archive/Runtime-Config.md §3.8, RC9). Each route of such a
 //! service is mounted always, behind [`gated`]: on each request it reads its switch from the running conf
 //! ([`moqui_core::listeners::SubService::on`], a lookup in the merged conf the factory keeps and a conf reload builds
 //! again; MCP, A2A and the gateway under the LLM facade's switch as the agent runtime started, as their handlers read

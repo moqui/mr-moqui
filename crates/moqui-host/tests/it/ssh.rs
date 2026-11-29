@@ -18,7 +18,7 @@
 //! shell runs for a user with `SSH_SHELL`, refuses one without, and checks artifact authorization for the user. Every
 //! user gets the terminal client (`apps`), and a client with no key gets its login dialog. While the server runs SSH is
 //! switched off and on and moved to another port, each access mode offers and takes its methods, and a dialog ends when
-//! the mode leaves `open` (plans/Runtime-Config.md §3.4).
+//! the mode leaves `open` (plans/archive/Runtime-Config.md §3.4).
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "ssh"))]
 
@@ -1574,7 +1574,7 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
     page.call("close", Some(serde_json::json!({"sessionId": id})));
 }
 
-/// The SSH server switched while it runs (plans/Runtime-Config.md §3.4, §8.4, RC3): each change set as a spec's
+/// The SSH server switched while it runs (plans/archive/Runtime-Config.md §3.4, §8.4, RC3): each change set as a spec's
 /// `setConf` sets it (`set_conf_value`, whose `listeners` hook asks the registry for a pass), or with the hook held and
 /// one pass that ends the connections now, as the listener services will.
 mod switched {
@@ -1899,7 +1899,7 @@ fn a_dialog_ends_when_access_leaves_open_and_a_signed_in_session_stays() {
 
 /// Each sub-service flag turned off refuses its own channel for everyone, while the others serve; and under
 /// `access="key"` an app password opens no SFTP, while the cluster's own key and a user's registered key log in
-/// (plans/Runtime-Config.md §3.4).
+/// (plans/archive/Runtime-Config.md §3.4).
 #[test]
 fn each_flag_refuses_its_channel_and_key_takes_keys_alone() {
     use switched::{by_key, offered, set, sftp_served, wait_until};

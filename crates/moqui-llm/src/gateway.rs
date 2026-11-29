@@ -168,7 +168,7 @@ pub fn off() -> Reply {
 }
 
 /// Whether the gateway is on: the `llm-facade` and its `gateway` are both enabled. The switch is read from the running
-/// conf, so it changes while the server runs (plans/Runtime-Config.md §3.8); the facade's is read once.
+/// conf, so it changes while the server runs (plans/archive/Runtime-Config.md §3.8); the facade's is read once.
 pub fn enabled(factory: &ExecutionContextFactory) -> bool {
     super::facade(factory).enabled() && factory.conf_flag("llm-facade/gateway", "enabled", false)
 }

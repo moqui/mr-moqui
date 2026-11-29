@@ -114,7 +114,7 @@ const MAX_HOOK_RUNS: usize = 8;
 /// run ends.
 const WAIT_FOR_RUN: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// Each group's hook runs, one at a time (plans/Runtime-Config.md §8.2): two sets, or a set and a reload, that each
+/// Each group's hook runs, one at a time (plans/archive/Runtime-Config.md §8.2): two sets, or a set and a reload, that each
 /// replaced the conf would otherwise run their hooks at once, and the one that read the older conf could finish last.
 /// Signalled when a run ends.
 #[derive(Default)]
@@ -185,7 +185,7 @@ pub fn on_apply_with_cause(
     lock(&factory.extension(|_| Hooks::default()).0).push((group, Arc::new(hook)));
 }
 
-/// Where [`set`] kept a setting (plans/Runtime-Config.md §3.6, "Kept where").
+/// Where [`set`] kept a setting (plans/archive/Runtime-Config.md §3.6, "Kept where").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     /// In `runtime/.env` under the attribute's environment name, which the conf merge reads at the next start.
@@ -212,7 +212,7 @@ impl Kept {
     }
 }
 
-/// What [`set`] did with one setting (plans/Runtime-Config.md §8.2). Its `Debug` masks the values of a secret.
+/// What [`set`] did with one setting (plans/archive/Runtime-Config.md §8.2). Its `Debug` masks the values of a secret.
 ///
 /// `queued`: the group's hooks were running on another call when this set asked for them (this set came from one of
 /// its hooks, or the wait for the run in progress timed out), so the change applies when that run ends, not before the
@@ -261,7 +261,7 @@ impl SetOutcome {
     }
 
     /// Where the value is kept and what outranks it, without when it applies: for a caller that applies the change
-    /// itself and says when (the listener services, plans/Runtime-Config.md §3.6).
+    /// itself and says when (the listener services, plans/archive/Runtime-Config.md §3.6).
     #[must_use]
     pub fn kept_note(&self) -> String {
         let kept = match self.kept {
@@ -313,7 +313,7 @@ impl std::fmt::Debug for SetOutcome {
 }
 
 /// What [`set`] reads beyond the factory, which a test gives rather than set environment variables
-/// (plans/Runtime-Config.md §8.2).
+/// (plans/archive/Runtime-Config.md §8.2).
 struct Inputs<'a> {
     /// The OS environment by name: its value when it names one that is not empty.
     environment: &'a dyn Fn(&str) -> Option<String>,
@@ -348,7 +348,7 @@ fn os_environment(name: &str) -> Option<String> {
 /// store, for a server that writes its own settings (edge pairing, the DKIM key made on first use, a listener switched
 /// from System Home); a process property of that name, which would outrank it, is cleared. When the OS environment
 /// names the attribute, `.env` would not outrank it, so it is set as a process property instead, which holds until the
-/// restart (plans/Runtime-Config.md §3.6). Without `persist`, a process property of that name holds it until the
+/// restart (plans/archive/Runtime-Config.md §3.6). Without `persist`, a process property of that name holds it until the
 /// process ends (a spec's `setConf`). Readers of the conf see it at once; one that read it at start keeps what it read.
 /// Once the running conf is replaced and its lock released, the hooks of the attribute's group run, as after a conf
 /// reload ([`super::conf_schema::attribute_class`]); a setting that waits for a restart runs none.
@@ -393,7 +393,7 @@ pub fn set_many(
 /// [`set_many`], with the hooks of `held` not run: the caller applies that group's change itself, at once and as one,
 /// as the listener services and the operator socket do, which then ask the listener registry for one pass that carries
 /// their cause ([`crate::listeners::Cause::Request`], with the selectors set) and the listeners whose connections end now
-/// (plans/Runtime-Config.md §3.6). The hooks of the other groups the settings reach run as [`set_many`] runs them.
+/// (plans/archive/Runtime-Config.md §3.6). The hooks of the other groups the settings reach run as [`set_many`] runs them.
 ///
 /// # Errors
 ///
@@ -518,7 +518,7 @@ fn set_with_holding(
     }
     // a hook may read or set the conf itself
     drop(held);
-    // a listener's switch set live ends its boot upgrade warning (plans/Runtime-Config.md §8.2; remove with it)
+    // a listener's switch set live ends its boot upgrade warning (plans/archive/Runtime-Config.md §8.2; remove with it)
     for item in &planned {
         crate::listeners::switch_set_live(factory, &item.target.path.selector());
     }
@@ -678,7 +678,7 @@ fn kept_for(persist: bool, to_store: bool, environment_names: bool) -> Kept {
 
 /// Where [`set`] would keep a value of the attribute at `selector` with `persist`, decided as it decides it, before
 /// anything is set: what a caller says about undoing a change it is about to make (the listener services' ways back,
-/// plans/Runtime-Config.md §3.6).
+/// plans/archive/Runtime-Config.md §3.6).
 ///
 /// # Errors
 ///

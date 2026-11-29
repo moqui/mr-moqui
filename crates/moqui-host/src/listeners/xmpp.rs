@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The XMPP server's entry (plans/Runtime-Config.md §3.1, §3.2, RC8), live: `xmpp-server@enabled` starts and stops it
+//! The XMPP server's entry (plans/archive/Runtime-Config.md §3.1, §3.2, RC8), live: `xmpp-server@enabled` starts and stops it
 //! while the server runs. What its node is started for ([`XmppBind`]: the domain, the rooms' and uploads' domains, the
 //! client ports and their hosts) is fixed for the node's life, so a change of any stops the node and starts another,
 //! new first where the ports allow it: the sessions of the old node end with it, and a new domain gives its users new
@@ -49,7 +49,7 @@ use crate::xmpp::{XmppBind, XmppLive, XmppNode, CLIENT_PORTS};
 /// The startup report's name, as [`moqui_core::listeners::SWITCHES`] has it.
 const NAME: &str = crate::xmpp::LISTENER;
 
-/// Its switch (plans/Runtime-Config.md §3.2).
+/// Its switch (plans/archive/Runtime-Config.md §3.2).
 const ENABLED: &str = moqui_core::comms::XMPP_ENABLED;
 
 /// The SCRAM decoy key, a secret read from the seal's store when it was generated there.

@@ -15,12 +15,12 @@
 //! The host's gRPC listener: one port, on tonic, for the gRPC services other programs call, each a set of routes:
 //! - the OTLP/gRPC receiver (`crate::monitor::grpc`, plans/archive/Monitoring.md), while
 //!   `<telemetry><receiver grpc-enabled>`, which each call and each pass of the listener registry read
-//!   (plans/Runtime-Config.md §3.8);
+//!   (plans/archive/Runtime-Config.md §3.8);
 //! - the PASS authority for direct clients (`crate::pass_authority`, plans/archive/Edge-Node.md §5.5), when
 //!   `moqui_conf__pass_authority__grpc_enabled=true` (the `edge` feature; in Maximal and Enterprise).
 //!
 //! The webroot webapp's grpc-listen-enabled, grpc-listen-port and grpc-listen-bind select the dedicated socket for both
-//! services (plans/Runtime-Config.md §3.2); the listener registry starts, stops and binds it again as they change
+//! services (plans/archive/Runtime-Config.md §3.2); the listener registry starts, stops and binds it again as they change
 //! (`crate::listeners`, §8.3), and builds its routes at each start.
 //! With the HTTPS listener's certificates it serves TLS (ALPN h2), else
 //! plain h2c; then the PASS authority, whose clients send their secrets, is left off (an error logged) unless the
@@ -116,7 +116,7 @@ fn service_routes(
 }
 
 /// The services for the HTTPS listener, which carries a gRPC call over HTTP/2 to them (`crate::http::serve`): the OTLP
-/// receiver's always, each call answered as for no such service while its switches are off (plans/Runtime-Config.md
+/// receiver's always, each call answered as for no such service while its switches are off (plans/archive/Runtime-Config.md
 /// §3.8), and, since that is always TLS, the PASS authority's whenever `moqui_conf__pass_authority__grpc_enabled=true` at
 /// the start. The gRPC listener's own port stays, opened by its settings while a service is on.
 pub(crate) fn web_routes(factory: &Arc<ExecutionContextFactory>) -> tonic::service::Routes {
@@ -199,7 +199,7 @@ pub(crate) const LISTENER: &str = "gRPC";
 
 /// Serve the bound listener until `stop` gives its grace, telling `listening` when its port is let go; then let the
 /// open connections finish for that long, or until `stop` says to end them now; what is still open then fails, as the
-/// web listeners' connections do (plans/Runtime-Config.md §3.1): tonic's own shutdown waits for every connection, so
+/// web listeners' connections do (plans/archive/Runtime-Config.md §3.1): tonic's own shutdown waits for every connection, so
 /// each connection's socket ends with the grace instead.
 pub(crate) async fn serve(
     bound: Bound,

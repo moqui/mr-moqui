@@ -709,7 +709,7 @@ pub fn get(factory: &ExecutionContextFactory, name: &str) -> Result<Option<Zeroi
 }
 
 /// The secret `name` as the store keeps it now, never made there: [`get`] for a reader that must not write, which
-/// only shows whether a secret is set (the listener rows of Services and ports, plans/Runtime-Config.md RC8). `None`
+/// only shows whether a secret is set (the listener rows of Services and ports, plans/archive/Runtime-Config.md RC8). `None`
 /// when the store has none yet, a generated one included.
 ///
 /// # Errors

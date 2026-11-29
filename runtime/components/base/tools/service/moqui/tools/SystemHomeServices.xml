@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             loopback; a server that started so is not listed), each linked to Conf › Services and ports (the last two
             from org.moqui.admin.ListenerServices.get#Listeners, whose reachable and plainPublic are the listener
             guards' rules, for a user who may call it, while listeners run in this process), the self-signed
-            certificate HTTPS serves while runtime/cert has none of its own (plans/Runtime-Config.md §3.3: from
+            certificate HTTPS serves while runtime/cert has none of its own (plans/archive/Runtime-Config.md §3.3: from
             org.moqui.admin.CertificateServices.get#SelfSignedCertificate, for a user who may call it, while listeners
             run in this process; linked to Certificates), a draining instance, saturated workers or database pool, the
             readiness checks that are not ready, system messages in error, open incidents, firing alerts, failing
@@ -206,7 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (http && http.plainPublic === true)
                     item(others, {key: 'publicHttp', severity: 'warning', link: SERVICES_PORTS,
                         text: say('HTTP serves plain HTTP at ${address} with no proxy believed in front: sign-ins and data cross the network unencrypted', {address: http.address})})
-                // SSH where clients reach it with access open (the default, plans/Runtime-Config.md §3.9): anyone gets its
+                // SSH where clients reach it with access open (the default, plans/archive/Runtime-Config.md §3.9): anyone gets its
                 // sign-in dialog, guessing passwords there as at the web sign-in
                 const ssh = rows.find((row) => row.name === 'SSH')
                 if (ssh && ssh.openPublic === true)
@@ -218,7 +218,7 @@ along with this software (see the LICENSE.md file). If not, see
                         text: say('No way in reaches this server over the network: HTTPS and HTTP are off or on this machine only, and so is SSH. The operator socket on the server is the way back (moqui operator listener HTTPS on)')})
             })
             // the self-signed certificate an instance makes for want of one of its own, while HTTPS serves it to every name
-            // (plans/Runtime-Config.md §3.3): it gives way to a certificate installed or set up with ACME, on Certificates
+            // (plans/archive/Runtime-Config.md §3.3): it gives way to a certificate installed or set up with ACME, on Certificates
             check('selfSignedCertificate', () => {
                 if (!Array.from(report.listeners || []).length || !mayCall(SELF_SIGNED, 'view')) return
                 if (call(SELF_SIGNED).inUse === true) item(others, {key: 'selfSignedCertificate', severity: 'warning', link: '/apps/system/Certificates',

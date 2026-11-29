@@ -27,7 +27,7 @@ fn config(pairs: &[(&str, &str)]) -> Result<Option<super::MediaConfig>, String> 
     media_config_from(&|name: &str| map.get(name).cloned().unwrap_or_default())
 }
 
-/// Call media is on by its switch (plans/Runtime-Config.md §3.2): off whatever the port; on, an empty port is refused
+/// Call media is on by its switch (plans/archive/Runtime-Config.md §3.2): off whatever the port; on, an empty port is refused
 /// naming the switch.
 #[test]
 fn media_is_off_by_its_switch_and_needs_a_port_when_on() {

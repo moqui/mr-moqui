@@ -33,7 +33,7 @@
 //! In dev (`moqui_conf__instance__purpose=dev`) a fresh runtime gets a managed localhost leaf and constrained intermediate, also served as `default`.
 //!
 //! Any other instance gets a self-signed one, `self-signed.crt` and `self-signed.key` ([`ensure_self_signed`],
-//! plans/Runtime-Config.md §3.3), so its HTTPS listener answers at its first start: made while HTTPS's switch is on, by
+//! plans/archive/Runtime-Config.md §3.3), so its HTTPS listener answers at its first start: made while HTTPS's switch is on, by
 //! the pass that finds it on ([`CertStore::switch`]), and checked daily while it stays on. The HTTPS listener's store
 //! ([`CertStore::serving`]) serves it for every name while no other pair loads; once one does (a certificate installed,
 //! or one set up with ACME) each name gets its own, a name with none is refused, and the self-signed one answers only a
@@ -75,7 +75,7 @@ use sha2::Digest as _;
 /// What sets the port this process listens on, for its messages: the webroot webapp's `https-listen-port`. Its
 /// `https-port` is the port clients see in generated URLs, which differs behind a reverse proxy.
 const LISTEN_PORT: &str = "https-listen-port";
-/// The listener's switch (plans/Runtime-Config.md §3.2).
+/// The listener's switch (plans/archive/Runtime-Config.md §3.2).
 const LISTEN_ENABLED: &str = "https-listen-enabled";
 /// How long the directory listing is trusted before it is read again.
 const RECHECK: Duration = Duration::from_secs(5);
@@ -91,7 +91,7 @@ const SELF_SIGNED_DAYS: u64 = 365;
 const SELF_SIGNED_RENEW_DAYS: u64 = 30;
 const DAY_SECONDS: u64 = 86_400;
 
-/// What the HTTPS listener answers handshakes with (plans/Runtime-Config.md §3.3, §8.3): built once at boot whenever
+/// What the HTTPS listener answers handshakes with (plans/archive/Runtime-Config.md §3.3, §8.3): built once at boot whenever
 /// the server has a web bind, even with HTTPS off, so the listener can be turned on while the server runs. Where it
 /// binds is read from the conf at each start (`crate::listeners`), not here.
 pub(crate) struct Material {
@@ -107,7 +107,7 @@ pub(crate) struct Material {
     pub certs: Arc<CertStore>,
 }
 
-/// The webroot webapp's HTTPS listener settings: its switch and its port (plans/Runtime-Config.md §3.2).
+/// The webroot webapp's HTTPS listener settings: its switch and its port (plans/archive/Runtime-Config.md §3.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listen {
     pub enabled: bool,
@@ -257,7 +257,7 @@ impl Index {
     }
 }
 
-/// What the HTTPS listener's certificates serve now (plans/Runtime-Config.md §3.3).
+/// What the HTTPS listener's certificates serve now (plans/archive/Runtime-Config.md §3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Serves {
     /// No pair loads: the listener stands by until ACME wants it.
@@ -319,7 +319,7 @@ impl CertStore {
 
     /// The HTTPS listener's certificates of `dir` on an instance that is not a dev one: by name, and the self-signed
     /// one, made while HTTPS's switch is on ([`CertStore::switch`]), for every name while no other pair
-    /// loads (plans/Runtime-Config.md §3.3).
+    /// loads (plans/archive/Runtime-Config.md §3.3).
     pub(crate) fn serving(dir: PathBuf) -> Self {
         Self::with(
             dir,
@@ -411,7 +411,7 @@ impl CertStore {
     }
 
     /// The store's certificates without the self-signed one, for an edge node's pairing, which a self-signed
-    /// certificate does not count for (plans/Runtime-Config.md §3.3), and gRPC's own port: a name with none of its
+    /// certificate does not count for (plans/archive/Runtime-Config.md §3.3), and gRPC's own port: a name with none of its
     /// own, and a client that sends none with no `default` pair, is refused.
     pub(crate) fn without_self_signed(self: &Arc<Self>) -> Arc<dyn ResolvesServerCert> {
         Arc::new(OwnOnly(Arc::clone(self)))
@@ -882,7 +882,7 @@ pub(crate) enum SelfSigned {
 }
 
 /// Make the self-signed certificate in `dir` (`runtime/cert`), so the HTTPS listener of an instance that is not a dev
-/// one answers at its first start (plans/Runtime-Config.md §3.3, §6) and a client that sends no name (a probe by IP
+/// one answers at its first start (plans/archive/Runtime-Config.md §3.3, §6) and a client that sends no name (a probe by IP
 /// address) is answered beside the certificates of its own, or again when the one made before does not load or is
 /// within [`SELF_SIGNED_RENEW_DAYS`] of its end; not while a certificate file of its own is there and none loads
 /// ([`SelfSigned::NotNeeded`]). It names `localhost` and the loopback addresses alone, for [`SELF_SIGNED_DAYS`]: no

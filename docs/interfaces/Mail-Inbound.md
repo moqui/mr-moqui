@@ -26,7 +26,7 @@ The listener starts with the server when `smtp-server@enabled` is true. The sett
 in the environment or `runtime/.env`), and the others are changed in a runtime or component conf, such as
 `<smtp-server max-message-size="52428800"/>`.
 
-They apply while the server runs (plans/Runtime-Config.md RC8): from System › Conf › Services and ports, System › Conf,
+They apply while the server runs (plans/archive/Runtime-Config.md RC8): from System › Conf › Services and ports, System › Conf,
 `systemctl reload moqui` or a setting a service sets. The switch starts and stops the listener; a new `listen-port`,
 `listen-host`, `protocol` or STARTTLS certificate (`starttls`, the `tls-cert-file` pair, or the `runtime/cert` one found
 by `hostname`) binds it again; every other setting applies to the next connection, and a session keeps the settings it

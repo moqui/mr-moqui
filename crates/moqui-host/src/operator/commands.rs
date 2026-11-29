@@ -14,7 +14,7 @@
 
 //! The operator socket's commands (plans/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
 //! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), and `listeners` and
-//! `listener` (plans/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
+//! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
 //! and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and
 //! secret values are moved into zeroizing strings as soon as they are parsed, and never logged or answered.
@@ -323,7 +323,7 @@ fn listener(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error>
         service: request.service,
         service_value: request.service_value,
         // this server's own way back, with no network: a change for every member is made from a signed-in session
-        // (set#Listener's allMembers), which core refuses from here (plans/Runtime-Config.md §3.6, RC10)
+        // (set#Listener's allMembers), which core refuses from here (plans/archive/Runtime-Config.md §3.6, RC10)
         all_members: false,
     };
     match moqui_core::listeners::change(&factory, &change, &Actor::Operator { uid }) {

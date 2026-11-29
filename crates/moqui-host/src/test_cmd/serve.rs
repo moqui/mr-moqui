@@ -36,7 +36,7 @@ pub(super) struct Setup {
     user_ports: Vec<&'static str>,
 }
 
-/// The listeners the conf turns on by default (plans/Runtime-Config.md §3.9) that the server of a test run keeps closed
+/// The listeners the conf turns on by default (plans/archive/Runtime-Config.md §3.9) that the server of a test run keeps closed
 /// unless the user names their switch or a port, by their rows' names in [`moqui_core::listeners::SWITCHES`]: HTTPS,
 /// since this server's HTTP is on an address of its own (§8.2), and SSH, whose default of every address would open the
 /// test run's server to the network. A client suite that needs SSH declares its switch in its server's properties; its
@@ -47,7 +47,7 @@ const CLOSED_UNLESS_NAMED: [&str; 2] = ["HTTPS", "SSH"];
 /// 8443, gRPC on 4317), by their rows' names in [`moqui_core::listeners::SWITCHES`].
 const OTHER_SWITCHES: [&str; 3] = ["gRPC", "SSH", "HTTPS"];
 /// The cluster's port, 8444 when empty. Its switch, `cluster-member@listen`, is not a boolean: under `auto`, the
-/// default, it opens once another member is live on the same database (plans/Runtime-Config.md §3.5), so the test
+/// default, it opens once another member is live on the same database (plans/archive/Runtime-Config.md §3.5), so the test
 /// server always binds a free one.
 const CLUSTER_PORT: &str = "cluster-member@https-port";
 
@@ -86,7 +86,7 @@ impl Setup {
             .filter(|name| named(name))
             .collect();
         // HTTPS and SSH stay closed unless the user names them: this server's HTTP is on an address of its own, the
-        // conf's 8443 is a running server's, and SSH's default is every address (plans/Runtime-Config.md §8.2, §3.9)
+        // conf's 8443 is a running server's, and SSH's default is every address (plans/archive/Runtime-Config.md §8.2, §3.9)
         let closed = switches_to_close(&named);
         for switch in &closed {
             moqui_lib::env::set_property(&port_name(switch), "false");
@@ -114,7 +114,7 @@ pub(super) fn switches_to_close(named: &dyn Fn(&str) -> bool) -> Vec<&'static st
 
 /// The SSH server's host the server of a test run binds when the user turned SSH on and named no host: loopback, as a
 /// test's server binds it (`tests/common` `TEST_SSH_HOST`), since the conf's default is every address
-/// (plans/Runtime-Config.md §3.9) and the ready file's `ssh` line is the address the specs' client trusts as this
+/// (plans/archive/Runtime-Config.md §3.9) and the ready file's `ssh` line is the address the specs' client trusts as this
 /// machine's. None when SSH stays closed or the user named the host.
 pub(super) fn ssh_host_to_set(
     closed: &[&'static str],

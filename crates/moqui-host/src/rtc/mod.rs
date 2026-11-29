@@ -13,12 +13,12 @@
  */
 
 //! The call media node (plans/archive/Comms-Framework.md §6.2, §6.5): the UDP media socket and one driver thread that owns it
-//! and the [`moqui_rtc::Sfu`]. On while `media-server@enabled` is true (plans/Runtime-Config.md §3.2), on `media-server@port`. The socket binds
+//! and the [`moqui_rtc::Sfu`]. On while `media-server@enabled` is true (plans/archive/Runtime-Config.md §3.2), on `media-server@port`. The socket binds
 //! `media-server@host` (127.0.0.1 by default) and advertises `media-server@public-address` (the bound address by default; a node
 //! behind 1:1 NAT names its public one) as its ICE candidate.
 //!
 //! The listener registry starts and stops it while the server runs ([`MediaNode`], `listeners/media.rs`,
-//! plans/Runtime-Config.md RC8). Its driver's command channel is the process's one ([`command`]), so a node starts only
+//! plans/archive/Runtime-Config.md RC8). Its driver's command channel is the process's one ([`command`]), so a node starts only
 //! once the one before it has stopped, and a stop clears the channel only while it is its own. An ICE-TCP port that did
 //! not bind is opened by a later pass on the running node (RC11-c): a start for the same settings takes the node over
 //! (counted in its runs, as TURN's server), binds the port and tells the driver ([`Command::Tcp`]), so the calls go on
@@ -139,7 +139,7 @@ pub(crate) enum Command {
         from: SocketAddr,
         data: Vec<u8>,
     },
-    /// ICE-TCP opened (`Shared::open_missing`, at the start or by a later pass, plans/Runtime-Config.md RC11-c): the
+    /// ICE-TCP opened (`Shared::open_missing`, at the start or by a later pass, plans/archive/Runtime-Config.md RC11-c): the
     /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections, whose
     /// writing halves are `streams`.
     Tcp {
@@ -258,7 +258,7 @@ pub(crate) fn own_node(factory: &ExecutionContextFactory) -> String {
 }
 
 /// Call media as it runs now, per factory: what `Server::rtc_address`, the SIP engine's and TURN's settings and the
-/// listener rows read (plans/Runtime-Config.md RC8). Set by a start, cleared as its stop begins.
+/// listener rows read (plans/archive/Runtime-Config.md RC8). Set by a start, cleared as its stop begins.
 #[derive(Default)]
 pub(crate) struct MediaSlot(Mutex<Option<MediaNow>>);
 
@@ -284,7 +284,7 @@ pub(crate) fn address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
     running(factory).map(|now| now.bound)
 }
 
-/// The embedded TURN server as it runs now, per factory (plans/Runtime-Config.md RC8): its URLs, which the media node
+/// The embedded TURN server as it runs now, per factory (plans/archive/Runtime-Config.md RC8): its URLs, which the media node
 /// registers and advertises, and the server, which the driver revokes a leaving leg's credential on.
 #[derive(Default)]
 pub(crate) struct TurnSlot(Mutex<Option<TurnNow>>);
@@ -305,7 +305,7 @@ pub(crate) fn turn_urls(factory: &ExecutionContextFactory) -> Vec<String> {
 
 /// The generation of `factory`'s TURN server while it runs, else 0: a new server's is new, also when its URLs are the
 /// same (a live `media-server/turn-server@auth-secret` change starts one), so an edge node's up connections tell their
-/// local nodes its pairing secrets again (plans/Runtime-Config.md RC11-b).
+/// local nodes its pairing secrets again (plans/archive/Runtime-Config.md RC11-b).
 #[cfg(feature = "edge")]
 pub(crate) fn turn_generation(factory: &ExecutionContextFactory) -> u64 {
     lock(&factory.extension(|_| TurnSlot::default()).0)
@@ -444,7 +444,7 @@ struct Shared {
     /// The ICE-TCP listener's bound address, from when it opened until the node's stop.
     tcp: Mutex<Option<SocketAddr>>,
     /// The registry's runs that hold it ([`MediaNode`]): a run's stop stops it only while no newer run took it over.
-    /// Counted, not read off its `Arc`, which [`MediaSlot`] holds too (plans/Runtime-Config.md RC8-c, RC11-c).
+    /// Counted, not read off its `Arc`, which [`MediaSlot`] holds too (plans/archive/Runtime-Config.md RC8-c, RC11-c).
     runs: AtomicUsize,
     threads: Mutex<Option<Threads>>,
 }
@@ -483,7 +483,7 @@ impl Shared {
         self.runs.fetch_sub(1, Ordering::AcqRel).saturating_sub(1)
     }
 
-    /// Open ICE-TCP while its port is set and it is not open, at the start or for a later pass (plans/Runtime-Config.md
+    /// Open ICE-TCP while its port is set and it is not open, at the start or for a later pass (plans/archive/Runtime-Config.md
     /// RC11-c), all with the threads held: a stop that took them already leaves it closed, and one that comes later
     /// joins its thread. Bound and served, then told to the driver on the node's own channel, so the legs that join from
     /// now on are offered it, and kept as open only once the driver was told; a listener it could not be told of is
@@ -619,7 +619,7 @@ const SIP_FIRST_WAIT: Duration = Duration::from_secs(3);
 const FIRST_REGISTER_WAIT: Duration = Duration::from_secs(2);
 
 /// A run of a media node, as the listener registry holds it: the node it started, or took over to open the ICE-TCP port
-/// an earlier start of the same settings could not (plans/Runtime-Config.md RC11-c), as TURN takes its server over. Its
+/// an earlier start of the same settings could not (plans/archive/Runtime-Config.md RC11-c), as TURN takes its server over. Its
 /// stop ([`MediaNode::begin_stop`]) keeps the node's calls through the grace on a thread of its own
 /// ([`stop::GraceStop`]), unless a newer run holds the node, which goes on with it; dropped, it stops the node at once
 /// when it was the node's last run.
@@ -847,7 +847,7 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
 
 impl MediaNode {
     /// Take over the node of `factory` that runs for `config`, opening ICE-TCP if it is set and not open (a pass after a
-    /// start whose ICE-TCP port did not bind, plans/Runtime-Config.md RC11-c), its calls going on; or, with none running,
+    /// start whose ICE-TCP port did not bind, plans/archive/Runtime-Config.md RC11-c), its calls going on; or, with none running,
     /// bind the media socket for `config` and start the driver, ICE-TCP while its port is set and the registration. An
     /// ICE-TCP port that does not open is named in [`MediaNode::tcp_failed`] and the UDP media goes on. The node is what
     /// [`running`] answers from now on. A dedicated edge node registers no row, and a node that takes links advertises

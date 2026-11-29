@@ -387,7 +387,7 @@ impl Turn {
         self.config.own_addresses = own;
     }
 
-    /// The relay peers and the limits from now on, a conf change applied in place (plans/Runtime-Config.md RC8): a new
+    /// The relay peers and the limits from now on, a conf change applied in place (plans/archive/Runtime-Config.md RC8): a new
     /// permission, channel or allocation is held to them, and each allocation's data to the new rate from its next
     /// packet. A permission or channel the server holds already keeps going until it expires (5 and 10 minutes).
     pub fn set_policy(&mut self, allowed_peers: Vec<SocketAddr>, max_allocations: usize, max_kbps: u64) {
@@ -396,7 +396,7 @@ impl Turn {
         self.config.max_kbps = max_kbps;
     }
 
-    /// A listener opened after the start (one that did not open then: plans/Runtime-Config.md RC8), served as those
+    /// A listener opened after the start (one that did not open then: plans/archive/Runtime-Config.md RC8), served as those
     /// given to [`Turn::new`] are, with every username taken so far that has not expired. One already served is left as
     /// it is.
     pub fn add_listener(&mut self, proto: Proto, addr: SocketAddr) {

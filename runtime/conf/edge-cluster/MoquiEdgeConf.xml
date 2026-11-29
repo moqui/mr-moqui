@@ -81,7 +81,7 @@
         on one member (no cascading between members). Per member in .env: media-server@public-address and media-server/turn-server@public-host, its
         own; open UDP 10000, UDP and TCP 3478 and the relay range on each. media-server/turn-server@auth-secret the same on each, so a
         pairing's TURN secret is the same on every member, and a revoke ends it on all of them. -->
-    <!-- on, on 10000 and TURN on 3478 (the default conf writes the ports; plans/Runtime-Config.md 3.2) -->
+    <!-- on, on 10000 and TURN on 3478 (the default conf writes the ports; plans/archive/Runtime-Config.md 3.2) -->
     <media-server enabled="true" host="0.0.0.0"><turn-server enabled="true"/></media-server>
     <calls><recording segment-mb="16"/></calls>
 

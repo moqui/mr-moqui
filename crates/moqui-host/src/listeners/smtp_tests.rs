@@ -112,7 +112,7 @@ fn the_switch_decides_and_the_address_protocol_and_certificate_need_a_new_bind()
     assert!(on_with(&[("internet", "true")]).0.tls.is_some());
 }
 
-/// On but missing what it needs, or with a setting that is wrong, it is Failed naming it (plans/Runtime-Config.md
+/// On but missing what it needs, or with a setting that is wrong, it is Failed naming it (plans/archive/Runtime-Config.md
 /// §3.2), not off.
 #[test]
 fn on_without_what_it_needs_is_failed_naming_it() {

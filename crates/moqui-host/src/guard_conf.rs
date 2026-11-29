@@ -361,7 +361,7 @@ pub(super) fn decode_path(path: &str) -> String {
 pub(crate) struct GuardConf {
     /// The per-client parts: rules, rate limits, bans, `max-per-client`.
     pub(super) enabled: bool,
-    /// The same rules, rate limits and bans for the SSH server's connections and sign-ins (plans/Runtime-Config.md
+    /// The same rules, rate limits and bans for the SSH server's connections and sign-ins (plans/archive/Runtime-Config.md
     /// §3.9): on unless `enabled` is written `false`. An SSH peer is the client itself (or the client a paired edge node
     /// names), so the web's reason to wait for a list of trusted proxies does not apply.
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]

@@ -63,7 +63,7 @@ where
 
 /// Run `future` on `handle` and wait up to `limit` for it on a plain channel, as [`block_on`] does: a listener
 /// registry entry's async bind from the pass's plain thread, which holds the registry's lock, so a bind that never
-/// resolves is aborted at the limit rather than holding the lock (plans/Runtime-Config.md §8.1). Never
+/// resolves is aborted at the limit rather than holding the lock (plans/archive/Runtime-Config.md §8.1). Never
 /// `Handle::block_on`, which panics on a runtime's worker thread.
 ///
 /// # Errors

@@ -57,7 +57,7 @@ The engine needs:
 | `calls@hold-music-location` | empty | Hold music for calls on hold and in queues without their own (any resource location; WAV or Ogg Opus, looped). Empty: a tone pattern. Use only audio you may use |
 | `calls/queue@prompt-location` | empty | A folder with `0.wav` to `9.wav`: a queue caller's place spoken as digits. Without all ten, the place is pips |
 
-The settings apply while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): the engine is a listener
+The settings apply while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8): the engine is a listener
 of System Home and Services and ports. `sip-server@enabled` starts and stops it; it needs call media, so turned on while
 `media-server@enabled` is off it is a Failed row naming call media, and the pass that turns call media on starts it too
 (turning call media off while it runs asks for the dependents confirmation). Every other setting above in

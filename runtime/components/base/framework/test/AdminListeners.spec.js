@@ -1,11 +1,11 @@
-// The listeners switched by a person, org.moqui.admin.ListenerServices (plans/Runtime-Config.md §3.6;
+// The listeners switched by a person, org.moqui.admin.ListenerServices (plans/archive/Runtime-Config.md §3.6;
 // crates/moqui-core/src/service/listeners.rs over moqui_core::listeners, whose guards are unit tested in
 // crates/moqui-core/src/listeners/manage_tests.rs): set#Listener needs the sealed LISTENER_CONTROL beside ADMIN (an ADMIN
 // without it is refused, naming it, where a holder of it through ADMIN_ADV is not) and a recent sign-in; turning a
 // listener off needs a reason; leaving no way in over the network (SSH on loopback is none, nor is HTTP moved to loopback,
 // which HTTPS shares), and turning plain HTTP on at a public address with no proxy, are refused until confirmed; endNow
 // is taken; get#Listeners lists a row per switch with where each setting comes from (and no other cluster members); a
-// service carried on a listener is switched by set#Listener's service (plans/Runtime-Config.md §3.8), its switch alone
+// service carried on a listener is switched by set#Listener's service (plans/archive/Runtime-Config.md §3.8), its switch alone
 // and with a reason; allMembers is refused for the cluster listener and, with no cluster under moqui test, applies here
 // and says so (RC10). No listeners run
 // under moqui test, so a change is kept for their start (persist false here, a process property) and each setting this

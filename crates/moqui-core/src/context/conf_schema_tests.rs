@@ -81,7 +81,7 @@ fn settings_read_on_each_use_are_live() {
 }
 
 /// The web listeners' switches, ports and addresses apply while the server runs: the listener registry's hook binds
-/// them again (plans/Runtime-Config.md §3.3, RC2); the ports of the URLs the server writes still wait for a restart.
+/// them again (plans/archive/Runtime-Config.md §3.3, RC2); the ports of the URLs the server writes still wait for a restart.
 #[test]
 fn the_web_listener_settings_apply_through_the_listeners_hook() {
     let webapp = unit(&["webapp-list", "webapp"]).expect("the webapp unit");
@@ -102,7 +102,7 @@ fn the_web_listener_settings_apply_through_the_listeners_hook() {
     assert_eq!(webapp.attr_class("http-host"), super::Class::Live);
 }
 
-/// The cluster port's switch, port and address apply while the server runs (plans/Runtime-Config.md §3.5, RC6), and
+/// The cluster port's switch, port and address apply while the server runs (plans/archive/Runtime-Config.md §3.5, RC6), and
 /// the lone check's interval is read on each pass; the rest of `cluster-member` still waits for a restart.
 #[test]
 fn the_cluster_port_settings_apply_through_the_listeners_hook() {
@@ -117,7 +117,7 @@ fn the_cluster_port_settings_apply_through_the_listeners_hook() {
 }
 
 /// The SMTP listener's settings apply while the server runs, and the edge node's conf tunnel ports and their hosts
-/// (plans/Runtime-Config.md RC8); the rest of `edge` still waits for a restart.
+/// (plans/archive/Runtime-Config.md RC8); the rest of `edge` still waits for a restart.
 #[test]
 fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
     let smtp = unit(&["smtp-server"]).expect("the smtp-server unit");
@@ -149,7 +149,7 @@ fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
 }
 
 /// The XMPP server's switch, domain, client ports and the settings its node takes in place apply while the server runs
-/// (plans/Runtime-Config.md RC8); the caps its services read at each call are live, the WebSocket switch is the
+/// (plans/archive/Runtime-Config.md RC8); the caps its services read at each call are live, the WebSocket switch is the
 /// `routes` group's, read on each request of `/xmpp-websocket` (RC9), and the unbuilt s2s port still waits for a
 /// restart.
 #[test]
@@ -190,7 +190,7 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
     assert_eq!(upload.attr_class("seconds"), super::Class::Live);
 }
 
-/// Call media's, TURN's and the SIP engine's settings apply while the server runs (plans/Runtime-Config.md RC8): each the
+/// Call media's, TURN's and the SIP engine's settings apply while the server runs (plans/archive/Runtime-Config.md RC8): each the
 /// listener registry starts again or applies in place goes through the listeners' hook; what the services read at each
 /// call (cascading, TURN's credential hours and external servers, a local node's caps on its edge node's blocks) is
 /// live; an attribute the catalog does not name still waits for a restart.
@@ -255,7 +255,7 @@ fn the_call_media_turn_and_sip_settings_apply_through_the_listeners_hook() {
     }
 }
 
-/// The switch of each service carried on a web listener applies while the server runs (plans/Runtime-Config.md §3.8,
+/// The switch of each service carried on a web listener applies while the server runs (plans/archive/Runtime-Config.md §3.8,
 /// RC9): its routes read it on each request and the `routes` hook ends what one turned off held open; the OTLP
 /// receiver's are the listeners' too, since the gRPC listener opens its own port while a service is on, and SSH's are
 /// SSH's (§3.4). What else the elements hold keeps its class.

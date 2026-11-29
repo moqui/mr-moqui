@@ -56,7 +56,7 @@ pub(crate) fn client_offering(cert: &Path, alpn: &[&[u8]]) -> tokio_rustls::TlsC
     tokio_rustls::TlsConnector::from(Arc::new(client))
 }
 
-/// The listener is on by its switch, at its written port (plans/Runtime-Config.md §3.2): off keeps it closed whatever
+/// The listener is on by its switch, at its written port (plans/archive/Runtime-Config.md §3.2): off keeps it closed whatever
 /// the port says; on, the port is digits, 0 for one of the kernel's choosing, and anything else is refused.
 #[test]
 fn port_rules() {
@@ -119,7 +119,7 @@ fn handshake_leaf(server: Arc<rustls::ServerConfig>, root: &Path, name: &str) ->
         .unwrap_or_default())
 }
 
-/// The self-signed certificate (plans/Runtime-Config.md §3.3) is made once: a second start reuses it. Its key is a file
+/// The self-signed certificate (plans/archive/Runtime-Config.md §3.3) is made once: a second start reuses it. Its key is a file
 /// of mode 0600; it names localhost and the loopback addresses alone, so a scan answered with it learns no name the
 /// server serves; and it is in none of the certificates' expiry readings and no name's own pair.
 #[test]

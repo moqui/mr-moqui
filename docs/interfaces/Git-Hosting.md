@@ -1450,7 +1450,7 @@ cluster members an edge node balances, and an edge cluster.
   SSH server (`ssh-server@enabled` there, on by default), which needs no open port of its own: the local node confs keep it
   on `127.0.0.1` (`runtime/conf/edge/MoquiLocalConf.xml` and the others). `edge@ssh-tunnel-port` goes to the one active pairing, or
   a pairing's own port (System › Edge Clients › Ports); it opens, closes and moves while the edge node runs, and its offer
-  names it while it runs (plans/Runtime-Config.md RC8). At most `<edge ssh-tunnels>` (256) connections per port at
+  names it while it runs (plans/archive/Runtime-Config.md RC8). At most `<edge ssh-tunnels>` (256) connections per port at
   once. A client that a pairing's shared ban names is refused on that pairing's tunnel ports as on its hosts.
 - **Web protection.** The edge node applies its own rules before a request goes down, and the local node applies its
   rules to the client's address after. A ban the local node starts (a client failing to log in) is told up to the

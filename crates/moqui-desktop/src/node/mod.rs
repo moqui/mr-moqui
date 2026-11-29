@@ -311,7 +311,7 @@ impl Node {
 }
 
 /// The listeners of a node that only this computer reaches: HTTP on 127.0.0.1 at `port` (off in the default conf, so
-/// turned on here), no public HTTPS, no SSH server (on by default on every address, plans/Runtime-Config.md §3.9), no
+/// turned on here), no public HTTPS, no SSH server (on by default on every address, plans/archive/Runtime-Config.md §3.9), no
 /// cluster port (`cluster-member@listen` off, §3.5; turned on, it would be on loopback at a port of the kernel's
 /// choosing), and no OpenSearch (search runs on Postgres). The edge link dials out, so nothing listens for it. The node
 /// in process sets them as process properties; the sidecar gets them as `-D name=value`. The HTTP listener answers only
@@ -341,7 +341,7 @@ pub(crate) fn listen_properties(port: u16) -> Vec<(&'static str, String)> {
             "moqui_conf__webapp_list__webapp__WEBROOT__allowed_hosts",
             format!("127.0.0.1:{port},localhost:{port}"),
         ),
-        // no public HTTPS: the switch off, its port as the conf writes it (plans/Runtime-Config.md §3.2)
+        // no public HTTPS: the switch off, its port as the conf writes it (plans/archive/Runtime-Config.md §3.2)
         (
             "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
             "false".to_string(),

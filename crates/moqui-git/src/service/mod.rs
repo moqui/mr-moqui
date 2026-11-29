@@ -818,7 +818,7 @@ pub(crate) fn ssh_host_port() -> Option<(String, String)> {
     let edge = (public_host.is_empty() && public_port.is_empty())
         .then(|| ExecutionContext::with_current(|ec| moqui_core::edge::setup::ssh_address(ec.factory())).flatten())
         .flatten();
-    // the server's switch (plans/Runtime-Config.md §3.2) and its git flag (§3.4: one that is neither true nor false is
+    // the server's switch (plans/archive/Runtime-Config.md §3.2) and its git flag (§3.4: one that is neither true nor false is
     // off, as the server reads it), by the current factory's conf when there is one
     let setting_now = |name: &str| {
         ExecutionContext::with_current(|ec| {

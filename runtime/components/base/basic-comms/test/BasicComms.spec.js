@@ -487,7 +487,7 @@ feature("Chat apps gives the XMPP settings, lists the app passwords and offers a
             settings: sys(() => call("org.moqui.chat.XmppServices.get#ClientSettings", {}))
         })))
         // the terminal renders the sections that show (the qvt page carries both, for the browser to choose); with its
-        // switch off XMPP is not set up though a domain is set (plans/Runtime-Config.md §3.2)
+        // switch off XMPP is not set up though a domain is set (plans/archive/Runtime-Config.md §3.2)
         const off = withConf("xmpp-server@enabled", "false", () => withConf("xmpp-server@domain", "moqui.local", () =>
             render(root, "Settings/ChatApps", "tui", {})))
         sys(() => ec.entity.find("moqui.security.UserAppPassword").condition("userId", USER).deleteAll())

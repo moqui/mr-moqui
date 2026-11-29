@@ -28,7 +28,7 @@
 //!   and channel binding works as on the local node's own ports. An all-in-one node's own XMPP ports do the same for
 //!   its pairings' domains ([`xmpp_to_pairing`]), so one pair of ports serves every domain.
 //! - The conf's ports above are the listener registry's "Edge tunnels" entry's, opened, closed and moved while the
-//!   server runs, each with a stop of its own ([`ConfTunnels`], `crate::listeners`, plans/Runtime-Config.md RC8).
+//!   server runs, each with a stop of its own ([`ConfTunnels`], `crate::listeners`, plans/archive/Runtime-Config.md RC8).
 //! - **A port per pairing** ([`watch_rows`], E16): each `moqui.edge.EdgePort` row, an SSH or XMPP port whose
 //!   connections go to its pairing only, opened and closed as the System app sets the rows.
 //! - **SMTP on a front node** ([`super::TUNNEL_SMTP`], plans/Edge-Node2.md §4.7, E19): an `EdgePort` row of kind `smtp`,
@@ -379,7 +379,7 @@ pub(crate) struct TunnelPort {
     pub(crate) permits: Arc<tokio::sync::Semaphore>,
 }
 
-/// What the edge node's conf tunnel ports are opened with (plans/Runtime-Config.md RC8): [`super::start`] makes it on a
+/// What the edge node's conf tunnel ports are opened with (plans/archive/Runtime-Config.md RC8): [`super::start`] makes it on a
 /// node that takes links, and the listener registry's "Edge tunnels" entry opens and closes each port with it while the
 /// server runs: SSH to the one active pairing (at most `max_ssh_tunnels` at once), and XMPP's STARTTLS and direct TLS
 /// ports, each connection by the XMPP domain it names (at most [`MAX_XMPP_TUNNELS`] at once, the two together). All of
@@ -651,7 +651,7 @@ fn reconcile(
 /// server's own XMPP listener that `bind` would take: `xmpp-server@port` or `xmpp-server@tls-port` on the same port and an
 /// overlapping host. The paired node's XMPP domain gets tunnel ports of its own (plans/archive/Edge-Node.md §10), so such
 /// a tunnel port is skipped, logged. By the running conf `property` reads (the listener registry's pass, so a change of
-/// the server's own XMPP settings while it runs moves the tunnel ports in the same pass, plans/Runtime-Config.md RC8).
+/// the server's own XMPP settings while it runs moves the tunnel ports in the same pass, plans/archive/Runtime-Config.md RC8).
 pub(crate) fn own_xmpp_clash(property: &dyn Fn(&str) -> String, bind: SocketAddr) -> Option<&'static str> {
     moqui_core::comms::xmpp_domain_by(property)?;
     let shared_host = property("xmpp-server@host");
@@ -686,7 +686,7 @@ fn same_listener(bind: SocketAddr, port: u16, host: &str) -> bool {
 }
 
 /// Waits until the listeners stop or, with `stop`, until it turns true or its sender drops: a row's port's row gone, or
-/// the closing of the listener a connection came over (plans/Runtime-Config.md §8.3).
+/// the closing of the listener a connection came over (plans/archive/Runtime-Config.md §8.3).
 pub(super) async fn stopped(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     stop: Option<tokio::sync::watch::Receiver<bool>>,
@@ -704,7 +704,7 @@ pub(super) async fn stopped(
     }
 }
 
-/// What stops a tunnel port (plans/Runtime-Config.md RC8): its accept loop when `accept` turns true (or the listeners
+/// What stops a tunnel port (plans/archive/Runtime-Config.md RC8): its accept loop when `accept` turns true (or the listeners
 /// stop), its connections when `connections` does; with `held`, what counts them while they last, for a stop that
 /// waits for them (a conf port's, which the listener registry drains).
 pub(crate) struct PortStop {
@@ -925,7 +925,7 @@ impl Port<'_> {
 /// §4.1, E16): down that pairing's link, with what was read for the domain first. One pair of ports then serves every
 /// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. The pipe
 /// ends when the listeners stop or `stop` turns true: the XMPP server's node stopping, which waits for it
-/// (plans/Runtime-Config.md RC8).
+/// (plans/archive/Runtime-Config.md RC8).
 pub(crate) async fn xmpp_to_pairing(
     factory: &Weak<ExecutionContextFactory>,
     stream: &mut Option<TcpStream>,

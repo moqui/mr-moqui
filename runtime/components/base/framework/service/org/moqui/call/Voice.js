@@ -212,7 +212,7 @@ function edgeSipEnabled() {
  * (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8) takes phone calls also while its media row drains (the wizard's calls
  * off, edge/node@calls-enabled): its trunks and phones reach only it, and their media is there whatever the browsers do.
  * With phones off (edge/node@sip-enabled) its link-kept row stays but takes no new call. An engine that is stopping
- * (draining, plans/Runtime-Config.md RC8) takes none either: its calls end with it.
+ * (draining, plans/archive/Runtime-Config.md RC8) takes none either: its calls end with it.
  */
 function voiceNodes() {
   const sip = new Map(liveSipNodes().filter((n) => (n.edgeLinked !== 'Y' || edgeSipEnabled()) && n.draining !== 'Y')
@@ -1055,7 +1055,7 @@ function authFailure(p) {
 
 function capabilities() {
   const supported = !!ec.factory.hasFeature('sip')
-  // the SIP engine is configured by its switch (plans/Runtime-Config.md 3.2)
+  // the SIP engine is configured by its switch (plans/archive/Runtime-Config.md 3.2)
   const sipOn = String(ec.factory.getConfValue('sip-server@enabled') || '').trim().toLowerCase() === 'true'
   const trunks = enabledTrunks()
   const configured = supported && sipOn && trunks.length > 0

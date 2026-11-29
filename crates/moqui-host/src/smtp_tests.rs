@@ -435,7 +435,7 @@ async fn starttls_starts_the_session_over_and_require_tls_waits_for_it() {
     let _ = std::fs::remove_dir_all(runtime);
 }
 
-/// The listener's switch decides (plans/Runtime-Config.md §3.2): off whatever the port; on, at its written port, and an
+/// The listener's switch decides (plans/archive/Runtime-Config.md §3.2): off whatever the port; on, at its written port, and an
 /// empty port is refused naming the switch.
 #[test]
 fn the_listener_is_on_by_its_switch_at_its_written_port() {

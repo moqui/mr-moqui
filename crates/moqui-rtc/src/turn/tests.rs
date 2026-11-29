@@ -708,7 +708,7 @@ fn an_xmpp_users_credential_reaches_no_address_in_the_64_of_the_hosts_own() {
     );
 }
 
-/// A listener opened after the start (plans/Runtime-Config.md RC8, a TURN port that was busy) serves as one given at the
+/// A listener opened after the start (plans/archive/Runtime-Config.md RC8, a TURN port that was busy) serves as one given at the
 /// start, with the usernames taken before it; the relay peers and limits set in place hold a new permission and a new
 /// allocation to them.
 #[test]

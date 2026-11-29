@@ -14,7 +14,7 @@
 
 //! XMPP for local users (plans/archive/Comms-Framework.md §4.3, C3a; docs/interfaces/XMPP.md): the host's side of
 //! [`moqui_xmpp`]. The listener registry starts and stops it while the server runs (`listeners/xmpp.rs`,
-//! plans/Runtime-Config.md RC8): on while `xmpp-server@enabled` is true, for `xmpp-server@domain`; on with no domain it is
+//! plans/archive/Runtime-Config.md RC8): on while `xmpp-server@enabled` is true, for `xmpp-server@domain`; on with no domain it is
 //! Failed, naming it. Each start is a node ([`XmppNode`]): its own runtime, its [`Server`] with its sessions, and its
 //! client ports. What a node is started for ([`XmppBind`]: the domain, the rooms' and uploads' domains and the client
 //! ports) is fixed for its life, so a change of any of it stops the node and starts another, whose sessions are new; the
@@ -187,7 +187,7 @@ pub(crate) fn admit_websocket(factory: &ExecutionContextFactory, ip: IpAddr) -> 
     admit(&factory.extension(|_| XmppSlot::default()).sources, ip)
 }
 
-/// What a node of the XMPP server is started for (plans/Runtime-Config.md §3.1): the domain of its users' addresses,
+/// What a node of the XMPP server is started for (plans/archive/Runtime-Config.md §3.1): the domain of its users' addresses,
 /// its rooms' and uploads' domains, which its sessions' addresses are made of, and its client ports. A change of any
 /// stops the node and starts another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl std::fmt::Debug for DecoyKey {
     }
 }
 
-/// What a running node takes in place (plans/Runtime-Config.md §3.1): each session that starts after it reads it, and
+/// What a running node takes in place (plans/archive/Runtime-Config.md §3.1): each session that starts after it reads it, and
 /// each stanza routed between sessions after it the limits; an open session keeps what it started with.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct XmppLive {
@@ -232,7 +232,7 @@ pub(crate) struct XmppLive {
 
 /// What the XMPP server runs with by the running conf `setting` reads (by selector, trimmed, empty when unset), its
 /// SCRAM decoy key `decoy_key`: what its node is started for and what it takes in place; or, while it is on, what is
-/// missing or wrong (plans/Runtime-Config.md §3.2): no domain, or every client port set not a port. One client port
+/// missing or wrong (plans/archive/Runtime-Config.md §3.2): no domain, or every client port set not a port. One client port
 /// that is not a port is left closed and named among the problems, and the other opens (AGENTS.md, failure
 /// tolerance).
 ///
@@ -381,7 +381,7 @@ fn resolved(config: &Config) {
 /// The numbers of nodes, so a stopping node leaves a newer node's place in the slot alone.
 static NEXT_NODE: AtomicU64 = AtomicU64::new(1);
 
-/// One start of the XMPP server (plans/Runtime-Config.md §3.1): its own runtime, its server and sessions, its
+/// One start of the XMPP server (plans/archive/Runtime-Config.md §3.1): its own runtime, its server and sessions, its
 /// subscription to the chat pushes and its client ports' accept loops, with what counts them. The listener registry holds
 /// it in its runs: the run of a start that opened part of its client ports and the run of a later pass that opens the
 /// rest share it. Dropped with the last of them, on a plain thread (its runtime's drop blocks), it ends what is left.
@@ -498,7 +498,7 @@ impl XmppNode {
             .ok_or_else(|| "it has no TLS settings (the error above says why)".to_string())?;
         let target = Target::optional(LISTENER, port_name, host, port, Proto::Tcp);
         // host and port apart, so an IPv6 address needs no brackets; bound on the node's runtime from the pass's plain
-        // thread, never by blocking on it (plans/Runtime-Config.md §8.1)
+        // thread, never by blocking on it (plans/archive/Runtime-Config.md §8.1)
         let address = (host.to_string(), port);
         let listener = crate::edge::on_runtime(self.runtime.handle(), BIND_LIMIT, async move {
             TcpListener::bind(address).await
@@ -625,7 +625,7 @@ impl Drop for XmppNode {
     }
 }
 
-/// No node runs (plans/Runtime-Config.md §3.1, off means closed): the routes, an edge node's tunnels, the edge offer
+/// No node runs (plans/archive/Runtime-Config.md §3.1, off means closed): the routes, an edge node's tunnels, the edge offer
 /// and the tests see none. The listener registry's XMPP entry tells it after each action that leaves nothing running.
 pub(crate) fn now_off(factory: &ExecutionContextFactory) {
     if let Some(slot) = factory.extension_if_present::<XmppSlot>() {
@@ -649,7 +649,7 @@ pub(crate) fn addresses(factory: &ExecutionContextFactory) -> (Option<SocketAddr
 }
 
 /// The HTTP routes, mounted whatever the XMPP server does: the upload URLs, and `/xmpp-websocket` behind its switch,
-/// `xmpp-server@websocket-enabled`, read on each request (plans/Runtime-Config.md §3.8, RC9). The uploads answer 404
+/// `xmpp-server@websocket-enabled`, read on each request (plans/archive/Runtime-Config.md §3.8, RC9). The uploads answer 404
 /// while no node runs, the WebSocket as an unknown path while its switch is off or no node runs; each serves the node
 /// that runs now (RC8).
 pub(crate) fn routes(

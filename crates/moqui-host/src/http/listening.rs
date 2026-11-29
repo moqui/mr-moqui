@@ -13,7 +13,7 @@
  */
 
 //! What `http::listen` builds once for its web listeners, which the listener registry's web entries start and stop
-//! with (plans/Runtime-Config.md §8.1, §8.3): [`WebContext`] (the app, the connection permits, the TLS handshake and
+//! with (plans/archive/Runtime-Config.md §8.1, §8.3): [`WebContext`] (the app, the connection permits, the TLS handshake and
 //! its certificates, the process-wide stop), and [`ServeTask`], one listener's serve loop on the axum runtime. A loop
 //! bound in the boot's web pass takes no connection until `http::listen` releases [`WebContext::go`], where its accept
 //! loops started before the registry (after the startup report, READY and the shutdown task); one started later serves
@@ -34,7 +34,7 @@ use super::{serve, Grace, Listening, StopSignal, Tls, WebApp};
 use crate::listeners::StopHow;
 
 /// The names of the gRPC services that are on now, which the HTTPS listener's row gives as it starts (the OTLP receiver's
-/// switches change while the server runs, plans/Runtime-Config.md §3.8).
+/// switches change while the server runs, plans/archive/Runtime-Config.md §3.8).
 pub(crate) type GrpcNames = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// What the web listeners serve with, built once by `http::listen` and installed on the registry.
@@ -102,7 +102,7 @@ impl WebContext {
 
     /// Whether this node is to take edge links on its HTTPS listener but has no acceptor for them: one is made at boot
     /// only, with a certificate other than the self-signed one and HTTPS on, so HTTPS turned on later takes links after
-    /// a restart (plans/Runtime-Config.md §3.3).
+    /// a restart (plans/archive/Runtime-Config.md §3.3).
     pub(crate) fn edge_links_wait(&self) -> bool {
         moqui_core::edge::takes_links() && self.tls.as_ref().is_none_or(|tls| tls.edge.is_none())
     }
@@ -242,7 +242,7 @@ async fn ends_now(mut own: OwnStop) {
     let _ = own.wait_for(|stop| *stop == Some(StopHow::Now)).await;
 }
 
-/// The grace a web listener's connections get when the registry stops it `how` (plans/Runtime-Config.md §3.1):
+/// The grace a web listener's connections get when the registry stops it `how` (plans/archive/Runtime-Config.md §3.1):
 /// `limit` (`limits.shutdown`) for the process stop, as before the registry; a live stop's own grace; none for "end
 /// connections now".
 fn grace_of(how: StopHow, limit: Option<Duration>) -> Grace {
@@ -300,7 +300,7 @@ impl ServeTask {
     }
 
     /// What ends this loop's connections now, also once its stop has begun with a grace: the registry keeps it while
-    /// the loop drains, outside its lock, for "end connections now" (plans/Runtime-Config.md §3.1).
+    /// the loop drains, outside its lock, for "end connections now" (plans/archive/Runtime-Config.md §3.1).
     pub(crate) fn end_now_handle(&self) -> crate::listeners::EndNow {
         let stop = self.stop.clone();
         Arc::new(move || upgrade(&stop, StopHow::Now))

@@ -535,7 +535,7 @@ fn ssh_off_while_something_depends_on_it_needs_its_own_confirmation() {
     assert_eq!(check(&confirmed), Ok(()));
 }
 
-/// Call media's dependents (plans/Runtime-Config.md RC8, §3.6): turning it off while the SIP engine runs, which needs it,
+/// Call media's dependents (plans/archive/Runtime-Config.md RC8, §3.6): turning it off while the SIP engine runs, which needs it,
 /// asks for the same confirmation, naming the engine; with nothing depending on it, it turns off with none.
 #[test]
 fn call_media_off_while_sip_runs_needs_the_dependents_confirmation() {
@@ -839,7 +839,7 @@ fn a_change_kept_is_audited_then_asks_for_one_pass_or_defers_it() {
     assert!(recent[1]["time"].as_str().unwrap().parse::<jiff::Timestamp>().is_ok());
 }
 
-/// A change may name a service carried on the listener in place of its switch (plans/Runtime-Config.md §3.8, RC9): the
+/// A change may name a service carried on the listener in place of its switch (plans/archive/Runtime-Config.md §3.8, RC9): the
 /// service's switch alone is written, a reason is needed to turn it off, and a port, address, own setting or endNow with
 /// it is refused, as is a service the listener does not carry. It is audited and kept among the recent changes with the
 /// service named, and the guards see the listener as it is: a route turned off on the last way in is no lockout.
@@ -939,7 +939,7 @@ const SSH_ONLY: &str = r#"<moqui-conf>
         sftp-enabled="true"/>
 </moqui-conf>"#;
 
-/// A change of one of SSH's services is no listener's (plans/Runtime-Config.md §3.8): no way in closes, so the
+/// A change of one of SSH's services is no listener's (plans/archive/Runtime-Config.md §3.8): no way in closes, so the
 /// listeners' lockout guard does not apply, even over SSH on a server reached on loopback alone. Turning off SSH's
 /// admin shell while its terminal client is off and SSH is the only way in clients reach leaves no administrator a way
 /// in: refused as a lockout until confirmed, audited as one, and confirmed it says so in its notes; with the terminal
@@ -1044,7 +1044,7 @@ fn an_ssh_service_change_is_guarded_only_where_it_leaves_no_administrator_a_way_
 }
 
 /// A service whose switch is the listeners' group (the OTLP receiver's) is kept with that group's hooks held, so the
-/// change runs the routes group's hooks itself, which take the carried services' switches in (plans/Runtime-Config.md
+/// change runs the routes group's hooks itself, which take the carried services' switches in (plans/archive/Runtime-Config.md
 /// §3.8).
 #[test]
 fn a_listeners_class_service_change_runs_the_routes_hooks() {
@@ -1116,7 +1116,7 @@ fn a_service_is_turned_on_by_one_of_its_values() {
 }
 
 /// A service's row says whether it is on, its own switch and the one it is under, and whether this server built it
-/// (plans/Runtime-Config.md §3.8): MCP is off with the LLM facade off whatever its own switch says.
+/// (plans/archive/Runtime-Config.md §3.8): MCP is off with the LLM facade off whatever its own switch says.
 #[test]
 fn a_carried_service_row_says_whether_it_is_on_and_built() {
     let ec = ExecutionContextFactory::test_context_with_conf(
@@ -1328,7 +1328,7 @@ fn a_change_that_affects_the_callers_own_listener_applies_after_its_answer() {
 const SMTP: &str = "smtp-server@enabled";
 const SMTP_PORT: &str = "smtp-server@listen-port";
 
-/// A change another member published for every member (plans/Runtime-Config.md §3.6, RC10) meets this member's own
+/// A change another member published for every member (plans/archive/Runtime-Config.md §3.6, RC10) meets this member's own
 /// guards: one that leaves this member no way in over the network is refused (no member takes `confirmLockout` from
 /// another, `MemberChange::to_change`), and plain HTTP in public unless `confirmPublicHttp` came with it. Its port is not checked
 /// before it is kept, as a person's change here is: a port this member cannot bind is the pass's Failed row, which the
@@ -1402,7 +1402,7 @@ fn a_change_from_another_member_meets_this_members_guards_with_the_confirmations
 
 /// Listing the rows reads a secret a listener names (XMPP's SCRAM decoy key, generated at first use) without making it:
 /// a read writes nothing to the seal's store, even with XMPP off, and the row shows it masked
-/// (plans/Runtime-Config.md RC8).
+/// (plans/archive/Runtime-Config.md RC8).
 #[test]
 fn listing_the_rows_makes_no_secret() {
     use crate::seal::{Keeper, Mode, SealConf};
@@ -1556,7 +1556,7 @@ fn the_origin_is_the_requests_listener_else_the_one_its_context_was_marked_with(
     assert_eq!(origin(&ec).as_deref(), Some("HTTPS"));
 }
 
-/// SSH reached from the network with access `open` lets anyone to its sign-in dialog (plans/Runtime-Config.md §3.9):
+/// SSH reached from the network with access `open` lets anyone to its sign-in dialog (plans/archive/Runtime-Config.md §3.9):
 /// Needs attention says so until access is `login` or `key`, or SSH is on loopback or off.
 #[test]
 fn ssh_on_a_public_address_with_access_open_is_open_public() {

@@ -30,7 +30,7 @@ fn owned(args: &[&str]) -> Vec<String> {
 }
 
 /// `-p N` turns the HTTP listener on at N, which the URLs name too; `-p off` turns it off and keeps its port
-/// (plans/Runtime-Config.md §3.2).
+/// (plans/archive/Runtime-Config.md §3.2).
 #[test]
 fn usage_port_forms_set_the_http_port() {
     let off = parse(&["--http-port=off"]);
@@ -253,7 +253,7 @@ fn usage_server_invocation_is_options_not_commands() {
 }
 
 /// The operator socket's listener commands are the way back to a server with every listener off
-/// (plans/Runtime-Config.md §3.6): its help and its synopsis name them.
+/// (plans/archive/Runtime-Config.md §3.6): its help and its synopsis name them.
 #[test]
 fn usage_operator_names_the_listener_commands() {
     let help = super::command_help("operator").unwrap();
@@ -266,7 +266,7 @@ fn usage_operator_names_the_listener_commands() {
     assert!(synopsis.contains("[--service S [--service-value V]]"), "{synopsis}");
 }
 
-/// The help gives the listeners' defaults (plans/Runtime-Config.md §3.9): HTTPS 8443 and SSH 2222 on, plain HTTP off
+/// The help gives the listeners' defaults (plans/archive/Runtime-Config.md §3.9): HTTPS 8443 and SSH 2222 on, plain HTTP off
 /// until -p turns it on.
 #[test]
 fn usage_gives_the_default_listeners() {

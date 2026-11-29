@@ -36,7 +36,7 @@ fn a_clients_user_name_is_logged_escaped_and_cut() {
     assert_eq!(for_log(&"a".repeat(500), MAX_LOGGED_NAME).len(), MAX_LOGGED_NAME + 2);
 }
 
-/// The switch decides (plans/Runtime-Config.md §3.2): off keeps the server off whatever the port; on, the port must be
+/// The switch decides (plans/archive/Runtime-Config.md §3.2): off keeps the server off whatever the port; on, the port must be
 /// one, an empty one refused naming the switch.
 #[test]
 fn enabled_false_keeps_the_server_off_with_a_port_set() {
@@ -286,7 +286,7 @@ async fn a_dialog_with_no_apps_or_no_login_is_closed_in_time() {
     assert!(!ends(&logged_in, Duration::from_millis(300), waits).await);
 }
 
-/// The limits apply while the server runs (plans/Runtime-Config.md §3.4): a lowered one refuses the next login and
+/// The limits apply while the server runs (plans/archive/Runtime-Config.md §3.4): a lowered one refuses the next login and
 /// keeps the sessions open past it; a raised one lets the next in.
 #[test]
 fn new_limits_apply_to_the_next_login_and_keep_the_sessions_open() {

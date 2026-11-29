@@ -473,7 +473,7 @@ mod tests {
             "ADMIN_CONSTITUTION_GLOBAL",
             // the CI's runner pools: a pool's runners run any job sent to it, its secrets among them
             "GIT_CI_ADMIN",
-            // the listeners turned on and off: it can close every way in (plans/Runtime-Config.md §3.6)
+            // the listeners turned on and off: it can close every way in (plans/archive/Runtime-Config.md §3.6)
             "LISTENER_CONTROL",
         ] {
             assert!(sealed.contains(permission), "{permission}");

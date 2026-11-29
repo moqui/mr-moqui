@@ -72,7 +72,7 @@ async fn a_binds_sessions_end_with_its_stop() {
 }
 
 /// The edge node's tunnel streams are taken only while SSH runs, and when it is then off they end as the last bind's
-/// stop ended its own, a grace cut short by "end now" (plans/Runtime-Config.md §3.4: off means closed); on again, the
+/// stop ended its own, a grace cut short by "end now" (plans/archive/Runtime-Config.md §3.4: off means closed); on again, the
 /// streams that come have a stop of their own.
 #[test]
 fn the_edge_tunnels_open_while_ssh_runs_and_end_when_it_is_off() {
@@ -112,7 +112,7 @@ impl russh::client::Handler for Accept {
 }
 
 /// An edge node's tunnel stream is served as a connection the access mode applies to as it does to one a bind took
-/// (plans/Runtime-Config.md §3.4): under `key` a client asking with nothing is offered a key alone, and a password is
+/// (plans/archive/Runtime-Config.md §3.4): under `key` a client asking with nothing is offered a key alone, and a password is
 /// refused before it is checked; under `open` the stream is offered all three.
 #[tokio::test]
 async fn a_tunnel_stream_takes_the_access_mode() {
@@ -167,7 +167,7 @@ async fn a_tunnel_stream_takes_the_access_mode() {
 }
 
 /// The sign-in dialog's end follows whether it is offered: the access mode leaving `open`, or the terminal client
-/// turned off (plans/Runtime-Config.md §3.4); offered again, the dialog may be started once more.
+/// turned off (plans/archive/Runtime-Config.md §3.4); offered again, the dialog may be started once more.
 #[test]
 fn the_dialog_ends_when_it_is_no_longer_offered() {
     let context = ExecutionContextFactory::test_context();

@@ -27,7 +27,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::Value;
 
 /// The port of the http:// URLs the server writes, 8080 when `http-port` is empty (the HTTP listener binds its own
-/// `http-listen-port`, which no longer follows it: plans/Runtime-Config.md §3.2).
+/// `http-listen-port`, which no longer follows it: plans/archive/Runtime-Config.md §3.2).
 ///
 /// # Errors
 /// Returns an error for a non-numeric or out-of-range port.
@@ -50,7 +50,7 @@ pub fn local_web_ports(runtime: &std::path::Path, framework: &std::path::Path) -
             .unwrap_or_else(|| crate::context::conf_env::webroot_setting(attr))
     };
     let mut ports = Vec::new();
-    // each listener that is on, at its written port (plans/Runtime-Config.md §3.2); 0 is a port of the kernel's choosing,
+    // each listener that is on, at its written port (plans/archive/Runtime-Config.md §3.2); 0 is a port of the kernel's choosing,
     // which no client can know beforehand
     for (scheme, listener) in [("https", "https-listen"), ("http", "http-listen")] {
         if !crate::context::conf_env::switch_on(&setting(&format!("{listener}-enabled"))) {
@@ -159,7 +159,7 @@ pub struct WebRequest {
     pub via: RequestVia,
     /// The listener whose connection it came over (`HTTP`, `HTTPS`), as the host's connection says; none for one that
     /// came over none (in process, down the edge link). Which one the caller is on, for the listener services
-    /// (plans/Runtime-Config.md §3.6, [`crate::listeners::origin`]).
+    /// (plans/archive/Runtime-Config.md §3.6, [`crate::listeners::origin`]).
     pub listener: Option<String>,
 }
 
@@ -973,7 +973,7 @@ pub fn webapp_root_url(webapp_name: &str, require_full_url: bool, use_encryption
     }
     let https = require_encryption || secure == Some(true);
     // outside a request, with no scheme asked for: the conf's links, https when it says so or its listeners take only
-    // https (ExecutionContextFactory::webapp_link_https, plans/Runtime-Config.md §3.9)
+    // https (ExecutionContextFactory::webapp_link_https, plans/archive/Runtime-Config.md §3.9)
     let asked = if secure.is_none() && use_encryption.is_none() {
         None
     } else {

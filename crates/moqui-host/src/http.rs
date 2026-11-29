@@ -40,11 +40,11 @@ use carried::Carried;
 
 pub(crate) mod admission;
 // the switches of the services carried on the web listeners, read on each request of their routes
-// (plans/Runtime-Config.md §3.8)
+// (plans/archive/Runtime-Config.md §3.8)
 pub(crate) mod carried;
-// each connection's listener and its closing signal, which long-lived handlers end on (plans/Runtime-Config.md §8.3)
+// each connection's listener and its closing signal, which long-lived handlers end on (plans/archive/Runtime-Config.md §8.3)
 mod closing;
-// the web listeners' context and loops, which the listener registry starts and stops (plans/Runtime-Config.md §8.1)
+// the web listeners' context and loops, which the listener registry starts and stops (plans/archive/Runtime-Config.md §8.1)
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 mod listening;
 mod serve;
@@ -242,7 +242,7 @@ struct RequestTelemetry {
 type TokenRoutes = Arc<dyn Fn() -> Arc<moqui_core::screen::token_route::Redaction> + Send + Sync>;
 
 /// Build the web app once, start the web listeners through the listener registry (HTTP, HTTPS or its standby, gRPC:
-/// the web pass, plans/Runtime-Config.md §3.1), publish the local addresses, and serve until `stop` is dropped or a
+/// the web pass, plans/archive/Runtime-Config.md §3.1), publish the local addresses, and serve until `stop` is dropped or a
 /// ctrl-c arrives; then stop the web listeners on a blocking thread. With no web bind nothing listens, and the app is
 /// reached in process only ([`crate::in_process::InProcess`], which every server has); `http` is then reported as
 /// port 0. `tls` is the HTTPS listener's TLS material, built whenever there is a web bind so HTTPS can be turned on
@@ -261,7 +261,7 @@ pub(crate) async fn listen(
     // the certificates are an edge node's link's only when HTTPS serves one at boot that is not the self-signed one:
     // with HTTPS off, or with no certificate to pair with (the self-signed one does not count), the node takes no links
     // until a restart; its listener, turned on, serving the self-signed certificate or waiting for ACME, answers the
-    // web and ACME's challenges alone, and the link is never given the self-signed one (plans/Runtime-Config.md §3.3)
+    // web and ACME's challenges alone, and the link is never given the self-signed one (plans/archive/Runtime-Config.md §3.3)
     let https_at_boot = moqui_core::context::conf_env::switch_on(
         &factory
             .conf_value(moqui_core::listeners::HTTPS_SWITCH.enabled)
@@ -315,7 +315,7 @@ pub(crate) async fn listen(
         uploads: Arc::default(),
     });
     // the services carried on these listeners are mounted always and read their switches on each request; a switch
-    // turned off ends what its routes hold open (plans/Runtime-Config.md §3.8)
+    // turned off ends what its routes hold open (plans/archive/Runtime-Config.md §3.8)
     carried::install(&factory);
     // what the notification socket carries (co-editing, sheets, calls), made whether or not its switch is on now, so a
     // socket turned on while the server runs carries it too
@@ -398,7 +398,7 @@ pub(crate) async fn listen(
         crate::channels::routes(Router::new()),
     ));
     // XMPP over WebSocket and its file uploads, mounted whatever the XMPP server does: they answer 404 while it is off,
-    // and serve it once it is turned on (plans/Runtime-Config.md RC8); the WebSocket while its switch is on too (RC9)
+    // and serve it once it is turned on (plans/archive/Runtime-Config.md RC8); the WebSocket while its switch is on too (RC9)
     #[cfg(feature = "xmpp")]
     let app = crate::xmpp::routes(app, &state);
     // a host whose root screen refuses the framework's routes (root-screen framework-routes="refuse", a site of its
@@ -458,7 +458,7 @@ pub(crate) async fn listen(
         ..web
     };
     // gRPC on the HTTPS listener over HTTP/2 whenever HTTPS can serve (it may be turned on later): the OTLP receiver's
-    // services, which answer as for no such service while its switches are off (plans/Runtime-Config.md §3.8), and the
+    // services, which answer as for no such service while its switches are off (plans/archive/Runtime-Config.md §3.8), and the
     // PASS authority's while its switch was on at the start; its row names those that are on as it starts
     #[cfg(feature = "grpc")]
     let web_grpc =
@@ -502,7 +502,7 @@ pub(crate) async fn listen(
         crate::in_process::InProcess::new(web.clone(), tokio::runtime::Handle::current(), shutdown_rx.clone());
     // the web listeners' context, then the web pass: each binds and serves (HTTP, HTTPS, also while ACME wants it with
     // no certificate yet, gRPC) and records its startup report row; one that fails to bind is a Failed row, and the
-    // start goes on (plans/Runtime-Config.md §6)
+    // start goes on (plans/archive/Runtime-Config.md §6)
     let tls = tls_config.map(|config| Tls {
         acceptor: tokio_rustls::TlsAcceptor::from(config),
         edge: edge.clone(),
@@ -565,7 +565,7 @@ pub(crate) async fn listen(
         .address(crate::listeners::HTTP)
         .unwrap_or_else(|| SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)));
     let https_address = listeners.address(crate::listeners::HTTPS);
-    // the services and the conf reach the listeners through the factory from now on (plans/Runtime-Config.md §3.6)
+    // the services and the conf reach the listeners through the factory from now on (plans/archive/Runtime-Config.md §3.6)
     crate::listeners::control::install_control(&link_factory, &listeners);
     // HTTPS with no certificate binds while ACME wants it, and serves once one is there; the self-signed one gives way to
     // a certificate of its own: each change is a pass
@@ -626,7 +626,7 @@ const CERTIFICATE_CHECK: Duration = Duration::from_secs(5);
 
 /// Ask `listeners` for a pass when ACME starts or stops wanting the HTTPS listener (`Signal("ACME")`), or when what
 /// `certs` serves changes (`Signal("certificate")`: its first certificate or its last, the self-signed one or one of
-/// its own), until the process stops: what HTTPS wants changes with them (plans/Runtime-Config.md §3.3, §8.3). Nobody
+/// its own), until the process stops: what HTTPS wants changes with them (plans/archive/Runtime-Config.md §3.3, §8.3). Nobody
 /// waits for those passes; each records its rows.
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 async fn watch_https_signals(
@@ -745,7 +745,7 @@ impl Tls {
 
 /// Serve `web` as the listener `name`, telling `listening` its connections and when its port is let go, until `stop`
 /// comes, taking one of `permits` for each open connection; then let the port go at once and every open connection
-/// finish, as `axum::serve` does, for the grace `stop` gives (plans/Runtime-Config.md §3.1: `limits.shutdown` for the
+/// finish, as `axum::serve` does, for the grace `stop` gives (plans/archive/Runtime-Config.md §3.1: `limits.shutdown` for the
 /// process stop, `LIVE_STOP_GRACE` or none for a live stop), or until it says to end them now; what is still open then
 /// is dropped, upgraded sockets included. Each connection is served here rather than by
 /// `axum::serve`, which gives hyper no timer, so that `header_read_timeout` takes effect. With `tls` the handshake runs
@@ -1316,7 +1316,7 @@ async fn dispatch_screen(
         .get::<moqui_core::web::RequestVia>()
         .copied()
         .unwrap_or_default();
-    // which listener it came over, for the listener services' lockout guard (plans/Runtime-Config.md §3.6)
+    // which listener it came over, for the listener services' lockout guard (plans/archive/Runtime-Config.md §3.6)
     web.listener = parts.extensions.get::<OnListener>().map(|on| on.name.to_string());
     web.headers = header_map(&parts.headers);
     web.query = moqui_core::web::form_pairs(parts.uri.query().unwrap_or(""));

@@ -38,7 +38,7 @@ TURN server, or coturn ([TURN](TURN.md)).
 The Calls screen says when calls are unavailable (`get#Capabilities`): supported (the binary has `rtc`), configured
 (this server's `media-server@enabled` is true) and active (a media server is up in the cluster).
 
-Call media applies while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): `media-server@enabled`
+Call media applies while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8): `media-server@enabled`
 starts and stops it, and a change of `port`, `host`, `tcp-port` or `public-address` starts it again (its engine is one a
 process, so the old node stops first). An ICE-TCP port that does not bind is named on its row while the UDP media runs,
 and the 30-second retry opens it on the running node (RC11-c): its calls go on, and the legs that join from then on are

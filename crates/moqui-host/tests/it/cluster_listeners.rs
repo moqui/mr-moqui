@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A listener change made for every member of a cluster (plans/Runtime-Config.md §3.6, RC10): `allMembers` on one
+//! A listener change made for every member of a cluster (plans/archive/Runtime-Config.md §3.6, RC10): `allMembers` on one
 //! member publishes the change on the cluster topic before it applies there, and the other member, reached over the
 //! cluster port, makes the same change of itself: kept in its own `runtime/.env`, applied by its own registry, and
 //! named on its row and among its recent changes as coming from that member's user over the cluster; the change it

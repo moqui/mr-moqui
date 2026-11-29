@@ -73,7 +73,7 @@ pub(crate) struct WebApp {
     pub grpc: Option<tonic::service::Routes>,
     /// Whether one of those services is on now (OTLP over gRPC, whose switches change while the server runs, or the
     /// PASS authority), read for each call: while none is, a gRPC call goes to the router as any request does, through
-    /// the web protection, the Host check and the request log, to the screens' 404 (plans/Runtime-Config.md §3.8). None
+    /// the web protection, the Host check and the request log, to the screens' 404 (plans/archive/Runtime-Config.md §3.8). None
     /// takes every call to the services.
     #[cfg(feature = "grpc")]
     pub grpc_serves: Option<GrpcServes>,
@@ -818,7 +818,7 @@ pub(crate) type ConnectionHold = Box<dyn Send + Sync>;
 /// What one listener's loop tells the registry while it runs: its open connections, upgraded sockets included (each
 /// holds an [`OpenConnection`] until its socket closes, so the count is the listener's own where the connection permits
 /// are shared by HTTP and HTTPS), and when it has let its port go after a stop, so a new bind of the same port need
-/// not wait for its connections' grace (plans/Runtime-Config.md §3.1).
+/// not wait for its connections' grace (plans/archive/Runtime-Config.md §3.1).
 #[derive(Clone, Default)]
 pub(crate) struct Listening {
     open: Arc<AtomicUsize>,
@@ -874,7 +874,7 @@ impl Drop for OpenConnection {
 /// connection's [`ConnectionHold`], so an upgraded socket (a WebSocket hyper handed off) keeps its connection slots
 /// until it closes. Once its listener's stop has ended its connections (`http::serve`'s `ended`, after the grace)
 /// every read and write fails, so an upgraded socket ends then too, whatever its handler waits on
-/// (plans/Runtime-Config.md §3.1).
+/// (plans/archive/Runtime-Config.md §3.1).
 pub(crate) struct WriteStall<S> {
     inner: S,
     limit: Option<Duration>,

@@ -36,7 +36,7 @@ pub fn switch_on(value: &str, dev: bool) -> Option<bool> {
 
 /// Whether the endpoint at `path` is on: its `enabled`, or `default` when the conf gives none. A value that is not
 /// `true`, `false` or `dev` is logged as an error (once for each path and value, as far as [`first_sight`] tells) and
-/// counts as off, so a typo never opens an endpoint. A route reads this on each request (plans/Runtime-Config.md §3.8),
+/// counts as off, so a typo never opens an endpoint. A route reads this on each request (plans/archive/Runtime-Config.md §3.8),
 /// so a value that is no switch costs no lock and no allocation past the first.
 #[must_use]
 pub fn endpoint_on(factory: &ExecutionContextFactory, path: &str, default: &str) -> bool {

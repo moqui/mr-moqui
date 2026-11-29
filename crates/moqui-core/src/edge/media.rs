@@ -301,7 +301,7 @@ pub fn active_pairings(facade: &crate::entity::EntityFacade) -> Result<Vec<(Stri
 /// What the TURN secret of the active pairing `node` is derived from besides its id ([`active_pairings`]), while its
 /// key is `key_fingerprint` (the key of the up connection asking); `None` for a pairing that is not active, or that is
 /// active with another key: revoked and paired again, so a connection of the old key that was not closed gets no secret
-/// of the new pairing (plans/Runtime-Config.md RC11-b).
+/// of the new pairing (plans/archive/Runtime-Config.md RC11-b).
 ///
 /// # Errors
 ///

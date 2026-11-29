@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Whether this member is in a cluster, and what follows when that changes (plans/Runtime-Config.md §3.5, RC6).
+//! Whether this member is in a cluster, and what follows when that changes (plans/archive/Runtime-Config.md §3.5, RC6).
 //!
 //! A cluster is detected ([`cluster_detected`]) from a read of the member table that finds a live member with this
 //! member's session key and cluster certificate fingerprints until one that finds no other member's row left
@@ -48,13 +48,13 @@ use crate::entity::EntityFacade;
 pub(super) const LONE_CHECK_DEFAULT: Duration = Duration::from_secs(15);
 
 /// What the host does when this member's cluster is detected or is gone, told whether it is now: the cluster port's
-/// entry asks the listener registry for a pass (plans/Runtime-Config.md §3.5). Core cannot call the host, so the host
+/// entry asks the listener registry for a pass (plans/archive/Runtime-Config.md §3.5). Core cannot call the host, so the host
 /// installs it ([`on_membership`]).
 pub type MembershipHook = Arc<dyn Fn(bool) + Send + Sync>;
 
 /// Whether this member is in a cluster, as the member table was last read (in memory, no database read): from the
 /// first read that finds a live member with this member's session key and cluster certificate fingerprints, at
-/// `start` or later, until one that finds no other member's row left (plans/Runtime-Config.md §3.5). The cluster
+/// `start` or later, until one that finds no other member's row left (plans/archive/Runtime-Config.md §3.5). The cluster
 /// port's entry opens the port on it under `cluster-member@listen="auto"`.
 pub fn cluster_detected(factory: &ExecutionContextFactory) -> bool {
     lock(&ClusterState::of(factory).peers).cluster
@@ -251,7 +251,7 @@ fn recover_after_join(state: &ClusterState) {
 }
 
 /// How long the heartbeat thread sleeps: until the heartbeat is due, `until_beat` from now, or until its next short
-/// check, `every` (plans/Runtime-Config.md §3.5), whichever is sooner.
+/// check, `every` (plans/archive/Runtime-Config.md §3.5), whichever is sooner.
 pub(super) fn next_wake(until_beat: Duration, every: Duration) -> Duration {
     every.min(until_beat)
 }
@@ -307,7 +307,7 @@ pub(super) fn lone_check_seconds(text: &str) -> Result<Duration, String> {
 }
 
 /// A short check between heartbeats ([`wake_every`]): while this member is alone under `auto`, one read of the member
-/// table (plans/Runtime-Config.md §6: no extra database connection on a quiet single server), where a live member found
+/// table (plans/archive/Runtime-Config.md §6: no extra database connection on a quiet single server), where a live member found
 /// is a cluster; then a resync, which sends a peer marked as having missed messages its clear of every entity cache
 /// (a newly seen one, or one whose posts failed and whose backoff is over), and does nothing when none is.
 pub(super) fn short_check(factory: &ExecutionContextFactory) {

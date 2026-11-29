@@ -65,7 +65,7 @@ fn dkim() -> (String, String) {
     (String::new(), String::new())
 }
 
-/// Whether this node's SMTP listener runs now, as the listener registry last left it (plans/Runtime-Config.md RC8):
+/// Whether this node's SMTP listener runs now, as the listener registry last left it (plans/archive/Runtime-Config.md RC8):
 /// turned on or off while the server runs, the next offer, the next link's Hello and, on a link already up, the next
 /// Ping's answer (RC11-b) say so.
 #[cfg(feature = "inbound-smtp")]
@@ -84,7 +84,7 @@ pub(crate) const MAIL_AREA: &str = "mail";
 pub(crate) const XMPP_AREA: &str = "xmpp";
 
 /// Whether one of this node's conf XMPP tunnel ports runs now, as the listener registry last left them
-/// (plans/Runtime-Config.md RC8).
+/// (plans/archive/Runtime-Config.md RC8).
 pub(crate) fn xmpp_tunnels_running(factory: &ExecutionContextFactory) -> bool {
     super::tunnel::conf_port(factory, super::TUNNEL_XMPP).is_some()
         || super::tunnel::conf_port(factory, super::TUNNEL_XMPPS).is_some()
@@ -103,7 +103,7 @@ pub(crate) fn put_area(areas: &mut Vec<String>, area: &str, on: bool, after: &[&
 }
 
 /// What this edge node offers, without a node's host names (those are [`offer`]'s). Its mail and its conf tunnel ports
-/// are as they run now, not as the conf said at the start (plans/Runtime-Config.md RC8).
+/// are as they run now, not as the conf said at the start (plans/archive/Runtime-Config.md RC8).
 fn base_offer(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Offer {
     let listener = smtp_running(factory);
     let mta = if property("mail-delivery@mta") == "moqui" {

@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     switched on, what needs an administrator, and where to go from here. Every block is read in the actions as data:
     the runtime report and the status map with its resource readings (in-process), the attention service, and the
     navigation catalog of template/HomeParts.xml. The period of the Activity strip is the `period` URL parameter. The
-    one thing the page writes is a listener switched in its Services and ports dialog (plans/Runtime-Config.md §3.7:
+    one thing the page writes is a listener switched in its Services and ports dialog (plans/archive/Runtime-Config.md §3.7:
     Conf/ServicesPorts.xml included, its setListener taken in), which is rendered only for a holder of LISTENER_CONTROL;
     the transition is conditioned on that permission too and set#Listener checks it again with a recent sign-in. For a
     view-only administrator nothing new is rendered or callable, so the page works for one. A reading the platform does
@@ -279,7 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
             })
 
             // ---- cluster members: only when there is more than one (the Cluster listener is on for every server) ----
-            // each member's listeners as its row's summary had them at its last heartbeat (plans/Runtime-Config.md 3.6):
+            // each member's listeners as its row's summary had them at its last heartbeat (plans/archive/Runtime-Config.md 3.6):
             // "NAME on PORT; NAME failed; ..." or "none on", then each carried service not as shipped, "+name" (on) or
             // "-name" (off) (RC11), shown as "NAME PORT · NAME Failed · name On", so a member that missed a change made for
             // all members stands out; empty before its first heartbeat or from a build without it

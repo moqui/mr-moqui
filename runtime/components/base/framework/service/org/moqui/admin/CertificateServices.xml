@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             for the name are served instead). Also listenPort (the HTTPS listener's port when it is bound), directoryUrl
             (acme@directory-url), stagingUrl (Let's Encrypt's staging directory) and challengePort. While runtime/cert
             holds the self-signed certificate an instance that is not a dev one makes while HTTPS is on
-            (plans/Runtime-Config.md §3.3), selfSigned has its file, notAfter, daysLeft, problem, inUse and noName.
+            (plans/archive/Runtime-Config.md §3.3), selfSigned has its file, notAfter, daysLeft, problem, inUse and noName.
             inUse: the HTTPS listener serves it (httpsState selfSigned), it loads and no other certificate does, so a
             name with none of its own is served it, with matchKind selfSigned and layout self-signed. noName: a
             certificate of its own loads (httpsState serving), so each name gets its own, and the self-signed one answers
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Whether the HTTPS listener serves the self-signed certificate now (inUse), to every name, as an
             instance that is not a dev one does from its first start until a certificate is installed in runtime/cert or
-            a name is set up with ACME (plans/Runtime-Config.md §3.3); with the file (under the runtime) and notAfter
+            a name is set up with ACME (plans/archive/Runtime-Config.md §3.3); with the file (under the runtime) and notAfter
             (millis) when there is one. For the System home's Needs attention; it reads no key.</description>
         <out-parameters>
             <parameter name="inUse" type="Boolean"/>

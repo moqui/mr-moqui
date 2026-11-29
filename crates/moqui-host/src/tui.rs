@@ -246,11 +246,11 @@ pub struct InProcess {
     attributes: Arc<Mutex<BTreeMap<String, serde_json::Value>>>,
     /// The listener the link's calls came over, which each call's context says: `SSH` for the SSH server's terminal
     /// client, the page's for a browser terminal, so the listener services know the caller's own
-    /// (plans/Runtime-Config.md §3.6). Read at each call: a kept session's changes as pages attach to it.
+    /// (plans/archive/Runtime-Config.md §3.6). Read at each call: a kept session's changes as pages attach to it.
     listener: crate::term::Origin,
     /// Whether the last login or code request was refused for credentials that were not valid, as the login noted it
     /// for a web sign-in ([`moqui_core::web::take_auth_failure`]): the SSH dialog counts it toward web protection's ban
-    /// (plans/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
+    /// (plans/archive/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
     invalid_login: Arc<std::sync::atomic::AtomicBool>,
 }
 

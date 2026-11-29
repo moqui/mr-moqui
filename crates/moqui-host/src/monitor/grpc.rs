@@ -1,7 +1,7 @@
 //! The OTLP/gRPC receiver (plans/archive/Monitoring.md, Ingest): the trace, logs and metrics collector services on
 //! tonic, on the webroot grpc-listen-port (4317 by default), opened while `grpc-enabled="true"` and the webroot's
 //! grpc-listen-enabled is true, and on the HTTPS listener over HTTP/2; each call reads the switches
-//! (plans/Runtime-Config.md §3.8). It shares the
+//! (plans/archive/Runtime-Config.md §3.8). It shares the
 //! HTTP receiver's ingest keys, rate limit, concurrency budget, decoder and queue (`receiver.rs`); a refusal is the
 //! matching gRPC status. The services are routes of the host's gRPC listener (`crate::grpc_listen`), which serves TLS
 //! with the HTTPS listener's certificates (ALPN h2), else plain h2c, and admits each connection by the edge guard as
@@ -76,7 +76,7 @@ pub(crate) fn add_routes(
 /// goes to the service in the request's extensions and holds its permit until the request is done. A refused key is a
 /// failed sign-in of its client ([`receiver::note_refusal`]). While the receiver's switches are off, read on each call,
 /// a call is answered as one for no such service (`UNIMPLEMENTED`, as tonic's routes answer it) before anything else
-/// (plans/Runtime-Config.md §3.8): the services are mounted always.
+/// (plans/archive/Runtime-Config.md §3.8): the services are mounted always.
 #[derive(Clone)]
 pub(crate) struct KeyFirst<S> {
     inner: S,

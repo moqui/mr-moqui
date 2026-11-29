@@ -936,7 +936,7 @@ fn webapp_root_url_is_the_conf_webapp_and_never_the_host_header() {
     assert_eq!(value("ec.web.getWebappRootUrl(false, false)"), conf);
 }
 
-/// The links follow the listeners when the conf leaves `https-enabled` false (plans/Runtime-Config.md §3.9): with plain
+/// The links follow the listeners when the conf leaves `https-enabled` false (plans/archive/Runtime-Config.md §3.9): with plain
 /// HTTP off and HTTPS on, an http:// link would reach nothing, so a link made with no request, a full URL asked for
 /// outside a request and an https one asked for are https on `https-port`, else the HTTPS listener's port, at
 /// `https-host`, else `http-host`; an http one asked for stays http. With plain HTTP on, links stay http; with

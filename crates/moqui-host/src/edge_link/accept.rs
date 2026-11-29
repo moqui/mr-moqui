@@ -24,7 +24,7 @@
 //!
 //! An up connection keeps what its Hello told its member ([`Told`]); a Ping answer tells this node's Hello again, with
 //! the pairing's TURN secret, when call media, TURN, SIP, mail or the XMPP ports were turned on or off since
-//! (plans/Runtime-Config.md RC11-b).
+//! (plans/archive/Runtime-Config.md RC11-b).
 //!
 //! A ClientHello whose server name is a passthrough host of a linked node gets no handshake here: the connection and
 //! the bytes read so far go down that node's link ([`super::tunnel`], plans/archive/Edge-Node.md §5.3). The server name of a
@@ -282,7 +282,7 @@ impl Acceptor {
     }
 
     /// Serve a connection the link took until it closes, the listeners stop, or `closing` turns true: the closing of
-    /// the listener it came over, which ends it with that listener alone (plans/Runtime-Config.md §8.3).
+    /// the listener it came over, which ends it with that listener alone (plans/archive/Runtime-Config.md §8.3).
     pub(crate) async fn serve(&self, handoff: Handoff, remote: SocketAddr, closing: watch::Receiver<bool>) {
         match handoff {
             Handoff::Link(stream) => Arc::clone(&self.server).serve(stream, remote, closing).await,
@@ -899,7 +899,7 @@ impl EdgeServer {
     }
 
     /// What an up connection tells its member of this node now ([`Told`]): its Hello and TURN's generation, read with
-    /// no database (plans/Runtime-Config.md RC11-b). The generation is read here, before any secret is, so a TURN
+    /// no database (plans/archive/Runtime-Config.md RC11-b). The generation is read here, before any secret is, so a TURN
     /// restart after it is told at the next Ping.
     fn told_now(&self) -> Told {
         let turn_generation = self
@@ -913,7 +913,7 @@ impl EdgeServer {
     }
 
     /// The SIP realm of pairing `node`'s phones, from its last Configure, and what its TURN secret is derived from
-    /// while the pairing is active with `key`, the up connection's (E16, plans/Runtime-Config.md RC11-b): for its Hello
+    /// while the pairing is active with `key`, the up connection's (E16, plans/archive/Runtime-Config.md RC11-b): for its Hello
     /// answer, and a Ping answer that tells the Hello again.
     async fn pairing_extras(&self, node: &str, key: &str) -> Result<PairingRead, Error> {
         let (node, key) = (node.to_string(), key.to_string());
@@ -982,13 +982,13 @@ impl EdgeServer {
 
     /// The secret this node's embedded TURN checks the credentials of local node `node` with, while it runs: for that
     /// node's Hello answer and a Ping answer telling the Hello again on the same up connection only, so it signs the
-    /// credentials of this node's TURN URLs (E7, plans/Runtime-Config.md RC11-b). It is the pairing's own
+    /// credentials of this node's TURN URLs (E7, plans/archive/Runtime-Config.md RC11-b). It is the pairing's own
     /// (plans/Edge-Node2.md §4.1, E16), derived from `media-server/turn-server@auth-secret`, the pairing's id and `salt`
     /// (its key's fingerprint and when it paired, `moqui_core::edge::media::pairing_turn_salt`), never the shared
     /// secret: the TURN server takes it only while the pairing is active and has that salt, so revoking a pairing ends
     /// its TURN access with no new `media-server/turn-server@auth-secret`, and pairing it again gives it a new secret.
     /// Empty without TURN. The secret is the running TURN server's, read from this factory's conf as it reads it
-    /// (plans/Runtime-Config.md RC8): TURN runs, so it was made already, and this read makes none.
+    /// (plans/archive/Runtime-Config.md RC8): TURN runs, so it was made already, and this read makes none.
     ///
     /// An error when the secret could not be read (the seal's store, a stopping server): an empty secret would make the
     /// local node forget the one it signs with, so the caller tells nothing then.
@@ -2467,7 +2467,7 @@ struct LinkService {
     remote: SocketAddr,
     helloed: Arc<AtomicBool>,
     calls: AtomicU32,
-    /// On an up connection, what its member was last told of this node (plans/Runtime-Config.md RC11-b): set by its
+    /// On an up connection, what its member was last told of this node (plans/archive/Runtime-Config.md RC11-b): set by its
     /// Hello, and by a Ping that told it again; none before, or when the Hello's realm and TURN secret were not read.
     told: Mutex<Option<Told>>,
     /// A failed read of the pairing's realm, salt or TURN secret was logged on this connection: logged once until a
@@ -2475,7 +2475,7 @@ struct LinkService {
     unread_noted: AtomicBool,
 }
 
-/// What this node's Hello says that is turned on and off while it runs (plans/Runtime-Config.md RC8), as read now
+/// What this node's Hello says that is turned on and off while it runs (plans/archive/Runtime-Config.md RC8), as read now
 /// from its factory: its role, whether its SMTP listener and a conf XMPP tunnel port run, and its media node's and SIP
 /// engine's adverts. Each is what its own start set, so two reads with nothing turned on or off between are equal and
 /// no Ping tells the Hello again for nothing (RC11-b).
@@ -2504,7 +2504,7 @@ impl Running {
 /// This node's Hello: `hello`, its parts read at start, with what is turned on and off while it runs as `running` has
 /// it. A media node of its local nodes' calls (plans/archive/Edge-Node.md §5.4, E7): its media address and TURN URLs,
 /// and its area (§5.7, E10 calls) as the media socket is now, not as it was when the areas were read at start; its
-/// mail and XMPP as the SMTP listener and the conf tunnel ports are now (plans/Runtime-Config.md RC8).
+/// mail and XMPP as the SMTP listener and the conf tunnel ports are now (plans/archive/Runtime-Config.md RC8).
 fn hello_with(mut hello: Hello, running: &Running) -> Hello {
     let now = [
         super::offer::CALLS_AREA,
@@ -2560,7 +2560,7 @@ struct PairingRead {
     salt: Option<String>,
 }
 
-/// What an up connection's Hello answer, or a Ping answer telling the Hello again, sends (plans/Runtime-Config.md
+/// What an up connection's Hello answer, or a Ping answer telling the Hello again, sends (plans/archive/Runtime-Config.md
 /// RC11-b). No `Debug`: it holds the TURN secret.
 enum Retell {
     /// The Hello with the pairing's realm, and its TURN secret (empty while TURN is off): the connection's `told`
@@ -2606,7 +2606,7 @@ struct Told {
     turn_generation: u64,
 }
 
-/// Whether a Ping answer tells the member this node's Hello again (plans/Runtime-Config.md RC11-b): it differs from
+/// Whether a Ping answer tells the member this node's Hello again (plans/archive/Runtime-Config.md RC11-b): it differs from
 /// what the connection was last told, or nothing was told yet. A local node then follows call media, TURN and SIP
 /// turned on or off while its link is up, within a Ping, instead of at its next link.
 fn changed(told: Option<&Told>, now: &Told) -> bool {
@@ -2623,7 +2623,7 @@ fn with_realm(mut hello: Hello, realm: Option<(String, bool)>) -> Hello {
 }
 
 /// A Ping answer on an up connection: the edge cluster's members and, when `update` has one, this node's Hello with
-/// the pairing's TURN secret (plans/Runtime-Config.md RC11-b); with none, neither field is set.
+/// the pairing's TURN secret (plans/archive/Runtime-Config.md RC11-b); with none, neither field is set.
 fn ping_reply(
     generation: u64,
     edge_members: Vec<super::proto::EdgeMember>,
@@ -2669,7 +2669,7 @@ impl LinkService {
         Ok((node, member, *generation))
     }
 
-    /// What this up connection's Hello or Ping answer tells with `hello` (plans/Runtime-Config.md RC11-b): the pairing's
+    /// What this up connection's Hello or Ping answer tells with `hello` (plans/archive/Runtime-Config.md RC11-b): the pairing's
     /// realm and TURN salt read for its key, and the secret made from the salt.
     async fn retell(&self, node: &str, hello: &Hello) -> Retell {
         let Mode::Up { fingerprint, .. } = &self.mode else {
@@ -2700,7 +2700,7 @@ impl LinkService {
     }
 
     /// No active pairing has this up connection's key any more (revoked, or paired again with another key, on a member
-    /// that missed the close): its link is closed (plans/Runtime-Config.md RC11-b), and the call refused.
+    /// that missed the close): its link is closed (plans/archive/Runtime-Config.md RC11-b), and the call refused.
     fn not_paired(&self, node: &str, member: &str, generation: u64) -> Status {
         tracing::warn!(
             "Edge link of {node}: member {member}'s connection is closed: no active pairing has its key any more"
@@ -3147,7 +3147,7 @@ impl Link for LinkService {
         let told = self.server.told_now();
         let (hello, turn_secret) = match self.retell(node, &told.hello).await {
             Retell::Tell { hello, secret } => {
-                // what this connection's Pings compare with (plans/Runtime-Config.md RC11-b)
+                // what this connection's Pings compare with (plans/archive/Runtime-Config.md RC11-b)
                 *lock(&self.told) = Some(told);
                 (*hello, secret)
             }
@@ -3178,7 +3178,7 @@ impl Link for LinkService {
         self.server
             .note_status(node, member, generation, request.into_inner().status.as_ref());
         // this node's Hello again when it changed since this connection was told, so the local node follows call
-        // media, TURN, SIP, mail and XMPP turned on or off while the link is up (plans/Runtime-Config.md RC11-b); the
+        // media, TURN, SIP, mail and XMPP turned on or off while the link is up (plans/archive/Runtime-Config.md RC11-b); the
         // pairing's realm and TURN secret are read only then
         let now = self.server.told_now();
         let tell = changed(lock(&self.told).as_ref(), &now);

@@ -12,7 +12,7 @@ Both need the `rtc` feature and a media node (`media-server@enabled`). The embed
 `media-server/turn-server@enabled` is true and call media runs, on each of its ports that is not empty; ICE-TCP while
 `media-server@tcp-port` is set.
 
-Both apply while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8). TURN is a listener of its own
+Both apply while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8). TURN is a listener of its own
 (its row on System Home and in Services and ports): turned on while call media is off it is Failed, naming call media,
 and it starts in the same pass that turns call media on, since its relay peer is the media node's port and only the
 media node registers and advertises its URLs. A change of `port`, `tls-port`, `tls443-host`, `host`, `public-host`,

@@ -817,7 +817,7 @@ fn repeated_headers_join_and_cookies_join_as_pairs() {
     );
 }
 
-/// The port of the URLs the server writes (the HTTP listener no longer follows it, plans/Runtime-Config.md §3.2).
+/// The port of the URLs the server writes (the HTTP listener no longer follows it, plans/archive/Runtime-Config.md §3.2).
 #[test]
 fn empty_webapp_http_port_is_8080() {
     use moqui_core::web::effective_http_port;
@@ -1155,7 +1155,7 @@ async fn the_shutdown_drain_waits_for_an_open_websocket() {
         .unwrap();
 }
 
-// ---- one listener's stop: its closing, its grace and its end (plans/Runtime-Config.md §8.3, RC2-a) ----------------
+// ---- one listener's stop: its closing, its grace and its end (plans/archive/Runtime-Config.md §8.3, RC2-a) ----------------
 
 /// A listener serving `app` until `stop` gives its grace, as the registry's stop of it does.
 async fn stopped_by(

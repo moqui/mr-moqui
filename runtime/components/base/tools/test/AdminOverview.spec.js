@@ -161,7 +161,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
 // The System home (plans/archive/Tools-Fancy.md §3), its one render: plain XML widgets, so html alone. `moqui test` serves no
 // requests, so the runtime report has no listeners and the page says so; a server's page has a row for each. Two cluster
 // member rows written for the render show the members table with each member's listener summary. john.doe holds
-// LISTENER_CONTROL (ADMIN_ADV), so the Listeners box has the Services and ports dialog (plans/Runtime-Config.md §3.7), which
+// LISTENER_CONTROL (ADMIN_ADV), so the Listeners box has the Services and ports dialog (plans/archive/Runtime-Config.md §3.7), which
 // includes Conf › Services and ports: this is that screen's one html render in the suite, so its checks are here (the
 // services carried on a listener among them), with a change a guard refused kept in the session as its transition keeps
 // one (SSH turned off, the lockout already confirmed, refused for what depends on SSH). Its transition's rules are
@@ -177,7 +177,7 @@ feature("the System home shows the instance, its listeners or their absence, and
             reason: "spec: incident", persist: true, endNow: true, confirmLockout: true, confirmPublicHttp: false,
             confirmDependents: false, confirm: "confirmDependents", reasonCode: "dependents",
             message: "Turning SSH off ends what depends on it: the edge node's SSH tunnel. Confirm it to turn it off anyway"})
-        // two members of a cluster with what their listeners did at their last heartbeat (plans/Runtime-Config.md §3.6,
+        // two members of a cluster with what their listeners did at their last heartbeat (plans/archive/Runtime-Config.md §3.6,
         // RC10): the members table names each one's listeners, so one that missed a change made for all members stands out,
         // and the carried services not as shipped (RC11): SFTP turned off and MCP on on the second
         const members = [["SPEC_MEMBER_A", "HTTPS on 8443; SSH on 2222; SMTP on 2525"],
@@ -241,7 +241,7 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes("moqui_conf__ssh_server__access")
         page.output.includes('id="ServicesSubList_table"')
         page.output.includes("ssh-server@sftp-enabled")
-        // the services carried on the web listeners, each with its switch and its own control (plans/Runtime-Config.md
+        // the services carried on the web listeners, each with its switch and its own control (plans/archive/Runtime-Config.md
         // §3.8): DAV on by default, so Turn off…; the MCP server off by default, so Turn on
         page.output.includes("webapp-list/webapp[webroot]/endpoint[/notws]@enabled")
         page.output.includes("DAV: WebDAV, CalDAV and CardDAV (/dav)")

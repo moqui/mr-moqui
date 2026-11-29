@@ -1254,7 +1254,7 @@ async fn turn_for_xmpp_is_off_by_default_and_then_neither_advertised_nor_issued(
     assert!(ice.contains("turn.moqui.local"), "{ice}");
 }
 
-/// Settings the server takes while it runs (plans/Runtime-Config.md RC8) reach the next session, while an open one
+/// Settings the server takes while it runs (plans/archive/Runtime-Config.md RC8) reach the next session, while an open one
 /// keeps what it started with; the domain and the rooms' and uploads' domains stay the server's own.
 #[tokio::test]
 async fn settings_taken_while_running_reach_the_next_session_and_the_domain_stays() {

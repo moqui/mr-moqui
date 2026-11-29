@@ -25,7 +25,7 @@ fn an_endpoint_switch_is_true_false_or_dev_and_nothing_else() {
 }
 
 /// A value that is no switch is logged the first time a path has it, and not on each request after (a route reads the
-/// switch on each request, plans/Runtime-Config.md §3.8).
+/// switch on each request, plans/archive/Runtime-Config.md §3.8).
 #[test]
 fn a_value_that_is_no_switch_is_seen_once() {
     assert!(first_sight("/first-sight-test", "ture"));

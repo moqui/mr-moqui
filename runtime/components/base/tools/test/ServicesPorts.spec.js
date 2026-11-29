@@ -1,11 +1,11 @@
-// System › Conf › Services and ports (plans/Runtime-Config.md §3.7): the listeners switched from a screen, over
+// System › Conf › Services and ports (plans/archive/Runtime-Config.md §3.7): the listeners switched from a screen, over
 // org.moqui.admin.ListenerServices (whose rules are framework/test/AdminListeners.spec.js's and the Rust unit tests').
 // The setListener transition, as a holder of LISTENER_CONTROL: a switch (SIP, live since RC8) is kept and the answer's
 // notes come back as messages; without a recent sign-in it is refused with the reauth header the browser's form answers
 // with "Confirm it is you"; a lockout is not an error but the form again, with the confirmation the answer named kept for
 // the next render, and confirmed it goes through; a value the Change form showed and the user left as it was (its *Was)
 // is not sent, so it is not kept again; a service carried on a listener (DAV) is turned off with its listener and a reason
-// (plans/Runtime-Config.md §3.8); a change for every member of the cluster (allMembers, §3.6) applies here, where moqui test
+// (plans/archive/Runtime-Config.md §3.8); a change for every member of the cluster (allMembers, §3.6) applies here, where moqui test
 // runs no cluster, and is kept with a guard's refusal; on a member with others live the forms offer it and Turn on is a
 // dialog. A user without the permission is refused it with the same change. The screen is
 // rendered once across the suite, inside System Home's dialog, where its lists, controls and kept form are checked

@@ -13,7 +13,7 @@
  */
 
 //! A listener change for every member of the cluster, and the summary of this member's listeners its `ClusterMember`
-//! row carries (plans/Runtime-Config.md §3.6, RC10).
+//! row carries (plans/archive/Runtime-Config.md §3.6, RC10).
 //!
 //! **`allMembers`.** A change that asks for it ([`super::Change::all_members`]) is checked here as any change is (its
 //! values, the port check, the guards), then published on the cluster topic [`crate::notify::LISTENER_CHANGE`] before

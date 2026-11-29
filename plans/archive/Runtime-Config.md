@@ -1,5 +1,11 @@
 # Runtime Config: services and ports on and off while running
 
+> Archived 2026-11-28: built, RC0 to RC11 (RC0 to RC10 in one run, then the RC11 follow-ups), each phase reviewed and
+> committed. The live part is the guide [Run-Deploy](../../docs/Run-Deploy.md) (the listeners, Services and ports, the
+> operator socket commands, `allMembers`) and the attack-surface pages under `docs/security/`. What it left by design
+> or out of scope is in [Future-Plans](../Future-Plans.md#services-and-ports), and the checks not yet run are in
+> [Testing-Needed](../Testing-Needed.md#services-and-ports).
+
 Status 2026-11-28: RC0 to RC11 built, the plan complete: RC0 to RC10 in one run, then RC11, the follow-ups they left
 (§4 "RC11 follow-ups", RC11-a to RC11-d). Its open points were decided with the user on 2026-11-27 (§6). The review's
 corrections are in place below, and the implementation design is §8. Built: RC0 to RC10 (RC8-a, SMTP and the edge
@@ -44,13 +50,13 @@ Sections: [1 Rules](#1-rules) · [2 What is there now](#2-what-is-there-now) · 
 | Default open ports | HTTP 8080 on every address, HTTPS 8443 when `runtime/cert` has a pair (a dev instance makes one), cluster 8444 on every address, always. SSH is off (`port=""`, host 127.0.0.1) | `MoquiDefaultConf.xml`, `lib.rs` (`listen_address`), `tls.rs` (`plan`) |
 | Port check | Before the database opens every port is bound and released. HTTP, HTTPS, cluster and SSH are required (a busy one stops the boot); the rest are skipped when busy | `crates/moqui-host/src/port_check.rs` |
 | SSH access | Read once in `start`: password and public key always offered, keyboard-interactive (the login dialog) when `login-dialog` is true, which lets anyone reach the TUI sign-in. No setting turns password auth off or requires a key. Keys, passwords and the `SSH_*` permissions are checked per connection | `crates/moqui-host/src/ssh/server.rs` |
-| Cluster port | Bound whenever the process serves, whatever the transport and with no other member; a start without it fails ("http server has no cluster listener"). Members are `moqui.server.ClusterMember` rows; a new one is noticed at the next heartbeat (60 s by default) or the next cache-invalidating write. No event fires on a new row | `lib.rs`, `cluster_edge/listen.rs`, `crates/moqui-core/src/cluster/mod.rs`, [archive/Cluster.md](archive/Cluster.md) |
+| Cluster port | Bound whenever the process serves, whatever the transport and with no other member; a start without it fails ("http server has no cluster listener"). Members are `moqui.server.ClusterMember` rows; a new one is noticed at the next heartbeat (60 s by default) or the next cache-invalidating write. No event fires on a new row | `lib.rs`, `cluster_edge/listen.rs`, `crates/moqui-core/src/cluster/mod.rs`, [archive/Cluster.md](Cluster.md) |
 | System Home | The "Listeners and integrations" box lists `ec.factory.getStartupReport()` rows: what each listener did at startup. `StartupReport::record` replaces a row by name, so a later state can be recorded. Home has no write transition | `runtime/components/base/tools/screen/System/Home.xml`, `crates/moqui-core/src/startup.rs` |
 | Conf screens | Conf › Edit saves a file and reloads (ADMIN and the sealed `CONF_EDIT`); Conf › Changes lists what waits for a restart; Protocols › Server configuration is read only; 41 `InstanceSetting` rows say `restartRequired="Y"` | `System/Conf/*.xml`, `crates/moqui-devkit/src/deploy/conf_edit.rs`, `framework/data/AdminConfigurationData.xml` |
 | Ways in without a listener | The operator socket (seal commands only today; served by the seal gate, which the binary always runs) and SIGHUP (`systemctl reload`; its handler is registered inside `http::listen` and skipped when stdin is a terminal) | `crates/moqui-host/src/operator/`, `systemd/moqui.service` |
 | Boot failures | A failed bind of SSH, the cluster port, HTTP or HTTPS stops the boot; gRPC, SMTP, call media, TURN, SIP and XMPP record a state and the boot goes on | `lib.rs`, `http.rs` (`fail`) |
 | Closing | One `watch` stops every web loop. A listener's connections get `web-protection/connections@shutdown-timeout` (30 s) to finish. `/notws`, `/termws`, the call and XMPP websockets, SSE, A2A, MCP, the gateway and the edge and manage links close only on that process-wide signal | `http.rs` (`serve`), `notws.rs`, `termws.rs`, `llm/*` |
-| Related plans | [Sealed-Secrets](Sealed-Secrets.md) §3.9 "Less attack surface" and phase S12 (`moqui operator surface`, a test that every optional listener is off by default), §3.8 (refuse a public bind with no TLS), §3.12 and S15 (incident runbook) | not built |
+| Related plans | [Sealed-Secrets](../Sealed-Secrets.md) §3.9 "Less attack surface" and phase S12 (`moqui operator surface`, a test that every optional listener is off by default), §3.8 (refuse a public bind with no TLS), §3.12 and S15 (incident runbook) | not built |
 
 ## 3 Design
 
@@ -192,7 +198,7 @@ switched off, failed, a certificate there that does not load, or none.
 Turning HTTP on with a public bind and no proxy believed asks for a confirmation that names the risk (the dialog,
 the terminal and the operator socket), then starts, and stays under Needs attention while it is so. Set in the conf
 or the environment it starts with the same warning. Whether a boot refuses it is
-[Sealed-Secrets](Sealed-Secrets.md) §3.8's to decide.
+[Sealed-Secrets](../Sealed-Secrets.md) §3.8's to decide.
 
 ### 3.4 SSH
 
@@ -239,7 +245,7 @@ check treats the cluster port as optional in every mode (a busy port, at boot or
 on Home and a Needs attention item, and the boot goes on). Nothing may use a cluster port of 0 to mean "reached in
 process only" any more (RC0 moved the Cluster row from `record_web_listeners`, now gone, to the cluster entry). The startup report says "off: no other member" for a lone member. A forged `ClusterMember` row
 with copied fingerprints can make a member open the port; what it exposes is the mTLS handshake pinned to the shared
-certificate, as today (SEC-CLU-89 in [Security-Review-Low](archive/Security-Review-Low.md)).
+certificate, as today (SEC-CLU-89 in [Security-Review-Low](Security-Review-Low.md)).
 
 As built (RC6): "a cluster is detected" (`moqui_core::cluster::cluster_detected`, beside `has_live_peers`; the code is
 `cluster/membership.rs`) holds from a read of the member table that finds a live peer with this member's fingerprints
@@ -301,7 +307,7 @@ no other is, is refused unless `confirmLockout` is sent, and the message names t
 confirmed the same way, with `confirmPublicHttp`, §3.3):
 
 - `moqui operator listeners` and `moqui operator listener <name> on|off [--now]` over the operator socket, which
-  needs no network listener. `listeners` is the `moqui operator surface` of [Sealed-Secrets](Sealed-Secrets.md) S12.
+  needs no network listener. `listeners` is the `moqui operator surface` of [Sealed-Secrets](../Sealed-Secrets.md) S12.
 - Edit the conf or `runtime/.env` and reload (`systemctl reload`, SIGHUP), or restart.
 
 As built (RC4): a way in counts only where clients reach it (SSH not on loopback; HTTP and HTTPS not on loopback, or on
@@ -452,7 +458,7 @@ setting as waiting for a restart, since they are `Apply(Listeners)`.
 ### 3.8 Services carried on a listener
 
 Routes on the HTTP and HTTPS listeners are built once, so their switches wait for a restart: `endpoint[path]@enabled`
-(`/notws`, `/termws`, and, once [Agent Code](agent-code/README.md) P0 is merged, `/agentws` with its descriptor, whose
+(`/notws`, `/termws`, and, once [Agent Code](../agent-code/README.md) P0 is merged, `/agentws` with its descriptor, whose
 `enabled` also takes `dev`: on only on a dev instance), `dav-server@enabled`, the git server, `mcp@server-enabled`,
 `a2a@enabled`, `gateway@enabled`, `channels@webhooks-enabled`, `xmpp-server@websocket-enabled`, and the OTLP receiver.
 Each route stays mounted and checks its flag on each request, from state built from the conf and built again after a
@@ -539,10 +545,10 @@ group's hooks itself, so its turn-off signal fires at once. `KeyFirst` keeps the
 call; XMPP over WebSocket's switch reads by element path, with no selector parse; an endpoint value that is no switch is
 logged once by a lock-free hash of the pair (`web::endpoint::first_sight`). `set#Listener` takes `serviceValue`, one of a
 service's `onValues`: Agent Code's socket turns on as `true` or `dev`, `dev` by default on a dev instance
-(`onDefault`), and Services and ports offers both. Left as it is: Monitor › Settings shows the receiver's `body-limit`,
-`requests-per-minute` and `concurrent-requests` as from the conf rather than the default, since `MoquiDefaultConf.xml`
-now writes them and its on-disk reading (`live_settings::catalog::on_disk`) tells no file apart; the values are the
-defaults all the same.
+(`onDefault`), and Services and ports offers both. Monitor › Settings first showed the receiver's `body-limit`,
+`requests-per-minute` and `concurrent-requests` as from the conf, since `MoquiDefaultConf.xml` now writes them; the
+regression run's fix (commit 99e15ffa9) reads a value only `MoquiDefaultConf.xml` sets as the default
+(`conf_reload::view::Setters`), and one a later conf, `.env` or an environment name sets as from the conf.
 
 ### 3.9 Defaults
 
@@ -1147,7 +1153,7 @@ Listeners do not exist under `moqui test`, so their behavior is checked by Rust 
 | How "off" is written | An `enabled` attribute beside a written port; the old spellings refused | One spelling, and a switch that keeps the port |
 | Rebuild the router or check a flag | Check a flag per request (§3.8) | The router, guard and permits stay as built; a flag read is cheap |
 | A new permission or `CONF_EDIT` | `LISTENER_CONTROL`, sealed | A responder switches services without the right to edit the conf |
-| Detecting a cluster | The member table, read more often while alone | [archive/Cluster.md](archive/Cluster.md) rules out any discovery but the table; no extra database connection on a quiet single server |
+| Detecting a cluster | The member table, read more often while alone | [archive/Cluster.md](Cluster.md) rules out any discovery but the table; no extra database connection on a quiet single server |
 | A listener that cannot bind at boot | A Failed row on System Home and in Needs attention, and the boot goes on, for HTTP, HTTPS, SSH and the cluster port as for the others; each changes in the phase that makes it live (decided with the user, Nov 27) | §1's failure tolerance; the operator socket and SIGHUP stay as ways back |
 | How the work runs | RC0 to RC10 in one run, a commit per phase on master (decided with the user, Nov 27) | |
 | gRPC's switch | `grpc-listen-enabled`, beside the services' own `grpc-enabled` | A service can be served over HTTPS with port 4317 closed |
@@ -1165,7 +1171,7 @@ Listeners do not exist under `moqui test`, so their behavior is checked by Rust 
   keys, `instance@purpose`, worker pools).
 - Background loops with no port (mail polling, the scheduler, telemetry export); Monitor › Settings and the recovery
   ladder cover the ones that can change today.
-- The incident runbook itself ([Sealed-Secrets](Sealed-Secrets.md) §3.12, S15), which will name these switches.
+- The incident runbook itself ([Sealed-Secrets](../Sealed-Secrets.md) §3.12, S15), which will name these switches.
 
 ## 8 Implementation design
 

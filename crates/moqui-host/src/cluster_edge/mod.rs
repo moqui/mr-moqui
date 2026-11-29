@@ -19,7 +19,7 @@
 //! listener takes only peers that present the cluster certificate). `0` is ephemeral: the listener binds port 0
 //! and [`ClusterEdge::address`] is the address the kernel chose. The public HTTP and HTTPS listeners do not ask
 //! for a client certificate. The listener registry opens and closes the port as `cluster-member@listen` says
-//! (`crate::listeners`, plans/Runtime-Config.md §3.5): under `auto` only while there is another member.
+//! (`crate::listeners`, plans/archive/Runtime-Config.md §3.5): under `auto` only while there is another member.
 //!
 //! - **Protocols** (`cluster-member@protocol`, [`Protocol`]). On one port, TLS picks by ALPN: gRPC on HTTP/2
 //!   (`moqui.cluster.v1.Cluster`, [`grpc`]) or `POST /cluster/{topic}` on HTTP/1.1, the same messages and statuses.

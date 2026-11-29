@@ -248,7 +248,7 @@ fn slots_keep_a_share_per_source() {
 }
 
 /// Limits set while slots are held refuse the next take by the new limits, and the slots held past a lowered one stay
-/// until they are given back (a listener's settings applied while it runs, plans/Runtime-Config.md §3.4).
+/// until they are given back (a listener's settings applied while it runs, plans/archive/Runtime-Config.md §3.4).
 #[test]
 fn slots_take_new_limits_while_held() {
     let slots = SourceSlots::new(4, 2);

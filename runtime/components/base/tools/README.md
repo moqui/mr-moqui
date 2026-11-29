@@ -125,7 +125,7 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   conf file with `CONF_EDIT` (Edit, `Edit.qvue`, `EditTui.xml` in the terminal) and reloads it (Changes)
   ([docs/tools/Component-Deploy.md](../../../../docs/tools/Component-Deploy.md)). Its Logging and telemetry tab
   (`Logging.xml`) is Monitor › Settings mounted a second time. Its Services and ports tab (`ServicesPorts.xml`,
-  [plans/Runtime-Config.md](../../../../plans/Runtime-Config.md) §3.7) lists each listener from
+  [plans/archive/Runtime-Config.md](../../../../plans/archive/Runtime-Config.md) §3.7) lists each listener from
   `ListenerServices.get#Listeners` (state, address, since and why, connections, a pending or last error, the one the user is
   connected through), the settings behind each with where each value comes from, SSH's services with their own switches,
   and the changes people made since the start; a holder of the sealed `LISTENER_CONTROL` turns a listener on or off, moves

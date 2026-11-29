@@ -481,7 +481,7 @@ pub fn start_with_conf_files_and_links(
     )
 }
 
-/// The listeners a test's server keeps closed unless the test names them (plans/Runtime-Config.md §8.2), by
+/// The listeners a test's server keeps closed unless the test names them (plans/archive/Runtime-Config.md §8.2), by
 /// environment name and value: HTTPS, which the conf turns on at 8443, a port a running server holds, while a test
 /// binds HTTP on an address of its own; and SSH, which the conf turns on at 2222 on every address (§3.9), so parallel
 /// test servers would contend for it and each would open a port to the network.
@@ -493,13 +493,13 @@ pub const TEST_LISTENERS_OFF: [(&str, &str); 2] = [
     ("moqui_conf__ssh_server__enabled", "false"),
 ];
 
-/// The cluster port of a test's server, unless the test names `cluster-member@listen` (plans/Runtime-Config.md §8.2,
+/// The cluster port of a test's server, unless the test names `cluster-member@listen` (plans/archive/Runtime-Config.md §8.2,
 /// RC6): on, as before the switch, so a gate and the members a test starts beside it post to each other from their
 /// start rather than once one has noticed the other (`auto`, the default, opens it only while another member is live).
 /// The one test of `auto` names it (`it/cluster_port.rs`).
 pub const TEST_CLUSTER_LISTEN: (&str, &str) = ("moqui_conf__cluster_member__listen", "on");
 
-/// The address of a test's SSH server, unless the test names `ssh-server@host` (plans/Runtime-Config.md §3.9): loopback,
+/// The address of a test's SSH server, unless the test names `ssh-server@host` (plans/archive/Runtime-Config.md §3.9): loopback,
 /// as the conf's default was before it became every address, so a test that turns SSH on is reached at an address its
 /// client trusts as this machine's and opens no port to the network.
 pub const TEST_SSH_HOST: (&str, &str) = ("moqui_conf__ssh_server__host", "127.0.0.1");

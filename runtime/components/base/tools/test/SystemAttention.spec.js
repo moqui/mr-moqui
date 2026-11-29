@@ -5,12 +5,12 @@
 // call the service but holds no provider's permission. The second runs the service's script over readings, finds and
 // checks of its own, since a spec cannot fill a disk: a resource at warning is listed with its number, the resources
 // come first, the checks that are not ready follow by their state with a System place or none, and one item's failure
-// leaves the others. The listener items (plans/Runtime-Config.md §3.7) come from the same run, over a startup report
+// leaves the others. The listener items (plans/archive/Runtime-Config.md §3.7) come from the same run, over a startup report
 // and the answer of ListenerServices.get#Listeners of its own, since no listeners run under moqui test: one that
 // failed after a change is apart from the start's failures, plain HTTP in public with no proxy is a warning, and no
 // way in over the network is critical when a change while running left it so, not for a server that started that way
 // (the desktop node); where each way in reaches is get#Listeners' own (reachable, plainPublic: the listener guards'
-// rules), and each item links to Conf › Services and ports. The self-signed certificate (plans/Runtime-Config.md §3.3)
+// rules), and each item links to Conf › Services and ports. The self-signed certificate (plans/archive/Runtime-Config.md §3.3)
 // is a warning linked to Certificates while CertificateServices.get#SelfSignedCertificate says HTTPS serves it, and
 // nothing once it gave way.
 // Run: ./moq test tools --spec SystemAttention

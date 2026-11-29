@@ -16,7 +16,7 @@
 //! (`moqui_host::startup_report`). A subsystem records its state here instead of logging its own "started" or "not
 //! starting" line; its warnings and errors are still logged where they happen. The report is a factory extension, so
 //! the second factory after an empty-database load starts with an empty one. Each row carries the time it was recorded
-//! and, once the host's listener registry records a later state, what caused it (plans/Runtime-Config.md §3.1), so a
+//! and, once the host's listener registry records a later state, what caused it (plans/archive/Runtime-Config.md §3.1), so a
 //! row says the state now and not only the state at startup.
 //!
 //! Scripts read the same report as `ec.factory.getStartupReport()` ([`script_value`], plans/archive/Tools-Fancy.md
@@ -128,7 +128,7 @@ pub struct Entry {
     pub name: String,
     pub state: State,
     /// When this state was recorded ([`StartupReport::record`] stamps it), so a state recorded after startup reads as
-    /// the state now and since when (plans/Runtime-Config.md §3.1).
+    /// the state now and since when (plans/archive/Runtime-Config.md §3.1).
     pub since: jiff::Timestamp,
     /// What caused this state, when the listener registry set it ([`StartupReport::set_cause`]); none for a state its
     /// subsystem recorded on its own, and cleared by each new record.
@@ -376,7 +376,7 @@ pub fn integration(factory: &ExecutionContextFactory, name: impl Into<String>, s
 /// ([`crate::listeners::off_reason`]).
 pub fn listener(factory: &ExecutionContextFactory, name: impl Into<String>, state: State) {
     let name = name.into();
-    // an Off row says the boot's upgrade warning (plans/Runtime-Config.md §8.2; remove with it after one release)
+    // an Off row says the boot's upgrade warning (plans/archive/Runtime-Config.md §8.2; remove with it after one release)
     let state = match state {
         State::Off(reason) => State::Off(crate::listeners::off_reason(factory, &name, reason)),
         other => other,

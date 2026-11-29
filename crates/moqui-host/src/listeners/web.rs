@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The web listeners' entries (plans/Runtime-Config.md §3.3, §8.3, RC2): HTTP, HTTPS and gRPC, started in the web
+//! The web listeners' entries (plans/archive/Runtime-Config.md §3.3, §8.3, RC2): HTTP, HTTPS and gRPC, started in the web
 //! pass once `http::listen` has built the app ([`crate::http::WebContext`]), and live from then on: a change of their
 //! switches, ports or address starts, stops or binds them again while the server runs, and the process stop stops
 //! them together, first. Each reads the factory's running conf at each pass, so two servers in one process keep their
@@ -25,7 +25,7 @@
 //! with no new bind. gRPC opens while one of its services is on: the OTLP receiver's switches (`telemetry/receiver@enabled`,
 //! `@grpc-enabled`) are among its selectors, and its routes are mounted at each start whatever they say, each call
 //! reading them, so a change of them opens or closes the port only when OTLP is the one service on it
-//! (plans/Runtime-Config.md §3.8, RC9); the PASS authority's (`pass-authority@grpc-enabled`) is read once and waits for
+//! (plans/archive/Runtime-Config.md §3.8, RC9); the PASS authority's (`pass-authority@grpc-enabled`) is read once and waits for
 //! a restart.
 
 use std::net::{IpAddr, SocketAddr};
@@ -52,10 +52,10 @@ pub(crate) const GRPC: &str = moqui_core::listeners::GRPC_SWITCH.name;
 /// The row of a web listener of a node reached in process only.
 const IN_PROCESS: &str = "no port, reached in process only";
 
-/// What HTTPS's row says while it serves the self-signed certificate alone (plans/Runtime-Config.md §3.3).
+/// What HTTPS's row says while it serves the self-signed certificate alone (plans/archive/Runtime-Config.md §3.3).
 const SELF_SIGNED_NOTE: &str = "the self-signed certificate until one is installed or set up with ACME";
 
-/// The web listeners' switches, ports and address (plans/Runtime-Config.md §3.2), from
+/// The web listeners' switches, ports and address (plans/archive/Runtime-Config.md §3.2), from
 /// [`moqui_core::listeners::SWITCHES`]: the Off rows name the switches.
 const HTTP_ENABLED: &str = moqui_core::listeners::HTTP_SWITCH.enabled;
 const HTTP_PORT: &str = moqui_core::listeners::HTTP_SWITCH.ports[0];
@@ -240,7 +240,7 @@ pub(crate) struct WebRun {
 
 impl WebRun {
     /// Its stop's grace: `limits.shutdown` for the process stop, as before the registry, a live stop's own, or none
-    /// for "end connections now" (plans/Runtime-Config.md §8.3); a later "end connections now" cuts a grace short.
+    /// for "end connections now" (plans/archive/Runtime-Config.md §8.3); a later "end connections now" cuts a grace short.
     /// With the process's stop it has already begun.
     fn begin(&mut self, how: StopHow) {
         self.task.begin_stop(how);
@@ -341,7 +341,7 @@ impl Listener for Http {
 }
 
 /// How HTTPS serves, which changes in place: with a certificate of its own, with the self-signed one alone (every name
-/// gets it, plans/Runtime-Config.md §3.3), or with none, answering only ACME's challenges.
+/// gets it, plans/archive/Runtime-Config.md §3.3), or with none, answering only ACME's challenges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HttpsMode {
     Serving,
@@ -485,7 +485,7 @@ impl Listener for Https {
         let ip = web_ip(&ctx.boot.bind, holds, &settings[2]);
         let listen = crate::tls::Listen::of(&|name: &str| setting(ctx, &format!("webapp-list/webapp[webroot]@{name}")));
         // switched on (at boot or later), the self-signed certificate is made first when there is none, so this pass
-        // serves it (plans/Runtime-Config.md §3.3); switched off, none is made
+        // serves it (plans/archive/Runtime-Config.md §3.3); switched off, none is made
         web.https_switch(matches!(ip, Ok(Some(_))) && matches!(listen.port(), Ok(Some(_))));
         let acme_wanted = *crate::acme::Acme::of(ctx.factory).wanted().borrow();
         https_wanted(ip, &listen, web.serves(), acme_wanted)
@@ -547,7 +547,7 @@ impl Listener for Https {
 /// `grpc-insecure`). A change of any binds it again with its routes built anew. The OTLP receiver's routes are there
 /// always, each call reading its switches (`monitor::grpc::KeyFirst`), so they are not part of the bind: turning OTLP
 /// on or off opens or closes the port only when it is the one service on it, and never drops the PASS authority's
-/// clients (plans/Runtime-Config.md §3.8).
+/// clients (plans/archive/Runtime-Config.md §3.8).
 #[cfg(feature = "grpc")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GrpcBind {
@@ -559,7 +559,7 @@ pub(crate) struct GrpcBind {
 /// gRPC: the PASS authority's switch as the boot read it, which waits for a restart, and its TLS, which follows HTTPS's
 /// switch and a certificate but changes only with its own settings or that switch, so a certificate coming or going
 /// does not bind it again and drop its h2c clients. The self-signed certificate does not count: a gRPC client checks
-/// the certificate it is served, so gRPC stays h2c as it was with none (plans/Runtime-Config.md §3.3).
+/// the certificate it is served, so gRPC stays h2c as it was with none (plans/archive/Runtime-Config.md §3.3).
 #[cfg(feature = "grpc")]
 #[derive(Default)]
 pub(crate) struct Grpc {

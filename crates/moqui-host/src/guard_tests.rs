@@ -331,7 +331,7 @@ fn a_table_full_of_bans_drops_a_ban_for_a_new_client() {
     assert!(guard.metrics().contains("edge_untracked 0\n"), "{}", guard.metrics());
 }
 
-/// SSH through web protection (plans/Runtime-Config.md §3.9): its password sign-ins count toward the rate limits of a
+/// SSH through web protection (plans/archive/Runtime-Config.md §3.9): its password sign-ins count toward the rate limits of a
 /// POST of the web sign-in form (not a host's own, and not another path's), its refused ones toward `auth-failure`'s
 /// ban, and a banned or denied address is refused at accept and at each sign-in, while another address is not. They run
 /// with the web's per-client parts off (no trusted proxies, `enabled` empty), and only `enabled="false"` turns them

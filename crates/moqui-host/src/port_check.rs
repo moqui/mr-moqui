@@ -3,7 +3,7 @@
 //! holding it when this user can see it (`/proc` on Linux, `lsof` elsewhere).
 //!
 //! The same list names the listeners of the startup report (`crate::startup_report`). Every port is optional since the
-//! cluster port became so (plans/Runtime-Config.md §3.5, §6): a busy one is warned about and the start goes on. HTTP,
+//! cluster port became so (plans/archive/Runtime-Config.md §3.5, §6): a busy one is warned about and the start goes on. HTTP,
 //! HTTPS, SSH and the cluster port, live (§3.3, §3.4, §3.5), try their bind anyway when they open and record it Failed,
 //! naming the holder, and try it again while it fails; the rest (gRPC, SMTP, call media, TURN, SIP, XMPP, the edge
 //! tunnels) ask [`busy`] or [`busy_ports`] at the start and record it skipped instead of trying the port again (those
@@ -86,7 +86,7 @@ struct Holder {
 }
 
 /// The live listeners that try a port busy at the check anyway, recording it Failed and trying it again later
-/// (plans/Runtime-Config.md §3.3, §3.4, §3.5): not left out as skipped.
+/// (plans/archive/Runtime-Config.md §3.3, §3.4, §3.5): not left out as skipped.
 const TRIED_ANYWAY: [&str; 4] = ["HTTP", "HTTPS", "SSH", "Cluster"];
 
 /// The live listeners of several ports each opened on its own: one busy at the check leaves the others to open, and
@@ -94,7 +94,7 @@ const TRIED_ANYWAY: [&str; 4] = ["HTTP", "HTTPS", "SSH", "Cluster"];
 const PER_PORT: [&str; 2] = ["XMPP", "TURN"];
 
 /// The live listeners of several ports each opened on its own whose engine is the process's one, so a port that did
-/// not open is tried again only when the listener starts again (plans/Runtime-Config.md RC8): the SIP engine, left out
+/// not open is tried again only when the listener starts again (plans/archive/Runtime-Config.md RC8): the SIP engine, left out
 /// only when all its ports are busy, and call media, left out only when its media port is (its ICE-TCP port is
 /// optional).
 const PER_PORT_ONCE: [&str; 2] = ["Call media", "SIP"];
@@ -194,7 +194,7 @@ fn targets(bind: &ListenBind, conf: &MNode) -> Result<Vec<Target>, Error> {
             Err(err) => tracing::warn!("The HTTPS port is not checked: {err}"),
         }
     }
-    // the cluster port, live (plans/Runtime-Config.md §3.5): checked only under cluster-member@listen="on", the one
+    // the cluster port, live (plans/archive/Runtime-Config.md §3.5): checked only under cluster-member@listen="on", the one
     // mode that opens it at every start; under auto it opens once another member is live (a lone server would be
     // warned of a busy 8444 at every boot for a port it does not open), and a bind that fails then says so on its row
     if !matches!(bind, ListenBind::None) {
@@ -214,7 +214,7 @@ fn targets(bind: &ListenBind, conf: &MNode) -> Result<Vec<Target>, Error> {
             }
         }
     }
-    // SSH, live, is tried anyway as HTTP and HTTPS are (plans/Runtime-Config.md §3.4); a port that is not one is
+    // SSH, live, is tried anyway as HTTP and HTTPS are (plans/archive/Runtime-Config.md §3.4); a port that is not one is
     // left to its row
     #[cfg(feature = "ssh")]
     if let Ok(Some((host, port))) = crate::ssh::server::listen_target(conf) {
@@ -314,8 +314,8 @@ fn check(targets: &[Target]) -> Result<Vec<(&'static str, u16)>, Error> {
 }
 
 /// Bind `target` and let it go, as the start check does for each port: the pre-check of a listener turned on while the
-/// server runs (plans/Runtime-Config.md §3.6), with the busy port explained ([`explain`]). Port 0 is always free.
-// the listener services call it from RC4 on (plans/Runtime-Config.md §8.1)
+/// server runs (plans/archive/Runtime-Config.md §3.6), with the busy port explained ([`explain`]). Port 0 is always free.
+// the listener services call it from RC4 on (plans/archive/Runtime-Config.md §8.1)
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn check_one(target: &Target) -> Result<(), String> {
     if target.port == 0 {

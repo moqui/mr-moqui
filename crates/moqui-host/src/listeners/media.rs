@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Call media's entry (plans/Runtime-Config.md §3.1, §3.2, RC8), live: `media-server@enabled` starts and stops it while
+//! Call media's entry (plans/archive/Runtime-Config.md §3.1, §3.2, RC8), live: `media-server@enabled` starts and stops it while
 //! the server runs, and a change of its port, host, ICE-TCP port or public address starts it again ([`MediaConfig`]); it
 //! has nothing in place. Its driver's command channel is the process's one, so a new start never runs beside the old:
 //! every change stops the old node first ([`Listener::overlaps`] is always true), which ends its calls. An ICE-TCP port
@@ -45,7 +45,7 @@ use crate::rtc::{MediaConfig, MediaNode};
 /// The startup report's name, as [`moqui_core::listeners::SWITCHES`] has it.
 const NAME: &str = crate::rtc::LISTENER;
 
-/// Its switch and port (plans/Runtime-Config.md §3.2).
+/// Its switch and port (plans/archive/Runtime-Config.md §3.2).
 const ENABLED: &str = "media-server@enabled";
 const PORT: &str = "media-server@port";
 

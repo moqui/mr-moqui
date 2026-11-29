@@ -138,7 +138,7 @@ off, so captions already on then stop only with the call.
 
 ## Call media
 
-Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8, `listeners/media.rs`): turned off, or started again for a new port, address or public address, the node registers draining at once (no new call is placed on it), keeps its calls 5 seconds (none with "end connections now", and at the process stop), then closes its UDP and ICE-TCP sockets, removes its row and ends its calls (`expire#Calls`, `CerMediaNodeLost`). Its driver's command channel is one per process and cleared by the stop that owns it, so a frame for a stopped node is answered `noMedia`. `/callws` and the call frames on `/notws` stay mounted while it is off: a call's media may be on another member.
+Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8, `listeners/media.rs`): turned off, or started again for a new port, address or public address, the node registers draining at once (no new call is placed on it), keeps its calls 5 seconds (none with "end connections now", and at the process stop), then closes its UDP and ICE-TCP sockets, removes its row and ends its calls (`expire#Calls`, `CerMediaNodeLost`). Its driver's command channel is one per process and cleared by the stop that owns it, so a frame for a stopped node is answered `noMedia`. `/callws` and the call frames on `/notws` stay mounted while it is off: a call's media may be on another member.
 
 Cascading media nodes (`media-server@cascade-enabled`, off by default) add relay links between the media nodes of a call on the
 same UDP sockets: one str0m peer a room on each side, DTLS-SRTP like a browser leg, negotiated only by `rtc-signal`
@@ -153,7 +153,7 @@ source address. A connection that sends
 nothing for 30 seconds is closed. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. A port that
 did not bind as call media started is opened by the listener registry's retry once it is free, on the running node with
-the same limits ([Runtime-Config](../../plans/Runtime-Config.md) RC11-c).
+the same limits ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC11-c).
 
 A bound leg's `mute`, `hand`, `reaction` and `unpublish` call frames are sent to every other leg of the room as a new
 frame of only that frame's own fields (booleans, an emoji of at most 64 bytes, a short `mid` or `source`), with `from`
@@ -219,7 +219,7 @@ binds nothing), each listener on its setting that is not empty:
 default), and 443 on `media-server/turn-server@tls443-host` (empty by default). TLS uses the
 `runtime/cert` certificates. Relays are UDP sockets in `media-server/turn-server@relay-ports`. The listeners bind `media-server/turn-server@host`, which is
 `media-server@host` when empty. The URLs given to clients name `media-server/turn-server@public-host`, the media node's public address when
-empty. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): a change of its ports,
+empty. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8): a change of its ports,
 hosts, public host, relay range or secret starts a new server (beside the old one when no port collides, else after the
 old one stopped), whose URLs the media node registers and advertises as it starts; the old one's URLs go at once and its
 listeners, connections and relays close 5 seconds later (at once with "end connections now", and at the process stop),
@@ -270,7 +270,7 @@ The SIP engine (`crates/moqui-sip` on rsipstack, host `src/sip/`) runs beside a 
 `sip` feature (Maximal, Enterprise, Debug), and only while `sip-server@enabled` is true (off by default). Each listener is
 on while its port is not empty: `sip-server@port` (UDP and TCP on `sip-server@host`, 5060 by default),
 `sip-server@tls-port` (TLS on `sip-server@tls-host`, the `runtime/cert` certificates; empty by default). Each phone leg has a UDP RTP socket in
-`sip-server@rtp-ports` on `sip-server@rtp-host`. It starts and stops while the server runs ([Runtime-Config](../../plans/Runtime-Config.md)
+`sip-server@rtp-ports` on `sip-server@rtp-host`. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md)
 RC8, `listeners/sip.rs`), and with call media not running it is a Failed row and binds nothing: turned off, or started
 again for any changed setting (its user agent takes them all at its start), it registers draining (the voice services
 route no new call to it), refuses a new call with 503 and new dials, hangs its calls up 5 seconds later (at once with
@@ -481,7 +481,7 @@ The XMPP server (`crates/moqui-xmpp`, host `src/xmpp/`, [XMPP](../interfaces/XMP
 listens on every IPv4 address once XMPP is switched on. `xmpp-server@tls-host` is empty by default and then takes `xmpp-server@host`; an empty
 host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have 10 seconds. A connection with nothing read
 for 600 seconds is closed, and a write the client does not take for 60 seconds ends it. It starts and stops while the
-server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8, `listeners/xmpp.rs`): turned off, or started again for a
+server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8, `listeners/xmpp.rs`): turned off, or started again for a
 new domain, port or host, its client ports close at once, `/xmpp-websocket`, `/xmpp-upload/` and an edge node's tunnels
 stop reaching it (both routes answer 404 while it is off), and its sessions over every transport are told
 `system-shutdown` and end 5 seconds later, at once with "end connections now", and at the process stop; a TLS handshake

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What a listener's stop waits for on a plain thread (plans/Runtime-Config.md §3.1): its accept loops, each of which
+//! What a listener's stop waits for on a plain thread (plans/archive/Runtime-Config.md §3.1): its accept loops, each of which
 //! holds its port until it ends, and each connection it took until that ends. The listener registry waits for the ports
 //! to be let go before it binds the same port again ([`Held::released`]) and for the rest at the end of a pass
 //! ([`Held::finished`]). The SMTP listener's, the edge node's conf tunnel ports' and the XMPP server's (its two client

@@ -115,7 +115,7 @@ fn two_pairings_xmpp_domains_share_one_pair_of_ports_and_a_port_row_goes_to_its_
     let local = crate::common::start_with_conf_files(
         "edge-domains-local",
         None,
-        // only the direct TLS client port, as before the written 5222 (plans/Runtime-Config.md §3.2)
+        // only the direct TLS client port, as before the written 5222 (plans/archive/Runtime-Config.md §3.2)
         r#"<xmpp-server port=""/>"#,
         &[
             (

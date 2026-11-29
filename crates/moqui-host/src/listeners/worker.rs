@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `moqui-listeners` thread (plans/Runtime-Config.md §8.1): the passes asked for after the start. A conf hook may
+//! The `moqui-listeners` thread (plans/archive/Runtime-Config.md §8.1): the passes asked for after the start. A conf hook may
 //! fire on a thread that holds a transaction, and a service runs with an ExecutionContext entered, so hooks, signals
 //! and services only enqueue a request here; this thread merges what waits into one pass (the causes merged, the
 //! listeners to end at once joined, a deferred request held until it is due) and answers each request that asked.
@@ -57,7 +57,7 @@ struct Job {
 /// Queue `request` for a pass after `delay`, starting the worker on the first request. A boot or shutdown cause is
 /// answered with an error at once: the staged boot passes and the stops are the server's own, never the worker's. A
 /// listener it ends now whose stop is draining already (a pass turned it off with its grace) has its connections ended
-/// here, at once, without waiting for that pass (plans/Runtime-Config.md §3.1).
+/// here, at once, without waiting for that pass (plans/archive/Runtime-Config.md §3.1).
 pub(super) fn submit(inner: &Arc<Inner>, request: ReconcileRequest, delay: Duration) -> Receiver<Answer> {
     let (reply, answer) = mpsc::sync_channel(1);
     if matches!(request.cause, Cause::Boot | Cause::Shutdown) {

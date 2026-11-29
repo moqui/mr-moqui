@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The carried services' switches (plans/Runtime-Config.md §3.8): read from the running conf on each request, taken in
+//! The carried services' switches (plans/archive/Runtime-Config.md §3.8): read from the running conf on each request, taken in
 //! again by the conf-reload hook, a turn off firing the signal once; a long-lived handler's closing that ends on its
 //! listener or on its switch; a streamed response cut as the switch turns off; and a request in progress dropped.
 
@@ -122,7 +122,7 @@ fn mcp_is_off_while_the_llm_facade_started_off() {
 }
 
 /// An agent protocol's integration row follows its switch while the server runs, as the webhooks' does
-/// (plans/Runtime-Config.md RC9, RC11), so System Home says what is on now: A2A, off at the start, is on once its
+/// (plans/archive/Runtime-Config.md RC9, RC11), so System Home says what is on now: A2A, off at the start, is on once its
 /// switch is, and off again naming its switch. (The webhooks' switch is the dropped request's test's.)
 #[cfg(feature = "llm")]
 #[test]

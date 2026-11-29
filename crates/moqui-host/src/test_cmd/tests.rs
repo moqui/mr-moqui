@@ -589,7 +589,7 @@ fn a_live_agent_run_carries_only_the_llm_settings_of_the_dotenv() {
 }
 
 /// `--serve` keeps HTTPS and SSH, which the conf turns on, closed unless the user named the switch or a port of each
-/// (plans/Runtime-Config.md §3.9): a named port or switch leaves that listener to the conf.
+/// (plans/archive/Runtime-Config.md §3.9): a named port or switch leaves that listener to the conf.
 #[cfg(feature = "embedded-postgres")]
 #[test]
 fn serve_closes_https_and_ssh_unless_named() {
@@ -605,7 +605,7 @@ fn serve_closes_https_and_ssh_unless_named() {
     assert_eq!(serve::switches_to_close(&https_port), [ssh]);
 }
 
-/// `--serve` with SSH named on binds it on loopback unless the user named its host too (plans/Runtime-Config.md §3.9):
+/// `--serve` with SSH named on binds it on loopback unless the user named its host too (plans/archive/Runtime-Config.md §3.9):
 /// the conf's default is every address.
 #[cfg(feature = "embedded-postgres")]
 #[test]

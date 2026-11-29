@@ -33,7 +33,7 @@ use axum::Router;
 use crate::http::HttpState;
 
 /// Add `GET /assist/runs/{runId}/events` (SSE), `GET /assist/runs/{runId}/events.json` and `GET /assist/sandbox` (the
-/// Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/Runtime-Config.md §3.8: each mounted
+/// Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/archive/Runtime-Config.md §3.8: each mounted
 /// always, answering as an unknown path while it is off) the A2A server's `/a2a`, `/a2a/{*rest}` and
 /// `/.well-known/agent-card.json` ([`a2a`]), the MCP server's `/mcp` and its public documents ([`mcp`]), and the
 /// OpenAI-compatible gateway's `/llm/v1` and `/llm/v1/{*rest}` ([`gateway`]).

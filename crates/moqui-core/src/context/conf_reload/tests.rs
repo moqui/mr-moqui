@@ -375,7 +375,7 @@ fn counting(factory: &ExecutionContextFactory, group: Group) -> (Arc<AtomicUsize
 
 const RATE_LIMIT: &str = "webapp-list/webapp[webroot]/web-protection/rate-limit";
 
-/// A setting set while running takes effect as a reload does (plans/Runtime-Config.md §3.2): its group's hook runs,
+/// A setting set while running takes effect as a reload does (plans/archive/Runtime-Config.md §3.2): its group's hook runs,
 /// once, after the set has let go of its lock, so a hook may set the conf itself.
 #[test]
 fn a_set_runs_its_groups_hook_once_after_the_lock() {
@@ -416,7 +416,7 @@ fn a_set_runs_its_groups_hook_once_after_the_lock() {
 }
 
 /// A set that holds a group runs none of its hooks, and the other groups' as ever: the listener services apply their
-/// settings and then ask the listener registry for the one pass that applies them (plans/Runtime-Config.md §3.6).
+/// settings and then ask the listener registry for the one pass that applies them (plans/archive/Runtime-Config.md §3.6).
 #[test]
 fn a_set_holding_a_group_runs_the_other_groups_hooks_only() {
     let factory = factory(RUNNING);
@@ -530,7 +530,7 @@ fn set_many_runs_the_hook_once_and_one_refused_value_refuses_the_list() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("given twice"), "{err}");
-    // a renamed attribute is refused as the boot refuses it, naming what replaced it (plans/Runtime-Config.md §3.4)
+    // a renamed attribute is refused as the boot refuses it, naming what replaced it (plans/archive/Runtime-Config.md §3.4)
     let err = set_with(
         &factory,
         &[(limit.as_str(), Some("9")), ("ssh-server@login-dialog", Some("false"))],
@@ -595,7 +595,7 @@ fn a_restart_class_setting_is_reported_with_its_class_and_runs_no_hook() {
 }
 
 /// `.env` does not outrank the OS environment, so a persisted setting the environment names is kept as a process
-/// property, which does outrank it, in readers and in a reload, until the restart (plans/Runtime-Config.md §3.6).
+/// property, which does outrank it, in readers and in a reload, until the restart (plans/archive/Runtime-Config.md §3.6).
 #[test]
 fn a_setting_the_environment_names_is_kept_until_the_restart_and_holds_in_a_reload() {
     let conf = r#"<moqui-conf><rc1-env-set port="1"/></moqui-conf>"#;

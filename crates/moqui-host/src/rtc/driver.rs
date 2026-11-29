@@ -186,7 +186,7 @@ const SFU_GAUGES: [&str; 6] = [
 ];
 
 /// The factory's [`SfuGauges`], registered on its telemetry once: a media node started again while the server runs
-/// (plans/Runtime-Config.md RC8) copies into the same counters rather than register gauges again.
+/// (plans/archive/Runtime-Config.md RC8) copies into the same counters rather than register gauges again.
 struct SfuGaugesOf(Arc<SfuGauges>);
 
 impl SfuGauges {

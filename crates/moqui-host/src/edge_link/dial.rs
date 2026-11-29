@@ -16,7 +16,7 @@
 //! first) and then the down connection (this node the HTTP/2 server of [`LocalLink`] and its web app,
 //! [`super::down`]), keeps them alive with HTTP/2 PINGs and a Ping that measures the round trip, and dials again with a
 //! backoff when either drops. A Ping answer may carry the edge node's Hello again, when what it runs changed while the
-//! link is up (plans/Runtime-Config.md RC11-b): the link's status and the edge node's call rows follow it. A panic in
+//! link is up (plans/archive/Runtime-Config.md RC11-b): the link's status and the edge node's call rows follow it. A panic in
 //! one attempt is caught and logged, and the loop goes on (docs/dev/Practices-Rust.md §8).
 //!
 //! While the link is up the local node also serves the edge node's delegated calls and queued items (§5.2, as the user
@@ -219,11 +219,11 @@ pub(crate) struct Pinged {
     pub(crate) rtt: Duration,
     /// The edge cluster's members as the answer lists them (plans/Edge-Node2.md §4.6); empty when not told.
     pub(crate) members: Vec<EdgeMember>,
-    /// The edge node's Hello again, when it changed since this connection was told (plans/Runtime-Config.md RC11-b).
+    /// The edge node's Hello again, when it changed since this connection was told (plans/archive/Runtime-Config.md RC11-b).
     pub(crate) update: Option<EdgeUpdate>,
 }
 
-/// The edge node's Hello as a Ping answer told it again (plans/Runtime-Config.md RC11-b), with the pairing's TURN
+/// The edge node's Hello as a Ping answer told it again (plans/archive/Runtime-Config.md RC11-b), with the pairing's TURN
 /// secret (empty when its TURN is off). No `Debug`, and never logged: the secret is in it.
 pub(crate) struct EdgeUpdate {
     pub(crate) edge: EdgeInfo,
@@ -238,7 +238,7 @@ impl UpLink {
 
     /// A Ping that carries this member's state and cluster (plans/Edge-Node2.md §4.4): its round trip, the edge
     /// cluster's members as the answer lists them (§4.6), and the edge node's Hello when it changed
-    /// (plans/Runtime-Config.md RC11-b).
+    /// (plans/archive/Runtime-Config.md RC11-b).
     pub(crate) async fn ping_with(&self, status: Option<MemberStatus>) -> Result<Pinged, String> {
         let started = Instant::now();
         let mut client = self.client.clone();
@@ -1565,7 +1565,7 @@ async fn link_once(
     // the messages of calls whose media is on this edge member go over this link (moqui_core::edge::signal)
     let _route = SignalRoute::start(&config, &up);
     // each edge member is a media node and SIP node of its own: its rows and TURN secret from its own link
-    // (plans/Edge-Node2.md §4.6), following its Hello as its Pings tell it again (plans/Runtime-Config.md RC11-b)
+    // (plans/Edge-Node2.md §4.6), following its Hello as its Pings tell it again (plans/archive/Runtime-Config.md RC11-b)
     let media = MediaRows::start(&config, &up, &shared);
     // where the edge node takes this node's SSH clients, for its clone URLs (docs/interfaces/Git-Hosting.md)
     remember_ssh(&config, &up);
@@ -1665,7 +1665,7 @@ async fn link_once(
                 }
                 // a member that joined or left the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
                 cluster.take_list(pinged.members);
-                // the edge node's Hello again: what it runs changed while the link is up (plans/Runtime-Config.md
+                // the edge node's Hello again: what it runs changed while the link is up (plans/archive/Runtime-Config.md
                 // RC11-b)
                 if let Some(update) = pinged.update {
                     match update_fits(&up.edge, &update.edge) {
@@ -1684,7 +1684,7 @@ async fn link_once(
 }
 
 /// Whether a Ping's Hello (`update`) is of the edge member this link's Hello named (`link`), at a link version this
-/// node speaks: the same instance id and role, so it is taken (plans/Runtime-Config.md RC11-b); else why not.
+/// node speaks: the same instance id and role, so it is taken (plans/archive/Runtime-Config.md RC11-b); else why not.
 fn update_fits(link: &EdgeInfo, update: &EdgeInfo) -> Result<(), String> {
     if update.instance_id != link.instance_id {
         return Err(format!(
@@ -1704,7 +1704,7 @@ fn update_fits(link: &EdgeInfo, update: &EdgeInfo) -> Result<(), String> {
     Ok(())
 }
 
-/// Take a Ping's Hello of this link's edge member (plans/Runtime-Config.md RC11-b): a Configure's SIP realm since this
+/// Take a Ping's Hello of this link's edge member (plans/archive/Runtime-Config.md RC11-b): a Configure's SIP realm since this
 /// link's Hello stays over it ([`Dialer::note_configured`]), the link's status shows it (and so `start#Call` and the
 /// phones, which read the status), and the member's rows and TURN secret follow it ([`MediaRows::update`]).
 fn take_update(url: &str, shared: &Shared, media: &MediaRows, update: EdgeUpdate) {
@@ -1819,7 +1819,7 @@ impl Drop for SignalRoute {
 /// legs are all on the member its call chose, and a phone rings through the member its binding names. Only the
 /// replication sender of a clustered local node writes the rows (`keep_media_node`), so each edge member has one row,
 /// written from that local member's link to it. They follow the member's Hello as its Pings tell it again
-/// (plans/Runtime-Config.md RC11-b): one keeper for the whole link, never a second one whose writes could cross the
+/// (plans/archive/Runtime-Config.md RC11-b): one keeper for the whole link, never a second one whose writes could cross the
 /// first's. Dropped with the link.
 struct MediaRows {
     task: Option<tokio::task::JoinHandle<()>>,
@@ -1882,7 +1882,7 @@ impl MediaRows {
         }
     }
 
-    /// A Ping told the edge member's Hello again (plans/Runtime-Config.md RC11-b): its TURN secret is kept first (empty
+    /// A Ping told the edge member's Hello again (plans/archive/Runtime-Config.md RC11-b): its TURN secret is kept first (empty
     /// forgets it), so the credentials of URLs the new row names are signed with it, then the keeper writes or removes
     /// the rows the Hello calls for. Nothing on a front pairing.
     fn update(&self, edge: &EdgeInfo, turn_secret: &str) {
@@ -2004,7 +2004,7 @@ async fn write_rows(factory: Weak<ExecutionContextFactory>, row: EdgeInfo, rows:
 /// are the work link's ([`keep_fallbacks`]).
 ///
 /// Media and SIP are decided again at each turn from the member's Hello as `edge` has it now, which a Ping that told
-/// it again changes (plans/Runtime-Config.md RC11-b): turned on, the row is written at once; turned off, it is removed
+/// it again changes (plans/archive/Runtime-Config.md RC11-b): turned on, the row is written at once; turned off, it is removed
 /// once (SIP's while call media stays on is removed each turn, as the Hello calls for no SIP row). With both off the
 /// keeper waits for the Hello or the role to change rather than ending, once their removal was written: a removal that
 /// failed is tried again every `every`. `write` writes or removes the rows and answers whether both were kept, awaited

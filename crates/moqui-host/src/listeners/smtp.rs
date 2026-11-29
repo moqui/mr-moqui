@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The SMTP listener's entry (plans/Runtime-Config.md §3.1, §3.2, RC8), live: `smtp-server@enabled` starts and stops it
+//! The SMTP listener's entry (plans/archive/Runtime-Config.md §3.1, §3.2, RC8), live: `smtp-server@enabled` starts and stops it
 //! while the server runs, and a change of its address, its protocol or its STARTTLS certificate binds it again
 //! ([`SmtpBind`]: the certificate is read when it binds), while the rest of `smtp-server` (the allowed addresses, the
 //! hostname, internet mode, the authserv-id, the limits and timeouts, PROXY, the plus separator, spam fields, chunking,
@@ -42,7 +42,7 @@ use crate::smtp::{SmtpBind, SmtpConfig, SmtpServer};
 /// The startup report's name, as [`moqui_core::listeners::SWITCHES`] has it.
 const NAME: &str = crate::smtp::LISTENER;
 
-/// Its switch and port (plans/Runtime-Config.md §3.2).
+/// Its switch and port (plans/archive/Runtime-Config.md §3.2).
 const ENABLED: &str = "smtp-server@enabled";
 const PORT: &str = "smtp-server@listen-port";
 

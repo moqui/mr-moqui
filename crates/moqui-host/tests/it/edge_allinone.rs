@@ -1089,7 +1089,7 @@ fn claimed_items_are_refused_by_name_and_webhooks_go_by_owner() {
     let tunnel_port = crate::common::free_port().to_string();
     let starting = Server::spawn(
         "aio-own-server",
-        // STARTTLS alone, as before the written 5223, which would collide across tests (plans/Runtime-Config.md §3.2)
+        // STARTTLS alone, as before the written 5223, which would collide across tests (plans/archive/Runtime-Config.md §3.2)
         &format!(r#"{CONF}<xmpp-server tls-port=""/>"#),
         &[
             ("moqui_conf__channels__webhooks_enabled", "true"),

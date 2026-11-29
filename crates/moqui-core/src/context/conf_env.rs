@@ -207,7 +207,7 @@ pub fn apply_from(conf: &MNode, names: Vec<(String, String, Source)>) -> Vec<Ove
 }
 
 /// The environment names the boot's merge took into a factory's conf, each with its source and selector
-/// (plans/Runtime-Config.md §8.2): kept so that what set a value can be told later (the listeners' upgrade warning, where
+/// (plans/archive/Runtime-Config.md §8.2): kept so that what set a value can be told later (the listeners' upgrade warning, where
 /// each listener setting comes from), and what outranks a value [`super::conf_reload::set`] keeps.
 struct BootOverrides(Vec<Override>);
 
@@ -509,7 +509,7 @@ pub fn setting_or_property(name: &str) -> String {
     }
 }
 
-/// Whether a listener's switch (`http-listen-enabled`, plans/Runtime-Config.md §8.2) is on: `true`, trimmed and in any
+/// Whether a listener's switch (`http-listen-enabled`, plans/archive/Runtime-Config.md §8.2) is on: `true`, trimmed and in any
 /// case. Anything else, empty included, is off.
 #[must_use]
 pub fn switch_on(value: &str) -> bool {
@@ -605,7 +605,7 @@ pub fn declared_secret(selector: &str) -> bool {
 /// The conf attributes renamed away, each with the attribute that replaced it and a hint saying what to write there
 /// (empty when the value carries over): the gRPC listener's port and address moved to the webroot webapp beside the
 /// HTTP and HTTPS ports (`grpc-listen-port`, `grpc-listen-bind`), which every gRPC service shares, and the SSH login
-/// dialog's flag became one of the SSH access modes (plans/Runtime-Config.md §3.4). Nothing reads the old ones, so a
+/// dialog's flag became one of the SSH access modes (plans/archive/Runtime-Config.md §3.4). Nothing reads the old ones, so a
 /// conf that sets one is refused rather than silently ignored.
 pub const RETIRED_ATTRIBUTES: &[(&str, &str, &str)] = &[
     (
@@ -660,14 +660,14 @@ fn retired_attribute_message(retired: &str, replacement: &str, hint: &str) -> St
     )
 }
 
-/// A conf value retired while its attribute stays (plans/Runtime-Config.md §3.2): the attribute's selector, the values
+/// A conf value retired while its attribute stays (plans/archive/Runtime-Config.md §3.2): the attribute's selector, the values
 /// no longer read (trimmed and in lower case, `""` for empty), the attribute that replaced them, and a hint saying what
 /// to write.
 pub type RetiredValue = (&'static str, &'static [&'static str], &'static str, &'static str);
 
 /// The conf values retired, each refused by name wherever it is set: in a conf file, by its environment name
 /// ([`refuse_retired`]) or while running ([`super::conf_reload::set`]). The listeners' old spellings of "off" (a port of
-/// `off` or empty, plans/Runtime-Config.md §8.2) join it as each family gets its `enabled` switch.
+/// `off` or empty, plans/archive/Runtime-Config.md §8.2) join it as each family gets its `enabled` switch.
 pub const RETIRED_VALUES: &[RetiredValue] = &[
     (
         "webapp-list/webapp[webroot]@http-listen-port",

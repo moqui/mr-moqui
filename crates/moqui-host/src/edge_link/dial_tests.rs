@@ -109,7 +109,7 @@ fn edge_off() -> EdgeInfo {
     }
 }
 
-/// The edge member's rows follow its Hello as its Pings tell it again (plans/Runtime-Config.md RC11-b): with call
+/// The edge member's rows follow its Hello as its Pings tell it again (plans/archive/Runtime-Config.md RC11-b): with call
 /// media off at the link no live row (one removal, for a row an earlier link left); turned on, live rows every turn;
 /// SIP turned on later is written and stays; a Configure's realm stays over the Hello's; turned off, one removal and
 /// then nothing, while the keeper idles rather than ends.
@@ -214,7 +214,7 @@ async fn the_media_rows_follow_the_edge_nodes_hello_while_the_link_lasts() {
 }
 
 /// A Ping's Hello is taken only when it names the link's own edge member, by its instance id and role, at a link version
-/// this node speaks (plans/Runtime-Config.md RC11-b); one taken shows in the link's status with a Configure's realm
+/// this node speaks (plans/archive/Runtime-Config.md RC11-b); one taken shows in the link's status with a Configure's realm
 /// over it, and a front pairing's link keeps no row and no TURN secret.
 #[test]
 fn a_ping_update_naming_another_node_is_ignored() {
@@ -266,7 +266,7 @@ fn a_ping_update_naming_another_node_is_ignored() {
 }
 
 /// A removal that was not kept (the database away) is written again every turn while both rows stay off, and the
-/// keeper idles only once one was kept (plans/Runtime-Config.md RC11-b).
+/// keeper idles only once one was kept (plans/archive/Runtime-Config.md RC11-b).
 #[tokio::test]
 async fn a_removal_not_kept_is_written_again() {
     let writes: Writes = Arc::default();
@@ -288,7 +288,7 @@ async fn a_removal_not_kept_is_written_again() {
     keeper.abort();
 }
 
-/// A Ping's Hello reaches the edge member's TURN secret on a server's link (plans/Runtime-Config.md RC11-b): a TURN
+/// A Ping's Hello reaches the edge member's TURN secret on a server's link (plans/archive/Runtime-Config.md RC11-b): a TURN
 /// restart with the same URLs keeps the new secret for the member and the pairing, TURN off forgets it, and each update
 /// goes to the keeper's watch; a front pairing's link keeps none.
 #[test]

@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     for a confirmation that says what it does. The target is always the configuration's own: none is entered here. No
     setting is changed here, no file path is edited and nothing is restarted: the deployment's configuration stays the
     operator's. A protocol on a listener with a switch (its listenerName) links to System › Conf › Services and ports,
-    where that listener is turned on and off while the server runs (plans/Runtime-Config.md §3.7): beside System, and
+    where that listener is turned on and off while the server runs (plans/archive/Runtime-Config.md §3.7): beside System, and
     under a mount only where it has a servicesPorts route; a setting that applies while the server runs says so, so a
     live listener's (SSH's, SMTP's) shows no restart. Narrowed to one protocol by protocolKey. A readiness and support summary is
     linked where the mount has a route for one (supportSummary; template/AdminMount.js). Reading needs

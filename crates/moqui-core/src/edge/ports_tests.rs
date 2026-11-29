@@ -98,7 +98,7 @@ fn a_port_of_this_nodes_own_listeners_is_no_rows() {
         Some("webapp-list/webapp[webroot]@https-port"),
         "set or not, the usual port"
     );
-    // the web listeners' ports written in the conf (plans/Runtime-Config.md §3.2), and gRPC's usual one while unset
+    // the web listeners' ports written in the conf (plans/archive/Runtime-Config.md §3.2), and gRPC's usual one while unset
     assert_eq!(
         reserved(8443).as_deref(),
         Some("webapp-list/webapp[webroot]@https-listen-port")
@@ -114,7 +114,7 @@ fn a_port_of_this_nodes_own_listeners_is_no_rows() {
     // a usual port set elsewhere is free: SSH on 2200 leaves 22 to a paired Git host's row
     assert_eq!(reserved(2200).as_deref(), Some("ssh-server@port"));
     assert_eq!(reserved(22), None);
-    // as the default conf writes them now (plans/Runtime-Config.md §3.2): SSH's 2222 and SMTP's 2525 are taken; 22 is
+    // as the default conf writes them now (plans/archive/Runtime-Config.md §3.2): SSH's 2222 and SMTP's 2525 are taken; 22 is
     // free for a paired Git host, and 25, the mail port, stays this node's except on a front node
     let written = |name: &str| match name {
         "ssh-server@port" => "2222".to_string(),

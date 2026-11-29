@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Closing one web listener's connections (plans/Runtime-Config.md §3.3, §8.3, RC2-a). Each connection a listener
+//! Closing one web listener's connections (plans/archive/Runtime-Config.md §3.3, §8.3, RC2-a). Each connection a listener
 //! accepts carries the listener's name and its closing signal, which every request it carries has in its extensions
 //! as an [`OnListener`]. A handler that holds a connection open (a WebSocket, an event stream, a long wait) ends it on
 //! [`closing_of`]: its listener's signal, so a listener that stops ends its own sockets and leaves the others', or the
@@ -30,7 +30,7 @@ use super::HttpState;
 
 /// The listener a request came over: its name in the startup report (`HTTP`, `HTTPS`) and its closing signal, which
 /// turns true as it stops taking connections. It stays in the request's extensions, where the request's record of
-/// its listener is read from (`WebRequest::listener`, plans/Runtime-Config.md §3.6).
+/// its listener is read from (`WebRequest::listener`, plans/archive/Runtime-Config.md §3.6).
 #[derive(Clone, Debug)]
 pub(crate) struct OnListener {
     pub(crate) name: &'static str,
@@ -49,7 +49,7 @@ pub(crate) fn closing_of(
 }
 
 /// [`closing_of`] a handler's request, with the server's process-wide stop; on the route of a service carried on the
-/// listener (plans/Runtime-Config.md §3.8), also the turn off of that service's switch, whichever comes first
+/// listener (plans/archive/Runtime-Config.md §3.8), also the turn off of that service's switch, whichever comes first
 /// ([`super::carried::closing_with`]).
 pub(crate) struct Closing(pub(crate) watch::Receiver<bool>);
 
@@ -84,7 +84,7 @@ impl Grace {
 }
 
 /// A web listener's stop as its loop waits for it: when it comes and the grace it gives, and a later "end connections
-/// now" that cuts a grace already running short (plans/Runtime-Config.md §3.1: an operator who turned a listener off
+/// now" that cuts a grace already running short (plans/archive/Runtime-Config.md §3.1: an operator who turned a listener off
 /// with its grace may still end a download that does not finish).
 pub(crate) struct StopSignal {
     pub(crate) grace: std::pin::Pin<Box<dyn std::future::Future<Output = Grace> + Send>>,

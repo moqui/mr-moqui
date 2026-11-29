@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The comms listeners' switches as the code that serves them reads them (plans/Runtime-Config.md §3.2, §8.2): XMPP serves
+//! The comms listeners' switches as the code that serves them reads them (plans/archive/Runtime-Config.md §3.2, §8.2): XMPP serves
 //! this node's domain only while `xmpp-server@enabled` is true, so a domain alone no longer turns the server on, and every
 //! reader of "this node's XMPP domain" takes it from here.
 

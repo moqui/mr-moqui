@@ -12,12 +12,12 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Configuration › Services and ports (plans/Runtime-Config.md §3.7; guide docs/Run-Deploy.md, "Settings and the
+<!-- Configuration › Services and ports (plans/archive/Runtime-Config.md §3.7; guide docs/Run-Deploy.md, "Settings and the
     environment"): each listener of this server from org.moqui.admin.ListenerServices.get#Listeners, with its state, the
     address it is bound to, since when and why, its connections, a pending or last error, the one the user is connected
     through marked; the settings behind each with where each value comes from, the services carried on a listener with
     their own switches (SSH's, and the web listeners' routes: the sockets, DAV, git over HTTP, the CI runner REST, MCP,
-    A2A, the LLM gateway, the webhooks, XMPP over WebSocket and the OTLP receiver, plans/Runtime-Config.md §3.8), and the
+    A2A, the LLM gateway, the webhooks, XMPP over WebSocket and the OTLP receiver, plans/archive/Runtime-Config.md §3.8), and the
     changes people made since the server started. System Home's Services and ports dialog includes this screen (with
     share-scope, so its names are prefixed "services" and it links no sibling screen) and takes in setListener by
     transition-include: one definition.
@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     SSH's access (Change). Each service carried on a listener has Turn on or Turn off… (a reason, kept after a restart),
     which sends set#Listener its listener and service. On a member of a cluster with other members live
     (get#Listeners' clusterMembers), each of those forms has "On every member of the cluster" (allMembers,
-    plans/Runtime-Config.md §3.6), and Turn on is a small dialog with it rather than a link; the answer's notes say
+    plans/archive/Runtime-Config.md §3.6), and Turn on is a small dialog with it rather than a link; the answer's notes say
     whether it was published. setListener calls set#Listener, which checks ADMIN, the sealed
     LISTENER_CONTROL and a recent
     sign-in (refused, it sets X-Moqui-Reauth, so the browser's form asks "Confirm it is you" and sends again). A guarded
@@ -215,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (row) {
                 const CONFIRMS = {confirmLockout: L('Make the change though it leaves no way in over the network'),
                     confirmPublicHttp: L('Turn plain HTTP on at a public address anyway'),
-                    // SSH's edge tunnel or cluster transport, call media's SIP engine (plans/Runtime-Config.md RC8)
+                    // SSH's edge tunnel or cluster transport, call media's SIP engine (plans/archive/Runtime-Config.md RC8)
                     confirmDependents: row.name === 'SSH' ? L('Turn SSH off though something depends on it')
                         : L('Turn it off though something depends on it')}
                 const flag = value => value ? 'Y' : ''

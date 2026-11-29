@@ -25,7 +25,7 @@
 //! for 60 seconds. The sign-in is checked again each minute, so a logout closes the socket.
 //!
 //! The endpoint is `<endpoint path="/agentws" enabled="..."/>` of the webroot webapp: `true`, `false`, or `dev`
-//! (the default: on only on a dev instance), read on each request (`http::carried`, plans/Runtime-Config.md §3.8, which
+//! (the default: on only on a dev instance), read on each request (`http::carried`, plans/archive/Runtime-Config.md §3.8, which
 //! [`moqui_code::switched_on`] reads for the services too). While it is off the socket and the descriptor answer as a
 //! path the server does not know, and as it turns off the open sockets end.
 

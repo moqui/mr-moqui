@@ -196,7 +196,7 @@ fn a_front_node_has_the_front_set_only() {
     ] {
         properties.push((name, crate::common::free_port().to_string()));
     }
-    // their switches on too (plans/Runtime-Config.md §3.2): a front still starts none of the edge set
+    // their switches on too (plans/archive/Runtime-Config.md §3.2): a front still starts none of the edge set
     for name in [
         "moqui_conf__media_server__enabled",
         "moqui_conf__media_server__turn_server__enabled",

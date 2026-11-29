@@ -351,7 +351,7 @@ impl Drop for CleanSsh {
 }
 
 /// An SSH server that binds again while the server runs has this member's row rewritten with its new address, the
-/// base URL of `transport="ssh"`, and its host key (plans/Runtime-Config.md §3.4, RC3); nothing is written before the
+/// base URL of `transport="ssh"`, and its host key (plans/archive/Runtime-Config.md §3.4, RC3); nothing is written before the
 /// start, which writes the row itself.
 #[test]
 fn a_refreshed_member_names_its_new_ssh_address_and_host_key() {
@@ -761,7 +761,7 @@ impl crate::listeners::ListenerControl for OneListener {
 }
 
 /// Each heartbeat writes what this member's listeners are doing on its row, from its registry's published snapshot
-/// (plans/Runtime-Config.md §3.6, RC10): none where no listeners run in the process, and a row written again after
+/// (plans/archive/Runtime-Config.md §3.6, RC10): none where no listeners run in the process, and a row written again after
 /// peers deleted it keeps it. A start writes none, so a row a previous run left says nothing stale.
 #[test]
 fn a_heartbeat_writes_the_members_listener_summary() {
@@ -801,7 +801,7 @@ fn a_heartbeat_writes_the_members_listener_summary() {
 }
 
 /// The members of this member's own cluster, as a change made for every member counts them and its receiver checks the
-/// sender (plans/Runtime-Config.md §3.6): live rows of this member's material only, so another cluster's member on the
+/// sender (plans/archive/Runtime-Config.md §3.6): live rows of this member's material only, so another cluster's member on the
 /// same database is none, though every live row counts for `live_member_count`.
 #[test]
 fn a_live_cluster_member_is_one_of_this_members_material() {
@@ -1909,7 +1909,7 @@ fn a_heartbeat_in_the_future_is_not_live() {
 }
 
 /// A cluster is detected from a read that finds a live peer until one that finds no other member's row left
-/// (plans/Runtime-Config.md §3.5): rows whose heartbeats fell behind keep it as it was, so the cluster port does not
+/// (plans/archive/Runtime-Config.md §3.5): rows whose heartbeats fell behind keep it as it was, so the cluster port does not
 /// close under a peer that is late, nor open for rows of members long gone. A read that began before the last one
 /// applied is dropped.
 #[test]

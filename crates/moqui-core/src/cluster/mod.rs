@@ -41,7 +41,7 @@
 //! peers of the factory whose entity facade made it, so two factories in one process do not post for each other.
 //!
 //! Whether this member is in a cluster ([`cluster_detected`]), the hook the host's cluster port follows it by and the
-//! short checks between heartbeats are `membership` (plans/Runtime-Config.md §3.5).
+//! short checks between heartbeats are `membership` (plans/archive/Runtime-Config.md §3.5).
 
 mod direct;
 mod membership;
@@ -330,7 +330,7 @@ struct PeerCache {
     /// write is needed. The value is the gap's number, so a gap found while a clear was on its way is not forgotten.
     dirty: HashMap<String, u64>,
     gaps: u64,
-    /// A cluster is detected (plans/Runtime-Config.md §3.5): from a read that finds a live peer until one that finds no
+    /// A cluster is detected (plans/archive/Runtime-Config.md §3.5): from a read that finds a live peer until one that finds no
     /// other member's row left, which the heartbeats delete ten liveness windows after its last heartbeat
     /// (`membership::cluster_after`). A peer whose heartbeat falls behind for a while does not close the cluster port
     /// under it.
@@ -488,7 +488,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
     };
     write_member(&facade, &member)?;
     // a row a previous run of this member left says what its listeners did then: none until the first heartbeat
-    // (plans/Runtime-Config.md §3.6); a member table without the column is logged once and the start goes on
+    // (plans/archive/Runtime-Config.md §3.6); a member table without the column is logged once and the start goes on
     if let Err(err) = write_summary(&facade, &instance_id, None) {
         warn_summary_once(&ClusterState::of(factory), &instance_id, &err);
     }
@@ -512,7 +512,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
     }
     facade.with_slot(ClusterLink::default, |link| link.0 = Arc::downgrade(&state));
     // whether this member starts in a cluster, read once now that its row is written, so the cluster port opens in the
-    // boot's pass before the server reports ready (plans/Runtime-Config.md §3.5); the fan-out's list waits for the
+    // boot's pass before the server reports ready (plans/archive/Runtime-Config.md §3.5); the fan-out's list waits for the
     // first send as before
     membership::detect_cluster(&state, factory, &facade);
     install_heartbeat(factory);
@@ -540,7 +540,7 @@ pub(crate) fn wait_for_sends(factory: &ExecutionContextFactory, timeout: Duratio
 }
 
 /// Clear the named entity's one-cache for `entity-cache-invalidate`, or hand a `listener-change` to this member's
-/// listeners (`crate::listeners::receive`, which applies it on a thread of its own, plans/Runtime-Config.md §3.6), then
+/// listeners (`crate::listeners::receive`, which applies it on a thread of its own, plans/archive/Runtime-Config.md §3.6), then
 /// publish `message` on this process's bus. It is not posted onward: only [`publish`] fans out.
 ///
 /// A listener change is taken by the factory that received it, whose fan-out `facade` is linked to, not by a
@@ -683,7 +683,7 @@ fn live_cluster_members(factory: &ExecutionContextFactory, facade: &EntityFacade
 
 /// How many members this factory's cluster has, live by their rows and of this member's material (another cluster's
 /// rows on the same database are not counted), this one among them: those a change for every member is published to
-/// (plans/Runtime-Config.md §3.6).
+/// (plans/archive/Runtime-Config.md §3.6).
 ///
 /// # Errors
 ///
@@ -694,7 +694,7 @@ pub fn live_cluster_member_count(factory: &ExecutionContextFactory, facade: &Ent
 
 /// Whether `instance_id` is a live member of this factory's own cluster: its heartbeat within the window and its row of
 /// this member's material, so a member of another cluster on the same database is not one. What a member checks before
-/// it takes a change made for every member (plans/Runtime-Config.md §3.6).
+/// it takes a change made for every member (plans/archive/Runtime-Config.md §3.6).
 ///
 /// # Errors
 ///
@@ -985,7 +985,7 @@ pub fn set_edge_member_key(factory: &ExecutionContextFactory, fingerprint: &str)
 }
 
 /// Write this member's row again with its base URL and SSH host key as they are now: the host calls it after its SSH
-/// server starts or binds again while the server runs (plans/Runtime-Config.md §3.4), since with `transport="ssh"` the
+/// server starts or binds again while the server runs (plans/archive/Runtime-Config.md §3.4), since with `transport="ssh"` the
 /// base URL defaults to that server's address ([`SSH_ADDRESS_PROPERTY`]) and peers pin its host key
 /// ([`SSH_FINGERPRINT_PROPERTY`]), and after its cluster port starts (§3.5), whose port the default base URL names.
 /// Nothing before [`start`] has written the row, which reads them itself; nothing when neither changed. A base URL that
@@ -1221,7 +1221,7 @@ fn ssh_key_differs(members: &[LoadedMember], instance_id: &str, ours: &str, now:
 }
 
 /// Start the heartbeat thread: [`heartbeat`] every scheduler interval, and between, a short check every
-/// `cluster-member@lone-check-seconds` (`membership::short_check`, plans/Runtime-Config.md §3.5), which reads the member
+/// `cluster-member@lone-check-seconds` (`membership::short_check`, plans/archive/Runtime-Config.md §3.5), which reads the member
 /// table while this member is alone under `cluster-member@listen="auto"` and sends a peer marked as having missed
 /// messages its clear, and else does nothing. It runs on a thread of its own, not as a scheduler hook, so a long job pass or maintenance hook does not hold it past the liveness
 /// window and drop this member out of its peers' fan-out (`plans/archive/High-Level-Review.md` HL-020). Pools with no
@@ -1290,7 +1290,7 @@ pub fn heartbeat(factory: &ExecutionContextFactory) {
     // The database's clock, so members whose clocks differ still see each other as live.
     let now = db_now(&facade);
     // what its listeners are doing, from the registry's published snapshot (no port is probed), written in the update
-    // the heartbeat makes anyway, so a member that missed a change is seen on System Home (plans/Runtime-Config.md
+    // the heartbeat makes anyway, so a member that missed a change is seen on System Home (plans/archive/Runtime-Config.md
     // §3.6); a rewrite of the row leaves the column alone. A member table without the column (a datasource that adds
     // none) is logged once, and the heartbeat goes on without it.
     let summary = crate::listeners::summary(factory);

@@ -1730,7 +1730,7 @@ fn a_contact_naming_a_stream_transport_over_udp_is_refused() {
     assert!(contact_transport_differs(&request("sip:p@10.0.0.1;transport=tls")));
 }
 
-/// Each listener binds on its own (plans/Runtime-Config.md RC8): a UDP port another socket holds is named in `failed`
+/// Each listener binds on its own (plans/archive/Runtime-Config.md RC8): a UDP port another socket holds is named in `failed`
 /// and the TCP listener serves; with nothing else set, the start fails naming it.
 #[tokio::test]
 async fn a_listener_that_does_not_bind_leaves_the_others_and_none_fails_the_start() {
@@ -1772,7 +1772,7 @@ async fn a_listener_that_does_not_bind_leaves_the_others_and_none_fails_the_star
     );
 }
 
-/// A busy TCP port is named at the start (plans/Runtime-Config.md RC8), as a busy UDP port is: rsipstack would bind it
+/// A busy TCP port is named at the start (plans/archive/Runtime-Config.md RC8), as a busy UDP port is: rsipstack would bind it
 /// only when it serves it and log the failure, leaving a listener that never listens.
 #[tokio::test]
 async fn a_busy_tcp_port_is_named_and_the_udp_listener_serves() {
@@ -1815,7 +1815,7 @@ async fn read_answer(stream: &mut tokio::net::TcpStream) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
-/// A listener that did not bind opens later on the running endpoint (plans/Runtime-Config.md RC11-d): beside UDP, a
+/// A listener that did not bind opens later on the running endpoint (plans/archive/Runtime-Config.md RC11-d): beside UDP, a
 /// TCP port another socket held; a trunk registered over UDP. Once the port is let go, `open_missing` opens it and none
 /// is left failing; it answers the trunk's OPTIONS over TCP, and the trunk's registration goes on with no new REGISTER.
 #[tokio::test]
@@ -1894,7 +1894,7 @@ async fn a_listener_that_did_not_bind_opens_later_and_the_trunk_stays_registered
     ua.shutdown();
 }
 
-/// A UDP listener opened later is listed ahead of the TCP one that opened at the start (plans/Runtime-Config.md RC11-d),
+/// A UDP listener opened later is listed ahead of the TCP one that opened at the start (plans/archive/Runtime-Config.md RC11-d),
 /// as both are when they open together: rsipstack takes the first listener for the Via of an INVITE over UDP.
 #[tokio::test]
 async fn a_udp_listener_opened_later_is_listed_ahead_of_tcp() {
@@ -1991,7 +1991,7 @@ fn closed_at_the_deadline(open: Option<Duration>) -> bool {
     open.is_some_and(|open| open >= Duration::from_millis(800))
 }
 
-/// SEC-COM-26 on listeners opened later (plans/Runtime-Config.md RC11-d): a TCP listener whose port was busy at the start
+/// SEC-COM-26 on listeners opened later (plans/archive/Runtime-Config.md RC11-d): a TCP listener whose port was busy at the start
 /// and a TLS listener given later (its certificate added since the start) count as listeners, so a connection to one on
 /// which nothing authenticates, TLS with its handshake done, is closed at `sip-server/limits@unauthenticated-seconds`,
 /// as on one opened at the start.
@@ -2058,7 +2058,7 @@ async fn an_unauthenticated_tls_connection_is_closed_after_its_deadline() {
     ua.shutdown();
 }
 
-/// Trunks let go as the engine is turned off while the server runs (plans/Runtime-Config.md RC8): a registered trunk's
+/// Trunks let go as the engine is turned off while the server runs (plans/archive/Runtime-Config.md RC8): a registered trunk's
 /// registration is removed with a REGISTER of Expires 0, answered before the wait ends, and reported unregistered.
 #[tokio::test]
 async fn trunks_let_go_are_unregistered_within_the_wait() {

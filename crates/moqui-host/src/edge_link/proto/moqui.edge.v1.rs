@@ -207,7 +207,7 @@ pub struct PingReply {
     #[prost(message, repeated, tag = "2")]
     pub edge_members: ::prost::alloc::vec::Vec<EdgeMember>,
     /// On an up connection, the edge node's Hello as it is now, when it differs from what this connection was last told
-    /// (its media, TURN, SIP, mail and XMPP turned on or off while the link is up, plans/Runtime-Config.md RC11-b), with
+    /// (its media, TURN, SIP, mail and XMPP turned on or off while the link is up, plans/archive/Runtime-Config.md RC11-b), with
     /// the pairing's SIP realm as in HelloReply; unset when nothing changed. The local node takes it only when it names
     /// the same node and role.
     #[prost(message, optional, tag = "3")]

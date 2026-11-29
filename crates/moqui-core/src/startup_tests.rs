@@ -27,7 +27,7 @@ fn a_second_record_replaces_the_first_and_order_is_kept() {
     assert_eq!(entries[1].state, State::on("postgres"));
 }
 
-/// The registry sets the cause after it records a state (plans/Runtime-Config.md §3.1); the next record, by the
+/// The registry sets the cause after it records a state (plans/archive/Runtime-Config.md §3.1); the next record, by the
 /// registry or a subsystem, stamps a new time and starts with no cause.
 #[test]
 fn a_record_stamps_its_time_and_set_cause_names_why() {

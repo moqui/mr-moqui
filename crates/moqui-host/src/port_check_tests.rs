@@ -226,7 +226,7 @@ fn disabling_http_preserves_the_web_bind_address_and_explicit_test_ports() {
 }
 
 /// The HTTP listener binds its own written port when its switch is on, and no longer follows http-port, the port of the
-/// URLs the server writes (plans/Runtime-Config.md §3.2); an empty or "off" port is not one.
+/// URLs the server writes (plans/archive/Runtime-Config.md §3.2); an empty or "off" port is not one.
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 #[test]
 fn http_listens_on_its_own_port_when_its_switch_is_on() {
@@ -251,7 +251,7 @@ fn http_listens_on_its_own_port_when_its_switch_is_on() {
     }
 }
 
-/// The cluster port is optional and tried anyway when it opens, as HTTP is (plans/Runtime-Config.md §3.5, §6): checked
+/// The cluster port is optional and tried anyway when it opens, as HTTP is (plans/archive/Runtime-Config.md §3.5, §6): checked
 /// only under `on`, which opens it at every start, not under `auto` (which opens it once another member is live, so a
 /// lone server is not warned of a busy port it does not open) nor `off`, nor on a node reached in process only; a port
 /// or address that is not one is left to its row.

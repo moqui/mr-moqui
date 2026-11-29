@@ -181,7 +181,7 @@ message PingReply {
   // joins or leaves is seen within a Ping; empty when not told.
   repeated EdgeMember edge_members = 2;
   // On an up connection, the edge node's Hello as it is now, when it differs from what this connection was last told
-  // (its media, TURN, SIP, mail and XMPP turned on or off while the link is up, plans/Runtime-Config.md RC11-b), with
+  // (its media, TURN, SIP, mail and XMPP turned on or off while the link is up, plans/archive/Runtime-Config.md RC11-b), with
   // the pairing's SIP realm as in HelloReply; unset when nothing changed. The local node takes it only when it names
   // the same node and role.
   Hello hello = 3;

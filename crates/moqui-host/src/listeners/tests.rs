@@ -499,7 +499,7 @@ fn off_while_running_stops_with_the_grace() {
     );
 }
 
-/// On but lacking something it needs (plans/Runtime-Config.md §3.2): what runs stops with the grace and the row is
+/// On but lacking something it needs (plans/archive/Runtime-Config.md §3.2): what runs stops with the grace and the row is
 /// Failed naming it, the listener counts as failed (a retry pass is asked), and once the conf has it a pass starts it.
 #[test]
 fn on_but_lacking_a_setting_stops_and_is_failed() {
@@ -629,7 +629,7 @@ fn a_run_with_part_of_its_bind_is_started_again_until_all_of_it_runs() {
 }
 
 /// A pass that leaves an entry failing on a port a later entry of the same pass lets go (an all-in-one node's XMPP port
-/// the edge tunnels held until their turn, plans/Runtime-Config.md RC11-c) asks for one more pass at once, which starts
+/// the edge tunnels held until their turn, plans/archive/Runtime-Config.md RC11-c) asks for one more pass at once, which starts
 /// it, rather than the 30-second retry; once it runs, nothing asks for another.
 #[test]
 fn a_port_a_later_entry_lets_go_is_taken_by_one_follow_up_pass() {
@@ -828,7 +828,7 @@ fn the_stops_of_a_pass_wait_together() {
 }
 
 /// "End connections now" asked of a listener ends at once the connections of one that runs on it (SIP and TURN on call
-/// media, plans/Runtime-Config.md RC8) as it stops in the same pass; another listener keeps its grace.
+/// media, plans/archive/Runtime-Config.md RC8) as it stops in the same pass; another listener keeps its grace.
 #[test]
 fn ending_a_listener_now_ends_what_runs_on_it_now() {
     let log = log();
@@ -1063,7 +1063,7 @@ fn a_failed_new_bind_still_applies_the_in_place_settings() {
 }
 
 /// "End connections now" asked while a listener drains its grace after a pass turned it off ends them at once, not
-/// after the pass, whose lock it does not wait for (plans/Runtime-Config.md §3.1).
+/// after the pass, whose lock it does not wait for (plans/archive/Runtime-Config.md §3.1).
 #[test]
 fn ending_now_cuts_short_a_stop_already_draining() {
     let log = log();
@@ -1104,7 +1104,7 @@ fn ending_now_cuts_short_a_stop_already_draining() {
 }
 
 /// "End connections now" asked of a listener while it and one that runs on it drain (call media and SIP,
-/// plans/Runtime-Config.md RC8) ends both at once, as the pass that turned them off had begun their graces.
+/// plans/archive/Runtime-Config.md RC8) ends both at once, as the pass that turned them off had begun their graces.
 #[test]
 fn ending_now_a_listener_draining_ends_what_runs_on_it_too() {
     let log = log();
@@ -1731,7 +1731,7 @@ fn a_request_queued_from_inside_a_pass_runs_after_it() {
     registry.close();
 }
 
-/// The services' port check (plans/Runtime-Config.md §3.6): busy where the listener would bind, the host given or else
+/// The services' port check (plans/archive/Runtime-Config.md §3.6): busy where the listener would bind, the host given or else
 /// its conf's (SSH's 127.0.0.1 when empty), with the start check's explanation; free once let go.
 #[test]
 fn the_control_checks_a_port_where_the_listener_would_bind() {
@@ -1798,7 +1798,7 @@ fn the_control_reconciles_through_the_worker_and_a_deferred_request_waits() {
     );
 }
 
-/// The conf's `listeners` hook only queues a pass on the worker (plans/Runtime-Config.md §8.2): it returns while a pass
+/// The conf's `listeners` hook only queues a pass on the worker (plans/archive/Runtime-Config.md §8.2): it returns while a pass
 /// holds the registry's lock, and the pass it queued runs once the lock is free, with the cause of what ran the hook (a
 /// reload, or the selectors a set changed). A registry installed on the factory later takes the hook over.
 #[test]
@@ -2018,7 +2018,7 @@ fn a_registry_dropped_unclosed_drops_what_runs_last_added_first() {
     assert_eq!(taken(&log), ["drop B 2", "drop A 1"]);
 }
 
-/// A boot entry changes in a pass exactly when the conf reload applies its settings there (plans/Runtime-Config.md §8.1,
+/// A boot entry changes in a pass exactly when the conf reload applies its settings there (plans/archive/Runtime-Config.md §8.1,
 /// §8.2): every selector of a live entry is `Apply(Group::Listeners)` in the conf schema, and none of one that waits for a
 /// restart is. A phase that makes one live changes both together (the web listeners in RC2, SSH in RC3, the cluster
 /// port in RC6).

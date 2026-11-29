@@ -51,7 +51,7 @@ fn on_with(more: &[(&'static str, &'static str)]) -> (TurnBind, TurnLive) {
     }
 }
 
-/// Off while the switch is off; on with call media not running it is Failed naming that (plans/Runtime-Config.md §3.2),
+/// Off while the switch is off; on with call media not running it is Failed naming that (plans/archive/Runtime-Config.md §3.2),
 /// since it relays to call media and only call media advertises it; on with call media, its server.
 #[test]
 fn the_switch_decides_and_it_needs_call_media() {
@@ -160,7 +160,7 @@ fn its_row_names_its_urls_and_what_did_not_open() {
     );
 }
 
-/// A public host that is a name is read as written at each pass, never looked up there (plans/Runtime-Config.md RC8):
+/// A public host that is a name is read as written at each pass, never looked up there (plans/archive/Runtime-Config.md RC8):
 /// two passes give the same bind whatever it resolves to between them, so a lookup that answers another address, or
 /// none, starts no new server and holds no pass on the resolver.
 #[test]

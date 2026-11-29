@@ -304,7 +304,7 @@ pub(crate) struct Start {
     pub listener: Origin,
 }
 
-/// The listener a terminal session's calls came over, which they say (plans/Runtime-Config.md §3.6): `SSH` over the
+/// The listener a terminal session's calls came over, which they say (plans/archive/Runtime-Config.md §3.6): `SSH` over the
 /// SSH server, a browser terminal's upgrade request's; a kept session's is that of the page attached to it now, set
 /// again at each attach. Shared by the session and its link, which reads it at each call.
 #[derive(Clone, Debug, Default)]

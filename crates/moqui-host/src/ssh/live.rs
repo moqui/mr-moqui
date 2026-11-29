@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The SSH server's settings that apply while it runs (plans/Runtime-Config.md §3.4, §8.4): who may connect
+//! The SSH server's settings that apply while it runs (plans/archive/Runtime-Config.md §3.4, §8.4): who may connect
 //! (`ssh-server@access`), the session limits, git's two settings, SFTP to the drives and the four sub-service flags.
 //! The listener registry reads them from the running conf at each pass and the server keeps them where each new
 //! connection, login and channel reads them ([`SshLive`]); a change needs no new bind. What each access mode offers and
@@ -20,7 +20,7 @@
 
 use russh::MethodKind;
 
-/// `ssh-server@access`: who may connect (plans/Runtime-Config.md §3.4).
+/// `ssh-server@access`: who may connect (plans/archive/Runtime-Config.md §3.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Access {
     /// Anyone: a client with no key or password is let in for the terminal client's sign-in dialog, within
@@ -126,7 +126,7 @@ impl Default for SshLimits {
     }
 }
 
-/// The SSH server's settings applied in place (plans/Runtime-Config.md §8.4): each new connection takes the access
+/// The SSH server's settings applied in place (plans/archive/Runtime-Config.md §8.4): each new connection takes the access
 /// mode it sees at accept, each login and channel reads the rest when it asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshLive {

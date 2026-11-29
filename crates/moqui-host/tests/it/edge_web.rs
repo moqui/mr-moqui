@@ -823,7 +823,7 @@ fn accepts(port: u16) -> bool {
     .is_ok()
 }
 
-/// The edge node's conf tunnel ports open, close and move while it runs (plans/Runtime-Config.md RC8), each port a
+/// The edge node's conf tunnel ports open, close and move while it runs (plans/archive/Runtime-Config.md RC8), each port a
 /// switch of its own: turning the XMPP port on leaves the SSH port bound as it was (a port of the kernel's choosing
 /// would move had it been bound again), turning SSH off closes only its port, both off is the row's off state, and SSH
 /// turned on again at a port listens there. A connection on a port another change takes over stays open, and a port

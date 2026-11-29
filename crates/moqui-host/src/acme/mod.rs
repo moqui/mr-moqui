@@ -34,7 +34,7 @@
 //! certificate gets no HTTPS). Once a name is set up here, the listener starts ([`Acme::want`], `crate::http`'s late
 //! bind): it answers `acme-tls/1` for a name with a challenge open and refuses every other handshake until a certificate
 //! is there. An instance that is not a dev one has a certificate from its first start, the self-signed one it makes
-//! (plans/Runtime-Config.md §3.3), so its listener serves from the start, answers the challenges the same way, and
+//! (plans/archive/Runtime-Config.md §3.3), so its listener serves from the start, answers the challenges the same way, and
 //! serves a name's own certificate in place of the self-signed one once the order has written it.
 
 mod challenge;

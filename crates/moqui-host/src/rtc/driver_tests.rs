@@ -276,7 +276,7 @@ fn answered_candidates(sent: &[(u64, Json)], socket: u64) -> Vec<String> {
         .collect()
 }
 
-/// ICE-TCP opened after the driver started (plans/Runtime-Config.md RC11-c): before it, a datagram from an ICE-TCP
+/// ICE-TCP opened after the driver started (plans/archive/Runtime-Config.md RC11-c): before it, a datagram from an ICE-TCP
 /// connection is not handed to the SFU and a leg's answer offers no TCP candidate; once [`Command::Tcp`] tells the
 /// driver, the datagrams go to the SFU and a leg that joins is offered the address.
 #[test]

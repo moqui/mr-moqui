@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in SSH server (`plans/archive/Ssh.md`): on while `ssh-server@enabled` is true (plans/Runtime-Config.md §3.2). It
+//! The built-in SSH server (`plans/archive/Ssh.md`): on while `ssh-server@enabled` is true (plans/archive/Runtime-Config.md §3.2). It
 //! listens on `ssh-server@port` (2222) at `ssh-server@host` (`0.0.0.0` in the default conf, §3.9; an empty one is `127.0.0.1`) with the host key `ssh-server@host-key`, a secret property that is the base64 seed of an Ed25519 key
 //! (generated into `runtime/.env` like the other `CHANGEME` secrets) or an OpenSSH private key.
 //!
@@ -44,7 +44,7 @@
 //! the SSH cluster transport out. One let in with no user is closed when it has opened no `apps` within [`PREAUTH_TIMEOUT`] of its connection, or its dialog
 //! has not logged in within `crate::term::LOGIN_WAIT`.
 //!
-//! While the server runs (plans/Runtime-Config.md §3.4, §8.4) the listener registry starts, stops and binds it again
+//! While the server runs (plans/archive/Runtime-Config.md §3.4, §8.4) the listener registry starts, stops and binds it again
 //! and applies the settings above in place ([`super::intake`]); each new connection, login and channel reads them.
 //! Sessions still at the sign-in dialog end when the dialog is no longer offered. Signed-in sessions stay, but one
 //! signed in by a password opens no new channel once the access mode no longer takes passwords.
@@ -142,7 +142,7 @@ pub(crate) fn listen_target(conf: &MNode) -> Result<Option<(String, u16)>, Error
 /// # Errors
 ///
 /// When `port_text` is not a port: digits, 0 for one of the kernel's choosing; an empty one is a retired value the boot
-/// refuses by name (plans/Runtime-Config.md §8.2).
+/// refuses by name (plans/archive/Runtime-Config.md §8.2).
 pub fn listen_target_of(port_text: &str, host_text: &str) -> Result<(String, u16), Error> {
     let port_text = port_text.trim();
     let port: u16 = port_text.parse().map_err(|_| {
@@ -401,7 +401,7 @@ impl Slot {
 /// Only with the terminal client, whose sign-in dialog it serves.
 ///
 /// Each sign-in counts toward web protection's rate limits of a web sign-in and a refused one toward its
-/// `auth-failure` ban, by the connection's client address (plans/Runtime-Config.md §3.9).
+/// `auth-failure` ban, by the connection's client address (plans/archive/Runtime-Config.md §3.9).
 #[cfg(feature = "tui")]
 #[derive(Debug)]
 struct SlotLogin {
@@ -515,7 +515,7 @@ async fn dialog_expired_within(slot: &Slot, since: tokio::time::Instant, start: 
 }
 
 /// Resolves when the connection is at the sign-in dialog ([`Slot::at_dialog`]) while `dialog_off` says the dialog is no
-/// longer offered (`access` left `open`, or the terminal client was turned off; plans/Runtime-Config.md §3.4), so it
+/// longer offered (`access` left `open`, or the terminal client was turned off; plans/archive/Runtime-Config.md §3.4), so it
 /// does not go on; never for a session signed in.
 async fn dialog_closed(slot: &Slot, mut dialog_off: watch::Receiver<bool>) {
     loop {
@@ -542,7 +542,7 @@ pub(super) fn serve_connection<S>(
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    // web protection's rules and bans by address apply here too (plans/Runtime-Config.md §3.9)
+    // web protection's rules and bans by address apply here too (plans/archive/Runtime-Config.md §3.9)
     if !web_admits(&intake.shared.factory, peer.ip()) {
         tracing::debug!("SSH connection from {peer} refused: web protection denies or bans that address");
         return;
@@ -860,13 +860,13 @@ impl Connection {
     }
 
     /// Whether a login by `method` is taken: by the access mode the connection was accepted under and by the mode now,
-    /// so a mode made stricter since refuses what it no longer takes (plans/Runtime-Config.md §3.4).
+    /// so a mode made stricter since refuses what it no longer takes (plans/archive/Runtime-Config.md §3.4).
     fn takes(&self, method: Method) -> bool {
         super::live::takes(self.accepted, method) && self.live().takes(method)
     }
 
     /// Whether this connection signed in by a password (an app password too) that the access mode now refuses
-    /// (plans/Runtime-Config.md §3.4): it is given no new channel and no new request on one it has, so `key` holds for
+    /// (plans/archive/Runtime-Config.md §3.4): it is given no new channel and no new request on one it has, so `key` holds for
     /// SFTP, git, the shell and the apps alike; what already runs on its channels goes on. Logged naming `what`.
     fn password_withdrawn(&self, what: &str) -> bool {
         let withdrawn = self.by_password && !self.live().takes(Method::Password);

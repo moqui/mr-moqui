@@ -28,7 +28,7 @@ fn on(pairs: &[(&str, &str)]) -> Result<Option<SipSettings>, String> {
     settings(&all)
 }
 
-/// The engine is on by its switch (plans/Runtime-Config.md §3.2): off whatever the ports say; on, an empty port leaves
+/// The engine is on by its switch (plans/archive/Runtime-Config.md §3.2): off whatever the ports say; on, an empty port leaves
 /// that transport off, and on with both empty it does not start, naming them.
 #[test]
 fn the_listeners_are_off_until_a_port_is_set_and_take_their_hosts() {
@@ -310,7 +310,7 @@ fn a_step_token_reads_from_text_or_a_number() {
     assert_eq!(super::step_token(&serde_json::json!({})), None);
 }
 
-/// What a listener opened by a later pass tells (plans/Runtime-Config.md RC11-d): TLS opened beside UDP and TCP adds
+/// What a listener opened by a later pass tells (plans/archive/Runtime-Config.md RC11-d): TLS opened beside UDP and TCP adds
 /// `tlsAddress`, so the node registers again (the change count moves) and a node that takes links advertises it; TCP
 /// beside UDP on the same port changes no address, so nothing registers again; the slot's address follows what is open
 /// while the slot is this engine's.

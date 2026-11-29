@@ -198,7 +198,7 @@ fn default_file() -> ConfFile {
     }
 }
 
-/// The upgrade warning (plans/Runtime-Config.md §8.2): a port the deployment set by `.env` or a property, or in a conf
+/// The upgrade warning (plans/archive/Runtime-Config.md §8.2): a port the deployment set by `.env` or a property, or in a conf
 /// file of its own, with the switch still off warns naming the setting, where, and the switch to set; one only the
 /// default conf writes, or beside a switch the deployment set false, does not.
 #[test]
@@ -296,7 +296,7 @@ fn a_port_set_to_turn_a_listener_on_with_its_switch_off_warns_once_by_its_settin
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The new defaults' boot notices (plans/Runtime-Config.md §3.9): SSH on at every address with access open, where the
+/// The new defaults' boot notices (plans/archive/Runtime-Config.md §3.9): SSH on at every address with access open, where the
 /// deployment set neither its switch nor its host, is told once; one that set either, or keeps it on loopback, or whose
 /// access is not open, is not. A proxy (`trusted-proxies` or `client-ip-header`) the deployment set while HTTP is off
 /// and its switch was never set is told HTTP is off now; a switch it set, either way, silences it.

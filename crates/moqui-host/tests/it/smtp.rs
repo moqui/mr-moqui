@@ -21,7 +21,7 @@
 //! fails answers 451 and the gateway's retry does not double the account that took it. In LMTP mode (with DSN) each
 //! recipient gets its own reply: a store that fails for one account is 451 for its recipient only. Internal mail, a
 //! hosted account's send to another through the listener, is DKIM-signed and verified with an Authentication-Results.
-//! The listener turns on, moves and turns off while the server runs, telling its sessions 421 (plans/Runtime-Config.md
+//! The listener turns on, moves and turns off while the server runs, telling its sessions 421 (plans/archive/Runtime-Config.md
 //! RC8).
 
 #![cfg(all(
@@ -636,7 +636,7 @@ fn refused(port: u16) -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(1)).is_err()
 }
 
-/// The SMTP listener switched while the server runs (plans/Runtime-Config.md RC8): off at the start, turned on it
+/// The SMTP listener switched while the server runs (plans/archive/Runtime-Config.md RC8): off at the start, turned on it
 /// answers; its hostname applies to the next session while an open one keeps its own; moved to another port with "end
 /// connections now" the open session is told 421 at once and the old port refuses; turned off, an open session keeps
 /// working through the grace and is then told 421, and the port refuses at once; on but lacking its allowed addresses it

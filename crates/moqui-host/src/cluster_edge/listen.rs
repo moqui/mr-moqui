@@ -65,7 +65,7 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 pub(super) type Apply = Arc<dyn Fn(&str, &[u8]) -> u16 + Send + Sync>;
 
 /// Serve the cluster port on `listener`, which the listener registry bound (its address read from the running conf,
-/// plans/Runtime-Config.md §3.5). Call after [`moqui_core::cluster::start`] so the member row exists.
+/// plans/archive/Runtime-Config.md §3.5). Call after [`moqui_core::cluster::start`] so the member row exists.
 ///
 /// # Errors
 ///

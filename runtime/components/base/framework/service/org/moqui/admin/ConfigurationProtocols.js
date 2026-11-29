@@ -52,7 +52,7 @@ const stateTexts = {
 
 // ===== facts =====
 const yes = value => ["true", "y", "yes", "1"].includes(text(value).toLowerCase())
-// A listener's switch (plans/Runtime-Config.md 3.2): on only when it is true, as the server reads it
+// A listener's switch (plans/archive/Runtime-Config.md 3.2): on only when it is true, as the server reads it
 const switchOn = value => text(value).toLowerCase() === "true"
 // What the server knows, for one call: {features: Set, entries: Map name -> {state, detail}, serverStarted, conf, prop}.
 // A server that does not answer (an older build) leaves the entries empty, and nothing is then said to run.

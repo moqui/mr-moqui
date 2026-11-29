@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The TURN settings, split into what a server is started for and what it takes in place (plans/Runtime-Config.md RC8),
+//! The TURN settings, split into what a server is started for and what it takes in place (plans/archive/Runtime-Config.md RC8),
 //! the bounds of its TCP connections on a real port, and each listener opened on its own.
 
 use std::collections::HashMap;
@@ -38,7 +38,7 @@ fn of(pairs: &[(&str, &str)]) -> Result<Option<(super::TurnBind, super::TurnLive
     )
 }
 
-/// TURN is on by its switch (plans/Runtime-Config.md §3.2): off whatever its ports; on with none of them it does not
+/// TURN is on by its switch (plans/archive/Runtime-Config.md §3.2): off whatever its ports; on with none of them it does not
 /// start, naming them; on, it needs a secret.
 #[test]
 fn turn_is_off_without_a_listener_and_needs_a_secret() {
@@ -79,7 +79,7 @@ fn turn_is_off_without_a_listener_and_needs_a_secret() {
     assert!(live.allowed_peers.contains(&"198.51.100.8:11000".parse().unwrap()));
 }
 
-/// What a server is started for and what it takes in place are apart (plans/Runtime-Config.md RC8): the caps and the
+/// What a server is started for and what it takes in place are apart (plans/archive/Runtime-Config.md RC8): the caps and the
 /// relay peers change only the in-place half, the public host and the secret only the bind.
 #[test]
 fn the_caps_and_peers_apply_in_place_and_the_realm_and_secret_bind_again() {
@@ -262,7 +262,7 @@ fn a_stop_closes_open_connections() {
     assert!(TcpStream::connect(address).is_err(), "the listener closed");
 }
 
-/// Each listener opens on its own (plans/Runtime-Config.md RC8): a TCP port another socket holds is named and the UDP
+/// Each listener opens on its own (plans/archive/Runtime-Config.md RC8): a TCP port another socket holds is named and the UDP
 /// listener of the same port opens; once it is let go, the same server opens it, its UDP listener as it was; with every
 /// listener held, the start fails naming them.
 #[test]
@@ -312,7 +312,7 @@ fn a_listener_that_does_not_bind_is_named_and_opened_later_on_the_same_server() 
     }
 }
 
-/// A public host that is a name is compared as written, never as resolved (plans/Runtime-Config.md RC8): two reads of
+/// A public host that is a name is compared as written, never as resolved (plans/archive/Runtime-Config.md RC8): two reads of
 /// the settings give the same bind whatever the name resolves to at each, so a lookup that answers another address, or
 /// none for a moment, starts no new server; the address relays are reported at is looked up as the server starts, the
 /// media node's when the name does not resolve.

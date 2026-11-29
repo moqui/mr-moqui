@@ -102,7 +102,7 @@
         XMPP and SSH (.env, as in conf/edge-cluster): front_edge members listen on the tunnel ports at their own
         addresses, with SRV records naming each member; edge members bind none, and the front's ports take each local
         node's XMPP domain by its front pairing. -->
-    <!-- on, on 10000 and TURN on 3478 (the default conf writes the ports; plans/Runtime-Config.md 3.2) -->
+    <!-- on, on 10000 and TURN on 3478 (the default conf writes the ports; plans/archive/Runtime-Config.md 3.2) -->
     <media-server enabled="true" host="0.0.0.0"><turn-server enabled="true"/></media-server>
     <calls><recording segment-mb="16"/></calls>
 

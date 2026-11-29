@@ -94,7 +94,7 @@ fn the_switch_decides_and_an_edge_node_runs_none() {
     assert_eq!(bind.ports[1], Some(("::1".to_string(), 5223)));
 }
 
-/// On with no domain it cannot run: Failed, naming it (plans/Runtime-Config.md §3.2), so setting the domain while it is
+/// On with no domain it cannot run: Failed, naming it (plans/archive/Runtime-Config.md §3.2), so setting the domain while it is
 /// on starts it. A client port that is not one is left closed and named, the other opening (failure tolerance); only
 /// when no port that is set is one is it Failed.
 #[test]

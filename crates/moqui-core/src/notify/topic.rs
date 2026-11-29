@@ -78,7 +78,7 @@ pub const EDGE_STATE: &str = "edge-state";
 /// two-second poll of the row (moqui-vault-server `lease`).
 pub const VAULT_LEASE: &str = "vault-lease";
 
-/// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/Runtime-Config.md §3.6,
+/// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/archive/Runtime-Config.md §3.6,
 /// RC10), `{"changeId", "from", "user", "listener", "service", "settings": [{"selector", "value"}], "reason", ..}`: each
 /// other member makes the same change of itself, once, with its own guards (`crate::listeners::receive`, called from
 /// [`crate::cluster::apply_remote`], not a subscriber of this bus).

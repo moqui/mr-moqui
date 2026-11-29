@@ -695,7 +695,7 @@ fn a_lost_link_recovers_and_revoking_on_the_edge_node_refuses_it() {
 }
 
 /// Call media turned on and off on the edge node while a link is up reaches the local node within a Ping
-/// (plans/Runtime-Config.md RC11-b), not at its next link: the link's status names the edge node's media address and
+/// (plans/archive/Runtime-Config.md RC11-b), not at its next link: the link's status names the edge node's media address and
 /// its calls area once call media runs there, on the same link generation, and neither once it is off again.
 #[cfg(feature = "rtc")]
 #[test]

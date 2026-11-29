@@ -208,7 +208,7 @@ fn not_after_millis(served: &crate::tls::Served) -> Option<i64> {
 }
 
 /// `get#Certificates`: the names this node answers and the certificate each is served, with the names set up here and
-/// the self-signed certificate (plans/Runtime-Config.md §3.3), which a name with none of its own is served while no
+/// the self-signed certificate (plans/archive/Runtime-Config.md §3.3), which a name with none of its own is served while no
 /// other certificate loads, and a client that sends no name (a probe by IP address) while no `default` pair loads.
 fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
@@ -333,7 +333,7 @@ fn get_certificates(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacad
 }
 
 /// `get#SelfSignedCertificate`: whether the HTTPS listener serves the self-signed certificate now, to every name, as it
-/// does until a certificate is installed or set up with ACME (plans/Runtime-Config.md §3.3), with its file and expiry
+/// does until a certificate is installed or set up with ACME (plans/archive/Runtime-Config.md §3.3), with its file and expiry
 /// when there is one. Read for the System home's Needs attention: no key is read. Serving it only to a client that sends
 /// no name, beside a certificate of its own, is not in use here.
 fn get_self_signed_certificate(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
@@ -368,7 +368,7 @@ fn get_self_signed_certificate(_parameters: &BTreeMap<String, Value>, _facade: &
 fn setup_acme_name(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     // what the HTTPS listener does, as the listener registry told it: bound, or waiting for ACME with no certificate
-    // yet, answers the challenge (plans/Runtime-Config.md §3.3)
+    // yet, answers the challenge (plans/archive/Runtime-Config.md §3.3)
     match Acme::of(&factory).https() {
         HttpsState::Serving | HttpsState::SelfSigned | HttpsState::AcmeOnly | HttpsState::StandingBy => {}
         HttpsState::Failed => {

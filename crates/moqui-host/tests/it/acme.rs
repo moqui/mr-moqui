@@ -13,7 +13,7 @@
  */
 
 //! Certificates by ACME (plans/Edge-Node2.md §4.8, E15), on real servers in the test's own process, and the self-signed
-//! certificate of a server with none of its own (plans/Runtime-Config.md §3.3).
+//! certificate of a server with none of its own (plans/archive/Runtime-Config.md §3.3).
 //!
 //! A production server with nothing in `runtime/cert` makes a self-signed certificate when its HTTPS switch is on, at
 //! the start or when it is turned on, and its HTTPS listener serves it for any name at once; the System home lists it
@@ -515,7 +515,7 @@ fn certificates(gate: &Gate) -> serde_json::Value {
     serde_json::Value::Object(fields)
 }
 
-/// The self-signed certificate of a production server with nothing in `runtime/cert` (plans/Runtime-Config.md §3.3):
+/// The self-signed certificate of a production server with nothing in `runtime/cert` (plans/archive/Runtime-Config.md §3.3):
 /// none while HTTPS is off; HTTPS turned on while the server runs makes it, and serves it for any name at once, naming
 /// neither the configured host nor the machine's; its row, Needs attention and System › Certificates say so. Beside a
 /// certificate installed later it answers only a client that sends no name, and is not in use. Turned off again, HTTPS
@@ -617,7 +617,7 @@ fn the_self_signed_certificate_is_made_when_https_turns_on() {
     assert!(item(&attention(&gate), "selfSignedCertificate").is_none());
 }
 
-/// An edge node whose only certificate is the self-signed one it made (plans/Runtime-Config.md §3.3): its HTTPS
+/// An edge node whose only certificate is the self-signed one it made (plans/archive/Runtime-Config.md §3.3): its HTTPS
 /// listener serves the web with it, but the node takes no links, as with no certificate: a pairing handshake is refused
 /// and its row says the links wait for a restart with another certificate.
 #[cfg(feature = "edge")]

@@ -146,6 +146,20 @@ and Windows.
 | Ubuntu 26.04 hosts | Rootless Podman cannot stop a network's pasta process (its AppArmor profile for pasta refuses Podman's signal), so every container removal there answers 500; the driver takes a removal as done when the container is gone, but the pasta processes may stay. Check that a profile allowing `signal (receive) peer=podman` ends them, and file it upstream | [Build-Test](../docs/Build-Test.md) |
 - Live location on a real Android phone: the confirmation, Not now, the notification's Stop, a removed location permission, sign-out while sharing, Android 14's dismissed notification, and the XMPP opt-in with a real XMPP client (the emulator walk covers the start, the notification and Stop only).
 
+### Services and ports
+
+The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.md), archived 2026-11-28); guide
+[Run-Deploy](../docs/Run-Deploy.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Acceptance | `edge_domains_comms::two_local_nodes_comms_stay_apart` was changed in RC11-b (its expected TURN secret now reads the pairing's key fingerprint) and has not run since | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
+| Linux | The CLI tests that run only on Linux, `crates/moqui/tests/cli/serve.rs` and `skeleton.rs`, have not run since RC1 and RC7 changed the listener flags and defaults | [§3.9](archive/Runtime-Config.md#39-defaults) |
+| Cluster | `allMembers` and the member listener summary on a cluster of separate machines: a change made on each member, a member that refuses one, Home's summary; Services and ports' cluster layout (its check and dialogs) in a browser, so far tested only through the screen's actions with stubbed answers | [§3.6](archive/Runtime-Config.md#36-services-authorization-and-the-ways-back) |
+| Edge | On a deployed edge node and local node: call media, TURN, SIP, mail and XMPP turned on and off on the edge node reaching the local node within a Ping, and a TURN `auth-secret` change reaching it | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
+| SIP | A SIP listener opened by the retry while a real trunk is registered and a call is up | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
+| Podman | The image's health check on `https://127.0.0.1:8443/health` with 8443 and 2222 published | [§3.9](archive/Runtime-Config.md#39-defaults) |
+
 ## Tests to write
 
 | Area | Item | Source |

@@ -364,7 +364,7 @@ async fn a_grpc_call_to_a_refusing_host_goes_to_the_app() {
 }
 
 /// While none of the listener's gRPC services is on (OTLP over gRPC switched off, no PASS authority), a gRPC call is an
-/// ordinary request (plans/Runtime-Config.md §3.8): the web protection counts it, as its rate limit shows, and the app
+/// ordinary request (plans/archive/Runtime-Config.md §3.8): the web protection counts it, as its rate limit shows, and the app
 /// answers it 404 with no gRPC status; once a service is on the call goes to the services, past the web protection.
 #[tokio::test]
 async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {

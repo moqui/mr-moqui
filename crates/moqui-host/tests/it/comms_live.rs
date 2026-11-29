@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Call media, TURN and the SIP engine switched while the server runs (plans/Runtime-Config.md RC8): call media turned on
+//! Call media, TURN and the SIP engine switched while the server runs (plans/archive/Runtime-Config.md RC8): call media turned on
 //! and moved, a call on it ended as its node goes; turned off with the grace, taking no new call and keeping the call
 //! until the grace ends; a busy ICE-TCP port opened by the retry with the call kept (RC11-c); TURN on, moved to another
 //! port with its allocation ended, and Failed once call media is off;
@@ -486,7 +486,7 @@ fn a_busy_turn_listener_is_opened_by_the_retry_on_the_same_server() {
     );
 }
 
-/// Call media's ICE-TCP port held by another socket as it is turned on (plans/Runtime-Config.md RC11-c): the UDP media
+/// Call media's ICE-TCP port held by another socket as it is turned on (plans/archive/Runtime-Config.md RC11-c): the UDP media
 /// runs and takes a call, and the row names the port, which the listener keeps as its last error; once the port is let
 /// go, the retry opens it on the same media node (the same media address), the call on it still active, and the row is
 /// clean; a leg that joins then is offered ICE-TCP on that port, so the running driver was told.
@@ -577,7 +577,7 @@ fn a_busy_ice_tcp_port_is_opened_by_the_retry_with_the_call_kept() {
     );
 }
 
-/// The SIP engine needs call media (plans/Runtime-Config.md §3.2): on at the start with call media off it is Failed
+/// The SIP engine needs call media (plans/archive/Runtime-Config.md §3.2): on at the start with call media off it is Failed
 /// naming it; the pass that turns call media on starts it too; call media turned off while it runs is refused naming it
 /// unless confirmed, and confirmed, both go in one pass.
 #[cfg(feature = "sip")]
@@ -912,7 +912,7 @@ fn tcp_held_udp_free() -> (std::net::TcpListener, u16) {
     }
 }
 
-/// The SIP port's TCP side held by another socket as SIP is turned on (plans/Runtime-Config.md RC11-d): the engine runs
+/// The SIP port's TCP side held by another socket as SIP is turned on (plans/archive/Runtime-Config.md RC11-d): the engine runs
 /// on UDP and registers a trunk, and its row names the TCP port, which the listener keeps as its last error; once the
 /// port is let go, the retry opens it on the same engine (the same SIP address), the trunk's registration kept (no
 /// REGISTER again), the engine's `SipNode` row not draining, and the row clean.

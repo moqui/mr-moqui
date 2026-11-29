@@ -20,7 +20,7 @@
 //! counted and the next attempt waits longer; a conf that names another method is ignored; an automatic (`tpm`, a
 //! stub `systemd-creds`) first start holds its recovery shares once, and when it fails the recovery shares unseal; a
 //! recovery bundle restored on a new runtime directory unseals with the shares, then rekeys and rotates the root key.
-//! The operator socket is also the way back to a server with no listener open (plans/Runtime-Config.md §3.6, RC4): it
+//! The operator socket is also the way back to a server with no listener open (plans/archive/Runtime-Config.md §3.6, RC4): it
 //! lists the listeners and turns HTTP off and on again.
 
 #![cfg(all(unix, feature = "embedded-postgres"))]
@@ -198,7 +198,7 @@ fn eventually(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// RC4 (plans/Runtime-Config.md §3.6): `moqui operator listeners` and `moqui operator listener HTTP off|on` on a
+/// RC4 (plans/archive/Runtime-Config.md §3.6): `moqui operator listeners` and `moqui operator listener HTTP off|on` on a
 /// running gated server, as the operator: the rows with their state, HTTP turned off (a reason needed, its connections
 /// ended now) and on again, each row's cause naming the socket's peer. The server's own user runs neither. No
 /// permission or lockout guard applies to the socket, itself a way back.
@@ -272,7 +272,7 @@ fn the_operator_socket_lists_the_listeners_and_turns_http_off_and_on() {
     eventually("HTTP open again", || !refused(http));
     assert!(serves(http));
 
-    // a service carried on the web listeners, switched over the socket in the listener's place (plans/Runtime-Config.md
+    // a service carried on the web listeners, switched over the socket in the listener's place (plans/archive/Runtime-Config.md
     // §3.8, RC11): off needs a reason, and its row under HTTPS says its switch is off, then on again
     let dav = || {
         row("HTTPS")["subServiceList"]

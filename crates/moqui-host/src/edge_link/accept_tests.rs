@@ -138,7 +138,7 @@ fn refused_up_connections_are_counted_by_source() {
 
 /// A Ping answer tells this node's Hello again only when it changed since the connection was told, or TURN restarted
 /// with its URLs the same (a new `auth-secret`), and not for the pairing's realm, which is put on after
-/// (plans/Runtime-Config.md RC11-b). With nothing changed the answer has no Hello and no secret; a local node from
+/// (plans/archive/Runtime-Config.md RC11-b). With nothing changed the answer has no Hello and no secret; a local node from
 /// before reads either answer as it did, and a new one reads an old edge node's as telling nothing.
 #[test]
 fn a_ping_tells_the_hello_only_when_it_or_turn_changed() {
@@ -191,7 +191,7 @@ fn a_ping_tells_the_hello_only_when_it_or_turn_changed() {
 
 /// What this node's Hello is built from, read twice with nothing turned on or off between, is the same, and so is the
 /// Hello built from it, with call media, TURN and SIP running: no Ping tells it again for nothing
-/// (plans/Runtime-Config.md RC11-b). The running parts take their places among the areas, the edge set's only on a
+/// (plans/archive/Runtime-Config.md RC11-b). The running parts take their places among the areas, the edge set's only on a
 /// node with the edge set.
 #[test]
 fn the_hello_is_the_same_at_each_ping_while_nothing_changes() {
@@ -265,7 +265,7 @@ fn the_hello_is_the_same_at_each_ping_while_nothing_changes() {
 /// A Ping that finds the Hello changed tells it with the pairing's realm and TURN secret; one whose realm, salt or
 /// secret read fails tells nothing and keeps what was told, so the next Ping tries again (never an empty secret for one
 /// not read); and one with no active pairing for the connection's key tells nothing and closes it
-/// (plans/Runtime-Config.md RC11-b). A TURN restart with the same URLs tells the new secret.
+/// (plans/archive/Runtime-Config.md RC11-b). A TURN restart with the same URLs tells the new secret.
 #[test]
 fn a_ping_whose_reads_fail_tells_nothing_and_the_next_one_tries_again() {
     let told = Told {

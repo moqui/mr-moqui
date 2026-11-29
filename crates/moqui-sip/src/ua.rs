@@ -451,7 +451,7 @@ struct Inner {
 type Authenticated = Arc<Mutex<HashSet<SocketAddr>>>;
 
 /// The ports of this side's TCP and TLS listeners, one entry for each listener, which the user agent adds to as a
-/// listener opens and the block inspector reads (plans/Runtime-Config.md RC11-d).
+/// listener opens and the block inspector reads (plans/archive/Runtime-Config.md RC11-d).
 type ListenPorts = Arc<std::sync::RwLock<Vec<u16>>>;
 
 /// The running user agent. Dropping it does not stop it: call [`Ua::shutdown`].
@@ -872,7 +872,7 @@ impl rsipstack::platform::net::UdpSocket for StunAnswering {
 }
 
 impl Ua {
-    /// Binds the listeners that are set and starts serving them. Each binds on its own (plans/Runtime-Config.md RC8):
+    /// Binds the listeners that are set and starts serving them. Each binds on its own (plans/archive/Runtime-Config.md RC8):
     /// one that does not is left closed and named in [`Ua::failed`], and the others serve; the start fails only when
     /// none of those set binds (or none is set). They open as [`Ua::open_missing`] opens one later (RC11-d), on the
     /// endpoint once it serves.
@@ -981,7 +981,7 @@ impl Ua {
         Ok(ua)
     }
 
-    /// Opens each listener set that is not open (plans/Runtime-Config.md RC11-d): UDP and TCP as [`UaConfig`] set them,
+    /// Opens each listener set that is not open (plans/archive/Runtime-Config.md RC11-d): UDP and TCP as [`UaConfig`] set them,
     /// and TLS at `tls`, its address with its certificate chain and key (PEM), which the host reads again each time,
     /// so a certificate added later opens it. Each opens on its own and is served on the running endpoint at once, as
     /// at the start, so calls, phones' bindings and trunk registrations go on; a TCP or TLS listener's port counts as
@@ -1229,7 +1229,7 @@ impl Ua {
 
     /// Lets every trunk go as a trunk taken out of [`Ua::set_trunks`] is, waiting up to `wait` for them: a registered
     /// one's registration is removed (REGISTER with Expires 0) and reported `Unregistered`, a pinged one stops. For an
-    /// engine turned off while the server runs (plans/Runtime-Config.md RC8), so a provider sends no more calls to an
+    /// engine turned off while the server runs (plans/archive/Runtime-Config.md RC8), so a provider sends no more calls to an
     /// address that will not answer; [`Ua::shutdown`] alone leaves the registrations to expire.
     pub async fn unregister_trunks(&self, wait: Duration) {
         let entries: Vec<TrunkEntry> = lock(&self.inner.trunks).drain().map(|(_, entry)| entry).collect();

@@ -213,7 +213,7 @@ fn assist_model(conf_text: &str) -> Option<(String, String)> {
 }
 
 /// The agent protocols' rows in the report, each with the carried service whose switch it follows
-/// (plans/Runtime-Config.md RC11): recorded at the start, and again each time the switch turns while the server runs
+/// (plans/archive/Runtime-Config.md RC11): recorded at the start, and again each time the switch turns while the server runs
 /// ([`record_agent_protocol`], from `http::carried`).
 const AGENT_PROTOCOLS: [(&str, &SubService); 3] = [
     ("MCP server", &carried::MCP),

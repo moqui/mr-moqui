@@ -13,7 +13,7 @@
  */
 
 //! The inbound SMTP listener for hosted and shared mail accounts, behind the edge gateway (the `inbound-smtp` feature;
-//! docs/interfaces/Mail-Inbound.md). On while `smtp-server@enabled` is true (plans/Runtime-Config.md §3.2); it listens on
+//! docs/interfaces/Mail-Inbound.md). On while `smtp-server@enabled` is true (plans/archive/Runtime-Config.md §3.2); it listens on
 //! `smtp-server@listen-port` (2525) at `smtp-server@listen-host` (default `127.0.0.1`). The listener registry starts,
 //! stops and moves it while the server runs (`crate::listeners`, RC8): a new address, protocol or STARTTLS certificate
 //! binds it again ([`SmtpBind`]), the rest of its settings apply to the next session ([`SmtpServer::apply`]), and a stop
@@ -172,7 +172,7 @@ impl AllowedNet {
 
 /// The listener's settings, from the conf's `smtp-server`. The listener registry binds again for a change of what
 /// [`SmtpConfig::bind`] takes and applies the rest to new sessions, each of which keeps the settings it started with
-/// (plans/Runtime-Config.md §3.1, RC8).
+/// (plans/archive/Runtime-Config.md §3.1, RC8).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SmtpConfig {
     pub host: String,
@@ -295,7 +295,7 @@ pub(crate) fn listen_target_by(setting: &dyn Fn(&str) -> String) -> Result<Optio
     Ok(Some((host, port)))
 }
 
-/// What a running listener cannot take in place (plans/Runtime-Config.md §3.1, RC8): its address, its protocol, and
+/// What a running listener cannot take in place (plans/archive/Runtime-Config.md §3.1, RC8): its address, its protocol, and
 /// its STARTTLS certificate, which is read when it binds (`tls.rs` `smtp_server_config`). A change of any of them binds
 /// it again; every other setting applies to the next session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -461,7 +461,7 @@ impl SmtpConfig {
     }
 }
 
-/// A running listener (plans/Runtime-Config.md §3.1, RC8). Its stop begins with [`SmtpServer::begin_stop`]: it takes no
+/// A running listener (plans/archive/Runtime-Config.md §3.1, RC8). Its stop begins with [`SmtpServer::begin_stop`]: it takes no
 /// new connection and lets its port go at once, and its sessions are answered 421 at their next command after the
 /// grace, or at once. Dropped, it stops at once.
 pub struct SmtpServer {
@@ -554,7 +554,7 @@ pub(crate) fn tls_acceptor(runtime_dir: &std::path::Path, bind: &SmtpBind) -> Re
 }
 
 /// Serve `listener`, bound to `config`'s address, as `factory`'s SMTP listener with the settings `config` and the
-/// STARTTLS acceptor `tls` ([`tls_acceptor`]): the listener registry's start (plans/Runtime-Config.md RC8). Keeps the
+/// STARTTLS acceptor `tls` ([`tls_acceptor`]): the listener registry's start (plans/archive/Runtime-Config.md RC8). Keeps the
 /// address `Server::smtp_address` answers and the taker of the front link's tunnels; [`now_off`] lets go of them.
 ///
 /// # Errors
@@ -643,7 +643,7 @@ pub(crate) fn serve_on(
     })
 }
 
-/// The SMTP listener is off, or its start failed (plans/Runtime-Config.md §3.1, off means closed): the address
+/// The SMTP listener is off, or its start failed (plans/archive/Runtime-Config.md §3.1, off means closed): the address
 /// `Server::smtp_address` answers and the taker of a front link's tunnels go, so the edge node's offer and a front's
 /// tunnels see no listener. The listener registry's SMTP entry tells it after each action that leaves nothing running.
 pub(crate) fn now_off(factory: &ExecutionContextFactory) {
@@ -655,7 +655,7 @@ pub(crate) fn now_off(factory: &ExecutionContextFactory) {
     }
 }
 
-/// Whether `factory`'s SMTP listener runs now: what the edge node's offer and Hello say of its mail (plans/Runtime-Config.md
+/// Whether `factory`'s SMTP listener runs now: what the edge node's offer and Hello say of its mail (plans/archive/Runtime-Config.md
 /// RC8), as the listener registry last left it.
 #[cfg(feature = "edge")]
 pub(crate) fn running(factory: &ExecutionContextFactory) -> bool {

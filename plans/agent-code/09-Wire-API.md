@@ -28,7 +28,7 @@ environment,auth,clientRpcPermissions}.ts`, `t3:apps/server/src/ws.ts`, `t3:apps
 - The gate: the webroot's `endpoint[/agentws]@enabled` (`true`, `false`, or `dev`, the default), the one switch ([14
   §1](14-Security.md#1-permissions-and-groups)); the REST resources and MCP tools read the same value. Today the route
   is mounted only when it is on at listen and a change waits for a restart (`endpoint` is a restart class). Once
-  [Runtime-Config §3.8](../Runtime-Config.md#38-services-carried-on-a-listener) is built, the route stays mounted and
+  [Runtime-Config §3.8](../archive/Runtime-Config.md#38-services-carried-on-a-listener) is built, the route stays mounted and
   checks its switch on each request, from state built from the conf and built again after a reload, so an admin turns
   `/agentws` off or on while the server runs; off answers 404 and ends the open sockets.
 - A DPoP-bound key (`UserLoginKey.dpopThumbprint`) needs a fresh proof in the `dpop` query parameter at upgrade. The

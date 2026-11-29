@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The listener registry (plans/Runtime-Config.md §3.1, §8.1): one entry for each listener, in a fixed order, and one
+//! The listener registry (plans/archive/Runtime-Config.md §3.1, §8.1): one entry for each listener, in a fixed order, and one
 //! reconcile that compares what the running conf wants of each with what runs and starts, stops, binds again or applies
 //! in place to match. The boot runs it in four staged passes ([`Stage`]); after the start a conf reload, a single
 //! setting, a signal or a person asks for a pass through [`Registry::request`], which the `moqui-listeners` thread runs
@@ -81,7 +81,7 @@ use entry::{Entry, Slot, Stopping};
 pub(crate) use web::{HTTP, HTTPS};
 
 /// How long a listener turned off while the server runs gives the requests in flight before its connections end; the
-/// process stop keeps `web-protection/connections@shutdown-timeout` (plans/Runtime-Config.md §6).
+/// process stop keeps `web-protection/connections@shutdown-timeout` (plans/archive/Runtime-Config.md §6).
 pub(crate) const LIVE_STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// How long a stop waits past its grace, by default, for the listener to report it finished; one still not finished is
@@ -96,7 +96,7 @@ const RETRY_EVERY: Duration = Duration::from_secs(30);
 const RETRY: &str = "retry";
 
 /// The cause of the one pass a pass asks for at once when an entry of it let go of what it held and it leaves an entry
-/// failing ([`follow_up`]): a port the failing one could not take may be free now (plans/Runtime-Config.md RC11-c).
+/// failing ([`follow_up`]): a port the failing one could not take may be free now (plans/archive/Runtime-Config.md RC11-c).
 const FOLLOW_UP: &str = "follow-up";
 
 /// What ends a stopping listener's connections now, also once its stop has begun with a grace
@@ -155,7 +155,7 @@ pub(crate) fn all_busy(needed: &[u16], busy: &[u16]) -> bool {
         })
 }
 
-/// The boot pass a listener starts in: other boot work sits between them (plans/Runtime-Config.md §3.1).
+/// The boot pass a listener starts in: other boot work sits between them (plans/archive/Runtime-Config.md §3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// Before the cluster starts: SSH, whose address and fingerprint this member's row carries.
@@ -217,7 +217,7 @@ pub(crate) enum Wanted<B, P> {
     On { bind: B, in_place: P },
     /// Off, with the setting that keeps it off.
     Off(String),
-    /// On, but missing or wrong in something it needs (plans/Runtime-Config.md §3.2: SMTP with no allowed addresses,
+    /// On, but missing or wrong in something it needs (plans/archive/Runtime-Config.md §3.2: SMTP with no allowed addresses,
     /// XMPP with no domain, SIP or TURN with call media off): nothing runs, and its row is Failed naming it.
     #[cfg_attr(
         not(any(test, feature = "inbound-smtp", feature = "xmpp", feature = "rtc")),
@@ -231,7 +231,7 @@ pub(crate) enum Wanted<B, P> {
     NotYet,
 }
 
-/// A listener the registry starts and stops (plans/Runtime-Config.md §8.1). Its settings are split into what needs a
+/// A listener the registry starts and stops (plans/archive/Runtime-Config.md §8.1). Its settings are split into what needs a
 /// new bind ([`Listener::Bind`]: address, port, TLS files, protocol) and what applies in place ([`Listener::InPlace`]:
 /// limits, access policy), each one comparable value.
 pub(crate) trait Listener: Send + 'static {
@@ -249,7 +249,7 @@ pub(crate) trait Listener: Send + 'static {
         false
     }
     /// Whether its failed start at boot stops the boot: HTTP on an address its caller named; none of the others since
-    /// the cluster port became optional (plans/Runtime-Config.md §6, RC6).
+    /// the cluster port became optional (plans/archive/Runtime-Config.md §6, RC6).
     fn fatal_at_boot(&self) -> bool {
         false
     }
@@ -409,7 +409,7 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
 
 /// The address each listener of a factory's registry is bound to now, by its row's name, as the registry last published
 /// it: what `Server::address`, `https_address` and `listener_address` read, since a listener binds again, stops and
-/// starts while the server runs (plans/Runtime-Config.md §8.3). A factory extension.
+/// starts while the server runs (plans/archive/Runtime-Config.md §8.3). A factory extension.
 #[derive(Default)]
 pub(crate) struct Addresses(Mutex<std::collections::HashMap<&'static str, SocketAddr>>);
 
@@ -481,7 +481,7 @@ struct Published {
 
 /// The listeners draining now, by name, with what ends their connections now: outside the entries' lock, so a request
 /// to end a listener's connections now acts at once on a stop a pass has begun and is waiting for
-/// (plans/Runtime-Config.md §3.1). The names such a request asked for are kept until the worker takes its job into a
+/// (plans/archive/Runtime-Config.md §3.1). The names such a request asked for are kept until the worker takes its job into a
 /// pass: a pass already running when it came may begin that listener's stop after it, which then ends at once.
 #[derive(Default)]
 pub(crate) struct Draining {
@@ -913,7 +913,7 @@ impl Inner {
             stop.finish();
         }
         // what depends on each listener may have started or stopped later in the pass (SIP after call media), which the
-        // services' dependents guard reads from the rows (plans/Runtime-Config.md §3.6)
+        // services' dependents guard reads from the rows (plans/archive/Runtime-Config.md §3.6)
         self.refresh_dependents(entries, &ctx);
         let Some(err) = fatal else {
             // decided once the pass is over, every stop of it finished, so what they held is let go; only set here, and
@@ -993,7 +993,7 @@ fn after_pass(inner: &Arc<Inner>) {
     }
 }
 
-/// Ask for the pass the last one asked for at once (plans/Runtime-Config.md RC11-c): an entry of it let go of what it held
+/// Ask for the pass the last one asked for at once (plans/archive/Runtime-Config.md RC11-c): an entry of it let go of what it held
 /// and it left an entry failing, which may take now what it could not, rather than at the 30-second retry (an
 /// all-in-one node's XMPP port the edge tunnels held until their turn in the same pass, or the tunnels' port XMPP let go
 /// as it was turned off). Merged with what else waits, as any request; not while the registry stops, and the worker drops
@@ -1030,7 +1030,7 @@ fn retry_if_failing(inner: &Arc<Inner>) {
 /// How long a boot pass that failed waits for what it started to stop: nothing has taken a connection yet.
 const FAILED_BOOT_WAIT: Duration = Duration::from_secs(5);
 
-/// What a pass or stop asserts of its thread (plans/Runtime-Config.md §8.1).
+/// What a pass or stop asserts of its thread (plans/archive/Runtime-Config.md §8.1).
 const PLAIN_THREAD: &str =
     "a listener pass or stop runs on a plain thread, and this one has an ExecutionContext entered";
 

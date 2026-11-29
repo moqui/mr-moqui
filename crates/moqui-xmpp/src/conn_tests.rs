@@ -97,7 +97,7 @@ async fn until_close(sent: &mut mpsc::Receiver<String>) -> String {
     said
 }
 
-/// The server stopped (plans/Runtime-Config.md RC8, a listener turned off): an open session is told `system-shutdown`
+/// The server stopped (plans/archive/Runtime-Config.md RC8, a listener turned off): an open session is told `system-shutdown`
 /// and ends, and one that starts after the stop ends at once.
 #[tokio::test]
 async fn a_stopped_server_tells_each_session_system_shutdown_and_ends_it() {

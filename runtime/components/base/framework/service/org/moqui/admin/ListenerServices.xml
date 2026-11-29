@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
-    <!-- The listeners turned on and off while the server runs (plans/Runtime-Config.md 3.6), in
+    <!-- The listeners turned on and off while the server runs (plans/archive/Runtime-Config.md 3.6), in
         crates/moqui-core/src/service/listeners.rs over moqui_core::listeners, which the operator socket calls too. A
         switch is a conf setting: these services change the same settings System > Conf, runtime/.env, the environment and
         SIGHUP do, and the listener registry makes the listeners match. A refusal adds an error and answers reasonCode. -->
@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Turn one listener on or off, and optionally move it (port, host) or set its own settings (access,
             SSH's: open, login or key); or, with service, turn one service carried on it on or off in its place
-            (plans/Runtime-Config.md 3.8: a name of its subServiceList, as notws, dav or mcp), which writes that service's
+            (plans/archive/Runtime-Config.md 3.8: a name of its subServiceList, as notws, dav or mcp), which writes that service's
             switch alone, needs a reason to turn it off and takes no port, host, access or endNow (a web route turned off
             ends its open sockets and streams at once); serviceValue picks what turns it on, one of its onValues (true, and
             dev for Agent Code's socket; onDefault when none). A service change asks no lockout confirmation, as no
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
             except those of the listener the request came over. A change that affects that listener applies a second
             after this answer. A switch has
             no timer: what is turned off stays off until someone turns it on. Logged on moqui.monitor.audit, a refusal
-            too, and as a config annotation on the Monitor charts. allMembers (plans/Runtime-Config.md 3.6) makes the
+            too, and as a config annotation on the Monitor charts. allMembers (plans/archive/Runtime-Config.md 3.6) makes the
             change on every member of the cluster: once this server's own checks pass (a change refused here goes
             nowhere) it is published on the cluster topic listener-change, before it is kept and applied here as above.
             The message carries the selectors and values the change writes (never a secret: none of them is one), the
