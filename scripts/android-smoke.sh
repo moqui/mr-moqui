@@ -63,7 +63,7 @@ JNI_NAMES=(
     org/moqui/mobile/PhoneBook#search org/moqui/mobile/PhoneBook#names
     org/moqui/mobile/ScreenSecurity#set org/moqui/mobile/CalendarIntent#insert org/moqui/mobile/Push#startFcm
     org/moqui/mobile/CallManager#busyNow org/moqui/mobile/Native#instanceOf org/moqui/mobile/Native#accountOf
-    org/moqui/mobile/DeviceLock#isSecure org/moqui/mobile/PageStorage#clear org/moqui/mobile/RustWebChromeClient#pageServer
+    org/moqui/mobile/DeviceLock#isSecure org/moqui/mobile/PageStorage#prepare org/moqui/mobile/PageStorage#prepared org/moqui/mobile/RustWebChromeClient#pageServer
     org/moqui/mobile/ChatNotifications#forgetAccount org/moqui/mobile/Push#stopFcm
     org/moqui/mobile/LocationShare#allow org/moqui/mobile/LocationShare#start org/moqui/mobile/LocationShare#stop
     org/moqui/mobile/LocationShare#forgetAccount org/moqui/mobile/LocationShare#sending org/moqui/mobile/Native#reportLocation

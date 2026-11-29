@@ -1072,6 +1072,23 @@ mod entries {
     use jni::sys::{jboolean, jint, jlong};
     use jni::EnvUnowned;
 
+    /// The WebView finished clearing the shared app origin (SEC-CLI-81).
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_PageStorage_prepared<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        generation: jlong,
+        cleared: jboolean,
+    ) {
+        env.with_env(|_| -> Result<(), jni::errors::Error> {
+            if let Some(host) = super::host() {
+                host.page_storage_prepared(generation as u64, cleared);
+            }
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>();
+    }
+
     /// `Native.init(context)`: the app's context for Rust's JNI calls and the TLS verifier; whether requests may be made.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_init<'caller>(

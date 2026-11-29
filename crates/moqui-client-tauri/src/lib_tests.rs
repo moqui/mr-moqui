@@ -271,7 +271,7 @@ fn the_pages_storage_is_cleared_when_the_current_account_changes_or_signs_out() 
         host,
     } = fixture("page-storage", true);
     assert_eq!(*moqui_lib::sync::lock(&host.storage_cleared), 0);
-    crate::commands::switched(&state);
+    crate::commands::switch_account(&state, &account).unwrap();
     assert_eq!(*moqui_lib::sync::lock(&host.storage_cleared), 1);
     crate::commands::signed_out_in(&state, &account, false);
     assert_eq!(*moqui_lib::sync::lock(&host.storage_cleared), 2);

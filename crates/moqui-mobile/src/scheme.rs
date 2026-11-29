@@ -181,6 +181,9 @@ pub(crate) fn page_info(state: &ClientState) -> Value {
 
 /// The answer of the app's schemes to a request of the page `label` on `origin`.
 fn respond(app: &AppHandle, label: &str, request: tauri::http::Request<Vec<u8>>, origin: &str) -> Response<Vec<u8>> {
+    if origin == APP_ORIGIN && !crate::native::host().is_some_and(|host| host.page_storage_ready()) {
+        return plain(StatusCode::SERVICE_UNAVAILABLE, "The app origin is not ready");
+    }
     if origin == APP_ORIGIN && request.uri().path() == PAGE_PATH {
         let info = moqui_client_tauri::state(app).map(|state| page_info(&state));
         return match info {

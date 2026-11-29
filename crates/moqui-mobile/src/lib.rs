@@ -354,7 +354,8 @@ fn clear_history(window: &tauri::WebviewWindow) {
 /// A navigation the page starts (a link, `location`): the shell's page and the server's pages stay in the webview, a
 /// server path on the shell's origin goes to the app origin, and the web opens outside.
 fn navigation(host: &Arc<MobileHost>, url: &Url) -> bool {
-    match goes(url, host.page.from().as_deref(), host.signed_in().is_some()) {
+    let app_ready = host.page_storage_ready() && host.signed_in().is_some();
+    match goes(url, host.page.from().as_deref(), app_ready) {
         Goes::Here => {
             host.page.navigating(Some(url));
             true

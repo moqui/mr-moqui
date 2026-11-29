@@ -243,7 +243,8 @@ fn signed_in(
     };
     state.core.keys().set(&account.id, key).map_err(|err| err.to_string())?;
     let id = account.id.clone();
-    // the pages of the account shown until now go before this one is current
+    // The old account's pages and origin must be unavailable before this one is current.
+    state.shell.clear_page_storage();
     state.shell.close_remotes(None);
     let told = {
         let mut accounts = moqui_lib::sync::lock(state.core.accounts());
@@ -506,7 +507,8 @@ pub fn switch_account(state: &ClientState, id: &str) -> Result<(), String> {
     if moqui_lib::sync::lock(state.core.accounts()).get(id).is_none() {
         return Err("No such account".to_string());
     }
-    // the other account's pages go before this one is current, so none of them is ever taken for this one's
+    // The old account's pages and origin must be unavailable before this one is current.
+    state.shell.clear_page_storage();
     state.shell.close_remotes(None);
     {
         let mut accounts = moqui_lib::sync::lock(state.core.accounts());
@@ -557,6 +559,9 @@ pub async fn client_remove_account(
         state.core.mirror().cancel();
         state.core.sockets().close_all();
         *moqui_lib::sync::lock(&state.open_pending) = None;
+    }
+    if was_current {
+        state.shell.clear_page_storage();
     }
     let removed = remove_account(&state, &id);
     if was_current {
@@ -630,6 +635,7 @@ pub(crate) fn signed_out_in(state: &ClientState, id: &str, forget: bool) {
     if current {
         state.core.mirror().cancel();
         state.core.sockets().close_all();
+        state.shell.clear_page_storage();
         // a link kept for that account's shell is not the next one's
         *moqui_lib::sync::lock(&state.open_pending) = None;
     }
@@ -645,13 +651,11 @@ pub(crate) fn signed_out_in(state: &ClientState, id: &str, forget: bool) {
         }
     }
     if current {
-        state.shell.clear_page_storage();
         state.load_shell(None);
     }
 }
 
-/// The current account changed: the other account's pages and sockets close, what they kept in the pages' origin goes
-/// (SEC-CLI-81), a sign-in still waiting for the browser is given up, and the shell loads it.
+/// The current account changed: close the old pages and sockets, cancel a waiting browser sign-in, and load the shell.
 pub(crate) fn switched(state: &ClientState) {
     // no account's vault stays open behind another's pages
     state.core.vault().lock_all();
@@ -663,7 +667,6 @@ pub(crate) fn switched(state: &ClientState) {
     // the offline search's address index is the other account's package (plans/archive/Maps-Offline.md §2.5)
     state.core.packages().drop_address_index(None);
     state.shell.close_remotes(None);
-    state.shell.clear_page_storage();
     state.load_shell(None);
 }
 
