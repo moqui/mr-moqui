@@ -70,7 +70,7 @@ for pass in 1 2; do
 done
 ```
 
-Both runs must print `PASS row 177` on the same APK and server revision. Keep the logs,
+Both runs must print `PASS android-screen-share` on the same APK and server revision. Keep the logs,
 screenshots, APK and server revisions, and Android version. If a step fails, keep logcat
 and the server log from the run. Review the evidence before publishing it.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
-"""Row 177 acceptance walk. See android-screen-share.md for fixture and device setup."""
+"""Acceptance walk of the Android native screen share. See android-screen-share.md for fixture and device setup."""
 
 import argparse
 import base64
@@ -252,7 +252,7 @@ def main():
                 for page in (phone, browser):
                     if page is not None:
                         page.close()
-    say("PASS row 177")
+    say("PASS android-screen-share")
 
 
 if __name__ == "__main__":

@@ -798,11 +798,10 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   adb install -r -g app/build/outputs/apk/androidTest/universal/debug/app-universal-debug-androidTest.apk
   adb shell am instrument -w org.moqui.mobile.test/androidx.test.runner.AndroidJUnitRunner   # all; -e class one
   ```
-- `PageStorageTest` registers a fixture service worker and checks all four storage types on a disposable installation.
-  On 2026-11-29, a Pixel 2 XL with Android 11 and WebView 98 passed that test and the account-switch walk.
-  The fixture server received `same-origin` for the main document and its fetch. It received `cross-site` for the
-  cross-origin frame's GET.
-  [Row 109 evidence](https://github.com/moqui/mr-moqui/tree/evidence/2026-11-29-row109-sol-e/android-checks/2026-11-29-row109-sol-e)
+- `PageStorageTest`, on a disposable installation (it clears the app origin's storage): a fixture page on the app
+  origin puts a localStorage key, an IndexedDB database, a Cache Storage cache and a service worker there, and after
+  `PageStorage.clear` a second page finds none of the four. On a WebView without AndroidX site-data deletion this is
+  the native-served reset document's path.
 - `scripts/android-smoke.sh`: on the emulator when asked (not in `./moq test-all`): install, start, the shell's ready
   line in logcat, a screenshot, a notification tap another app makes up (`am start` with the plugin's extras) refused
   with no page opened, the frame check, then back out and start again. With a release APK
@@ -836,3 +835,10 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   browsers, the push, the extension, a member taken out) is `./moq accept tools --spec LocationShareWalk`. Needs the
   debug APK, a `./moq build` binary (or `MOQUI_WALK_PACKAGE=debug`) and python3's websocket-client; the server's log is
   `target/location-walk/server.log`.
+- `scripts/android-screen-share.py`: the acceptance walk of the native screen share, on the emulator when asked (not in
+  `./moq test-all` or `accept-all`). With the fixture `CallClientFixtures` served and the app and a Chromium profile
+  signed in as its two users ([the runbook](../../scripts/android-screen-share.md)), it drives both over their DevTools
+  sockets: a call, the share with consent through `appops`, fresh decoded frames of that screen leg in Chromium in
+  portrait and landscape, Stop, a leave while sharing, then the same share in an encrypted (SFrame) call. It restores
+  the emulator's `PROJECT_MEDIA` mode and rotation on exit. Needs a WebView and Chromium with `RTCRtpScriptTransform`
+  for the encrypted part and python3's websocket-client.

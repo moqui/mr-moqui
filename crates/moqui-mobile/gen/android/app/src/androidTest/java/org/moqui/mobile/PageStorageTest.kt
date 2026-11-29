@@ -37,16 +37,16 @@ class PageStorageTest {
         }
         try {
             runPage("seed", """
-                localStorage.setItem("row109", "fixture");
-                await caches.open("row109");
+                localStorage.setItem("page-storage", "fixture");
+                await caches.open("page-storage");
                 await new Promise((resolve, reject) => {
-                    const request = indexedDB.open("row109", 1);
+                    const request = indexedDB.open("page-storage", 1);
                     request.onerror = () => reject(request.error);
                     request.onsuccess = () => { request.result.close(); resolve(); };
                 });
-                await navigator.serviceWorker.register("/row109/worker.js");
+                await navigator.serviceWorker.register("/page-storage/worker.js");
                 await navigator.serviceWorker.ready;
-                return JSON.stringify([localStorage.getItem("row109"),
+                return JSON.stringify([localStorage.getItem("page-storage"),
                     (await indexedDB.databases()).length, (await caches.keys()).length,
                     (await navigator.serviceWorker.getRegistrations()).length]);
             """.trimIndent(), """["fixture",1,1,1]""")
@@ -57,7 +57,7 @@ class PageStorageTest {
             assertEquals("storage clear completed", "true", result())
 
             runPage("verify", """
-                return JSON.stringify([localStorage.getItem("row109"),
+                return JSON.stringify([localStorage.getItem("page-storage"),
                     (await indexedDB.databases()).length, (await caches.keys()).length,
                     (await navigator.serviceWorker.getRegistrations()).length]);
             """.trimIndent(), "[null,0,0,0]")
@@ -67,7 +67,7 @@ class PageStorageTest {
     }
 
     private fun fixtureWorker(request: WebResourceRequest): WebResourceResponse? =
-        if (request.url.toString() == "$origin/row109/worker.js") {
+        if (request.url.toString() == "$origin/page-storage/worker.js") {
             response("application/javascript", "self.addEventListener('install', () => self.skipWaiting());")
         } else {
             null
@@ -79,7 +79,7 @@ class PageStorageTest {
     private fun result(): String = results.poll(4, TimeUnit.SECONDS) ?: error("WebView did not answer")
 
     private fun runPage(name: String, script: String, expected: String) {
-        val url = "$origin/row109/$name"
+        val url = "$origin/page-storage/$name"
         lateinit var view: WebView
         runner.runOnMainSync {
             view = WebView(context)
@@ -91,8 +91,8 @@ class PageStorageTest {
                     return response("text/html", """
                         <!doctype html><script>
                         (async () => { $script })().then(
-                            value => console.info("row109:" + value),
-                            error => console.error("row109:" + error)
+                            value => console.info("page-storage:" + value),
+                            error => console.error("page-storage:" + error)
                         );
                         </script>
                     """.trimIndent())
@@ -101,8 +101,8 @@ class PageStorageTest {
             view.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     val result = message.message()
-                    if (!result.startsWith("row109:")) return false
-                    results.add(result.removePrefix("row109:"))
+                    if (!result.startsWith("page-storage:")) return false
+                    results.add(result.removePrefix("page-storage:"))
                     return true
                 }
             }
@@ -110,7 +110,7 @@ class PageStorageTest {
         }
         try {
             val actual = result()
-            println("row109 $name $actual")
+            println("page-storage $name $actual")
             assertEquals(name, expected, actual)
         } finally {
             runner.runOnMainSync { view.destroy() }

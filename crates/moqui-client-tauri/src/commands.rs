@@ -550,18 +550,19 @@ pub async fn client_remove_account(
     }
     // its notifications and shortcuts go with it, as at a sign-out (SEC-CLI-100)
     state.shell.account_signed_out(&id);
-    state.shell.close_remotes(Some(&id));
     let was_current = moqui_lib::sync::lock(state.core.accounts())
         .current()
         .is_some_and(|account| account.id == id);
+    // The old account's pages and origin must be unavailable before its pages close, as at a switch or sign-out.
+    if was_current {
+        state.shell.clear_page_storage();
+    }
+    state.shell.close_remotes(Some(&id));
     // the shell showed it: its sockets and its mirror go before its data, and the shell shows the sign-in
     if was_current {
         state.core.mirror().cancel();
         state.core.sockets().close_all();
         *moqui_lib::sync::lock(&state.open_pending) = None;
-    }
-    if was_current {
-        state.shell.clear_page_storage();
     }
     let removed = remove_account(&state, &id);
     if was_current {
