@@ -79,15 +79,25 @@ pub(crate) fn certs() -> Certs {
 
 /// The edge node, with HTTPS on `port`, which a restart binds again.
 pub(crate) fn start_edge(label: &str, certs: &Certs, port: u16) -> Gate {
+    start_edge_with(label, certs, port, &[])
+}
+
+/// [`start_edge`] with more `properties`.
+pub(crate) fn start_edge_with(label: &str, certs: &Certs, port: u16, properties: &[(&str, &str)]) -> Gate {
     let port = port.to_string();
+    let mut all = vec![
+        ("moqui_conf__instance__node_role", "front_edge"),
+        (
+            "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port",
+            port.as_str(),
+        ),
+        ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
+    ];
+    all.extend_from_slice(properties);
     crate::common::start_with_files(
         label,
         None,
-        &[
-            ("moqui_conf__instance__node_role", "front_edge"),
-            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port", &port),
-            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
-        ],
+        &all,
         &[
             ("cert/default.crt", &certs.cert_pem),
             ("cert/default.key", &certs.key_pem),
@@ -682,4 +692,69 @@ fn a_lost_link_recovers_and_revoking_on_the_edge_node_refuses_it() {
     assert!(matches!(late, LinkError::Refused(_)), "{late:?}");
     assert_eq!(client(&gate, "local-b")["linked"], "false");
     assert_eq!(dialer.status().state, LinkState::Refused);
+}
+
+/// Call media turned on and off on the edge node while a link is up reaches the local node within a Ping
+/// (plans/Runtime-Config.md RC11-b), not at its next link: the link's status names the edge node's media address and
+/// its calls area once call media runs there, on the same link generation, and neither once it is off again.
+#[cfg(feature = "rtc")]
+#[test]
+fn a_link_already_up_follows_the_edge_nodes_call_media() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let certs = certs();
+    let port = crate::common::free_port();
+    let gate = start_edge_with(
+        "edge-follow",
+        &certs,
+        port,
+        &[
+            ("moqui_conf__media_server__enabled", "false"),
+            ("moqui_conf__media_server__port", "0"),
+        ],
+    );
+    let factory = std::sync::Arc::clone(gate.server.factory());
+    let url = format!("https://localhost:{port}");
+    let rt = runtime();
+    let paired = rt
+        .block_on(pair(&pair_config(&url, &code(&gate), "local-follow", &certs)))
+        .unwrap();
+    let mut local = LocalConfig::new(&url, &paired.key, &paired.pin, "local-follow");
+    quick(&mut local);
+    let (_shutdown, shutdown) = watch::channel(false);
+    let dialer = Dialer::start(local, rt.handle(), shutdown, None).unwrap();
+    let up = wait_status(&dialer, Duration::from_secs(10), "link up", |status| {
+        status.state == LinkState::Linked
+    });
+    assert!(up.peer.media_address.is_empty(), "{up:?}");
+    assert!(!up.peer.capabilities.iter().any(|area| area == "calls"), "{up:?}");
+
+    let calls = |status: &LinkStatus| status.peer.capabilities.iter().any(|area| area == "calls");
+    crate::comms_live::set(&factory, &[("media-server@enabled", "true")]);
+    let on = crate::comms_live::pass(&factory, &[]);
+    assert_eq!(
+        crate::comms_live::outcome(&on, "Call media").action,
+        moqui_core::listeners::Action::Started,
+        "{on:?}"
+    );
+    let media = gate.server.rtc_address().expect("call media runs on the edge node");
+    let followed = wait_status(&dialer, Duration::from_secs(5), "call media on, told", |status| {
+        !status.peer.media_address.is_empty() && calls(status)
+    });
+    assert_eq!(followed.generation, up.generation, "the same link: {followed:?}");
+    assert!(
+        followed.peer.media_address.ends_with(&format!(":{}", media.port())),
+        "{followed:?}"
+    );
+    assert!(followed.peer.media_started_ms > 0, "{followed:?}");
+
+    crate::comms_live::set(&factory, &[("media-server@enabled", "false")]);
+    crate::comms_live::pass(&factory, &["Call media"]);
+    let off = wait_status(&dialer, Duration::from_secs(5), "call media off, told", |status| {
+        status.peer.media_address.is_empty() && !calls(status)
+    });
+    assert_eq!(off.generation, up.generation, "the same link: {off:?}");
+    assert_eq!(off.state, LinkState::Linked);
+    dialer.stop();
 }

@@ -15,8 +15,9 @@
 //! The local node's dialer (plans/archive/Edge-Node.md §5.1): it opens the up connection (this node the HTTP/2 client, Hello
 //! first) and then the down connection (this node the HTTP/2 server of [`LocalLink`] and its web app,
 //! [`super::down`]), keeps them alive with HTTP/2 PINGs and a Ping that measures the round trip, and dials again with a
-//! backoff when either drops. A panic in one attempt is caught and logged, and the loop goes on
-//! (docs/dev/Practices-Rust.md §8).
+//! backoff when either drops. A Ping answer may carry the edge node's Hello again, when what it runs changed while the
+//! link is up (plans/Runtime-Config.md RC11-b): the link's status and the edge node's call rows follow it. A panic in
+//! one attempt is caught and logged, and the loop goes on (docs/dev/Practices-Rust.md §8).
 //!
 //! While the link is up the local node also serves the edge node's delegated calls and queued items (§5.2, as the user
 //! `_EDGE_`, through `moqui_core::edge`), and sends its own outbox and replicated sets up ([`super::queue`],
@@ -213,26 +214,52 @@ impl Drop for UpLink {
     }
 }
 
+/// What a Ping answer said (no `Debug`: its update carries a TURN secret).
+pub(crate) struct Pinged {
+    pub(crate) rtt: Duration,
+    /// The edge cluster's members as the answer lists them (plans/Edge-Node2.md §4.6); empty when not told.
+    pub(crate) members: Vec<EdgeMember>,
+    /// The edge node's Hello again, when it changed since this connection was told (plans/Runtime-Config.md RC11-b).
+    pub(crate) update: Option<EdgeUpdate>,
+}
+
+/// The edge node's Hello as a Ping answer told it again (plans/Runtime-Config.md RC11-b), with the pairing's TURN
+/// secret (empty when its TURN is off). No `Debug`, and never logged: the secret is in it.
+pub(crate) struct EdgeUpdate {
+    pub(crate) edge: EdgeInfo,
+    pub(crate) turn_secret: String,
+}
+
 impl UpLink {
     /// A Ping on the up connection: its round trip.
     pub async fn ping(&self) -> Result<Duration, String> {
-        self.ping_with(None).await.map(|(rtt, _)| rtt)
+        self.ping_with(None).await.map(|pinged| pinged.rtt)
     }
 
-    /// A Ping that carries this member's state and cluster (plans/Edge-Node2.md §4.4): its round trip, and the edge
-    /// cluster's members as the answer lists them (§4.6).
-    pub(crate) async fn ping_with(&self, status: Option<MemberStatus>) -> Result<(Duration, Vec<EdgeMember>), String> {
+    /// A Ping that carries this member's state and cluster (plans/Edge-Node2.md §4.4): its round trip, the edge
+    /// cluster's members as the answer lists them (§4.6), and the edge node's Hello when it changed
+    /// (plans/Runtime-Config.md RC11-b).
+    pub(crate) async fn ping_with(&self, status: Option<MemberStatus>) -> Result<Pinged, String> {
         let started = Instant::now();
         let mut client = self.client.clone();
         let request = PingRequest {
             generation: self.generation,
             status,
         };
+        // the reply is never formatted with `{:?}`: prost's Debug would print its turn_secret
         match tokio::time::timeout(self.timeout, client.ping(request)).await {
-            Ok(Ok(reply)) => Ok((
-                started.elapsed(),
-                super::members::from_proto(&reply.into_inner().edge_members),
-            )),
+            Ok(Ok(reply)) => {
+                let reply = reply.into_inner();
+                let update = reply.hello.map(|hello| EdgeUpdate {
+                    edge: edge_info(&hello, &self.edge.fingerprint),
+                    turn_secret: reply.turn_secret,
+                });
+                Ok(Pinged {
+                    rtt: started.elapsed(),
+                    members: super::members::from_proto(&reply.edge_members),
+                    update,
+                })
+            }
             Ok(Err(status)) => Err(format!("Ping: {}", status.message())),
             Err(_) => Err("the edge node did not answer Ping in time".to_string()),
         }
@@ -465,7 +492,7 @@ impl LocalLink for LocalService {
         self.fenced(generation)?;
         Ok(Response::new(PingReply {
             generation,
-            edge_members: Vec::new(),
+            ..Default::default()
         }))
     }
 
@@ -666,6 +693,21 @@ struct Shared {
 }
 
 impl Shared {
+    /// Link `serial`, with `status` and nothing else yet.
+    fn new(serial: u64, status: LinkStatus) -> Self {
+        Self {
+            serial,
+            status: Mutex::new(status),
+            current: Arc::new(AtomicU64::new(0)),
+            up: Mutex::new(None),
+            sip_realm: Mutex::new(None),
+            sip_changed: tokio::sync::Notify::new(),
+            ping_now: tokio::sync::Notify::new(),
+            failures: AtomicU32::new(0),
+            wake: tokio::sync::Notify::new(),
+        }
+    }
+
     fn update(&self, change: impl FnOnce(&mut LinkStatus)) {
         change(&mut lock(&self.status));
     }
@@ -795,9 +837,9 @@ impl Cluster {
 
     fn spawn_link(self: &Arc<Self>, links: &mut BTreeMap<String, MemberLink>, key: &str, target: Target) {
         let serial = self.next_serial.fetch_add(1, Ordering::AcqRel);
-        let shared = Arc::new(Shared {
+        let shared = Arc::new(Shared::new(
             serial,
-            status: Mutex::new(LinkStatus {
+            LinkStatus {
                 state: LinkState::Connecting,
                 url: target.url.clone(),
                 peer: EdgeInfo {
@@ -806,15 +848,8 @@ impl Cluster {
                     ..EdgeInfo::default()
                 },
                 ..LinkStatus::default()
-            }),
-            current: Arc::new(AtomicU64::new(0)),
-            up: Mutex::new(None),
-            sip_realm: Mutex::new(None),
-            sip_changed: tokio::sync::Notify::new(),
-            ping_now: tokio::sync::Notify::new(),
-            failures: AtomicU32::new(0),
-            wake: tokio::sync::Notify::new(),
-        });
+            },
+        ));
         let (stop, stop_rx) = watch::channel(false);
         let link = MemberLink {
             shared: Arc::clone(&shared),
@@ -1135,11 +1170,14 @@ impl Dialer {
         }
         let realm = (sip.domain.clone(), sip.registrar);
         for (_, shared, _) in self.cluster.each() {
-            let changed = lock(&shared.sip_realm).replace(realm.clone()) != Some(realm.clone());
+            // sip_realm, then status, as a Ping's Hello takes them (`take_update`)
+            let mut held = lock(&shared.sip_realm);
+            let changed = held.replace(realm.clone()) != Some(realm.clone());
             shared.update(|status| {
                 status.peer.sip_domain.clone_from(&realm.0);
                 status.peer.sip_registrar = realm.1;
             });
+            drop(held);
             if changed {
                 shared.sip_changed.notify_one();
             }
@@ -1527,8 +1565,8 @@ async fn link_once(
     // the messages of calls whose media is on this edge member go over this link (moqui_core::edge::signal)
     let _route = SignalRoute::start(&config, &up);
     // each edge member is a media node and SIP node of its own: its rows and TURN secret from its own link
-    // (plans/Edge-Node2.md §4.6)
-    let _media = MediaRows::start(&config, &up, &shared);
+    // (plans/Edge-Node2.md §4.6), following its Hello as its Pings tell it again (plans/Runtime-Config.md RC11-b)
+    let media = MediaRows::start(&config, &up, &shared);
     // where the edge node takes this node's SSH clients, for its clone URLs (docs/interfaces/Git-Hosting.md)
     remember_ssh(&config, &up);
     let connected = moqui_core::user::now_millis();
@@ -1555,6 +1593,8 @@ async fn link_once(
     let mut down_ended = down.ended.clone();
     let mut next_ping = tokio::time::Instant::now();
     let member = pool_member(&config);
+    // a Ping's update of another node is warned of once per link
+    let mut warned = false;
     loop {
         // a front pairing's links carry no work (plans/Edge-Node2.md §4.7)
         let carries = *work_rx.borrow_and_update() == Some(shared.serial) && !config.front;
@@ -1614,19 +1654,98 @@ async fn link_once(
                     config.ping_every
                 };
                 next_ping = tokio::time::Instant::now() + every;
-                let (rtt, list) = match up.ping_with(Some(status)).await {
+                let pinged = match up.ping_with(Some(status)).await {
                     Ok(answer) => answer,
                     Err(error) => return Ended::Lost { linked: true, error },
                 };
+                let rtt = pinged.rtt;
                 shared.update(|status| status.rtt_ms = Some(rtt.as_secs_f64() * 1000.0));
                 if let Some(telemetry) = &cluster.telemetry {
                     telemetry.record_duration("moqui.edgelink.rtt", rtt.as_secs_f64(), Default::default());
                 }
                 // a member that joined or left the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
-                cluster.take_list(list);
+                cluster.take_list(pinged.members);
+                // the edge node's Hello again: what it runs changed while the link is up (plans/Runtime-Config.md
+                // RC11-b)
+                if let Some(update) = pinged.update {
+                    match update_fits(&up.edge, &update.edge) {
+                        Ok(()) => take_update(&config.url, &shared, &media, update),
+                        Err(why) => {
+                            if !warned {
+                                warned = true;
+                                tracing::warn!("The edge link to {}: a Ping's Hello was not taken: {why}", config.url);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+/// Whether a Ping's Hello (`update`) is of the edge member this link's Hello named (`link`), at a link version this
+/// node speaks: the same instance id and role, so it is taken (plans/Runtime-Config.md RC11-b); else why not.
+fn update_fits(link: &EdgeInfo, update: &EdgeInfo) -> Result<(), String> {
+    if update.instance_id != link.instance_id {
+        return Err(format!(
+            "it names node {:?}, and the link is to {:?}",
+            update.instance_id, link.instance_id
+        ));
+    }
+    if update.role != link.role {
+        return Err(format!(
+            "it names the role {:?}, and the link's Hello {:?}",
+            update.role, link.role
+        ));
+    }
+    if !update.compatible {
+        return Err(update.message.clone());
+    }
+    Ok(())
+}
+
+/// Take a Ping's Hello of this link's edge member (plans/Runtime-Config.md RC11-b): a Configure's SIP realm since this
+/// link's Hello stays over it ([`Dialer::note_configured`]), the link's status shows it (and so `start#Call` and the
+/// phones, which read the status), and the member's rows and TURN secret follow it ([`MediaRows::update`]).
+fn take_update(url: &str, shared: &Shared, media: &MediaRows, update: EdgeUpdate) {
+    let EdgeUpdate { mut edge, turn_secret } = update;
+    // the realm's lock held while the status is set (sip_realm, then status, as `note_configured` takes them), so a
+    // Configure that lands meanwhile is not overwritten in the status
+    let realm = lock(&shared.sip_realm);
+    if let Some((domain, registrar)) = realm.as_ref() {
+        edge.sip_domain.clone_from(domain);
+        edge.sip_registrar = *registrar;
+    }
+    let mut before = EdgeInfo::default();
+    shared.update(|status| before = std::mem::replace(&mut status.peer, edge.clone()));
+    drop(realm);
+    if offers_changed(&before, &edge) {
+        tracing::info!(
+            "The edge link to {url}: edge node {} now offers {}",
+            edge.name,
+            if edge.capabilities.is_empty() {
+                "nothing".to_string()
+            } else {
+                edge.capabilities.join(", ")
+            }
+        );
+    } else {
+        // a TURN restart (its secret), a media restart, a realm: nothing to tell the operator, and never the secret
+        tracing::debug!(
+            "The edge link to {url}: edge node {} told its Hello again; its areas and addresses are as they were",
+            edge.name
+        );
+    }
+    media.update(&edge, &turn_secret);
+}
+
+/// Whether the edge member's areas or the addresses its rows name differ between two of its Hellos.
+fn offers_changed(before: &EdgeInfo, after: &EdgeInfo) -> bool {
+    before.capabilities != after.capabilities
+        || before.media_address != after.media_address
+        || before.turn_urls != after.turn_urls
+        || before.sip_address != after.sip_address
+        || before.sip_tls_address != after.sip_tls_address
 }
 
 /// Ask the edge node's offer on a link that came up and keep its SSH part ([`moqui_core::edge::setup::remember_ssh`]),
@@ -1699,13 +1818,29 @@ impl Drop for SignalRoute {
 /// every member of an edge cluster is a media node and SIP node of its own, with its own public addresses, so a call's
 /// legs are all on the member its call chose, and a phone rings through the member its binding names. Only the
 /// replication sender of a clustered local node writes the rows (`keep_media_node`), so each edge member has one row,
-/// written from that local member's link to it. Dropped with the link.
+/// written from that local member's link to it. They follow the member's Hello as its Pings tell it again
+/// (plans/Runtime-Config.md RC11-b): one keeper for the whole link, never a second one whose writes could cross the
+/// first's. Dropped with the link.
 struct MediaRows {
     task: Option<tokio::task::JoinHandle<()>>,
+    /// What the keeper follows and the TURN secret goes to; none on a front pairing or without this server's app.
+    follow: Option<Follow>,
+}
+
+/// The edge member's Hello as the keeper of its rows follows it, and where its TURN secret is kept.
+struct Follow {
+    factory: Weak<ExecutionContextFactory>,
+    /// The id this node paired as, which its TURN credentials name (E16).
+    pairing_id: String,
+    edge: watch::Sender<EdgeInfo>,
 }
 
 impl MediaRows {
     fn start(config: &LocalConfig, up: &UpLink, shared: &Arc<Shared>) -> Self {
+        let none = || Self {
+            task: None,
+            follow: None,
+        };
         // a front node is no media node or SIP node, and has no TURN (plans/Edge-Node2.md §4.7)
         let Some(factory) = config
             .web
@@ -1713,7 +1848,7 @@ impl MediaRows {
             .filter(|_| !config.front)
             .map(super::down::LocalWeb::factory)
         else {
-            return Self { task: None };
+            return none();
         };
         let Some(role) = factory.upgrade().map(|factory| {
             // the edge member's TURN checks this pairing's secret: the credentials of its TURN URLs are signed with it
@@ -1723,20 +1858,41 @@ impl MediaRows {
             moqui_core::edge::calls::allow_row(&factory, &up.edge.instance_id);
             super::replicate::sender_role(&factory)
         }) else {
-            return Self { task: None };
+            return none();
         };
+        let (edge, edge_rx) = watch::channel(up.edge.clone());
+        let follow = Some(Follow {
+            factory: factory.clone(),
+            pairing_id: up.pairing_id.clone(),
+            edge,
+        });
         if up.edge.instance_id.is_empty() {
-            return Self { task: None };
+            return Self { task: None, follow };
         }
+        let write = move |row: EdgeInfo, rows: Rows| write_rows(factory.clone(), row, rows);
         Self {
             task: Some(tokio::spawn(keep_media_node(
-                factory,
-                up.edge.clone(),
+                write,
+                edge_rx,
                 config.ping_every,
                 Arc::clone(shared),
                 role,
             ))),
+            follow,
         }
+    }
+
+    /// A Ping told the edge member's Hello again (plans/Runtime-Config.md RC11-b): its TURN secret is kept first (empty
+    /// forgets it), so the credentials of URLs the new row names are signed with it, then the keeper writes or removes
+    /// the rows the Hello calls for. Nothing on a front pairing.
+    fn update(&self, edge: &EdgeInfo, turn_secret: &str) {
+        let Some(follow) = &self.follow else {
+            return;
+        };
+        if let Some(factory) = follow.factory.upgrade() {
+            moqui_core::edge::media::set_peer_turn(&factory, &edge.instance_id, turn_secret, &follow.pairing_id);
+        }
+        follow.edge.send_replace(edge.clone());
     }
 }
 
@@ -1795,64 +1951,109 @@ fn run_internal(
     }
 }
 
+/// Which of the edge member's rows its Hello calls for: each written live when true, removed when false. The SIP row
+/// needs call media's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rows {
+    media: bool,
+    sip: bool,
+}
+
+impl Rows {
+    fn of(edge: &EdgeInfo) -> Self {
+        let media = !edge.media_address.is_empty();
+        let sip = media && !(edge.sip_address.is_empty() && edge.sip_tls_address.is_empty());
+        Self { media, sip }
+    }
+}
+
+/// Write or remove the edge member's rows as `rows` says, the media row then the SIP row, on a request worker:
+/// [`keep_media_node`]'s writer on a server. Whether both were kept; what was not is logged.
+async fn write_rows(factory: Weak<ExecutionContextFactory>, row: EdgeInfo, rows: Rows) -> bool {
+    let instance_id = row.instance_id.clone();
+    let kept = crate::worker::on_pool(&factory, move |_| {
+        let media = moqui_core::edge::calls::register_row(&row, !rows.media);
+        let sip = moqui_core::edge::calls::register_sip_row(&row, !rows.sip);
+        Ok((media, sip))
+    })
+    .await;
+    match kept {
+        Ok((media, sip)) => {
+            if let Err(err) = &media {
+                tracing::warn!("edge member {instance_id}'s call media row was not kept: {err}");
+            }
+            if let Err(err) = &sip {
+                tracing::warn!("edge member {instance_id}'s SIP node row was not kept: {err}");
+            }
+            media.is_ok() && sip.is_ok()
+        }
+        Err(err) => {
+            tracing::warn!("edge member {instance_id}'s call rows were not kept: {}", err.message());
+            false
+        }
+    }
+}
+
 /// The edge member's `CallMediaNode` and `SipNode` rows while this link lasts (plans/archive/Edge-Node.md §5.4), on the
 /// member of a clustered local node that is the replication sender (`role`, plans/Edge-Node2.md §4.4) and on no other:
 /// written when it becomes the sender and again every `every`, from the link's liveness, so they go stale (and their
-/// calls end, `expire#Calls`) only when the link has been down past the nodes' grace. An edge node with no media, or no
-/// SIP engine, has that row removed. With this node's `edge/node@calls-enabled` off the media row is draining, read again
-/// each time, so the wizard's choice holds (E10 calls). The SIP row's realm is the Hello's until a Configure's offer
-/// says another ([`Dialer::note_configured`]), which writes the row at once. Every link runs one, for its own edge
-/// member (plans/Edge-Node2.md §4.6); the fallbacks are the work link's ([`keep_fallbacks`]).
-async fn keep_media_node(
-    factory: Weak<ExecutionContextFactory>,
-    edge: EdgeInfo,
+/// calls end, `expire#Calls`) only when the link has been down past the nodes' grace. With this node's
+/// `edge/node@calls-enabled` off the media row is draining, read again each time, so the wizard's choice holds (E10
+/// calls). The SIP row's realm is the Hello's until a Configure's offer says another ([`Dialer::note_configured`]),
+/// which writes the row at once. Every link runs one, for its own edge member (plans/Edge-Node2.md §4.6); the fallbacks
+/// are the work link's ([`keep_fallbacks`]).
+///
+/// Media and SIP are decided again at each turn from the member's Hello as `edge` has it now, which a Ping that told
+/// it again changes (plans/Runtime-Config.md RC11-b): turned on, the row is written at once; turned off, it is removed
+/// once (SIP's while call media stays on is removed each turn, as the Hello calls for no SIP row). With both off the
+/// keeper waits for the Hello or the role to change rather than ending, once their removal was written: a removal that
+/// failed is tried again every `every`. `write` writes or removes the rows and answers whether both were kept, awaited
+/// before the next turn, so the writes land in order.
+async fn keep_media_node<W, F>(
+    mut write: W,
+    mut edge: watch::Receiver<EdgeInfo>,
     every: Duration,
     shared: Arc<Shared>,
-    mut role: tokio::sync::watch::Receiver<Option<u64>>,
-) {
-    let media_stopping = edge.media_address.is_empty();
-    let sip_stopping = media_stopping || (edge.sip_address.is_empty() && edge.sip_tls_address.is_empty());
+    mut role: watch::Receiver<Option<u64>>,
+) where
+    W: FnMut(EdgeInfo, Rows) -> F,
+    F: std::future::Future<Output = bool>,
+{
+    // what this keeper last wrote while the sender, and was kept: with both rows off and their removal kept, nothing is
+    // written again until that changes
+    let mut written: Option<Rows> = None;
     loop {
         if role.borrow_and_update().is_none() {
-            // another member is the sender, and keeps these rows
+            // another member is the sender, and keeps these rows; written again once this one is
+            written = None;
             if role.changed().await.is_err() {
                 return;
             }
             continue;
         }
-        let mut row = edge.clone();
+        let mut row = edge.borrow_and_update().clone();
         if let Some((domain, registrar)) = lock(&shared.sip_realm).clone() {
             row.sip_domain = domain;
             row.sip_registrar = registrar;
         }
-        let kept = crate::worker::on_pool(&factory, move |_| {
-            let media = moqui_core::edge::calls::register_row(&row, media_stopping);
-            let sip = moqui_core::edge::calls::register_sip_row(&row, sip_stopping);
-            Ok((media, sip))
-        })
-        .await;
-        match kept {
-            Ok((media, sip)) => {
-                if let Err(err) = media {
-                    tracing::warn!("edge member {}'s call media row was not kept: {err}", edge.instance_id);
-                }
-                if let Err(err) = sip {
-                    tracing::warn!("edge member {}'s SIP node row was not kept: {err}", edge.instance_id);
-                }
+        let rows = Rows::of(&row);
+        let off = !rows.media && !rows.sip;
+        if !(off && written == Some(rows)) {
+            written = write(row, rows).await.then_some(rows);
+        }
+        if off && written == Some(rows) {
+            // no row to keep alive, and their removal kept: only a new Hello or role wakes it
+            tokio::select! {
+                changed = edge.changed() => if changed.is_err() { return },
+                changed = role.changed() => if changed.is_err() { return },
             }
-            Err(err) => tracing::warn!(
-                "edge member {}'s call rows were not kept: {}",
-                edge.instance_id,
-                err.message()
-            ),
-        }
-        if media_stopping && sip_stopping {
-            return;
-        }
-        tokio::select! {
-            () = tokio::time::sleep(every) => {}
-            () = shared.sip_changed.notified() => {}
-            _ = role.changed() => {}
+        } else {
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                () = shared.sip_changed.notified() => {}
+                changed = edge.changed() => if changed.is_err() { return },
+                changed = role.changed() => if changed.is_err() { return },
+            }
         }
     }
 }

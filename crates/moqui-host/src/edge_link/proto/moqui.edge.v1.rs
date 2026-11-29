@@ -145,8 +145,9 @@ pub struct HelloReply {
     #[prost(uint64, tag = "2")]
     pub generation: u64,
     /// The edge node's media-server/turn-server@auth-secret, when its embedded TURN is on (E7): the local node signs its legs' TURN
-    /// credentials for the edge node's TURN with it. Only here, on an up connection whose key the edge node pinned, never
-    /// in a Hello (which Probe tells anyone); the local node keeps it in memory and never logs or stores it.
+    /// credentials for the edge node's TURN with it. Only here and in a PingReply on the same up connection that tells the
+    /// Hello again, while the edge node's pairing is active with the connection's pinned key; never in a Hello (which Probe
+    /// tells anyone). The local node keeps it in memory and never logs or stores it.
     #[prost(string, tag = "3")]
     pub turn_secret: ::prost::alloc::string::String,
     /// The pairing the key is for (plans/Edge-Node2.md §4.4): the id every member of the local node's cluster is known
@@ -205,6 +206,19 @@ pub struct PingReply {
     /// joins or leaves is seen within a Ping; empty when not told.
     #[prost(message, repeated, tag = "2")]
     pub edge_members: ::prost::alloc::vec::Vec<EdgeMember>,
+    /// On an up connection, the edge node's Hello as it is now, when it differs from what this connection was last told
+    /// (its media, TURN, SIP, mail and XMPP turned on or off while the link is up, plans/Runtime-Config.md RC11-b), with
+    /// the pairing's SIP realm as in HelloReply; unset when nothing changed. The local node takes it only when it names
+    /// the same node and role.
+    #[prost(message, optional, tag = "3")]
+    pub hello: ::core::option::Option<Hello>,
+    /// With hello only, and with every answer that has it: the pairing's TURN secret as in HelloReply.turn_secret, empty
+    /// when its TURN is off. The Hello is told again on any change of its media, TURN, SIP, mail or XMPP, a media restart,
+    /// a TURN restart (a new media-server/turn-server@auth-secret) though its URLs stayed the same, and at the first Ping
+    /// after a Hello whose pairing realm or TURN salt could not be read. Never sent with an empty value for a secret that
+    /// could not be read: then nothing is told, and the next Ping tries again.
+    #[prost(string, tag = "4")]
+    pub turn_secret: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UnpairRequest {}

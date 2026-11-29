@@ -22,6 +22,10 @@
 //! client certificate without requiring it, and the presented key is looked up among the paired nodes after the
 //! handshake. Any other client gets the listener's own settings, so a browser is never asked for a certificate.
 //!
+//! An up connection keeps what its Hello told its member ([`Told`]); a Ping answer tells this node's Hello again, with
+//! the pairing's TURN secret, when call media, TURN, SIP, mail or the XMPP ports were turned on or off since
+//! (plans/Runtime-Config.md RC11-b).
+//!
 //! A ClientHello whose server name is a passthrough host of a linked node gets no handshake here: the connection and
 //! the bytes read so far go down that node's link ([`super::tunnel`], plans/archive/Edge-Node.md §5.3). The server name of a
 //! passthrough host whose node is not linked closes the connection.
@@ -875,69 +879,53 @@ impl EdgeServer {
     }
 
     fn hello(&self) -> Hello {
-        let mut hello = hello(
+        let base = hello(
             &self.config.instance_id,
             &self.config.name,
             &self.config.capabilities,
             &self.config.public_names,
         );
-        // a media node of its local nodes' calls (plans/archive/Edge-Node.md §5.4, E7): its media address and TURN URLs, and
-        // its area (§5.7, E10 calls) as the media socket is now, not as it was when the areas were read at start; its mail
-        // and XMPP as the SMTP listener and the conf tunnel ports are now, which are turned on and off while the server
-        // runs (plans/Runtime-Config.md RC8)
-        let now = [
-            super::offer::CALLS_AREA,
-            super::offer::SIP_AREA,
-            super::offer::MAIL_AREA,
-            super::offer::XMPP_AREA,
-        ];
-        hello.capabilities.retain(|area| !now.contains(&area.as_str()));
-        let factory = self.factory.upgrade();
-        let role = factory.as_ref().map(|factory| moqui_core::edge::settings(factory).role);
-        // so a node pairing with a front keeps it as its front pairing, and a front pairing reaches a front
-        // (plans/Edge-Node2.md §4.7)
-        if let Some(role) = role {
-            hello.node_role = role.as_str().to_string();
+        let running = self
+            .factory
+            .upgrade()
+            .map(|factory| Running::read(&factory))
+            .unwrap_or_default();
+        hello_with(base, &running)
+    }
+
+    /// Whether this node has begun to stop: its link tasks end, and what they read may be gone.
+    fn stopping(&self) -> bool {
+        *self.shutdown.borrow() || self.factory.strong_count() == 0
+    }
+
+    /// What an up connection tells its member of this node now ([`Told`]): its Hello and TURN's generation, read with
+    /// no database (plans/Runtime-Config.md RC11-b). The generation is read here, before any secret is, so a TURN
+    /// restart after it is told at the next Ping.
+    fn told_now(&self) -> Told {
+        let turn_generation = self
+            .factory
+            .upgrade()
+            .map_or(0, |factory| crate::rtc::turn_generation(&factory));
+        Told {
+            hello: self.hello(),
+            turn_generation,
         }
-        // mail, the media node and SIP are the edge set's, XMPP's ports the front set's (plans/Edge-Node2.md §4.3)
-        let edge_set = role.is_some_and(moqui_core::edge::NodeRole::has_edge);
-        let front_set = role.is_some_and(moqui_core::edge::NodeRole::has_front);
-        let mail = edge_set
-            && factory
-                .as_ref()
-                .is_some_and(|factory| super::offer::smtp_running(factory));
-        let xmpp = front_set
-            && factory
-                .as_ref()
-                .is_some_and(|factory| super::offer::xmpp_tunnels_running(factory));
-        // each in its place among the areas, as `offer::areas` orders them
-        super::offer::put_area(&mut hello.capabilities, super::offer::MAIL_AREA, mail, &["web"]);
-        super::offer::put_area(
-            &mut hello.capabilities,
-            super::offer::XMPP_AREA,
-            xmpp,
-            &["web", super::offer::MAIL_AREA, "chat", "pass"],
-        );
-        if let Some(advert) = self.media().filter(|_| edge_set) {
-            hello.media_address = advert.media_address;
-            hello.turn_urls = advert.turn_urls;
-            hello.media_started_ms = u64::try_from(advert.started_ms).unwrap_or(0);
-            hello.capabilities.push(super::offer::CALLS_AREA.to_string());
-        }
-        // its SIP engine's addresses, from which the local node keeps its SipNode row (E8), and its area (E10 phones)
-        // as the engine is now
-        if let Some(sip) = factory
-            .as_ref()
-            .filter(|_| edge_set)
-            .and_then(|factory| moqui_core::edge::media::sip_advert(factory))
-        {
-            hello.sip_address = sip.sip_address;
-            hello.sip_tls_address = sip.tls_address;
-            hello.sip_domain = sip.domain;
-            hello.sip_registrar = sip.registrar;
-            hello.capabilities.push(super::offer::SIP_AREA.to_string());
-        }
-        hello
+    }
+
+    /// The SIP realm of pairing `node`'s phones, from its last Configure, and what its TURN secret is derived from
+    /// while the pairing is active with `key`, the up connection's (E16, plans/Runtime-Config.md RC11-b): for its Hello
+    /// answer, and a Ping answer that tells the Hello again.
+    async fn pairing_extras(&self, node: &str, key: &str) -> Result<PairingRead, Error> {
+        let (node, key) = (node.to_string(), key.to_string());
+        self.on_pool(move |factory| {
+            let facade = factory
+                .entity()
+                .ok_or_else(|| Error::new("the entity facade is not installed"))?;
+            let realm = moqui_core::edge::sip::pairing_realm(factory, &node, false);
+            let salt = moqui_core::edge::media::pairing_turn_salt(&facade, &node, &key)?;
+            Ok(PairingRead { realm, salt })
+        })
+        .await
     }
 
     /// The live members of this node's cluster with their link addresses, itself first (plans/Edge-Node2.md §4.6): what
@@ -993,40 +981,39 @@ impl EdgeServer {
     }
 
     /// The secret this node's embedded TURN checks the credentials of local node `node` with, while it runs: for that
-    /// node's Hello answer only, so it signs the credentials of this node's TURN URLs (E7). It is the pairing's own
-    /// (plans/Edge-Node2.md §4.1, E16), derived from `media-server/turn-server@auth-secret`, the pairing's id and `salt` (its key's
-    /// fingerprint and when it paired, `moqui_core::edge::media::pairing_turn_salt`), never the shared secret: the
-    /// TURN server takes it only while the pairing is active and has that salt, so revoking a pairing ends its TURN
-    /// access with no new `media-server/turn-server@auth-secret`, and pairing it again gives it a new secret. Empty without TURN.
-    /// The secret is the running TURN server's, read from this factory's conf as it reads it (plans/Runtime-Config.md
-    /// RC8): TURN runs, so it was made already, and this read makes none.
-    fn turn_secret(&self, node: &str, salt: &str) -> String {
+    /// node's Hello answer and a Ping answer telling the Hello again on the same up connection only, so it signs the
+    /// credentials of this node's TURN URLs (E7, plans/Runtime-Config.md RC11-b). It is the pairing's own
+    /// (plans/Edge-Node2.md §4.1, E16), derived from `media-server/turn-server@auth-secret`, the pairing's id and `salt`
+    /// (its key's fingerprint and when it paired, `moqui_core::edge::media::pairing_turn_salt`), never the shared
+    /// secret: the TURN server takes it only while the pairing is active and has that salt, so revoking a pairing ends
+    /// its TURN access with no new `media-server/turn-server@auth-secret`, and pairing it again gives it a new secret.
+    /// Empty without TURN. The secret is the running TURN server's, read from this factory's conf as it reads it
+    /// (plans/Runtime-Config.md RC8): TURN runs, so it was made already, and this read makes none.
+    ///
+    /// An error when the secret could not be read (the seal's store, a stopping server): an empty secret would make the
+    /// local node forget the one it signs with, so the caller tells nothing then.
+    fn turn_secret(&self, node: &str, salt: &str) -> Result<String, Error> {
         if self.media().is_none_or(|advert| advert.turn_urls.is_empty()) {
-            return String::new();
+            return Ok(String::new());
         }
-        let Some(factory) = self.factory.upgrade() else {
-            return String::new();
-        };
+        let factory = self.factory()?;
         let secret = match factory.secret("media-server/turn-server@auth-secret") {
             Ok(Some(secret)) => secret.to_string(),
             Ok(None) => String::new(),
-            Err(err) => {
-                tracing::warn!("Edge link: the TURN secret could not be read for a local node's Hello: {err}");
-                String::new()
-            }
+            Err(err) => return Err(Error::new(format!("the TURN secret could not be read: {err}"))),
         };
         let secret = secret.trim();
         if secret.is_empty() || secret.ends_with("CHANGEME") || node.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
         #[cfg(feature = "rtc")]
         {
-            moqui_rtc::turn::pairing_secret(secret.as_bytes(), node, salt)
+            Ok(moqui_rtc::turn::pairing_secret(secret.as_bytes(), node, salt))
         }
         #[cfg(not(feature = "rtc"))]
         {
             let _ = salt;
-            String::new()
+            Ok(String::new())
         }
     }
 
@@ -1604,6 +1591,8 @@ impl EdgeServer {
             remote,
             helloed: Arc::new(AtomicBool::new(false)),
             calls: AtomicU32::new(0),
+            told: Mutex::new(None),
+            unread_noted: AtomicBool::new(false),
         };
         let limits = Limits {
             lifetime: Some(self.config.pairing_lifetime),
@@ -1691,6 +1680,8 @@ impl EdgeServer {
             remote,
             helloed: Arc::clone(&helloed),
             calls: AtomicU32::new(0),
+            told: Mutex::new(None),
+            unread_noted: AtomicBool::new(false),
         };
         let limits = Limits {
             lifetime: None,
@@ -2476,6 +2467,178 @@ struct LinkService {
     remote: SocketAddr,
     helloed: Arc<AtomicBool>,
     calls: AtomicU32,
+    /// On an up connection, what its member was last told of this node (plans/Runtime-Config.md RC11-b): set by its
+    /// Hello, and by a Ping that told it again; none before, or when the Hello's realm and TURN secret were not read.
+    told: Mutex<Option<Told>>,
+    /// A failed read of the pairing's realm, salt or TURN secret was logged on this connection: logged once until a
+    /// read succeeds again, not at every Ping.
+    unread_noted: AtomicBool,
+}
+
+/// What this node's Hello says that is turned on and off while it runs (plans/Runtime-Config.md RC8), as read now
+/// from its factory: its role, whether its SMTP listener and a conf XMPP tunnel port run, and its media node's and SIP
+/// engine's adverts. Each is what its own start set, so two reads with nothing turned on or off between are equal and
+/// no Ping tells the Hello again for nothing (RC11-b).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Running {
+    role: Option<moqui_core::edge::NodeRole>,
+    mail: bool,
+    xmpp: bool,
+    /// While its media socket is up.
+    media: Option<moqui_core::edge::media::MediaAdvert>,
+    sip: Option<moqui_core::edge::media::SipAdvert>,
+}
+
+impl Running {
+    fn read(factory: &ExecutionContextFactory) -> Self {
+        Self {
+            role: Some(moqui_core::edge::settings(factory).role),
+            mail: super::offer::smtp_running(factory),
+            xmpp: super::offer::xmpp_tunnels_running(factory),
+            media: moqui_core::edge::media::advert(factory).filter(|advert| !advert.media_address.is_empty()),
+            sip: moqui_core::edge::media::sip_advert(factory),
+        }
+    }
+}
+
+/// This node's Hello: `hello`, its parts read at start, with what is turned on and off while it runs as `running` has
+/// it. A media node of its local nodes' calls (plans/archive/Edge-Node.md §5.4, E7): its media address and TURN URLs,
+/// and its area (§5.7, E10 calls) as the media socket is now, not as it was when the areas were read at start; its
+/// mail and XMPP as the SMTP listener and the conf tunnel ports are now (plans/Runtime-Config.md RC8).
+fn hello_with(mut hello: Hello, running: &Running) -> Hello {
+    let now = [
+        super::offer::CALLS_AREA,
+        super::offer::SIP_AREA,
+        super::offer::MAIL_AREA,
+        super::offer::XMPP_AREA,
+    ];
+    hello.capabilities.retain(|area| !now.contains(&area.as_str()));
+    // so a node pairing with a front keeps it as its front pairing, and a front pairing reaches a front
+    // (plans/Edge-Node2.md §4.7)
+    if let Some(role) = running.role {
+        hello.node_role = role.as_str().to_string();
+    }
+    // mail, the media node and SIP are the edge set's, XMPP's ports the front set's (plans/Edge-Node2.md §4.3)
+    let edge_set = running.role.is_some_and(moqui_core::edge::NodeRole::has_edge);
+    let front_set = running.role.is_some_and(moqui_core::edge::NodeRole::has_front);
+    // each in its place among the areas, as `offer::areas` orders them
+    super::offer::put_area(
+        &mut hello.capabilities,
+        super::offer::MAIL_AREA,
+        edge_set && running.mail,
+        &["web"],
+    );
+    super::offer::put_area(
+        &mut hello.capabilities,
+        super::offer::XMPP_AREA,
+        front_set && running.xmpp,
+        &["web", super::offer::MAIL_AREA, "chat", "pass"],
+    );
+    if let Some(advert) = running.media.as_ref().filter(|_| edge_set) {
+        hello.media_address.clone_from(&advert.media_address);
+        hello.turn_urls.clone_from(&advert.turn_urls);
+        hello.media_started_ms = u64::try_from(advert.started_ms).unwrap_or(0);
+        hello.capabilities.push(super::offer::CALLS_AREA.to_string());
+    }
+    // its SIP engine's addresses, from which the local node keeps its SipNode row (E8), and its area (E10 phones) as
+    // the engine is now
+    if let Some(sip) = running.sip.as_ref().filter(|_| edge_set) {
+        hello.sip_address.clone_from(&sip.sip_address);
+        hello.sip_tls_address.clone_from(&sip.tls_address);
+        hello.sip_domain.clone_from(&sip.domain);
+        hello.sip_registrar = sip.registrar;
+        hello.capabilities.push(super::offer::SIP_AREA.to_string());
+    }
+    hello
+}
+
+/// The pairing's part of a Hello answer, as read for one up connection (E16).
+struct PairingRead {
+    /// Its phones' realm and whether its registrar is on, from its last Configure; none when it has none.
+    realm: Option<(String, bool)>,
+    /// What its TURN secret is derived from; none when no active pairing has the connection's key.
+    salt: Option<String>,
+}
+
+/// What an up connection's Hello answer, or a Ping answer telling the Hello again, sends (plans/Runtime-Config.md
+/// RC11-b). No `Debug`: it holds the TURN secret.
+enum Retell {
+    /// The Hello with the pairing's realm, and its TURN secret (empty while TURN is off): the connection's `told`
+    /// becomes what was compared.
+    Tell { hello: Box<Hello>, secret: String },
+    /// Nothing now, since a read failed (the realm, the salt or the secret): what was told is kept, so the next Ping
+    /// tries again. Never an empty secret for one that could not be read, which the local node would take as TURN off.
+    Later(String),
+    /// No active pairing has the connection's key any more (revoked, or paired again with another key on a member that
+    /// missed the close): no Hello and no secret, and the connection is closed.
+    NotPaired,
+}
+
+/// What a Hello or Ping answer tells, from what was read for the connection (`read`) and its TURN secret, made from the
+/// salt by `secret`.
+fn retell(
+    hello: &Hello,
+    read: Result<PairingRead, String>,
+    secret: impl FnOnce(&str) -> Result<String, String>,
+) -> Retell {
+    let read = match read {
+        Ok(read) => read,
+        Err(why) => return Retell::Later(why),
+    };
+    let Some(salt) = read.salt else {
+        return Retell::NotPaired;
+    };
+    match secret(&salt) {
+        Ok(secret) => Retell::Tell {
+            hello: Box::new(with_realm(hello.clone(), read.realm)),
+            secret,
+        },
+        Err(why) => Retell::Later(why),
+    }
+}
+
+/// What an up connection's Hello or Ping answer told its member of this node: the Hello as [`EdgeServer::hello`] built
+/// it, before the pairing's SIP realm, and TURN's generation, which a live `media-server/turn-server@auth-secret`
+/// change renews while its URLs stay the same. Never the secret.
+#[derive(Clone, PartialEq)]
+struct Told {
+    hello: Hello,
+    turn_generation: u64,
+}
+
+/// Whether a Ping answer tells the member this node's Hello again (plans/Runtime-Config.md RC11-b): it differs from
+/// what the connection was last told, or nothing was told yet. A local node then follows call media, TURN and SIP
+/// turned on or off while its link is up, within a Ping, instead of at its next link.
+fn changed(told: Option<&Told>, now: &Told) -> bool {
+    told != Some(now)
+}
+
+/// `hello` with the pairing's SIP realm and whether its registrar is on, from its last Configure (E16), when it has one.
+fn with_realm(mut hello: Hello, realm: Option<(String, bool)>) -> Hello {
+    if let Some((domain, registrar)) = realm {
+        hello.sip_domain = domain;
+        hello.sip_registrar = registrar;
+    }
+    hello
+}
+
+/// A Ping answer on an up connection: the edge cluster's members and, when `update` has one, this node's Hello with
+/// the pairing's TURN secret (plans/Runtime-Config.md RC11-b); with none, neither field is set.
+fn ping_reply(
+    generation: u64,
+    edge_members: Vec<super::proto::EdgeMember>,
+    update: Option<(Hello, String)>,
+) -> PingReply {
+    let (hello, turn_secret) = match update {
+        Some((hello, secret)) => (Some(hello), secret),
+        None => (None, String::new()),
+    };
+    PingReply {
+        generation,
+        edge_members,
+        hello,
+        turn_secret,
+    }
 }
 
 impl LinkService {
@@ -2504,6 +2667,46 @@ impl LinkService {
             return Err(Status::failed_precondition("stale link generation"));
         }
         Ok((node, member, *generation))
+    }
+
+    /// What this up connection's Hello or Ping answer tells with `hello` (plans/Runtime-Config.md RC11-b): the pairing's
+    /// realm and TURN salt read for its key, and the secret made from the salt.
+    async fn retell(&self, node: &str, hello: &Hello) -> Retell {
+        let Mode::Up { fingerprint, .. } = &self.mode else {
+            return Retell::NotPaired;
+        };
+        let read = self
+            .server
+            .pairing_extras(node, fingerprint)
+            .await
+            .map_err(|err| err.to_string());
+        retell(hello, read, |salt| {
+            self.server.turn_secret(node, salt).map_err(|err| err.to_string())
+        })
+    }
+
+    /// A read for this connection's Hello or Ping answer failed (`why`): logged once until a read succeeds again, and
+    /// at debug once this node is stopping, when its reads fail as a matter of course.
+    fn note_unread(&self, node: &str, why: &str) {
+        if self.server.stopping() {
+            tracing::debug!(
+                "Edge link of {node}: its SIP realm and TURN secret were not read as this node stops: {why}"
+            );
+        } else if !self.unread_noted.swap(true, Ordering::AcqRel) {
+            tracing::warn!(
+                "Edge link of {node}: its SIP realm and TURN secret were not read: {why}; tried again at the next Ping"
+            );
+        }
+    }
+
+    /// No active pairing has this up connection's key any more (revoked, or paired again with another key, on a member
+    /// that missed the close): its link is closed (plans/Runtime-Config.md RC11-b), and the call refused.
+    fn not_paired(&self, node: &str, member: &str, generation: u64) -> Status {
+        tracing::warn!(
+            "Edge link of {node}: member {member}'s connection is closed: no active pairing has its key any more"
+        );
+        self.server.unregister(node, member, generation);
+        Status::permission_denied("this node's key is not paired with this edge node, or was revoked; pair again")
     }
 
     /// Admit member `member` of pairing `node` (plans/Edge-Node2.md §4.4, §4.5, §4.11) and register its link, naming it
@@ -2939,34 +3142,26 @@ impl Link for LinkService {
             tracing::warn!("Edge link of {node}: its Hello was not saved: {err}");
         }
         self.helloed.store(true, Ordering::Release);
-        let mut hello = self.server.hello();
-        // E16: the realm of this pairing's phones, from its last Configure, and what its TURN secret is derived from
-        let realm_node = node.to_string();
-        let read = self
-            .server
-            .on_pool(move |factory| {
-                let realm = moqui_core::edge::sip::pairing_realm(factory, &realm_node, false);
-                let salt = match factory.entity() {
-                    Some(facade) => moqui_core::edge::media::pairing_turn_salt(&facade, &realm_node)?,
-                    None => None,
-                };
-                Ok((realm, salt))
-            })
-            .await;
-        let (realm, salt) = read.unwrap_or_else(|err| {
-            tracing::error!("Edge link of {node}: its SIP realm and TURN secret were not read: {err}");
-            (None, None)
-        });
-        if let Some((domain, registrar)) = realm {
-            hello.sip_domain = domain;
-            hello.sip_registrar = registrar;
-        }
+        // E16: the realm of this pairing's phones, from its last Configure, and its TURN secret, while the pairing is
+        // active with this connection's key
+        let told = self.server.told_now();
+        let (hello, turn_secret) = match self.retell(node, &told.hello).await {
+            Retell::Tell { hello, secret } => {
+                // what this connection's Pings compare with (plans/Runtime-Config.md RC11-b)
+                *lock(&self.told) = Some(told);
+                (*hello, secret)
+            }
+            Retell::Later(why) => {
+                // left unset, so the first Ping tells the Hello again with the realm and secret
+                self.note_unread(node, &why);
+                (told.hello, String::new())
+            }
+            Retell::NotPaired => return Err(self.not_paired(node, &member, generation)),
+        };
         Ok(Response::new(HelloReply {
             hello: Some(hello),
             generation,
-            turn_secret: salt
-                .map(|salt| self.server.turn_secret(node, &salt))
-                .unwrap_or_default(),
+            turn_secret,
             pairing_id: node.to_string(),
             down_token: down_token.to_vec(),
             // the edge cluster's live members, each of which the local node dials (plans/Edge-Node2.md §4.6)
@@ -2982,11 +3177,31 @@ impl Link for LinkService {
         // the member's state and its cluster's members, every Ping (plans/Edge-Node2.md §4.4)
         self.server
             .note_status(node, member, generation, request.into_inner().status.as_ref());
-        Ok(Response::new(PingReply {
-            generation,
-            // so a member that joins or leaves the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
-            edge_members: self.server.edge_members().await,
-        }))
+        // this node's Hello again when it changed since this connection was told, so the local node follows call
+        // media, TURN, SIP, mail and XMPP turned on or off while the link is up (plans/Runtime-Config.md RC11-b); the
+        // pairing's realm and TURN secret are read only then
+        let now = self.server.told_now();
+        let tell = changed(lock(&self.told).as_ref(), &now);
+        let update = if tell {
+            match self.retell(node, &now.hello).await {
+                Retell::Tell { hello, secret } => {
+                    *lock(&self.told) = Some(now);
+                    self.unread_noted.store(false, Ordering::Release);
+                    Some((*hello, secret))
+                }
+                Retell::Later(why) => {
+                    // not told now: what was told is kept, so the next Ping tries again
+                    self.note_unread(node, &why);
+                    None
+                }
+                Retell::NotPaired => return Err(self.not_paired(node, member, generation)),
+            }
+        } else {
+            None
+        };
+        // so a member that joins or leaves the edge cluster is seen within a Ping (plans/Edge-Node2.md §4.6)
+        let edge_members = self.server.edge_members().await;
+        Ok(Response::new(ping_reply(generation, edge_members, update)))
     }
 
     async fn deliver(&self, request: Request<DeliverRequest>) -> Result<Response<DeliverReply>, Status> {

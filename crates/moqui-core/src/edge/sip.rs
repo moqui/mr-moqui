@@ -611,7 +611,8 @@ pub fn realm_of(domain: &str, all_in_one: bool, advert: &super::media::SipAdvert
     }
 }
 
-/// The edge node of a link that is up, as its last Hello said, when it runs a SIP engine, or why there is none.
+/// The edge node of a link that is up, as its last Hello or Ping answer said, when it runs a SIP engine, or why there
+/// is none.
 ///
 /// # Errors
 ///

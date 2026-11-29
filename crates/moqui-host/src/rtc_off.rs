@@ -30,6 +30,12 @@ pub(crate) fn turn_address(_factory: &ExecutionContextFactory) -> Option<SocketA
     None
 }
 
+/// No TURN server runs in this build: its generation is 0.
+#[cfg(feature = "edge")]
+pub(crate) fn turn_generation(_factory: &ExecutionContextFactory) -> u64 {
+    0
+}
+
 /// The edge wizard's TURN check (`rtc/turn_probe.rs`) without calls: there is no TURN client.
 #[cfg(feature = "edge")]
 pub(crate) mod turn_probe {

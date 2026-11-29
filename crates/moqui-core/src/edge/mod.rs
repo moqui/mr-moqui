@@ -313,7 +313,8 @@ pub struct LinkStatus {
     /// When the link last came up (epoch milliseconds).
     pub last_connect: Option<i64>,
     pub last_error: String,
-    /// The edge node, as its last Hello said, and the pinned fingerprint.
+    /// The edge node, as its last Hello said or a Ping answer told it again (plans/Runtime-Config.md RC11-b), and the
+    /// pinned fingerprint.
     pub peer: EdgeInfo,
     /// Links lost and dialed again since this process started.
     pub reconnects: u64,

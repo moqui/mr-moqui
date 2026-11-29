@@ -579,7 +579,7 @@ keeps the bind that runs, whose row says so, and `require-tls` is not in force o
 bind that could take the old one's place only after it closed (the same port) and then failed is not tried again by the
 30-second retry, which would close the kept one each time, but by another change or a request from Services and ports;
 this holds for SSH and every listener alike. On an edge node, its offer and the next link's Hello say whether it takes
-mail as the listener is now.
+mail as the listener is now, and a link already up is told within a Ping (15 s).
 
 **The XMPP server applies live** ([plan](../plans/Runtime-Config.md), RC8; [XMPP](interfaces/XMPP.md#settings)).
 `xmpp-server@enabled` starts and stops it while the server runs. Its `domain`, `rooms-domain`, `upload-domain`,
@@ -623,8 +623,9 @@ engine's, each open on their own: one that does not is named on the row, TURN's 
 same server and the SIP engine's when it starts again; at the start each is skipped only when all its ports are busy
 (call media when its media port is). `/callws` and the call frames on `/notws` stay mounted whatever this node's call
 media does, since a call's media may be on another member: with it off, a frame for it is answered `noMedia`. On an
-edge node the offer and the next link's Hello carry the media node and SIP engine as they run; a link already up keeps
-its Hello, so its local node keeps the edge node's media and SIP rows until it links again.
+edge node the offer and the next link's Hello carry the media node and SIP engine as they run, and a link already up is
+told within a Ping (15 s): its local node writes or removes the edge node's media and SIP rows then, and takes TURN's
+secret again after a new `auth-secret`.
 
 **The edge node's conf tunnel ports apply live** (RC8). `edge@ssh-tunnel-port`, `edge@xmpp-port` and
 `edge@xmpp-tls-port`, with `edge@ssh-tunnel-host` and `edge@xmpp-host`, are the "Edge tunnels" row on System Home and in
@@ -1847,8 +1848,8 @@ The status screen shows what is set up, with Set up again, which opens the wizar
 shows what each node's setup sent. The offer is read fresh each time; a page waits at most 3 s for it, and says when the edge
 node is not answering. The area names in the edge node's Hello are
 read at its start, so restart it after changing its chat or PASS settings; its mail and XMPP areas are as its SMTP
-listener and conf tunnel ports are at each link, which turn on and off while it runs (a link made before keeps its
-Hello until it links again). A name the operator adds by
+listener and conf tunnel ports are, which turn on and off while it runs: a link already up is told within a Ping
+(15 s). A name the operator adds by
 hand on Edge Clients is not checked against the edge node's own names.
 
 **Web access.** Point each host name's DNS at the edge node; in the office's DNS the same name can point at the local

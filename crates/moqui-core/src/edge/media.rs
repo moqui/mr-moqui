@@ -298,8 +298,10 @@ pub fn active_pairings(facade: &crate::entity::EntityFacade) -> Result<Vec<(Stri
         .collect())
 }
 
-/// What the TURN secret of the active pairing `node` is derived from besides its id ([`active_pairings`]); `None`
-/// for a pairing that is not active.
+/// What the TURN secret of the active pairing `node` is derived from besides its id ([`active_pairings`]), while its
+/// key is `key_fingerprint` (the key of the up connection asking); `None` for a pairing that is not active, or that is
+/// active with another key: revoked and paired again, so a connection of the old key that was not closed gets no secret
+/// of the new pairing (plans/Runtime-Config.md RC11-b).
 ///
 /// # Errors
 ///
@@ -307,11 +309,13 @@ pub fn active_pairings(facade: &crate::entity::EntityFacade) -> Result<Vec<(Stri
 pub fn pairing_turn_salt(
     facade: &crate::entity::EntityFacade,
     node: &str,
+    key_fingerprint: &str,
 ) -> Result<Option<String>, moqui_lib::error::Error> {
     Ok(facade
         .find("moqui.edge.EdgeClient")?
         .eq("pairedNodeId", moqui_lib::object::Value::string(node))
         .eq("statusId", moqui_lib::object::Value::string("EdgeClientActive"))
+        .eq("keyFingerprint", moqui_lib::object::Value::string(key_fingerprint))
         .select_field("keyFingerprint")
         .select_field("pairedDate")
         .disable_authz()

@@ -32,7 +32,7 @@ use moqui_lib::object::{to_plain_string, Value};
 
 /// One pass of the server's listener registry, as a person's change asks it, with `end_now`'s connections ended at
 /// once: each listener's outcome.
-fn pass(factory: &ExecutionContextFactory, end_now: &[&str]) -> Vec<Outcome> {
+pub(crate) fn pass(factory: &ExecutionContextFactory, end_now: &[&str]) -> Vec<Outcome> {
     let control = moqui_core::listeners::control(factory).expect("the server's listener control");
     let request = ReconcileRequest {
         cause: Cause::Request {
@@ -46,7 +46,7 @@ fn pass(factory: &ExecutionContextFactory, end_now: &[&str]) -> Vec<Outcome> {
 }
 
 /// `name`'s outcome among `outcomes`.
-fn outcome<'a>(outcomes: &'a [Outcome], name: &str) -> &'a Outcome {
+pub(crate) fn outcome<'a>(outcomes: &'a [Outcome], name: &str) -> &'a Outcome {
     outcomes
         .iter()
         .find(|outcome| outcome.name == name)
@@ -55,7 +55,7 @@ fn outcome<'a>(outcomes: &'a [Outcome], name: &str) -> &'a Outcome {
 
 /// Set `settings` on the running server with the listeners' hook held, as the listener services do, so the pass that
 /// applies them is the test's own ([`pass`]).
-fn set(factory: &ExecutionContextFactory, settings: &[(&str, &str)]) {
+pub(crate) fn set(factory: &ExecutionContextFactory, settings: &[(&str, &str)]) {
     let settings: Vec<(&str, Option<&str>)> = settings
         .iter()
         .map(|(selector, value)| (*selector, Some(*value)))

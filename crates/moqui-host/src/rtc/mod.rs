@@ -289,6 +289,16 @@ pub(crate) fn turn_urls(factory: &ExecutionContextFactory) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The generation of `factory`'s TURN server while it runs, else 0: a new server's is new, also when its URLs are the
+/// same (a live `media-server/turn-server@auth-secret` change starts one), so an edge node's up connections tell their
+/// local nodes its pairing secrets again (plans/Runtime-Config.md RC11-b).
+#[cfg(feature = "edge")]
+pub(crate) fn turn_generation(factory: &ExecutionContextFactory) -> u64 {
+    lock(&factory.extension(|_| TurnSlot::default()).0)
+        .as_ref()
+        .map_or(0, |now| now.generation)
+}
+
 /// The UDP listener's address of `factory`'s TURN server while it runs, else its first stream listener's, for
 /// `Server::turn_address`.
 pub(crate) fn turn_address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {

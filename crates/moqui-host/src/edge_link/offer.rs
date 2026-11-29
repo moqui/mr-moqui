@@ -66,7 +66,8 @@ fn dkim() -> (String, String) {
 }
 
 /// Whether this node's SMTP listener runs now, as the listener registry last left it (plans/Runtime-Config.md RC8):
-/// turned on or off while the server runs, the next offer, and the next link's Hello, say so.
+/// turned on or off while the server runs, the next offer, the next link's Hello and, on a link already up, the next
+/// Ping's answer (RC11-b) say so.
 #[cfg(feature = "inbound-smtp")]
 pub(crate) fn smtp_running(factory: &ExecutionContextFactory) -> bool {
     crate::smtp::running(factory)

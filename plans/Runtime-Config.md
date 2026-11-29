@@ -647,8 +647,9 @@ without `inbound-smtp` has `listeners/smtp_off.rs`, live too, whose row says not
 node's offer (`base_offer`'s mail `listener` and `available`), its Hello's mail area (made at each Hello, as calls and sip
 are) and core's `mailIn` echo check (the registry's SMTP row where the listeners are the registry's, else the switch)
 read, so a change reaches a local node at its next offer (each wizard page reads it fresh) and its next link; a link
-already up keeps its Hello. The `smtp-server` unit is `Apply(Listeners)`, `arc-trusted-sealers` `Live`; its
-`InstanceSetting` rows lost `restartRequired`, so Protocols › Server configuration says "While it runs".
+already up kept its Hello until RC11-b, which tells it within a Ping (§4 "RC11 follow-ups"). The `smtp-server` unit is
+`Apply(Listeners)`, `arc-trusted-sealers` `Live`; its `InstanceSetting` rows lost `restartRequired`, so Protocols ›
+Server configuration says "While it runs".
 
 **The edge conf tunnels** are the live entry "Edge tunnels" (`listeners/edge.rs`), added at boot on a node whose role
 takes links, in the web stage and stop phase (`edge_link::start` makes `tunnel::ConfTunnels`, which `WebContext` carries).
@@ -806,9 +807,9 @@ hosts, `public-host`, `relay-ports`, `auth-secret`, `allowed-peers`, `max-alloca
 attributes, its eight flood caps and the `registrar` (no longer `Live`, as its engine reads it at start) are
 `Apply(Listeners)`; `cascade-enabled`, TURN's `credential-hours` and `external-urls` and SIP's `edge-blocks-per-hour`
 and `edge-alerts-per-hour` `Live`; an attribute the catalog does not name stays restart-class. The seventeen
-`protocol.rtc.*`, `protocol.turn.*` and `protocol.sip.*` rows lost `restartRequired`. Not done: an edge node's link
-already up keeps its Hello, so its local node keeps the edge node's media and SIP rows until it links again (as RC8-a
-left SMTP's mail area). Tests: `listeners/media_tests.rs`, `turn_tests.rs`, `sip_tests.rs`, `tests.rs` (the order and
+`protocol.rtc.*`, `protocol.turn.*` and `protocol.sip.*` rows lost `restartRequired`. Left to RC11-b (§4 "RC11
+follow-ups", built): an edge node's link already up kept its Hello, so its local node kept the edge node's media and SIP
+rows until it linked again (as RC8-a left SMTP's mail area). Tests: `listeners/media_tests.rs`, `turn_tests.rs`, `sip_tests.rs`, `tests.rs` (the order and
 ranks, `depends_on`, `all_busy`), `rtc/stop_tests.rs`, `rtc/turn_tests.rs` (the split, a listener opened later),
 moqui-rtc's `turn/tests.rs`, moqui-sip's `ua_tests.rs`, `conf_schema_tests`, `manage_tests` (call media's dependents)
 and `it/comms_live.rs` (call media on and moved with its call ended, off with the grace taking no new call; TURN on,
@@ -925,6 +926,57 @@ status, and feeds `keep_media_node` through a `watch` of the edge's Hello, so th
 follow media and SIP turned on or off within a Ping (15 s) rather than at the next link; the keeper idles while both are
 off instead of ending. The secret travels only in a Hello answer or a Ping answer on the pinned up connection, and is
 never logged.
+
+As built (RC11-b): `PingReply` has `hello = 3` and `turn_secret = 4` (additive, `LINK_VERSION` unchanged; the
+checked-in `moqui.edge.v1.rs` regenerated), and `HelloReply.turn_secret`'s comment names the Ping answer. On the edge
+node each up connection's `LinkService` has `told: Mutex<Option<Told>>`, `Told { hello, turn_generation }`: the Hello as
+`EdgeServer::hello` builds it, before the pairing's realm, and TURN's generation (`rtc::turn_generation`, the `TurnSlot`'s,
+0 with no TURN or no `rtc`), never the secret. The Hello handler sets it once the pairing's realm and TURN salt were read
+(`EdgeServer::pairing_extras`, shared with the Ping), and leaves it unset when that read failed, so the first Ping tells
+the Hello again with them. A Ping builds `EdgeServer::told_now` (no database; the generation read before any secret) and
+compares through the pure `changed`; only on a difference one worker job reads the realm and salt, and the answer
+(`ping_reply`) carries the Hello with the realm (`with_realm`) and the pairing's TURN secret, and `told` is updated; a
+read that fails is logged and nothing is told, so the next Ping tries again. No `std` lock is held across an await. On
+the local node `UpLink::ping_with` answers `Pinged { rtt, members, update }`, the update an `EdgeUpdate { edge,
+turn_secret }` with no `Debug`; nothing logs a `PingReply`. `Event::Ping` takes it only when `update_fits` (the link's
+instance id and role, a compatible link version), else warns once per link; `take_update` puts a Configure's realm
+(`Shared::sip_realm`) over it, sets `status.peer` (which `calls::linked_media_node`, `sip::linked_sip_node` and the
+status screen read) and calls `MediaRows::update`. `MediaRows` is never swapped: it keeps a `watch::Sender<EdgeInfo>`, and
+`update` keeps the TURN secret first (`set_peer_turn`, empty forgets it), then sends. `keep_media_node` takes the
+`watch::Receiver`, a row writer (`write_rows` on a worker on a server, a closure in a test) and decides the rows
+(`Rows::of`: media while the Hello has a media address, SIP while it also has a SIP address) at each turn, awaiting each
+write, so writes land in order; it wakes on its timer, the realm's notify, the Hello's watch and the sender role, and
+with both rows off it writes the removal once and idles on the watch and the role instead of ending. As before, the
+first turn at a link writes even with both off (one removal, for a row an earlier link left), and a SIP removal is
+written each turn while call media is on without SIP. A front pairing's link updates its status only: no rows and no
+secret. `LocalLink::ping` builds its answer with `..Default::default()`. Tests: `accept_tests`
+(`a_ping_tells_the_hello_only_when_it_or_turn_changed`: `changed` for nothing told, the same, media on and off and a TURN
+restart; the realm not counted; an answer with nothing changed has no Hello and no secret; an old local node reads a new
+answer, and a new one an old answer), `dial_tests` (`the_media_rows_follow_the_edge_nodes_hello_while_the_link_lasts`
+with a fake writer: off at the link only the removal, on live rows each turn, SIP on later written and kept, a
+Configure's realm kept over a Hello told again, off one removal and idle, on again; `a_ping_update_naming_another_node_is_ignored`:
+another id, another role, an incompatible version refused, and one taken shows in the status with the Configure's realm)
+and `it/edge_link.rs` (`a_link_already_up_follows_the_edge_nodes_call_media`: call media turned on and off with end-now
+on one edge server, the link's status following on the same generation within a 500 ms Ping).
+
+After review (RC11-b): `EdgeServer::turn_secret` answers a `Result`, and a secret that could not be read (the seal's
+store) is no empty secret, which the local node would take as TURN off: the pure `retell` decides `Tell`, `Later` (a
+realm, salt or secret read failed: nothing told, `told` kept, so the next Ping tries again; the Hello leaves `told`
+unset) or `NotPaired`. `pairing_turn_salt` takes the up connection's pinned key and finds the pairing only while it is
+active with that key, so a connection that outlived a revoke and a pairing again with another key, on a member that
+missed the close, gets no secret: the edge node unregisters that connection's link (closing it) and refuses the call. A
+failed read is logged once per connection until one succeeds, at debug once the edge node is stopping. `hello()` is the
+pure `hello_with` over `Running`, read from the factory (role, SMTP, XMPP ports, the media and SIP adverts). On the local
+node `take_update` holds `sip_realm` while it sets the status (and `note_configured` takes them in the same order,
+`sip_realm` then status), so a Configure landing meanwhile stays in `status.peer`; its info line is only for new areas or
+addresses (`offers_changed`), a restart or secret alone at debug. The row writer answers whether both rows were kept,
+and the keeper idles with both off only once their removal was kept, else it writes it again every turn. The proto,
+TURN, attack-surface and `offer.rs` comments say the secret goes with every Ping answer that tells the Hello again. Tests:
+`accept_tests` (`the_hello_is_the_same_at_each_ping_while_nothing_changes`, read twice on a factory with media, TURN and
+SIP adverts, and the areas in place; `a_ping_whose_reads_fail_tells_nothing_and_the_next_one_tries_again`, a TURN
+restart told after a failed read and a failed secret, no active pairing for the key) and `dial_tests`
+(`a_removal_not_kept_is_written_again`, `a_ping_update_keeps_the_new_turn_secret` through `MediaRows::update` to
+`set_peer_turn`, `only_new_areas_or_addresses_are_news`).
 
 **RC11-c, ICE-TCP and the all-in-one XMPP port.** Call media's ICE-TCP port that did not open is opened by the retry on
 the running engine: `Sfu::set_tcp_candidates` and a driver `Command::Tcp`, sent on the engine's own channel, so calls that

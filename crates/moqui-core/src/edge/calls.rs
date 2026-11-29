@@ -483,7 +483,7 @@ pub fn ice_check(
     Ok((urls, field("username"), field("credential")))
 }
 
-/// The edge node of a link that is up, as its last Hello said, or why there is none.
+/// The edge node of a link that is up, as its last Hello or Ping answer said, or why there is none.
 ///
 /// # Errors
 ///

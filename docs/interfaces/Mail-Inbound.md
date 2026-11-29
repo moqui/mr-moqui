@@ -198,7 +198,7 @@ takes the mail and queues each message for it over the link, and the local node 
 `RCPT TO` is answered on the edge node from the local node's accounts, replicated to it, so an unknown address is refused
 while the local node is away too. The edge node's offer, its Hello at each new link and the wizard's mail check say
 whether it takes mail as its listener runs now, so turning the listener on or off there reaches the local node without
-a restart (a link made before keeps its Hello's areas until it links again).
+a restart (a link already up is told within a Ping, 15 s).
 
 - **The MTA in moqui** (E5b, the default on an edge node: `moqui_conf__mail_delivery__mta=moqui` in
   [`conf/edge/MoquiEdgeConf.xml`](../../runtime/conf/edge/MoquiEdgeConf.xml)). The edge node takes port 25 itself and
