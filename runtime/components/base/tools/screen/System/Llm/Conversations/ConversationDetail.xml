@@ -55,9 +55,9 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Runs"/><box-body>
             <form-list name="RunList" list="runList" skip-form="true">
                 <field name="runId"><default-field title="Run"><link url="runDetail" text="${runId}" link-type="anchor" parameter-map="{runId:runId}"/></default-field></field>
-                <field name="statusId"><default-field title="Status"><display/></default-field></field>
-                <field name="submittedDate"><default-field title="Submitted"><display/></default-field></field>
-                <field name="endedDate"><default-field title="Ended"><display/></default-field></field>
+                <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
+                <field name="submittedDate"><default-field title="Submitted"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                <field name="endedDate"><default-field title="Ended"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
                 <field name="stepCount"><default-field title="Steps"><display/></default-field></field>
                 <field name="toolCallCount"><default-field title="Tool Calls"><display/></default-field></field>
                 <field name="inputTokens"><default-field title="Input"><display/></default-field></field>
@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-list name="MessageList" list="messageList" skip-form="true">
                     <field name="messageSeq"><default-field title="#"><display/></default-field></field>
                     <field name="role"><default-field><display/></default-field></field>
-                    <field name="createdDate"><default-field title="Date"><display/></default-field></field>
+                    <field name="createdDate"><default-field title="Date"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
                     <field name="text"><default-field><display/></default-field></field>
                 </form-list>
             </box-body></container-box>
