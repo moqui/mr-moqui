@@ -15,12 +15,12 @@
 # ANDROID_SERIAL names the device (default: the first adb lists); MOQUI_MOBILE_APK the APK (default: the universal debug
 # APK of ./moq android build --apk); MOQUI_WALK_PORT the server's port (18086); MOQUI_WALK_PACKAGE the moq package of
 # the server binary (debug; release for target/release/moqui). The server's log is target/maps-offline/server.log, the
-# last screen target/maps-offline/last.png.
+# last screen target/maps-offline/last.png. MOQUI_DEVTOOLS_PORT overrides 9231.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 started=$(date +%s)
 port=${MOQUI_WALK_PORT:-18086}
-devtools=9231
+devtools=${MOQUI_DEVTOOLS_PORT:-9231}
 package_opt=--${MOQUI_WALK_PACKAGE:-debug}
 apk=${MOQUI_MOBILE_APK:-crates/moqui-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk}
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
