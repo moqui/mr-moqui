@@ -899,8 +899,14 @@ fn the_conf_tunnel_ports_open_close_and_move_while_the_edge_node_runs() {
     assert_eq!(tunnel_port(&partial, "xmpp"), Some(xmpp), "{partial}");
     assert!(partial.contains("the XMPP direct TLS tunnel did not open"), "{partial}");
     drop(blocker);
+    // the pass that rebound with a port missing let ports go while one failed, so it asked for a follow-up pass at once
+    // (§4 "RC11 follow-ups", RC11-c): when that pass runs after the blocker is gone it opens the port first, and the
+    // retry finds nothing left to do
     let (action, both_xmpp) = tunnels_pass(&edge, moqui_core::listeners::Cause::Signal("retry"));
-    assert_eq!(action, Action::Applied, "{both_xmpp}");
+    assert!(
+        matches!(action, Action::Applied | Action::Same),
+        "{action:?}: {both_xmpp}"
+    );
     assert_eq!(
         tunnel_port(&both_xmpp, "xmpp"),
         Some(xmpp),
