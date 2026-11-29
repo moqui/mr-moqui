@@ -174,7 +174,7 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 | Shell | The 390 px header check (`gate3_browser` tray test) runs without theme plugins: mr-marble's `ActiveOrgNav.qvue` adds a button and its organization's pseudoId as a label, which a long id can still push past a phone's width | framework gaps 2026-10-19 |
 | Co-editing | Co-editing across servers has no test: `cluster::publish` giving a message its `message_id` (without one a peer refuses `collab-update` posts) is checked only by a unit test of the post. A two-server test of a co-edited document should edit on one and see it on the other | `notws/collab.rs`, `cluster/mod.rs` |
 | BOSS walks | Projects and Commons have no golden-path client walk in the regression suite (one per app) | [Test-Reduction, Order of work](archive/Test-Reduction.md#order-of-work) |
-| Android screen share | A committed acceptance walk of the native share on the emulator (consent through `appops`, a browser leg seeing the screen, Stop, leave, rotation; and an encrypted call once the app's crypto device is set up in the walk) | [MM-Spike](archive/MM-Spike.md) §6, §7 |
+| Android screen share | Land the acceptance walk from [PR #245](https://github.com/moqui/mr-moqui/pull/245). The walk passed twice on Pixel 8, Android 15, with WebView 145 on 2026-11-29. Use a stable default network and a WebView that exposes `RTCRtpScriptTransform`. | [Run evidence](https://github.com/moqui/mr-moqui/tree/evidence/2026-11-29-sol-d-row177/android-checks/2026-11-29-sol-d-row177), [MM-Spike](archive/MM-Spike.md) §6, §7 |
 
 ## Checks to run, after v0.1.0
 

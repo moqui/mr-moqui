@@ -2383,13 +2383,15 @@
         },
         // The other side's description with DTX asked of this page's Opus (usedtx=1): silence goes as a packet every
         // 400 ms instead of fifty a second, on a phone's mobile data too. The browser reads it from the description it is
-        // given; nothing else of the description changes.
+        // given. Update each media section so BUNDLE sees the same parameters for the same codec.
         withDtx(sdp) {
             if (!sdp) return sdp;
-            const rtpmap = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp);
-            if (!rtpmap) return sdp;
-            const fmtp = new RegExp("(a=fmtp:" + rtpmap[1] + " )([^\\r\\n]*)");
-            return sdp.replace(fmtp, (line, head, params) => (/usedtx=/.test(params) ? line : head + params + ";usedtx=1"));
+            return sdp.split(/(?=^m=)/m).map((section) => {
+                const opus = Array.from(section.matchAll(/^a=rtpmap:(\d+) opus\/48000(?:\/\d+)?$/gim), (map) => map[1]);
+                if (!opus.length) return section;
+                return section.replace(/^(a=fmtp:(\d+) )([^\r\n]*)/gm, (line, head, payload, params) =>
+                    opus.includes(payload) && !/(^|;)\s*usedtx\s*=/i.test(params) ? head + params + ";usedtx=1" : line);
+            }).join("");
         },
 
         // ---- a lost path: an ICE restart before a new join (items 10, 11) ----
