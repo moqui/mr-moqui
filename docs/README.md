@@ -119,6 +119,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [JS-Service-Scripts.md](dev/JS-Service-Scripts.md) | JavaScript in a service: implementation types, what the body sees, how results are returned, script modules, errors, transactions, parameter types |
 | [JS-XML-Actions.md](dev/JS-XML-Actions.md) | XML actions, expressions and conditions as JavaScript: each action element, names, truth and comparison, Groovy that does not carry over, rule actions |
 | [JS-Screen-Scripts.md](dev/JS-Screen-Scripts.md) | The JavaScript of a screen: actions, transitions and widget expressions on the server, server-static screens, the browser `ec` |
+| [Fast-Bulk-Import.md](dev/Fast-Bulk-Import.md) | How to write a fast bulk import: the measured costs, `ec.resource.readSqlite`, batches in their own transactions, background jobs, progress and transaction time |
 | [JS-Framework-Services.md](dev/JS-Framework-Services.md) | The services the framework ships, by group, with their main parameters; the implicit entity-auto services; where the complete list is |
 | [JS-Fancy-Templates.md](dev/JS-Fancy-Templates.md) | The Fancy template dialect: syntax, escaping, trusted and locked templates, renderers by extension, porting from FreeMarker |
 | [JS-Templates-Macros.md](dev/JS-Templates-Macros.md) | How screens render: the render modes and their macro modules, the macro model, the `sri` object, writing a macro or a render mode |

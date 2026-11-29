@@ -789,6 +789,8 @@ interface MoquiResourceFacade {
     makePdfPreview(source: string, target: string, maxSize?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
     /** The first rows of a sheet (the first when sheetName is empty), from the first used row and column; null when it is not a spreadsheet. */
     readSheetPreview(location: string, sheetName?: string | null, maxRows?: number | null, maxCols?: number | null): { sheetNames: string[]; sheetName: string; rows: unknown[][]; truncated: boolean } | null;
+    /** Read-only SQL on a SQLite file (a location, bytes, an uploaded file or a stream) and its optional write-ahead log, in native code; a statement that writes is refused. */
+    readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
     /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet. */
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
