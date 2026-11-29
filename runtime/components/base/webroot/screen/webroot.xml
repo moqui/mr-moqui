@@ -265,7 +265,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
                 const params = ec.web.parameters
                 const call = {chatRoomId: String(params.chatRoomId), eventSeq: Number(params.eventSeq)}
-                for (const name of ['decision', 'feedback', 'choice', 'text']) if (params[name] != null && params[name] !== '') call[name] = String(params[name])
+                for (const name of ['decision', 'feedback', 'choice', 'text', 'valuesJson']) if (params[name] != null && params[name] !== '') call[name] = String(params[name])
                 const out = ec.service.sync().name('org.moqui.agent.AgentServices.decide#ChatCard').parameters(call).disableAuthz().call()
                 if (ec.message.hasError()) { const errors = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonError(409, errors) }
                 else ec.web.sendJsonResponse({status: out ? out.status ?? null : null})

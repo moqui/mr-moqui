@@ -1000,7 +1000,7 @@ the store for the live parts and their own transitions over those services for t
 **Agent cards** (plans/archive/LLM-A2A-Assist.md 4.13, docs/ai/Assist.md "Chat members, triggers and AI tasks"): a message of an agent member may
 carry `event.assist`, an approval, a question or a reply of an agent's run. `chat.assistCard(event, me)` says who may act (any member
 decides an approval, as the server checks; the requester answers a question and opens the run), `chat.decideCard(roomId, eventSeq,
-{decision | choice})` posts the button to `/chatAssistCard`, and `<m-assist-card :event :chat-room-id>` draws it; the card changes
+{decision | choice})` posts the button to `/chatAssistCard`, and `<m-chat-assist-card :event :chat-room-id>` (its own name: the drawer's card is `m-assist-card`) draws it; the card changes
 through the room's `update` push. `chat.typingText(roomId, userId)` is an agent's typing status.
 
 **The pushes** are NotificationMessages that are not persisted and show no alert, routed by the socket to their users only:

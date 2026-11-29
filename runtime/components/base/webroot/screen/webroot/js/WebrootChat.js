@@ -50,6 +50,7 @@
             clearAfter: "Clear after", dontClear: "Don't clear", minutes30: "30 minutes", hour1: "1 hour", hours4: "4 hours", today: "Today",
             thisWeek: "This week", save: "Save", cancel: "Cancel", status: "Status", encryptedMessage: "Encrypted message",
             assistApprove: "Approve", assistReject: "Reject", assistFeedback: "What should the agent do instead?", assistViewRun: "View run",
+            assistSendAnswer: "Send", assistAnswerInAssist: "This question picks a record: answer it in Assist.",
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
@@ -207,6 +208,11 @@
             const mine = !!me && card.requesterUserId === me;
             const stateLabel = (text.assistStates || {})[state] || state;
             const decidedBy = card.decidedBy && (card.decidedBy.name || card.decidedBy.userId);
+            // a form question's fields, answered here by the person who asked; a record field needs the drawer's search
+            const fields = Array.isArray(card.fields) ? card.fields.filter((field) => moqui.isPlainObject(field) && field.name)
+                .map((field) => ({ name: String(field.name), label: String(field.label || field.name), type: String(field.type || "text"),
+                    required: !!field.required, options: Array.isArray(field.options) ? field.options.map(String) : [] })) : [];
+            const formHere = card.kind === "question" && !!card.hasFields && fields.length > 0 && !fields.some((field) => field.type === "record");
             return {
                 kind: card.kind, state, pending, stateLabel, mine,
                 itemId: card.itemId || null, runId: card.runId || null, conversationId: card.conversationId || null,
@@ -215,6 +221,9 @@
                 options: Array.isArray(card.options) ? card.options.map((option) => (moqui.isPlainObject(option) ? option.label : String(option))).filter((label) => label) : [],
                 canDecide: card.kind === "approval" && pending,
                 canAnswer: card.kind === "question" && pending && mine && !card.hasFields,
+                fields: formHere ? fields : [],
+                canAnswerForm: formHere && pending && mine,
+                answerInAssist: card.kind === "question" && !!card.hasFields && !formHere && pending && mine,
                 canViewRun: mine && !!card.conversationId,
                 askedBy: requester ? fill(text.assistAskedBy, requester) : "",
                 waiting: card.kind === "question" && pending && !mine && requester ? fill(text.assistWaitingFor, requester) : "",
@@ -2815,11 +2824,13 @@
 
     // An agent's card in a room (content.assist): an approval with its changes (current → proposed) and Approve / Reject for
     // any member, a question with its options for the person who asked, a reply's View run for them; decided cards show who
-    // decided. A chat screen writes <m-assist-card :event="event" :chat-room-id="roomId"> for a message with event.assist.
-    components["m-assist-card"] = {
+    // decided. A chat screen writes <m-chat-assist-card :event="event" :chat-room-id="roomId"> for a message with
+    // event.assist. Its own name: the drawer's card is m-assist-card in the same registry (WebrootAssist.js, loaded after
+    // this one), so a room drawing that name drew the drawer's card.
+    components["m-chat-assist-card"] = {
         name: "mAssistCard",
         props: { event: { type: Object, required: true }, chatRoomId: { type: String, required: true } },
-        data() { return { busy: false, error: "", rejecting: false, feedback: "" }; },
+        data() { return { busy: false, error: "", rejecting: false, feedback: "", values: {} }; },
         computed: {
             labels() { return labelsOf(this); },
             card() { return chat.assistCard(this.event, chat.me, this.labels); }
@@ -2842,6 +2853,18 @@
                 return this.send({ decision: "reject", feedback: this.feedback });
             },
             answer(option) { return this.send({ choice: option }); },
+            // a form's answer: its values by field name, checked by the server as the drawer's are
+            answerForm() {
+                const values = {};
+                this.card.fields.forEach((field) => {
+                    const value = this.values[field.name];
+                    if (value !== undefined && value !== null && value !== "") values[field.name] = field.type === "boolean" ? !!value : value;
+                });
+                return this.send({ valuesJson: JSON.stringify(values) });
+            },
+            inputType(field) {
+                return ({ number: "number", integer: "number", date: "date", datetime: "datetime-local", textarea: "textarea" })[field.type] || "text";
+            },
             viewRun() {
                 const assist = root.moqui && root.moqui.assist;
                 if (!assist || !this.card || !this.card.conversationId) return;
@@ -2864,6 +2887,16 @@
                 '<div v-if="card.canAnswer" class="m-assist-card-actions">' +
                     '<q-btn v-for="option in card.options" :key="option" outline no-caps dense :label="option" :disable="busy" class="m-assist-option" @click="answer(option)"></q-btn>' +
                 '</div>' +
+                '<div v-if="card.canAnswerForm" class="m-assist-card-form q-gutter-y-xs">' +
+                    '<template v-for="field in card.fields" :key="field.name">' +
+                        '<q-toggle v-if="field.type === \'boolean\'" v-model="values[field.name]" dense :label="field.label" :data-assist-field="field.name"></q-toggle>' +
+                        '<q-select v-else-if="field.type === \'choice\'" v-model="values[field.name]" :options="field.options" dense outlined :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-select>' +
+                        '<q-input v-else v-model="values[field.name]" dense outlined :type="inputType(field)" :autogrow="field.type === \'textarea\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-input>' +
+                    '</template>' +
+                    '<q-btn unelevated no-caps dense color="primary" :label="labels.assistSendAnswer" :loading="busy" class="m-assist-send-answer" @click="answerForm"></q-btn>' +
+                '</div>' +
+                '<div v-if="card.answerInAssist" class="m-assist-card-waiting text-caption">{{labels.assistAnswerInAssist}}' +
+                    '<q-btn v-if="card.canViewRun" flat no-caps dense size="sm" :label="labels.assistViewRun" class="m-assist-view-run q-ml-xs" @click="viewRun"></q-btn></div>' +
                 '<div v-if="card.waiting" class="m-assist-card-waiting text-caption">{{card.waiting}}</div>' +
                 '<div v-if="card.decided" class="m-assist-card-decided text-caption">{{card.decided}}</div>' +
                 '<div v-if="error" class="m-assist-card-error text-negative text-caption">{{error}}</div>' +

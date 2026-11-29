@@ -992,6 +992,8 @@ fn post_question(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Jso
         "itemId": question_id, "requesterUserId": run.user_id, "requesterName": requester, "title": "Question",
         "summary": text, "options": payload.get("options").cloned().unwrap_or(json!([])),
         "multi": payload.get("multi"), "hasFields": payload.get("fields").and_then(Json::as_array).is_some_and(|fields| !fields.is_empty()),
+        // a form's fields (name, label, type, options), so the person who asked answers it in the room (plan AS11)
+        "fields": payload.get("fields").cloned().unwrap_or(json!([])),
         "state": "pending"});
     chat_call(
         "send#AssistCard",
@@ -999,6 +1001,88 @@ fn post_question(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Jso
             "bodyText": text, "threadRootEventSeq": room.thread_root, "assist": assist}),
     )
     .map(|_| ())
+}
+
+/// An answer to a question card in a room: a choice, a form's values by field name as JSON, or text.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Answer {
+    pub choice: Option<String>,
+    pub values_json: Option<String>,
+    pub text: String,
+}
+
+/// The answer of `decider` (the person who asked only) to the question card `room_id::seq`: a form's values are
+/// checked against its fields as the drawer's are (ask's check_answer), the run resumes, and the card is marked
+/// answered with the choice or text, never a form's values, which are the asker's (plans/LLM-A2A-Assist2.md AS11).
+/// Out the run's state as A2A names it.
+///
+/// # Errors
+///
+/// The refusal, worded for the person: another person, values that do not fit, an answer of nothing, a run that does
+/// not wait for it.
+pub(crate) fn answer_question(
+    factory: &std::sync::Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    decider: &Decider,
+    room_id: &str,
+    seq: i64,
+    assist: &Json,
+    answer: &Answer,
+) -> Result<&'static str, String> {
+    let run_id = assist
+        .get("runId")
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let requester = assist.get("requesterUserId").and_then(Json::as_str).unwrap_or_default();
+    if requester != decider.user_id() {
+        return Err("only the person who asked the agent answers its question".to_string());
+    }
+    let mut data = serde_json::Map::new();
+    if let Some(choice) = &answer.choice {
+        data.insert("choice".to_string(), json!(choice));
+    }
+    let form = answer.values_json.is_some();
+    if let Some(values) = &answer.values_json {
+        match serde_json::from_str::<Json>(values) {
+            Ok(values @ Json::Object(_)) => {
+                data.insert("values".to_string(), values);
+            }
+            _ => return Err("a form's answer is its values by field name".to_string()),
+        }
+    }
+    if data.is_empty() && answer.text.is_empty() {
+        return Err("an answer needs a choice, the form's values or text".to_string());
+    }
+    let data = (!data.is_empty()).then_some(Json::Object(data));
+    if form {
+        let question_id = assist.get("itemId").and_then(Json::as_str).unwrap_or_default();
+        crate::tools::ask::check_answer(facade, question_id, data.as_ref())?;
+    }
+    let state = run::submit_input(
+        factory,
+        &run_id,
+        decider.user_id(),
+        "answer",
+        &answer.text,
+        data.as_ref(),
+    )
+    .map_err(|error| error.to_string())?;
+    let shown = if form {
+        String::new()
+    } else {
+        answer.choice.clone().unwrap_or_else(|| answer.text.clone())
+    };
+    let answered = quietly(|| {
+        chat_call(
+            "update#AssistCard",
+            &json!({"chatRoomId": room_id, "eventSeq": seq, "fields": {"state": "answered", "answer": shown}}),
+        )
+    });
+    if let Err(error) = answered {
+        tracing::warn!("the question card {room_id}::{seq} was not marked answered: {error}");
+    }
+    Ok(state.wire())
 }
 
 /// The run ended: each approval card of it shows how its approval ended (executed, failed, expired, …).
@@ -1183,42 +1267,15 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
         Some("question") => {
-            let run_id = assist
-                .get("runId")
-                .and_then(Json::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let requester = assist.get("requesterUserId").and_then(Json::as_str).unwrap_or_default();
-            if requester != decider.user_id() {
-                add_error("only the person who asked the agent answers its question");
-                return Ok(BTreeMap::new());
-            }
-            let mut data = serde_json::Map::new();
-            if let Some(choice) = param(parameters, "choice") {
-                data.insert("choice".to_string(), json!(choice));
-            }
-            let text = param(parameters, "text").unwrap_or_default();
-            if data.is_empty() && text.is_empty() {
-                add_error("an answer needs a choice or text");
-                return Ok(BTreeMap::new());
-            }
-            let data = (!data.is_empty()).then_some(Json::Object(data));
-            match run::submit_input(&factory, &run_id, decider.user_id(), "answer", &text, data.as_ref()) {
-                Ok(state) => {
-                    let answered = quietly(|| {
-                        chat_call(
-                            "update#AssistCard",
-                            &json!({"chatRoomId": room_id, "eventSeq": seq, "fields": {"state": "answered",
-                                "answer": param(parameters, "choice").unwrap_or(text.clone())}}),
-                        )
-                    });
-                    if let Err(error) = answered {
-                        tracing::warn!("the question card {room_id}::{seq} was not marked answered: {error}");
-                    }
-                    Ok(out([("status", Value::string(state.wire()))]))
-                }
-                Err(error) => {
-                    add_error(error.to_string());
+            let answer = Answer {
+                choice: param(parameters, "choice"),
+                values_json: param(parameters, "valuesJson"),
+                text: param(parameters, "text").unwrap_or_default(),
+            };
+            match answer_question(&factory, facade, &decider, &room_id, seq, &assist, &answer) {
+                Ok(status) => Ok(out([("status", Value::string(status))])),
+                Err(problem) => {
+                    add_error(problem);
                     Ok(BTreeMap::new())
                 }
             }

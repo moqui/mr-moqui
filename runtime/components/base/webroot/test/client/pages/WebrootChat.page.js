@@ -305,7 +305,7 @@ test("the store starts once: its topics, the user's status, the counts and a hea
 });
 
 test("the account menu's components compile, and WebrootVue.qvt.js registers them before the shell", () => {
-    ["m-user-status-menu", "m-user-status-dialog", "m-assist-card"].forEach((name) => {
+    ["m-user-status-menu", "m-user-status-dialog", "m-chat-assist-card"].forEach((name) => {
         const comp = moqui.qvt.components[name];
         assert.ok(comp && comp.template, name);
         const errors = [];
@@ -485,6 +485,26 @@ test("an agent's room card: any member decides an approval, only the requester a
     const reply = chat.assistCard(event({ assist: { kind: "reply", runId: "R9", conversationId: "C9", requesterUserId: "ann" } }), "ann");
     assert.equal(reply.state, "done");
     assert.ok(reply.canViewRun);
+});
+
+test("a form question is answered in the room by the person who asked, unless a field picks a record", () => {
+    const form = event({ assist: { kind: "question", itemId: "Q2", requesterUserId: "ann", requesterName: "Ann", summary: "How many boxes?",
+        hasFields: true, fields: [{ name: "count", label: "How many", type: "integer", required: true }, { name: "note" }], state: "pending" } });
+    const forAnn = chat.assistCard(form, "ann");
+    assert.ok(forAnn.canAnswerForm && !forAnn.canAnswer && !forAnn.answerInAssist);
+    assert.deepEqual(forAnn.fields.map((field) => [field.name, field.label, field.type, field.required]),
+        [["count", "How many", "integer", true], ["note", "note", "text", false]]);
+    // another member sees whom it waits for, no form
+    const forBob = chat.assistCard(form, "bob");
+    assert.ok(!forBob.canAnswerForm && !forBob.answerInAssist);
+    assert.equal(forBob.waiting, "Waiting for Ann");
+    // a record field needs Assist's search: the asker is sent there
+    const record = event({ assist: Object.assign({}, form.assist, { fields: [{ name: "customer", type: "record", search: "acme" }] }) });
+    const recordCard = chat.assistCard(record, "ann");
+    assert.ok(!recordCard.canAnswerForm && recordCard.answerInAssist && recordCard.fields.length === 0);
+    // answered, it is a form no more
+    const answered = chat.assistCard(event({ assist: Object.assign({}, form.assist, { state: "answered" }) }), "ann");
+    assert.ok(!answered.canAnswerForm && !answered.answerInAssist);
 });
 
 test("a card's button posts to chatAssistCard; an agent's typing carries its status text", async () => {

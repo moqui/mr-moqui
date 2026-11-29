@@ -727,6 +727,155 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A form question of a chat agent (plans/LLM-A2A-Assist2.md AS11): its card carries the fields, so the person who
+/// asked answers it in the room; another member may not, values that do not fit the fields are refused as the
+/// drawer's are, and the card says it was answered without the values.
+#[test]
+fn a_form_question_is_answered_in_the_room_by_the_person_who_asked() {
+    let bed = bed("chatform", "");
+    let _entered = bed.ctx.enter();
+    let _dir = install("chatform");
+    users(&bed.facade, &["ann", "bob"]);
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", AGENT_USER),
+            ("username", "_agent_assist_"),
+            ("userFullName", "Assist"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer,chat"),
+            ("chatUserId", AGENT_USER),
+        ],
+    );
+    moqui_lib::sync::lock(&crate::chat::TEST_CAPS).push(("assist".to_string(), TEST_CAP.to_string()));
+    login("ann");
+    let room = field(
+        &call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[
+                ("roomTypeEnumId", text("private")),
+                ("roomName", text("Counts")),
+                ("memberUserIdList", Value::List(vec![text("bob")])),
+            ],
+        ),
+        "chatRoomId",
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+        ],
+    );
+    call(
+        "org.moqui.chat.ChatServices.set#MemberRole",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+            ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
+        ],
+    );
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tool_step(
+                "q1",
+                "ask",
+                json!({"text": "How many boxes?", "fields": [
+                    {"name": "count", "label": "How many", "type": "integer", "required": true},
+                    {"name": "note", "label": "Note"}]}),
+            ),
+            fake::Reply::text("Three boxes it is."),
+        ],
+    );
+    call(
+        "org.moqui.chat.ChatServices.send#Message",
+        &[
+            ("chatRoomId", text(&room)),
+            (
+                "body",
+                text(&format!(
+                    "<p><span data-mention-id=\"{AGENT_USER}\">@Assist</span> count the boxes</p>"
+                )),
+            ),
+        ],
+    );
+    drain(&bed);
+    let run_id = {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.agent.AgentRun")
+            .unwrap()
+            .eq("userId", text("ann"))
+            .one()
+            .unwrap()
+            .and_then(|row| crate::text_of(&row, "runId"))
+            .unwrap()
+    };
+    assert_eq!(
+        run::wait_for(&bed.factory, &run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    assert!(observe::settle(&bed.factory, WAIT));
+    let card = |bed: &Bed| {
+        agent_messages(&bed.facade, &room)
+            .into_iter()
+            .find(|(_, _, content)| content["assist"]["kind"] == "question")
+            .expect("a question card")
+    };
+    let (seq, _, asked) = card(&bed);
+    assert_eq!(asked["assist"]["hasFields"], json!(true));
+    let names: Vec<&str> = asked["assist"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["count", "note"]);
+    // as decide#ChatCard answers it, with the decider a browser session would give
+    let answer = |user: &str, values: &str| {
+        crate::chat::answer_question(
+            &bed.factory,
+            &bed.facade,
+            &Decider::scripted(user, Channel::Chat),
+            &room,
+            seq,
+            &asked["assist"],
+            &crate::chat::Answer {
+                values_json: Some(values.to_string()),
+                ..crate::chat::Answer::default()
+            },
+        )
+    };
+    // only the person who asked answers, and the values must fit the fields
+    let refused_with = |result: Result<&str, String>, says: &str| match result {
+        Err(problem) => assert!(problem.contains(says), "{problem}"),
+        Ok(status) => panic!("answered ({status}), not refused for {says}"),
+    };
+    refused_with(answer("bob", r#"{"count": 3}"#), "only the person who asked");
+    refused_with(answer("ann", r#"{"count": "a few"}"#), "whole number");
+    refused_with(answer("ann", "[3]"), "values by field name");
+    answer("ann", r#"{"count": 3, "note": "the blue ones"}"#).unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert!(observe::settle(&bed.factory, WAIT));
+    let (_, _, answered) = card(&bed);
+    assert_eq!(answered["assist"]["state"], "answered");
+    // the room sees that it was answered, not what
+    assert_eq!(answered["assist"]["answer"], json!(""));
+    assert!(!answered.to_string().contains("the blue ones"), "{answered}");
+}
+
 /// The trigger bed, in its entered context: a watcher agent of the job surface that runs as `trigger.user`, a
 /// DataDocument on Enumeration.
 fn trigger_setup(bed: &Bed, name: &str) -> std::path::PathBuf {

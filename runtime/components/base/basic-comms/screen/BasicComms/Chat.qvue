@@ -582,6 +582,10 @@ const messageTemplate = `
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
             <chat-sticker v-if="item.event.sticker" :item="item" :room="room"></chat-sticker>
             <chat-location-card v-if="item.event.location" :item="item" :room="room"></chat-location-card>
+            <!-- an agent member's card (content.assist, ChatServices.send#AssistCard): its approval, question or reply, drawn by
+                 WebrootChat.js's m-chat-assist-card, which says who may decide or answer, and the asker answers a form
+                 question here (LLM-A2A-Assist2 AS11) -->
+            <m-chat-assist-card v-if="item.event.assist" :event="item.event" :chat-room-id="room.roomId"></m-chat-assist-card>
             <!-- a text's one-time code (Comms-Messaging §18.3 phase 21): Copy, and its delete after a day with Keep -->
             <div v-if="item.event.otp && item.event.otp.code" class="row items-center q-mt-xs m-chat-otp" style="gap:6px">
                 <q-chip dense outline color="primary" icon="sym_o_password" class="q-ma-none">{{room.otpLine(item)}}</q-chip>
