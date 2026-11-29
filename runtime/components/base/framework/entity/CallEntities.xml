@@ -216,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Desk or soft phone" enumId="CltSipDevice" enumCode="sipDevice" enumTypeId="CallLegType" sequenceNum="3"/>
             <moqui.basic.Enumeration description="Phone number" enumId="CltPstn" enumCode="pstn" enumTypeId="CallLegType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="Native screen share" enumId="CltScreen" enumCode="screen" enumTypeId="CallLegType" sequenceNum="5"/>
+            <moqui.basic.Enumeration description="Voice agent" enumId="CltAgent" enumCode="agent" enumTypeId="CallLegType" sequenceNum="6"/>
 
             <moqui.basic.StatusType description="Call Leg" statusTypeId="CallLeg"/>
             <moqui.basic.StatusItem statusId="ClsOffered" statusTypeId="CallLeg" sequenceNum="1" description="Ringing"/>
