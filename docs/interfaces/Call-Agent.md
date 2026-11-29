@@ -6,7 +6,9 @@ WebSocket, the agent bridge.
 
 ## Flow
 
-1. A person starts a call in a room with an agent member (`start#Call`). Agents are never rung.
+1. A person starts a call in a room with an agent member (`start#Call`). Agents are never rung. A room whose only
+   other member is an agent that takes calls (`takesCalls` in `get#Room`: the agent user has the preference of step 2)
+   still shows the voice and video call buttons.
 2. When the agent user has the `moqui.call.agentService` UserPreference, the service it names is called after the
    commit, with `callSessionId`, `agentUserId`, `startedByUserId` and `video`.
 3. That service applies the app's own rules. To join, it calls `org.moqui.call.CallAgentServices.join#AgentLeg`.

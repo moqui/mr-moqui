@@ -1443,8 +1443,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Room">
         <description>A room the user may read, with its members (current ones; memberList each {userId, chatActorId, name,
-            roleEnumId, joinedDate, lastReadEventSeq, isAgent, external, network, networkName}: an external actor has no
-            userId), the user's member row and what the user may do (as get#RoomAccess). The room has bridges (its connectors,
+            roleEnumId, joinedDate, lastReadEventSeq, isAgent, takesCalls, external, network, networkName}: an external actor
+            has no userId; takesCalls: an agent whose user has the moqui.call.agentService preference, so a call in the room
+            asks it to join, docs/interfaces/Call-Agent.md), the user's member row and what the user may do (as get#RoomAccess). The room has bridges (its connectors,
             as get#RoomBridges gives them), bridged, notConnected and bridgeCapabilities {edit, delete, reaction}, what every
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
@@ -1501,12 +1502,18 @@ along with this software (see the LICENSE.md file). If not, see
             const others = localIds.filter((id) => id !== me)
             const receiptsOff = new Set(others.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ReceiptsOffUsers')
                     .parameter('userIdList', others).call().offUserIdList || [] : [])
+            // agents that take calls: their user names the service that decides whether they join (Calls.js offerAgents)
+            const agentIds = rows.filter((row) => row.userId && row.roleEnumId === 'CmrAgent').map((row) => row.userId)
+            const takesCalls = new Set(agentIds.length ? Array.from(ec.entity.find('moqui.security.UserPreference')
+                    .condition('userId', 'in', agentIds).condition('preferenceKey', 'moqui.call.agentService').selectField('userId')
+                    .selectField('preferenceValue').disableAuthz().list()).filter((pref) => String(pref.preferenceValue || '').trim())
+                    .map((pref) => pref.userId) : [])
             memberList = rows.map((row) => {
                 const actor = row.userId ? null : actors[row.chatActorId] || {}
                 return {userId: row.userId ?? null, chatActorId: row.chatActorId ?? null,
                     name: row.userId ? names[row.userId] || row.userId : actor.name || row.chatActorId, roleEnumId: row.roleEnumId ?? null,
                     joinedDate: toMillis(row.joinedDate), lastReadEventSeq: !row.userId || receiptsOff.has(row.userId) ? null : Number(row.lastReadEventSeq || 0),
-                    isAgent: row.roleEnumId === 'CmrAgent', external: !row.userId, network: actor ? actor.network ?? null : null,
+                    isAgent: row.roleEnumId === 'CmrAgent', takesCalls: row.roleEnumId === 'CmrAgent' && takesCalls.has(row.userId), external: !row.userId, network: actor ? actor.network ?? null : null,
                     networkName: actor ? actor.networkName ?? null : null, textMember: actor ? actor.textMember === true : false,
                     phoneNumber: actor && actor.textMember ? actor.phoneNumber ?? null : null}
             })

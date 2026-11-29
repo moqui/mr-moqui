@@ -2990,7 +2990,8 @@ const chatRoom = {
             return this.room && this.room.bridged ? t('Invites eligible room members on this server only. Their call settings determine which devices ring.')
                 : t('Invites eligible members of this room. Their call settings determine which devices ring.');
         },
-        callees() { return this.members.filter((person) => person.userId && !person.isAgent && person.userId !== (this.me && this.me.userId)); },
+        // the people a call rings, and the agents that take calls (an agent is not rung: its service is asked to join)
+        callees() { return this.members.filter((person) => person.userId && (!person.isAgent || person.takesCalls) && person.userId !== (this.me && this.me.userId)); },
         isMember() { return !!this.access.isMember; },
         canPost() { return !!this.access.canPost; },
         // Spam & blocked (Comms-Messaging §18.3 phase 11): my room's filter (spam, blocked), what the banner says, the menu's Block
@@ -3048,7 +3049,7 @@ const chatRoom = {
         leftOutBySeq() { void this.leftOutTick; return this.sealed ? moqui.chat.leftOutOf(this.roomId) : {}; },
         verifications() { return (moqui.crypto && moqui.crypto.state && moqui.crypto.state.verifications) || []; },
         // ---- E2EE by default (Comms-Messaging §6.5) ----
-        otherIds() { return this.callees.map((person) => person.userId); },
+        otherIds() { return this.callees.filter((person) => !person.isAgent).map((person) => person.userId); },
         // an encrypted direct room's plain one with the same people, and a plain one's encrypted one
         plainSibling() { return this.sealed && this.isDirect ? moqui.chat.directRoomFor(this.rooms, this.otherIds, this.me && this.me.userId, true) : null; },
         encryptedSibling() {
