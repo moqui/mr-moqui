@@ -9264,7 +9264,7 @@
               ], 10, ["id", "onClick"]))
             }
         } },
-        "m-menu-drawer": { hash: "5f428abe", make: function (Vue) {
+        "m-menu-drawer": { hash: "202c9050", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys, createVNode: _createVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -9307,7 +9307,7 @@
                         style: _normalizeStyle(_ctx.rowStyle(row))
                       }, {
                         default: _withCtx(() => [
-                          (row.kind === 'app' || row.image || row.kind === 'find')
+                          (_ctx.mini || row.kind === 'app' || row.image || row.kind === 'find')
                             ? (_openBlock(), _createBlock(_component_q_item_section, {
                                 key: 0,
                                 avatar: ""
@@ -9323,14 +9323,14 @@
                                       ? (_openBlock(), _createBlock(_component_m_menu_icon, {
                                           key: 1,
                                           name: row.image,
-                                          size: row.kind === 'app' ? 'sm' : 'xs'
+                                          size: _ctx.iconSize(row)
                                         }, null, 8, ["name", "size"]))
                                       : (row.image)
                                         ? (_openBlock(), _createElementBlock("img", {
                                             key: 2,
                                             src: row.image,
                                             alt: row.title,
-                                            height: row.kind === 'app' ? 18 : 14,
+                                            height: _ctx.imageHeight(row),
                                             class: "invertible"
                                           }, null, 8, ["src", "alt", "height"]))
                                         : (_openBlock(), _createElementBlock("span", {
@@ -9640,7 +9640,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "54ff991c", make: function (Vue) {
+        "m-qapps-root": { hash: "ea01d5f4", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -10651,12 +10651,29 @@
                           "onUpdate:modelValue": $event => ((_ctx.leftOpen) = $event),
                           side: "left",
                           bordered: "",
-                          width: 260,
+                          width: _ctx.leftWidthShown,
                           mini: _ctx.leftMiniShown,
                           "mini-width": 56,
                           breakpoint: 1023
                         }, {
                           default: _withCtx(() => [
+                            (_ctx.$q.screen.width > 1023)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: _normalizeClass(["m-drawer-resize", {'m-drawer-resize-active': _ctx.leftResizing}]),
+                                  role: "separator",
+                                  "aria-orientation": "vertical",
+                                  tabindex: "0",
+                                  "aria-label": _ctx.labels.resizeMenu,
+                                  "aria-valuenow": _ctx.leftMiniShown ? 56 : _ctx.leftWidthShown,
+                                  "aria-valuemin": "56",
+                                  "aria-valuemax": _ctx.leftWidthMax,
+                                  title: _ctx.labels.resizeMenu,
+                                  onPointerdown: _ctx.leftResizeStart,
+                                  onKeydown: _ctx.leftResizeKey,
+                                  onDblclick: _ctx.toggleLeftMini
+                                }, null, 42, ["aria-label", "aria-valuenow", "aria-valuemax", "title", "onPointerdown", "onKeydown", "onDblclick"]))
+                              : _createCommentVNode("", true),
                             _createElementVNode("div", { class: "column fit no-wrap" }, [
                               _createVNode(_component_q_scroll_area, { class: "col" }, {
                                 default: _withCtx(() => [
@@ -10694,7 +10711,7 @@
                             ])
                           ]),
                           _: 1
-                        }, 8, ["modelValue", "onUpdate:modelValue", "mini"]))
+                        }, 8, ["modelValue", "onUpdate:modelValue", "width", "mini"]))
                       : _createCommentVNode("", true),
                     (_ctx.assistOn)
                       ? (_openBlock(), _createBlock(_component_m_shell_assist, { key: 1 }))
@@ -12399,11 +12416,14 @@
               }, null, 8, ["type"]))
             }
         } },
-        "m-subscreens-active": { hash: "49acb545", make: function (Vue) {
+        "m-subscreens-active": { hash: "7ff40e7b", make: function (Vue) {
             const { resolveDynamicComponent: _resolveDynamicComponent, openBlock: _openBlock, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
-              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.activeComponent), { style: {"height":"100%","width":"100%"} }))
+              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.activeComponent), {
+                key: _ctx.useKey,
+                style: {"height":"100%","width":"100%"}
+              }))
             }
         } },
         "m-subscreens-menu": { hash: "7c3c0f81", make: function (Vue) {

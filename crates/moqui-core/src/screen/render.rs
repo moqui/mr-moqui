@@ -1062,11 +1062,14 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
 /// Let the response go to the client as the render writes it, once it passes the conf's `stream-threshold`
 /// (docs/ui/Screen-Output.md): only for the request's own render (not a render mode an option asked for, which a PDF
 /// or an error page is) in an html or text mode, which never rewinds what it wrote. A binary, vue or JSON mode keeps
-/// its response whole. The render's own late headers are added when the head goes.
+/// its response whole, and so does a client component (qvue, qjs): the client makes the component from the whole text,
+/// and its headers (`add_client_component_headers`) are added after the render. The render's own late headers are added
+/// when the head goes.
 fn arm_stream(job: &Job<'_>, facade: &ScreenFacade, state: &Rc<RenderState>) {
     let streams = job.render_mode.is_none()
         && !state.binary
         && matches!(state.output_kind, OutputKind::Html | OutputKind::Text)
+        && !matches!(state.render_mode.as_str(), "qvue" | "qjs")
         && web::stream::arm(facade.conf().stream_threshold);
     if !streams {
         return;
@@ -1176,7 +1179,21 @@ fn add_client_component_headers(state: &RenderState) {
     web::add_header("Cache-Control", "private, no-store");
     if state.render_mode == "qvt" {
         web::add_header("X-Moqui-Qvt", "merged-fragment");
+    } else if is_static_component(state) {
+        web::add_header(STATIC_COMPONENT_HEADER, "true");
     }
+}
+
+/// The header that tells the `/qapps` client a `.qvue` or `.qjs` answer is the same for everyone, so it may keep the
+/// component in the page (`moqui.componentCache`) while the HTTP answer stays `private, no-store` for a signed-in user.
+pub(crate) const STATIC_COMPONENT_HEADER: &str = "X-Moqui-Server-Static";
+
+/// Whether a `.qvue` or `.qjs` answer is of a screen that says `server-static` for that mode itself (not a placeholder
+/// screen's automatic case): its text does not vary by user or request.
+fn is_static_component(state: &RenderState) -> bool {
+    let mode = state.render_mode.as_str();
+    let target = &state.url_info.target_screen;
+    matches!(mode, "qvue" | "qjs") && !target.server_static_auto && target.is_server_static(mode)
 }
 
 /// Whether a `.qvue` or `.qjs` answer is a public island's component, cacheable as an asset so that loading it makes no

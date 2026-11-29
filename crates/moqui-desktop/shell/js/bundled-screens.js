@@ -9780,6 +9780,8 @@ module.exports = {
             return out;
         }
     },
+    // it follows its parameters (the watch below), so the shell keeps it mounted when only they change
+    mqFollowsParameters: true,
     watch: {
         // a request from another of my devices: its name and when it was added, read once (moqui.crypto.setupStatus)
         ownRequests(list) {
@@ -20921,6 +20923,8 @@ module.exports = {
                 { value: 'decline', label: t('No'), icon: 'sym_o_close', status: 'declined' }];
         }
     },
+    // it follows its parameters (the watch below), so the shell keeps it mounted when only they change
+    mqFollowsParameters: true,
     watch: {
         // a view change reloads the list, a thread change opens the thread; the screen is not remounted for either
         '$root.currentParameters': { handler() { if (this.isCurrent()) this.applyParams(); }, deep: true },

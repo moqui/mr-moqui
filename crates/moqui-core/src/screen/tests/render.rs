@@ -1937,7 +1937,7 @@ fn a_screen_rendered_by_a_service_cannot_run_as_system() {
 /// cacheable asset for a cookieless visitor, so it sends no cookie and keeps no session. A request with a session of its
 /// own, a signed-in user, and a screen that is neither all get `private, no-store`, and their sessions are kept.
 #[test]
-fn a_public_islands_component_makes_no_session() {
+fn a_public_islands_component_makes_no_session_and_a_static_one_may_be_kept_in_the_page() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-island-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
@@ -2016,12 +2016,20 @@ fn a_public_islands_component_makes_no_session() {
     assert!(cache.len() == 1 && cache[0].contains("public"), "{cache:?}");
     assert_eq!(cookie(&response), None);
     assert_eq!(sessions(&world), before + 1);
-    // a signed-in user: private
+    // a signed-in user: private, and the client is told it may keep the component in the page; a screen that is not
+    // server-static for the mode is not
+    let static_header = |response: &crate::web::WebResponse| super::header_value(response, "X-Moqui-Server-Static");
     let mut signed_in = request("GET", "/Static.qvue");
     signed_in.set_header("authorization", super::basic("ann"));
     let response = serve_at(&world.factory, signed_in, &root);
     assert_eq!(response.status, 200, "{}", response.body_text());
     assert_eq!(cache_control(&response), ["private, no-store"]);
+    assert_eq!(static_header(&response).as_deref(), Some("true"));
+    let mut declined = request("GET", "/Declined.qvue");
+    declined.set_header("authorization", super::basic("ann"));
+    let response = serve_at(&world.factory, declined, &root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert_eq!(static_header(&response), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

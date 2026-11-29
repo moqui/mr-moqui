@@ -208,6 +208,19 @@ body:not(.body--dark) .q-field--outlined .q-field__control { background:var(--m-
     font-size:12px; font-weight:600; text-transform:uppercase; background:color-mix(in srgb, currentColor 12%, transparent); }
 .m-drawer-mini > .q-item { padding:0; justify-content:center; min-height:44px; }
 .m-drawer-mini > .q-item .q-item__section--avatar { min-width:0; padding-right:0; }
+/* the rail's nested rows (the open app's screens, two levels): smaller, set in a level (padding in the component), the guide line
+   at their left */
+.m-drawer-mini > .q-item.m-drawer-level-1 { min-height:34px; }
+.m-drawer-mini > .q-item.m-drawer-level-2 { min-height:30px; }
+.m-drawer-mini > .q-item.m-drawer-level-1 .m-drawer-letter { width:18px; height:18px; border-radius:5px; font-size:10px; }
+.m-drawer-mini > .q-item.m-drawer-level-2 .m-drawer-letter { width:15px; height:15px; border-radius:4px; font-size:9px; }
+/* the drawer's right border, dragged for its width and to the rail (the shell's leftResizeStart): on the drawer, outside its
+   scroll area, a line in the primary color while hovered, focused or dragged */
+.m-drawer-resize { position:absolute; top:0; bottom:0; right:-4px; width:8px; z-index:1; cursor:col-resize; touch-action:none; outline:none; }
+.m-drawer-resize::after { content:""; position:absolute; top:0; bottom:0; left:3px; width:2px; background:transparent; transition:background-color .15s; }
+.m-drawer-resize:hover::after, .m-drawer-resize:focus-visible::after, .m-drawer-resize.m-drawer-resize-active::after { background:var(--q-primary); }
+body.m-drawer-resizing { cursor:col-resize; user-select:none; }
+body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body.m-drawer-resizing .q-layout__section--marginal { transition:none !important; }
 .m-drawer-foot { display:flex; padding:2px 6px; border-top:1px solid rgba(0,0,0,.08); }
 .body--dark .m-drawer > .q-item.m-drawer-app ~ .q-item.m-drawer-app, .body--dark .m-drawer-foot { border-color:rgba(255,255,255,.1); }
 .body--dark .m-drawer > .q-item.m-drawer-nested::before { border-color:rgba(255,255,255,.14); }

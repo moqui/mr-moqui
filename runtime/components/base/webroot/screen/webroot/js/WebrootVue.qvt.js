@@ -280,6 +280,7 @@
 
     // The user's preferences in the page are config.preferences (the snapshot the server wrote). moqui.applyPreference(key, value)
     // keeps a new value there and applies at once one the shell reads: QUASAR_DARK (dark mode), QUASAR_LEFT_OPEN (the app drawer), QUASAR_LEFT_MINI (its rail),
+    // QUASAR_LEFT_WIDTH (its width),
     // KEYMAP (the key overrides), SHELL_DENSITY (comfortable or compact: the m-density-compact body class) and the THEME_* appearance
     // keys (moqui.applyAppearance). A response to a request
     // that set preferences carries them (the X-Moqui-Preferences header, which moqui.request reads), and they are applied the same
@@ -289,6 +290,7 @@
         QUASAR_DARK: (value, vm) => { if (vm && vm.$q && vm.$q.dark) vm.$q.dark.set(value === "auto" ? "auto" : value === "true"); },
         QUASAR_LEFT_OPEN: (value, vm) => { if (vm && "leftOpen" in vm) vm.leftOpen = value === "true"; },
         QUASAR_LEFT_MINI: (value, vm) => { if (vm && "leftMini" in vm) vm.leftMini = value === "true"; },
+        QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
         // the whole app's screen security, on or off at once (plans/Comms-Messaging.md §18.3 phase 21; WebrootChat.js)
@@ -887,6 +889,9 @@
             }
             const cacheControl = result.headers.get("Cache-Control") || "";
             const cacheable = cacheControl.indexOf("max-age") >= 0;
+            // a .qvue or .qjs of a screen that says server-static for its mode is the same for everyone: kept in the page
+            // although the HTTP answer to a signed-in user is no-store (X-Moqui-Server-Static)
+            const staticComponent = result.headers.get("X-Moqui-Server-Static") === "true";
             // the mode the server chose for a .qvt request that named the client modes
             const answered = negotiate ? result.headers.get("X-Moqui-Qvt") : null;
             if (answered === vueExt || answered === jsExt) kind = answered;
@@ -905,10 +910,11 @@
                 return;
             }
             if (kind === vueExt) {
-                done(markRaw(moqui.parseVue(text, addStyle)), cacheable);
+                done(markRaw(moqui.parseVue(text, addStyle)), cacheable || staticComponent);
             } else if (kind === jsExt || text.slice(0, 7) === "define(") {
                 const comp = markRaw(moqui.evalComponentJs(text));
-                if (comp.template) done(comp, cacheable);
+                // a companion without its template takes the screen's qvt, which may be a merge for this request
+                if (comp.template) done(comp, cacheable || staticComponent);
                 else {
                     // the companion has the script and the template is the qvt of the same screen
                     const qvtUrl = (path.slice(-jsExt.length - 1) === "." + jsExt ? path.slice(0, -jsExt.length - 1) : path) + "." + qvtExt;
@@ -5461,8 +5467,9 @@
 
     component("m-subscreens-active", {
         name: "mSubscreensActive",
-        data() { return { activeComponent: moqui.EmptyComponent, pathIndex: -1, pathName: null, searchUsed: null }; },
-        template: '<component :is="activeComponent" style="height:100%;width:100%;"></component>',
+        // useKey changes with each load, so a cached component given again for new parameters is a new instance
+        data() { return { activeComponent: moqui.EmptyComponent, useKey: 0, pathIndex: -1, pathName: null, searchUsed: null }; },
+        template: '<component :is="activeComponent" :key="useKey" style="height:100%;width:100%;"></component>',
         methods: {
             // a method and not a watch on pathName, so that it runs when the path is the same and the screen is not static
             loadActive() {
@@ -5476,7 +5483,8 @@
                 // find on the same path makes a new use. The screens above the target keep theirs.
                 const isTarget = pathIndex === curPathList.length - 1;
                 const searchNow = isTarget ? rootVm_.currentSearch || "" : "";
-                const searchChanged = (this.searchUsed !== null && this.searchUsed !== searchNow) || (isTarget && rootVm_.reloadTarget === true);
+                const reloading = isTarget && rootVm_.reloadTarget === true;
+                const searchChanged = (this.searchUsed !== null && this.searchUsed !== searchNow) || reloading;
                 if (isTarget) rootVm_.reloadTarget = false;
                 this.searchUsed = searchNow;
                 if (!newPath || newPath.length === 0) {
@@ -5485,8 +5493,13 @@
                 }
                 const fullPath = rootVm_.basePath + "/" + curPathList.slice(0, pathIndex + 1).join("/");
                 if (!pathChanged && !searchChanged && moqui.componentCache.containsKey(fullPath)) return false;
-                // A cached custom component observes its new parameters itself. Reusing it does not remount its child placeholders.
-                if (!pathChanged && moqui.componentCache.get(fullPath) === this.activeComponent) return false;
+                // A cached component that says it follows its parameters (mqFollowsParameters: a .qvue that watches
+                // $root.currentParameters) stays mounted for new ones, and so do its child placeholders; any other is made
+                // again from the cache, a new instance that reads the new parameters. A bundled screen is kept as a cached one.
+                // The same URL again (reloadTarget) is a reload, a new instance either way.
+                const active = this.activeComponent;
+                if (!pathChanged && !reloading && active && active.mqFollowsParameters === true &&
+                    (moqui.componentCache.get(fullPath) === active || moqui.bundledComponent(fullPath) === active)) return false;
                 const urlInfo = { path: fullPath };
                 if (pathIndex === curPathList.length - 1) {
                     const extra = rootVm_.extraPathList;
@@ -5503,6 +5516,7 @@
                 rootVm_.currentLoadRequest = moqui.loadComponent(urlInfo, (comp) => {
                     rootVm_.currentLoadRequest = null;
                     this.activeComponent = comp;
+                    this.useKey++;
                     rootVm_.loading--;
                 });
                 return true;
@@ -5971,8 +5985,48 @@
         return rows;
     };
 
-    // The shell drawer: the rows of moqui.drawerRows, or in mini (the rail) the apps alone as icons. An app with no image has the
-    // first letter of its title. Routed QItems activate on keyup; prevent a second, native Enter click on keydown.
+    // The rows of the rail (the drawer in mini): those of moqui.drawerRows three levels deep (the apps, the open app's
+    // top-level screens and the open one's subscreens), without captions. When the current row is deeper, the row of its
+    // path at the deepest level shown is current in its place, so the rail always marks where the user is. Pure, for the node tests.
+    moqui.drawerMiniRows = (rows) => {
+        const list = Array.isArray(rows) ? rows : [];
+        const deepest = 2;
+        const hiddenCurrent = list.some((row) => row.current && row.level > deepest);
+        return list.filter((row) => row.level <= deepest).map((row) => {
+            const shown = Object.assign({}, row);
+            delete shown.caption;
+            if (hiddenCurrent && row.onPath && row.level === deepest) shown.current = true;
+            return shown;
+        });
+    };
+
+    // The sizes of the shell drawer, in px: a dragged width is kept within [min, max] (and at most half the window), and a
+    // drag to under snap makes it the rail (miniWidth wide); dragged past snap again, the rail opens at min or more.
+    moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260 };
+    const drawerMax = (viewport) => {
+        const sizes = moqui.drawerSizes;
+        const view = Number(viewport) > 0 ? Number(viewport) : 0;
+        return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view / 2))) : sizes.max;
+    };
+    // The drawer's width from the saved one (QUASAR_LEFT_WIDTH) and the window's width: the saved width within the limits,
+    // else the default. Pure, for the node tests.
+    moqui.drawerWidth = (saved, viewport) => {
+        const sizes = moqui.drawerSizes;
+        const width = Number(saved) > 0 ? Math.round(Number(saved)) : sizes.width;
+        return Math.min(Math.max(width, sizes.min), drawerMax(viewport));
+    };
+    // The drawer after a drag of its right border to x px from its left edge: {mini: true} under snap (the width is
+    // left as it was), else {mini: false, width} with the width within the limits. Pure, for the node tests.
+    moqui.drawerResize = (options) => {
+        const opts = options || {};
+        const x = Number(opts.x) || 0;
+        if (x < moqui.drawerSizes.snap) return { mini: true };
+        return { mini: false, width: moqui.drawerWidth(x, opts.viewport) };
+    };
+
+    // The shell drawer: the rows of moqui.drawerRows, or in mini (the rail) those of moqui.drawerMiniRows as icons, a nested
+    // row's smaller and set in by its level. A row with no image has the first letter of its title. Routed QItems activate
+    // on keyup; prevent a second, native Enter click on keydown.
     component("m-menu-drawer", {
         name: "mMenuDrawer",
         props: { mini: Boolean },
@@ -5982,10 +6036,10 @@
                 '<q-item-label v-if="row.caption && !mini" header class="m-drawer-group" :class="{\'m-drawer-in-app\': row.inApp}" :style="rowStyle(row)">{{row.caption}}</q-item-label>' +
                 '<q-item :to="row.to || undefined" :clickable="!!row.to" :title="mini ? undefined : row.title" @keydown.enter.prevent' +
                         ' :class="rowClass(row)" :style="rowStyle(row)">' +
-                    '<q-item-section v-if="row.kind === \'app\' || row.image || row.kind === \'find\'" avatar>' +
+                    '<q-item-section v-if="mini || row.kind === \'app\' || row.image || row.kind === \'find\'" avatar>' +
                         '<q-icon v-if="row.kind === \'find\' && !row.image" name="sym_o_bookmark" size="xs"></q-icon>' +
-                        '<m-menu-icon v-else-if="row.image && row.imageType === \'icon\'" :name="row.image" :size="row.kind === \'app\' ? \'sm\' : \'xs\'"></m-menu-icon>' +
-                        '<img v-else-if="row.image" :src="row.image" :alt="row.title" :height="row.kind === \'app\' ? 18 : 14" class="invertible">' +
+                        '<m-menu-icon v-else-if="row.image && row.imageType === \'icon\'" :name="row.image" :size="iconSize(row)"></m-menu-icon>' +
+                        '<img v-else-if="row.image" :src="row.image" :alt="row.title" :height="imageHeight(row)" class="invertible">' +
                         '<span v-else class="m-drawer-letter">{{row.title.charAt(0)}}</span>' +
                     '</q-item-section>' +
                     '<q-item-section v-if="!mini"><div class="ellipsis">{{row.title}}</div></q-item-section>' +
@@ -5995,8 +6049,8 @@
             '</q-list>',
         computed: {
             rows() { return moqui.drawerRows(this.$root.navMenuList); },
-            shownRows() { return this.mini ? this.rows.filter((row) => row.kind === "app") : this.rows; },
-            currentKey() { const row = this.rows.find((row) => row.current); return row ? row.key : null; }
+            shownRows() { return this.mini ? moqui.drawerMiniRows(this.rows) : this.rows; },
+            currentKey() { const row = this.shownRows.find((row) => row.current); return row ? row.key : null; }
         },
         watch: {
             // anchor the current row at the top of the drawer when it changes: the click that got here only scrolls it
@@ -6005,7 +6059,6 @@
                 immediate: true,
                 handler() {
                     this.$nextTick(() => {
-                        if (this.mini) return;
                         const list = this.$el;
                         const container = list && list.closest ? list.closest(".q-scrollarea__container") : null;
                         const item = list && list.querySelector ? list.querySelector(".m-drawer-current") : null;
@@ -6018,16 +6071,26 @@
             }
         },
         methods: {
-            // the left padding of the row's level, and where a nested row's guide line goes: under its parent's title
+            // the left padding of the row's level, and where a nested row's guide line goes: under its parent's title; in the
+            // rail the icon is set in 8px a level, the guide line at the left of its level
             rowStyle(row) {
-                if (this.mini) return null;
+                if (this.mini) return row.level > 0 ? { paddingLeft: (8 * row.level) + "px", "--m-guide": (4 + 8 * (row.level - 1)) + "px" } : null;
                 const style = { paddingLeft: (8 + 12 * row.level) + "px" };
                 if (row.level > 0) style["--m-guide"] = (12 + 12 * (row.level - 1)) + "px";
                 return style;
             },
             rowClass(row) {
-                return ["m-drawer-" + row.kind, { "m-drawer-on-path": row.onPath, "m-drawer-current": row.current, "m-drawer-in-app": row.inApp,
-                    "m-drawer-nested": row.level > 0 }];
+                return ["m-drawer-" + row.kind, "m-drawer-level-" + Math.min(row.level, 2), { "m-drawer-on-path": row.onPath, "m-drawer-current": row.current,
+                    "m-drawer-in-app": row.inApp, "m-drawer-nested": row.level > 0 }];
+            },
+            // an app's icon is larger than a screen's; in the rail a nested one is smaller a level
+            iconSize(row) {
+                if (row.kind === "app") return "sm";
+                return this.mini ? (row.level > 1 ? "15px" : "18px") : "xs";
+            },
+            imageHeight(row) {
+                if (row.kind === "app") return 18;
+                return this.mini && row.level > 1 ? 13 : 14;
             }
         }
     });
@@ -10159,9 +10222,13 @@
         "        <m-assist-button v-if=\"assistOn && !handheld\"></m-assist-button>\n" +
         "    </q-toolbar></q-header>\n" +
         "\n" +
-        // the screen menu (m-menu-drawer); mini (QUASAR_LEFT_MINI) is a rail of the app icons, its toggle at the foot; below the
-        // breakpoint the drawer is an overlay, never a rail, and has no toggle
-        "    <q-drawer v-if=\"!handheld\" v-model=\"leftOpen\" side=\"left\" bordered :width=\"260\" :mini=\"leftMiniShown\" :mini-width=\"56\" :breakpoint=\"1023\">\n" +
+        // the screen menu (m-menu-drawer); mini (QUASAR_LEFT_MINI) is a rail of the path's icons, its toggle at the foot; docked,
+        // its right border is dragged for its width (QUASAR_LEFT_WIDTH) and to the rail and back (leftResizeStart); below the
+        // breakpoint the drawer is an overlay, never a rail, and has no toggle and no border to drag
+        "    <q-drawer v-if=\"!handheld\" v-model=\"leftOpen\" side=\"left\" bordered :width=\"leftWidthShown\" :mini=\"leftMiniShown\" :mini-width=\"56\" :breakpoint=\"1023\">\n" +
+        "        <div v-if=\"$q.screen.width > 1023\" class=\"m-drawer-resize\" :class=\"{'m-drawer-resize-active': leftResizing}\" role=\"separator\" aria-orientation=\"vertical\" tabindex=\"0\"\n" +
+        "            :aria-label=\"labels.resizeMenu\" :aria-valuenow=\"leftMiniShown ? 56 : leftWidthShown\" aria-valuemin=\"56\" :aria-valuemax=\"leftWidthMax\" :title=\"labels.resizeMenu\"\n" +
+        "            @pointerdown=\"leftResizeStart\" @keydown=\"leftResizeKey\" @dblclick=\"toggleLeftMini\"></div>\n" +
         "        <div class=\"column fit no-wrap\">\n" +
         "            <q-scroll-area class=\"col\"><m-menu-drawer :mini=\"leftMiniShown\"></m-menu-drawer></q-scroll-area>\n" +
         "            <div v-if=\"$q.screen.width > 1023\" class=\"m-drawer-foot\" :class=\"leftMini ? 'flex-center' : 'justify-end'\"><q-btn flat round dense size=\"sm\" color=\"grey-7\"\n" +
@@ -10232,7 +10299,7 @@
         screens: "Screens", savedFinds: "Saved finds", actions: "Actions", more: "More", noResults: "Nothing found",
         paletteHint: "Search screens, records and actions", paletteEmpty: "Type to search screens, records, people and actions",
         paletteKeys: "↑ ↓ to move, Enter to open, Ctrl+Enter in a new tab", assist: "Assist", askAssist: "Ask Assist",
-        expandMenu: "Expand the menu", collapseMenu: "Collapse the menu",
+        expandMenu: "Expand the menu", collapseMenu: "Collapse the menu", resizeMenu: "Resize the menu",
         // the account menu's Theme, and the Appearance dialog
         theme: "Theme", appearance: "Appearance", appearanceMode: "Mode", modeLight: "Light", modeDark: "Dark", modeAuto: "Auto (system)", colorScheme: "Color scheme",
         accentColor: "Accent color", schemeColor: "Scheme color", fonts: "Fonts",
@@ -10255,6 +10322,8 @@
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 notificationClient: null, sessionTokenBc: null, qzVue: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
+                // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
+                leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
                 // the m-screen-context registrations, oldest first; formsVersion changes as the forms of the screens come and go
                 screenContexts: [], formsVersion: 0,
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
@@ -10776,6 +10845,64 @@
                 this.leftMini = !this.leftMini;
                 this.setPreference("QUASAR_LEFT_MINI", this.leftMini ? "true" : "false");
             },
+            // the drawer after its right border is at x px from its left edge (moqui.drawerResize): its width, or the rail
+            leftResizeTo(x) {
+                const next = moqui.drawerResize({ x, viewport: this.$q.screen.width });
+                this.leftMini = next.mini;
+                if (!next.mini) this.leftWidth = next.width;
+            },
+            // the preferences of what a drag or the keys changed; one that ends in the rail keeps the width it started from,
+            // the width the rail's button opens it at again
+            leftResizeSave(from) {
+                if (this.leftMini) this.leftWidth = from.width;
+                if (from.mini !== this.leftMini) this.setPreference("QUASAR_LEFT_MINI", this.leftMini ? "true" : "false");
+                if (from.width !== this.leftWidth) this.setPreference("QUASAR_LEFT_WIDTH", String(this.leftWidth));
+            },
+            // a drag of the drawer's right border: the width follows the pointer, under moqui.drawerSizes.snap the drawer is the
+            // rail and past it again open; the preferences once it is let go
+            leftResizeStart(event) {
+                if (event.button !== 0) return;
+                const handle = event.currentTarget;
+                const drawer = handle.closest(".q-drawer");
+                const left = drawer ? drawer.getBoundingClientRect().left : 0;
+                const from = { mini: this.leftMini, width: this.leftWidth };
+                event.preventDefault();
+                // the pointer's events come to the handle while it is held; the document's listeners hear them either way
+                try { if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId); } catch (err) { /* no capture: the document still hears it */ }
+                this.leftResizing = true;
+                const doc = root.document;
+                doc.body.classList.add("m-drawer-resizing");
+                const move = (moveEvent) => this.leftResizeTo(moveEvent.clientX - left);
+                const end = () => {
+                    doc.removeEventListener("pointermove", move);
+                    doc.removeEventListener("pointerup", end);
+                    doc.removeEventListener("pointercancel", end);
+                    doc.body.classList.remove("m-drawer-resizing");
+                    this.leftResizing = false;
+                    this.leftResizeSave(from);
+                };
+                doc.addEventListener("pointermove", move);
+                doc.addEventListener("pointerup", end);
+                doc.addEventListener("pointercancel", end);
+            },
+            // the arrow keys on the focused border: 16 px a press; a press left at the least width makes it the rail, and a
+            // press right opens the rail at the least width; saved once the keys stop
+            leftResizeKey(event) {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const step = event.key === "ArrowLeft" ? -16 : 16;
+                const sizes = moqui.drawerSizes;
+                const from = this.leftResizeFrom || { mini: this.leftMini, width: this.leftWidth };
+                const next = this.leftWidthShown + step;
+                if (this.leftMiniShown) { if (step > 0) this.leftResizeTo(sizes.min); }
+                else this.leftResizeTo(next < sizes.min ? 0 : next);
+                this.leftResizeFrom = from;
+                clearTimeout(this.leftResizeTimer);
+                this.leftResizeTimer = setTimeout(() => {
+                    this.leftResizeFrom = null;
+                    this.leftResizeSave(from);
+                }, 800);
+            },
             getNavHref(navIndex) {
                 if (navIndex === undefined || navIndex === null || navIndex < 0) navIndex = this.navMenuList.length - 1;
                 const navMenu = this.navMenuList[navIndex];
@@ -10990,6 +11117,9 @@
             shellApps() { return this.shellData ? this.shellData.apps : []; },
             // the drawer as a rail: the user's QUASAR_LEFT_MINI where the drawer is docked (wider than its breakpoint, as Quasar has it)
             leftMiniShown() { return this.leftMini && !!(this.$q && this.$q.screen && this.$q.screen.width > 1023); },
+            // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
+            leftWidthShown() { return moqui.drawerWidth(this.leftWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
+            leftWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
             shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
@@ -11232,6 +11362,7 @@
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
             clearTimeout(this.indicatorDebounce);
+            clearTimeout(this.leftResizeTimer);
         }
     });
 

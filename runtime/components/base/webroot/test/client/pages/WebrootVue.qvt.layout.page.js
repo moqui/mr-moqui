@@ -8,7 +8,8 @@ test("returning to a cached custom parent clears its child and retains the place
     const subscreen = moqui.qvt.components["m-subscreens-active"];
     const options = moqui.qvt.rootOptions({ basePath: "/apps" });
     const root = Object.assign(options.data(), options.methods, { currentPathList: ["Commons", "Knowledge"], currentSearch: "wikiSpaceId=FIRST", basePathSize: 0 });
-    const commons = {}, knowledge = {};
+    // Knowledge follows its parameters (mqFollowsParameters), so it is kept for a new query
+    const commons = {}, knowledge = { mqFollowsParameters: true };
     let staticUses = 0;
     const spaces = { mqStatic: () => ({ use: ++staticUses }) };
     const cache = new Map([["/apps/Commons", commons], ["/apps/Commons/Knowledge", knowledge], ["/apps/Commons/Knowledge/Spaces", spaces]]);
@@ -48,6 +49,44 @@ test("returning to a cached custom parent clears its child and retains the place
         root.reloadSubscreens();
         assert.equal(root.activeSubscreens[1].activeComponent, files);
         assert.equal(root.activeSubscreens.length, 2, "a different parent still removes its old descendants");
+    } finally { moqui.componentCache = originalCache; moqui.loadComponent = originalLoad; }
+});
+
+test("a cached screen that does not follow its parameters is a new instance for a new query, one that does is kept", () => {
+    const subscreen = moqui.qvt.components["m-subscreens-active"];
+    const options = moqui.qvt.rootOptions({ basePath: "/apps" });
+    const root = Object.assign(options.data(), options.methods, { currentPathList: ["Comms", "Inbox", "Mail"], currentSearch: "", basePathSize: 0 });
+    const comms = {}, inbox = {}, mail = { mqFollowsParameters: true }, list = {};
+    const cache = new Map([["/apps/Comms", comms], ["/apps/Comms/Inbox", inbox], ["/apps/Comms/Inbox/Mail", mail], ["/apps/Comms/List", list]]);
+    const originalCache = moqui.componentCache, originalLoad = moqui.loadComponent;
+    const loads = [];
+    moqui.componentCache = { get: (path) => cache.get(path), containsKey: (path) => cache.has(path) };
+    moqui.loadComponent = (url, done) => { loads.push(url.path); done(cache.get(url.path)); return { abort() {} }; };
+    const make = (index, name, component) => Object.assign(subscreen.data(), subscreen.methods, {
+        $root: root, pathIndex: index, pathName: name, searchUsed: "", activeComponent: component
+    });
+    root.activeSubscreens = [make(0, "Comms", comms), make(1, "Inbox", inbox), make(2, "Mail", mail)];
+    try {
+        // a message opened: only the thread parameter changes, and nothing is loaded or made again
+        root.currentSearch = "thread=T1";
+        root.reloadSubscreens();
+        assert.deepEqual(loads, []);
+        assert.equal(root.activeSubscreens.length, 3);
+        assert.equal(root.activeSubscreens[2].useKey, 0, "the Mail screen keeps its instance");
+        // the same URL again is a reload: a new instance, though it follows its parameters
+        root.reloadTarget = true;
+        root.reloadSubscreens();
+        assert.deepEqual(loads, ["/apps/Comms/Inbox/Mail"]);
+        assert.equal(root.activeSubscreens[2].useKey, 1);
+        loads.length = 0;
+        // a cached screen that reads its parameters once is given again from the cache with a new key: a new instance
+        const listLevel = make(1, "List", list);
+        root.activeSubscreens = [make(0, "Comms", comms), listLevel];
+        root.currentPathList = ["Comms", "List"]; root.currentSearch = "page=2";
+        root.reloadSubscreens();
+        assert.deepEqual(loads, ["/apps/Comms/List"]);
+        assert.equal(listLevel.activeComponent, list);
+        assert.equal(listLevel.useKey, 1);
     } finally { moqui.componentCache = originalCache; moqui.loadComponent = originalLoad; }
 });
 

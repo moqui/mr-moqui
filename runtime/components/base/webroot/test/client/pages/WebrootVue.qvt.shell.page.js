@@ -999,6 +999,47 @@ test("the last screen's saved finds are its children, and an active one is curre
     assert.notEqual(rows[3].key, rows[4].key);
 });
 
+test("the rail shows the drawer's rows three levels deep, without captions, a hidden current row marked on its path", () => {
+    const tasks = { name: "Tasks", title: "Tasks", path: "/apps/Hub/Tasks", pathWithParams: "/apps/Hub/Tasks", group: "Work",
+        subscreens: [{ name: "Open", title: "Open", path: "/apps/Hub/Tasks/Open", active: true }, { name: "Done", title: "Done", path: "/apps/Hub/Tasks/Done" }] };
+    const open = { name: "Open", title: "Open", path: "/apps/Hub/Tasks/Open", pathWithParams: "/apps/Hub/Tasks/Open" };
+    const task = { name: "Task", title: "Task T1", path: "/apps/Hub/Tasks/Open/Task", pathWithParams: "/apps/Hub/Tasks/Open/Task?taskId=T1" };
+    const hub = hubApp("Tasks");
+    hub.subscreens[1].group = "Work";
+    const rows = moqui.drawerRows([appsRoot("Hub"), hub, tasks, open, task]);
+    assert.ok(rows.some((row) => row.caption));
+    const mini = moqui.drawerMiniRows(rows);
+    assert.deepEqual(brief(mini), [["app", 0, "Hub", true, false, true], ["screen", 1, "Home", false, false, true],
+        ["screen", 1, "Tasks", true, false, true], ["screen", 2, "Open", true, true, true], ["screen", 2, "Done", false, false, true],
+        ["screen", 1, "Admin", false, false, true], ["app", 0, "Orders", false, false, false]]);
+    assert.ok(mini.every((row) => !row.caption));
+    // the drawer's own rows are left as they were
+    assert.ok(rows.find((row) => row.title === "Task T1").current && !rows.find((row) => row.title === "Open").current);
+    // a current row the rail shows is the one marked; on the app list only the apps
+    assert.deepEqual(brief(moqui.drawerMiniRows(moqui.drawerRows([appsRoot("Hub"), hubApp("Tasks"), tasks, open]))).filter((row) => row[4]),
+        [["screen", 2, "Open", true, true, true]]);
+    assert.deepEqual(moqui.drawerMiniRows(moqui.drawerRows([appsRoot("")])).map((row) => row.kind), ["app", "app"]);
+    assert.deepEqual(moqui.drawerMiniRows(null), []);
+});
+
+test("a drag of the drawer's border sets its width within the limits, and under the snap width makes it the rail", () => {
+    const sizes = moqui.drawerSizes;
+    assert.deepEqual(moqui.drawerResize({ x: sizes.snap - 1, viewport: 1600 }), { mini: true });
+    assert.deepEqual(moqui.drawerResize({ x: 20, viewport: 1600 }), { mini: true });
+    // between the snap width and the least width it holds at the least
+    assert.deepEqual(moqui.drawerResize({ x: sizes.snap, viewport: 1600 }), { mini: false, width: sizes.min });
+    assert.deepEqual(moqui.drawerResize({ x: 300.4, viewport: 1600 }), { mini: false, width: 300 });
+    assert.deepEqual(moqui.drawerResize({ x: 2000, viewport: 1600 }), { mini: false, width: sizes.max });
+    // at most half a narrow window, never under the least
+    assert.deepEqual(moqui.drawerResize({ x: 900, viewport: 800 }), { mini: false, width: 400 });
+    assert.equal(moqui.drawerWidth(900, 300), sizes.min);
+    // the saved width: none is the default, one out of the limits is brought in
+    assert.equal(moqui.drawerWidth(0), sizes.width);
+    assert.equal(moqui.drawerWidth("abc", 1600), sizes.width);
+    assert.equal(moqui.drawerWidth("320", 1600), 320);
+    assert.equal(moqui.drawerWidth(90, 1600), sizes.min);
+});
+
 test("a menu whose root has no subscreens starts with the root as its app", () => {
     assert.deepEqual(brief(moqui.drawerRows([{ name: "Hub", title: "Hub", path: "/apps/Hub" }])), [["app", 0, "Hub", true, true, true]]);
     const rows = moqui.drawerRows([{ name: "Hub", title: "Hub", path: "/apps/Hub" }, { name: "Home", title: "Home", path: "/apps/Hub/Home" }]);

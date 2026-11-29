@@ -77,7 +77,7 @@ function build(ec, sri, options) {
         userId: ec.user.userId, username: ec.user.username, userFullName: (ec.user.userAccount && ec.user.userAccount.userFullName) || '',
         locale: localeTag, timeZone: ec.user.timeZone, quasarLang: quasarLang.replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()),
         darkMode: darkPref == 'auto' ? 'auto' : darkPref == 'true', leftOpen: ec.user.getPreference('QUASAR_LEFT_OPEN') == 'true',
-        leftMini: ec.user.getPreference('QUASAR_LEFT_MINI') == 'true',
+        leftMini: ec.user.getPreference('QUASAR_LEFT_MINI') == 'true', leftWidth: Number(ec.user.getPreference('QUASAR_LEFT_WIDTH')) || 0,
         density: density, startApp: startApp,
         notificationEndpoint: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) || '',
         // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket
@@ -142,7 +142,7 @@ function build(ec, sri, options) {
             pushServerOff: ec.l10n.localize('While a page is open; this server does not send push'), pushClosed: ec.l10n.localize('Also when the app is closed'),
             pushFailed: ec.l10n.localize('Could not turn on notifications on this device'),
             // the drawer's rail toggle
-            expandMenu: ec.l10n.localize('Expand the menu'), collapseMenu: ec.l10n.localize('Collapse the menu'),
+            expandMenu: ec.l10n.localize('Expand the menu'), collapseMenu: ec.l10n.localize('Collapse the menu'), resizeMenu: ec.l10n.localize('Resize the menu'),
             // Assist (js/WebrootAssist.js; its other texts are moqui.assist.labels)
             assist: ec.l10n.localize('Assist'), askAssist: ec.l10n.localize('Ask Assist') }
     }
