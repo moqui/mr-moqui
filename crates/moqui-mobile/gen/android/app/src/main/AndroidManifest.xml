@@ -61,11 +61,14 @@
         <meta-data
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
+        <!-- adjustResize: the keyboard shrinks the window, so a page's input stays above it. MainActivity pads the
+            content by the IME insets; below Android 11 the window gets those insets only with adjustResize. -->
         <!-- Every configuration change the activity handles itself: one it did not would make it again, and the app's
             one webview and the client go with the activity's end (src/lib.rs; the process ends only when it finishes). -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|colorMode|fontWeightAdjustment|navigation|touchscreen|mcc|mnc"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:label="${activityLabel}"
             android:name=".MainActivity"
             android:supportsPictureInPicture="true"
