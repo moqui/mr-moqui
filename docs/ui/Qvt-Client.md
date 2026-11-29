@@ -45,7 +45,7 @@ inline script and no inline event handler, and the settings are a data block:
 | `basePath`, `linkBasePath` | `/apps` and `/qapps`: screens are fetched under the first and the address of the page is under the second. `getLinkPath` converts. |
 | `userId`, `username`, `userFullName` | the signed-in user |
 | `locale`, `timeZone`, `quasarLang` | `en-US` style tag, zone name, and the key of the language pack in `Quasar.Lang` (`enUS`, `ptBR`, `zhCN`, `de`, ...) |
-| `darkMode`, `leftOpen`, `leftMini` | the preferences `QUASAR_DARK` (`true`, `false` or `"auto"`, which follows the system), `QUASAR_LEFT_OPEN` and `QUASAR_LEFT_MINI` (the drawer as a rail of app icons) |
+| `darkMode`, `leftOpen`, `leftMini`, `leftWidth` | the preferences `QUASAR_DARK` (`true`, `false` or `"auto"`, which follows the system), `QUASAR_LEFT_OPEN`, `QUASAR_LEFT_MINI` (the drawer as a rail of icons) and `QUASAR_LEFT_WIDTH` (the drawer's width in px; `0` for the default) |
 | `appearance` | what `org.moqui.ui.ShellServices.get#Appearance` builds (see Appearance): the theme's color schemes (`{id, description, light, dark, custom, version, fonts}`), the fonts (`{id, description, kind, family, stylesheet}`), the themes the user may choose (`themes`, `{id, description}`; see Themes), `screenThemeId` (the theme shown), `defaultSchemeId`, `schemeId` (the scheme shown), `policy`, the user's `THEME_*` values the policy allows, `keys`, `tokens` and the style sheets the page links (`links`) |
 | `devMarker` | the `webapp-list/webapp[webroot]@dev-marker-color` conf property: the color of the small square a dev or test instance shows in the corner of the window; empty for none |
 | `density`, `startApp` | `SHELL_DENSITY` (`comfortable` or `compact`) and `SHELL_START_APP`, the app the user may open that `/qapps` with no path opens (empty for the app list) |
@@ -226,8 +226,15 @@ the synchronous confirm).
 since the menu data has only the subscreens of the path's screens. There is no row for the apps root: each app is a header row
 (its icon, or the first letter of its title), with a divider between apps. The open app's rows share one tinted panel. Its top-level
 screens sit at the apps' own left edge, and each deeper screen is indented 12px more, with a guide line. The screen shown (or its
-active saved find) gets a bar and a stronger tint. With `QUASAR_LEFT_MINI` the docked drawer is a 56px rail of app icons with their
-titles as tooltips; the button at its foot switches between the two. Below the breakpoint the drawer is an overlay, never a rail.
+active saved find) gets a bar and a stronger tint. With `QUASAR_LEFT_MINI` the docked drawer is a 56px rail of icons with their
+titles as tooltips (`moqui.drawerMiniRows`): the apps and, in the open app, its top-level screens and the open one's subscreens,
+each level smaller and set in 8px with a guide line; a screen with no image has its first letter. When the screen shown is deeper,
+its row at the third level is marked current. The button at the drawer's foot switches between the two. The docked drawer's right
+border is dragged for its width (`moqui.drawerSizes`: 180 to 480px and at most half the window, 260 by default), kept as
+`QUASAR_LEFT_WIDTH`; dragged under 140px it becomes the rail, keeping the width it had for the foot button, and dragged past
+that again it opens (`moqui.drawerResize`). The border is a focusable separator: the arrow keys move it 16px a press, a press
+left at 180px makes it the rail and a press right opens the rail at 180px; a double click toggles the rail.
+Below the breakpoint the drawer is an overlay, never a rail, with no border to drag.
 
 **Menu groups.** A long flat menu is grouped with `menu-group` on a `subscreens-item` (or a conf mount), by default the
 `default-menu-group` of the screen it mounts. The menu data has it as each item's `group`, and the drawer writes it as a small caption
@@ -556,7 +563,7 @@ command palette actions (`moqui.shellPalette.registerActions`, rows with `run()`
 
 The user's preferences in the page are `config.preferences` (the keys the user has set, read through `ec.user.getPreference`),
 `config.density` and `config.startApp`. **`moqui.applyPreference(key, value)`** keeps a new value there and applies at once one
-the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_LEFT_OPEN` (the drawer), `QUASAR_LEFT_MINI` (the drawer's rail), `KEYMAP` (`moqui.keymap.setOverrides`) and
+the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_LEFT_OPEN` (the drawer), `QUASAR_LEFT_MINI` (the drawer's rail), `QUASAR_LEFT_WIDTH` (its width), `KEYMAP` (`moqui.keymap.setOverrides`) and
 `SHELL_DENSITY` (`moqui.applyDensity`: `compact` puts `m-density-compact` on the body, whose rules in `../css/WebrootVue.qvt.css`
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
