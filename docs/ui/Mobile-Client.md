@@ -218,6 +218,8 @@ answered (plans/Mobile-Desktop.md MD6, MT2; a Rust native audio client is later)
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
   new join or ring ([WebRTC, On a bad network](../interfaces/WebRTC.md#on-a-bad-network)). Not yet checked on a device.
+  On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
+  If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
   `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),

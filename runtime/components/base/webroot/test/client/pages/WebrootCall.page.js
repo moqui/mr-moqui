@@ -16,6 +16,27 @@ const view = (id, extra) => Object.assign({ callSessionId: id, status: "active",
         { userId: "bob", displayName: "Bob", inCall: true, legs: [{ callLegId: "L2", status: "answered", live: true }] }] }, extra || {});
 call.me = "ann";
 
+test("DTX applies to Opus in every bundled audio section", () => {
+    const audio = (mid, opus, params) => [
+        `m=audio 9 UDP/TLS/RTP/SAVPF ${opus} 63`,
+        `a=mid:${mid}`,
+        `a=rtpmap:${opus} opus/48000/2`,
+        `a=fmtp:${opus} ${params}`,
+        "a=rtpmap:63 red/48000/2",
+        `a=fmtp:63 ${opus}/${opus}`,
+    ].join("\r\n") + "\r\n";
+    const bundle = "a=group:BUNDLE 0 1\r\n";
+    const params = "minptime=10;useinbandfec=1";
+    const bundled = bundle + audio(0, 111, params) + audio(1, 111, params);
+    const expected = bundle + audio(0, 111, params + ";usedtx=1") + audio(1, 111, params + ";usedtx=1");
+    assert.equal(call.withDtx(bundled), expected);
+    assert.equal(call.withDtx(expected), expected);
+
+    const video = "m=video 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 H264/90000\r\na=fmtp:111 profile-level-id=42e01f\r\n";
+    assert.equal(call.withDtx(video + audio(2, 111, params)), video + audio(2, 111, params + ";usedtx=1"));
+    assert.equal(call.withDtx(audio(0, 111, params + ";usedtx=0")), audio(0, 111, params + ";usedtx=0"));
+});
+
 test("the other person's video coming or going in a call of two is a prompt, not a new call; not on first sight, not their hold, not in a group", async () => {
     const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     const timing = call.timing;
