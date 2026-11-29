@@ -9,19 +9,19 @@ What is not ported on purpose (JSON-RPC, the Groovy and Java runners, the databa
 ## Agents, Assist, A2A, MCP and the gateway
 
 Plan [LLM-A2A-Assist2](LLM-A2A-Assist2.md), which has each open item checked against the code on Nov 28, 2026, its
-size and its files, and phases AS1 to AS11; the design is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md).
+size and its files; its first batch, AS1 to AS11, is built (Nov 28). The design is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md).
 Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md), [Gateway](../docs/ai/Gateway.md),
 [Constitution](../docs/ai/Constitution.md). Live checks and missing tests are in
 [Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
 
 | Area | Open | Source |
 |---|---|---|
-| Drawer | Record chips from the server; "Let Assist save it"; Summarize earlier messages (AS10); decisions from the terminal pane over `--server`; the smaller drawer extras | [Assist2 §1](LLM-A2A-Assist2.md#drawer) |
+| Drawer | Record chips from the server; "Let Assist save it"; decisions from the terminal pane over `--server`; the drawer's labels in the language packs; the smaller drawer extras | [Assist2 §1](LLM-A2A-Assist2.md#drawer) |
 | Canvas | The Wide, Page and phone modes; the worker renderer that `vue-sfc` needs before it is on for untrusted content; the frame in Chromium 156 | [Assist2 §1](LLM-A2A-Assist2.md#canvas) |
-| Agents and tools | The AgentDefinition editor (AS4); did-you-mean for screen paths (AS5); the reported context length (AS6); retention of old runs and conversations; `allow-remote` | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
-| Learning and chat | Lessons from fail-then-succeed and repeated Adjust; agent cards drawn in rooms and form questions there (AS11); reactions as feedback; manager and worker agents | [Assist2 §1](LLM-A2A-Assist2.md#learning-and-chat-agents) |
-| Protocols | A2A: a tasks screen (AS8), CORS (AS9), OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: a client key shown once (AS7), interrupting a blocked upstream call, protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
-| Constitution | Groups, levels and notes in the reading views and editors (AS1 to AS3); the live-model evaluation | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
+| Agents and tools | Retention of old runs and conversations; `allow-remote` | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
+| Learning and chat | Lessons from fail-then-succeed and repeated Adjust; reactions as feedback; manager and worker agents | [Assist2 §1](LLM-A2A-Assist2.md#learning-and-chat-agents) |
+| Protocols | A2A: OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: interrupting a blocked upstream call, protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
+| Constitution | The live-model evaluation (Testing-Needed) | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
 | Apps | The skills that replace the Java prompt's Mantle rules, in mr-mantle and mr-marble | [Assist2 §1](LLM-A2A-Assist2.md#apps) |
 
 ## Mail
@@ -114,7 +114,7 @@ left open and its next phases are under [Edge node and deployment topologies](#e
 
 | Item | Source |
 |---|---|
-| A link preview's picture, through an image proxy so no reader's address leaks (previews are text only, `service/chat_link.rs`); the room views drawing an agent's `m-assist-card` ([Assist2](LLM-A2A-Assist2.md#learning-and-chat-agents) AS11) | mr-boss `plan/impl-drawers-commons.md` §5 M10; 13.9 |
+| A link preview's picture, through an image proxy so no reader's address leaks (previews are text only, `service/chat_link.rs`) | mr-boss `plan/impl-drawers-commons.md` §5 M10 |
 
 ## Edge node and deployment topologies
 

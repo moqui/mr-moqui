@@ -204,6 +204,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="feedback" allow-html="any"/>
             <parameter name="choice" allow-html="any"/>
             <parameter name="text" allow-html="any"/>
+            <parameter name="valuesJson" allow-html="any"><description>A form question's answer, its values by field name
+                as JSON, checked as the drawer's answer is (ask's check_answer); the card then says only that it was
+                answered</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="status"/></out-parameters>
     </service>

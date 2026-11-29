@@ -1322,7 +1322,10 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   shows the changed fields' current and proposed values to the room, as the agent's reply would.
 - **The client.** `js/WebrootChat.js`: `moqui.chat.assistCard(event, me)` (who may act, the lines to show),
   `moqui.chat.decideCard(roomId, eventSeq, params)`, `moqui.chat.typingText(roomId, userId)`, and the component
-  `<m-assist-card :event :chat-room-id>` that a chat screen writes for a message with `event.assist` (BOSS's chat screen).
+  `<m-chat-assist-card :event :chat-room-id>`, which the room view (`BasicComms/Chat.qvue`, and the chat panel that
+  shows it) draws for a message with `event.assist`; the person who asked answers a form question there too, its values
+  checked as the drawer's are and shown to nobody else (`valuesJson` of `decide#ChatCard`), except a form with a record
+  field, which is answered in Assist.
 
 ### Triggers
 

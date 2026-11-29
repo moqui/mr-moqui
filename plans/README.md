@@ -30,10 +30,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Phase 13: LLM, A2A and Assist**
 - [LLM-A2A-Assist2.md](LLM-A2A-Assist2.md): what the agent runtime, the Assist drawer, chat and triggered agents, A2A,
-  MCP and the gateway still need, each item checked against the code on Nov 28, 2026 with its size and files, and the
-  first batch as phases AS1 to AS11 (the Constitution's groups and levels in its views and editors, the agents editor,
-  did-you-mean for screen paths, the reported context length, the gateway key, A2A tasks and CORS, Summarize, agent
-  cards in rooms). The design and build record is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md) (13.1 to
+  MCP and the gateway still need, each item checked against the code on Nov 28, 2026 with its size and files. Its first
+  batch, AS1 to AS11, is built (Nov 28): the Constitution's groups and levels in its views and editors, the agents
+  editor, did-you-mean for screen paths, the reported context length, the gateway key, A2A tasks and CORS, Summarize,
+  agent cards in rooms and their form questions. The design and build record is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md) (13.1 to
   13.15).
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
