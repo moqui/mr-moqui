@@ -1,5 +1,7 @@
 # MR Moqui — UI review: System administration
 
+**November 29.** [Services and ports live walk and SYS-UI-004 recheck](#sys-b08--services-and-ports).
+
 **Active pass · November 26.** [SYS-B04](#sys-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
 
 **Review update — 2026-11-25.** SYS-B03 records the latest live evidence. The activity ledger identifies the branches still open.
@@ -107,7 +109,7 @@ remove the disposable component until its dependent output/reload checks finish.
 
 ## 3. Screen and surface inventory
 
-This inventory accounts for **78 XML definitions** assigned to this file; screen containers and helper
+This inventory accounts for **79 XML definitions** assigned to this file; screen containers and helper
 definitions are included. Routes below are Material paths unless labelled otherwise; app routes have Standard
 `/apps` counterparts. A file's physical presence does not prove access or a supported interaction in every mode.
 Each row maps to §4; helper inspection does not replace its parent workflow. Counts describe definitions, not user
@@ -168,6 +170,7 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | `/qapps/system/Conf/Edit` | [Edit.xml](../runtime/components/base/tools/screen/System/Conf/Edit.xml) | Companions: [Edit.qvue](../runtime/components/base/tools/screen/System/Conf/Edit.qvue). Authored text: `html,qvt`, `qvue`, `tui`. Context: `fileIndex`, `line`. Declared modes: `vue,qvue,tui`. | SYS-06 |
 | `/qapps/system/Conf/EditTui` | [EditTui.xml](../runtime/components/base/tools/screen/System/Conf/EditTui.xml) | Authored text: `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `fileIndex`. | SYS-06 |
 | `/qapps/system/Conf/Logging` | [Logging.xml](../runtime/components/base/tools/screen/System/Conf/Logging.xml) | Wrapper of Monitor/Settings; MON-10 owns edits, SYS-06 owns entry/return. Includes `component://tools/screen/System/Monitor/Settings.xml`. Context: `changeKey`. | SYS-06 |
+| `/qapps/system/Conf/ServicesPorts` | [ServicesPorts.xml](../runtime/components/base/tools/screen/System/Conf/ServicesPorts.xml) | From System Home or Conf, inspect a listener and its services. With LISTENER_CONTROL, change a disposable listener, check when the change applies, then restore it. [November 29 walk](#sys-b08--services-and-ports). | SYS-06 |
 | `/qapps/system/Conf/View` | [View.xml](../runtime/components/base/tools/screen/System/Conf/View.xml) | Companions: [View.qvue](../runtime/components/base/tools/screen/System/Conf/View.qvue). Authored text: `qvue`, `tui`. Declared modes: `vue,qvue,tui`. | SYS-06 |
 
 ### tools: `System/Data`
@@ -842,7 +845,7 @@ The row records the furthest observation supported on this build. Each remaining
 | SYS-03 | Current partial. AdminAccessCapabilities and AdminAccessServices exercised current group authority and effective scope rules with the fixture operators. [Receipt](ui-refinement-evidence/pass-2320/A/continuation.log) | Apply and remove one row scope through Capabilities while the target browser stays open. Repeat the same operation and compare the admitted rows. |
 | SYS-04 | Current partial. AdminSessions exercised ending a selected session, refusing the read-only viewer, and retaining the action in the service layer. [Receipt](ui-refinement-evidence/pass-2320/A/continuation.log) | Use two concurrently active browser sessions for the same user. End one through Security, retry both and open that session's audit row. |
 | SYS-05 | Current partial. Instance Settings saved the registered default locale as fr. A second administrator browser read fr and the change reason; restoring returned en_US from configuration. [Receipt](ui-refinement-evidence/pass-2320/A/system.json) | Use a second identity with no explicit locale and show the localized form or formatting changing and reverting. Exercise the Localization dictionary controls. |
-| SYS-06 | Current partial. Changes rejected malformed XML, recognized a restart-required sample ratio, applied one live http-host change and showed review-a.localhost in Conf View. Rollback restored zero pending changes. [Receipt](ui-refinement-evidence/pass-2320/A/final-groups.json) | Exercise the editor-side save refusal for a non-editor, stale-file conflict and a second live consumer of generated absolute URLs. The service reload itself passed. |
+| SYS-06 | Current partial. Changes rejected malformed XML, recognized a restart-required sample ratio, applied one live http-host change and showed review-a.localhost in Conf View. Rollback restored zero pending changes. [Receipt](ui-refinement-evidence/pass-2320/A/final-groups.json) | Exercise the editor-side save refusal for a non-editor, stale-file conflict and a second live consumer of generated absolute URLs. The service reload itself passed. November 29: [SYS-B08](#sys-b08--services-and-ports) turned SMTP's listener on and off on one node and recovered from a refused start; a cluster member's change remains. |
 | SYS-07 | Current partial. ConfReload rendered Components in QVT and TUI and asserted staged/deployed states and their controls. [Receipt](ui-refinement-evidence/pass-2320/A/rules.log) | Stage a removable component with its own unique mount, activate it, open it as the consumer, unload and verify the old address disappears. |
 | SYS-08 | Current partial. HostedInstances distinguished the ordinary admin from INSTANCE_ADMIN, created a definition, inspected its bindings and provision preview. [Receipt](ui-refinement-evidence/pass-2320/A/rules.log) | A rootless Podman deployment pack, deployable Moqui image, reachable manager link and lease fixture are needed for actual provision, running logs, stop and removal. Docker answered locally; the installed images lacked the deploy pack. |
 | SYS-09 | Current partial. Five effective-setting reads exercised the named InstanceSetting cache. Cache List recorded the counters before and after the authorized Clear and showed zero entries afterward. [Receipt](ui-refinement-evidence/pass-2320/A/final-groups.json) | Keep harmless work active in Thread List while sampling the cache, then retry its finished thread and the same clear under a read-only role. |
@@ -859,3 +862,13 @@ The row records the furthest observation supported on this build. Each remaining
 | SYS-20 | Current partial. AdminAccessCapabilities covered dated and projected grants and AdminMounts covered ordinary versus delegated raw transitions. [Receipt](ui-refinement-evidence/pass-2320/A/continuation.log) | Use identical group and effective instant across Capabilities and Access Review, download its decision, try the underlying operation, then repeat after expiry. |
 
 The isolated runtime and PostgreSQL container stopped. The four seeded report schedules were paused, the original configuration and account state were verified, and no listener remained on the assigned ports. [Cleanup receipt](ui-refinement-evidence/pass-2320/A/cleanup.json)
+
+### SYS-B08 · Services and ports
+
+November 29, framework `bc4a5dd57`, Chrome, disposable PostgreSQL. John Doe opened the Services and ports section on System Home and the full page under Conf. With SMTP initially off, Turn on recorded the request and showed Failed, the missing `smtp-server@allowed-addresses` setting and the gateway-address guidance. The local port stayed closed. Turn off accepted the operator’s reason.
+
+On the fixture configured for a loopback gateway, the same action changed SMTP from Off to On. A separate TCP client reached 127.0.0.1:2525. Turn off with a reason returned the row to Off, recorded John and the reason, and the socket refused the next connection. On the Standard Conf page, sec.view.only received the group restriction. This walk covers the single-node listener change and recovery branch of SYS-06. The 10 ServicesPorts regression features also passed.
+
+**SYS-UI-004 · P3 · Fixed and rechecked November 29. An active HTTP listener offers Turn on.** On two `test --serve` instances the HTTP row showed “On”, “You are connected through it” and the bound loopback address. Its only action was “Turn on”. The command-line listener and configured switch differ on this fixture. **Fixed 2026-11-29 (`c1e2476da`).** `moqui test --serve` starts HTTP on the address it names. That address holds HTTP's switch until the switch is set, so HTTP ran with `http-listen-enabled` false and its row offered Turn on. Change: `get#Listeners` answers `switchHeld` for a switch the start address holds. On such a row Services and ports shows “On (configured off)”, explains the startup address and offers “Enable in configuration”, which writes the switch and so releases the hold. ServicesPorts and the listener rows' Rust test cover it.
+
+**Live recheck.** In Chrome, the explicit `test --serve` listener on 127.0.0.1:18753 showed “On (configured off)” and “Enable in configuration” in Standard and Material. Material also explained that the address supplied at startup keeps HTTP running. On a separate server with HTTP enabled in its runtime configuration, the active row on 127.0.0.1:18754 showed “On”, “Turn off…” and “Change…”. Both rows identified the listener carrying the browser connection. This recheck ran with the screen's first form of the fix, which inferred the hold from the row's name and cause; `switchHeld` replaced that inference afterwards and was not walked live.
