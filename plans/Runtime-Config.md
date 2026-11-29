@@ -370,10 +370,9 @@ and skips the port check), `cluster/tests.rs` (the heartbeat writes the summary,
 `it/cluster_listeners.rs` (two members: SSH on for all members on the first, on the second with its own port, its
 `.env`, its row's cause and recent change naming the first member's user, and each row's summary after a heartbeat),
 `AdminListeners.spec.js` (refused for the cluster listener; applied here and published to none under `moqui test`) and
-`AdminOverview.spec.js` (the members table's Listeners column on Home's one render). Not done: Services and ports
-offers no "all members" control (the service takes it); the operator socket has no `--all-members` (refused there, by
-design); the summary names listeners, not the carried services, so a member that missed a service's change is seen on
-its own Services and ports and in its log, not in the members table.
+`AdminOverview.spec.js` (the members table's Listeners column on Home's one render). Left as designed: the operator
+socket has no `--all-members` (refused there). (Services and ports offering no "all members" control, and the summary
+naming listeners and not the carried services, were done in RC11-a, §4.)
 
 After review (RC10): the change is signed. `MemberChange` carries `issuedAt` and `signature`, an HMAC-SHA256 over a
 context of its own and every other field, each length-prefixed (`signed_bytes`), under a key derived from the shared
@@ -469,7 +468,8 @@ each is now (every route below was registered in `http::listen`, `crate::llm::ro
 | `endpoint[/termws]@enabled` | `/termws` (`tui`) | once in `http::listen`, with `webapp_terminal_endpoint` | `endpoint`: restart | yes | `Apply(Routes)`, gated; the property follows |
 | `endpoint[/agentws]@enabled` (`true`, `false`, `dev`) | `/agentws`, `/.well-known/moqui/agent-code` (`code`) | once in `http::listen` for the routes; on each call by the Agent Code services (`moqui_code::enabled_on`) | `endpoint`: restart | yes | `Apply(Routes)`, gated (`dev` on a dev instance only, as before); the services unchanged |
 | `dav-server@enabled` | `/dav`, `/dav/`, `/dav/{*rest}`, `/.well-known/caldav`, `/.well-known/carddav` | on each request, in `moqui_dav::dav::answer_before_body`, after `OPTIONS` and the well-known redirects | live | no | `Apply(Routes)`, gated before anything; the inner check stays |
-| none for git over HTTP | `/git/{*rest}` (`git`) | none: git over HTTP had no switch (SSH has `git-enabled`) | | no | a new `git-server@http-enabled`, `true`, `Apply(Routes)`, gated; `/ci/runner/{*rest}` keeps no switch (`git-ci@enabled` is the CI engine's) |
+| none for git over HTTP | `/git/{*rest}` (`git`) | none: git over HTTP had no switch (SSH has `git-enabled`) | | no | a new `git-server@http-enabled`, `true`, `Apply(Routes)`, gated; `/ci/runner/{*rest}` kept no switch (`git-ci@enabled` is the CI engine's) until RC11-a, the next row |
+| none for the CI runner REST (RC11-a) | `/ci/runner/{*rest}` (`git`) | none: mounted unconditionally (`git-ci@enabled` is the engine's: `true`, `false` or empty for while a pool is enabled) | | no | a new `git-ci@runner-enabled`, `true`, `Apply(Routes)`, gated (`carried::CI_RUNNER`, `ci-runner`) |
 | `llm-facade/mcp@server-enabled` | `/mcp`, `/mcp/server-card`, `/mcp/setup`, `/.well-known/mcp.json`, `/.well-known/ai-catalog.json` (`llm`) | on each request, but from the LLM facade's conf, built once per factory (`moqui_llm::mcp::enabled`) | `llm-facade`: restart | no | `Apply(Routes)`, gated; `enabled` reads the running conf (the facade's own `enabled` is still read once) |
 | `llm-facade/a2a@enabled` | `/a2a`, `/a2a/`, `/a2a/{*rest}`, `/.well-known/agent-card.json` | as MCP's | `llm-facade`'s content: restart | no | as MCP's (`a2a` is a unit of its own now) |
 | `llm-facade/gateway@enabled` | `/llm/v1`, `/llm/v1/{*rest}` | as MCP's | `llm-facade`'s content: restart | no | as MCP's (`gateway` is a unit of its own now) |
@@ -511,9 +511,9 @@ none. Tests: `listeners/carried_tests.rs`, `manage_tests` (a service change, a s
 `conf_reload/tests.rs`, the host's `http/carried_tests.rs` (the signal, the merged closing, a cut stream, a request
 dropped), `monitor/grpc_tests.rs` (`UNIMPLEMENTED` while off), `it/carried_live.rs` (`/notws`, DAV, MCP and the OTLP
 receiver off and on, the open socket ended at once, `/agentws` not found on a server that is no dev instance), the
-specs `AdminListeners`, `ServicesPorts` and `AdminOverview` (the rows and controls on Home's one render). Not done: the
-operator socket switches listeners only; the startup report's integration rows for the LLM protocols say what was on at
-the start; a page already open keeps the socket it was rendered with until it reconnects.
+specs `AdminListeners`, `ServicesPorts` and `AdminOverview` (the rows and controls on Home's one render). Not done: a
+page already open keeps the socket it was rendered with until it reconnects. (The operator socket switching listeners
+only, and the LLM protocols' startup rows saying what was on at the start, were done in RC11-a, §4.)
 
 After review (RC9): a gRPC call over HTTP/2 on the HTTPS listener reaches the gRPC services only while one is on
 (`WebApp::grpc_serves`, read for each call: OTLP over gRPC's switches, or the PASS authority as it started); while none
@@ -851,7 +851,7 @@ RC9 notes. Four batches, each reviewed and committed on its own.
   `moqui operator listeners` prints each row's `subServiceList` under it (on or off, not in this build, off while its
   parent is off).
 - Services and ports offers `allMembers`: `get#Listeners` answers `clusterMembers` (the other live members of this
-  cluster, null outside one), and while it is above 0 the turn-off, change and turn-on forms carry an "On every member of
+  cluster, 0 on a lone server, null where the cluster never started), and while it is above 0 the turn-off, change and turn-on forms carry an "On every member of
   the cluster" check (the one-click Turn on links become small dialogs then); the kept confirmation carries it, and the
   published note shows through the answer's notes.
 - The member summary names each built carried service whose own switch is not as shipped, `+name` or `-name` in
@@ -860,6 +860,62 @@ RC9 notes. Four batches, each reviewed and committed on its own.
 - `/ci/runner/` gets a switch of its own (Routes class, its default written in the conf, on as before), gated as git over
   HTTP is and listed on Services and ports.
 - The startup rows of the agent protocols (MCP, A2A, the gateway) follow their switches as the webhooks row does.
+
+As built (RC11-a): the operator socket's `Request` takes `service` and `service_value` (not `value`, the secret's) into
+core's `Change`, `all_members` still false (`refused_before` refuses it from the socket); a refusal before `change` is
+audited under `subject_of(name, service)` (`HTTPS's dav`), and `change` audits its own as before. The client takes
+`--service NAME` and `--service-value V`, and `listeners` prints each row's `subServiceList` under it as `service NAME
+on|off`, with `(not in this build)` for `built` false or `(off while SWITCH is off)` for a switch on under one that is
+off, escaped with `text_of`; the usage and help name both flags. `get#Listeners` answers `clusterMembers`
+(`listeners::other_members`: `live_cluster_member_count` less one while `cluster::instance_id` is some, so 0 on a lone
+server, since every serving server runs `cluster::start`; null only where the cluster never started, as under `moqui
+test`, or with no entity facade, and null and logged when the rows cannot be read). Services and ports keeps `allMembers`
+in what `setListener` asks and in `listenerConfirm`, and the confirm form carries it hidden (its summary adds "On every
+member of the cluster"); while `clusterMembers > 0` (`servicesCluster`, and each row's `inCluster` and `clusterText`,
+"On every member of the cluster (N other live member(s))") Turn off…, Change…, the services' Turn off… and Turn on…
+dialogs have the check, and the one-click Turn on links become dialogs (`TurnOn_${key}` with the new `TurnOnListener`
+form; a service's Turn on uses `TurnOnService`, its value drop-down only for a service with several `onValues`), one-click
+outside a cluster as before; Home has it through the include. `Reading::Switch` has `default` (SSH's four `true`, XMPP
+over WebSocket `false`) and `SubService::shipped_on` reads a switch's or flag's default and an endpoint's default as it
+reads here (`dev`: a dev instance). `summary_of(rows, turned)` puts `+name` or `-name` for each of `turned`, sorted into
+`SUB_SERVICES` order, after the listener parts (`none on` a part of its own), one 255 cap; `summary` names the services
+whose host said it built them (`built == Some(true)`, so a fake registry's summary is as before) and whose own switch
+(`switched_on`, not `under_on`) is not `shipped_on`. Home's members table shows `none on` as Off and `+name`/`-name` as
+"name On"/"name Off". `/ci/runner/` is `carried::CI_RUNNER` (`ci-runner`, `git-ci@runner-enabled`, `true` in
+`MoquiDefaultConf.xml`, the XSD and `conf_schema` `Apply(Routes)`), the host's `Carried::CiRunner` (built with `git`),
+mounted behind `carried::gated` as git over HTTP is, so it is listed on Services and ports, switchable by `set#Listener`
+and the socket, and named in the summary when off; off, every runner call answers as an unknown path (the engine still
+queues runs). The startup rows of MCP, A2A and the gateway follow their switches: `http::carried::follow` records them
+through `startup_report::record_agent_protocol` (off naming its switch, or the LLM facade's as it started, which
+`under_on` reads from `hold_under`) for a host that built them, at `install` and each turn; `record_agents` shares the
+table and the wording and keeps the facade's own row restart-class. The OTLP receiver has no startup row. Tests:
+`carried_tests` (each `shipped_on` against `MoquiDefaultConf.xml` read from the file, the CI runner listed),
+`members_tests` (the services after the listeners in order, `none on; -dav`, the cap over both parts, a host's built
+services not as shipped, DAV at its default and an unbuilt service not named, no other members in no cluster),
+`manage_tests` (`ci-runner` among HTTPS's services), the host's `operator/client_tests` (the flags, the service lines),
+`commands_tests` (the fields, a refused service change audited as `HTTPS's dav`), `usage_tests`,
+`http/carried_tests` (A2A's row off, on and off again with its switch), `it/sealed_start.rs` (`dav` turned off with a
+reason, refused without, and on over the socket, the row's `switchOn` following), `it/carried_live.rs` (`/ci/runner/`
+the runner's answer, then the unknown path while off, then the runner's again), `ServicesPorts.spec.js` (a post with
+`allMembers` applied here with "Not published to the cluster", a lockout's kept form carrying it; the actions with
+`clusterMembers` 2 and null: the check, dialogs or one-click links, the kept confirmation), `AdminListeners.spec.js`
+(`clusterMembers` null under `moqui test`) and `AdminOverview.spec.js` (`; -sftp; +mcp` as "sftp Off · mcp On", the CI
+runner's row and control, no check outside a cluster, on Home's one render). The new screen strings have es and zh rows
+in mr-l10n.
+
+After review (RC11-a): a `service` present but blank is refused as `invalid` ("name the service: --service NAME") by
+the socket's `listener` and by the client, since core reads a blank service as none and the socket's change, with no
+lockout guard, would switch the whole listener; the socket checks the request's own fields (listener, service, state)
+before it asks for the serving server, and `subject_of` names a service with no listener `(no listener)'s dav`. On
+Change… the check reads "On every member of the cluster, turned on there too" (`clusterChangeText`), since a listener's
+change writes its switch and a change for every member publishes every setting it validated, so a member where the
+listener was off turns it on with the new values. `canChooseOn`, which the screen no longer read, is gone. Run-Deploy
+says that `/agentws`'s shipped `dev` reads per instance (an explicit value is named on one kind of member, and a
+turn-on for every member from a dev member writes `dev`, off on a production member); Pipelines says a download in
+progress is cut while a runner request already on a worker completes; `ClusterMember.listenerSummary`'s description
+names the service parts. Tests: `commands_tests` (a blank service refused, a service with no listener audited),
+`client_tests`, `ServicesPorts.spec.js` (the Change… label) and `it/cluster_listeners.rs` (`clusterMembers` 1 on each
+of two members).
 
 **RC11-b, edge links already up.** The Ping answer gains `Hello hello = 3; string turn_secret = 4;` (additive, no
 `LINK_VERSION` change). Each up connection's `LinkService` keeps the Hello it last told and TURN's generation (never the

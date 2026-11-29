@@ -847,15 +847,20 @@ moqui operator <command> [--socket PATH]
     secret list              The kept secrets' names, kinds (bootstrap or value) and generations
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
     listeners                Each listener of the serving server: its state, address, since when and why, its
-                             connections, what waits for a restart and its last error (surface is the same)
+                             connections, what waits for a restart and its last error, and the services carried
+                             on it, each on or off (surface is the same)
     listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key]
-             [--confirm-public-http] [--confirm-dependents] [--no-persist]
+             [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] [--no-persist]
                              Turn a listener (HTTP, HTTPS, gRPC, SSH, SMTP, XMPP, SIP, \"Call media\", TURN) on or
                              off, move it or set SSH's access, as System's Services and ports does: the way back
                              to a server with every listener off (plans/Runtime-Config.md 3.6). Off needs
                              --reason; --now ends its connections at once; kept in runtime/.env unless
                              --no-persist. Plain HTTP on a public address with no trusted proxy, and SSH off
-                             under the edge tunnel or the cluster's SSH transport, need their confirmation
+                             under the edge tunnel or the cluster's SSH transport, need their confirmation.
+                             --service switches a service carried on the listener instead (HTTPS's dav, mcp,
+                             ci-runner; SSH's tui, sftp, git, shell: the names listeners prints), its switch
+                             alone, with no --port, --host, --access or --now; --service-value picks what turns
+                             it on (true, or dev for agentws)
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user
@@ -865,6 +870,7 @@ moqui operator <command> [--socket PATH]
   moqui operator unseal
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
+  moqui operator listener HTTPS off --service dav --reason \"incident 12\"
 ";
 
 const VAULT: &str = "\
@@ -1233,7 +1239,8 @@ pub fn command_usage(command: &str) -> Error {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M | rotate-root | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
-             [--access M] [--confirm-public-http] [--confirm-dependents] [--no-persist] [--socket PATH]"
+             [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
+             [--no-persist] [--socket PATH]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

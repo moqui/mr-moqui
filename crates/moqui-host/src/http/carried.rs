@@ -51,6 +51,7 @@ pub(crate) enum Carried {
     Agentws,
     Dav,
     GitHttp,
+    CiRunner,
     Mcp,
     A2a,
     Gateway,
@@ -61,7 +62,7 @@ pub(crate) enum Carried {
 }
 
 /// How many [`Carried`] there are.
-const COUNT: usize = 12;
+const COUNT: usize = 13;
 
 impl Carried {
     pub(crate) const ALL: [Carried; COUNT] = [
@@ -70,6 +71,7 @@ impl Carried {
         Self::Agentws,
         Self::Dav,
         Self::GitHttp,
+        Self::CiRunner,
         Self::Mcp,
         Self::A2a,
         Self::Gateway,
@@ -87,6 +89,7 @@ impl Carried {
             Self::Agentws => &carried::AGENTWS,
             Self::Dav => &carried::DAV,
             Self::GitHttp => &carried::GIT_HTTP,
+            Self::CiRunner => &carried::CI_RUNNER,
             Self::Mcp => &carried::MCP,
             Self::A2a => &carried::A2A,
             Self::Gateway => &carried::GATEWAY,
@@ -103,7 +106,7 @@ impl Carried {
             Self::Notws | Self::Dav | Self::Webhooks => true,
             Self::Termws => cfg!(feature = "tui"),
             Self::Agentws => cfg!(feature = "code"),
-            Self::GitHttp => cfg!(feature = "git"),
+            Self::GitHttp | Self::CiRunner => cfg!(feature = "git"),
             Self::Mcp | Self::A2a | Self::Gateway => cfg!(feature = "llm"),
             Self::XmppWebsocket => cfg!(feature = "xmpp"),
             Self::Otlp => cfg!(feature = "telemetry"),
@@ -219,7 +222,8 @@ fn node_runs(_factory: &ExecutionContextFactory, _which: Carried) -> bool {
 }
 
 /// What follows from a switch beside its routes: the property the pages read to open `/notws` and to offer the browser
-/// terminal, and the webhooks' row in the startup report.
+/// terminal, and the rows in the startup report of the webhooks and of the agent protocols (MCP, A2A, the gateway; one
+/// this host did not build keeps its row, not in this build), so System Home's integrations say what is on now.
 fn follow(factory: &ExecutionContextFactory, which: Carried, on: bool) {
     match which {
         Carried::Notws => moqui_lib::env::set_property(
@@ -232,6 +236,9 @@ fn follow(factory: &ExecutionContextFactory, which: Carried, on: bool) {
             if on { "/termws" } else { "" }.to_string(),
         ),
         Carried::Webhooks => crate::channels::record(factory, on),
+        Carried::Mcp | Carried::A2a | Carried::Gateway if which.built() => {
+            crate::startup_report::record_agent_protocol(factory, which.service(), on);
+        }
         _ => {}
     }
 }

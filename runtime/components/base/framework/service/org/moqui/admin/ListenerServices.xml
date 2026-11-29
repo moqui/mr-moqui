@@ -32,8 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
             (each own setting a change takes: name, selector, value, values) and subServiceList (the services carried
             on it that a switch of their own turns off for everyone, each listed under the first listener that carries
             it: SSH's terminal client, SFTP, git and admin shell, and under HTTPS the web listeners' routes, the
-            sockets, DAV, git over HTTP, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP over WebSocket and the
-            OTLP receiver over HTTP and gRPC: each a setting with name, title, listeners, on (its switch and the one it
+            sockets, DAV, git over HTTP, the CI runner REST, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP
+            over WebSocket and the OTLP receiver over HTTP and gRPC: each a setting with name, title, listeners, on (its switch and the one it
             is under), switchOn, under and underOn (the LLM facade, the OTLP receiver), and built, false for one this
             server's host did not build, null while no listeners run in this process), onValues (what a change may write to
             turn it on) and onDefault (what it writes when it names none). HTTPS, HTTP and SSH also have reachable (on, at an address clients reach,
@@ -43,13 +43,17 @@ along with this software (see the LICENSE.md file). If not, see
             caller's request came over) and recentChanges: the changes people made on this server since it started,
             from set#Listener and the operator socket, newest first, at most 20, each with time, name, service (the
             service a change switched in the listener's place, else null), who, from, to, reason, applied, outcome, endNow
-            and persist (a change that changed no setting is not listed). Needs the
+            and persist (a change that changed no setting is not listed). And clusterMembers: the other members of this
+            server's cluster live now by their rows, whom set#Listener's allMembers publishes to: 0 on a lone server
+            (every serving server starts its cluster); null only where the cluster never started (as under moqui test) or
+            when the member rows cannot be read (logged). Needs the
             ADMIN group.</description>
         <out-parameters>
             <parameter name="listenerList" type="List"><parameter name="listener" type="Map"/></parameter>
             <parameter name="running" type="Boolean"/>
             <parameter name="origin"/>
             <parameter name="recentChanges" type="List"><parameter name="change" type="Map"/></parameter>
+            <parameter name="clusterMembers" type="Integer"/>
         </out-parameters>
     </service>
     <service verb="set" noun="Listener" type="rust" location="moqui_core::service::listeners::set_listener"

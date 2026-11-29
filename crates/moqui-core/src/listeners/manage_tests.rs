@@ -1135,6 +1135,7 @@ fn a_carried_service_row_says_whether_it_is_on_and_built() {
             "agentws",
             "dav",
             "git-http",
+            "ci-runner",
             "mcp",
             "a2a",
             "gateway",

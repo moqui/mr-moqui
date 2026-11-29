@@ -51,6 +51,17 @@ fn a_listener_request_takes_its_fields_and_is_kept_unless_it_says_not() {
     assert!(request.persist, "kept in runtime/.env unless it says not");
     let unkept = Request::parse(r#"{"command":"listener","name":"HTTP","enabled":true,"persist":false}"#).unwrap();
     assert!(!unkept.persist && unkept.enabled == Some(true));
+    assert_eq!((unkept.service, unkept.service_value), (None, None));
+    // a service carried on the listener and the value that turns it on, apart from a secret's value
+    let service = Request::parse(
+        r#"{"command":"listener","name":"HTTPS","enabled":true,"service":"agentws","service_value":"dev"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (service.service.as_deref(), service.service_value.as_deref()),
+        (Some("agentws"), Some("dev"))
+    );
+    assert!(service.value.is_none());
 }
 
 /// The audit log's lines while `run` runs on this thread.
@@ -89,7 +100,8 @@ fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
 }
 
 /// `listeners` and `listener` are the operator's (root and the operator group), and act on the server this runtime
-/// runs once it serves; a refused `listener` is on the audit log with the peer's uid.
+/// runs once it serves; a refused `listener` is on the audit log with the peer's uid. A request missing its listener is
+/// refused as invalid before the server is asked for.
 #[test]
 fn the_listener_commands_are_the_operators_and_need_a_serving_server() {
     let (keeper, dir) = keeper("listeners");
@@ -113,13 +125,55 @@ fn the_listener_commands_are_the_operators_and_need_a_serving_server() {
         }
         let unnamed = run(&keeper, Access::All, 0, r#"{"command":"listener","enabled":false}"#);
         assert_eq!(unnamed["ok"], false);
+        // a service's change refused is audited under the service, as the listener services audit it
+        let service = run(
+            &keeper,
+            Access::All,
+            0,
+            r#"{"command":"listener","name":"HTTPS","service":"dav","enabled":false,"reason":"incident 12"}"#,
+        );
+        assert_eq!(service["ok"], false);
     });
     assert_eq!(
         lines,
         [
             "Listener \"HTTP\" change to on by operator socket (uid 1000) refused (statusOnly); reason: \"setup\"",
             "Listener \"HTTP\" change to on by operator socket (uid 0) refused (notServing); reason: \"setup\"",
-            "Listener \"\" change to off by operator socket (uid 0) refused (notServing); reason: \"\"",
+            "Listener \"\" change to off by operator socket (uid 0) refused (invalid); reason: \"\"",
+            "Listener \"HTTPS's dav\" change to off by operator socket (uid 0) refused (notServing); reason: \"incident 12\"",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `service` that is present but blank is refused as invalid, whatever the server: it would read as none and switch
+/// the whole listener, with no lockout guard on the socket. A service named with no listener is audited as such.
+#[test]
+fn a_blank_service_is_refused_and_a_service_with_no_listener_audited_as_such() {
+    let (keeper, dir) = keeper("blank-service");
+    let (answers, lines) = audited(|| {
+        [
+            r#"{"command":"listener","name":"HTTPS","service":"","enabled":false,"reason":"x"}"#,
+            r#"{"command":"listener","name":"HTTPS","service":"  ","enabled":false,"reason":"x"}"#,
+            r#"{"command":"listener","service":"dav","enabled":false,"reason":"x"}"#,
+        ]
+        .map(|line| run(&keeper, Access::All, 0, line))
+    });
+    for answer in &answers[..2] {
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["error"], "name the service: --service NAME", "{answer}");
+    }
+    assert!(
+        answers[2]["error"].as_str().unwrap().contains("name the listener"),
+        "{}",
+        answers[2]
+    );
+    assert_eq!(
+        lines,
+        [
+            "Listener \"HTTPS\" change to off by operator socket (uid 0) refused (invalid); reason: \"x\"",
+            "Listener \"HTTPS\" change to off by operator socket (uid 0) refused (invalid); reason: \"x\"",
+            "Listener \"(no listener)'s dav\" change to off by operator socket (uid 0) refused (invalid); reason: \"x\"",
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);

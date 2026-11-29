@@ -18,8 +18,8 @@
 //! [`UNIT_SOCKET`] or `--socket`, never one a conf, `runtime/.env` or the environment names, so whoever can write those
 //! cannot point root's passphrase at a socket of their own. `moqui operator bind` makes the socket as root for a
 //! server that drops to its own user (a container's entrypoint). `moqui operator listeners` and `moqui operator listener
-//! <name> on|off` list and switch the server's listeners (plans/Runtime-Config.md §3.6): the way back to a server with
-//! no listener open, since the socket needs none.
+//! <name> on|off` list and switch the server's listeners (plans/Runtime-Config.md §3.6), and with `--service` the
+//! services carried on one (§3.8): the way back to a server with no listener open, since the socket needs none.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::AsRawFd as _;
@@ -192,7 +192,10 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
 }
 
 /// The request of `listener <name> on|off [options]`: `--now`, `--port N`, `--host H`, `--access open|login|key`,
-/// `--reason TEXT`, `--confirm-public-http`, `--confirm-dependents` and `--no-persist`.
+/// `--service NAME` (a service carried on the listener, switched in its place), `--service-value V` (what turns it on),
+/// `--reason TEXT`, `--confirm-public-http`, `--confirm-dependents` and `--no-persist`. A blank `--service` is refused
+/// here (and by the server), since a blank service reads as none and would switch the whole listener. The server
+/// refuses what does not go together (a port, address, access or `--now` with a service, an off without a reason).
 fn listener_request(name: &str, state: &str, options: &[&str]) -> Result<Value, Error> {
     let usage = || crate::usage::command_usage("operator");
     let enabled = match state {
@@ -223,10 +226,15 @@ fn listener_request(name: &str, state: &str, options: &[&str]) -> Result<Value, 
             "--port" => "port",
             "--host" => "host",
             "--access" => "access",
+            "--service" => "service",
+            "--service-value" => "service_value",
             "--reason" => "reason",
             _ => return Err(usage()),
         };
         let given = words.next().ok_or_else(usage)?;
+        if field == "service" && given.trim().is_empty() {
+            return Err(Error::new("name the service: --service NAME"));
+        }
         request[field] = Value::String((*given).to_string());
     }
     Ok(request)
@@ -244,7 +252,8 @@ fn text_of(value: &Value) -> String {
 }
 
 /// The listeners as `moqui operator listeners` prints them: a line each with its name, state and address, then what
-/// else its row says (detail, since, cause, connections, what waits for a restart, the last error), indented.
+/// else its row says (detail, since, cause, connections, what waits for a restart, the last error), indented, then each
+/// service carried on it (its `subServiceList`) with whether it is on, and why not where its own switch is on.
 fn listener_lines(rows: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for row in rows.as_array().into_iter().flatten() {
@@ -271,8 +280,30 @@ fn listener_lines(rows: &Value) -> Vec<String> {
                 lines.push(format!("    {label}{text}"));
             }
         }
+        for service in row["subServiceList"].as_array().into_iter().flatten() {
+            lines.push(service_line(service));
+        }
     }
     lines
+}
+
+/// A service carried on a listener as `moqui operator listeners` prints it under its row: `service NAME on|off`, and
+/// "(not in this build)" for one this server's host did not build, or "(off while SWITCH is off)" for one whose own
+/// switch is on under a switch that is off (MCP under the LLM facade).
+fn service_line(service: &Value) -> String {
+    let state = if service["on"] == Value::Bool(true) {
+        "on"
+    } else {
+        "off"
+    };
+    let why = if service["built"] == Value::Bool(false) {
+        " (not in this build)".to_string()
+    } else if service["switchOn"] == Value::Bool(true) && service["underOn"] == Value::Bool(false) {
+        format!(" (off while {} is off)", text_of(&service["under"]))
+    } else {
+        String::new()
+    };
+    format!("    service {} {state}{why}", text_of(&service["name"]))
 }
 
 /// A listener change's answer as `moqui operator listener` prints it: its message, each setting kept and where, what

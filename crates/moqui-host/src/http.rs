@@ -360,9 +360,14 @@ pub(crate) async fn listen(
         Carried::GitHttp,
         Router::new().route("/git/{*rest}", axum::routing::any(crate::git_http::handle)),
     ));
-    // the runner REST of the CI engine (docs/interfaces/Pipelines.md): tokens, no session, no switch of its own
+    // the runner REST of the CI engine (docs/interfaces/Pipelines.md): tokens, no session, while git-ci@runner-enabled
+    // is on
     #[cfg(feature = "git")]
-    let app = app.route("/ci/runner/{*rest}", axum::routing::any(crate::git_http::handle_runner));
+    let app = app.merge(carried::gated(
+        &state,
+        Carried::CiRunner,
+        Router::new().route("/ci/runner/{*rest}", axum::routing::any(crate::git_http::handle_runner)),
+    ));
     // the event stream of an agent run and its catch-up (the Assist drawer), and the A2A, MCP and gateway routes, each
     // behind its switch
     #[cfg(feature = "llm")]

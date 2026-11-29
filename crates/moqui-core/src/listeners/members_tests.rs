@@ -507,7 +507,7 @@ fn the_summary_names_each_listener_not_off_with_its_port_in_a_stable_order() {
         row("SMTP", State::failed("2525 in use"), Some("127.0.0.1:2525")),
         row("HTTPS", State::on("tls [::]:8443"), Some("[::]:8443")),
     ];
-    let summary = summary_of(&rows);
+    let summary = summary_of(&rows, &[]);
     assert_eq!(summary, "HTTPS on 8443; SSH on 2222; SMTP failed; XMPP skipped");
     let mut later = rows.clone();
     later.reverse();
@@ -517,23 +517,57 @@ fn the_summary_names_each_listener_not_off_with_its_port_in_a_stable_order() {
         row.connections = Some(40);
     }
     later[0].state = State::on("tcp 127.0.0.1:2222 (another detail)");
-    assert_eq!(summary_of(&later), summary, "only a state or a bound port changes it");
+    assert_eq!(
+        summary_of(&later, &[]),
+        summary,
+        "only a state or a bound port changes it"
+    );
     let off: Vec<ListenerInfo> = SWITCHES
         .iter()
         .map(|entry| row(entry.name, State::off("its switch is false"), None))
         .collect();
-    assert_eq!(summary_of(&off), NONE_ON);
-    assert_eq!(summary_of(&[]), NONE_ON);
+    assert_eq!(summary_of(&off, &[]), NONE_ON);
+    assert_eq!(summary_of(&[], &[]), NONE_ON);
     let every: Vec<ListenerInfo> = SWITCHES
         .iter()
         .map(|entry| row(entry.name, State::on("tcp"), Some("[2001:db8::1]:65535")))
         .collect();
-    let long = summary_of(&every);
+    let long = summary_of(&every, &[]);
     assert!(long.chars().count() <= SUMMARY_MAX, "{long}");
     assert!(
         long.starts_with("HTTP on 65535; HTTPS on 65535; gRPC on 65535"),
         "{long}"
     );
+}
+
+/// After the listeners come the carried services not as shipped, in the services' order whatever the order given, `+`
+/// for one turned on and `-` for one turned off; with every listener off [`NONE_ON`] stays a part of its own; and the
+/// one cap holds over both parts.
+#[test]
+fn the_summary_names_the_carried_services_not_as_shipped_after_the_listeners() {
+    let rows = vec![
+        row("HTTPS", State::on("tls [::]:8443"), Some("[::]:8443")),
+        row("SSH", State::on("tcp 127.0.0.1:2222"), Some("127.0.0.1:2222")),
+    ];
+    assert_eq!(
+        summary_of(&rows, &[("mcp", true), ("sftp", false)]),
+        "HTTPS on 8443; SSH on 2222; -sftp; +mcp"
+    );
+    let off: Vec<ListenerInfo> = SWITCHES
+        .iter()
+        .map(|entry| row(entry.name, State::off("its switch is false"), None))
+        .collect();
+    assert_eq!(summary_of(&off, &[("dav", false)]), "none on; -dav");
+    let every: Vec<ListenerInfo> = SWITCHES
+        .iter()
+        .map(|entry| row(entry.name, State::on("tcp"), Some("[2001:db8::1]:65535")))
+        .collect();
+    let services: Vec<(&str, bool)> = SUB_SERVICES.iter().map(|service| (service.name, true)).collect();
+    let long = summary_of(&every, &services);
+    assert_eq!(long.chars().count(), SUMMARY_MAX, "{long}");
+    assert!(long.ends_with('…'), "{long}");
+    assert!(long.starts_with("HTTP on 65535;"), "{long}");
+    assert!(long.contains("; +tui; +sftp"), "{long}");
 }
 
 /// A registry that answers the rows it is given and keeps the passes it was asked for.
@@ -568,6 +602,37 @@ fn a_members_summary_comes_from_its_registrys_snapshot() {
     *lock(&rows.0) = vec![row("SSH", State::on("tcp"), Some("127.0.0.1:2222"))];
     install(ec.factory(), Arc::clone(&rows) as Arc<dyn ListenerControl>);
     assert_eq!(summary(ec.factory()).as_deref(), Some("SSH on 2222"));
+}
+
+/// A member's summary names each carried service its host built whose own switch is not as shipped: SFTP turned off,
+/// MCP turned on (by its own switch, though the LLM facade it is under is off); DAV at its default, and a service the
+/// host did not build (git over HTTP, off here), are not named.
+#[test]
+fn a_members_summary_names_the_services_its_host_built_that_are_not_as_shipped() {
+    let ec = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf>
+            <ssh-server enabled="true" port="2222" host="127.0.0.1" sftp-enabled="false"/>
+            <llm-facade enabled="false"><mcp server-enabled="true"/></llm-facade>
+            <git-server http-enabled="false"/>
+        </moqui-conf>"#,
+    );
+    let rows = Arc::new(Rows::default());
+    *lock(&rows.0) = vec![row("SSH", State::on("tcp"), Some("127.0.0.1:2222"))];
+    install(ec.factory(), Arc::clone(&rows) as Arc<dyn ListenerControl>);
+    assert_eq!(
+        summary(ec.factory()).as_deref(),
+        Some("SSH on 2222"),
+        "no host said what it built"
+    );
+    crate::listeners::carried::set_built(ec.factory(), vec!["mcp", "dav", "sftp"]);
+    assert_eq!(summary(ec.factory()).as_deref(), Some("SSH on 2222; -sftp; +mcp"));
+}
+
+/// A server whose cluster never started (no member row) counts no other members: none, not 0.
+#[test]
+fn a_server_whose_cluster_never_started_counts_no_other_members() {
+    let ec = ExecutionContextFactory::test_context_with_conf(CONF);
+    assert_eq!(other_members(ec.factory()), None);
 }
 
 /// gRPC's switch put back as the conf has it, and its process property cleared, however the test ends.

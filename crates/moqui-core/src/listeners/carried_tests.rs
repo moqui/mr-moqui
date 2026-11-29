@@ -38,6 +38,50 @@ fn each_service_has_a_name_of_its_own_and_a_selector() {
     assert_eq!(sub_service("gRPC", "dav"), None, "the gRPC listener carries no DAV");
     assert_eq!(sub_service("SSH", "notws"), None);
     assert_eq!(sub_service("SSH", "sftp"), Some(&SSH_SFTP));
+    assert_eq!(sub_service("HTTPS", "ci-runner"), Some(&CI_RUNNER));
+    assert_eq!(
+        sub_service("HTTP", "ci-runner").map(|service| service.selector),
+        Some("git-ci@runner-enabled")
+    );
+}
+
+/// Each service's [`SubService::shipped_on`] is what `MoquiDefaultConf.xml` ships: its switch's value there read as the
+/// switch reads it, or the reading's default where the file writes none (DAV, whose element it does not write); SSH's
+/// four on, XMPP over WebSocket and the agent protocols off, the CI runner REST on, `/agentws` on a dev instance only.
+#[test]
+fn each_service_is_shipped_as_the_default_conf_writes_it() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/conf/MoquiDefaultConf.xml");
+    let conf = moqui_lib::node::MNode::parse_file(&path).unwrap();
+    for service in SUB_SERVICES {
+        let written = match service.reading {
+            Reading::Switch { path, attr, .. } | Reading::Flag { path, attr, .. } => path
+                .split('/')
+                .try_fold(conf.clone(), |node, step| node.first_named(step))
+                .and_then(|node| node.attribute(attr)),
+            Reading::Endpoint { path, .. } => conf
+                .first_named("webapp-list")
+                .and_then(|list| list.first_named_attrs("webapp", &[("name", "webroot")]))
+                .and_then(|webroot| webroot.first_named_attrs("endpoint", &[("path", path)]))
+                .and_then(|endpoint| endpoint.attribute("enabled")),
+        };
+        let shipped = match (&written, service.reading) {
+            // an empty value of a switch reads off, but the file writes each of SSH's and XMPP's
+            (Some(value), _) => service.value_on(value),
+            (None, Reading::Switch { .. }) => panic!("{} is not written in the default conf", service.selector),
+            (None, _) => service.value_on(""),
+        };
+        assert_eq!(service.shipped_on(), shipped, "{} ({written:?})", service.selector);
+    }
+    for service in [
+        SSH_TUI, SSH_SFTP, SSH_GIT, SSH_SHELL, DAV, NOTWS, CI_RUNNER, GIT_HTTP, OTLP,
+    ] {
+        assert!(service.shipped_on(), "{}", service.name);
+    }
+    for service in [XMPP_WEBSOCKET, MCP, A2A, GATEWAY, WEBHOOKS, OTLP_GRPC] {
+        assert!(!service.shipped_on(), "{}", service.name);
+    }
+    assert_eq!(AGENTWS.shipped_on(), crate::devtools::is_dev_instance());
 }
 
 /// A switch reads the running conf as its route does: a flag `true` or `false` with its default otherwise, an endpoint

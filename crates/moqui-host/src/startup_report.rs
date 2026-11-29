@@ -18,6 +18,7 @@
 //! listener or integration that was configured did not start.
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::listeners::{carried, SubService};
 use moqui_core::startup::{Entry, Ready, Section, State, LISTENER_ORDER};
 
 /// What the report shows besides the entries.
@@ -211,17 +212,26 @@ fn assist_model(conf_text: &str) -> Option<(String, String)> {
     Some((id, name))
 }
 
-/// The LLM facade and the agent protocols on it: on by their `llm-facade` settings.
+/// The agent protocols' rows in the report, each with the carried service whose switch it follows
+/// (plans/Runtime-Config.md RC11): recorded at the start, and again each time the switch turns while the server runs
+/// ([`record_agent_protocol`], from `http::carried`).
+const AGENT_PROTOCOLS: [(&str, &SubService); 3] = [
+    ("MCP server", &carried::MCP),
+    ("A2A server", &carried::A2A),
+    ("LLM gateway", &carried::GATEWAY),
+];
+
+/// The LLM facade and the agent protocols on it: on by their `llm-facade` settings. The facade's row says what started
+/// (its runtime is built once); the protocols' rows follow their switches while the server runs.
 fn record_agents(factory: &ExecutionContextFactory, report: &moqui_core::startup::StartupReport) {
-    let names = ["LLM", "MCP server", "A2A server", "LLM gateway"];
     if !moqui_core::llm_hooks::linked() {
-        for name in names {
+        report.record_default(Section::Integration, "LLM", State::NotBuilt);
+        for (name, _) in AGENT_PROTOCOLS {
             report.record_default(Section::Integration, name, State::NotBuilt);
         }
         return;
     }
-    let setting = |path: &str, name: &str| factory.conf_setting(path, name);
-    let facade = setting("llm-facade", "enabled") != "false";
+    let facade = factory.conf_setting("llm-facade", "enabled") != "false";
     let model = factory
         .conf_value("llm-facade/model[default]@name")
         .map(|found| found.value.trim().to_string())
@@ -238,24 +248,38 @@ fn record_agents(factory: &ExecutionContextFactory, report: &moqui_core::startup
             (true, None, false) => State::on(format!("default model {model}")),
         },
     );
-    for (name, path, attribute) in [
-        ("MCP server", "llm-facade/mcp", "server-enabled"),
-        ("A2A server", "llm-facade/a2a", "enabled"),
-        ("LLM gateway", "llm-facade/gateway", "enabled"),
-    ] {
-        let on = facade && setting(path, attribute) == "true";
+    for (name, service) in AGENT_PROTOCOLS {
+        let switched = service.switched_on(factory);
         report.record_default(
             Section::Integration,
             name,
-            if on {
-                State::on("")
-            } else if facade {
-                State::off(format!("{path}@{attribute} is not true"))
-            } else {
-                State::off("llm-facade enabled is false")
-            },
+            agent_protocol_state(service, facade && switched, facade),
         );
     }
+}
+
+/// The row of the agent protocol `service`: on, or off naming its own switch, or the LLM facade's when that is off.
+fn agent_protocol_state(service: &SubService, on: bool, facade: bool) -> State {
+    if on {
+        State::on("")
+    } else if facade {
+        State::off(format!("{} is not true", service.selector))
+    } else {
+        State::off("llm-facade enabled is false")
+    }
+}
+
+/// Record the row of the agent protocol `service` as its route now serves (`on`: its switch, under the LLM facade as it
+/// started), when its switch turns while the server runs or as the web listeners take the switches in.
+pub(crate) fn record_agent_protocol(factory: &ExecutionContextFactory, service: &SubService, on: bool) {
+    let Some((name, _)) = AGENT_PROTOCOLS
+        .iter()
+        .find(|(_, protocol)| protocol.selector == service.selector)
+    else {
+        return;
+    };
+    let state = agent_protocol_state(service, on, service.under_on(factory));
+    moqui_core::startup::integration(factory, *name, state);
 }
 
 /// Web push and FCM: on when their keys are set.

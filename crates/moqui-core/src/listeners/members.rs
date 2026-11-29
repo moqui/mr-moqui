@@ -1013,15 +1013,18 @@ fn same_settings(settings: &[(&'static str, String)], named: &[(String, String)]
             })
 }
 
-/// What the switched listeners of `rows` are doing, for a member's row ([`SUMMARY_MAX`] characters at most): each that
-/// is not off, in the startup report's order ([`SWITCHES`]), as `NAME STATE[ PORT]` (`on`, `failed` or `skipped`, and
-/// the port while it is bound), joined by `; `; [`NONE_ON`] when every one is off. A listener this build leaves out is
-/// not named, nor one that is no switch's (the cluster port, the edge tunnels). Compact and stable: it changes only
-/// when a listener's state or bound port does, never with its time, cause, detail or connections.
+/// What the switched listeners of `rows` are doing, and the carried services `turned` from how they ship, for a
+/// member's row ([`SUMMARY_MAX`] characters at most). First each listener that is not off, in the startup report's
+/// order ([`SWITCHES`]), as `NAME STATE[ PORT]` (`on`, `failed` or `skipped`, and the port while it is bound), or
+/// [`NONE_ON`] when every one is off; a listener this build leaves out is not named, nor one that is no switch's (the
+/// cluster port, the edge tunnels). Then each service of `turned` (its name and whether its own switch is on), in
+/// [`SUB_SERVICES`] order, as `+name` (on, shipped off) or `-name` (off, shipped on); the caller names only those not
+/// as shipped ([`summary`]). All joined by `; `. Compact and stable: it changes only when a listener's state or bound
+/// port, or a service's switch, does, never with a time, cause, detail or connections.
 #[must_use]
-pub fn summary_of(rows: &[ListenerInfo]) -> String {
+pub fn summary_of(rows: &[ListenerInfo], turned: &[(&str, bool)]) -> String {
     let by_name: BTreeMap<&str, &ListenerInfo> = rows.iter().map(|row| (row.name.as_str(), row)).collect();
-    let parts: Vec<String> = SWITCHES
+    let mut parts: Vec<String> = SWITCHES
         .iter()
         .filter_map(|entry| {
             let row = by_name.get(entry.name)?;
@@ -1041,11 +1044,22 @@ pub fn summary_of(rows: &[ListenerInfo]) -> String {
             Some(format!("{} {word}{port}", entry.name))
         })
         .collect();
-    let summary = if parts.is_empty() {
-        NONE_ON.to_string()
-    } else {
-        parts.join("; ")
-    };
+    if parts.is_empty() {
+        parts.push(NONE_ON.to_string());
+    }
+    let mut services = turned.to_vec();
+    services.sort_by_key(|(name, _)| {
+        SUB_SERVICES
+            .iter()
+            .position(|service| service.name == *name)
+            .unwrap_or(usize::MAX)
+    });
+    parts.extend(
+        services
+            .into_iter()
+            .map(|(name, on)| format!("{}{name}", if on { '+' } else { '-' })),
+    );
+    let summary = parts.join("; ");
     if summary.chars().count() <= SUMMARY_MAX {
         summary
     } else {
@@ -1056,10 +1070,40 @@ pub fn summary_of(rows: &[ListenerInfo]) -> String {
 }
 
 /// This member's [`summary_of`] its registry's published snapshot ([`super::ListenerControl::listeners`], which never
-/// waits on a pass or probes a port); none when no listeners run in this process.
+/// waits on a pass or probes a port) and the carried services its host built whose own switch is not as shipped
+/// ([`super::SubService::shipped_on`]: one turned on or off here, or in the conf); none when no listeners run in this
+/// process. A service under a switch that is off (MCP under the LLM facade) is named by its own switch, which is what a
+/// change for all members writes.
 #[must_use]
 pub fn summary(factory: &ExecutionContextFactory) -> Option<String> {
-    control(factory).map(|control| summary_of(&control.listeners()))
+    let control = control(factory)?;
+    let turned: Vec<(&str, bool)> = SUB_SERVICES
+        .iter()
+        .filter(|service| super::carried::built(factory, service) == Some(true))
+        .filter_map(|service| {
+            let on = service.switched_on(factory);
+            (on != service.shipped_on()).then_some((service.name, on))
+        })
+        .collect();
+    Some(summary_of(&control.listeners(), &turned))
+}
+
+/// The other members of `factory`'s cluster live now by their rows, as a change for all members is published to them
+/// (`live_cluster_member_count` less this one): 0 on a lone server (every serving server starts its cluster); none
+/// where the cluster never started (no member row, as under `moqui test`) or there is no entity facade, and none,
+/// logged, when the rows cannot be read. `get#Listeners` answers it, so Services and ports offers a change for every
+/// member only where there are others.
+#[must_use]
+pub fn other_members(factory: &ExecutionContextFactory) -> Option<usize> {
+    crate::cluster::instance_id(factory)?;
+    let facade = factory.entity()?;
+    match crate::cluster::live_cluster_member_count(factory, &facade) {
+        Ok(count) => Some(count.saturating_sub(1)),
+        Err(err) => {
+            tracing::error!("the cluster's live members were not counted for the listeners: {err}");
+            None
+        }
+    }
 }
 
 #[cfg(test)]

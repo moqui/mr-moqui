@@ -17,11 +17,14 @@
 //! cluster port, makes the same change of itself: kept in its own `runtime/.env`, applied by its own registry, and
 //! named on its row and among its recent changes as coming from that member's user over the cluster; the change it
 //! got was signed with the cluster's key, which both members hold (a gate's generated secrets are shared). At each member's
-//! next heartbeat its `ClusterMember` row says what its listeners do. SSH is the listener, on port 0 for each member so
-//! the two in one process do not contend; the service's permission and sign-in checks are `AdminListeners.spec.js`'s.
+//! next heartbeat its `ClusterMember` row says what its listeners do. Each member's `get#Listeners` counts the other as
+//! live (`clusterMembers`, RC11), so Services and ports offers the change for every member on both. SSH is the
+//! listener, on port 0 for each member so the two in one process do not contend; the service's permission and sign-in
+//! checks are `AdminListeners.spec.js`'s.
 
 #![cfg(all(unix, feature = "axum", feature = "embedded-postgres", feature = "ssh"))]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -40,6 +43,16 @@ fn wait_until(limit: Duration, what: &str, done: impl Fn() -> bool) {
         assert!(Instant::now() < until, "{what} within {limit:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// `clusterMembers` as `get#Listeners` on `factory` answers it to john.doe (an `ADMIN`).
+fn cluster_members(factory: &Arc<ExecutionContextFactory>) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let _authz = context.disable_authz();
+    let out = moqui_core::service::sync("org.moqui.admin.ListenerServices.get#Listeners", &BTreeMap::new()).unwrap();
+    out.get("clusterMembers").map(to_plain_string).unwrap_or_default()
 }
 
 /// Each member's `listenerSummary`, by its instance id, as the member table has it.
@@ -82,6 +95,9 @@ fn a_listener_change_for_all_members_is_made_by_each_member() {
     assert_eq!(second.ssh_address(), None);
     let one_id = moqui_core::cluster::instance_id(&one).unwrap();
     let two_id = moqui_core::cluster::instance_id(&two).unwrap();
+    // each counts the other live, so Services and ports offers the change for every member on both
+    assert_eq!(cluster_members(&one), "1");
+    assert_eq!(cluster_members(&two), "1");
 
     // SSH on for every member, asked on the first
     let answer = {

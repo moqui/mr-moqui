@@ -14,11 +14,11 @@
 
 //! The services carried on a listener that a switch of their own turns off for everyone (plans/Runtime-Config.md §3.4,
 //! §3.8): SSH's terminal client, SFTP, git and admin shell, and the routes of the web listeners: the sockets, DAV, git
-//! over HTTP, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP over WebSocket and the OTLP receiver. Each is
-//! listed beside its listener ([`super::rows`]) and switched by a change that names it ([`super::change`],
-//! `set#Listener`'s `service`). Their switches are read from the running conf: the host reads a route's on each request
-//! of it ([`SubService::on`], `moqui_host::http::carried`), answers one that is off as it answers a path it does not
-//! know, and ends the open sockets and streams of one turned off.
+//! over HTTP, the CI runner REST, MCP, A2A, the LLM gateway, the chat bridges' webhooks, XMPP over WebSocket and the
+//! OTLP receiver. Each is listed beside its listener ([`super::rows`]) and switched by a change that names it
+//! ([`super::change`], `set#Listener`'s `service`). Their switches are read from the running conf: the host reads a
+//! route's on each request of it ([`SubService::on`], `moqui_host::http::carried`), answers one that is off as it
+//! answers a path it does not know, and ends the open sockets and streams of one turned off.
 
 use std::sync::Mutex;
 
@@ -32,8 +32,13 @@ use crate::context::ExecutionContextFactory;
 pub enum Reading {
     /// On when the value at the element `path` (no keys) and `attr` is `true`, in any case, off when it is anything else
     /// or none (SSH's, whose defaults the conf writes, and XMPP over WebSocket's, `false` by default), as the listeners'
-    /// switches read.
-    Switch { path: &'static str, attr: &'static str },
+    /// switches read. `default` is what `MoquiDefaultConf.xml` ships ([`SubService::shipped_on`]), never how an empty
+    /// value reads.
+    Switch {
+        path: &'static str,
+        attr: &'static str,
+        default: bool,
+    },
     /// `true` or `false` at the element `path` (no keys) and `attr`, anything else `default`
     /// ([`ExecutionContextFactory::conf_flag`]).
     Flag {
@@ -51,7 +56,7 @@ impl Reading {
     /// override of Monitor › Settings first), with no parse of a selector.
     fn on(self, factory: &ExecutionContextFactory) -> bool {
         match self {
-            Self::Switch { path, attr } => switch_on(&factory.conf_setting(path, attr)),
+            Self::Switch { path, attr, .. } => switch_on(&factory.conf_setting(path, attr)),
             Self::Flag { path, attr, default } => factory.conf_flag(path, attr, default),
             Self::Endpoint { path, default } => crate::web::endpoint::endpoint_on(factory, path, default),
         }
@@ -72,6 +77,15 @@ impl Reading {
                 crate::devtools::is_dev_instance(),
             )
             .unwrap_or(false),
+        }
+    }
+
+    /// Whether the switch is on as `MoquiDefaultConf.xml` ships it: a flag's or a switch's default, an endpoint's
+    /// default as it reads on this server (`dev`: on a dev instance only).
+    fn shipped(self) -> bool {
+        match self {
+            Self::Switch { default, .. } | Self::Flag { default, .. } => default,
+            Self::Endpoint { default, .. } => self.value_on(default),
         }
     }
 
@@ -162,6 +176,13 @@ impl SubService {
         }
     }
 
+    /// Whether its own switch is on as the framework ships it (`MoquiDefaultConf.xml`): the member summary names a
+    /// service whose switch is not ([`super::summary`]). Not [`Self::on_default`], the value written to turn it on.
+    #[must_use]
+    pub fn shipped_on(&self) -> bool {
+        self.reading.shipped()
+    }
+
     /// The value a change to turn it on writes when it names none: `dev` on a dev instance for a switch that takes it,
     /// else the first of [`Self::on_values`].
     #[must_use]
@@ -225,6 +246,7 @@ const fn ssh(name: &'static str, attr: &'static str, selector: &'static str, tit
         reading: Reading::Switch {
             path: "ssh-server",
             attr,
+            default: true,
         },
         under: None,
         on_values: ON,
@@ -286,7 +308,7 @@ pub const DAV: SubService = SubService {
     on_values: ON,
 };
 /// git's smart HTTP protocol and Git LFS: `git-server@http-enabled`, `true` by default (the `git` feature). Git over
-/// SSH is SSH's ([`SSH_GIT`]); the CI runner REST under `/ci/runner/` has no switch of its own.
+/// SSH is SSH's ([`SSH_GIT`]); the CI runner REST under `/ci/runner/` is [`CI_RUNNER`].
 pub const GIT_HTTP: SubService = SubService {
     listeners: WEB,
     name: "git-http",
@@ -295,6 +317,22 @@ pub const GIT_HTTP: SubService = SubService {
     reading: Reading::Flag {
         path: "git-server",
         attr: "http-enabled",
+        default: true,
+    },
+    under: None,
+    on_values: ON,
+};
+/// The CI engine's runner REST under `/ci/runner/` (docs/interfaces/Pipelines.md): `git-ci@runner-enabled`, `true` by
+/// default (the `git` feature). Off, every runner's call (the built-in pipeline's too) answers as an unknown path, so
+/// no job is claimed, logged or ended over it; the engine itself (`git-ci@enabled`) still queues runs.
+pub const CI_RUNNER: SubService = SubService {
+    listeners: WEB,
+    name: "ci-runner",
+    selector: "git-ci@runner-enabled",
+    title: "CI runner REST (/ci/runner)",
+    reading: Reading::Flag {
+        path: "git-ci",
+        attr: "runner-enabled",
         default: true,
     },
     under: None,
@@ -367,6 +405,7 @@ pub const XMPP_WEBSOCKET: SubService = SubService {
     reading: Reading::Switch {
         path: "xmpp-server",
         attr: "websocket-enabled",
+        default: false,
     },
     under: None,
     on_values: ON,
@@ -400,7 +439,7 @@ pub const OTLP_GRPC: SubService = SubService {
 };
 
 /// Every service carried on a listener, SSH's first, then the web listeners' routes.
-pub const SUB_SERVICES: [SubService; 16] = [
+pub const SUB_SERVICES: [SubService; 17] = [
     SSH_TUI,
     SSH_SFTP,
     SSH_GIT,
@@ -410,6 +449,7 @@ pub const SUB_SERVICES: [SubService; 16] = [
     AGENTWS,
     DAV,
     GIT_HTTP,
+    CI_RUNNER,
     MCP,
     A2A,
     GATEWAY,

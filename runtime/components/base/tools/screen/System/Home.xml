@@ -280,14 +280,17 @@ along with this software (see the LICENSE.md file). If not, see
 
             // ---- cluster members: only when there is more than one (the Cluster listener is on for every server) ----
             // each member's listeners as its row's summary had them at its last heartbeat (plans/Runtime-Config.md 3.6):
-            // "NAME on PORT; NAME failed; ..." or "none on", shown as "NAME PORT · NAME Failed", so a member that missed a
-            // change made for all members stands out; empty before its first heartbeat or from a build without it
+            // "NAME on PORT; NAME failed; ..." or "none on", then each carried service not as shipped, "+name" (on) or
+            // "-name" (off) (RC11), shown as "NAME PORT · NAME Failed · name On", so a member that missed a change made for
+            // all members stands out; empty before its first heartbeat or from a build without it
             const LISTENER_WORDS = {on: '', failed: L('Failed'), skipped: L('Skipped')}
             const listenersText = summary => {
                 const text = String(summary ?? '').trim()
                 if (!text) return DASH
-                if (text === 'none on') return L('Off')
                 return text.split('; ').map(part => {
+                    if (part === 'none on') return L('Off')
+                    const turned = /^([+-])([a-z0-9-]+)$/.exec(part)
+                    if (turned) return turned[2] + ' ' + (turned[1] === '+' ? L('On') : L('Off'))
                     const found = /^(.+) (on|failed|skipped)(?: ([0-9]+))?$/.exec(part)
                     return found ? [found[1], LISTENER_WORDS[found[2]], found[3] || ''].filter(piece => piece).join(' ') : part
                 }).join(' · ')

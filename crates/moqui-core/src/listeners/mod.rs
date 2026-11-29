@@ -50,7 +50,9 @@ pub use manage::{
     audit_refused, change, origin, recent, rows, subject_of, Actor, Answer, Applied, Change, OwnSetting, RecentChange,
     Refusal, RefusalKind, SettingSet, OWN_SETTINGS, WAYS_IN,
 };
-pub use members::{receive, summary, summary_of, MemberChange, Published, CLUSTER_LISTENER, NONE_ON, SUMMARY_MAX};
+pub use members::{
+    other_members, receive, summary, summary_of, MemberChange, Published, CLUSTER_LISTENER, NONE_ON, SUMMARY_MAX,
+};
 
 /// A listener's switch and the settings that turned it on before it had one (plans/Runtime-Config.md §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -458,6 +458,13 @@ have. A registered runner's own token is another matter: see [Runners and driver
 At `/ci/runner/`, on the git pool as a clone is. It takes no session and no user credentials: every request has a
 token in `Authorization: Bearer`, taken only over HTTPS, from loopback, or with `git-server` `allow-http`.
 
+`git-ci` `runner-enabled` (`true`) switches it while the server runs, from System › Conf › Services and ports, the
+operator socket (`moqui operator listener HTTPS off --service ci-runner --reason ...`), the conf or `runtime/.env`
+([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)): while it is `false` every request answers as a path the
+server does not know (404) with its body unread, and no runner, a container job's or a registered one's, claims, logs
+or ends a job over it; a download in progress is cut, and a request already on a worker completes. The engine still queues runs, and a running job whose
+runner cannot call meets the engine's check of a silent runner (`lost-seconds`) as any other does.
+
 | Request | Token | |
 | --- | --- | --- |
 | `GET jobs/{jobRunId}/job` | job | The job: `spec` (steps, env, caches, artifacts, reports, services), `commitId`, `refName`, `cloneUrl`, `ciEnv`, `timeoutMinutes`, `trusted`, and for a trusted run `secrets` |
@@ -815,6 +822,7 @@ the client's address arrives).
 | Attribute | Default | |
 | --- | --- | --- |
 | `enabled` | empty | `true`, `false`, or empty: on while there is an enabled pool |
+| `runner-enabled` | true | The runner REST at `/ci/runner/`, switched while the server runs ([The runner REST](#the-runner-rest)) |
 | `server-url`, `server-id` | the public URL, its host | How runners reach the server; the label of this server's containers |
 | `run-check-service`, `run-url-service`, `run-url` | none | The application's hooks |
 | `builtin-enabled`, `builtin-image`, `builtin-pool`, `builtin-workers` | true, `moqui-build`, default, 2 | The built-in pipeline |

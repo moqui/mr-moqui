@@ -77,8 +77,10 @@ fn refused(code: &str, confirm: Option<&str>) -> BTreeMap<String, Value> {
 }
 
 /// `get#Listeners`: `listenerList` ([`crate::listeners::rows`]), `running` (listeners run in this process), `origin`
-/// (the listener the caller's request came over) and `recentChanges` (the changes people made since the server started,
-/// newest first, [`crate::listeners::recent`]). Needs the `ADMIN` group.
+/// (the listener the caller's request came over), `recentChanges` (the changes people made since the server started,
+/// newest first, [`crate::listeners::recent`]) and `clusterMembers` (the other live members of this server's cluster, a
+/// change for all members is published to: 0 on a lone server; null only where the cluster never started, as under
+/// `moqui test`, or its rows cannot be read, [`crate::listeners::other_members`]). Needs the `ADMIN` group.
 fn get_listeners(
     _parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -108,6 +110,12 @@ fn get_listeners(
             Value::Bool(crate::listeners::control(&factory).is_some()),
         ),
         ("origin".to_string(), origin.map_or(Value::Null, Value::string)),
+        (
+            "clusterMembers".to_string(),
+            crate::listeners::other_members(&factory).map_or(Value::Null, |count| {
+                Value::I64(i64::try_from(count).unwrap_or(i64::MAX))
+            }),
+        ),
     ]))
 }
 

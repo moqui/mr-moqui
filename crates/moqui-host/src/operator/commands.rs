@@ -14,10 +14,10 @@
 
 //! The operator socket's commands (plans/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
 //! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), and `listeners` and
-//! `listener` (plans/Runtime-Config.md §3.6, the ways back with no network listener) for root and the operator group
-//! ([`super::peer`]). A request is a JSON object with `command` and that command's fields; the answer is
-//! `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and secret values are moved into zeroizing
-//! strings as soon as they are parsed, and never logged or answered.
+//! `listener` (plans/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
+//! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
+//! and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases, shares and
+//! secret values are moved into zeroizing strings as soon as they are parsed, and never logged or answered.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -51,6 +51,10 @@ struct Request {
     /// `listener`: on or off, a new port and host, SSH's access mode, the reason, whether to end its connections now,
     /// the confirmations, and whether to keep the change in `runtime/.env` (true unless `persist` is false).
     enabled: Option<bool>,
+    /// `listener`: a service carried on the listener switched in its place (`dav`), and the value that turns it on
+    /// (`service_value`, one of its values: `dev` for Agent Code's socket). Not `value`, which is a secret's.
+    service: Option<String>,
+    service_value: Option<String>,
     port: Option<String>,
     host: Option<String>,
     ssh_access: Option<String>,
@@ -79,6 +83,8 @@ impl Request {
         let host = text("host");
         let ssh_access = text("access");
         let reason = text("reason");
+        let service = text("service");
+        let service_value = text("service_value");
         let shares = match value.get_mut("shares").map(Value::take) {
             Some(Value::Array(items)) => items
                 .into_iter()
@@ -102,6 +108,8 @@ impl Request {
             name,
             value: secret_value,
             enabled: value["enabled"].as_bool(),
+            service,
+            service_value,
             port,
             host,
             ssh_access,
@@ -141,10 +149,10 @@ fn refusal(error: &str) -> Value {
 }
 
 /// A refused `listener` request on the audit log, as a refused change is, with the socket's peer
-/// ([`moqui_core::listeners::audit_refused`]).
+/// ([`moqui_core::listeners::audit_refused`]): the listener, or its service (`HTTPS's dav`).
 fn audit_refused(request: &Request, uid: u32, code: &str) {
     moqui_core::listeners::audit_refused(
-        request.name.as_deref().unwrap_or_default(),
+        &moqui_core::listeners::subject_of(request.name.as_deref().unwrap_or_default(), request.service.as_deref()),
         &Actor::Operator { uid },
         request.enabled,
         code,
@@ -262,27 +270,38 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
     }
 }
 
-/// `listener`: one listener turned on or off, moved or set, as the listener services do it
-/// ([`moqui_core::listeners::change`]), by the operator socket: its own access is the authorization, and as it needs
-/// no network listener it is itself a way back, so the lockout guard does not apply; the public HTTP and dependents
-/// confirmations do, and turning one off needs a reason. A refusal answers `reason_code` and, for a guard, `confirm`.
+/// `listener`: one listener turned on or off, moved or set, or with `service` one service carried on it turned on or
+/// off in its place (its switch alone, the value `service_value` names to turn it on), as the listener services do it
+/// ([`moqui_core::listeners::change`], which refuses a port, host, access or `now` with a service), by the operator
+/// socket: its own access is the authorization, and as it needs no network listener it is itself a way back, so the
+/// lockout guard does not apply; the public HTTP and dependents confirmations do, and turning one off needs a reason.
+/// The request's own fields are checked first: a listener named, a `service` that, when present, names one (a blank one
+/// would read as none and switch the whole listener, with no lockout guard here), and a state. A refusal answers
+/// `reason_code` and, for a guard, `confirm`.
 fn listener(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> {
     let refused = |code: &str, error: Error| {
         audit_refused(&request, uid, code);
         Err(error)
     };
-    let factory = match serving(keeper) {
-        Ok(factory) => factory,
-        Err(err) => return refused("notServing", err),
-    };
     let Some(name) = request.name.clone().filter(|name| !name.trim().is_empty()) else {
         return refused("invalid", Error::new("name the listener: listener <name> on|off"));
     };
+    if request
+        .service
+        .as_deref()
+        .is_some_and(|service| service.trim().is_empty())
+    {
+        return refused("invalid", Error::new("name the service: --service NAME"));
+    }
     let Some(enabled) = request.enabled else {
         return refused(
             "invalid",
             Error::new("say whether to turn it on or off: listener <name> on|off"),
         );
+    };
+    let factory = match serving(keeper) {
+        Ok(factory) => factory,
+        Err(err) => return refused("notServing", err),
     };
     let settings: BTreeMap<String, String> = request
         .ssh_access
@@ -301,9 +320,8 @@ fn listener(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error>
         confirm_lockout: false,
         confirm_public_http: request.confirm_public_http,
         confirm_dependents: request.confirm_dependents,
-        // the operator socket switches listeners; a carried service is switched from the screen, the service or the conf
-        service: None,
-        service_value: None,
+        service: request.service,
+        service_value: request.service_value,
         // this server's own way back, with no network: a change for every member is made from a signed-in session
         // (set#Listener's allMembers), which core refuses from here (plans/Runtime-Config.md §3.6, RC10)
         all_members: false,

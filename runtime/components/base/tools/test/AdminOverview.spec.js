@@ -178,8 +178,10 @@ feature("the System home shows the instance, its listeners or their absence, and
             confirmDependents: false, confirm: "confirmDependents", reasonCode: "dependents",
             message: "Turning SSH off ends what depends on it: the edge node's SSH tunnel. Confirm it to turn it off anyway"})
         // two members of a cluster with what their listeners did at their last heartbeat (plans/Runtime-Config.md §3.6,
-        // RC10): the members table names each one's listeners, so one that missed a change made for all members stands out
-        const members = [["SPEC_MEMBER_A", "HTTPS on 8443; SSH on 2222; SMTP on 2525"], ["SPEC_MEMBER_B", "HTTPS on 8443; SSH on 2222; SMTP failed"]]
+        // RC10): the members table names each one's listeners, so one that missed a change made for all members stands out,
+        // and the carried services not as shipped (RC11): SFTP turned off and MCP on on the second
+        const members = [["SPEC_MEMBER_A", "HTTPS on 8443; SSH on 2222; SMTP on 2525"],
+            ["SPEC_MEMBER_B", "HTTPS on 8443; SSH on 2222; SMTP failed; -sftp; +mcp"]]
         sys(() => {
             for (const [instanceId, listenerSummary] of members) {
                 const member = ec.entity.makeValue("moqui.server.ClusterMember")
@@ -223,7 +225,7 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes('id="ClusterMemberList_table"')
         page.output.includes("SPEC_MEMBER_A")
         page.output.includes("HTTPS 8443 · SSH 2222 · SMTP 2525")
-        page.output.includes("HTTPS 8443 · SSH 2222 · SMTP Failed")
+        page.output.includes("HTTPS 8443 · SSH 2222 · SMTP Failed · sftp Off · mcp On")
         // the Services and ports button and its dialog: each listener with a switch, its state from the conf (no listeners
         // run here), a control on the HTTPS row, the settings with where each comes from, SSH's services, the recent changes
         listenerControl
@@ -246,6 +248,11 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes("llm-facade/mcp@server-enabled")
         page.output.includes('data-dialog="TurnOffService_HTTPS_dav')
         page.output.includes('data-confirm="Turn MCP server (/mcp and its documents) on?"')
+        // the CI runner REST, on by default (RC11); no cluster under moqui test, so Turn on is a link, with no check for
+        // every member
+        page.output.includes("git-ci@runner-enabled")
+        page.output.includes('data-dialog="TurnOffService_HTTPS_ci_runner')
+        !page.output.includes('name="allMembers"')
         // Agent Code's socket, turned off above, offers on and on for a dev instance only
         page.output.includes('data-dialog="TurnOnService_HTTPS_agentws')
         page.output.includes("On for a dev instance only")

@@ -121,6 +121,44 @@ fn mcp_is_off_while_the_llm_facade_started_off() {
     assert!(!carried::MCP.on(&factory));
 }
 
+/// An agent protocol's integration row follows its switch while the server runs, as the webhooks' does
+/// (plans/Runtime-Config.md RC9, RC11), so System Home says what is on now: A2A, off at the start, is on once its
+/// switch is, and off again naming its switch. (The webhooks' switch is the dropped request's test's.)
+#[cfg(feature = "llm")]
+#[test]
+fn an_agent_protocol_row_follows_its_switch() {
+    use moqui_core::startup::{Section, State};
+    let context = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><llm-facade enabled="true"><a2a enabled="false"/></llm-facade></moqui-conf>"#,
+    );
+    let factory = Arc::clone(context.factory());
+    let _put_back = PutBack(&factory, carried::A2A.selector);
+    install(&factory);
+    let row = |name: &str| {
+        moqui_core::startup::report(&factory)
+            .entries()
+            .into_iter()
+            .find(|entry| entry.section == Section::Integration && entry.name == name)
+            .map(|entry| entry.state)
+    };
+    assert_eq!(
+        row("A2A server"),
+        Some(State::off("llm-facade/a2a@enabled is not true"))
+    );
+
+    factory
+        .set_conf_value(carried::A2A.selector, Some("true"), false)
+        .unwrap();
+    assert_eq!(row("A2A server"), Some(State::on("")));
+    factory
+        .set_conf_value(carried::A2A.selector, Some("false"), false)
+        .unwrap();
+    assert_eq!(
+        row("A2A server"),
+        Some(State::off("llm-facade/a2a@enabled is not true"))
+    );
+}
+
 /// A long-lived handler's closing ends on its listener's closing or on its switch's turn off, whichever comes first,
 /// and one taken after the listener began closing sees that as a change.
 #[tokio::test]

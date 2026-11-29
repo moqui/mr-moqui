@@ -17,7 +17,7 @@
 //! know (the screens' 404, its status and type), and its open sockets end at once; turned on it serves the next
 //! request. Each change is set as System › Conf sets it (`set_conf_value`, which runs the `routes` hook, or the
 //! `listeners` one for the OTLP receiver). `/agentws` with its default, `dev`, is not found on a server that is no dev
-//! instance.
+//! instance. The CI runner REST under `/ci/runner/` is switched the same way (RC11).
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
 
@@ -34,6 +34,7 @@ const NOTWS: &str = "webapp-list/webapp[webroot]/endpoint[/notws]@enabled";
 const DAV: &str = "dav-server@enabled";
 const MCP: &str = "llm-facade/mcp@server-enabled";
 const OTLP: &str = "telemetry/receiver@enabled";
+const CI_RUNNER: &str = "git-ci@runner-enabled";
 
 /// The status and content type of a `method` request of `path`.
 fn answer(address: SocketAddr, method: &str, path: &str) -> (u16, Option<String>) {
@@ -208,6 +209,22 @@ fn carried_services_turn_off_and_on_while_the_server_runs() {
     }
     #[cfg(not(feature = "telemetry"))]
     let _ = OTLP;
+
+    // the CI runner REST: on, it answers a runner's call with no token itself (no job's, runner's or pool's: not the
+    // unknown path's 404); off, it is the unknown path; on again, the runner's answer again
+    #[cfg(feature = "git")]
+    {
+        let claim = || answer(address, "POST", "/ci/runner/claim");
+        let served = claim();
+        assert_ne!(served.0, 404, "{served:?}");
+        set(&gate, CI_RUNNER, "false");
+        assert_eq!(claim(), unknown("POST"), "/ci/runner/ off");
+        assert_eq!(answer(address, "GET", "/ci/runner/jobs/1/job"), unknown("GET"));
+        set(&gate, CI_RUNNER, "true");
+        assert_eq!(claim(), served);
+    }
+    #[cfg(not(feature = "git"))]
+    let _ = CI_RUNNER;
 
     // Agent Code's switch is dev by default, and the tests' servers are no dev instance: its socket and descriptor are
     // not found

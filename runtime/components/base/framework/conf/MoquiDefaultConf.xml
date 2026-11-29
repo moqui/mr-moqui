@@ -1419,9 +1419,12 @@
         run-url-service, else the run-url template, gives the target of the commit statuses; a server whose accounts
         sign themselves up sets run-check-service, so the application decides whether a public account's own
         repository runs without approval. A job never runs on this server: the limits here are what a ci.xml may ask
-        for and what a runner may send.
+        for and what a runner may send. runner-enabled false answers the runner REST at /ci/runner/ as a path the server
+        does not know, so no runner (a container job's or a registered one's) claims, logs or ends a job over it while
+        the engine still queues runs; read on each request, so it switches while the server runs (plans/Runtime-Config.md
+        3.8, System's Services and ports).
     -->
-    <git-ci enabled="" server-url="" server-id="" run-check-service=""
+    <git-ci enabled="" runner-enabled="true" server-url="" server-id="" run-check-service=""
             run-url-service="" run-url=""
             builtin-enabled="true" builtin-image="moqui-build" builtin-pool="" builtin-workers="2"
             max-file-bytes="262144" max-pipelines="20" max-jobs="50" max-matrix="20" max-steps="50"

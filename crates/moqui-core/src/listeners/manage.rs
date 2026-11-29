@@ -1369,9 +1369,11 @@ pub fn change(factory: &Arc<ExecutionContextFactory>, change: &Change, actor: &A
     answered
 }
 
-/// What a change is of, for the audit log: the listener as named, or its service (`HTTPS's notws`).
+/// What a change is of, for the audit log: the listener as named, or its service (`HTTPS's notws`; `(no listener)'s
+/// dav` for a request that named a service and no listener).
 pub fn subject_of(name: &str, service: Option<&str>) -> String {
     match service.map(str::trim).filter(|service| !service.is_empty()) {
+        Some(service) if name.trim().is_empty() => format!("(no listener)'s {service}"),
         Some(service) => format!("{}'s {service}", name.trim()),
         None => name.to_string(),
     }

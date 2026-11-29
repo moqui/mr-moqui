@@ -511,7 +511,8 @@ not list them as waiting for a restart:
 | `webapp-list/webapp[webroot]/endpoint[/termws]@enabled` | `/termws` | `true` |
 | `webapp-list/webapp[webroot]/endpoint[/agentws]@enabled` | `/agentws`, `/.well-known/moqui/agent-code` (and the Agent Code services) | `dev`: on a dev instance only |
 | `dav-server@enabled` | `/dav`, `/.well-known/caldav`, `/.well-known/carddav` | `true` |
-| `git-server@http-enabled` | `/git/` (smart HTTP, Git LFS; the CI runner REST under `/ci/runner/` has no switch) | `true` |
+| `git-server@http-enabled` | `/git/` (smart HTTP, Git LFS) | `true` |
+| `git-ci@runner-enabled` | `/ci/runner/`, the CI runner REST ([Pipelines](interfaces/Pipelines.md#the-runner-rest)) | `true` |
 | `llm-facade/mcp@server-enabled` | `/mcp`, `/mcp/server-card`, `/mcp/setup`, `/.well-known/mcp.json`, `/.well-known/ai-catalog.json` | `false` |
 | `llm-facade/a2a@enabled` | `/a2a`, `/.well-known/agent-card.json` | `false` |
 | `llm-facade/gateway@enabled` | `/llm/v1` | `false` |
@@ -531,9 +532,10 @@ again. MCP, A2A and the gateway are under `llm-facade@enabled` too, which is rea
 gRPC listener's port opens while its own switch and one of its services are on: `telemetry/receiver@grpc-enabled` opens
 and closes it when OTLP is the only service on it, and never drops the PASS authority's clients. Services and ports turns
 Agent Code's socket on, or on for a dev instance only (`dev`, the choice it offers first on a dev instance). Pages render the notification socket and the browser terminal by the switches as they are when the page
-loads. Monitor › Settings may override `telemetry/receiver@enabled` for a while, which the next request reads. What
-else a switch turns on stays as it was: an edge node's link offers the webhooks as it links, and the startup report's
-integration rows (the MCP server) say what was on at the start.
+loads. Monitor › Settings may override `telemetry/receiver@enabled` for a while, which the next request reads. The
+startup report's integration rows of the webhooks, the MCP server, A2A and the gateway follow their switches, so System
+Home says what is on now (the LLM facade's own row says what started). What else a switch turns on stays as it was: an
+edge node's link offers the webhooks as it links.
 
 **The SSH server applies live** ([plan](../plans/Runtime-Config.md), §3.4). `ssh-server@enabled`, `port` and `host`
 start, stop and bind it again while the server runs, as the web listeners do: its old socket's sessions end 5 seconds
@@ -702,26 +704,41 @@ message and keeps its listeners, and one that joins later does not get it. `allM
 listener, for SSH turned off or moved while the cluster's transport is SSH (either would cut the members off from each
 other and from the topic), for an address other than none, every address (`0.0.0.0`, `::`) or loopback (one machine's
 address, which every other member would keep and fail to bind, and boot with at its next start), from the operator
-socket, which is one server's way back, and on a member with no cluster key to sign with. Services and ports does not
-offer it yet; call the service (from the admin shell or a script). On a server in no cluster it applies there only and
-says so.
+socket, which is one server's way back, and on a member with no cluster key to sign with. Services and ports offers it
+on a member with other members live (`get#Listeners` answers `clusterMembers`, the others live now: 0 on a lone
+server, null only where the cluster never started, as under `moqui test`, or its rows cannot be read): each turn-off,
+change and turn-on form, of a listener or of a carried service, has "On every member of the
+cluster" with that count, and Turn on is then a small dialog with the check, an optional reason and "Keep it after a
+restart" rather than a one-click link; a change a guard refused is asked for every member again when it is confirmed.
+A listener's change writes its switch with its port, address or access, so on Change… the check reads "On every member
+of the cluster, turned on there too": a member where that listener was off turns it on, with the new values.
+The answer's notes say whether it was published. On a server in no cluster it applies there only and says so.
 
 Each member writes what its switched listeners are doing on its `ClusterMember` row with its heartbeat
 (`listenerSummary`, from its registry, every `service-facade@scheduled-job-check-time`, 60 seconds; for example `HTTPS
-on 8443; SSH on 2222; SMTP failed`, or `none on`), and System Home's members table shows it as the Listeners column
-(`HTTPS 8443 · SSH 2222 · SMTP Failed`), so a member that missed a change made for all members stands out.
+on 8443; SSH on 2222; SMTP failed`, or `none on`), then each carried service its build has whose own switch is not as
+the framework ships it, `+name` turned on or `-name` turned off (`HTTPS on 8443; SSH on 2222; -sftp; +mcp`, or
+`none on; -dav`; 255 characters at most), and System Home's members table shows it as the Listeners column
+(`HTTPS 8443 · SSH 2222 · sftp Off · mcp On`), so a member that missed a change made for all members stands out.
+`/agentws` ships `dev`, which reads per instance (on a dev instance, off on any other), so in a cluster of dev and
+production members an explicit `true` or `false` is named on one kind of member and not the other, and a turn-on for
+every member made from a dev member writes `dev`, which stays off on a production member.
 
 **The ways back** to a server with no way in over the network. First the operator socket, on the server itself, which
-needs no listener: `moqui operator listeners` lists them (`surface` is the same), and `moqui operator listener <name>
-on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key] [--no-persist]` switches one as
+needs no listener: `moqui operator listeners` lists them (`surface` is the same) with the services carried on each,
+on or off (`service mcp off (off while llm-facade@enabled is off)`, `(not in this build)`), and `moqui operator listener
+<name> on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key] [--no-persist]` switches one as
 `set#Listener` does, for root and the socket's group, with no lockout guard (the socket is itself a way back) and the
 public HTTP and dependents confirmations as `--confirm-public-http` and `--confirm-dependents`; turning one off needs
-`--reason`, and the audit log names the socket's peer. Then the files: a listener turned off from a service with
-`persist` keeps `enabled=false` in `runtime/.env`, which outranks the conf files, so edit or remove its line there
-(`moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled`, `moqui_conf__ssh_server__enabled`) and run
-`systemctl reload moqui` (SIGHUP), or restart; editing the conf alone does not bring it back. A change kept as a process
-property (`persist` false, or a switch the OS environment names) outranks `.env` and the conf files in a reload too, so
-only the operator socket or a restart undoes it. The refusal of a lockout says which applies.
+`--reason`, and the audit log names the socket's peer. With `--service S` (`moqui operator listener HTTPS off --service
+dav --reason "incident 12"`) it switches a service carried on the listener instead, its switch alone, with no `--port`,
+`--host`, `--access` or `--now`; `--service-value V` picks what turns it on (`dev` for `agentws`). A change for every
+member of the cluster is made from a signed-in session, never from the socket. Then the files: a listener turned off
+from a service with `persist` keeps `enabled=false` in `runtime/.env`, which outranks the conf files, so edit or remove
+its line there (`moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled`, `moqui_conf__ssh_server__enabled`)
+and run `systemctl reload moqui` (SIGHUP), or restart; editing the conf alone does not bring it back. A change kept as
+a process property (`persist` false, or a switch the OS environment names) outranks `.env` and the conf files in a
+reload too, so only the operator socket or a restart undoes it. The refusal of a lockout says which applies.
 
 The settings most deployments set or should know. Their defaults are in `MoquiDefaultConf.xml`.
 
@@ -1519,6 +1536,7 @@ moqui operator secret list               # the kept secrets' names, kinds and ge
 moqui operator secret rm NAME
 moqui operator listeners                 # each listener: state, address, since when and why, connections
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
+moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
 ```
 
 **Methods** (`seal@method`, or `init --method`):

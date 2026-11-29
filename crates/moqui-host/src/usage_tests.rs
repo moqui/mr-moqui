@@ -261,6 +261,9 @@ fn usage_operator_names_the_listener_commands() {
     assert!(help.contains("moqui operator listener HTTPS on"));
     let synopsis = super::command_usage("operator").message().to_string();
     assert!(synopsis.contains("listeners | listener NAME on|off"), "{synopsis}");
+    // and the services carried on a listener (§3.8, RC11)
+    assert!(help.contains("[--service S [--service-value V]]") && help.contains("--service dav --reason"));
+    assert!(synopsis.contains("[--service S [--service-value V]]"), "{synopsis}");
 }
 
 /// The help gives the listeners' defaults (plans/Runtime-Config.md §3.9): HTTPS 8443 and SSH 2222 on, plain HTTP off

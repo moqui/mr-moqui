@@ -271,6 +271,43 @@ fn the_operator_socket_lists_the_listeners_and_turns_http_off_and_on() {
     assert_eq!(on["answer"]["applied"], "now", "{on}");
     eventually("HTTP open again", || !refused(http));
     assert!(serves(http));
+
+    // a service carried on the web listeners, switched over the socket in the listener's place (plans/Runtime-Config.md
+    // §3.8, RC11): off needs a reason, and its row under HTTPS says its switch is off, then on again
+    let dav = || {
+        row("HTTPS")["subServiceList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|service| service["name"] == "dav")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(dav()["switchOn"], true, "{}", dav());
+    let err = call(
+        &socket,
+        json!({"command": "listener", "name": "HTTPS", "service": "dav", "enabled": false}),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("A reason is required to turn HTTPS's dav off"),
+        "{err}"
+    );
+    let off = call(
+        &socket,
+        json!({"command": "listener", "name": "HTTPS", "service": "dav", "enabled": false, "reason": "the test",
+            "persist": false}),
+    )
+    .unwrap();
+    assert_eq!(off["answer"]["service"], "dav", "{off}");
+    assert_eq!(dav()["switchOn"], false, "{}", dav());
+    let on = call(
+        &socket,
+        json!({"command": "listener", "name": "HTTPS", "service": "dav", "enabled": true, "persist": false}),
+    )
+    .unwrap();
+    assert_eq!(on["answer"]["enabled"], true, "{on}");
+    assert_eq!(dav()["switchOn"], true, "{}", dav());
     drop(server);
 }
 

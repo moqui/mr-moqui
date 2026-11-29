@@ -50,6 +50,33 @@ fn a_listener_command_names_its_state_and_its_options() {
         listener_request("SSH", "on", &["--confirm-lockout"]).is_err(),
         "no lockout guard to confirm"
     );
+    // a service carried on the listener, switched in its place, and what turns it on: the request's own fields, not
+    // value, which is a secret's
+    let service = listener_request(
+        "HTTPS",
+        "on",
+        &["--service", "agentws", "--service-value", "dev", "--no-persist"],
+    )
+    .unwrap();
+    assert_eq!(
+        service,
+        json!({"command": "listener", "name": "HTTPS", "enabled": true, "service": "agentws", "service_value": "dev",
+            "persist": false})
+    );
+    let off = listener_request("HTTPS", "off", &["--service", "dav", "--reason", "incident 12"]).unwrap();
+    assert_eq!(
+        off,
+        json!({"command": "listener", "name": "HTTPS", "enabled": false, "service": "dav", "reason": "incident 12"})
+    );
+    assert!(
+        listener_request("HTTPS", "off", &["--service"]).is_err(),
+        "a service named"
+    );
+    // a blank service would read as none and switch the whole listener: refused
+    for blank in ["", " "] {
+        let refused = listener_request("HTTPS", "off", &["--service", blank, "--reason", "x"]).unwrap_err();
+        assert_eq!(refused.to_string(), "name the service: --service NAME");
+    }
 }
 
 #[test]
@@ -58,7 +85,20 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
         {"name": "HTTPS", "state": "on", "address": "0.0.0.0:8443", "detail": "tcp 0.0.0.0:8443 TLS",
             "since": "2026-11-27T10:00:00Z", "cause": "boot", "connections": 3, "pending": null, "lastError": null},
         {"name": "SSH", "state": "off", "address": null, "detail": "ssh-server@enabled is false",
-            "cause": "request by operator socket (uid 0): incident", "lastError": "2222 in use\u{1b}[2J"},
+            "cause": "request by operator socket (uid 0): incident", "lastError": "2222 in use\u{1b}[2J",
+            "subServiceList": [{"name": "sftp", "on": false, "switchOn": false, "under": null, "underOn": null,
+                "built": true}]},
+        {"name": "gRPC", "state": "off", "subServiceList": []},
+    ]);
+    // HTTPS's services: on; off; on by its own switch but under a switch that is off; not in this build; and one that
+    // no host said it built (no listeners in the process), with a name that must not drive the terminal
+    let mut rows = rows;
+    rows[0]["subServiceList"] = json!([
+        {"name": "dav", "on": true, "switchOn": true, "under": null, "underOn": null, "built": true},
+        {"name": "ci-runner", "on": false, "switchOn": false, "under": null, "underOn": null, "built": true},
+        {"name": "mcp", "on": false, "switchOn": true, "under": "llm-facade@enabled", "underOn": false, "built": true},
+        {"name": "termws", "on": false, "switchOn": true, "under": null, "underOn": null, "built": false},
+        {"name": "notws\u{1b}[2J", "on": true, "switchOn": true, "under": null, "underOn": null, "built": null},
     ]);
     assert_eq!(
         listener_lines(&rows),
@@ -68,10 +108,17 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
             "    since 2026-11-27T10:00:00Z",
             "    by boot",
             "    connections 3",
+            "    service dav on",
+            "    service ci-runner off",
+            "    service mcp off (off while llm-facade@enabled is off)",
+            "    service termws off (not in this build)",
+            "    service notws?[2J on",
             "SSH          off",
             "    ssh-server@enabled is false",
             "    by request by operator socket (uid 0): incident",
             "    last error: 2222 in use?[2J",
+            "    service sftp off",
+            "gRPC         off",
         ]
     );
     let answer = json!({

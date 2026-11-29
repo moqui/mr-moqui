@@ -5,7 +5,9 @@
 // with "Confirm it is you"; a lockout is not an error but the form again, with the confirmation the answer named kept for
 // the next render, and confirmed it goes through; a value the Change form showed and the user left as it was (its *Was)
 // is not sent, so it is not kept again; a service carried on a listener (DAV) is turned off with its listener and a reason
-// (plans/Runtime-Config.md §3.8). A user without the permission is refused it with the same change. The screen is
+// (plans/Runtime-Config.md §3.8); a change for every member of the cluster (allMembers, §3.6) applies here, where moqui test
+// runs no cluster, and is kept with a guard's refusal; on a member with others live the forms offer it and Turn on is a
+// dialog. A user without the permission is refused it with the same change. The screen is
 // rendered once across the suite, inside System Home's dialog, where its lists, controls and kept form are checked
 // (AdminOverview.spec.js); it is not rendered here. No listeners run under moqui test, so a change is kept for their start
 // (persist N here, a process property) and each setting is put back by the testkit when the spec ends.
@@ -64,6 +66,35 @@ function post(parameters) {
 function pending() {
     const kept = ec.web.sessionAttributes.remove("listenerConfirm")
     return kept ? JSON.parse(kept) : {}
+}
+// the screen's actions run with get#Listeners answering `answer` and `kept` as the change the session kept, for a holder
+// of LISTENER_CONTROL (the screen is rendered once, on Home): the screen's variables as the actions leave them
+function screenActions(answer, kept) {
+    const source = ec.resource.getLocationText("component://tools/screen/System/Conf/ServicesPorts.xml")
+    const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
+    const state = {
+        ec: {
+            l10n: ec.l10n,
+            logger: ec.logger,
+            user: {hasPermission: () => true},
+            message: {hasError: () => false, clearErrors: () => {}},
+            service: {sync: () => ({name: () => ({call: () => Object.assign({running: false, recentChanges: []}, answer)})})},
+            web: {sessionAttributes: {remove: () => (kept ? JSON.stringify(kept) : null)}}
+        },
+        servicesAllowed: null,
+        servicesAvailable: null,
+        servicesRunning: null,
+        servicesCluster: null,
+        servicesClusterText: null,
+        servicesAccessOptions: null,
+        servicesRows: null,
+        servicesSettingRows: null,
+        servicesSubRows: null,
+        servicesChangeRows: null,
+        servicesConfirm: null
+    }
+    runInContext(actions, state)
+    return state
 }
 
 spec({
@@ -221,6 +252,31 @@ feature("a holder turns a carried service off from its row: with a reason, its s
     }
 })
 
+// moqui test runs no cluster: a change asked for every member is made here, and the answer's note, a message, says it was
+// not published; refused by a guard, the form kept for the next render asks it for every member again
+feature("a change for every member of the cluster applies here with the note it was not published, and is kept with a refusal", {
+    when() {
+        setConf(DAV, "false")
+        setConf(HTTPS, "true")
+        signIn(HOLDER)
+        confirm()
+        const on = post({name: "HTTPS", service: "dav", enabled: "true", allMembers: "Y"})
+        const davAfter = conf(DAV)
+        const refused = post({name: "HTTPS", enabled: "false", reason: LOCKOUT_REASON, allMembers: "Y"})
+        return {on, davAfter, refused, kept: pending(), httpsAfter: conf(HTTPS)}
+    },
+    then({on, davAfter, refused, kept, httpsAfter}) {
+        on.errors == ""
+        on.messages.some(message => message.startsWith("success: DAV: WebDAV, CalDAV and CardDAV (/dav) set on"))
+        on.messages.some(message => message.startsWith("info: Not published to the cluster: this server has not joined a cluster"))
+        davAfter == "true"
+        refused.opens == "ServicesPorts"
+        kept.confirm == "confirmLockout"
+        kept.allMembers == true
+        httpsAfter == "true"
+    }
+})
+
 feature("Agent Code's socket is turned on for a dev instance only, or on, from its row", {
     when() {
         signIn(HOLDER)
@@ -285,8 +341,6 @@ feature("the Change form sends only what the user changed: a value left as it wa
 // as they are they are not sent; a port the request carried is shown as asked and sent as it is.
 feature("a busy port's form shows the port to change; a port the request carried is sent as asked", {
     expect() {
-        const source = ec.resource.getLocationText("component://tools/screen/System/Conf/ServicesPorts.xml")
-        const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
         const http = {
             name: "HTTP",
             state: "not-running",
@@ -306,31 +360,7 @@ feature("a busy port's form shows the port to change; a port the request carried
                 {confirmLockout: false, confirmPublicHttp: true, confirmDependents: false, confirm: "", message: "refused"},
                 more
             )
-        const run = pending => {
-            const state = {
-                ec: {
-                    l10n: ec.l10n,
-                    logger: ec.logger,
-                    user: {hasPermission: () => true},
-                    message: {hasError: () => false, clearErrors: () => {}},
-                    service: {
-                        sync: () => ({name: () => ({call: () => ({listenerList: [http], running: false, recentChanges: []})})})
-                    },
-                    web: {sessionAttributes: {remove: () => JSON.stringify(pending)}}
-                },
-                servicesAllowed: null,
-                servicesAvailable: null,
-                servicesRunning: null,
-                servicesAccessOptions: null,
-                servicesRows: null,
-                servicesSettingRows: null,
-                servicesSubRows: null,
-                servicesChangeRows: null,
-                servicesConfirm: null
-            }
-            runInContext(actions, state)
-            return state.servicesConfirm
-        }
+        const run = pending => screenActions({listenerList: [http]}, pending).servicesConfirm
         const busy = run(kept({reasonCode: "portBusy"}))
         assert(busy.portBusy && busy.showPort && busy.showHost && !busy.showAccess, JSON.stringify(busy))
         assert.equal(busy.port, "8080")
@@ -351,8 +381,6 @@ feature("a busy port's form shows the port to change; a port the request carried
 // did not build has no control and says it is not in this build.
 feature("a carried service's row offers the change its switch allows", {
     expect() {
-        const source = ec.resource.getLocationText("component://tools/screen/System/Conf/ServicesPorts.xml")
-        const actions = /^    <actions><script><!\[CDATA\[([\s\S]*?)\]\]><\/script><\/actions>/m.exec(source)[1]
         const service = (name, more) =>
             Object.assign({name, title: name, listeners: ["HTTPS", "HTTP"], selector: name + "@enabled", value: "true",
                 source: "conf file", on: true, switchOn: true, under: null, underOn: null, built: true}, more)
@@ -367,26 +395,7 @@ feature("a carried service's row offers the change its switch allows", {
                 service("agentws", {value: "dev", on: false, switchOn: false, onValues: ["true", "dev"], onDefault: "dev"})
             ]
         }
-        const state = {
-            ec: {
-                l10n: ec.l10n,
-                logger: ec.logger,
-                user: {hasPermission: () => true},
-                message: {hasError: () => false, clearErrors: () => {}},
-                service: {sync: () => ({name: () => ({call: () => ({listenerList: [https], running: false, recentChanges: []})})})},
-                web: {sessionAttributes: {remove: () => null}}
-            },
-            servicesAllowed: null,
-            servicesAvailable: null,
-            servicesRunning: null,
-            servicesAccessOptions: null,
-            servicesRows: null,
-            servicesSettingRows: null,
-            servicesSubRows: null,
-            servicesChangeRows: null,
-            servicesConfirm: null
-        }
-        runInContext(actions, state)
+        const state = screenActions({listenerList: [https]}, null)
         const rows = Object.fromEntries(state.servicesSubRows.map(row => [row.service, row]))
         assert(rows.dav.canTurnOff && !rows.dav.canTurnOn, JSON.stringify(rows.dav))
         assert.equal(rows.dav.listenerText, "HTTPS, HTTP")
@@ -397,9 +406,57 @@ feature("a carried service's row offers the change its switch allows", {
         assert(!rows.termws.canTurnOn && !rows.termws.canTurnOff, JSON.stringify(rows.termws))
         assert.equal(rows.termws.stateText, "Not in this build")
         // Agent Code's socket: on, or on for a dev instance only, the latter chosen first where the server says so
-        assert(rows.agentws.canChooseOn && !rows.agentws.canTurnOn, JSON.stringify(rows.agentws))
+        assert(rows.agentws.turnOnDialog && rows.agentws.chooseOn && !rows.agentws.canTurnOn, JSON.stringify(rows.agentws))
         assert.equal(rows.agentws.onDefault, "dev")
         assert.equal(rows.agentws.onChoices.map(choice => choice.value).join(","), "true,dev")
-        assert(!rows.gateway.canChooseOn)
+        assert(!rows.gateway.turnOnDialog && !rows.gateway.chooseOn)
+    }
+})
+
+// The controls for a change for every member, run over the screen's actions with answers of its own: with other members
+// live (clusterMembers 2) each form has the check, naming how many, and Turn on, of a listener or of a service, is a
+// dialog; in no cluster (null) there is no check and Turn on is the one-click link. A kept change asked for every member
+// carries it, and its summary says so.
+feature("on a member with others live the forms offer the change for every member, and Turn on is a dialog", {
+    expect() {
+        const sip = {name: "SIP", state: "not-running", enabled: false, switchable: true, portSelector: "sip-server@port", port: "5060",
+            hostSelector: "sip-server@host", host: "", ownSettingList: [], settingList: [],
+            subServiceList: []}
+        const https = {name: "HTTPS", state: "not-running", enabled: true, switchable: true, portSelector: WEBROOT + "https-listen-port",
+            port: "8443", hostSelector: BIND, host: "", ownSettingList: [], settingList: [],
+            subServiceList: [
+                {name: "gateway", title: "gateway", listeners: ["HTTPS", "HTTP"], selector: "llm-facade/gateway@enabled", value: "false",
+                    source: "conf file", on: false, switchOn: false, under: null, underOn: null, built: true, onValues: ["true"]},
+                {name: "dav", title: "dav", listeners: ["HTTPS", "HTTP"], selector: DAV, value: "true", source: "conf file", on: true,
+                    switchOn: true, under: null, underOn: null, built: true, onValues: ["true"]}
+            ]}
+        const cluster = screenActions({listenerList: [sip, https], clusterMembers: 2},
+            {name: "SIP", enabled: false, port: "", host: "", access: "", reason: "spec", persist: true, endNow: false,
+                confirmLockout: false, confirmPublicHttp: false, confirmDependents: false, allMembers: true,
+                confirm: "confirmDependents", reasonCode: "dependents", message: "refused"})
+        assert.equal(cluster.servicesCluster, 2)
+        assert(cluster.servicesClusterText.startsWith("On every member of the cluster (2 "), cluster.servicesClusterText)
+        const rows = Object.fromEntries(cluster.servicesRows.map(row => [row.name, row]))
+        assert(rows.SIP.canTurnOn && rows.SIP.turnOnDialog && rows.SIP.inCluster, JSON.stringify(rows.SIP))
+        assert(rows.HTTPS.canTurnOff && rows.HTTPS.inCluster, JSON.stringify(rows.HTTPS))
+        assert.equal(rows.SIP.clusterText, cluster.servicesClusterText)
+        // Change… writes the listener's switch, so for every member it says it turns the listener on there too
+        assert(rows.HTTPS.clusterChangeText.startsWith("On every member of the cluster, turned on there too (2 "), rows.HTTPS.clusterChangeText)
+        const services = Object.fromEntries(cluster.servicesSubRows.map(row => [row.service, row]))
+        assert(services.gateway.canTurnOn && services.gateway.turnOnDialog && !services.gateway.chooseOn, JSON.stringify(services.gateway))
+        assert(services.dav.canTurnOff && services.dav.inCluster && !services.dav.turnOnDialog, JSON.stringify(services.dav))
+        assert.equal(cluster.servicesConfirm.allMembers, "Y")
+        assert(cluster.servicesConfirm.summary.endsWith(" · On every member of the cluster"), cluster.servicesConfirm.summary)
+
+        const alone = screenActions({listenerList: [sip, https], clusterMembers: null}, null)
+        assert.equal(alone.servicesCluster, 0)
+        assert.equal(alone.servicesClusterText, "")
+        const lone = Object.fromEntries(alone.servicesRows.map(row => [row.name, row]))
+        assert(lone.SIP.canTurnOn && !lone.SIP.turnOnDialog && !lone.SIP.inCluster, JSON.stringify(lone.SIP))
+        assert.equal(lone.SIP.clusterChangeText, "")
+        const loneServices = Object.fromEntries(alone.servicesSubRows.map(row => [row.service, row]))
+        assert(loneServices.gateway.canTurnOn && !loneServices.gateway.turnOnDialog, JSON.stringify(loneServices.gateway))
+        assert(!loneServices.dav.inCluster)
+        assert.equal(alone.servicesConfirm, null)
     }
 })

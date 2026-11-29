@@ -592,7 +592,8 @@ pub static CATALOG: &[Unit] = &[
             ("lfs-token-key", Secret::Generated),
             ("lfs-token-key-previous", Secret::Kept),
         ]),
-    single("git-ci", Class::Live),
+    // the CI runner REST's switch is read on each request of /ci/runner/ (plans/Runtime-Config.md §3.8, RC11)
+    single("git-ci", Class::Live).attrs(&[("runner-enabled", ROUTES)]),
     // SFTP to the drives is the SSH server's to apply (plans/Runtime-Config.md §3.4); the DAV server's switch is read
     // on each request of its routes (§3.8, RC9)
     single("dav-server", Class::Live).attrs(&[("sftp-drives", LISTENERS), ("enabled", ROUTES)]),
