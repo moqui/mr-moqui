@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A voice agent in a call (docs/interfaces/Call-Agent.md). A call started in a chat room with an agent member asks the
+    service the agent user's moqui.call.agentService preference names, after the commit; that service decides and joins
+    with join#AgentLeg. The agent's leg (CltAgent) runs on the call's media node (moqui-host rtc/agent.rs): the room's
+    audio goes to the speech worker of calls/agent@url, its audio comes back into the call, and its events go to the
+    eventService. All three are internal: an app's own service calls them. The policy is Calls.js beside this file. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="join" noun="AgentLeg" authenticate="false" allow-remote="false">
+        <description>An agent member of the call's room joins the call: an answered CltAgent leg, and its media starts on
+            the call's media node after the commit. When the agent is in the call already, its leg (repeated).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="agentUserId" required="true"/>
+            <parameter name="eventService"><description>Called with callSessionId, callLegId and event (a Map) for each
+                worker event in eventList, in order.</description></parameter>
+            <parameter name="sessionOptions" type="Map"><description>More fields of the worker's session.start.</description></parameter>
+            <parameter name="eventList" type="List"><description>The event types the eventService gets (default: session.ready,
+                session.error, turn.final, barge, ignored, say.first_audio, say.done, say.error; and agent.ended always).</description></parameter>
+            <parameter name="roomEventList" type="List"><description>The event types every leg gets as rtc agent frames
+                (default: say.visemes, clear, barge, vad.start, vad.end).</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="callLegId"/>
+            <parameter name="callParticipantId"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('joinAgent', context))</script></actions>
+    </service>
+
+    <service verb="send" noun="AgentLeg" authenticate="false" allow-remote="false">
+        <description>A JSON message to the agent leg's speech worker, after the commit: say {id, text, opts}, clear.</description>
+        <in-parameters>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="message" type="Map" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('sendAgent', context))</script></actions>
+    </service>
+
+    <service verb="leave" noun="AgentLeg" authenticate="false" allow-remote="false">
+        <description>The agent leaves the call; its media stops. The call goes on while a person is in it. The media node
+            calls it when the worker goes (reason).</description>
+        <in-parameters>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leaveAgent', context))</script></actions>
+    </service>
+</services>

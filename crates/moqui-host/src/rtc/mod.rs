@@ -52,6 +52,7 @@
 //! relayed frames go between them as `roomFrame` (`driver.rs`). A leg node that stops ends only its legs
 //! (`expire#Calls`).
 
+pub(crate) mod agent;
 pub(crate) mod captions;
 mod driver;
 pub(crate) mod follow;

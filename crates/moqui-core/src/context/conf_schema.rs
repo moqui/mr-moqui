@@ -459,6 +459,8 @@ pub static CATALOG: &[Unit] = &[
         single("queue", Class::Live),
         single("recording", Class::Live),
         single("captions", Class::Live),
+        // the agent bridge of voice agents in calls (docs/interfaces/Call-Agent.md)
+        single("agent", Class::Live).secrets(&[("token", Secret::Kept)]),
     ]),
     single("voicemail", Class::Live),
     // the settings of basic-comms and demo, set in their MoquiConf.xml (plans/archive/Conf-Paths.md §6.27)

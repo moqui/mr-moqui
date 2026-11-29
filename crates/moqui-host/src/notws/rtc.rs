@@ -941,6 +941,38 @@ fn deliver_signal(message: &TopicMessage) {
                     crate::rtc::captions::stop(&room);
                     return;
                 }
+                // a voice agent's leg runs beside the driver too (rtc/agent.rs)
+                Some("startAgent") => {
+                    let list = |name: &str| {
+                        body.get(name).and_then(Json::as_array).map(|items| {
+                            items.iter().filter_map(Json::as_str).map(str::to_string).collect::<Vec<_>>()
+                        })
+                    };
+                    let options = crate::rtc::agent::StartOptions {
+                        call: text("callSessionId"),
+                        leg: text("callLegId"),
+                        event_service: Some(text("eventService")).filter(|name| !name.is_empty()),
+                        session: body.get("session").and_then(Json::as_object).cloned().unwrap_or_default(),
+                        events: list("events"),
+                        room_events: list("roomEvents"),
+                    };
+                    if !options.leg.is_empty() {
+                        crate::rtc::agent::start(&factory, &room, options);
+                    }
+                    return;
+                }
+                Some("agentMessage") => {
+                    if let Some(message) = body.get("message").filter(|m| m.is_object()) {
+                        if let Err(code) = crate::rtc::agent::send(&text("callLegId"), message) {
+                            tracing::debug!("call agent message for {} not sent: {code}", text("callLegId"));
+                        }
+                    }
+                    return;
+                }
+                Some("stopAgent") => {
+                    crate::rtc::agent::stop(&text("callLegId"));
+                    return;
+                }
                 Some("recording") => {
                     crate::rtc::recorder::control(&factory, body);
                     return;

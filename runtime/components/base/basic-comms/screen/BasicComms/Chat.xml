@@ -844,6 +844,17 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- the text of a voice note (transcribe#VoiceNote): made once, then kept with the file -->
+    <transition name="voiceNoteText">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatServices.transcribe#VoiceNote').parameters({chatAttachmentId: chatAttachmentId || ''})
+                    .requireNewTransaction(true).call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(errors ? {errors} : {text: out.text ?? null, reasonCode: out.reasonCode || null, errorText: out.errorText || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="openViewOnce">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatExpiryServices.open#ViewOnce').parameters({chatRoomId: chatRoomId || '',

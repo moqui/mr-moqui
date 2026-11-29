@@ -2671,6 +2671,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>Calls: ringing, transfers, forwards, the queue, recording and captions (docs/interfaces/WebRTC.md).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
+                <xs:element minOccurs="0" name="agent"><xs:annotation><xs:documentation>The agent bridge: the speech worker voice agents in calls talk through (docs/interfaces/Call-Agent.md).</xs:documentation></xs:annotation><xs:complexType>
+                    <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>The worker's WebSocket URL; only ws://. Empty: agents cannot join calls.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="token" type="xs:string"><xs:annotation><xs:documentation>The bearer token sent to the worker (a secret).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="captions"><xs:complexType>
                     <xs:attribute name="enabled" type="xs:string" default="false"/>
                     <xs:attribute name="provider" type="xs:string" default="llm"/>

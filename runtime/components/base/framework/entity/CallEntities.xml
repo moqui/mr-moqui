@@ -216,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Desk or soft phone" enumId="CltSipDevice" enumCode="sipDevice" enumTypeId="CallLegType" sequenceNum="3"/>
             <moqui.basic.Enumeration description="Phone number" enumId="CltPstn" enumCode="pstn" enumTypeId="CallLegType" sequenceNum="4"/>
             <moqui.basic.Enumeration description="Native screen share" enumId="CltScreen" enumCode="screen" enumTypeId="CallLegType" sequenceNum="5"/>
+            <moqui.basic.Enumeration description="Voice agent" enumId="CltAgent" enumCode="agent" enumTypeId="CallLegType" sequenceNum="6"/>
 
             <moqui.basic.StatusType description="Call Leg" statusTypeId="CallLeg"/>
             <moqui.basic.StatusItem statusId="ClsOffered" statusTypeId="CallLeg" sequenceNum="1" description="Ringing"/>
@@ -594,8 +595,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
         <description>Text transcribed from a call's audio: a live caption kept by the media node (callSessionId and
-            callLegId, only with calls/captions@store), a segment of a recording (callRecordingId, W5) or a voicemail
-            (voicemailId, V2). segment orders a source's pieces (for a live caption, the speaker's chunk number); speaker
+            callLegId, only with calls/captions@store), a segment of a recording (callRecordingId, W5), a voicemail
+            (voicemailId, V2) or a chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a live caption, the speaker's chunk number); speaker
             is the name shown. A transcript has its source's access policy: only those who may read the recording,
             voicemail or call reach it. statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
             says why; the audio is kept).</description>
@@ -606,6 +607,8 @@ along with this software (see the LICENSE.md file). If not, see
             (delete#Recording, expire#Recordings)</description></field>
         <field name="voicemailId" type="id"><description>The voicemail transcribed; its transcripts are deleted with it
             (VoicemailServices delete#Voicemail, empty#VoicemailTrash, expire#VoicemailTrash)</description></field>
+        <field name="chatAttachmentId" type="id"><description>The chat voice note transcribed (an audio file of a
+            message); its transcripts are deleted with the file (ChatServices remove#AttachmentFile)</description></field>
         <field name="segment" type="number-integer"/>
         <field name="speaker" type="text-medium"/>
         <field name="statusId" type="id"/>
@@ -616,11 +619,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
         <relationship type="one-nofk" related="moqui.call.CallRecording" short-alias="recording"/>
         <relationship type="one-nofk" related="moqui.call.Voicemail" short-alias="voicemail"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAttachment" short-alias="chatAttachment"/>
         <relationship type="one" title="CallTranscript" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
         <index name="CALL_TRANSCRIPT_SESSION"><index-field name="callSessionId"/><index-field name="segment"/></index>
         <index name="CALL_TRANSCRIPT_REC"><index-field name="callRecordingId"/><index-field name="segment"/></index>
         <index name="CALL_TRANSCRIPT_VM"><index-field name="voicemailId"/></index>
+        <index name="CALL_TRANSCRIPT_ATTACH"><index-field name="chatAttachmentId"/></index>
         <seed-data>
             <moqui.basic.StatusType description="Call Transcript" statusTypeId="CallTranscript"/>
             <moqui.basic.StatusItem statusId="CtsPending" statusTypeId="CallTranscript" sequenceNum="1" description="Pending"/>

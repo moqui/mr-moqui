@@ -394,12 +394,12 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     );
     // call media, with its TURN server merged as one element
     base.merge_child_with_child_key(over, "media-server", "turn-server", &[], None);
-    // calls, their queue, recording and captions each merged as one element
+    // calls, their queue, recording, captions and agent each merged as one element
     if let Some(over_calls) = over.first_named("calls") {
         match base.first_named("calls") {
             Some(base_calls) => {
                 base_calls.copy_attributes_from(&over_calls);
-                for child in ["queue", "recording", "captions"] {
+                for child in ["queue", "recording", "captions", "agent"] {
                     base_calls.merge_single_child(&over_calls, child);
                 }
             }

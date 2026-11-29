@@ -1443,8 +1443,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Room">
         <description>A room the user may read, with its members (current ones; memberList each {userId, chatActorId, name,
-            roleEnumId, joinedDate, lastReadEventSeq, isAgent, external, network, networkName}: an external actor has no
-            userId), the user's member row and what the user may do (as get#RoomAccess). The room has bridges (its connectors,
+            roleEnumId, joinedDate, lastReadEventSeq, isAgent, takesCalls, external, network, networkName}: an external actor
+            has no userId; takesCalls: an agent whose user has the moqui.call.agentService preference, so a call in the room
+            asks it to join, docs/interfaces/Call-Agent.md), the user's member row and what the user may do (as get#RoomAccess). The room has bridges (its connectors,
             as get#RoomBridges gives them), bridged, notConnected and bridgeCapabilities {edit, delete, reaction}, what every
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
@@ -1501,12 +1502,18 @@ along with this software (see the LICENSE.md file). If not, see
             const others = localIds.filter((id) => id !== me)
             const receiptsOff = new Set(others.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ReceiptsOffUsers')
                     .parameter('userIdList', others).call().offUserIdList || [] : [])
+            // agents that take calls: their user names the service that decides whether they join (Calls.js offerAgents)
+            const agentIds = rows.filter((row) => row.userId && row.roleEnumId === 'CmrAgent').map((row) => row.userId)
+            const takesCalls = new Set(agentIds.length ? Array.from(ec.entity.find('moqui.security.UserPreference')
+                    .condition('userId', 'in', agentIds).condition('preferenceKey', 'moqui.call.agentService').selectField('userId')
+                    .selectField('preferenceValue').disableAuthz().list()).filter((pref) => String(pref.preferenceValue || '').trim())
+                    .map((pref) => pref.userId) : [])
             memberList = rows.map((row) => {
                 const actor = row.userId ? null : actors[row.chatActorId] || {}
                 return {userId: row.userId ?? null, chatActorId: row.chatActorId ?? null,
                     name: row.userId ? names[row.userId] || row.userId : actor.name || row.chatActorId, roleEnumId: row.roleEnumId ?? null,
                     joinedDate: toMillis(row.joinedDate), lastReadEventSeq: !row.userId || receiptsOff.has(row.userId) ? null : Number(row.lastReadEventSeq || 0),
-                    isAgent: row.roleEnumId === 'CmrAgent', external: !row.userId, network: actor ? actor.network ?? null : null,
+                    isAgent: row.roleEnumId === 'CmrAgent', takesCalls: row.roleEnumId === 'CmrAgent' && takesCalls.has(row.userId), external: !row.userId, network: actor ? actor.network ?? null : null,
                     networkName: actor ? actor.networkName ?? null : null, textMember: actor ? actor.textMember === true : false,
                     phoneNumber: actor && actor.textMember ? actor.phoneNumber ?? null : null}
             })
@@ -3678,11 +3685,79 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="transcribe" noun="VoiceNote">
+        <description>The text of a voice note (an audio file of a message) of a room the current user may read, as a
+            CallTranscript of the file (chatAttachmentId). A text already made is returned as it is; else the audio goes to
+            SpeechServices.transcribe#Audio (the model bound to the transcribe feature). A note of another user goes only
+            to a local provider (get#SpeechProvider local). text: the sender's own words, given by the user who uploaded the
+            file (an agent that spoke the note), kept with no transcription. A transcription that does not work is an
+            answer: reasonCode (notAudio, notLocal, or as transcribe#Audio) and errorText; the audio is kept.</description>
+        <in-parameters>
+            <parameter name="chatAttachmentId" required="true"/>
+            <parameter name="text"><description>The words of the note, from the user who uploaded it</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="callTranscriptId"/>
+            <parameter name="text"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const file = ec.service.sync().name('org.moqui.chat.ChatServices.get#Attachment').parameter('chatAttachmentId', chatAttachmentId).call()
+            if (ec.message.hasError()) return
+            const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
+            if (!row) return
+            if (!/^audio\//i.test(String(file.contentType || ''))) { reasonCode = 'notAudio'; errorText = 'The file is not a sound file'; return }
+            const own = row.uploadedByUserId === ec.user.userId
+            const done = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).condition('statusId', 'CtsDone')
+                    .disableAuthz().one()
+            if (done) { callTranscriptId = done.callTranscriptId; text = done.text; return }
+            // the transcript row is the file's, not the user's: written with authorization off, back on however it ends
+            const keep = (status, words, error) => {
+                const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                try {
+                    const old = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).one()
+                    const value = old || ec.entity.makeValue('moqui.call.CallTranscript')
+                    if (!old) { value.setSequencedIdPrimary(); value.chatAttachmentId = chatAttachmentId; value.segment = 1; value.createdDate = ec.user.nowTimestamp }
+                    value.statusId = status; value.text = words || null; value.lastErrorText = error ? String(error).slice(0, 2000) : null
+                    if (old) value.update(); else value.create()
+                    return value.callTranscriptId
+                } finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+            }
+            const given = text != null ? String(text).trim() : ''
+            if (given) {
+                if (!own) { ec.message.addError('Only the sender of a voice note gives its words'); return }
+                callTranscriptId = keep('CtsDone', given, null); text = given; return
+            }
+            if (!own) {
+                const provider = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').call() || {}
+                if (provider.reasonCode) { reasonCode = provider.reasonCode; errorText = provider.errorText; return }
+                if (!provider.local) { reasonCode = 'notLocal'; errorText = 'Speech to text here is not on this server\'s own network: another user\'s voice note does not go to it'; return }
+            }
+            // as the voicemail job: the provider call in its own transaction, its errors an answer (the audio is kept)
+            let out = {}
+            ec.message.pushErrors()
+            try {
+                out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({audioLocation: file.location,
+                    mediaType: file.contentType, purpose: 'voice-note:' + chatAttachmentId}).requireNewTransaction(true).disableAuthz().call() || {}
+                if (ec.message.hasError()) out = {reasonCode: 'failed', errorText: ec.message.errorsString}
+            } catch (err) {
+                out = {reasonCode: 'failed', errorText: err && err.message ? err.message : String(err)}
+            } finally {
+                ec.message.clearErrors()
+                ec.message.popErrors()
+            }
+            if (out.reasonCode) { reasonCode = out.reasonCode; errorText = out.errorText; callTranscriptId = keep('CtsFailed', null, out.errorText); text = null; return }
+            text = String(out.text || '').trim()
+            callTranscriptId = keep('CtsDone', text, null)
+        ]]></script></actions>
+    </service>
+
     <service verb="remove" noun="AttachmentFile" allow-remote="false">
         <description>Internal: the stored file of a chat file that goes (clear#MessageContent, clean#PendingAttachments),
             before its ChatAttachment row is deleted. A file under the chat root (chat@attachment-root) is deleted; a file
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
-            it, with the XmppUpload rows of its location (SEC-COM-14). The XmppUpload rows made to serve this chat file to
+            it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
             XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it.</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
@@ -3692,6 +3767,8 @@ along with this software (see the LICENSE.md file). If not, see
             const chatRoot = (ec.factory.getConfValue('chat@attachment-root') || 'dbresource://chat').replace(/\/+$/, '') + '/'
             const uploadRoot = (ec.factory.getConfValue('xmpp-server/upload@root') || 'dbresource://xmpp-upload').replace(/\/+$/, '') + '/'
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // the text of a voice note (transcribe#VoiceNote) goes with it
+            ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             if (location.startsWith(chatRoot)) {
                 ec.resource.getLocationReference(location).delete()
             } else if (location.startsWith(uploadRoot) && !ec.entity.find('moqui.chat.ChatAttachment').condition('location', location)
