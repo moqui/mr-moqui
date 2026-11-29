@@ -311,7 +311,8 @@ feature("a package is cut from what its owner may see, its manifest lists every 
     },
     then(out) {
         out.estimate.applied == true && out.estimate.estimate.layers.length == 1 && out.estimate.estimate.layers[0].id == VISIBLE
-        out.estimate.estimate.tileCount > 0 && out.estimate.estimate.bytes > 0
+        out.estimate.estimate.tileCount > 0
+        out.estimate.estimate.bytes >= out.estimate.estimate.layers[0].bytes + out.manifest.members.find(member => member.path == "outline.json").size
         // the layer the owner may not see is left out, as one that is not there
         out.estimate.estimate.omitted.some(entry => entry.id == HIDDEN && entry.kind == "basemap")
         out.created.applied == true

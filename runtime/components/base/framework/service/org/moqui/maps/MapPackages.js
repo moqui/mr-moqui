@@ -405,7 +405,7 @@ function estimateOf(fields, exceptPackageId) {
             if (stop) return refused(text(stop.reasonCode), reasonOf(stop))
         } else bytes += Math.max(1024, (Number(entry.featureCount) || 0) * 200)
     }
-    bytes += lookupBytes(fields, box)
+    bytes += lookupBytes(fields, box) + mapAssetBytes(archives.filter(archive => revisions[archive.layerIds[0]] !== undefined))
     // record layers and a profile's other overlay layers are not packaged in this build
     for (const layer of Array.from(config.recordLayers || []))
         omitted.push({id: layer.id, kind: "record", reason: L("a record layer is read at each request, not packaged")})
@@ -782,13 +782,15 @@ function findPackages() {
 
 // ===== build#Package: the MapPackageBuild job's run, as the owner =====
 const writeText = (location, value) => quietly(() => ec.resource.getLocationReference(location).putText(value))
-// {size, sha256} of the file at a location, or null when it cannot be read
-function fileFacts(location) {
+// The file size and, when building the manifest, its digest. A missing or unreadable member is left out.
+function fileFacts(location, withDigest = true) {
     try {
         return quietly(() => {
             const ref = ec.resource.getLocationReference(location)
             if (!ref.getExists()) return null
-            return {size: Number(ref.getSize()), sha256: text(ec.resource.digest(location, "sha256"))}
+            const facts = {size: Number(ref.getSize())}
+            if (withDigest) facts.sha256 = text(ec.resource.digest(location, "sha256"))
+            return facts
         })
     } catch (err) {
         ec.logger.warn("Map package member " + location + " not read: " + (err?.message ?? err))
@@ -796,6 +798,81 @@ function fileFacts(location) {
     }
 }
 const libsLocation = path => (text(path).startsWith(LIBS_PATH) ? LIBS_LOCATION + text(path).slice(LIBS_PATH.length) : null)
+
+// The members of a package as they are added, each path once. With a folder they are the build's: each read for the
+// manifest with its digest, a text written into the folder, one that cannot be read or written a failure named. Without
+// one they are the estimate's (dryRun): each only sized, one that cannot be read left out quietly.
+function memberSet(packageId, {folder} = {}) {
+    const dryRun = !folder
+    return {
+        packageId,
+        dryRun,
+        members: [],
+        failures: [],
+        omitted: [],
+        fontsAdded: false,
+        // a member read from a location as it is
+        addFile(path, location) {
+            if (this.members.some(member => member.path === path)) return true
+            const facts = fileFacts(location, !dryRun)
+            if (dryRun) {
+                if (facts) this.members.push({path, size: facts.size})
+                return !!facts
+            }
+            if (!facts) {
+                this.failures.push({path, error: L("not read")})
+                ec.logger.error("Map package " + packageId + ": " + path + " (" + location + ") could not be read")
+                return false
+            }
+            this.members.push(Object.assign({path, location}, facts))
+            return true
+        },
+        // a member written here as text
+        addText(path, value) {
+            if (dryRun) {
+                if (this.members.some(member => member.path === path)) return true
+                // its UTF-8 bytes, as it would be written: the engine has no TextEncoder, and each %XX is one byte
+                this.members.push({path, size: encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "-").length})
+                return true
+            }
+            const location = folder + "/" + path
+            try {
+                writeText(location, value)
+            } catch (err) {
+                this.failures.push({path, error: L("not written")})
+                ec.logger.error("Map package " + packageId + ": " + path + " could not be written: " + (err?.message ?? err))
+                return false
+            }
+            return this.addFile(path, location)
+        }
+    }
+}
+
+// Visit the same static members as the builder. The zip stores them without compression.
+function mapAssetBytes(archives) {
+    const assets = memberSet("estimate")
+    assets.addFile("outline.json", libsLocation(OUTLINE))
+    for (const archive of archives) for (const entry of archive.entries) addStyle(entry, assets)
+    return assets.members.reduce((bytes, member) => bytes + member.size, 0)
+}
+
+// the map label fonts: each face's CSS and the woff2 files it names
+function addFonts(build) {
+    if (build.fontsAdded) return
+    build.fontsAdded = true
+    const dir = LIBS_LOCATION + FONTS
+    const faces = quietly(() => {
+        const ref = ec.resource.getLocationReference(dir)
+        return ref.getExists() ? Array.from(ref.getDirectoryEntries() || []).filter(child => /\.css$/.test(text(child.fileName))) : []
+    })
+    if (!faces.length) build.failures.push({path: "fonts/noto-sans/", error: L("the map fonts are not on this server")})
+    for (const face of faces) {
+        const css = quietly(() => text(ec.resource.getLocationText(face.location)))
+        if (!build.addFile("fonts/noto-sans/" + face.fileName, face.location)) continue
+        for (const match of css.matchAll(/url\(\.\/files\/([\w-]+\.woff2)\)/g))
+            build.addFile("fonts/noto-sans/files/" + match[1], dir + "/files/" + match[1])
+    }
+}
 
 // The style of a basemap made package-relative (its sprite and the fonts' template), with its sprites and the fonts the
 // package holds: added to members, a failure named
@@ -813,7 +890,11 @@ function addStyle(entry, build) {
         style = JSON.parse(quietly(() => ec.resource.getLocationText(location)))
     } catch (err) {
         build.failures.push({path, error: L("the style could not be read")})
-        ec.logger.error("Map package " + build.packageId + ": the style " + location + " could not be read: " + (err?.message ?? err))
+        // the estimate leaves it out of its size; the build names it as a failure
+        const message =
+            "Map package " + build.packageId + ": the style " + location + " could not be read: " + (err?.message ?? err)
+        if (build.dryRun) ec.logger.warn(message)
+        else ec.logger.error(message)
         return null
     }
     const sprite = libsLocation(style.sprite)
@@ -823,7 +904,7 @@ function addStyle(entry, build) {
         style.sprite = "sprites/" + name
     } else if (style.sprite) delete style.sprite
     style.metadata = Object.assign({}, style.metadata || {}, {"ol:webfonts": FONT_TEMPLATE})
-    build.addFonts()
+    addFonts(build)
     build.addText(path, JSON.stringify(style))
     return path
 }
@@ -1175,58 +1256,7 @@ function buildAsOwner(p) {
     const cut = new Set(archives.flatMap(archive => archive.layerIds))
     for (const id of Object.keys(recorded).filter(id => !id.startsWith("overlay:") && !cut.has(id)))
         if (text(sources().packageSource(id).reasonCode) === "SOURCE_CHANGED") return end("MapPkgFailed", changed)
-    const build = {
-        packageId,
-        box,
-        members: [],
-        failures: [],
-        omitted,
-        basemaps: [],
-        layers: [],
-        sources: [],
-        fontsAdded: false,
-        // a member read from a location as it is
-        addFile(path, location) {
-            if (this.members.some(member => member.path === path)) return true
-            const facts = fileFacts(location)
-            if (!facts) {
-                this.failures.push({path, error: L("not read")})
-                ec.logger.error("Map package " + packageId + ": " + path + " (" + location + ") could not be read")
-                return false
-            }
-            this.members.push(Object.assign({path, location}, facts))
-            return true
-        },
-        // a member written here as text
-        addText(path, value) {
-            const location = folder + "/" + path
-            try {
-                writeText(location, value)
-            } catch (err) {
-                this.failures.push({path, error: L("not written")})
-                ec.logger.error("Map package " + packageId + ": " + path + " could not be written: " + (err?.message ?? err))
-                return false
-            }
-            return this.addFile(path, location)
-        },
-        // the map label fonts: each face's CSS and the woff2 files it names
-        addFonts() {
-            if (this.fontsAdded) return
-            this.fontsAdded = true
-            const dir = LIBS_LOCATION + FONTS
-            const faces = quietly(() => {
-                const ref = ec.resource.getLocationReference(dir)
-                return ref.getExists() ? Array.from(ref.getDirectoryEntries() || []).filter(child => /\.css$/.test(text(child.fileName))) : []
-            })
-            if (!faces.length) this.failures.push({path: "fonts/noto-sans/", error: L("the map fonts are not on this server")})
-            for (const face of faces) {
-                const css = quietly(() => text(ec.resource.getLocationText(face.location)))
-                if (!this.addFile("fonts/noto-sans/" + face.fileName, face.location)) continue
-                for (const match of css.matchAll(/url\(\.\/files\/([\w-]+\.woff2)\)/g))
-                    this.addFile("fonts/noto-sans/files/" + match[1], dir + "/files/" + match[1])
-            }
-        }
-    }
+    const build = Object.assign(memberSet(packageId, {folder}), {box, omitted, basemaps: [], layers: [], sources: []})
     // the archives take most of the time: their share of the progress by their estimated bytes
     const extractable = archives.map(archive => ({kind: "basemap", archive}))
     const own = overlaysOf(fields, box)

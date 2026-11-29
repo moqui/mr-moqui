@@ -10,7 +10,8 @@
 // does not let write and saved through the adapter's store#RecordLocation for one it does; Configuration refused to a Maps
 // user, its settings index entry, and its profile rules (the default enabled and drawable, the default not disabled, a
 // change only with Configuration's update). The adapter is the framework's test one (framework
-// test/service/org/moqui/mapstest), registered and granted here as a component would.
+// test/service/org/moqui/mapstest), registered and granted here as a component would. Offline maps' new-package form,
+// rendered once in qvt, keeps the content boxes and basemaps it was sent (MAP-UI-002).
 // Run: ./moq test tools --spec MapsScreens
 const ADAPTER = "MAPS_SCR_ADAPTER"
 const GRANT = "MAPS_SCR_GRANT"
@@ -560,5 +561,21 @@ feature("an app's own allow of Maps.xml opens neither Configuration nor a Geo da
         !screen.output.includes("Register an archive")
         String(service.errors).includes("PERMISSION_DENIED") || /not authorized/i.test(service.errors)
         !service.dataSets
+    }
+})
+
+feature("Offline maps' form keeps the boxes cleared and the basemaps chosen that Estimate sends back", {
+    when() {
+        // as createPackage redirects: each cleared box N, the basemaps comma separated
+        return as(WRITER, "apps/maps/Offline", {name: "Harbor", west: "-71.06", south: "42.35", east: "-71.04", north: "42.365",
+            minZoom: "0", maxZoom: "14", includePlaces: "N", basemapLayerIds: "BASE_A, BASE_B"}, null, "qvt")
+    },
+    then(page) {
+        page.status == 200
+        page.errors == ""
+        noRenderError(page)
+        // the form's initial fields: a box checked is ['Y'], one cleared []
+        page.output.includes("'includePlaces':[],'includeOverlays':['Y'],'includePostal':['Y'],'includeOverture':['Y']")
+        page.output.includes("'basemapLayerIds':['BASE_A','BASE_B']")
     }
 })
