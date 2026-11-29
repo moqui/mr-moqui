@@ -51,7 +51,10 @@
         <field name="agentId" type="id"/>
         <field name="versionNum" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
+        <field name="skillId" type="id"><description>The skill that the dataset evaluates. The owner is the skill's ownerUserId</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
+        <index name="AGENT_DS_SKILL"><index-field name="skillId"/></index>
     </entity>
     <entity entity-name="AgentDatasetItem" package="moqui.agent" use="configuration" cache="never">
         <description>One case: the input sent to the target, the expected output or facts a scorer compares with
@@ -66,8 +69,15 @@
         <field name="fromVersion" type="number-integer"/>
         <field name="thruVersion" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
+        <field name="caseKey" type="text-medium"><description>The stable key of a case across versions</description></field>
+        <field name="recordEntityName" type="text-medium"><description>The entity of the record that the case is about</description></field>
+        <field name="recordId" type="text-medium"><description>The ID of the record that the case is about</description></field>
+        <field name="humanPassed" type="text-indicator"><description>The newest HUMAN_REVIEW score of the case: passed</description></field>
+        <field name="humanScore" type="number-decimal"><description>The newest HUMAN_REVIEW score of the case. Its date is the item's createdDate</description></field>
         <relationship type="one" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <index name="AGENT_DSITEM_DS"><index-field name="datasetId"/></index>
+        <index name="AGENT_DSITEM_CASE"><index-field name="datasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
+        <index name="AGENT_DSITEM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
     <entity entity-name="AgentExperiment" package="moqui.agent" use="transactional" cache="never">
         <description>One run of a dataset version through a target: an agent (each item and trial an AgentRun on the job
@@ -92,10 +102,21 @@
         <field name="passRate" type="number-decimal"/>
         <field name="cost" type="number-decimal"/>
         <field name="notes" type="text-long"/>
+        <field name="skillId" type="id"><description>The skill that ran</description></field>
+        <field name="skillVersion" type="number-integer"><description>The skill version that ran (as datasetVersion)</description></field>
+        <field name="skillContentHash" type="text-medium"><description>The SHA-256 of the body that ran. It names a candidate, which has no version yet</description></field>
+        <field name="modelId" type="id"><description>The judge's model</description></field>
+        <field name="baseExperimentId" type="id"><description>For a candidate: the run of the live version that it is compared with</description></field>
+        <field name="brokenCount" type="number-integer"><description>The cases that pass in the base and fail here</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
+        <relationship type="one-nofk" title="Base" related="moqui.agent.AgentExperiment" short-alias="baseExperiment">
+            <key-map field-name="baseExperimentId" related="experimentId"/></relationship>
         <index name="AGENT_EXP_DS"><index-field name="datasetId"/><index-field name="startedDate"/></index>
         <index name="AGENT_EXP_STATUS"><index-field name="statusId"/></index>
+        <index name="AGENT_EXP_SKILL"><index-field name="skillId"/><index-field name="skillVersion"/></index>
     </entity>
     <entity entity-name="AgentExperimentResult" package="moqui.agent" use="transactional" cache="never">
         <description>One item and trial of an experiment: the run it started (agent targets), the output, and its state:
@@ -111,11 +132,14 @@
         <field name="cost" type="number-decimal"/>
         <field name="startedDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
+        <field name="passed" type="text-indicator"><description>The deciding score: the judge's when there is one, else the rule scorer's</description></field>
+        <field name="score" type="number-decimal"/>
         <relationship type="one" related="moqui.agent.AgentExperiment" short-alias="experiment"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDatasetItem" short-alias="item"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="AGENT_EXPRES_EXP"><index-field name="experimentId"/><index-field name="statusId"/></index>
+        <index name="AGENT_EXPRES_ITEM"><index-field name="experimentId"/><index-field name="itemId"/></index>
     </entity>
     <entity entity-name="AgentScore" package="moqui.agent" use="transactional" cache="never">
         <description>A score a scorer gave an output, 0 to 1, and why. sourceEnumId is where it came from: AgssExperiment
