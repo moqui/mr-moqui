@@ -1084,3 +1084,36 @@ fn a_screen_leg_only_publishes_and_its_video_is_the_screen() {
         "off the stage, the screen stops"
     );
 }
+
+#[test]
+fn native_screen_bitrate_follows_the_highest_viewer_request() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    net.join("C", false);
+    net.screen_of_join = Some("A");
+    net.join("S", false);
+    net.sfu.set_screen_stage(ROOM, Some("S"));
+    net.run(secs(2));
+
+    let b = LegKey::new(ROOM, "B");
+    let c = LegKey::new(ROOM, "C");
+    net.sfu.subscribe(net.now, &b, 1, "S", Some(Layer::Low)).unwrap();
+    net.run(secs(2));
+    assert_eq!(net.client("S").remb_bps, None, "C still wants the default high layer");
+
+    net.sfu.subscribe(net.now, &c, 1, "S", Some(Layer::Mid)).unwrap();
+    net.run(secs(2));
+    assert_eq!(net.client("S").remb_bps, Some(500_000));
+
+    net.sfu.subscribe(net.now, &c, 1, "S", None).unwrap();
+    net.run(secs(2));
+    assert_eq!(net.client("S").remb_bps, Some(150_000));
+
+    net.sfu.subscribe(net.now, &c, 1, "S", Some(Layer::High)).unwrap();
+    net.run(secs(1)); // Deliver feedback already in flight.
+    net.client_mut("S").remb_bps = None;
+    net.run(secs(2));
+    assert_eq!(net.client("S").remb_bps, None, "the cap is no longer refreshed");
+    assert_eq!(net.client("A").remb_bps, None, "camera publishers get no cap");
+}

@@ -199,6 +199,8 @@ pub struct Client {
     pub keyframe_asked: bool,
     /// The keyframe requests (PLI or FIR) this client got.
     pub keyframe_requests: usize,
+    /// The latest REMB received from the SFU.
+    pub remb_bps: Option<u64>,
     frame: u64,
     /// The audio level each audio frame carries, in negative dBov (0 loudest).
     pub audio_level: i8,
@@ -390,6 +392,7 @@ impl Net {
             last_audio: HashMap::new(),
             keyframe_asked: true,
             keyframe_requests: 0,
+            remb_bps: None,
             frame: 0,
             audio_level: -30,
             screen_mid: None,
@@ -900,6 +903,9 @@ impl Net {
                                 }
                                 c.last_audio.insert(from, d.data.to_vec());
                             }
+                        }
+                        Event::EgressBitrateEstimate(str0m::bwe::BweKind::Remb { estimate, .. }) => {
+                            c.remb_bps = Some(estimate.as_u64());
                         }
                         Event::KeyframeRequest(_) => {
                             c.keyframe_asked = true;

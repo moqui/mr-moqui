@@ -46,18 +46,41 @@ fn a_vp8_keyframe_is_told_by_its_frame_tag() {
 #[test]
 fn the_encoder_follows_the_estimate_within_its_bounds_and_not_on_every_change() {
     let second = Duration::from_secs(1);
-    assert_eq!(encoder_bitrate(2_000_000, 1_200_000, second), Some(1_700_000));
-    assert_eq!(encoder_bitrate(9_000_000, 1_200_000, second), Some(MAX_BPS));
-    assert_eq!(encoder_bitrate(50_000, 1_200_000, second), Some(MIN_BPS));
     assert_eq!(
-        encoder_bitrate(1_500_000, 1_200_000, second),
+        encoder_bitrate(Some(2_000_000), None, 1_200_000, second),
+        Some(1_700_000)
+    );
+    assert_eq!(encoder_bitrate(Some(9_000_000), None, 1_200_000, second), Some(MAX_BPS));
+    assert_eq!(encoder_bitrate(Some(50_000), None, 1_200_000, second), Some(MIN_BPS));
+    assert_eq!(
+        encoder_bitrate(Some(1_500_000), None, 1_200_000, second),
         None,
         "a change under 15 %"
     );
     assert_eq!(
-        encoder_bitrate(2_000_000, 1_200_000, Duration::from_millis(400)),
+        encoder_bitrate(Some(2_000_000), None, 1_200_000, Duration::from_millis(400)),
         None,
         "too soon"
+    );
+}
+
+#[test]
+fn a_receiver_cap_limits_the_encoder_even_as_twcc_rises() {
+    let second = Duration::from_secs(1);
+    let cap = Some(150_000);
+    assert_eq!(encoder_bitrate(None, cap, 1_200_000, second), cap);
+    assert_eq!(encoder_bitrate(None, None, 150_000, second), Some(START_BPS));
+    assert_eq!(encoder_bitrate(Some(2_500_000), cap, 160_000, second), cap);
+    assert_eq!(encoder_bitrate(Some(3_000_000), cap, 150_000, second), None);
+    assert_eq!(
+        encoder_bitrate(Some(3_000_000), None, 150_000, second),
+        Some(MAX_BPS),
+        "after the cap expires"
+    );
+    assert_eq!(
+        encoder_bitrate(Some(250_000), Some(500_000), 500_000, second),
+        Some(212_500),
+        "the uplink can require a lower rate"
     );
 }
 

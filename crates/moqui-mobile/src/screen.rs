@@ -7,8 +7,8 @@
 //! the media server's later offers, and sends the media.
 //!
 //! One thread owns the [`Rtc`] (str0m is sans-IO): it takes datagrams from the sockets' reader threads, frames from the
-//! encoder (over JNI) and the page's descriptions, and asks the encoder for a keyframe when the media server asks
-//! (PLI/FIR) and for a bitrate when the TWCC estimate changes. The server's candidates come in its answer (it is
+//! encoder (over JNI) and the page's descriptions. It passes PLI and FIR keyframe requests to the encoder. It uses
+//! TWCC and the server's REMB cap to set the encoder bitrate. The server's candidates come in its answer (it is
 //! ICE-lite): a UDP socket for each local address that reaches one of them (IPv4 and IPv6), and an active ICE-TCP
 //! candidate for its TCP ones (RFC 4571 framing), which ICE takes when UDP does not get through. The leg ends when the
 //! page stops it, when its connection is lost for [`LOST_AFTER`] or never made in [`CONNECT_WITHIN`], and the page is
@@ -44,6 +44,8 @@ const MAX_BPS: u64 = 2_500_000;
 const MIN_BPS: u64 = 150_000;
 /// How often the encoder may be asked for a new bitrate (and only on a change of 15 % or more).
 const BITRATE_EVERY: Duration = Duration::from_millis(1000);
+/// The SFU refreshes a viewer cap every second while it applies.
+const REMB_VALID_FOR: Duration = Duration::from_secs(3);
 /// A connection lost this long ends the leg (str0m's ICE consent is checked each few seconds).
 pub(crate) const LOST_AFTER: Duration = Duration::from_secs(10);
 /// A leg whose connection is not made this long after the answer ends.
@@ -194,6 +196,7 @@ struct Leg {
     keyframe_requests: u64,
     last_keyframe_request_ms: Option<u64>,
     estimate_bps: Option<u64>,
+    remb_cap: Option<(u64, Instant)>,
     asked_bps: u64,
     asked_at: Instant,
     waiting_key: bool,
@@ -231,6 +234,7 @@ fn run(id: u64, encrypted: bool, rx: Receiver<Msg>, tx: Sender<Msg>) {
         keyframe_requests: 0,
         last_keyframe_request_ms: None,
         estimate_bps: None,
+        remb_cap: None,
         asked_bps: START_BPS,
         asked_at: now,
         waiting_key: true,
@@ -492,6 +496,7 @@ impl Leg {
         loop {
             match self.rtc.poll_output().map_err(|err| err.to_string())? {
                 Output::Timeout(at) => {
+                    self.update_bitrate(now);
                     return Ok(at
                         .saturating_duration_since(now)
                         .clamp(Duration::from_millis(1), Duration::from_millis(100)));
@@ -631,17 +636,30 @@ impl Leg {
                 log::debug!("Screen leg: keyframe asked ({:?})", req.kind);
                 keyframe();
             }
-            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. } | BweKind::Remb { estimate, .. }) => {
-                let bps = estimate.as_u64();
-                self.estimate_bps = Some(bps);
-                if let Some(want) = encoder_bitrate(bps, self.asked_bps, now.duration_since(self.asked_at)) {
-                    log::info!("Screen leg: estimate {bps} bps, the encoder to {want}");
-                    self.asked_bps = want;
-                    self.asked_at = now;
-                    bitrate(want);
-                }
+            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                self.estimate_bps = Some(estimate.as_u64());
+            }
+            Event::EgressBitrateEstimate(BweKind::Remb { estimate, mid }) if self.mid == Some(mid) => {
+                self.remb_cap = Some((estimate.as_u64(), now));
             }
             _ => {}
+        }
+    }
+
+    fn update_bitrate(&mut self, now: Instant) {
+        let cap = self
+            .remb_cap
+            .filter(|(_, at)| now.saturating_duration_since(*at) < REMB_VALID_FOR)
+            .map(|(bps, _)| bps);
+        let since = now.saturating_duration_since(self.asked_at);
+        if let Some(want) = encoder_bitrate(self.estimate_bps, cap, self.asked_bps, since) {
+            log::info!(
+                "Screen leg: uplink estimate {:?} bps, receiver cap {cap:?} bps, encoder target {want} bps",
+                self.estimate_bps
+            );
+            self.asked_bps = want;
+            self.asked_at = now;
+            bitrate(want);
         }
     }
 
@@ -672,11 +690,14 @@ impl Leg {
     }
 }
 
-/// The encoder's new bitrate for an estimate of `estimate` bps, if it is to change: 85 % of the estimate within
-/// [`MIN_BPS`] and [`MAX_BPS`], at most once in [`BITRATE_EVERY`] and on a change of 15 % or more of `current`.
-pub(crate) fn encoder_bitrate(estimate: u64, current: u64, since: Duration) -> Option<u64> {
-    let want = (estimate * 85 / 100).clamp(MIN_BPS, MAX_BPS);
-    let moved = want.abs_diff(current) * 100 / current.max(1) >= 15;
+/// Use 85 % of the uplink estimate within the encoder's bounds and the SFU's cap.
+/// Apply at most once per second, skipping changes under 15 % unless the current rate exceeds the cap.
+pub(crate) fn encoder_bitrate(estimate: Option<u64>, cap: Option<u64>, current: u64, since: Duration) -> Option<u64> {
+    let ceiling = cap.unwrap_or(MAX_BPS).clamp(MIN_BPS, MAX_BPS);
+    let want = estimate
+        .map_or(START_BPS, |bps| bps.saturating_mul(85) / 100)
+        .clamp(MIN_BPS, ceiling);
+    let moved = current > ceiling || want.abs_diff(current) * 100 / current.max(1) >= 15;
     (moved && since >= BITRATE_EVERY).then_some(want)
 }
 

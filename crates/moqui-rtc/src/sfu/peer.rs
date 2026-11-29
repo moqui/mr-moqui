@@ -570,14 +570,31 @@ impl Peer {
     }
 
     /// Re-chooses the layers now and then, as layers are first seen.
-    pub fn tick(&mut self, config: &SfuConfig, now: Instant) {
+    pub fn tick(&mut self, config: &SfuConfig, now: Instant) -> bool {
         if now.saturating_duration_since(self.last_layers) >= LAYER_INTERVAL {
             self.choose_layers(config, now);
+            return true;
         }
+        false
     }
 
     pub fn set_wanted(&mut self, publisher: &str, layer: Option<Layer>) {
         self.wanted.insert(publisher.into(), layer);
+    }
+
+    pub fn wanted_layer(&self, publisher: &str) -> Option<Layer> {
+        self.wanted.get(publisher).copied().unwrap_or(Some(Layer::High))
+    }
+
+    /// A native screen track has one encoding. Ask its encoder to stay within the viewers' budget.
+    pub fn request_screen_bitrate(&mut self, bitrate: Bitrate) {
+        for entry in &self.tracks_in {
+            if entry.track.source() == Source::Screen {
+                if let Some(stream) = self.rtc.direct_api().stream_rx_by_mid(entry.track.mid, None) {
+                    stream.request_remb(bitrate);
+                }
+            }
+        }
     }
 
     pub fn set_source(&mut self, mid: &str, source: Source) {
@@ -616,7 +633,7 @@ impl Peer {
                 MediaKind::Audio => audio += 1,
                 MediaKind::Video if track.source() == Source::Screen => {
                     if self.screen_leg.as_ref() == Some(&track.leg) && !screen_withheld {
-                        if let Some(layer) = self.wanted.get(&track.leg).copied().unwrap_or(Some(Layer::High)) {
+                        if let Some(layer) = self.wanted_layer(&track.leg) {
                             screen_rate = config.layer_kbps[layer.index()];
                         }
                     }
