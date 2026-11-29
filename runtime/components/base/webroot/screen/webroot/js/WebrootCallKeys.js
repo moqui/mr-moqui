@@ -25,7 +25,7 @@
  * - **No downgrade.** Nothing is sent before the first key, and a frame that does not decrypt is dropped, never played.
  * - **Other senders of this page.** The mobile app's screen leg (a leg of this participant on the page's device, with a
  *   key index of its own) is a sender whose frames the app's Rust seals: addSender(legId, deliver) gives it keys of its
- *   own, made and sent to the others with this page's (each rotation, its KID its leg's key index and its own epoch), and
+ *   own, made and sent to the others on each rotation (its KID its leg's key index and its own epoch), and
  *   hands each to deliver({kid, key, useAfterMs}) after the others have it (the first at once, a later one to use a
  *   second on). dropSender(legId) ends it. This page's own device is never sent a key of its own legs.
  *
@@ -191,11 +191,18 @@
             again = false;
             const me = roster.get(state.legId);
             if (!me) return;
+            const activeWorker = worker;
+            const legId = state.legId;
+            const nativeSenders = Array.from(senders);
+            // A new native leg cannot send any frames yet. Send its first key
+            // before rotating a page key that the other devices already have.
+            const firstSenders = state.kid == null ? [] : nativeSenders.filter(([, sender]) => sender.kid == null);
+            for (const [senderLeg, sender] of firstSenders) await rotateSender(senderLeg, sender, me);
+            if (worker !== activeWorker || state.legId !== legId) return;
             const epoch = (state.epoch % (KID_SPAN - 1)) + 1;
             const kid = me.keyIndex * KID_SPAN + epoch;
             const base = root.crypto.getRandomValues(new Uint8Array(16));
             const first = state.kid == null;
-            const legId = state.legId;
             worker.postMessage({ type: "setOwnKey", kid, baseKey: base.buffer.slice(0), use: first });
             const targets = targetsBut(me);
             const content = { callSessionId: state.callSessionId, callLegId: legId, kid, epoch, suite: 4, key: toBase64(base) };
@@ -208,14 +215,17 @@
                 }
             }
             base.fill(0);
-            if (!state.active || state.legId !== legId) return;
+            if (worker !== activeWorker || state.legId !== legId) return;
             state.epoch = epoch;
             state.rotations++;
             state.lastSend = { kid, devices: sent.devices || [], skipped: sent.skipped || [] };
             // the roster's devices this browser has not verified (by emoji or QR, or through their user's cross-signing):
             // the page warns, since a device the server added to a participant would get the keys too
             unverifiedOf(targets).then((list) => { if (state.active && state.legId === legId) state.unverified = list; }, () => null);
-            for (const [senderLeg, s] of senders) await rotateSender(senderLeg, s, me);
+            const sentFirst = new Set(firstSenders.map(([senderLeg]) => senderLeg));
+            for (const [senderLeg, sender] of nativeSenders) {
+                if (!sentFirst.has(senderLeg)) await rotateSender(senderLeg, sender, me);
+            }
             if (first) {
                 state.kid = kid;
                 return;
