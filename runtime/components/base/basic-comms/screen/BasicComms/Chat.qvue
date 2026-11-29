@@ -634,9 +634,17 @@ const messageTemplate = `
                     <img v-if="room.isImage(file)" :src="room.fileUrl(file, true)" :alt="file.fileName" class="rounded-borders cursor-pointer q-mt-xs"
                             style="max-width:min(280px, 100%);max-height:200px" @load="room.imageLoaded()" @click.stop="room.preview(file, item.attachments, item.eventSeq)">
                     <!-- a voice note or other sound plays here (an encrypted room's once decrypted) -->
-                    <div v-else-if="room.isAudio(file)" class="row items-center no-wrap q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
-                        <audio v-if="room.mediaUrl(file)" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"></audio>
-                        <q-btn v-else flat dense no-caps icon="sym_o_play_arrow" class="m-tonal" :label="room.t('Play the voice note')" @click="room.openMedia(file)"></q-btn>
+                    <div v-else-if="room.isAudio(file)" class="column q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
+                        <div class="row items-center no-wrap">
+                            <audio v-if="room.mediaUrl(file)" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"></audio>
+                            <q-btn v-else flat dense no-caps icon="sym_o_play_arrow" class="m-tonal" :label="room.t('Play the voice note')" @click="room.openMedia(file)"></q-btn>
+                            <!-- its text (transcribe#VoiceNote): not in an encrypted room, whose files the server cannot read -->
+                            <q-btn v-if="!(file.sealed || file.encrypted)" flat dense round size="sm" icon="sym_o_subtitles" class="q-ml-xs m-chat-voice-text-btn"
+                                    :loading="!!(room.voiceTexts[file.chatAttachmentId] && room.voiceTexts[file.chatAttachmentId].loading)"
+                                    :aria-label="room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')" @click="room.toggleVoiceText(file)">
+                                <q-tooltip>{{room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')}}</q-tooltip></q-btn>
+                        </div>
+                        <div v-if="room.voiceTextOpen(file)" class="text-body2 q-mt-xs q-px-sm m-chat-voice-text" style="max-width:min(340px, 100%);white-space:pre-wrap">{{room.voiceTexts[file.chatAttachmentId].text}}</div>
                     </div>
                     <q-chip v-else dense square clickable :icon="room.fileIcon(file)" class="m-tonal q-ml-none"
                             @click.stop="room.isVideo(file) ? room.preview(file, item.attachments, item.eventSeq) : room.download(file)">
@@ -2907,7 +2915,7 @@ const chatRoom = {
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
-            swipeKey: null, swipeDx: 0,
+            swipeKey: null, swipeDx: 0, voiceTexts: {},
             threadView: { rootSeq: null, events: [], loading: false }, pinned: { list: [], loading: false },
             boardsPane:{list:[],canCreate:false,loading:false,busy:false,name:""},
             threadsPane: { list: [], loading: false, hasMore: false, mine: false, next: null },
@@ -4732,6 +4740,23 @@ const chatRoom = {
             if (!file) return '';
             if (file.sealed || file.encrypted) return file.blobUrl || '';
             return this.fileUrl(file, true);
+        },
+        // the text of a voice note: asked once (voiceNoteText), then shown and hidden here
+        voiceTextOpen(file) { const v = file && this.voiceTexts[file.chatAttachmentId]; return !!(v && v.open && v.text); },
+        toggleVoiceText(file) {
+            const id = file && file.chatAttachmentId;
+            if (!id) return;
+            const v = this.voiceTexts[id];
+            if (v && v.loading) return;
+            if (v && v.text) { v.open = !v.open; return; }
+            this.voiceTexts[id] = { loading: true, open: false, text: null };
+            this.post('voiceNoteText', { chatAttachmentId: id }).then((json) => {
+                const text = json && json.text ? String(json.text) : '';
+                this.voiceTexts[id] = { loading: false, open: !!text, text: text || null };
+                if (!text) moqui.notifyMessages([{ type: 'warning', message: json && json.reasonCode === 'notConfigured' ? t('Speech to text is not set up here')
+                    : json && json.reasonCode === 'notLocal' ? t('Speech to text here is not on this server: another person\'s voice note does not go to it')
+                    : json && json.reasonCode ? t('The voice note could not be turned into text') : t('The voice note has no words') }]);
+            }, () => { this.voiceTexts[id] = { loading: false, open: false, text: null }; });
         },
         // an encrypted room's file decrypted for its player or the viewer (nothing to do for a plain room's)
         openMedia(file) {
