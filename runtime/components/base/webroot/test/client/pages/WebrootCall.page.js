@@ -747,15 +747,19 @@ test("an encrypted call's native share: the app gets the screen leg's own keys a
     const sends = [], delivered = [];
     moqui.crypto = {onToDevice: () => () => {}, devicesOf: async () => [],
         sendToDevices: async (targets, type, content) => { sends.push({targets, type, content}); return {sent: 1, devices: targets}; }};
-    const roster = (bobGeneration) => ({callSessionId:"EK", status:"active", participants:[
+    const roster = (bobGeneration, screen = true) => ({callSessionId:"EK", status:"active", participants:[
         {userId:"ann", legs:[{callLegId:"ME", status:"answered", deviceId:"DA", keyIndex:1, keyGeneration:1},
-            {callLegId:"SCR", status:"answered", type:"screen", deviceId:"DA", keyIndex:3, keyGeneration:1}]},
+            ...(screen ? [{callLegId:"SCR", status:"answered", type:"screen", deviceId:"DA", keyIndex:3, keyGeneration:1}] : [])]},
         {userId:"bob", legs:[{callLegId:"BOB", status:"answered", deviceId:"DB", keyIndex:2, keyGeneration:bobGeneration}]}]});
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     try {
         keys.begin("EK", "ME");
+        keys.onView(roster(1, false));
+        await keys.rotate();
+        sends.length = 0;
         keys.onView(roster(1));
         await keys.addSender("SCR", async (k) => { delivered.push({...k, at: sends.length}); });
+        assert.equal(sends[0].content.callLegId, "SCR", "send the first screen key before replacing the existing page key");
         await wait(300);
         await keys.rotate();
         const own = sends.filter((s) => s.content.callLegId === "ME"), screen = sends.filter((s) => s.content.callLegId === "SCR");
