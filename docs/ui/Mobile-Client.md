@@ -23,6 +23,11 @@ own `/qapps`), never both:
   while a navigation is under way. A switch, sign-in or sign-out closes the server's pages before the current account
   changes. A socket whose account was read before the page's sockets were closed (a load, a switch) is refused as it
   starts, so none outlives its page.
+- **Account changes clear the shared origin.** The app waits for the shell to replace the old document before
+  clearing app-origin storage. It blocks server pages until cleanup finishes (SEC-CLI-81).
+  Current WebViews use AndroidX site-data deletion. Older WebViews use a native-served document to clear Local
+  Storage, IndexedDB, Cache Storage and service worker registrations. The app records the storage owner after cleanup
+  so it can retry an interrupted switch at startup.
 - **The bundled comms screens** (Chat, Mail, Compose, Calls, My devices) are the shell's, as on the desktop; an encrypted
   room in a server page offers Open in Chat, which shows it in the shell (`open_in_shell`). The app's crypto device is
   made when Chat opens; on a new phone an encrypted room says Set up this device until the key backup is restored with
@@ -789,6 +794,11 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   adb install -r -g app/build/outputs/apk/androidTest/universal/debug/app-universal-debug-androidTest.apk
   adb shell am instrument -w org.moqui.mobile.test/androidx.test.runner.AndroidJUnitRunner   # all; -e class one
   ```
+- `PageStorageTest` registers a fixture service worker and checks all four storage types on a disposable installation.
+  On 2026-11-29, a Pixel 2 XL with Android 11 and WebView 98 passed that test and the account-switch walk.
+  The fixture server received `same-origin` for the main document and its fetch. It received `cross-site` for the
+  cross-origin frame's GET.
+  [Row 109 evidence](https://github.com/moqui/mr-moqui/tree/evidence/2026-11-29-row109-sol-e/android-checks/2026-11-29-row109-sol-e)
 - `scripts/android-smoke.sh`: on the emulator when asked (not in `./moq test-all`): install, start, the shell's ready
   line in logcat, a screenshot, a notification tap another app makes up (`am start` with the plugin's extras) refused
   with no page opened, the frame check, then back out and start again. With a release APK

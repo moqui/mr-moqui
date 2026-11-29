@@ -664,12 +664,22 @@ pub(crate) fn media_session(action: &str, json: &str) -> Result<(), String> {
     })
 }
 
-/// Clear the server pages' origin's storage (`PageStorage.clear`), at a switch of the current account or its sign-out
-/// (SEC-CLI-81).
-pub(crate) fn clear_page_storage() -> Result<(), String> {
+/// Prepare the shared origin before handing the next shell its nonce (SEC-CLI-81).
+pub(crate) fn prepare_page_storage(account: &str, generation: u64) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.PageStorage"))?;
-        env.call_static_method(&class, jni_str!("clear"), jni_sig!("()V"), &[])?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            &class,
+            jni_str!("prepare"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;ZJ)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Bool(generation != 0),
+                JValue::Long(generation as i64),
+            ],
+        )?;
         Ok(())
     })
 }

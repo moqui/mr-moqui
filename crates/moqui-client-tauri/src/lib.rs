@@ -146,10 +146,8 @@ pub trait ShellHost: Send + Sync {
         let _ = account;
     }
 
-    /// The server's pages of the account they showed are closed, and the next ones may be another account's: the
-    /// current account changed, or it signed out. The mobile app, whose one origin every account's server pages share,
-    /// clears that origin's storage, so one account's pages leave nothing for another's (plans/archive/Security-Review-Medium.md
-    /// SEC-CLI-81). The desktop gives each account's app windows a browser profile of their own, and does nothing here.
+    /// The current account is changing or signing out. The mobile app blocks the shared server-page origin
+    /// until its storage has been cleared (SEC-CLI-81). Desktop windows have separate browser profiles.
     fn clear_page_storage(&self) {}
 
     /// Start the download of `revision` of an account's offline map package, queued already
