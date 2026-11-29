@@ -835,9 +835,10 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   browsers, the push, the extension, a member taken out) is `./moq accept tools --spec LocationShareWalk`. Needs the
   debug APK, a `./moq build` binary (or `MOQUI_WALK_PACKAGE=debug`) and python3's websocket-client; the server's log is
   `target/location-walk/server.log`.
-- `scripts/android-screen-share.py`: the acceptance walk of the native screen share, on the emulator when asked (not in
-  `./moq test-all` or `accept-all`). With the fixture `CallClientFixtures` served and the app and a Chromium profile
-  signed in as its two users ([the runbook](../../scripts/android-screen-share.md)), it drives both over their DevTools
+- `scripts/android-screen-share.sh` (+ `.py`): the acceptance walk of the native screen share, on the emulator when
+  asked (not in `./moq test-all` or `accept-all`). The `.sh` serves the fixture `CallClientFixtures` with call media
+  on, installs the debug APK with its data cleared, starts a Chromium with fake media devices, and signs the app and
+  Chromium in as its two users ([the runbook](../../scripts/android-screen-share.md)). The `.py` drives both over their DevTools
   sockets: a call, the share with consent through `appops`, fresh decoded frames of that screen leg in Chromium in
   portrait and landscape, Stop, a leave while sharing, then the same share in an encrypted (SFrame) call. It restores
   the emulator's `PROJECT_MEDIA` mode and rotation on exit. Needs a WebView and Chromium with `RTCRtpScriptTransform`

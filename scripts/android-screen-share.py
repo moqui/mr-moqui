@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import time
 import urllib.request
 
 from android_screen_receiver import Page, check_frames
@@ -16,6 +17,9 @@ from android_screen_receiver import Page, check_frames
 APP = "org.moqui.mobile"
 CALLER = "Calls Client C"
 CALLEE = "Calls Client B"
+# The CallClientFixtures users: Android signs in as the callee, Chromium as the caller
+CALLEE_USERNAME = "calls.client.b"
+CALLER_USERNAME = "calls.client.c"
 
 
 def adb(serial, *args):
@@ -58,6 +62,63 @@ def device_screenshot(serial, path):
     if not shot.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("The device screenshot must be a PNG")
     path.write_bytes(shot)
+
+
+def poll(port, origin, condition, description, timeout=60):
+    """Evaluate condition on the one page at origin until it is truthy. Find the page again each time, because a sign-in
+    or a navigation loads it again."""
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        page = None
+        try:
+            page = page_at(port, origin)
+            last = page.evaluate(condition)
+            if last:
+                return last
+        except Exception as error:  # the page is not there yet, or it loads again
+            last = str(error)
+        finally:
+            if page is not None:
+                page.close()
+        time.sleep(0.5)
+    raise RuntimeError(f"Timed out: {description} (last: {last})")
+
+
+def sign_in(args):
+    """Sign the app in as the callee with the shell's moquiDesktop.signIn, and Chromium in as the caller with the Login
+    screen's login transition. Then wait until both call stores know their user."""
+    say(f"Sign Android in as {CALLEE_USERNAME} at {args.app_server}")
+    poll(args.app_devtools, args.app_origin,
+         "!!(window.moquiDesktop?.signIn && document.querySelector('.m-shell-sign-in, .q-layout'))",
+         "the shell's sign-in bridge")
+    account = {"server": args.app_server, "username": CALLEE_USERNAME, "password": args.password,
+               "deviceMode": "personal"}
+    phone = page_at(args.app_devtools, args.app_origin)
+    try:
+        signed = phone.evaluate(f"""moquiDesktop.signIn({json.dumps(account)}).then(
+            () => 'ok', error => 'error: ' + (error?.message || error))""")
+    except Exception as error:  # the shell can load again before the promise settles; the poll below checks it
+        signed = f"unknown: {error}"
+    finally:
+        phone.close()
+    if signed.startswith("error"):
+        raise RuntimeError(f"Android sign-in as {CALLEE_USERNAME}: {signed}")
+
+    say(f"Sign Chromium in as {CALLER_USERNAME}")
+    poll(args.browser_devtools, args.browser_origin, "document.readyState === 'complete'", "the Chromium page loaded")
+    form = {"username": CALLER_USERNAME, "password": args.password}
+    browser = page_at(args.browser_devtools, args.browser_origin)
+    try:
+        browser.evaluate(f"""fetch('/Login/login', {{method: 'POST', body: new URLSearchParams({json.dumps(form)})}})
+            .then(response => response.status)""")
+        browser.command("Page.navigate", url=args.browser_origin + "/qapps/BasicComms/Calls")
+    finally:
+        browser.close()
+
+    for label, port, origin in (("Android", args.app_devtools, args.app_origin),
+                                ("Chromium", args.browser_devtools, args.browser_origin)):
+        poll(port, origin, "!!window.moqui?.call?.me", f"{label} signed in, with its call store")
 
 
 class Walk:
@@ -180,16 +241,25 @@ def main():
     parser.add_argument("--app-origin", default="http://moqui-shell.localhost")
     parser.add_argument("--browser-origin", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sign-in", action="store_true",
+                        help="sign the app and Chromium in as the two fixture users first (needs --password)")
+    parser.add_argument("--app-server", help="the server URL the app signs in to (default: --browser-origin)")
+    parser.add_argument("--password", help="the fixture users' password, for --sign-in")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("This walk requires an Android emulator")
     if not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1):\d+", args.browser_origin):
         parser.error("Use a loopback browser origin for the disposable fixture")
+    if args.sign_in and not args.password:
+        parser.error("--sign-in needs --password")
+    args.app_server = args.app_server or args.browser_origin
     args.out.mkdir(parents=True)
     phone = browser = None
     consent = False
     rotation = None
     try:
+        if args.sign_in:
+            sign_in(args)
         phone = page_at(args.app_devtools, args.app_origin)
         browser = page_at(args.browser_devtools, args.browser_origin)
         for label, page in (("Android", phone), ("Chromium", browser)):
