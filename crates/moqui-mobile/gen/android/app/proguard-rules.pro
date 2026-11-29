@@ -73,6 +73,7 @@
 # RustWebChromeClient, crates/moqui-mobile/patches; SEC-CLI-119)
 -keep class org.moqui.mobile.RustWebChromeClient {
     public static void pageServer(java.lang.String);
+    public static void fullscreenOrientation(java.lang.String);
 }
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }
