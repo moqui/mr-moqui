@@ -603,7 +603,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="versionNum" type="number-integer"><description>The skill version that ran</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
-        <index name="AGENT_SKUSE_SKILL"><index-field name="skillId"/><index-field name="usedDate"/></index>
+        <index name="AGENT_SKUSE_SKDATE"><index-field name="skillId"/><index-field name="usedDate"/></index>
         <index name="AGENT_SKUSE_RUN"><index-field name="runId"/></index>
         <index name="AGENT_SKUSE_CONV"><index-field name="conversationId"/></index>
     </entity>
