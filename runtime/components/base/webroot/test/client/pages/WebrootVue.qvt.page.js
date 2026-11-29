@@ -299,6 +299,15 @@ test("loadComponent picks the handler from X-Moqui-Qvt and caches by Cache-Contr
     assert.equal(sfc.template, "<b>{{n}}</b>");
     assert.equal(sfc.data().n, 2);
     assert.equal(requests[2], "/apps/C.qvue");
+    // a no-store .qvue is asked for again; one the server says is server-static (X-Moqui-Server-Static) is kept in the page
+    await load({ path: "/apps/C", renderModes: ["qvue"] });
+    assert.equal(requests.length, 4);
+    const sfcText = "<template><b/></template><script>module.exports = { mqFollowsParameters: true }</script>";
+    moqui.request = (url) => { requests.push(url); return answer(sfcText, { "Cache-Control": "private, no-store", "X-Moqui-Server-Static": "true" }); };
+    const kept = await load({ path: "/apps/D", renderModes: ["qvue"], search: "thread=1" });
+    assert.equal(kept.mqFollowsParameters, true);
+    assert.equal(await load({ path: "/apps/D", renderModes: ["qvue"], search: "thread=2" }), kept);
+    assert.equal(requests.length, 5);
     // the handler of a server-static template is installed (qvt.static tests run it), and a handler can be replaced
     assert.equal(typeof moqui.qvtHandlers["static-template"], "function");
     moqui.qvtHandlers["static-template"] = (text) => ({ template: "static:" + text });

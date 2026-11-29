@@ -12416,11 +12416,14 @@
               }, null, 8, ["type"]))
             }
         } },
-        "m-subscreens-active": { hash: "49acb545", make: function (Vue) {
+        "m-subscreens-active": { hash: "7ff40e7b", make: function (Vue) {
             const { resolveDynamicComponent: _resolveDynamicComponent, openBlock: _openBlock, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
-              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.activeComponent), { style: {"height":"100%","width":"100%"} }))
+              return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.activeComponent), {
+                key: _ctx.useKey,
+                style: {"height":"100%","width":"100%"}
+              }))
             }
         } },
         "m-subscreens-menu": { hash: "7c3c0f81", make: function (Vue) {

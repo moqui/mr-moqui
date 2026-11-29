@@ -5876,6 +5876,8 @@ module.exports = {
             return out;
         }
     },
+    // it follows its parameters (the watch below), so the shell keeps it mounted when only they change
+    mqFollowsParameters: true,
     watch: {
         // a request from another of my devices: its name and when it was added, read once (moqui.crypto.setupStatus)
         ownRequests(list) {

@@ -98,7 +98,14 @@ screen) with the extra path and query, and gives `callback` a component. It retu
   `m-script` and `m-stylesheet`; `static-template` is the script of a server-static screen (below). A handler may return a promise.
 - A response with `Cache-Control: max-age` is kept by screen path in `moqui.componentCache` (50 entries). A merged response says
   `private, no-store` and is never kept. For a static template the cache holds the means to make a component, and each use makes its own, since
-  each use fetches its own data.
+  each use fetches its own data. A `.qvue` or `.qjs` of a screen that says `server-static` for its mode is the same for everyone, and the
+  server says so with `X-Moqui-Server-Static: true`; the client keeps it too, though a signed-in user's answer stays `private, no-store` for
+  HTTP (a `.qjs` without its own template is not kept: its template is the screen's qvt).
+- **A new query on the same path.** `m-subscreens-active` keeps a level whose path and query did not change. When only the query of the
+  target changes, a cached component that sets `mqFollowsParameters: true` stays mounted, and its watch of `$root.currentParameters` applies
+  the new query (Comms' Mail and Chat open a thread or a room this way, without drawing the screen again); any other is made again, a new
+  instance from the cached component with no request for it, as a server-static template's new use is. A `.qvue` that follows its parameters
+  sets it beside that watch.
 - **The best client mode.** A URL with no extension and no `renderModes` (what `m-dynamic-container` and `m-dynamic-dialog` load: a tray tab,
   the quick-create dialog, a record panel, a screen's own container) is asked for as `.qvt` with `X-Moqui-Client-Modes: qvue,qjs`; the server
   renders the first of those the target screen names in its `render-modes` instead, and says which in `X-Moqui-Qvt` (`qvue`, `qjs`), as the

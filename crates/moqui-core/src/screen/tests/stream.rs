@@ -169,6 +169,32 @@ fn a_page_under_the_threshold_is_sent_whole_and_the_sink_gets_nothing() {
 }
 
 #[test]
+fn a_client_component_past_the_threshold_is_sent_whole_with_its_headers() {
+    let world = World::open(SMALL_THRESHOLD);
+    world.user("ann", None);
+    let big = "<p>row</p>".repeat(400);
+    let screen = format!(
+        r#"<screen require-authentication="false" render-modes="html,qvue" server-static="qvue">
+    <widgets><render-mode><text type="qvue" template="false"><![CDATA[<template><div>{big}</div></template>
+<script>module.exports = {{}}</script>]]></text></render-mode></widgets></screen>"#
+    );
+    let root = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
+    let site = Site::new("qvue", root, &[("Site/Big.xml", &screen)]);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let sink = Box::new(Sink(Arc::clone(&seen)));
+    let mut signed_in = request("GET", "/Big.qvue");
+    signed_in.set_header("authorization", super::basic("ann"));
+    let page = serve_at_to(&world.factory, signed_in, &site.root, Some(sink));
+    let text = page.body_text();
+    assert_eq!(page.status, 200, "{text}");
+    assert!(text.len() > 4000 && text.contains("<script>"), "{text}");
+    // the client makes the component from the whole text, and is told it may keep it in the page
+    assert_eq!(page.header("X-Moqui-Server-Static"), Some("true"));
+    let seen = seen.lock().unwrap();
+    assert!(seen.head.is_none() && seen.body.is_empty() && !seen.finished);
+}
+
+#[test]
 fn a_failure_after_the_head_writes_where_it_stopped_and_ends_the_body_abnormally() {
     let world = World::open(SMALL_THRESHOLD);
     let screen = rows_screen(400, true);

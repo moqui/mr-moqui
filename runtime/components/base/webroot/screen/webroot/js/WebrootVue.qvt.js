@@ -889,6 +889,9 @@
             }
             const cacheControl = result.headers.get("Cache-Control") || "";
             const cacheable = cacheControl.indexOf("max-age") >= 0;
+            // a .qvue or .qjs of a screen that says server-static for its mode is the same for everyone: kept in the page
+            // although the HTTP answer to a signed-in user is no-store (X-Moqui-Server-Static)
+            const staticComponent = result.headers.get("X-Moqui-Server-Static") === "true";
             // the mode the server chose for a .qvt request that named the client modes
             const answered = negotiate ? result.headers.get("X-Moqui-Qvt") : null;
             if (answered === vueExt || answered === jsExt) kind = answered;
@@ -907,10 +910,11 @@
                 return;
             }
             if (kind === vueExt) {
-                done(markRaw(moqui.parseVue(text, addStyle)), cacheable);
+                done(markRaw(moqui.parseVue(text, addStyle)), cacheable || staticComponent);
             } else if (kind === jsExt || text.slice(0, 7) === "define(") {
                 const comp = markRaw(moqui.evalComponentJs(text));
-                if (comp.template) done(comp, cacheable);
+                // a companion without its template takes the screen's qvt, which may be a merge for this request
+                if (comp.template) done(comp, cacheable || staticComponent);
                 else {
                     // the companion has the script and the template is the qvt of the same screen
                     const qvtUrl = (path.slice(-jsExt.length - 1) === "." + jsExt ? path.slice(0, -jsExt.length - 1) : path) + "." + qvtExt;
@@ -5463,8 +5467,9 @@
 
     component("m-subscreens-active", {
         name: "mSubscreensActive",
-        data() { return { activeComponent: moqui.EmptyComponent, pathIndex: -1, pathName: null, searchUsed: null }; },
-        template: '<component :is="activeComponent" style="height:100%;width:100%;"></component>',
+        // useKey changes with each load, so a cached component given again for new parameters is a new instance
+        data() { return { activeComponent: moqui.EmptyComponent, useKey: 0, pathIndex: -1, pathName: null, searchUsed: null }; },
+        template: '<component :is="activeComponent" :key="useKey" style="height:100%;width:100%;"></component>',
         methods: {
             // a method and not a watch on pathName, so that it runs when the path is the same and the screen is not static
             loadActive() {
@@ -5478,7 +5483,8 @@
                 // find on the same path makes a new use. The screens above the target keep theirs.
                 const isTarget = pathIndex === curPathList.length - 1;
                 const searchNow = isTarget ? rootVm_.currentSearch || "" : "";
-                const searchChanged = (this.searchUsed !== null && this.searchUsed !== searchNow) || (isTarget && rootVm_.reloadTarget === true);
+                const reloading = isTarget && rootVm_.reloadTarget === true;
+                const searchChanged = (this.searchUsed !== null && this.searchUsed !== searchNow) || reloading;
                 if (isTarget) rootVm_.reloadTarget = false;
                 this.searchUsed = searchNow;
                 if (!newPath || newPath.length === 0) {
@@ -5487,8 +5493,13 @@
                 }
                 const fullPath = rootVm_.basePath + "/" + curPathList.slice(0, pathIndex + 1).join("/");
                 if (!pathChanged && !searchChanged && moqui.componentCache.containsKey(fullPath)) return false;
-                // A cached custom component observes its new parameters itself. Reusing it does not remount its child placeholders.
-                if (!pathChanged && moqui.componentCache.get(fullPath) === this.activeComponent) return false;
+                // A cached component that says it follows its parameters (mqFollowsParameters: a .qvue that watches
+                // $root.currentParameters) stays mounted for new ones, and so do its child placeholders; any other is made
+                // again from the cache, a new instance that reads the new parameters. A bundled screen is kept as a cached one.
+                // The same URL again (reloadTarget) is a reload, a new instance either way.
+                const active = this.activeComponent;
+                if (!pathChanged && !reloading && active && active.mqFollowsParameters === true &&
+                    (moqui.componentCache.get(fullPath) === active || moqui.bundledComponent(fullPath) === active)) return false;
                 const urlInfo = { path: fullPath };
                 if (pathIndex === curPathList.length - 1) {
                     const extra = rootVm_.extraPathList;
@@ -5505,6 +5516,7 @@
                 rootVm_.currentLoadRequest = moqui.loadComponent(urlInfo, (comp) => {
                     rootVm_.currentLoadRequest = null;
                     this.activeComponent = comp;
+                    this.useKey++;
                     rootVm_.loading--;
                 });
                 return true;
