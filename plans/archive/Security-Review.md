@@ -103,8 +103,8 @@ action. Medium, needs a signed-in victim's click, an administrator's mistake, or
 Info, worth writing down. A reviewer's severity is kept unless a second check changed it.
 
 The reports, the briefs the reviewers and writers worked from, the prompts each slice was given, and the script
-that builds this document are in `plans/security-review-evidence/`, which is not in the repository's history
-(`.gitignore`): a working record on the machine that ran the review.
+that builds this document are in [mr-moqui-info, `security-review/`](https://github.com/moqui/mr-moqui-info/tree/master/security-review),
+not in this repository's history.
 
 ## The findings that matter most
 
@@ -602,7 +602,7 @@ Checked by a reviewer and reported as holding (none read a second time unless a 
 
 ### Web authentication and controls
 
-Map file: [Attack-Surface-Web.md](../../docs/security/Attack-Surface-Web.md). Reviewer report: `security-review-evidence/slice-1.md` (and `slice-1b.md` where the slice was continued).
+Map file: [Attack-Surface-Web.md](../../docs/security/Attack-Surface-Web.md). Reviewer report: [slice-1.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-1.md) (and `slice-1b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -636,7 +636,7 @@ Map file: [Attack-Surface-Web.md](../../docs/security/Attack-Surface-Web.md). Re
 
 ### Routes, screens and REST
 
-Map file: [Attack-Surface-Routes.md](../../docs/security/Attack-Surface-Routes.md). Reviewer report: `security-review-evidence/slice-2.md` (and `slice-2b.md` where the slice was continued).
+Map file: [Attack-Surface-Routes.md](../../docs/security/Attack-Surface-Routes.md). Reviewer report: [slice-2.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-2.md) (and `slice-2b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -673,7 +673,7 @@ Map file: [Attack-Surface-Routes.md](../../docs/security/Attack-Surface-Routes.m
 
 ### Administration, identity and sign-in
 
-Map file: [Attack-Surface-Admin.md](../../docs/security/Attack-Surface-Admin.md). Reviewer report: `security-review-evidence/slice-3.md` (and `slice-3b.md` where the slice was continued).
+Map file: [Attack-Surface-Admin.md](../../docs/security/Attack-Surface-Admin.md). Reviewer report: [slice-3.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-3.md) (and `slice-3b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -704,7 +704,7 @@ Map file: [Attack-Surface-Admin.md](../../docs/security/Attack-Surface-Admin.md)
 
 ### Tools, System, Monitor and Dashboards
 
-Map file: [Attack-Surface-Tools.md](../../docs/security/Attack-Surface-Tools.md). Reviewer report: `security-review-evidence/slice-4.md` (and `slice-4b.md` where the slice was continued).
+Map file: [Attack-Surface-Tools.md](../../docs/security/Attack-Surface-Tools.md). Reviewer report: [slice-4.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-4.md) (and `slice-4b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -768,7 +768,7 @@ Map file: [Attack-Surface-Tools.md](../../docs/security/Attack-Surface-Tools.md)
 
 ### LLM, A2A, MCP and Assist
 
-Map file: [Attack-Surface-AI.md](../../docs/security/Attack-Surface-AI.md). Reviewer report: `security-review-evidence/slice-5.md` (and `slice-5b.md` where the slice was continued).
+Map file: [Attack-Surface-AI.md](../../docs/security/Attack-Surface-AI.md). Reviewer report: [slice-5.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-5.md) (and `slice-5b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -810,7 +810,7 @@ Map file: [Attack-Surface-AI.md](../../docs/security/Attack-Surface-AI.md). Revi
 
 ### Git hosting and pipelines
 
-Map file: [Attack-Surface-Git.md](../../docs/security/Attack-Surface-Git.md). Reviewer report: `security-review-evidence/slice-6.md` (and `slice-6b.md` where the slice was continued).
+Map file: [Attack-Surface-Git.md](../../docs/security/Attack-Surface-Git.md). Reviewer report: [slice-6.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-6.md) (and `slice-6b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -856,7 +856,7 @@ Map file: [Attack-Surface-Git.md](../../docs/security/Attack-Surface-Git.md). Re
 
 ### Mail
 
-Map file: [Attack-Surface-Mail.md](../../docs/security/Attack-Surface-Mail.md). Reviewer report: `security-review-evidence/slice-7.md` (and `slice-7b.md` where the slice was continued).
+Map file: [Attack-Surface-Mail.md](../../docs/security/Attack-Surface-Mail.md). Reviewer report: [slice-7.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-7.md) (and `slice-7b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -899,7 +899,7 @@ Map file: [Attack-Surface-Mail.md](../../docs/security/Attack-Surface-Mail.md). 
 
 ### Files, DAV, SSH and the terminal
 
-Map file: [Attack-Surface-Files.md](../../docs/security/Attack-Surface-Files.md). Reviewer report: `security-review-evidence/slice-8.md` (and `slice-8b.md` where the slice was continued).
+Map file: [Attack-Surface-Files.md](../../docs/security/Attack-Surface-Files.md). Reviewer report: [slice-8.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-8.md) (and `slice-8b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -945,7 +945,7 @@ Map file: [Attack-Surface-Files.md](../../docs/security/Attack-Surface-Files.md)
 
 ### Calls, chat and messaging
 
-Map file: [Attack-Surface-Comms.md](../../docs/security/Attack-Surface-Comms.md). Reviewer report: `security-review-evidence/slice-9.md` (and `slice-9b.md` where the slice was continued).
+Map file: [Attack-Surface-Comms.md](../../docs/security/Attack-Surface-Comms.md). Reviewer report: [slice-9.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-9.md) (and `slice-9b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1003,7 +1003,7 @@ Map file: [Attack-Surface-Comms.md](../../docs/security/Attack-Surface-Comms.md)
 
 ### Cluster and edge node
 
-Map file: [Attack-Surface-Cluster-Edge.md](../../docs/security/Attack-Surface-Cluster-Edge.md). Reviewer report: `security-review-evidence/slice-10.md` (and `slice-10b.md` where the slice was continued).
+Map file: [Attack-Surface-Cluster-Edge.md](../../docs/security/Attack-Surface-Cluster-Edge.md). Reviewer report: [slice-10.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-10.md) (and `slice-10b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1032,7 +1032,7 @@ Map file: [Attack-Surface-Cluster-Edge.md](../../docs/security/Attack-Surface-Cl
 
 ### Data layer and stored secrets
 
-Map file: [Attack-Surface-Data.md](../../docs/security/Attack-Surface-Data.md). Reviewer report: `security-review-evidence/slice-12.md` (and `slice-12b.md` where the slice was continued).
+Map file: [Attack-Surface-Data.md](../../docs/security/Attack-Surface-Data.md). Reviewer report: [slice-12.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-12.md) (and `slice-12b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1070,7 +1070,7 @@ Map file: [Attack-Surface-Data.md](../../docs/security/Attack-Surface-Data.md). 
 
 ### PASS frontend (mr-pass)
 
-Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md). Reviewer report: `security-review-evidence/slice-14.md` (and `slice-14b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md). Reviewer report: [slice-14.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-14.md) (and `slice-14b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1096,7 +1096,7 @@ Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/d
 
 ### PASS authority and public accounts
 
-Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md). Reviewer report: `security-review-evidence/slice-15.md` (and `slice-15b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md). Reviewer report: [slice-15.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-15.md) (and `slice-15b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1117,7 +1117,7 @@ Map file: [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/d
 
 ### PASS application services (Mantle)
 
-Map file: [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md). Reviewer report: `security-review-evidence/slice-16.md` (and `slice-16b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md). Reviewer report: [slice-16.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-16.md) (and `slice-16b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1167,7 +1167,7 @@ Map file: [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/
 
 ### Forum and Smithy
 
-Map file: [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md). Reviewer report: `security-review-evidence/slice-17.md` (and `slice-17b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md). Reviewer report: [slice-17.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-17.md) (and `slice-17b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1215,7 +1215,7 @@ Map file: [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/ad
 
 ### BOSS access model; Admin, Commons, People, Accounting
 
-Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md). Reviewer report: `security-review-evidence/slice-18.md` (and `slice-18b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md). Reviewer report: [slice-18.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-18.md) (and `slice-18b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1297,7 +1297,7 @@ Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/d
 
 ### BOSS business apps and the Mantle REST root
 
-Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md). Reviewer report: `security-review-evidence/slice-19.md` (and `slice-19b.md` where the slice was continued).
+Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md). Reviewer report: [slice-19.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-19.md) (and `slice-19b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1374,7 +1374,7 @@ Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/d
 
 ### Clients
 
-Map file: [Attack-Surface-Clients.md](../../docs/security/Attack-Surface-Clients.md). Reviewer report: `security-review-evidence/slice-11.md` (and `slice-11b.md` where the slice was continued).
+Map file: [Attack-Surface-Clients.md](../../docs/security/Attack-Surface-Clients.md). Reviewer report: [slice-11.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-11.md) (and `slice-11b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1439,7 +1439,7 @@ Map file: [Attack-Surface-Clients.md](../../docs/security/Attack-Surface-Clients
 
 ### Script engine, templates and parsers
 
-Map file: [Attack-Surface-Scripts.md](../../docs/security/Attack-Surface-Scripts.md). Reviewer report: `security-review-evidence/slice-13.md` (and `slice-13b.md` where the slice was continued).
+Map file: [Attack-Surface-Scripts.md](../../docs/security/Attack-Surface-Scripts.md). Reviewer report: [slice-13.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-13.md) (and `slice-13b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1471,7 +1471,7 @@ Map file: [Attack-Surface-Scripts.md](../../docs/security/Attack-Surface-Scripts
 
 ### Outbound requests, processes and packaging
 
-Map file: [Attack-Surface-Outbound.md](../../docs/security/Attack-Surface-Outbound.md). Reviewer report: `security-review-evidence/slice-21.md` (and `slice-21b.md` where the slice was continued).
+Map file: [Attack-Surface-Outbound.md](../../docs/security/Attack-Surface-Outbound.md). Reviewer report: [slice-21.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-21.md) (and `slice-21b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -1505,7 +1505,7 @@ Map file: [Attack-Surface-Outbound.md](../../docs/security/Attack-Surface-Outbou
 
 ### Development tools
 
-Map file: [Attack-Surface-Dev.md](../../docs/security/Attack-Surface-Dev.md). Reviewer report: `security-review-evidence/slice-22.md` (and `slice-22b.md` where the slice was continued).
+Map file: [Attack-Surface-Dev.md](../../docs/security/Attack-Surface-Dev.md). Reviewer report: [slice-22.md](https://github.com/moqui/mr-moqui-info/blob/master/security-review/slice-22.md) (and `slice-22b.md` where the slice was continued).
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
