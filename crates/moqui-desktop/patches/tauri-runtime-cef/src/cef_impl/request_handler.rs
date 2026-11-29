@@ -308,6 +308,19 @@ wrap_with_args! {
   }
 }
 
+// MR Moqui patch: the first byte of the range a 206 response's Content-Range names (`bytes 297-408/409`).
+fn served_start(headers: &HeaderMap) -> Option<i64> {
+  headers
+    .get(http::header::CONTENT_RANGE)?
+    .to_str()
+    .ok()?
+    .strip_prefix("bytes ")?
+    .split_once('-')?
+    .0
+    .parse()
+    .ok()
+}
+
 wrap_with_args! {
   wrap_resource_handler => WebResourceHandlerArgs;
 
@@ -442,6 +455,31 @@ wrap_with_args! {
       }
     }
 
+    // MR Moqui patch: the protocol handler already read this slice. CEF asks to
+    // skip the requested offset before reading; advancing the cursor again would
+    // discard bytes from the slice. Only acknowledge the offset actually served.
+    fn skip(
+      &self,
+      bytes_to_skip: i64,
+      bytes_skipped: Option<&mut i64>,
+      _callback: Option<&mut ResourceSkipCallback>,
+    ) -> ::std::os::raw::c_int {
+      let response = self.response.borrow();
+      let served = response.as_ref().is_some_and(|response| {
+        response.status() == http::StatusCode::PARTIAL_CONTENT
+          && served_start(response.headers()) == Some(bytes_to_skip)
+      });
+      let Some(skipped) = bytes_skipped else { return 0 };
+      if served {
+        *skipped = bytes_to_skip;
+        1
+      } else {
+        // CEF's contract for a failed skip: a negative count (ERR_FAILED) and false
+        *skipped = -2;
+        0
+      }
+    }
+
     fn read(
       &self,
       data_out: *mut u8,
@@ -507,7 +545,16 @@ wrap_with_args! {
       response.set_mime_type(Some(&mime_type.into()));
 
       if let Some(length) = response_length {
-        *length = -1;
+        // Supply the slice length for an open-ended range. CEF supplies its own length
+        // when the Range header has an explicit end.
+        *length = if response_data.status() == http::StatusCode::PARTIAL_CONTENT {
+          response_data.headers().get(http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(-1)
+        } else {
+          -1
+        };
       }
 
       if let Some(redirect_url) = redirect_url {
@@ -706,5 +753,20 @@ mod termination_tests {
     ] {
       assert_eq!(termination_reason(status), expected);
     }
+  }
+}
+
+#[cfg(test)]
+mod served_start_tests {
+  use super::*;
+
+  #[test]
+  fn the_start_is_read_from_a_content_range() {
+    let mut headers = HeaderMap::new();
+    assert_eq!(served_start(&headers), None);
+    headers.insert(http::header::CONTENT_RANGE, "bytes 297-408/409".parse().unwrap());
+    assert_eq!(served_start(&headers), Some(297));
+    headers.insert(http::header::CONTENT_RANGE, "bytes */409".parse().unwrap());
+    assert_eq!(served_start(&headers), None);
   }
 }

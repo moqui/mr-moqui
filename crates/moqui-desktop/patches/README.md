@@ -14,3 +14,10 @@ the page asks for the one picked by its desktop media id (`getUserMedia` with `c
   handler answers `Allow`, is granted. Any other desktop request keeps the published behavior: Chromium's picker under
   Chrome style, refused under Alloy style.
 - `src/lib.rs`, `src/cef_impl/client/mod.rs`: the function exported.
+
+Offline Maps reads a packaged PMTiles archive by ranges through the app's protocol handler, which answers each with the
+slice alone (206). CEF then asks the resource handler to skip to the range's start, which the published handler refused,
+and for an open-ended range it was told no length.
+
+- `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
+  fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
