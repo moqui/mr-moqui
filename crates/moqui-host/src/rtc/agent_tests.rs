@@ -4,7 +4,13 @@ use super::*;
 fn endpoint_needs_a_ws_url_from_the_settings() {
     let none = |_: &str| String::new();
     assert_eq!(endpoint(&none), Err("notConfigured"));
-    let https = |name: &str| if name == "calls/agent@url" { "https://x/bridge".to_string() } else { String::new() };
+    let https = |name: &str| {
+        if name == "calls/agent@url" {
+            "https://x/bridge".to_string()
+        } else {
+            String::new()
+        }
+    };
     assert_eq!(endpoint(&https), Err("badUrl"));
     let plain = |name: &str| match name {
         "calls/agent@url" => " ws://127.0.0.1:8096/bridge ".to_string(),

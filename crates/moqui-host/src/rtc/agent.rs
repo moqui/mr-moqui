@@ -50,11 +50,11 @@ use moqui_lib::sync::lock;
 use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
 use moqui_rtc::audio::{FRAME, FRAME_MS};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use tungstenite::{Message, WebSocket};
 
-use super::media::{Kinds, PcmSource};
 use super::Command;
+use super::media::{Kinds, PcmSource};
 
 /// The rate the room's audio goes to the worker at.
 pub(crate) const IN_RATE: u32 = 16_000;
@@ -68,7 +68,7 @@ pub(crate) const LEAD: u64 = 3;
 const MAX_HELD: usize = 60 * ROOM_RATE as usize;
 /// A clock frame this often while the agent speaks.
 pub(crate) const CLOCK_EVERY: Duration = Duration::from_millis(200);
-/// The events waiting for the event service; past this one is dropped (counted).
+/// The events waiting for the event service; past this one is dropped (logged).
 const EVENT_QUEUE: usize = 256;
 const CONSUMER_QUEUE: usize = 500;
 const TICK: Duration = Duration::from_millis(FRAME_MS);
@@ -145,10 +145,16 @@ pub(crate) fn endpoint(property: &dyn Fn(&str) -> String) -> Result<(String, Opt
                     .join(rest),
                 None => std::path::PathBuf::from(file),
             };
-            token = std::fs::read_to_string(path).map_err(|_| "tokenUnreadable")?.trim().to_string();
+            token = std::fs::read_to_string(path)
+                .map_err(|_| "tokenUnreadable")?
+                .trim()
+                .to_string();
         }
     }
-    Ok((url, Some(token).filter(|t| !t.is_empty()).map(|t| format!("Bearer {t}"))))
+    Ok((
+        url,
+        Some(token).filter(|t| !t.is_empty()).map(|t| format!("Bearer {t}")),
+    ))
 }
 
 /// Starts the agent of a leg on this node (one running for the leg already is left as it is).
@@ -175,7 +181,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                 }
             };
             lock(running()).remove(&options.leg);
-            events.send(json!({"type": "agent.ended", "reason": reason}));
+            events.send_last(json!({"type": "agent.ended", "reason": reason}));
             drop(events);
             if reason != "stopped" {
                 super::note(
@@ -214,16 +220,12 @@ pub(crate) fn stop(leg: &str) {
 /// The events of one agent, in order, to its event service on the service pool.
 struct EventSink {
     queue: Option<SyncSender<Json>>,
-    dropped: u64,
 }
 
 impl EventSink {
     fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options: &StartOptions) -> EventSink {
         let Some(service) = options.event_service.clone().filter(|s| !s.is_empty()) else {
-            return EventSink {
-                queue: None,
-                dropped: 0,
-            };
+            return EventSink { queue: None };
         };
         let (queue, events) = mpsc::sync_channel::<Json>(EVENT_QUEUE);
         let factory = Arc::clone(factory);
@@ -253,16 +255,10 @@ impl EventSink {
                 }
             });
         match spawned {
-            Ok(_) => EventSink {
-                queue: Some(queue),
-                dropped: 0,
-            },
+            Ok(_) => EventSink { queue: Some(queue) },
             Err(err) => {
                 tracing::error!("call agent events did not start: {err}");
-                EventSink {
-                    queue: None,
-                    dropped: 0,
-                }
+                EventSink { queue: None }
             }
         }
     }
@@ -272,6 +268,13 @@ impl EventSink {
             if queue.try_send(event).is_err() {
                 tracing::warn!("call agent event dropped: the event service is behind");
             }
+        }
+    }
+
+    /// The last event (agent.ended): it waits for room in the queue, so it is never dropped.
+    fn send_last(&self, event: Json) {
+        if let Some(queue) = &self.queue {
+            let _ = queue.send(event);
         }
     }
 }
@@ -335,7 +338,9 @@ pub(crate) fn message_pcm(bytes: &[u8]) -> Vec<i16> {
 }
 
 fn names(given: Option<&Vec<String>>, default: &[&str]) -> Vec<String> {
-    given.cloned().unwrap_or_else(|| default.iter().map(|s| (*s).to_string()).collect())
+    given
+        .cloned()
+        .unwrap_or_else(|| default.iter().map(|s| (*s).to_string()).collect())
 }
 
 struct Agent {
@@ -408,7 +413,9 @@ impl Agent {
             let wait = next.saturating_duration_since(Instant::now());
             match inbox.recv_timeout(wait) {
                 Ok(AgentCommand::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                    let _ = self.socket.send(Message::Text(json!({"type": "session.end"}).to_string().into()));
+                    let _ = self
+                        .socket
+                        .send(Message::Text(json!({"type": "session.end"}).to_string().into()));
                     let _ = self.socket.close(None);
                     let _ = self.socket.flush();
                     return "stopped".to_string();
@@ -480,7 +487,7 @@ impl Agent {
                     Err(tungstenite::Error::Io(err))
                         if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                     {
-                        break
+                        break;
                     }
                     Err(_) => return "workerClosed".to_string(),
                 }
