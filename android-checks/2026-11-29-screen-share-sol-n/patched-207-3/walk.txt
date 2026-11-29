@@ -1,0 +1,36 @@
+2026-11-29T05:44:58-07:00 207-cancel
+2026-11-29T05:44:59-07:00 Android clock offsetMs=421.2 adbRoundTripMs=18.6
+2026-11-29T05:45:04-07:00 Tap Android 'Start' at 893,1703
+2026-11-29T05:45:09-07:00 Tap Android 'Settings' at 219,819
+2026-11-29T05:45:12-07:00 207-one-app native status {"leg": {"bytesSent": 146785, "connectedMs": 1795956310289, "encoderBps": 1200000, "encrypted": false, "estimateBps": 1198299, "firstSentMs": 1795956310392, "framesIn": 15, "framesSent": 15, "keyframeRequests": 3, "kid": null, "lastKeyframeRequestMs": 1795956311799, "local": ["10.0.2.16:49694"], "state": "connected", "unkeyed": 0}, "capture": {"state": "sharing", "codec": "c2.android.vp8.encoder", "size": "576x1280", "askedMs": 1795956298952, "consentMs": 1795956308912, "firstFrameMs": 1795956309966, "frames": 21, "keyframes": 4, "bytes": 168271, "bitrate": 1200000, "lastKeyAskMs": 1795956311799, "lastKeyMs": 1795956311833}}
+2026-11-29T05:45:12-07:00 207-one-app [{"at": 1795956311688.9, "callbackAt": 1795956311696.3, "receiveAt": 1795956311685.3, "width": 576, "height": 1280, "leg": "100023", "browser": 1, "consentMs": 1795956308912, "latencyMs": 2355.65673828125}, {"at": 1795956312543.7, "callbackAt": 1795956312546.3, "receiveAt": 1795956312537.4, "width": 576, "height": 1280, "leg": "100023", "browser": 2, "consentMs": 1795956308912, "latencyMs": 3210.456787109375}]
+2026-11-29T05:45:13-07:00 FAIL 207-one-app: browser(s) within 2000 ms: []
+2026-11-29T05:45:19-07:00 Tap Android 'Expand screen share notification' at 945,1185
+2026-11-29T05:45:22-07:00 Tap Android 'Expand screen share notification' at 964,1602
+2026-11-29T05:45:26-07:00 Tap Android 'Stop sharing' at 281,1829
+2026-11-29T05:45:27-07:00 207-stop-in-notification
+2026-11-29T05:45:28-07:00 Android clock offsetMs=417.0 adbRoundTripMs=27.0
+2026-11-29T05:45:33-07:00 Tap Android 'A single app' at 540,1166
+2026-11-29T05:45:36-07:00 Tap Android 'Entire screen' at 461,1355
+2026-11-29T05:45:39-07:00 Tap Android 'Start' at 893,1703
+2026-11-29T05:45:39-07:00 207-entire-screen native status {"leg": {"bytesSent": 25916, "connectedMs": 1795956339188, "encoderBps": 1200000, "encrypted": false, "estimateBps": 1356582, "firstSentMs": 1795956339258, "framesIn": 5, "framesSent": 4, "keyframeRequests": 1, "kid": null, "lastKeyframeRequestMs": 1795956339209, "local": ["10.0.2.16:53809"], "state": "connected", "unkeyed": 0}, "capture": {"state": "sharing", "codec": "c2.android.vp8.encoder", "size": "576x1280", "askedMs": 1795956327754, "consentMs": 1795956338739, "firstFrameMs": 1795956338916, "frames": 9, "keyframes": 2, "bytes": 57854, "bitrate": 1200000, "lastKeyAskMs": 1795956339209, "lastKeyMs": 1795956339258}}
+2026-11-29T05:45:40-07:00 207-entire-screen [{"at": 1795956339920.5999, "callbackAt": 1795956339928.5, "receiveAt": 1795956339913.7, "width": 576, "height": 1280, "leg": "100024", "browser": 1, "consentMs": 1795956338739, "latencyMs": 764.63720703125}, {"at": 1795956339878.2, "callbackAt": 1795956339878.5999, "receiveAt": 1795956339870.5, "width": 576, "height": 1280, "leg": "100024", "browser": 2, "consentMs": 1795956338739, "latencyMs": 722.2373046875}]
+2026-11-29T05:45:41-07:00 207-landscape {"leg": "100024", "decoded": 8, "baseline": 4, "rendered": 4, "width": 1280, "height": 576, "received": null, "keyBaseline": 0, "keyError": null}
+2026-11-29T05:45:42-07:00 207-portrait {"leg": "100024", "decoded": 17, "baseline": 14, "rendered": 3, "width": 576, "height": 1280, "received": null, "keyBaseline": 0, "keyError": null}
+2026-11-29T05:45:43-07:00 207-stop-in-call
+2026-11-29T05:45:44-07:00 Android clock offsetMs=422.5 adbRoundTripMs=15.1
+2026-11-29T05:45:48-07:00 Tap Android 'A single app' at 540,1166
+2026-11-29T05:45:51-07:00 Tap Android 'Entire screen' at 461,1355
+2026-11-29T05:45:53-07:00 Tap Android 'Start' at 893,1703
+2026-11-29T05:45:54-07:00 207-share-before-leave native status {"leg": {"bytesSent": 30745, "connectedMs": 1795956353289, "encoderBps": 1200000, "encrypted": false, "estimateBps": 1265833, "firstSentMs": 1795956353386, "framesIn": 7, "framesSent": 5, "keyframeRequests": 2, "kid": null, "lastKeyframeRequestMs": 1795956353817, "local": ["10.0.2.16:38715"], "state": "connected", "unkeyed": 0}, "capture": {"state": "sharing", "codec": "c2.android.vp8.encoder", "size": "576x1280", "askedMs": 1795956343654, "consentMs": 1795956352874, "firstFrameMs": 1795956353042, "frames": 10, "keyframes": 2, "bytes": 60085, "bitrate": 1200000, "lastKeyAskMs": 1795956353818, "lastKeyMs": 1795956353386}}
+2026-11-29T05:45:54-07:00 207-share-before-leave [{"at": 1795956354251.4, "callbackAt": 1795956354261.3, "receiveAt": 1795956354244.5999, "width": 576, "height": 1280, "leg": "100025", "browser": 1, "consentMs": 1795956352874, "latencyMs": 954.947998046875}, {"at": 1795956354142.4, "callbackAt": 1795956354144.5999, "receiveAt": 1795956354138.3, "width": 576, "height": 1280, "leg": "100025", "browser": 2, "consentMs": 1795956352874, "latencyMs": 845.947998046875}]
+2026-11-29T05:45:55-07:00 207-leave
+2026-11-29T05:45:57-07:00 Android clock offsetMs=413.7 adbRoundTripMs=34.2
+2026-11-29T05:46:02-07:00 Tap Android 'A single app' at 540,1166
+2026-11-29T05:46:05-07:00 Tap Android 'Entire screen' at 461,1355
+2026-11-29T05:46:07-07:00 Tap Android 'Start' at 893,1703
+2026-11-29T05:46:09-07:00 207-share-before-end native status {"leg": {"bytesSent": 171228, "connectedMs": 1795956367477, "encoderBps": 1200000, "encrypted": false, "estimateBps": 1668625, "firstSentMs": 1795956367548, "framesIn": 26, "framesSent": 25, "keyframeRequests": 3, "kid": null, "lastKeyframeRequestMs": 1795956368544, "local": ["10.0.2.16:58218"], "state": "connected", "unkeyed": 0}, "capture": {"state": "sharing", "codec": "c2.android.vp8.encoder", "size": "576x1280", "askedMs": 1795956357626, "consentMs": 1795956366954, "firstFrameMs": 1795956367137, "frames": 31, "keyframes": 4, "bytes": 214191, "bitrate": 1200000, "lastKeyAskMs": 1795956368544, "lastKeyMs": 1795956368576}}
+2026-11-29T05:46:09-07:00 207-share-before-end [{"at": 1795956368199.8, "callbackAt": 1795956368210.8, "receiveAt": 1795956368193, "width": 576, "height": 1280, "leg": "100029", "browser": 1, "consentMs": 1795956366954, "latencyMs": 832.1474609375}, {"at": 1795956369439.3, "callbackAt": 1795956369444, "receiveAt": 1795956369430.8, "width": 576, "height": 1280, "leg": "100029", "browser": 2, "consentMs": 1795956366954, "latencyMs": 2071.6474609375}]
+2026-11-29T05:46:10-07:00 FAIL 207-share-before-end: browser(s) within 2000 ms: [1]
+2026-11-29T05:46:11-07:00 207-end-call
+RuntimeError: 207-one-app: browser(s) within 2000 ms: []; 207-share-before-end: browser(s) within 2000 ms: [1]

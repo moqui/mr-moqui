@@ -1,0 +1,27 @@
+Uninstalling updates to com.google.android.webview...
+Success
+Success
+Performing Streamed Install
+Success
+Success
+Current WebView Update Service state
+  Current WebView package (name, version): (com.google.android.webview, 124.0.6367.219)
+  Minimum targetSdkVersion: 33
+  Minimum WebView version code: 636771938
+  Number of relros started: 1
+  Number of relros finished: 1
+  WebView package dirty: false
+  Any WebView package installed: true
+  Preferred WebView package (name, version): (com.google.android.webview, 124.0.6367.219)
+  WebView packages:
+    Valid package com.google.android.webview (versionName: 124.0.6367.219, versionCode: 636771938, targetSdkVersion: 34) is  installed/enabled for all users
+    com.google.android.webview.beta is NOT installed.
+    com.google.android.webview.dev is NOT installed.
+    com.google.android.webview.canary is NOT installed.
+    com.google.android.webview.debug is NOT installed.
+    com.android.webview is NOT installed.
+free
+PROJECT_MEDIA: default; time=+2h14m19s674ms ago; rejectTime=+31s625ms ago
+MEDIA PROJECTION MANAGER (dumpsys media_projection)
+Media Projection:
+null

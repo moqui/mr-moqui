@@ -1,0 +1,11 @@
+2026-11-29T05:46:18-07:00 Android clock offsetMs=408.7 adbRoundTripMs=46.3
+2026-11-29T05:46:24-07:00 Tap Android 'A single app' at 540,1166
+2026-11-29T05:46:27-07:00 Tap Android 'Entire screen' at 461,1355
+2026-11-29T05:46:29-07:00 Tap Android 'Start' at 893,1703
+2026-11-29T05:46:31-07:00 211-two-browsers native status {"leg": {"bytesSent": 97018, "connectedMs": 1795956389695, "encoderBps": 1200000, "encrypted": true, "estimateBps": 489520, "firstSentMs": 1795956390109, "framesIn": 15, "framesSent": 8, "keyframeRequests": 2, "kid": 262145, "lastKeyframeRequestMs": 1795956390214, "local": ["10.0.2.16:49246"], "state": "connected", "unkeyed": 5}, "capture": {"state": "sharing", "codec": "c2.android.vp8.encoder", "size": "576x1280", "askedMs": 1795956377778, "consentMs": 1795956389170, "firstFrameMs": 1795956389358, "frames": 19, "keyframes": 4, "bytes": 164342, "bitrate": 1200000, "lastKeyAskMs": 1795956390214, "lastKeyMs": 1795956390280}}
+2026-11-29T05:46:32-07:00 211-two-browsers [{"at": 1795956391180.2, "callbackAt": 1795956391193.2, "receiveAt": 1795956391168.4, "width": 576, "height": 1280, "leg": "100033", "decrypted": 6, "browser": 1, "consentMs": 1795956389170, "latencyMs": 1601.482666015625}, {"at": 1795956391508.7, "callbackAt": 1795956391509.9, "receiveAt": 1795956391494.2, "width": 576, "height": 1280, "leg": "100033", "decrypted": 3, "browser": 2, "consentMs": 1795956389170, "latencyMs": 1929.982666015625}]
+2026-11-29T05:46:38-07:00 211-after-third-joins [{"leg": "100033", "decoded": 17, "baseline": 15, "rendered": 3, "width": 576, "height": 1280, "received": 17, "keyBaseline": 15, "keyError": null}, {"leg": "100033", "decoded": 14, "baseline": 13, "rendered": 2, "width": 576, "height": 1280, "received": 13, "keyBaseline": 10, "keyError": null}, {"leg": "100033", "decoded": 5, "baseline": 0, "rendered": 5, "width": 576, "height": 1280, "received": 6, "keyBaseline": 1, "keyError": null}]
+2026-11-29T05:46:38-07:00 211-startRecording-refused {"reasonCode": "encrypted", "errors": "An end-to-end encrypted call cannot be recorded", "recording": null}
+2026-11-29T05:46:39-07:00 211-startCaptions-refused {"reasonCode": "encrypted", "errors": "This call is end-to-end encrypted, so it cannot have captions", "captions": null}
+2026-11-29T05:46:40-07:00 211-end
+2026-11-29T05:46:41-07:00 PASS row 211

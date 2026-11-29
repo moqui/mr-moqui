@@ -1,0 +1,27 @@
+
+patched-207-1
+207-one-app consent ms: encode 406, connect 657, queue 728, render [1571, 1328]
+207-entire-screen consent ms: encode 165, connect 459, queue 497, render [695, 718]
+207-share-before-leave consent ms: encode 290, connect 660, queue 724, render [1022, 989]
+207-share-before-end consent ms: encode 308, connect 909, queue 992, render [2868, 2730]
+2026-11-29T05:43:12-07:00 FAIL 207-share-before-end: browser(s) within 2000 ms: []
+
+patched-207-2
+207-one-app consent ms: encode 294, connect 2660, queue 2896, render [4159, 3655]
+2026-11-29T05:43:45-07:00 FAIL 207-one-app: browser(s) within 2000 ms: []
+207-entire-screen consent ms: encode 314, connect 650, queue 743, render [975, 1031]
+207-share-before-leave consent ms: encode 231, connect 531, queue 588, render [690, 696]
+207-share-before-end consent ms: encode 231, connect 2385, queue 2546, render [2894, 2822]
+2026-11-29T05:44:51-07:00 FAIL 207-share-before-end: browser(s) within 2000 ms: []
+
+patched-207-3
+207-one-app consent ms: encode 1054, connect 1377, queue 1480, render [2356, 3210]
+2026-11-29T05:45:13-07:00 FAIL 207-one-app: browser(s) within 2000 ms: []
+207-entire-screen consent ms: encode 177, connect 449, queue 519, render [765, 722]
+207-share-before-leave consent ms: encode 168, connect 415, queue 512, render [955, 846]
+207-share-before-end consent ms: encode 183, connect 523, queue 594, render [832, 2072]
+2026-11-29T05:46:10-07:00 FAIL 207-share-before-end: browser(s) within 2000 ms: [1]
+
+patched-211-1
+211-two-browsers consent ms: encode 188, connect 525, queue 939, render [1601, 1930]
+2026-11-29T05:46:41-07:00 PASS row 211
