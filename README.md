@@ -51,7 +51,8 @@ archive once. It makes the release binary (`target/release/moqui`, the Maximal
 to load data and run. To deploy to a server, a container or a cluster, see [Run and Deploy](docs/Run-Deploy.md).
 
 Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to reset a stopped development instance (it prunes them too).
-`./moq clean-all --dry-run` previews the combined instance and build cleanup.
+`./moq clean-all --dry-run` previews the combined instance and build cleanup. `./moq clean-desktop` and
+`./moq clean-mobile` remove one app's build output and keep the server's build.
 
 ## What is in the framework
 

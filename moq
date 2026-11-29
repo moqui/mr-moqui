@@ -200,6 +200,8 @@ source-archive|Package|[file]|Package clean sources with offline build inputs
 archive|Package|[file] [opts]|Zip (or --tgz) runtime with the binary and MoquiConf.xml, or --binary: the binary alone with the runtime built in
 desktop|Package|[dev or build] [--release] [cargo args...]|Run or bundle the desktop app: the node in a Tauri window (crates/moqui-desktop)
 android|Package|[emulator, init, dev or build] [--release] [--window] [args...]|Run or build the Android app, or start its emulator (crates/moqui-mobile)
+clean-desktop|Package|[--dry-run]|Remove the build output of the desktop app, keeping the server build
+clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, keeping the server build
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA
 completion|Setup|[bash or zsh] [--install]|Print or install shell completion
 help|Setup|[task]|Show the task list or help for one task'

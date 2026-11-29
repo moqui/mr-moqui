@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's ./moq desktop and android: the Tauri apps' builds, signing and staging. Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# moq's ./moq desktop, android, clean-desktop and clean-mobile: the Tauri apps' builds, signing, staging and cleaning. Sourced by moq, which holds the task table; bash 3.2, as moq is.
 
 # ========== desktop and android tasks ==========
 # The Tauri CLI version the desktop app is built with: the tauri crate's version in crates/moqui-desktop/Cargo.toml.
@@ -650,6 +650,122 @@ stage_desktop_runtime() {
     run_cmd cp "$RUNTIME_DIR/$PRODUCTION_CONF" "$stage/MoquiConf.xml" || die "could not stage MoquiConf.xml"
 }
 
+# ========== clean-desktop and clean-mobile ==========
+
+# Each of the paths given that is there, one a line.
+existing_paths() {
+    local path
+    for path in "$@"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then printf '%s\n' "$path"; fi
+    done
+}
+
+# The desktop app's build output but its cargo units in target/'s host profiles (app_clean_units), one path a line:
+# what ./moq desktop stages and bundles in target/, what tauri-build generates in the crate, the lock ./moq desktop
+# copies there, and a target/ that a cargo run left in the crate or in the glue's. target/moqui-app stays, since ./moq
+# build links the add-on components through it too.
+desktop_clean_paths() {
+    existing_paths "$ROOT"/target/desktop-runtime "$ROOT"/target/desktop-shell "$ROOT"/target/desktop-bin \
+        "$ROOT"/target/desktop-notices "$ROOT"/target/desktop-cef "$ROOT"/target/debug/bundle \
+        "$ROOT"/target/release/bundle "$ROOT"/crates/moqui-desktop/gen "$ROOT"/crates/moqui-desktop/Cargo.lock \
+        "$ROOT"/crates/moqui-desktop/target "$ROOT"/crates/moqui-client-tauri/target
+}
+
+# The Android app's build output but its cargo units in target/'s host profiles (app_clean_units), one path a line:
+# cargo's output for the Android targets, the staged shell, the emulator's log, a target/ that a cargo run left in the
+# crate or in the glue's, tauri-build's schemas, and in gen/android what its .gitignore files leave out as build
+# output: Gradle's, and what the Tauri CLI writes on each build (so no android init is needed after). The local and
+# signing files those .gitignore files also leave out stay: local.properties, key.properties, keystore.properties and
+# google-services.json. The list is written out rather than taken from git, as a source archive has no .git.
+mobile_clean_paths() {
+    local android=$ROOT/crates/moqui-mobile/gen/android
+    existing_paths "$ROOT"/target/*-linux-android* "$ROOT"/target/mobile-shell "$ROOT"/target/android-emulator.log \
+        "$ROOT"/crates/moqui-mobile/target "$ROOT"/crates/moqui-mobile/gen/schemas "$ROOT"/crates/moqui-client-tauri/target \
+        "$android"/.gradle "$android"/build "$android"/.kotlin "$android"/.tauri "$android"/tauri.settings.gradle \
+        "$android"/buildSrc/.gradle "$android"/buildSrc/build "$android"/buildSrc/.kotlin \
+        "$android"/app/build "$android"/app/.cxx "$android"/app/.externalNativeBuild "$android"/app/.kotlin \
+        "$android"/app/tauri.build.gradle.kts "$android"/app/proguard-tauri.pro "$android"/app/tauri.properties \
+        "$android"/app/src/main/assets/tauri.conf.json
+    # the generated Kotlin, and the links to the app's libraries in target/
+    [ ! -d "$android/app/src/main" ] \
+        || find "$android/app/src/main" -type d -name generated -prune -print -o -path '*/jniLibs/*' -name '*.so' -print
+}
+
+# The directories mobile_clean_paths leaves empty, which gen/android has none of in git.
+remove_mobile_empty_dirs() {
+    local dir
+    for dir in "$ROOT"/crates/moqui-mobile/gen/android/app/src/main/jniLibs \
+        "$ROOT"/crates/moqui-mobile/gen/android/app/src/main/assets; do
+        [ ! -d "$dir" ] || run_cmd find "$dir" -depth -type d -empty -delete || return 1
+    done
+}
+
+# The cargo units of the app crate $1 (crates/moqui-desktop or crates/moqui-mobile) in target/debug and target/release:
+# each package of its Cargo.lock whose name the repository's lock does not have (Tauri, CEF, wry and the rest, the app
+# and its glue), by cargo clean -p, so the server's build stays. cargo clean -p takes a name only (it cleans every
+# version of it), so a package the server builds at another version is left, for clean-all. moqui-app is left out,
+# since ./moq build links the add-on components through target/moqui-app too. $2 is --locked for an app whose lock is committed, so the clean never
+# rewrites it. A failure is reported and the clean goes on; clean-all removes the rest.
+app_clean_units() {
+    local dir=$1 locked=${2:-} lock=$ROOT/$1/Cargo.lock spec profile
+    local -a specs flags
+    [ -d "$ROOT/target/debug" ] || [ -d "$ROOT/target/release" ] || return 0
+    if [ ! -f "$lock" ] || [ ! -f "$ROOT/Cargo.lock" ]; then
+        warn "no $( [ -f "$lock" ] && echo Cargo.lock || echo "$dir/Cargo.lock"), so the app's cargo units in target/" \
+            "stay (clean-all removes them)"
+        return 0
+    fi
+    if [ "$dir" = crates/moqui-desktop ] && [ ! -f "$ROOT/target/moqui-app/Cargo.toml" ]; then
+        warn "no target/moqui-app, which the desktop app links, so its cargo units in target/ stay (clean-all removes them)"
+        return 0
+    fi
+    specs=()
+    while IFS= read -r spec; do
+        [ -z "$spec" ] || specs+=(-p "$spec")
+    done < <(awk 'FNR == NR { root[$1]; next } !($1 in root) && $1 != "moqui-app" && !($1 in seen) { seen[$1]; print $1 }' \
+        <(lock_packages "$ROOT/Cargo.lock") <(lock_packages "$lock"))
+    [ ${#specs[@]} -gt 0 ] || return 0
+    need_tool cargo
+    for profile in debug release; do
+        [ -d "$ROOT/target/$profile" ] || continue
+        flags=(--offline)
+        [ -z "$locked" ] || flags+=("$locked")
+        [ "$profile" = debug ] || flags+=(--release)
+        run_cmd cargo clean "${flags[@]}" --manifest-path "$ROOT/$dir/Cargo.toml" --target-dir "$ROOT/target" \
+            "${specs[@]}" \
+            || warn "cargo clean of the $dir units in target/$profile failed: they stay (clean-all removes them)"
+    done
+}
+
+task_clean_desktop() { clean_app desktop "$@"; }
+
+task_clean_mobile() { clean_app mobile "$@"; }
+
+# clean-desktop or clean-mobile ($1): the app's cargo units first, while the desktop's lock and target/moqui-app are
+# there to resolve them, then its other build output.
+clean_app() {
+    local app=$1 arg path
+    shift
+    for arg in "$@"; do
+        case "$arg" in --dry-run) local MOQ_DRY_RUN=1 ;; *) die "unknown clean-$app option: $arg" ;; esac
+    done
+    local -a paths
+    paths=()
+    while IFS= read -r path; do
+        [ -z "$path" ] || paths+=("$path")
+    done < <("${app}_clean_paths")
+    info "Removing the $app app's cargo units in target/debug and target/release, and:"
+    for path in ${paths[@]+"${paths[@]}"}; do du -sh "$path" || return 1; done
+    if [ "$app" = desktop ]; then
+        info "Keeping target/moqui-app, which ./moq build uses too, and the CEF download in $(cef_distribution_dir)."
+        app_clean_units crates/moqui-desktop
+    else
+        info "Keeping local.properties, the signing files and google-services.json in crates/moqui-mobile/gen/android."
+        app_clean_units crates/moqui-mobile --locked
+    fi
+    for path in ${paths[@]+"${paths[@]}"}; do run_cmd rm -rf -- "$path" || return 1; done
+    [ "$app" = desktop ] || remove_mobile_empty_dirs
+}
 
 # ========== help ==========
 
@@ -739,4 +855,36 @@ Options:
       --release        Optimized, for dev and build
       --window         emulator: show the emulator's window
 EOF
+}
+
+help_clean_desktop() {
+    cat <<'EOT'
+Removes the desktop app's build output and keeps the server's build. First, by cargo clean -p in
+target/debug and target/release, the units of each package of crates/moqui-desktop/Cargo.lock
+whose name the repository's Cargo.lock does not have (Tauri, CEF, the app and the Tauri glue;
+cargo cleans by name, so one the server builds at another version stays for clean-all). Then
+what ./moq desktop stages and bundles (target/desktop-*, target/*/bundle), what tauri-build
+generates (crates/moqui-desktop/gen), the copied crates/moqui-desktop/Cargo.lock, and a target/
+that a cargo run left in crates/moqui-desktop or crates/moqui-client-tauri.
+
+It keeps target/moqui-app, through which ./moq build links the add-on components too, and the CEF
+download (about 1 GB) in the tauri-cef cache. clean-all removes all of this too. Preview with
+--dry-run.
+EOT
+}
+
+help_clean_mobile() {
+    cat <<'EOT'
+Removes the Android app's build output and keeps the server's build. First, by cargo clean -p in
+target/debug and target/release, the host units (build scripts, macros) of each package of
+crates/moqui-mobile/Cargo.lock whose name the repository's Cargo.lock does not have. Then cargo's
+output for the Android targets (target/*-linux-android*), target/mobile-shell, the emulator's
+log, tauri-build's schemas, a target/ that a cargo run left in crates/moqui-mobile or
+crates/moqui-client-tauri, and in crates/moqui-mobile/gen/android what Gradle builds and what
+the Tauri CLI writes on each build, so the next android dev or build needs no init.
+
+It keeps local.properties, key.properties, keystore.properties and google-services.json in
+gen/android, Gradle's caches in ~/.gradle, and the emulator. clean-all removes all of this too.
+Preview with --dry-run.
+EOT
 }

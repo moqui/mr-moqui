@@ -790,7 +790,81 @@ check "clean-js kept the manifest" 0 '' -- test -f "$webroot/screen/webroot/libs
 check "clean-js kept the font selection" 0 '' -- test -f "$webroot/build/fonts/selected.txt"
 mkdir -p "$webroot/screen/webroot/libs/demo"
 touch "$webroot/screen/webroot/libs/demo/demo.js"
+# clean-desktop and clean-mobile: first the cargo units of each package of the app's lock that the repository's lacks
+# (cargo clean -p, so the server's build stays), then the app's other build output; the local and signing files stay.
+lock_of() { # name@version...: a Cargo.lock with those packages
+    local spec
+    for spec in "$@"; do
+        printf '[[package]]\nname = "%s"\nversion = "%s"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n' \
+            "${spec%@*}" "${spec#*@}"
+    done
+}
+lock_of serde@1.0.1 >"$R/Cargo.lock"
+mkdir -p "$R/crates/moqui-desktop/gen/schemas" "$R/crates/moqui-client-tauri/target/debug" "$R/target/moqui-app" \
+    "$R/target/desktop-shell" "$R/target/release/bundle/deb"
+: >"$R/target/moqui-app/Cargo.toml"
+lock_of serde@1.0.1 serde@1.0.9 tauri@3.0.0 moqui-app@0.1.0 >"$R/crates/moqui-desktop/Cargo.lock"
+rm -f "$R/cargo.log"
+check "clean-desktop dry run" 0 'target/desktop-shell' -- "$M" clean-desktop --dry-run
+check "clean-desktop dry run removed nothing" 0 '' -- test -d "$R/target/desktop-shell"
+check "clean-desktop dry run called no cargo" 1 '' -- test -f "$R/cargo.log"
+check "clean-desktop" 0 'Keeping target/moqui-app' -- "$M" clean-desktop
+check "clean-desktop cleaned the app's own units" 0 \
+    'cargo: clean --offline --release --manifest-path .*/crates/moqui-desktop/Cargo.toml --target-dir .*/target -p tauri$' \
+    -- cat "$R/cargo.log"
+lacks "clean-desktop left the shared packages, at any version, and moqui-app" 'serde|moqui-app' -- cat "$R/cargo.log"
+for gone in target/desktop-shell target/release/bundle crates/moqui-desktop/gen crates/moqui-desktop/Cargo.lock \
+    crates/moqui-client-tauri/target; do
+    check "clean-desktop removed $gone" 1 '' -- test -e "$R/$gone"
+done
+check "clean-desktop kept target/moqui-app" 0 '' -- test -f "$R/target/moqui-app/Cargo.toml"
+check "clean-desktop kept the server build" 0 '' -- test -x "$R/target/release/moqui"
+android=crates/moqui-mobile/gen/android
+mkdir -p "$R/$android/app/build" "$R/$android/.gradle" "$R/$android/app/src/main/java/org/x/generated" \
+    "$R/$android/app/src/main/jniLibs/x86_64" "$R/$android/app/src/main/assets" "$R/target/x86_64-linux-android/debug" \
+    "$R/target/mobile-shell" "$R/crates/moqui-mobile/target/debug"
+touch "$R/$android"/{local.properties,key.properties,keystore.properties,tauri.settings.gradle} \
+    "$R/$android/app/google-services.json" "$R/$android/app/src/main/assets/tauri.conf.json" \
+    "$R/$android/app/src/main/java/org/x/Main.kt"
+ln -s "$R/target/x86_64-linux-android/debug/libapp.so" "$R/$android/app/src/main/jniLibs/x86_64/libapp.so"
+lock_of serde@1.0.1 wry@0.50.0 >"$R/crates/moqui-mobile/Cargo.lock"
+rm -f "$R/cargo.log"
+check "clean-mobile" 0 'Keeping local.properties' -- "$M" clean-mobile
+check "clean-mobile cleaned the app's own units by its committed lock" 0 \
+    'cargo: clean --offline --locked --release --manifest-path .*/crates/moqui-mobile/Cargo.toml .* -p wry$' \
+    -- cat "$R/cargo.log"
+for gone in target/x86_64-linux-android target/mobile-shell crates/moqui-mobile/target $android/app/build $android/.gradle \
+    $android/tauri.settings.gradle $android/app/src/main/java/org/x/generated $android/app/src/main/jniLibs \
+    $android/app/src/main/assets; do
+    check "clean-mobile removed $gone" 1 '' -- test -e "$R/$gone"
+done
+for kept in local.properties key.properties keystore.properties app/google-services.json app/src/main/java/org/x/Main.kt; do
+    check "clean-mobile kept $kept" 0 '' -- test -f "$R/$android/$kept"
+done
+check "clean-mobile kept the app's committed lock" 0 '' -- test -f "$R/crates/moqui-mobile/Cargo.lock"
+check "clean-mobile kept the server build" 0 '' -- test -x "$R/target/release/moqui"
+rm "$R/crates/moqui-mobile/Cargo.lock"
+check "clean-mobile with no app lock goes on" 0 'no crates/moqui-mobile/Cargo.lock' -- "$M" clean-mobile
+mv "$R/target" "$R/target.keep"
+rm -f "$R/cargo.log"
+check "clean-desktop with no target/" 0 '' -- "$M" clean-desktop
+check "clean-desktop with no target/ called no cargo" 1 '' -- test -f "$R/cargo.log"
+mv "$R/target.keep" "$R/target"
+rm "$R/Cargo.lock"
+# clean-all removes the apps' output outside target/ too, a target/ or tmp/ left in a crate, runtime/install, ./autodoc and
+# the socket a stopped server left, and keeps the instance's identity and seal
+mkdir -p "$R/crates/moqui-core/tmp/preview" "$R/crates/moqui-x/target/debug" "$R/autodoc" "$R/$android/build" \
+    "$R/crates/moqui-desktop/gen"
+touch "$R/runtime/db/operator.sock" "$R/runtime/db/seal.json"
 check "clean-all confirmed" 0 'Keeping downloads' -- "$M" clean-all --yes
+for gone in crates/moqui-core/tmp crates/moqui-x/target autodoc $android/build crates/moqui-desktop/gen runtime/install \
+    runtime/db/operator.sock; do
+    check "clean-all removed $gone" 1 '' -- test -e "$R/$gone"
+done
+check "clean-all kept the seal" 0 '' -- test -f "$R/runtime/db/seal.json"
+check "clean-all kept the instance id" 0 '' -- test -f "$R/runtime/db/instance_id"
+check "clean-all kept the app's local files" 0 '' -- test -f "$R/$android/local.properties"
+rm -rf "$R/crates/moqui-mobile" "$R/crates/moqui-desktop" "$R/crates/moqui-core" "$R/crates/moqui-x" "$R/runtime/db/seal.json"
 check "clean-all removed built libraries" 1 '' -- test -e "$webroot/screen/webroot/libs/demo"
 check "clean-all removed the generated types" 1 '' -- test -e "$R/runtime/types"
 rm -rf "$R/runtime/components/addon/js-a"

@@ -41,8 +41,9 @@ task_clean() {
 clean_dev_paths() {
     local path
     CLEAN_PATHS=()
+    # db/operator.sock is the socket a stopped server left (seal@socket's default)
     for path in "$CLUSTER_DIR" "$RUNTIME_DIR/txlog" "$OS_DIR/data" "$OS_DIR"/logs/* "$OS_DIR"/logs/.[!.]* \
-        "$RUNTIME_DIR"/log/* "$RUNTIME_DIR"/log/.[!.]* "$RUNTIME_DIR/tmp"; do
+        "$RUNTIME_DIR"/log/* "$RUNTIME_DIR"/log/.[!.]* "$RUNTIME_DIR/tmp" "$RUNTIME_DIR/db/operator.sock"; do
         if [ -e "$path" ] || [ -L "$path" ]; then CLEAN_PATHS+=("$path"); fi
     done
 }
@@ -91,11 +92,14 @@ task_clean_all() {
     while IFS= read -r entry; do
         [ -z "$entry" ] || js_paths+=("$entry")
     done <<<"$built"
+    clean_all_extra_paths "$target"
     info "Removing:"
-    for path in "${CLEAN_PATHS[@]}" "${js_paths[@]}" "$target"; do
+    for path in "${CLEAN_PATHS[@]}" "${js_paths[@]}" ${CLEAN_EXTRA[@]+"${CLEAN_EXTRA[@]}"} "$target"; do
         if [ -e "$path" ] || [ -L "$path" ]; then du -sh "$path" || return 1; fi
     done
-    info "Keeping downloads, certificates, local configuration, the font pack selection, saves, worktrees and named exports."
+    info "Keeping downloads (runtime/opensearch, the add-on components, the CEF, Gradle and embed caches), certificates," \
+        "runtime/.env, local configuration, the instance's identity and seal in runtime/db, the SFTP root, the apps'" \
+        "signing files, the font pack selection, saves, worktrees and named exports."
     dry_run && return 0
     if [ -z "$yes" ]; then
         [ -t 0 ] || die "clean-all needs a terminal or --yes"
@@ -104,8 +108,29 @@ task_clean_all() {
     fi
     need_tool cargo
     remove_dev_paths || return 1
-    for entry in "${js_paths[@]}"; do run_cmd rm -rf -- "$entry" || return 1; done
+    for entry in "${js_paths[@]}" ${CLEAN_EXTRA[@]+"${CLEAN_EXTRA[@]}"}; do run_cmd rm -rf -- "$entry" || return 1; done
+    remove_mobile_empty_dirs || return 1
     run_cmd cargo clean --target-dir "$target"
+}
+
+# The build output clean-all removes beside the instance data, the JavaScript libraries and target/ ($1), in
+# CLEAN_EXTRA: the apps' outside target/ (clean-desktop, clean-mobile), the target/ a cargo run left in any crate and
+# the tmp/ a test left there, the Postgres (and the built-in OpenSearch and Chromium) unpacked from the binary, ./moq
+# autodoc's default output, the Python HTTP tests' environment and caches, and a vault module a build left half written.
+clean_all_extra_paths() {
+    local target=$1 entry listed have dup
+    CLEAN_EXTRA=()
+    listed=$(desktop_clean_paths; mobile_clean_paths; existing_paths "$ROOT"/crates/*/target "$ROOT"/crates/*/tmp \
+        "$RUNTIME_DIR/install" "$ROOT/autodoc" "$RUNTIME_DIR/components/base/framework/test/.venv" \
+        "$JS_WEBROOT"/screen/webroot/js/vault/moqui_vault.wasm*.part
+        find "$RUNTIME_DIR/components/base" "$ROOT/scripts" -type d \( -name __pycache__ -o -name .pytest_cache \) \
+            -prune -print 2>/dev/null || :)
+    while IFS= read -r entry; do
+        case $entry in "" | "$target" | "$target"/*) continue ;; esac
+        dup=
+        for have in ${CLEAN_EXTRA[@]+"${CLEAN_EXTRA[@]}"}; do [ "$have" != "$entry" ] || dup=1; done
+        [ -n "$dup" ] || CLEAN_EXTRA+=("$entry")
+    done <<<"$listed"
 }
 
 task_tidy_cargo() {
@@ -995,11 +1020,24 @@ help_clean_log() {
 help_clean() { help_tidy_cargo; }
 
 help_clean_dev() {
-    echo 'Reset the stopped instance: database, transaction log, OpenSearch data and logs, runtime/log and tmp. Then tidy-cargo drops the old cargo artifacts; the current build, runtime/types among it, stays.'
+    echo 'Reset the stopped instance: database, transaction log, OpenSearch data and logs, runtime/log and tmp, and the operator socket a stopped server left. Then tidy-cargo drops the old cargo artifacts; the current build, runtime/types among it, stays.'
 }
 
 help_clean_all() {
-    echo 'Reset the stopped instance and remove its build output. Preview with --dry-run. Use --yes in scripts.'
+    cat <<'EOF'
+Resets the stopped instance as clean-dev does and removes the build output, back to an unbuilt
+checkout: target/ (cargo clean), the JavaScript libraries (clean-js) and runtime/types, the
+desktop and Android apps' output outside target/ (clean-desktop, clean-mobile), a target/ or
+tmp/ left in any crate, runtime/install (unpacked from the binary), ./autodoc, the Python HTTP
+tests' environment and caches, and a vault module a build left half written.
+
+It keeps the downloads (runtime/opensearch, the add-on components, the CEF, Gradle and embed
+caches), runtime/cert, runtime/.env, MoquiConf.xml and myaddons.xml, runtime/db's instance_id,
+seal.json and manage_link_key (the saves need the seal), the SFTP root, the apps' signing files,
+the font pack selection, saves, worktrees and named exports.
+
+Preview with --dry-run. Use --yes in scripts.
+EOF
 }
 
 help_tidy_cargo() {

@@ -187,6 +187,7 @@ by the prefix of each part (`./moq r-p` is `run-production`).
 | Remove obsolete cargo artifacts | `./moq clean` | |
 | Reset the local instance, keep the current build and remove obsolete cargo artifacts | `./moq clean-dev` | |
 | Reset the local instance and remove build output | `./moq clean-all` | `./gradlew cleanAll` |
+| Remove the desktop or Android app's build output, keeping the server's | `./moq clean-desktop`, `./moq clean-mobile` | |
 | Show the binary's package and features | `target/release/moqui version` (`target\release\moqui.exe version` on Windows) | |
 
 ## Choose a topology

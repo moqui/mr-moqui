@@ -50,6 +50,8 @@ The crate is not a member of the repository's workspace. Its `Cargo.lock` is com
 versions of the crates they share (`./moq update-app-locks` brings them in after the repository's lock changes, and
 `crates/moqui-client/tests/app_workspaces.rs` fails until it does), and `.cargo/config.toml` builds it into the
 repository's `target/`, so a `cargo clean` at the root cleans it too. The Gradle output in `gen/android` (`app/build`, `.gradle`) is Gradle's own.
+`./moq clean-mobile` removes the app's build output alone (its cargo units and Android targets, the Gradle output
+and what the Tauri CLI writes in `gen/`) and keeps the server's build and `gen/android`'s local and signing files.
 
 ## Run
 
