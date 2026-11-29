@@ -519,6 +519,11 @@ fn on_but_lacking_a_setting_stops_and_is_failed() {
     let failed = info(&registry, "A");
     assert_eq!(failed.last_error.as_deref(), Some(lacking.as_str()));
     assert_eq!(registry.address("A"), None);
+    // the stop let go of A's port and left A failing, so the worker runs one follow-up pass at once: wait for it, or it
+    // can come after the conf has what A lacks and start A before this test's own pass does
+    eventually("the follow-up pass", || {
+        fake.seen().iter().any(|cause| cause == "signal follow-up")
+    });
     // still lacking: nothing runs to stop, the outcome says failed and the row is not recorded again
     let since = row(&registry, "A").since;
     assert_eq!(actions(&reload(&registry)), [("A", Action::Failed)]);
