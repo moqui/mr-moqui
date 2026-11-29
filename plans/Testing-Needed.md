@@ -152,10 +152,11 @@ and Windows.
 |---|---|---|
 | Assist drawer | Chromium smokes for the 13.14 drawer extras (they have node tests only) | docs/ai/Assist.md |
 | Assist canvas | A canvas `Lookup` against real option transitions in the Chromium smoke | 13.6, 13.8 |
+| Assist2 screens | A browser walk of what AS1 to AS10 added, light, dark and 390 px: the Constitution's groups, Hold and Note badges and legend in System › Constitution › Rules, the drawer's Rules pane and BOSS's screen; the Edit tab's Group and level dialog, Groups box and Application notes; System › LLM › Agents (list, New agent, the detail form with its user and group searches), A2A Tasks with a push, a gateway client's Make a key and the key shown once; a model's reported context after a probe against a real llama.cpp or LM Studio server; the drawer's Summarize earlier messages and its Undo | [Assist2](LLM-A2A-Assist2.md#2-phases) |
 | Monitoring git sync | A test of the gitECA path end to end (a push over HTTP or SSH, including a pull that deletes) | `report/git_sync.rs` |
 | Monitoring alerts | A test that drives a state write failing after a real delivery (the retry check stands in for it) | `report/alert.rs` |
 | Data grid | A client test of the grid's filter operators and its Record link (the server's operators are tested; the `.qvue` has no page test) | `tools/screen/Tools/Data/Grid.qvue` |
-| Chat | A Chromium smoke of BOSS's chat `m-assist-card` | mr-boss `plan/impl-drawers-commons.md` §5 M10; 13.9 |
+| Chat | A Chromium smoke of an agent's card in the room view (`m-chat-assist-card` in `BasicComms/Chat.qvue`): an approval decided by another member, a question's options, a form question answered by the asker and shown answered to the others | [Assist2](LLM-A2A-Assist2.md#2-phases) AS11; 13.9 |
 | Shell | The 390 px header check (`gate3_browser` tray test) runs without theme plugins: mr-marble's `ActiveOrgNav.qvue` adds a button and its organization's pseudoId as a label, which a long id can still push past a phone's width | framework gaps 2026-10-19 |
 | Co-editing | Co-editing across servers has no test: `cluster::publish` giving a message its `message_id` (without one a peer refuses `collab-update` posts) is checked only by a unit test of the post. A two-server test of a co-edited document should edit on one and see it on the other | `notws/collab.rs`, `cluster/mod.rs` |
 | BOSS walks | Projects and Commons have no golden-path client walk in the regression suite (one per app) | [Test-Reduction, Order of work](archive/Test-Reduction.md#order-of-work) |

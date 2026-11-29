@@ -1,8 +1,8 @@
 # LLM, A2A and Assist 2
 
-Status 2026-11-28: plan. The first plan, [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to
-13.15 built. This one carries what it left open, checked against the code on Nov 28 (§1), and builds a first batch,
-phases AS1 to AS11 ([§2](#2-phases)). What the review pass should decide is in [§5](#5-for-the-review-pass).
+Status 2026-11-28: the first batch, AS1 to AS11, is built ([§2](#2-phases)); the rest is open. The first plan,
+[LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
+open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
 The first plan built the agent runtime (`crates/moqui-llm`): providers and the model registry, durable runs with leases
 and a stored event log, server-side screen sessions on the `tui` model, approvals bound to the user and an argument
@@ -29,9 +29,10 @@ its own. Items an AS phase takes are marked with it.
 | --- | --- | --- | --- |
 | Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label | partial | medium | `assist/read.rs`, the core prompt |
 | "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
-| "Summarize earlier messages" beside the context meter (AS10) | not built | medium | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
+| "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
 | Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
 | A language picker for Translate; the history's filters, rename, export and attach; the phone's "View page" pill; `m-rich-text` as the composer | not built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
+| The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10) | not built | small | `WebrootAssist.js`, mr-l10n |
 
 ### Canvas
 
@@ -45,9 +46,9 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Did-you-mean when the `screen` tool gets a path that is not a screen; the `data` tool already suggests the nearest screens (AS5) | partial | small | `screen.rs` `check_screen_path`, `tools/screen.rs`, `tools/data.rs` `no_screen` |
-| The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | not built | small to medium | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
-| An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | not built | medium | `System/Llm/Agents`, `AgentAdminServices` |
+| Did-you-mean when the `screen` tool gets a path that is not a screen; the `data` tool already suggests the nearest screens (AS5) | built | | `screen.rs` `check_screen_path`, `tools/screen.rs`, `tools/data.rs` `no_screen` |
+| The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | built | | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
+| An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | built | | `System/Llm/Agents`, `AgentAdminServices` |
 | Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
 | `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) | open | small | `moqui-core` service definition |
 
@@ -56,8 +57,8 @@ its own. Items an AS phase takes are marked with it.
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
 | Lessons proposed from a fail-then-succeed sequence and from repeated Adjust on a canvas; today a lesson comes from `remember` and from a rejection with feedback | not built | medium | `run/step.rs` or `memory.rs`, `assist/canvas.rs` |
-| Agent cards in a room's view: `send#AssistCard` puts approvals, questions and replies on room messages and `WebrootChat.js` has the `m-assist-card` component, but neither room view (`BasicComms/Chat.qvue`, `Panel/ChatPanel.qvue`) draws it, so a room shows only the card's fallback text (AS11) | not built | medium | `Chat.qvue`, `ChatPanel.qvue` |
-| Form questions answered in a room: a card with fields cannot be answered there (`canAnswer` is off when `hasFields`) (AS11) | not built | medium | `chat.rs`, `WebrootChat.js` |
+| Agent cards in a room's view: `send#AssistCard` puts approvals, questions and replies on room messages, but neither room view (`BasicComms/Chat.qvue`, `Panel/ChatPanel.qvue`) drew them, and the chat's card was shadowed by the drawer's of the same name (AS11: now `m-chat-assist-card`) | built | | `Chat.qvue`, `ChatPanel.qvue` |
+| Form questions answered in a room: a card with fields cannot be answered there (`canAnswer` is off when `hasFields`) (AS11; a form with a record field is still answered in Assist) | built | | `chat.rs`, `WebrootChat.js` |
 | Feedback from reactions on an agent's message | not built | small to medium | `chat.rs` |
 | Manager and worker agents with a shared budget (`AgentRun.parentRunId` is in the entity and read or written nowhere) | not built | large | `run/`, `tools/delegate.rs` |
 
@@ -65,8 +66,8 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| An admin screen of A2A tasks, with their push configs and deliveries (AS8) | not built | small | `System/Llm` |
-| CORS for `/a2a` (AS9) | not built | small | `moqui-host/src/llm/a2a.rs`, the `a2a` conf element |
+| An admin screen of A2A tasks, with their push configs and deliveries (AS8) | built | | `System/Llm` |
+| CORS for `/a2a` (AS9) | built | | `moqui-host/src/llm/a2a.rs`, the `a2a` conf element |
 | OIDC JWT authentication, and with it `openIdConnect` on the card | not built | large | `a2a/mod.rs`, `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs` |
 | Tenants in the HTTP+JSON paths | not built | medium | `a2a/` |
 
@@ -94,7 +95,7 @@ The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Making a login key for a client in the admin screen, shown once (AS7) | not built | small | `Gateway/ClientDetail.xml`, `AgentAdminServices` |
+| Making a login key for a client in the admin screen, shown once (AS7) | built | | `Gateway/ClientDetail.xml`, `AgentAdminServices` |
 | Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers | partial | medium | `provider/pump.rs` |
 | Protocol translation (Chat Completions to a Responses or Anthropic Messages model, and back) | not built | large | `gateway.rs` |
 | Cluster-wide requests per minute (counted per node in memory) | not built | needs a design | `usage.rs` |
@@ -117,17 +118,25 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 
 | Phase | What | Repositories | State |
 | --- | --- | --- | --- |
-| AS1 | The Constitution's reading views show groups and levels | mr-moqui, mr-l10n | planned |
-| AS2 | System › Constitution › Edit edits groups, levels and application notes | mr-moqui, mr-l10n | planned |
-| AS3 | BOSS Admin › Settings › Constitution edits them too | mr-boss, mr-l10n | planned |
-| AS4 | System › LLM › Agents, the AgentDefinition editor | mr-moqui, mr-boss | planned |
-| AS5 | Did-you-mean for a screen path that is not a screen | mr-moqui | planned |
-| AS6 | `probe#Model` reads the context length the server reports | mr-moqui | planned |
-| AS7 | A gateway client's login key made in the admin screen, shown once | mr-moqui | planned |
-| AS8 | System › LLM › A2A Tasks | mr-moqui | planned |
-| AS9 | CORS for `/a2a` | mr-moqui | planned |
-| AS10 | Summarize earlier messages, on the next run | mr-moqui | planned |
-| AS11 | Agent cards in rooms, and form questions answered there | mr-moqui | planned |
+| AS1 | The Constitution's reading views show groups and levels | mr-moqui, mr-boss, mr-l10n | built Nov 28 |
+| AS2 | System › Constitution › Edit edits groups, levels and application notes | mr-moqui, mr-l10n | built Nov 28 |
+| AS3 | BOSS Admin › Settings › Constitution edits them too | mr-boss | built Nov 28 |
+| AS4 | System › LLM › Agents, the AgentDefinition editor | mr-moqui, mr-boss, mr-l10n | built Nov 28 |
+| AS5 | Did-you-mean for a screen path that is not a screen | mr-moqui | built Nov 28 |
+| AS6 | `probe#Model` reads the context length the server reports | mr-moqui, mr-l10n | built Nov 28 |
+| AS7 | A gateway client's login key made in the admin screen, shown once | mr-moqui, mr-boss, mr-l10n | built Nov 28 |
+| AS8 | System › LLM › A2A Tasks | mr-moqui, mr-boss, mr-l10n | built Nov 28 |
+| AS9 | CORS for `/a2a` | mr-moqui | built Nov 28 |
+| AS10 | Summarize earlier messages, on the next run | mr-moqui | built Nov 28 |
+| AS11 | Agent cards in rooms, and form questions answered there | mr-moqui, mr-l10n | built Nov 28 |
+
+As built, where it differs from the phase text below: AS4's run-as and chat users other than the caller need
+`ADMIN_LOGIN_AS` and an account holding nothing the caller lacks (a trigger may run as any agent's service user), and
+`instructionsLocation` is a component's Markdown file only; AS7's key for another account follows the same rule
+(`moqui_core::user::get_scoped_key_for`) and needs a recent sign-in; AS9's preflight from an unlisted origin is 403;
+AS10's summary keeps the last three user turns and does nothing for a shorter conversation; AS11 found the chat card
+shadowed by the drawer's `m-assist-card` and renamed it `m-chat-assist-card`. Not checked in a browser: the new
+screens, the drawer's Summarize, the room card and its form (Testing-Needed).
 
 **AS1 Reading views.** The reading service (`reading_view`, `constitution/services.rs`) returns the groups and each
 rule's group and level (`hold` when the rule names none). `m-constitution-view` (`WebrootConstitution.js`), which
