@@ -19,7 +19,10 @@
 //!
 //! The listener registry starts and stops it while the server runs ([`MediaNode`], `listeners/media.rs`,
 //! plans/Runtime-Config.md RC8). Its driver's command channel is the process's one ([`command`]), so a node starts only
-//! once the one before it has stopped, and a stop clears the channel only while it is its own. A stop takes no new call
+//! once the one before it has stopped, and a stop clears the channel only while it is its own. An ICE-TCP port that did
+//! not bind is opened by a later pass on the running node (RC11-c): a start for the same settings takes the node over
+//! (counted in its runs, as TURN's server), binds the port and tells the driver ([`Command::Tcp`]), so the calls go on
+//! and the legs that join from then on are offered it. A stop takes no new call
 //! (the node registers draining), keeps the calls on it through the grace, then closes the media port and its ICE-TCP
 //! port, removes the node's row and ends its calls as a lost media node's end (`expire#Calls`), so their participants are
 //! told. The embedded TURN server is a listener of its own ([`turn`], `listeners/turn.rs`): the node reads its URLs from
@@ -67,7 +70,7 @@ pub(crate) mod turn_probe;
 use turn_client_proto as _;
 
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -136,6 +139,13 @@ pub(crate) enum Command {
         from: SocketAddr,
         data: Vec<u8>,
     },
+    /// ICE-TCP opened (`Shared::open_missing`, at the start or by a later pass, plans/Runtime-Config.md RC11-c): the
+    /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections, whose
+    /// writing halves are `streams`.
+    Tcp {
+        addr: SocketAddr,
+        streams: tcp::Streams,
+    },
     /// A consumer attaching or an injected leg (`media.rs`).
     Media(media::MediaCommand),
     /// A frame for every leg of a room, from the room's own work on this node (captions).
@@ -195,6 +205,10 @@ fn media() -> &'static Mutex<Option<Channel>> {
 
 /// A media node's generation and its driver's channel.
 type Channel = (u64, SyncSender<Command>);
+
+/// Taken by each unit test that sets the process's driver channel ([`media`]), so two never share it.
+#[cfg(test)]
+pub(crate) static CHANNEL_TESTS: Mutex<()> = Mutex::new(());
 
 /// The next number of a media node or TURN server, each start's own.
 pub(crate) fn next_generation() -> u64 {
@@ -402,11 +416,16 @@ impl Nudge {
     }
 }
 
-/// What a media node, its registration and its stop share.
+/// What a media node (its engine: the socket, the driver, ICE-TCP and the registration), its runs and its stop share.
 struct Shared {
     generation: u64,
     factory: Weak<ExecutionContextFactory>,
-    /// Ends the driver, ICE-TCP and the registration.
+    /// The settings it was started for: a start for the same takes it over ([`Shared::takes_over`]).
+    config: MediaConfig,
+    /// The media socket's bound address, and the address browsers are told.
+    bound: SocketAddr,
+    public: SocketAddr,
+    /// Ends the driver and the registration (ICE-TCP has a stop of its own, which the node's stop sets too).
     stop: Arc<AtomicBool>,
     /// It takes no new call: it registers draining.
     draining: AtomicBool,
@@ -417,16 +436,100 @@ struct Shared {
     advertised: Option<i64>,
     /// It registers its own row (not a dedicated edge node), so its stop ends the calls on it.
     registers: bool,
+    /// Its own driver's channel, which ICE-TCP opened later is told on ([`Command::Tcp`]): never the process's lookup
+    /// ([`command`]), which in a process of several servers may hold another factory's node.
+    commands: SyncSender<Command>,
+    /// The writing half of each ICE-TCP connection, which its listener's thread fills and the driver writes through.
+    streams: tcp::Streams,
+    /// The ICE-TCP listener's bound address, from when it opened until the node's stop.
+    tcp: Mutex<Option<SocketAddr>>,
+    /// The registry's runs that hold it ([`MediaNode`]): a run's stop stops it only while no newer run took it over.
+    /// Counted, not read off its `Arc`, which [`MediaSlot`] holds too (plans/Runtime-Config.md RC8-c, RC11-c).
+    runs: AtomicUsize,
     threads: Mutex<Option<Threads>>,
 }
 
 struct Threads {
     driver: JoinHandle<()>,
     register: Option<JoinHandle<()>>,
-    tcp: Option<JoinHandle<()>>,
+    /// ICE-TCP, once it opened and the driver was told of it.
+    tcp: Option<TcpThread>,
 }
 
+/// ICE-TCP's accept thread and the stop its connections' threads share, its own, so a listener the driver could not be
+/// told of stops alone; the node's stop sets it too.
+struct TcpThread {
+    accept: JoinHandle<()>,
+    stop: Arc<AtomicBool>,
+}
+
+/// Why ICE-TCP did not open while the node stops.
+const TCP_STOPPING: &str = "ICE-TCP did not open: call media is stopping";
+
 impl Shared {
+    /// Whether a start for `config` may take this node over to open what it lacks: the same settings, and its stop has
+    /// not begun (a stop leaves [`MediaSlot`] before anything else, so a draining node is not found there).
+    fn takes_over(&self, config: &MediaConfig) -> bool {
+        self.config == *config && !self.draining.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire)
+    }
+
+    /// The runs that hold it now.
+    fn runs(&self) -> usize {
+        self.runs.load(Ordering::Acquire)
+    }
+
+    /// A run lets go of it: the runs that still hold it.
+    fn let_go(&self) -> usize {
+        self.runs.fetch_sub(1, Ordering::AcqRel).saturating_sub(1)
+    }
+
+    /// Open ICE-TCP while its port is set and it is not open, at the start or for a later pass (plans/Runtime-Config.md
+    /// RC11-c), all with the threads held: a stop that took them already leaves it closed, and one that comes later
+    /// joins its thread. Bound and served, then told to the driver on the node's own channel, so the legs that join from
+    /// now on are offered it, and kept as open only once the driver was told; a listener it could not be told of is
+    /// stopped and joined, so a later pass tries again. Why it did not open, else none (also when it is not set).
+    fn open_missing(&self) -> Option<String> {
+        let port = self.config.tcp_port?;
+        let mut held = lock(&self.threads);
+        let Some(threads) = held.as_mut() else {
+            return Some(TCP_STOPPING.to_string());
+        };
+        if threads.tcp.is_some() {
+            return None;
+        }
+        let listener = match std::net::TcpListener::bind((self.config.bind.ip(), port)) {
+            Ok(listener) => listener,
+            Err(err) => return Some(format!("media-server@tcp-port {port} did not bind: {err}")),
+        };
+        let local = listener.local_addr().map_or(port, |at| at.port());
+        let stop = Arc::new(AtomicBool::new(false));
+        let accept = match tcp::start(
+            listener,
+            Arc::clone(&self.streams),
+            self.commands.clone(),
+            Arc::clone(&stop),
+        ) {
+            Ok(accept) => accept,
+            Err(err) => return Some(format!("ICE-TCP did not start: {err}")),
+        };
+        let told = Command::Tcp {
+            addr: SocketAddr::new(self.public.ip(), local),
+            streams: Arc::clone(&self.streams),
+        };
+        // with the threads held: the driver drains its queue without them, and ends only once a stop that took them has
+        // begun (or it is gone, and the send fails at once), so this waits only while its queue is full
+        if self.commands.send(told).is_err() {
+            stop.store(true, Ordering::Release);
+            if accept.join().is_err() {
+                tracing::error!("Call media's ICE-TCP thread panicked as it stopped");
+            }
+            return Some(TCP_STOPPING.to_string());
+        }
+        threads.tcp = Some(TcpThread { accept, stop });
+        *lock(&self.tcp) = Some(SocketAddr::new(self.bound.ip(), local));
+        None
+    }
+
     /// Leave [`MediaSlot`] while it is this node's: SIP and TURN find no media from now on.
     fn leave_slot(&self) {
         let Some(factory) = self.factory.upgrade() else {
@@ -447,6 +550,9 @@ impl Shared {
         };
         self.leave_slot();
         self.stop.store(true, Ordering::Release);
+        if let Some(tcp) = &threads.tcp {
+            tcp.stop.store(true, Ordering::Release);
+        }
         self.nudge.poke();
         {
             let mut channel = lock(media());
@@ -460,14 +566,19 @@ impl Shared {
                 }
             }
         }
-        for thread in [threads.register, threads.tcp, Some(threads.driver)]
-            .into_iter()
-            .flatten()
+        for thread in [
+            threads.register,
+            threads.tcp.map(|tcp| tcp.accept),
+            Some(threads.driver),
+        ]
+        .into_iter()
+        .flatten()
         {
             if thread.join().is_err() {
                 tracing::error!("A call media thread panicked as it stopped");
             }
         }
+        *lock(&self.tcp) = None;
         let Some(factory) = self.factory.upgrade() else {
             return;
         };
@@ -507,26 +618,55 @@ const SIP_FIRST_WAIT: Duration = Duration::from_secs(3);
 /// registration ([`turn_changed`]); past this it registers without them.
 const FIRST_REGISTER_WAIT: Duration = Duration::from_secs(2);
 
-/// A running media node: its socket, its driver and its registration. Its stop ([`MediaNode::begin_stop`]) keeps its
-/// calls through the grace on a thread of its own ([`stop::GraceStop`]); dropped, it stops at once.
+/// A run of a media node, as the listener registry holds it: the node it started, or took over to open the ICE-TCP port
+/// an earlier start of the same settings could not (plans/Runtime-Config.md RC11-c), as TURN takes its server over. Its
+/// stop ([`MediaNode::begin_stop`]) keeps the node's calls through the grace on a thread of its own
+/// ([`stop::GraceStop`]), unless a newer run holds the node, which goes on with it; dropped, it stops the node at once
+/// when it was the node's last run.
 pub(crate) struct MediaNode {
     shared: Arc<Shared>,
     stop: stop::GraceStop,
+    /// Its stop stopped the node: no newer run held it ([`Shared::runs`]).
+    stopped: bool,
+    /// It started the node, rather than taking over one that ran.
+    pub(crate) fresh: bool,
     /// The media socket's bound address.
     pub(crate) bound: SocketAddr,
     /// The address browsers are told.
     pub(crate) public: SocketAddr,
-    /// The ICE-TCP listener's bound address, while it runs.
-    pub(crate) tcp: Option<SocketAddr>,
-    /// Why ICE-TCP did not open, when it is set and did not.
+    /// Why ICE-TCP did not open at this start, when its port is set and it did not.
     pub(crate) tcp_failed: Option<String>,
 }
 
 impl MediaNode {
-    /// Begin to stop: it takes no new call from now on and SIP and TURN find no media, its calls go on for `grace` (none:
-    /// at once), then its ports are let go and its calls end. A second begin with no grace ends the grace now.
+    /// A run that holds `shared` from now on, which it started (`fresh`) or took over.
+    fn holding(shared: Arc<Shared>, tcp_failed: Option<String>, fresh: bool) -> Self {
+        shared.runs.fetch_add(1, Ordering::AcqRel);
+        MediaNode {
+            bound: shared.bound,
+            public: shared.public,
+            shared,
+            stop: stop::GraceStop::default(),
+            stopped: false,
+            fresh,
+            tcp_failed,
+        }
+    }
+
+    /// The node's ICE-TCP listener's bound address, from when it opened until the node's stop.
+    pub(crate) fn tcp(&self) -> Option<SocketAddr> {
+        *lock(&self.shared.tcp)
+    }
+
+    /// Begin to stop, unless a newer run took the node over (it holds it too): that run goes on with it. Else it takes no
+    /// new call from now on and SIP and TURN find no media, its calls go on for `grace` (none: at once), then its ports
+    /// are let go and its calls end. A second begin with no grace ends the grace now.
     pub(crate) fn begin_stop(&mut self, grace: Option<Duration>) {
-        if !self.stop.begun() {
+        if !self.stopped {
+            if self.shared.runs() > 1 {
+                return;
+            }
+            self.stopped = true;
             self.shared.leave_slot();
             self.shared.draining.store(true, Ordering::Release);
             self.shared.nudge.poke();
@@ -539,21 +679,27 @@ impl MediaNode {
         });
     }
 
-    /// What ends the grace now.
-    pub(crate) fn end_now_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
-        self.stop.end_now_handle()
+    /// What ends the grace now, while its stop stops the node.
+    pub(crate) fn end_now_handle(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.stopped.then(|| self.stop.end_now_handle())
     }
 
-    /// Wait up to `wait` for its stop to have let its ports go and ended its calls.
+    /// Wait up to `wait` for its stop to have let its ports go and ended its calls; at once for a run whose stop left
+    /// the node to a newer run.
     pub(crate) fn finished(&self, wait: Duration) -> bool {
-        self.stop.finished(wait)
+        !self.stopped || self.stop.finished(wait)
     }
 }
 
+/// Dropped, it lets go of the node, and stops it at once when its stop stopped it (the grace ended now) or no other run
+/// holds it (the registry's close, a run dropped with no stop); a run whose node a newer run holds stops nothing.
 impl Drop for MediaNode {
     fn drop(&mut self) {
-        let shared = Arc::clone(&self.shared);
-        self.stop.end(move || shared.finish());
+        let others = self.shared.let_go();
+        if self.stopped || others == 0 {
+            let shared = Arc::clone(&self.shared);
+            self.stop.end(move || shared.finish());
+        }
     }
 }
 
@@ -700,15 +846,28 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
 }
 
 impl MediaNode {
-    /// Bind the media socket for `config` and start the driver, ICE-TCP while its port is set (one that does not open is
-    /// named in [`MediaNode::tcp_failed`] and the UDP media goes on) and the registration; the node is what
+    /// Take over the node of `factory` that runs for `config`, opening ICE-TCP if it is set and not open (a pass after a
+    /// start whose ICE-TCP port did not bind, plans/Runtime-Config.md RC11-c), its calls going on; or, with none running,
+    /// bind the media socket for `config` and start the driver, ICE-TCP while its port is set and the registration. An
+    /// ICE-TCP port that does not open is named in [`MediaNode::tcp_failed`] and the UDP media goes on. The node is what
     /// [`running`] answers from now on. A dedicated edge node registers no row, and a node that takes links advertises
     /// it in its link Hello.
     ///
     /// # Errors
     ///
-    /// The media socket did not bind (with the port check's text), or the driver's thread did not start.
+    /// A node of other settings runs, which must stop first (the driver's channel is the process's one); the media socket
+    /// did not bind (with the port check's text), or the driver's thread did not start.
     pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, config: &MediaConfig) -> Result<MediaNode, String> {
+        if let Some(now) = running(factory) {
+            if !now.shared.takes_over(config) {
+                return Err(format!(
+                    "call media runs already, on {} with other settings, and stops before it starts again",
+                    now.bound
+                ));
+            }
+            let tcp_failed = now.shared.open_missing();
+            return Ok(MediaNode::holding(now.shared, tcp_failed, false));
+        }
         let target = crate::port_check::Target::optional(
             LISTENER,
             "media-server@port",
@@ -733,29 +892,6 @@ impl MediaNode {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let own = own_node(factory);
-        // ICE-TCP, when its port is set: a listener that does not bind is named, and the UDP media goes on
-        let streams: tcp::Streams = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let mut tcp_public = None;
-        let mut tcp_thread = None;
-        let mut tcp_failed = None;
-        if let Some(port) = config.tcp_port {
-            match std::net::TcpListener::bind((config.bind.ip(), port)) {
-                Ok(listener) => {
-                    let local = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-                    match tcp::start(listener, Arc::clone(&streams), tx.clone(), Arc::clone(&stop)) {
-                        Ok(handle) => {
-                            tcp_public = Some(SocketAddr::new(public.ip(), local));
-                            tcp_thread = Some(handle);
-                        }
-                        Err(err) => tcp_failed = Some(format!("ICE-TCP did not start: {err}")),
-                    }
-                }
-                Err(err) => tcp_failed = Some(format!("media-server@tcp-port {port} did not bind: {err}")),
-            }
-        }
-        if let Some(failed) = &tcp_failed {
-            tracing::error!("Call media: {failed}; the UDP media goes on");
-        }
         let revoke: driver::Revoke = {
             let factory = Arc::downgrade(factory);
             Box::new(move |leg: &str| {
@@ -768,22 +904,14 @@ impl MediaNode {
             let factory = Arc::clone(factory);
             let stop = Arc::clone(&stop);
             let own = own.clone();
-            let tcp = tcp_public.map(|addr| (addr, Arc::clone(&streams)));
             std::thread::Builder::new()
                 .name("moqui-rtc-media".to_string())
-                .spawn(move || driver::run(&factory, socket, public, own, rx, tcp, Some(revoke), &stop))
+                .spawn(move || driver::run(&factory, socket, public, own, rx, Some(revoke), &stop))
         };
         let driver = match driver {
             Ok(handle) => handle,
-            Err(err) => {
-                stop.store(true, Ordering::Release);
-                if let Some(tcp) = tcp_thread {
-                    let _ = tcp.join();
-                }
-                return Err(format!("its thread did not start: {err}"));
-            }
+            Err(err) => return Err(format!("its thread did not start: {err}")),
         };
-        *lock(media()) = Some((generation, tx));
         // an edge node registers no row: its local node keeps it from the link, which advertises it (E7). An all-in-one
         // node (E12) does both: its own calls' row, and the advert for its paired node's
         let settings = moqui_core::edge::settings(factory);
@@ -800,43 +928,47 @@ impl MediaNode {
         let shared = Arc::new(Shared {
             generation,
             factory: Arc::downgrade(factory),
+            config: config.clone(),
+            bound,
+            public,
             stop: Arc::clone(&stop),
             draining: AtomicBool::new(false),
             nudge: Nudge::default(),
             told_turn: Mutex::new(None),
             advertised,
             registers: !settings.edge_node(),
-            threads: Mutex::new(None),
+            commands: tx.clone(),
+            streams: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            tcp: Mutex::new(None),
+            runs: AtomicUsize::new(0),
+            threads: Mutex::new(Some(Threads {
+                driver,
+                register: None,
+                tcp: None,
+            })),
         });
-        let register = if settings.edge_node() {
-            None
-        } else {
-            let factory = Arc::clone(factory);
-            let shared = Arc::clone(&shared);
-            std::thread::Builder::new()
+        // ICE-TCP, when its port is set, told to the driver before any frame can come (the channel is not yet the
+        // process's, and the node not yet registered): one that does not open is named, and the UDP media goes on
+        let tcp_failed = shared.open_missing();
+        *lock(media()) = Some((generation, tx));
+        if !settings.edge_node() {
+            let (on_thread, factory_of) = (Arc::clone(&shared), Arc::clone(factory));
+            let register = std::thread::Builder::new()
                 .name("moqui-rtc-register".to_string())
-                .spawn(move || register_loop(&factory, &own, public, &shared))
-                .ok()
-        };
-        *lock(&shared.threads) = Some(Threads {
-            driver,
-            register,
-            tcp: tcp_thread,
-        });
+                .spawn(move || register_loop(&factory_of, &own, public, &on_thread))
+                .ok();
+            // no run holds the node yet, so nothing has stopped it and taken its threads
+            if let Some(threads) = lock(&shared.threads).as_mut() {
+                threads.register = register;
+            }
+        }
         *lock(&factory.extension(|_| MediaSlot::default()).0) = Some(MediaNow {
             generation,
             bound,
             public,
             shared: Arc::clone(&shared),
         });
-        Ok(MediaNode {
-            shared,
-            stop: stop::GraceStop::default(),
-            bound,
-            public,
-            tcp: tcp_public.map(|tcp| SocketAddr::new(bound.ip(), tcp.port())),
-            tcp_failed,
-        })
+        Ok(MediaNode::holding(shared, tcp_failed, true))
     }
 }
 

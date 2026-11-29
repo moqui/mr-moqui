@@ -40,6 +40,9 @@ struct Script {
     with_source: bool,
     /// What of its bind each run says did not open ([`Running::incomplete`]).
     incomplete: Option<String>,
+    /// The ports the runs of the fakes that share it hold, each until it is dropped: a start fails on one, as on a busy
+    /// port ([`share_ports`]).
+    ports: Option<Arc<Mutex<Vec<u16>>>>,
     /// The cause of each pass that asked what it wants.
     seen: Vec<String>,
 }
@@ -84,6 +87,7 @@ impl Fake {
                 enqueue: false,
                 with_source: false,
                 incomplete: None,
+                ports: None,
                 seen: Vec::new(),
             })),
             log: Arc::clone(log),
@@ -187,6 +191,22 @@ impl<P: Debug> Running<P> for FakeRun {
 impl Drop for FakeRun {
     fn drop(&mut self) {
         lock(&self.log).push(format!("drop {} {}", self.name, self.port));
+        let ports = lock(&self.script).ports.clone();
+        if let Some(ports) = ports {
+            let mut held = lock(&ports);
+            if let Some(at) = held.iter().position(|port| *port == self.port) {
+                held.remove(at);
+            }
+        }
+    }
+}
+
+/// `fakes` hold their runs' ports in one list, so a start of one fails on a port a run of another holds until that run
+/// is dropped, as two listeners of one port do.
+fn share_ports(fakes: &[&Fake]) {
+    let ports: Arc<Mutex<Vec<u16>>> = Arc::default();
+    for fake in fakes {
+        fake.script().ports = Some(Arc::clone(&ports));
     }
 }
 
@@ -238,7 +258,7 @@ impl Listener for Fake {
     }
 
     fn start(&self, ctx: &Ctx, bind: &u16, _in_place: &u8) -> Result<Option<FakeRun>, Error> {
-        let (busy, found_off, panics, enqueue, with_source) = {
+        let (busy, found_off, panics, enqueue, with_source, ports) = {
             let mut script = lock(&self.script);
             let enqueue = std::mem::take(&mut script.enqueue);
             (
@@ -247,8 +267,10 @@ impl Listener for Fake {
                 script.start_panics,
                 enqueue,
                 script.with_source,
+                script.ports.clone(),
             )
         };
+        let busy = busy || ports.as_ref().is_some_and(|ports| lock(ports).contains(bind));
         lock(&self.log).push(format!("start {} {bind}", self.name));
         if enqueue {
             let control = moqui_core::listeners::control(ctx.factory).expect("the test installed the control");
@@ -268,6 +290,9 @@ impl Listener for Fake {
         if found_off {
             moqui_core::startup::listener(ctx.factory, self.name, State::off("fake@port is not set"));
             return Ok(None);
+        }
+        if let Some(ports) = &ports {
+            lock(ports).push(*bind);
         }
         // as call media records TURN: the rows it owns beside its own
         for extra in self.extras {
@@ -601,6 +626,147 @@ fn a_run_with_part_of_its_bind_is_started_again_until_all_of_it_runs() {
     );
     assert_eq!(info(&registry, "A").last_error, None);
     assert!(taken(&log).is_empty());
+}
+
+/// A pass that leaves an entry failing on a port a later entry of the same pass lets go (an all-in-one node's XMPP port
+/// the edge tunnels held until their turn, plans/Runtime-Config.md RC11-c) asks for one more pass at once, which starts
+/// it, rather than the 30-second retry; once it runs, nothing asks for another.
+#[test]
+fn a_port_a_later_entry_lets_go_is_taken_by_one_follow_up_pass() {
+    let log = log();
+    let (first, later) = (Fake::new("A", &log), Fake::new("B", &log));
+    share_ports(&[&first, &later]);
+    later.on(7, 0);
+    let registry = registry(&[&first, &later]);
+    assert_eq!(actions(&boot(&registry)), [("A", Action::Same), ("B", Action::Started)]);
+    first.on(7, 0);
+    later.off("fake@enabled is false");
+    let outcomes = reload(&registry);
+    assert_eq!(actions(&outcomes), [("A", Action::Failed), ("B", Action::Stopped)]);
+    eventually("the follow-up pass starts A", || {
+        matches!(row(&registry, "A").state, State::On(_))
+    });
+    assert_eq!(first.seen(), ["boot", "conf reload", "signal follow-up"]);
+    assert_eq!(row(&registry, "A").cause.as_deref(), Some("signal follow-up"));
+    assert_eq!(info(&registry, "A").last_error, None);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(first.seen().len(), 3, "no other pass");
+    registry.close();
+}
+
+/// An earlier entry that lets go of a port a later entry of the same pass fails on (XMPP turned off on an all-in-one
+/// node, its port the edge tunnels' too) asks for the follow-up pass as well: stops finish only at the pass's end, so
+/// the later one could not take it in its turn.
+#[test]
+fn an_earlier_entry_that_lets_go_starts_a_later_one_in_one_follow_up_pass() {
+    let log = log();
+    let (first, later) = (Fake::new("A", &log), Fake::new("B", &log));
+    share_ports(&[&first, &later]);
+    first.on(7, 0);
+    later.on(7, 0);
+    let registry = registry(&[&first, &later]);
+    assert_eq!(
+        actions(&boot(&registry)),
+        [("A", Action::Started), ("B", Action::Failed)]
+    );
+    first.off("fake@enabled is false");
+    assert_eq!(
+        actions(&reload(&registry)),
+        [("A", Action::Stopped), ("B", Action::Failed)]
+    );
+    eventually("the follow-up pass starts B", || {
+        matches!(row(&registry, "B").state, State::On(_))
+    });
+    assert_eq!(later.seen(), ["boot", "conf reload", "signal follow-up"]);
+    assert_eq!(info(&registry, "B").last_error, None);
+    registry.close();
+}
+
+/// A follow-up pass asks for no other, so two entries that take a port from each other cannot loop: one still failing
+/// after it waits for the retry. A follow-up merged with another request asks as that request would; a change in place
+/// asks for none, and a pass that asks for none leaves one asked before it standing.
+#[test]
+fn a_follow_up_pass_asks_for_no_other() {
+    let log = log();
+    let (first, later) = (Fake::new("A", &log), Fake::new("B", &log));
+    first.on(8, 0);
+    first.busy(&[8]);
+    later.on(9, 0);
+    let registry = registry(&[&first, &later]);
+    boot(&registry);
+    let follow_ups = || first.seen().iter().filter(|cause| *cause == "signal follow-up").count();
+    later.on(9, 1);
+    assert_eq!(
+        actions(&reload(&registry)),
+        [("A", Action::Failed), ("B", Action::Applied)]
+    );
+    later.on(10, 1);
+    assert_eq!(
+        actions(&reload(&registry)),
+        [("A", Action::Failed), ("B", Action::Rebound)]
+    );
+    eventually("the follow-up pass", || follow_ups() == 1);
+    // the worker holds the lock until its pass is over
+    drop(lock(&registry.0.entries));
+    later.on(11, 1);
+    let again = registry.run(Scope::All, Cause::Signal(FOLLOW_UP)).unwrap();
+    assert_eq!(actions(&again), [("A", Action::Failed), ("B", Action::Rebound)]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(follow_ups(), 2, "only the one run here: {:?}", first.seen());
+
+    // passes run here with the lock, so no worker takes what they ask
+    let causes_pass = |causes: &[Cause]| {
+        let mut entries = lock(&registry.0.entries);
+        let outcomes = registry.0.pass(&mut entries, Scope::All, causes, &[], false).unwrap();
+        actions(&outcomes)
+            .iter()
+            .map(|(name, action)| (name.to_string(), *action))
+            .collect::<Vec<_>>()
+    };
+    later.on(12, 1);
+    let merged = causes_pass(&[Cause::Signal(FOLLOW_UP), Cause::ConfReload]);
+    assert_eq!(
+        merged,
+        [("A".to_string(), Action::Failed), ("B".to_string(), Action::Rebound)]
+    );
+    assert!(
+        registry.0.follow_up.load(Ordering::SeqCst),
+        "a merged pass asks as its request would"
+    );
+    let quiet = causes_pass(&[Cause::ConfReload]);
+    assert_eq!(
+        quiet,
+        [("A".to_string(), Action::Failed), ("B".to_string(), Action::Same)]
+    );
+    assert!(
+        registry.0.follow_up.swap(false, Ordering::SeqCst),
+        "the one asked before stands"
+    );
+    registry.close();
+}
+
+/// The process stop drops a follow-up pass the worker has not begun: joining the worker, which waits here for the lock a
+/// pass holds, ends it without that pass.
+#[test]
+fn the_process_stop_drops_a_follow_up_not_yet_begun() {
+    let log = log();
+    let fake = Fake::new("A", &log);
+    fake.on(1, 0);
+    let registry = registry(&[&fake]);
+    boot(&registry);
+    let held = lock(&registry.0.entries);
+    registry.0.follow_up.store(true, Ordering::SeqCst);
+    after_pass(&registry.0);
+    std::thread::scope(|scope| {
+        let joined = scope.spawn(|| registry.join_worker());
+        eventually("the stop has begun", || {
+            matches!(*lock(&registry.0.worker), worker::State::Ended)
+        });
+        drop(held);
+        joined.join().expect("the worker joined");
+    });
+    assert_eq!(fake.seen(), ["boot"], "no follow-up pass ran");
+    registry.close();
 }
 
 /// The shared rules of the entries: a stop's grace by how it stops, and when two binds of a host and port collide.

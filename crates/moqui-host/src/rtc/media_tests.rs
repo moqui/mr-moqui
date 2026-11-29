@@ -287,6 +287,7 @@ fn fake_driver(commands: Receiver<Command>) {
 
 #[test]
 fn a_consumer_hears_a_pcm_source_through_the_hooks() {
+    let _one = lock(&super::super::CHANNEL_TESTS);
     let (tx, rx) = sync_channel(64);
     *lock(super::super::media()) = Some((super::super::next_generation(), tx));
     let driver = std::thread::spawn(move || fake_driver(rx));

@@ -490,8 +490,11 @@ XMPP sockets, event streams, the edge and manager links on it) and gives its req
 connections end, or none when it is turned off with "end connections now", which also cuts short a grace already
 running; the process stop keeps `web-protection/connections@shutdown-timeout`. A new port or address binds
 before the old one closes (on the same port, the old one closes first); one that cannot bind keeps the listener where
-it was, and its row on System Home says so, and a Failed one is tried again every 30 seconds. A web port that cannot
-bind at the start is a Failed row there, and the server starts without it: the HTTP and HTTPS ports are no longer
+it was, and its row on System Home says so, and a Failed one is tried again every 30 seconds; a change that lets a
+port go (a listener stopped or bound elsewhere) while another listener fails, before or after it in the same pass, asks
+for one more pass at once, and only one, rather than wait for the retry. A web port that cannot bind at the start is a
+Failed row there, and
+the server starts without it: the HTTP and HTTPS ports are no longer
 required by the start's port check (a server started on an address it was given, as `moqui test --serve` is, still
 refuses to start without it). An instance that is not a dev one with no
 certificate makes a self-signed one when HTTPS is on, at its start or when it is turned on, so HTTPS serves at once, and
@@ -595,7 +598,9 @@ apply to the next session. `/xmpp-upload/` and `/xmpp-websocket` are always moun
 an upload's `OPTIONS` too; `/xmpp-websocket` serves while `websocket-enabled` is true, read on each request (above). A
 client port that is not a port is left closed and named, and at the start XMPP is skipped only when every port it sets
 is busy. On an edge node the offer names its own XMPP ports (all-in-one) as they run, and the conf tunnel ports skip
-the server's own XMPP port by the running conf.
+the server's own XMPP port by the running conf: a port XMPP newly takes from the tunnels is let go by them later in
+the same pass, which then asks for one more pass at once, where XMPP opens it, and a port XMPP lets go as it is turned
+off or moved is taken by the tunnels the same way.
 
 **Call media, TURN and the SIP engine apply live** ([plan](../plans/Runtime-Config.md), RC8; [WebRTC](interfaces/WebRTC.md),
 [TURN](interfaces/TURN.md), [SIP](interfaces/SIP.md)). `media-server@enabled`, `media-server/turn-server@enabled` and
@@ -618,11 +623,13 @@ old one stops first, its URLs gone at once and its relays ended 5 seconds later 
 and the new one starts then, so for about those 5 seconds the server gives no TURN URL. `public-host` is compared as
 written and looked up as a server starts. Its `allowed-peers`, `max-allocations` and `max-kbps` (and call
 media moved to another port, its relay peer) apply to the running server, for new permissions and allocations;
-`credential-hours` and `external-urls` are read each time ICE servers are asked for. TURN's listeners, and the SIP
-engine's, each open on their own: one that does not is named on the row, TURN's opened by the 30-second retry on the
-same server and the SIP engine's when it starts again; at the start each is skipped only when all its ports are busy
-(call media when its media port is). `/callws` and the call frames on `/notws` stay mounted whatever this node's call
-media does, since a call's media may be on another member: with it off, a frame for it is answered `noMedia`. On an
+`credential-hours` and `external-urls` are read each time ICE servers are asked for. TURN's listeners, call media's
+ICE-TCP port and the SIP engine's listeners each open on their own: one that does not is named on the row, TURN's
+opened by the 30-second retry on the same server, call media's ICE-TCP port by it on the same media node (its calls go
+on, and the legs that join from then on are offered it), and the SIP engine's when it starts again; at the start each
+is skipped only when all its ports are busy (call media when its media port is). `/callws` and the call frames on
+`/notws` stay mounted whatever this node's call media does, since a call's media may be on another member: with it
+off, a frame for it is answered `noMedia`. On an
 edge node the offer and the next link's Hello carry the media node and SIP engine as they run, and a link already up is
 told within a Ping (15 s): its local node writes or removes the edge node's media and SIP rows then, and takes TURN's
 secret again after a new `auth-secret`.

@@ -240,7 +240,8 @@ pub(crate) struct Turn {
     /// The server the last start made or took over, which a start for the same settings takes over to open the
     /// listeners it lacks.
     current: Mutex<Weak<TurnNode>>,
-    /// Why each listener last did not open, so a retry that fails the same way logs nothing new.
+    /// Why each listener last did not open, so a retry that fails the same way logs nothing new; forgotten when TURN is
+    /// turned off, so turned on again it logs them again.
     failing: Mutex<Vec<String>>,
     front_warned: AtomicBool,
 }
@@ -396,8 +397,11 @@ impl Listener for Turn {
     }
 
     /// After each pass, right after call media's entry: the media node is told TURN's URLs as they are now, the first
-    /// time and whenever they changed, so it registers and advertises them.
-    fn published(&self, ctx: &Ctx, _now: Now<'_, TurnLive>) {
+    /// time and whenever they changed, so it registers and advertises them. Off, it forgets why listeners did not open.
+    fn published(&self, ctx: &Ctx, now: Now<'_, TurnLive>) {
+        if matches!(now, Now::Off(_)) {
+            lock(&self.failing).clear();
+        }
         crate::rtc::turn_changed(ctx.factory);
     }
 }

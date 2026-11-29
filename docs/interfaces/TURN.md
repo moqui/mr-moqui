@@ -28,7 +28,8 @@ not resolve), so a name that resolves elsewhere later starts no new server. `all
 read each time ICE servers are asked for. Each listener opens on its own: one that does not bind is named on the row and
 opened on the same server by the 30-second retry, its relays undisturbed. ICE-TCP is call media's: a change of
 `media-server@tcp-port` starts call media again, ending its calls, and an ICE-TCP port that does not bind is named on
-call media's row and tried again when call media starts again.
+call media's row and opened on the running media node by the 30-second retry, its calls undisturbed; the legs that
+join from then on are offered it, and those already in a call keep what they were offered.
 
 ## Settings
 

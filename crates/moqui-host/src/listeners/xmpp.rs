@@ -224,7 +224,8 @@ pub(crate) struct Xmpp {
     /// The node the last start made or took over, which a start for the same settings takes over to open the client
     /// ports it lacks.
     current: Mutex<Weak<XmppNode>>,
-    /// Why each client port last did not open, so a retry that fails the same way logs nothing new.
+    /// Why each client port last did not open, so a retry that fails the same way logs nothing new; forgotten when XMPP
+    /// is turned off, so turned on again it logs them again.
     failing: Mutex<Vec<String>>,
     edge_warned: AtomicBool,
 }
@@ -359,11 +360,15 @@ impl Listener for Xmpp {
     }
 
     /// While a node runs the routes, the tunnels and the edge offer reach it (its start put it there); with none running
-    /// they find none.
+    /// they find none. Off, it forgets why client ports did not open.
     fn published(&self, ctx: &Ctx, now: Now<'_, XmppLive>) {
         match now {
             Now::Running(_) => {}
-            Now::Off(_) | Now::Failed | Now::NotYet => crate::xmpp::now_off(ctx.factory),
+            Now::Off(_) => {
+                lock(&self.failing).clear();
+                crate::xmpp::now_off(ctx.factory);
+            }
+            Now::Failed | Now::NotYet => crate::xmpp::now_off(ctx.factory),
         }
     }
 }

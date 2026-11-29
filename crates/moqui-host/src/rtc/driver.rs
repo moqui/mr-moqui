@@ -222,20 +222,19 @@ impl SfuGauges {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The driver's loop until `stop` or [`Command::Stop`]. ICE-TCP comes as a command ([`Command::Tcp`]), as its port
+/// opens, which may be after the start.
 pub(super) fn run(
     factory: &Arc<ExecutionContextFactory>,
     socket: UdpSocket,
     public: SocketAddr,
     own: String,
     commands: Receiver<Command>,
-    tcp: Option<(SocketAddr, Streams)>,
     revoke: Option<Revoke>,
     stop: &AtomicBool,
 ) {
     let config = SfuConfig {
         udp_candidates: vec![public],
-        tcp_candidates: tcp.as_ref().map(|(addr, _)| vec![*addr]).unwrap_or_default(),
         ..SfuConfig::default()
     };
     let mut driver = Driver {
@@ -243,7 +242,7 @@ pub(super) fn run(
         own,
         sfu: Sfu::new(config),
         routes: HashMap::new(),
-        tcp,
+        tcp: None,
         revoke,
         media: Media::default(),
         notices: RoomNotices::default(),
@@ -432,6 +431,10 @@ impl Driver<'_> {
                     let addr = *addr;
                     self.sfu.handle_receive(Instant::now(), Proto::Tcp, from, addr, &data);
                 }
+            }
+            Command::Tcp { addr, streams } => {
+                self.sfu.set_tcp_candidates(vec![addr]);
+                self.tcp = Some((addr, streams));
             }
             Command::CloseLeg { room, leg } => {
                 if let Some(revoke) = &self.revoke {

@@ -13,11 +13,18 @@
  */
 
 use std::collections::HashMap;
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
+use moqui_core::context::ExecutionContextFactory;
+use moqui_core::listeners::Cause;
 use moqui_core::startup::State;
+use moqui_lib::sync::lock;
 
 use super::{media_wanted, skipped_at_boot, state_of, CallMedia};
-use crate::listeners::{Listener, Wanted};
+use crate::listeners::{BootInputs, Ctx, Draining, Listener, Running, StopHow, Wanted};
 use crate::rtc::MediaConfig;
 
 /// What call media wants of the conf `given` (selectors in `media-server`), not on a front node.
@@ -139,7 +146,104 @@ fn its_row_names_its_ports_and_an_ice_tcp_port_that_did_not_open() {
         panic!("on");
     };
     assert!(
-        text.ends_with("; media-server@tcp-port 10001 did not bind: busy, which opens when call media starts again"),
+        text.ends_with("; media-server@tcp-port 10001 did not bind: busy, which the retry opens"),
         "{text}"
+    );
+}
+
+/// The context of a pass by a person, for a start called alone.
+fn pass_ctx<'a>(
+    factory: &'a Arc<ExecutionContextFactory>,
+    draining: &'a Arc<Draining>,
+    boot: &'a BootInputs,
+    cause: &'a Cause,
+) -> Ctx<'a> {
+    Ctx {
+        factory,
+        conf: factory.conf_snapshot(),
+        draining,
+        boot,
+        web: None,
+        cause,
+    }
+}
+
+/// An ICE-TCP port another socket holds (plans/Runtime-Config.md RC11-c): the start runs the UDP media, names the port
+/// on its row and in `incomplete`, which the registry keeps as its last error; once the port is free, a start for the
+/// same settings takes the running node over (the same media socket) and opens it, and the old run's stop then stops
+/// nothing, with nothing to end now. A start of other settings while it runs is refused, never a second engine; the
+/// last run's stop lets the ports go.
+#[test]
+fn a_start_for_the_same_settings_takes_the_node_over_to_open_its_ice_tcp_port() {
+    // the process's driver channel: one test at a time sets it
+    let _one = lock(&crate::rtc::CHANNEL_TESTS);
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let (draining, cause) = (Arc::default(), Cause::Signal("retry"));
+    let boot = BootInputs {
+        bind: crate::ListenBind::None,
+        runtime_dir: PathBuf::from("runtime-of-the-test"),
+        cluster_posts: Arc::default(),
+    };
+    let ctx = pass_ctx(&factory, &draining, &boot, &cause);
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let bind = on(&[("enabled", "true"), ("port", "0"), ("tcp-port", &port.to_string())]);
+    let media = CallMedia::new();
+
+    let mut first = media.start(&ctx, &bind, &()).unwrap().expect("a run");
+    let missing = first.incomplete().expect("the ICE-TCP port is named");
+    assert!(
+        missing.starts_with(&format!("media-server@tcp-port {port} did not bind")),
+        "{missing}"
+    );
+    let State::On(text) = first.state() else { panic!("on") };
+    assert!(text.ends_with(", which the retry opens"), "{text}");
+    let at = first.address().expect("the media socket");
+    assert_eq!(crate::rtc::address(&factory), Some(at));
+
+    drop(held);
+    let mut second = media.start(&ctx, &bind, &()).unwrap().expect("a run");
+    assert!(
+        first.node.fresh && !second.node.fresh,
+        "the second took the first's node over"
+    );
+    assert_eq!(second.incomplete(), None);
+    assert_eq!(second.address(), Some(at), "the same node");
+    assert!(
+        matches!(second.state(), State::On(text) if text.contains(&format!("ICE-TCP tcp 127.0.0.1:{port}"))),
+        "{:?}",
+        second.state()
+    );
+    first.begin_stop(StopHow::Grace(Duration::from_secs(5)));
+    assert!(first.end_now().is_none(), "the old run stopped nothing");
+    assert!(first.finished(Duration::ZERO));
+    drop(first);
+    assert_eq!(
+        crate::rtc::address(&factory),
+        Some(at),
+        "the node goes on with the new run"
+    );
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_ok(), "ICE-TCP accepts");
+
+    let other = on(&[("enabled", "true"), ("port", "0")]);
+    let refused = media
+        .start(&ctx, &other, &())
+        .err()
+        .expect("other settings while it runs");
+    assert!(refused.to_string().contains("other settings"), "{refused}");
+
+    second.begin_stop(StopHow::Now);
+    assert!(second.end_now().is_some());
+    assert!(
+        second.finished(Duration::from_secs(10)),
+        "the last run's stop stops the node"
+    );
+    assert_eq!(second.node.tcp(), None, "ICE-TCP is closed with it");
+    drop(second);
+    assert_eq!(crate::rtc::address(&factory), None);
+    assert!(
+        TcpListener::bind(("127.0.0.1", port)).is_ok(),
+        "the ICE-TCP port is let go"
     );
 }

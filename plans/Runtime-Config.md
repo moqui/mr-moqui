@@ -724,9 +724,10 @@ offer), `xmpp::running` and `serve_tunneled` (the edge probe and tunnels) read t
 off clears; the edge tunnels' all-in-one note about the server's own XMPP port reads the pass's conf
 (`own_xmpp_clash` takes a setting reader); the services' pre-check binds XMPP's `host` (`conf_host`); the port check
 at boot and ACME's names, the edge claims and setup read `xmpp_domain` from the conf at each use. On an all-in-one node a
-tunnel port XMPP newly wants is held by the tunnels until their entry, later in the same pass, lets it go, so XMPP takes
-it at the 30 s retry. The `xmpp-server` unit stays restart-class with its attributes listed: `enabled`, `domain`, the
-service domains, ports, hosts, the in-place settings, `scram-decoy-key` and `upload@url` and `max-bytes` are
+tunnel port XMPP newly wants is held by the tunnels until their entry, later in the same pass, lets it go, so XMPP took
+it at the 30 s retry until RC11-c, whose follow-up pass takes it at once (§4 "RC11 follow-ups"). The `xmpp-server`
+unit stays restart-class with its attributes listed: `enabled`, `domain`, the service domains, ports, hosts, the
+in-place settings, `scram-decoy-key` and `upload@url` and `max-bytes` are
 `Apply(Listeners)`; `pep-max-bytes`, `block-max-jids`, `push-max-registrations` and `turn-per-hour` (read by
 `XmppServices` at each call) `Live`; `websocket-enabled` and `s2s-port` restart. The five `protocol.xmpp.*` rows lost
 `restartRequired`. Tests: `listeners/xmpp_tests.rs`, `held_tests.rs`, `conf_schema_tests`, moqui-xmpp's `conn_tests.rs`
@@ -767,7 +768,8 @@ both wait for the whole stop: the ports go with the calls, and a new start regis
 ended. **Call media** (`listeners/media.rs`, `rtc::MediaNode`): its bind is `MediaConfig` (`port`, `host`, `tcp-port`,
 `public-address`), with nothing in place; on but unable is Failed (a port that is not one, every address with no public
 address), a front node Off, and the boot skips it only when its media port was busy (`port_check::PER_PORT_ONCE`; an
-ICE-TCP port that does not bind is named on its row and tried when call media starts again). A stop leaves the slot,
+ICE-TCP port that does not bind is named on its row and was tried when call media started again, until RC11-c opened it
+by the retry on the running node, §4 "RC11 follow-ups"). A stop leaves the slot,
 registers the node draining at once (the register loop now wakes on a nudge, so `start#Call` places no new call on it),
 keeps the calls through the grace, then waits up to 3 s for a SIP engine stopping in the same pass (`sip::wait_stopped`,
 so SIP hangs up first), stops the driver, ICE-TCP and the registration (whose last act removes the row), clears the
@@ -983,6 +985,70 @@ the running engine: `Sfu::set_tcp_candidates` and a driver `Command::Tcp`, sent 
 join after it are offered TCP; the media node is taken over for the same settings (a run counter as TURN's, never
 `strong_count`), never a second engine. A pass that leaves an entry failing on a port a later entry in the same pass let
 go (an all-in-one node's edge tunnels and XMPP) asks for one more pass at once instead of the 30 s retry.
+
+As built (RC11-c): moqui-rtc's `Sfu::set_tcp_candidates` sets the passive ICE-TCP addresses through `Arc::make_mut` on
+the SFU's config, read at each `join`, so a leg that joins after it is offered them and the legs already there keep
+theirs. The driver takes `Command::Tcp { addr, streams }`, which sets its `tcp` (where its TCP transmits go and what
+`TcpIn` is taken for) and the SFU's candidates; it is no longer given ICE-TCP at its spawn (`driver::run` lost its `tcp`
+parameter), so a start and a later pass open the port the same way. `rtc::Shared`, the media node's engine, keeps the
+`MediaConfig` it was started for, its bound and public addresses, its own driver's `SyncSender` (never the process-wide
+`media()` lookup, which in a process of several servers may hold another factory's node), the ICE-TCP `Streams` map,
+the listener's bound address and a run counter. `Shared::open_missing` binds `media-server@tcp-port` while holding the
+`threads` lock (none: the stop took them, so it gives up), starts `tcp::start` with the node's stop flag, keeps its
+handle in `threads` for `finish` to join, then sends `Command::Tcp` on the node's own channel; a new node calls it
+before its channel becomes the process's and before its registration thread starts, so the command comes before any
+frame. `MediaNode` is now a run of the node, as `TurnRun` is of its server: `MediaNode::start` takes over the node in
+`MediaSlot` when `Shared::takes_over` (the same config, not draining, not stopped; `begin_stop` leaves the slot first,
+so a draining node is never found there) and opens what it lacks, refuses a node of other settings that runs (an `Err`,
+never a second engine on the process's channel), else starts one; each run holds the node (`holding`, `runs`,
+`let_go`), `begin_stop` returns at once while another run holds it, `end_now_handle` is none and `finished` true for a
+run that did not stop, and its drop stops the node only when its stop stopped it or it was the last run (the counter,
+not `Arc::strong_count`, since `MediaSlot` holds the `Arc`). `MediaRun::incomplete` names the ICE-TCP port that did not
+open, so the registry keeps it as the last error (the row stays On; Needs attention reads only Failed rows) and its
+retry refills: the start takes the node over, the old run's stop stops nothing, and the calls go on. The row says
+"…, which the retry opens"; `CallMedia::log_failed` logs a reason once until it changes (the log moved out of
+`MediaNode::start`, which logged at each try). The unit test that set the process's driver channel and the new one
+take `rtc::CHANNEL_TESTS` in turn. **The follow-up pass**: `Inner::pass` notes, for an entry that acted, whether an
+earlier entry of the pass was left failing (`failing`, as the retry reads a published row: live and Failed or Skipped,
+or a last error while it runs) and this one let go (`lets_go`: `Stopped` or `Rebound`); at the pass's end, once its
+stops finished, it sets `Inner::follow_up`, and `after_pass` (called where `retry_if_failing` was, by `Registry::run`
+and the
+worker) asks the worker for one pass of `Cause::Signal("follow-up")` at once, merged as any request, else the retry; the
+follow-up's own end asks for the retry if something still fails. Neither a boot pass nor a pass that carries the
+follow-up's cause asks for one, so two entries that take a port from each other ask for one pass each time and never
+loop; none is asked while the registry is shutting down, and the worker drops a follow-up it has not begun once `join`
+marked it ended (the process stop joins the worker first). A kept bind an overlapping rebind could not take is left
+alone by the follow-up, as by the retry (it is not `asked`). Tests: moqui-rtc's
+`a_leg_that_joins_after_new_tcp_candidates_is_offered_them` (a TCP-only leg that joined before stays unconnected, one
+that joins after connects over TCP), `rtc/driver_tests`
+(`a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate`),
+`listeners/media_tests` (the row; `a_start_for_the_same_settings_takes_the_node_over_to_open_its_ice_tcp_port`: a busy
+port in `incomplete`, the same node taken over and the port opened, the old run's stop stopping nothing, other settings
+refused, the last run's stop letting the ports go), `listeners/tests.rs`
+(`a_port_a_later_entry_lets_go_is_taken_by_one_follow_up_pass`,
+`a_follow_up_pass_asks_for_no_other`, `the_process_stop_drops_a_follow_up_not_yet_begun`), `it/comms_live.rs`
+(`a_busy_ice_tcp_port_is_opened_by_the_retry_with_the_call_kept`) and `it/xmpp_live.rs`
+(`an_all_in_one_nodes_xmpp_takes_a_port_the_tunnels_let_go_in_the_next_pass`, which fails without the follow-up).
+
+After review (RC11-c): the follow-up is decided at the pass's end, once its stops finished, in both orders: one entry
+that acted let go (`Stopped` or `Rebound`) and any live entry is failing as published (`Inner::any_failing`, which the
+retry reads too), so a later entry failing on a port an earlier one let go (an all-in-one node's tunnels when XMPP is
+turned off on their port, since XMPP lets its listeners go as its stop runs) is asked for too. `Inner::follow_up` is
+only
+set to true there and taken by `after_pass` with a swap, so a pass on another thread between a worker pass and its
+`after_pass` neither hides nor takes the request. A pass is kept from asking only when every cause is the follow-up's,
+so a follow-up merged with a person's change, a reload or a set value asks as that request would, while a pure follow-up
+still never asks. ICE-TCP's accept thread and its connections' threads have a stop of their own (`TcpThread`), which the
+node's stop sets too; `open_missing` sends `Command::Tcp` with the threads held (the driver drains without them and
+ends only after a stop that took them, so it waits only on a full queue) and keeps `threads.tcp` only once it was sent,
+else stops and joins that thread, so a later pass tries again. `Shared.tcp` is cleared by `finish`. The once-per-reason
+logs start over: call media's for a node it started rather than took over (`MediaNode::fresh`), TURN's and XMPP's when
+their entry turns off (`published` with `Now::Off`; not at a failed start, which each retry makes afresh). Tests:
+`listeners/tests.rs` (`an_earlier_entry_that_lets_go_starts_a_later_one_in_one_follow_up_pass`; in
+`a_follow_up_pass_asks_for_no_other` a follow-up merged with a reload asks, and a pass that asks for none leaves one
+asked before standing), `listeners/media_tests` (`fresh`, ICE-TCP closed with the last run) and `it/comms_live.rs` (a
+leg that joins after the refill is answered with the ICE-TCP candidate on that port, `tcptype passive`, which fails when
+`Command::Tcp` is not sent).
 
 **RC11-d, SIP.** A SIP listener that did not open is opened by the retry on the running engine: moqui-sip's
 `Ua::open_missing` serves a late UDP (`serve_connection`), TCP (`TcpListenerConnection::serve_listener`, which returns the

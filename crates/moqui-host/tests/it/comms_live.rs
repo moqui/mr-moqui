@@ -14,7 +14,8 @@
 
 //! Call media, TURN and the SIP engine switched while the server runs (plans/Runtime-Config.md RC8): call media turned on
 //! and moved, a call on it ended as its node goes; turned off with the grace, taking no new call and keeping the call
-//! until the grace ends; TURN on, moved to another port with its allocation ended, and Failed once call media is off;
+//! until the grace ends; a busy ICE-TCP port opened by the retry with the call kept (RC11-c); TURN on, moved to another
+//! port with its allocation ended, and Failed once call media is off;
 //! SIP Failed while call media is off and started in the same pass that turns call media on, call media's turn-off
 //! refused while SIP depends on it unless confirmed, and SIP off with the grace.
 
@@ -136,6 +137,11 @@ fn media_node(factory: &Arc<ExecutionContextFactory>) -> Option<(bool, String)> 
 
 /// A call from john.doe to a user made for it, answered, on this node's media: its id. Waits for the media node's row.
 fn start_call(factory: &Arc<ExecutionContextFactory>, callee: &str) -> String {
+    start_call_legs(factory, callee).0
+}
+
+/// [`start_call`], with john.doe's leg: the call's id and that leg's.
+fn start_call_legs(factory: &Arc<ExecutionContextFactory>, callee: &str) -> (String, String) {
     let started = Instant::now();
     soon(started, Duration::from_secs(5), "the media node's row", &|| {
         media_node(factory).is_some_and(|(draining, _)| !draining)
@@ -159,12 +165,13 @@ fn start_call(factory: &Arc<ExecutionContextFactory>, callee: &str) -> String {
         &[("calleeUserIdList", Value::List(vec![Value::string(&callee_id)]))],
     );
     let call = crate::rtc::text(&started, "callSessionId");
+    let caller_leg = crate::rtc::text(&started, "callLegId");
     moqui_core::user::internal_login_user(callee).unwrap();
     crate::rtc::call(
         "org.moqui.call.CallServices.answer#Call",
         &[("callSessionId", Value::string(&call))],
     );
-    call
+    (call, caller_leg)
 }
 
 /// A call's status and end reason.
@@ -475,6 +482,97 @@ fn a_busy_turn_listener_is_opened_by_the_retry_on_the_same_server() {
         matches!(row(&factory, "TURN"), State::On(text) if !text.contains("did not bind")),
         "{:?}",
         row(&factory, "TURN")
+    );
+}
+
+/// Call media's ICE-TCP port held by another socket as it is turned on (plans/Runtime-Config.md RC11-c): the UDP media
+/// runs and takes a call, and the row names the port, which the listener keeps as its last error; once the port is let
+/// go, the retry opens it on the same media node (the same media address), the call on it still active, and the row is
+/// clean; a leg that joins then is offered ICE-TCP on that port, so the running driver was told.
+#[test]
+fn a_busy_ice_tcp_port_is_opened_by_the_retry_with_the_call_kept() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let media = free_udp();
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = held.local_addr().unwrap().port();
+    let gate = crate::common::start_with_properties(
+        "media-tcp-refill",
+        None,
+        &[
+            ("moqui_conf__media_server__enabled", "false"),
+            ("moqui_conf__media_server__port", &media.to_string()),
+            ("moqui_conf__media_server__tcp_port", &tcp.to_string()),
+        ],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let control = moqui_core::listeners::control(&factory).unwrap();
+    let last_error = || {
+        control
+            .listeners()
+            .into_iter()
+            .find(|info| info.name == "Call media")
+            .expect("call media's entry")
+            .last_error
+    };
+
+    set(&factory, &[("media-server@enabled", "true")]);
+    assert_eq!(outcome(&pass(&factory, &[]), "Call media").action, Action::Started);
+    let at = gate.server.rtc_address().expect("the UDP media runs");
+    let named = format!("media-server@tcp-port {tcp} did not bind");
+    assert!(
+        matches!(row(&factory, "Call media"), State::On(text) if text.contains(&named) && text.ends_with("which the retry opens")),
+        "{:?}",
+        row(&factory, "Call media")
+    );
+    assert!(
+        last_error().is_some_and(|error| error.contains(&named)),
+        "{:?}",
+        last_error()
+    );
+    let (call, caller_leg) = start_call_legs(&factory, "media.tcp.callee");
+    assert_eq!(call_status(&factory, &call).0, "CssActive");
+
+    drop(held);
+    let outcomes = control
+        .reconcile(ReconcileRequest::new(Cause::Signal("retry")), Duration::from_secs(10))
+        .unwrap();
+    let refilled = outcome(&outcomes, "Call media");
+    assert_eq!(refilled.action, Action::Applied, "{refilled:?}");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", tcp)).is_ok(),
+        "the ICE-TCP port opened"
+    );
+    assert_eq!(gate.server.rtc_address(), Some(at), "the same media node");
+    assert_eq!(call_status(&factory, &call).0, "CssActive", "the call goes on");
+    assert!(
+        matches!(row(&factory, "Call media"), State::On(text) if text.contains(&format!("ICE-TCP tcp 127.0.0.1:{tcp}")) && !text.contains("did not bind")),
+        "{:?}",
+        row(&factory, "Call media")
+    );
+    assert_eq!(last_error(), None);
+
+    let http = gate.server.address();
+    let cookie = crate::common::sign_in(http, "john.doe", "moqui");
+    factory.flush_sessions().unwrap();
+    let mut peer = crate::rtc::Peer::new(crate::rtc::open_socket(http, &cookie), &call, &caller_leg);
+    peer.join();
+    let joined = crate::rtc::run_until(&mut [&mut peer], Duration::from_secs(5), |p| {
+        p[0].frame("joined").is_some()
+    });
+    assert!(joined, "{:?}", peer.frames);
+    let answer = peer
+        .frame("joined")
+        .and_then(|frame| frame["sdp"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    let offered = format!("127.0.0.1 {tcp} typ host");
+    assert!(
+        answer
+            .lines()
+            .any(|line| line.starts_with("a=candidate") && line.contains(&offered) && line.contains("tcptype passive")),
+        "the answer offers ICE-TCP on {tcp}: {answer}"
     );
 }
 

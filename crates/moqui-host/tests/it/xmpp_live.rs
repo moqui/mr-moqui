@@ -14,7 +14,7 @@
 
 //! The XMPP server switched while the server runs (plans/Runtime-Config.md RC8, docs/interfaces/XMPP.md): turned on,
 //! moved and off, with the grace and at once; a client port busy at the start opened by the retry on the same node; a
-//! setting applied in place.
+//! setting applied in place; on an all-in-one node, a port the edge tunnels let go taken in the next pass (RC11-c).
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp"))]
 
@@ -395,4 +395,70 @@ fn a_busy_client_port_is_opened_by_the_retry_and_settings_apply_in_place() {
         turned_off.elapsed()
     );
     assert!(refused(starttls) && refused(direct));
+}
+
+/// On an all-in-one node a port XMPP newly wants is held by the edge tunnels until their entry, later in the same pass,
+/// lets it go as the server's own XMPP port (plans/Runtime-Config.md RC8-b, RC11-c): XMPP is named as missing it in that
+/// pass, which then asks for one more at once, and XMPP opens it there on the node that runs, with no wait for the
+/// 30-second retry.
+#[cfg(feature = "edge")]
+#[test]
+fn an_all_in_one_nodes_xmpp_takes_a_port_the_tunnels_let_go_in_the_next_pass() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let (starttls, tunnel) = (crate::common::free_port(), crate::common::free_port());
+    let https = crate::common::free_port().to_string();
+    let (cert, key) = certificate();
+    let gate = crate::common::start_with_conf_files(
+        "xmpp-allinone",
+        None,
+        &format!(
+            r#"<xmpp-server enabled="true" domain="moqui.local" port="{starttls}" host="127.0.0.1" tls-port=""/>"#
+        ),
+        &[
+            ("moqui_conf__instance__node_role", "all-in-one"),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port", &https),
+            ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
+            ("moqui_conf__edge__xmpp_tls_port", &tunnel.to_string()),
+            ("moqui_conf__edge__xmpp_host", "127.0.0.1"),
+        ],
+        &[("cert/default.crt", &cert), ("cert/default.key", &key)],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let tunnels = || {
+        moqui_core::startup::report(&factory)
+            .entries()
+            .into_iter()
+            .find(|row| row.name == "Edge tunnels")
+            .map(|row| row.state)
+            .expect("the Edge tunnels row")
+    };
+    assert!(
+        matches!(tunnels(), moqui_core::startup::State::On(detail) if detail.contains(&format!("127.0.0.1:{tunnel}"))),
+        "the tunnels hold the port: {:?}",
+        tunnels()
+    );
+
+    xmpp_set(&factory, &[("xmpp-server@tls-port", &tunnel.to_string())]);
+    let asked = Instant::now();
+    let moved = xmpp_pass(&factory, &["XMPP", "Edge tunnels"]);
+    assert!(
+        moved.detail.contains("xmpp-server@tls-port did not open"),
+        "the tunnels held it in that pass: {moved:?}"
+    );
+    soon(asked, Duration::from_secs(5), "XMPP takes the port", &|| {
+        gate.server.xmpp_addresses().1.map(|address| address.port()) == Some(tunnel)
+    });
+    assert!(!refused(tunnel));
+    assert!(
+        matches!(xmpp_row(&factory), moqui_core::startup::State::On(detail) if !detail.contains("did not open")),
+        "{:?}",
+        xmpp_row(&factory)
+    );
+    assert!(
+        matches!(tunnels(), moqui_core::startup::State::Off(detail) if detail.contains("the server's own XMPP port")),
+        "{:?}",
+        tunnels()
+    );
 }

@@ -96,7 +96,8 @@ pub(super) fn submit(inner: &Arc<Inner>, request: ReconcileRequest, delay: Durat
     answer
 }
 
-/// Stop the worker and wait for a pass it is running; a later request is answered with a disconnect.
+/// Stop the worker and wait for a pass it is running; a later request is answered with a disconnect, and a follow-up
+/// pass the worker has not begun is dropped (`super::follow_up`).
 pub(super) fn join(inner: &Inner) {
     let state = std::mem::replace(&mut *lock(&inner.worker), State::Ended);
     let State::Running(Worker { jobs, thread }) = state else {
@@ -146,10 +147,17 @@ fn work(registry: &Weak<Inner>, queue: &Receiver<Job>) {
         waiting.extend(queue.try_iter());
         let now = Instant::now();
         // a request after a conf change is answered by any pass, which reads the conf it applied
-        let (due, later): (Vec<Job>, Vec<Job>) = waiting
+        let (mut due, later): (Vec<Job>, Vec<Job>) = waiting
             .drain(..)
             .partition(|job| job.due <= now || matches!(job.request.cause, Cause::ConfReload | Cause::SetValue(_)));
         waiting = later;
+        if matches!(*lock(&inner.worker), State::Ended) {
+            // the process stop has begun ([`join`]): the registry's own follow-up is dropped, as a retry not yet due is
+            due.retain(|job| job.request.cause != Cause::Signal(super::FOLLOW_UP));
+            if due.is_empty() {
+                continue;
+            }
+        }
         let (causes, end_now) = merge(&due);
         for job in &due {
             inner.draining.taken(&job.request.end_now);
@@ -174,7 +182,7 @@ fn work(registry: &Weak<Inner>, queue: &Receiver<Job>) {
         for job in due {
             let _ = job.reply.send(answer.clone());
         }
-        super::retry_if_failing(&inner);
+        super::after_pass(&inner);
     }
 }
 

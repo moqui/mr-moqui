@@ -95,6 +95,10 @@ const RETRY_EVERY: Duration = Duration::from_secs(30);
 /// The cause of the pass [`RETRY_EVERY`] runs.
 const RETRY: &str = "retry";
 
+/// The cause of the one pass a pass asks for at once when an entry of it let go of what it held and it leaves an entry
+/// failing ([`follow_up`]): a port the failing one could not take may be free now (plans/Runtime-Config.md RC11-c).
+const FOLLOW_UP: &str = "follow-up";
+
 /// What ends a stopping listener's connections now, also once its stop has begun with a grace
 /// ([`Running::end_now`]).
 pub(crate) type EndNow = Arc<dyn Fn() + Send + Sync>;
@@ -584,6 +588,8 @@ struct Inner {
     draining: Arc<Draining>,
     /// A pass to try a Failed or busy listener again is waiting ([`RETRY_EVERY`]).
     retrying: AtomicBool,
+    /// The last pass asks for one more at once ([`follow_up`]).
+    follow_up: AtomicBool,
 }
 
 impl Registry {
@@ -599,6 +605,7 @@ impl Registry {
             web: Mutex::new(None),
             draining: Arc::default(),
             retrying: AtomicBool::new(false),
+            follow_up: AtomicBool::new(false),
         }))
     }
 
@@ -641,7 +648,7 @@ impl Registry {
             .0
             .pass(&mut entries, scope, std::slice::from_ref(&cause), &[], boot);
         drop(entries);
-        retry_if_failing(&self.0);
+        after_pass(&self.0);
         outcomes
     }
 
@@ -825,6 +832,12 @@ impl Inner {
         let mut fatal = None;
         let mut started = Vec::new();
         let mut stopping: Vec<Stopping> = Vec::new();
+        // an entry that let go of what it held (in either order with one that failed on it, since stops finish only
+        // at the pass's end): one more pass at once if an entry is left failing, never for a boot pass (its stages start
+        // what nothing held) nor for a pass asked only as a follow-up, so two entries that take a port from each other
+        // ask for one pass each time, never a loop; a follow-up merged with another request may ask, as that request
+        let may_follow_up = !boot && !causes.iter().all(|cause| *cause == Cause::Signal(FOLLOW_UP));
+        let mut let_go = false;
         for (index, entry) in entries.iter_mut().enumerate() {
             if !scope.covers(entry.stage()) {
                 continue;
@@ -888,6 +901,7 @@ impl Inner {
                 started.push(index);
             }
             self.publish(index, entry.as_ref(), &ctx);
+            let_go |= may_follow_up && acts && lets_go(outcome.action);
             outcomes.push(outcome);
             if fatal.is_some() {
                 // the boot stops here, as its `?` did before the registry: no later entry of the stage starts
@@ -902,6 +916,11 @@ impl Inner {
         // services' dependents guard reads from the rows (plans/Runtime-Config.md §3.6)
         self.refresh_dependents(entries, &ctx);
         let Some(err) = fatal else {
+            // decided once the pass is over, every stop of it finished, so what they held is let go; only set here, and
+            // taken by `after_pass`, so a pass between this one and its `after_pass` neither hides nor takes it
+            if let_go && self.any_failing() {
+                self.follow_up.store(true, Ordering::SeqCst);
+            }
             return Ok(outcomes);
         };
         // what this pass started stops again before the boot's error goes back (HTTP when HTTPS then failed)
@@ -922,6 +941,12 @@ impl Inner {
             self.publish(index, entry.as_ref(), &ctx);
         }
         Err(err)
+    }
+
+    /// Whether an entry, as last published, is failing: live and Failed, Skipped, or running with a last error (a part
+    /// of its bind that did not open, a new bind it could not take).
+    fn any_failing(&self) -> bool {
+        lock(&self.published).iter().any(|published| failing(&published.info))
     }
 
     /// Each entry's published dependents as they are now.
@@ -948,16 +973,51 @@ impl Inner {
     }
 }
 
+/// Whether a listener as published is failing: live and Failed or busy, or kept on its old settings because the new ones
+/// did not bind, or running with part of its bind (`last_error` while it runs).
+fn failing(info: &ListenerInfo) -> bool {
+    info.live && (matches!(info.state, State::Failed(_) | State::Skipped(_)) || info.last_error.is_some())
+}
+
+/// Whether an entry's action let go of what it held: it stopped, or bound again (the old bind's stop lets go of what the
+/// new one does not take over, a port the edge tunnels leave to XMPP).
+fn lets_go(action: Action) -> bool {
+    matches!(action, Action::Stopped | Action::Rebound)
+}
+
+/// After a pass: the one more pass it asked for at once ([`follow_up`]), else the retry while a listener fails. The
+/// follow-up's own end asks for the retry if it still does.
+fn after_pass(inner: &Arc<Inner>) {
+    if !follow_up(inner) {
+        retry_if_failing(inner);
+    }
+}
+
+/// Ask for the pass the last one asked for at once (plans/Runtime-Config.md RC11-c): an entry of it let go of what it held
+/// and it left an entry failing, which may take now what it could not, rather than at the 30-second retry (an
+/// all-in-one node's XMPP port the edge tunnels held until their turn in the same pass, or the tunnels' port XMPP let go
+/// as it was turned off). Merged with what else waits, as any request; not while the registry stops, and the worker drops
+/// it once the process stop has begun ([`worker::join`]). Whether it was asked.
+fn follow_up(inner: &Arc<Inner>) -> bool {
+    if !inner.follow_up.swap(false, Ordering::SeqCst) || inner.shutting_down.load(Ordering::SeqCst) {
+        return false;
+    }
+    // nobody waits for the answer: the pass records each row
+    drop(worker::submit(
+        inner,
+        ReconcileRequest::new(Cause::Signal(FOLLOW_UP)),
+        Duration::ZERO,
+    ));
+    true
+}
+
 /// Ask for a pass after [`RETRY_EVERY`] while a live listener is Failed, was Skipped for a busy port or was kept on its
 /// old settings, unless one is waiting already: the port may have been let go since.
 fn retry_if_failing(inner: &Arc<Inner>) {
-    // Failed or busy, or kept on its old settings because the new ones did not bind (`last_error` while it runs)
-    let failing = lock(&inner.published).iter().any(|published| {
-        published.info.live
-            && (matches!(published.info.state, State::Failed(_) | State::Skipped(_))
-                || published.info.last_error.is_some())
-    });
-    if failing && !inner.shutting_down.load(Ordering::SeqCst) && !inner.retrying.swap(true, Ordering::SeqCst) {
+    if inner.any_failing()
+        && !inner.shutting_down.load(Ordering::SeqCst)
+        && !inner.retrying.swap(true, Ordering::SeqCst)
+    {
         // nobody waits for the answer: the pass records each row
         drop(worker::submit(
             inner,

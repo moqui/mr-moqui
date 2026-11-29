@@ -40,7 +40,9 @@ The Calls screen says when calls are unavailable (`get#Capabilities`): supported
 
 Call media applies while the server runs ([Runtime-Config](../../plans/Runtime-Config.md) RC8): `media-server@enabled`
 starts and stops it, and a change of `port`, `host`, `tcp-port` or `public-address` starts it again (its engine is one a
-process, so the old node stops first). A stop takes no new call at once (the node registers draining, so `start#Call`
+process, so the old node stops first). An ICE-TCP port that does not bind is named on its row while the UDP media runs,
+and the 30-second retry opens it on the running node (RC11-c): its calls go on, and the legs that join from then on are
+offered it. A stop takes no new call at once (the node registers draining, so `start#Call`
 places none on it), keeps the calls on it for 5 seconds (none with "end connections now", and at the process stop), then
 closes its sockets, removes its `CallMediaNode` row and ends its calls as a lost media node's (`CerMediaNodeLost`), so
 every participant sees the call end. The SIP engine and TURN need it: they fail with it off and start in the pass that

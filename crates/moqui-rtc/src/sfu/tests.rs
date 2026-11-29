@@ -230,6 +230,39 @@ fn ice_tcp_reaches_a_client_without_udp() {
     assert!(net.received("A", "T", MediaKind::Audio) > 20);
 }
 
+/// An ICE-TCP port that opened only after the media node started (plans/Runtime-Config.md RC11-c): a leg that joins
+/// after the SFU is told its address is offered it and reaches the SFU over TCP alone, while a leg that joined before
+/// keeps what it was offered (a TCP-only one stays unconnected) and one on UDP goes on.
+#[test]
+fn a_leg_that_joins_after_new_tcp_candidates_is_offered_them() {
+    let mut net = Net::new();
+    let tcp = std::net::SocketAddr::new(net.sfu_addr.ip(), net.sfu_addr.port() + 1);
+    net.sfu = super::Sfu::new(SfuConfig {
+        udp_candidates: vec![net.sfu_addr],
+        ..Default::default()
+    });
+    net.join("A", false);
+    net.join_with("Early", false, Protocol::Tcp);
+    net.run(secs(1));
+    assert!(net.client("A").connected);
+    assert!(!net.client("Early").connected, "no TCP candidate yet");
+
+    net.sfu.set_tcp_candidates(vec![tcp]);
+    assert_eq!(net.sfu.config().tcp_candidates, [tcp]);
+    net.join_with("T", false, Protocol::Tcp);
+    net.run(secs(2));
+    assert!(
+        net.client("T").connected,
+        "the leg that joined after is offered ICE-TCP"
+    );
+    assert!(net.received("T", "A", MediaKind::Audio) > 20);
+    assert!(net.received("A", "T", MediaKind::Audio) > 20);
+    assert!(
+        !net.client("Early").connected,
+        "the leg that joined before keeps its own"
+    );
+}
+
 #[test]
 fn an_older_generation_is_refused_and_a_newer_replaces() {
     let mut net = Net::new();

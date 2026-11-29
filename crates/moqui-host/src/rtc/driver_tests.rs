@@ -12,11 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The driver's follow and stage rules, on a driver with no media: every leg's socket is on this node, and what
-//! each would be sent is kept here ([`sent`]) instead of going to a socket.
+//! The driver's follow and stage rules and ICE-TCP told later, on a driver with no media socket: every leg's socket is
+//! on this node, and what each would be sent is kept here ([`sent`]) instead of going to a socket.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -26,6 +27,7 @@ use serde_json::{json, Value as Json};
 
 use super::{Driver, LegRoute, RelayBucket, RoomNotices, Route};
 use crate::rtc::media::Media;
+use crate::rtc::Command;
 
 thread_local! {
     static SENT: RefCell<Vec<(u64, Json)>> = const { RefCell::new(Vec::new()) };
@@ -244,4 +246,77 @@ fn a_snapshot_is_asked_only_by_one_who_may_draw_and_goes_to_the_presenter() {
     assert_eq!(to(&sent, 1, "ink").len(), 1, "the presenter's page is asked");
     assert_eq!(to(&sent, 1, "ink")[0]["inkEpoch"], 4);
     assert_eq!(asked(&mut d, 4, "G").1, Some(json!("notAllowed")), "never a guest");
+}
+
+/// A browser's offer: audio to send, from a str0m peer (the call tests' stand-in).
+fn browser_offer() -> String {
+    use str0m::media::{Direction, MediaKind};
+    let mut rtc = str0m::Rtc::builder()
+        .clear_codecs()
+        .enable_opus(true, false)
+        .build(Instant::now());
+    let candidate = str0m::Candidate::host("127.0.0.1:5000".parse().unwrap(), "udp").unwrap();
+    rtc.add_local_candidate(candidate);
+    let mut change = rtc.sdp_api();
+    change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+    let (offer, _pending) = change.apply().expect("an offer");
+    offer.to_sdp_string()
+}
+
+/// The candidate lines of the answer the leg on `socket` was sent when it joined.
+fn answered_candidates(sent: &[(u64, Json)], socket: u64) -> Vec<String> {
+    let joined = to(sent, socket, "joined");
+    let sdp = joined
+        .first()
+        .and_then(|frame| frame["sdp"].as_str())
+        .expect("the leg's answer");
+    sdp.lines()
+        .filter(|line| line.starts_with("a=candidate"))
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// ICE-TCP opened after the driver started (plans/Runtime-Config.md RC11-c): before it, a datagram from an ICE-TCP
+/// connection is not handed to the SFU and a leg's answer offers no TCP candidate; once [`Command::Tcp`] tells the
+/// driver, the datagrams go to the SFU and a leg that joins is offered the address.
+#[test]
+fn a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    // as the driver starts: its media socket's candidate alone
+    d.sfu = Sfu::new(SfuConfig {
+        udp_candidates: vec!["127.0.0.1:10000".parse().unwrap()],
+        ..SfuConfig::default()
+    });
+    let browser: SocketAddr = "127.0.0.1:5001".parse().unwrap();
+    let ice_tcp: SocketAddr = "127.0.0.1:10001".parse().unwrap();
+    // a DTLS record by its first byte, which the SFU counts as received whichever peer takes it
+    let datagram = || Command::TcpIn {
+        from: browser,
+        data: vec![22; 20],
+    };
+
+    d.command(datagram());
+    assert_eq!(d.sfu.stats().received, 0, "no ICE-TCP yet: not taken");
+    d.frame(route(1), ROOM, "A", 1, "", &json!({"rtc":"join","sdp":browser_offer()}));
+    let early = answered_candidates(&take_sent(), 1);
+    assert!(
+        !early.is_empty() && early.iter().all(|line| !line.contains("tcp")),
+        "{early:?}"
+    );
+
+    d.command(Command::Tcp {
+        addr: ice_tcp,
+        streams: Arc::default(),
+    });
+    assert_eq!(d.tcp.as_ref().map(|(addr, _)| *addr), Some(ice_tcp));
+    d.command(datagram());
+    assert_eq!(d.sfu.stats().received, 1, "the ICE-TCP datagram reaches the SFU");
+    d.frame(route(2), ROOM, "B", 1, "", &json!({"rtc":"join","sdp":browser_offer()}));
+    let late = answered_candidates(&take_sent(), 2);
+    assert!(
+        late.iter()
+            .any(|line| line.contains("127.0.0.1 10001 typ host") && line.contains("tcptype passive")),
+        "{late:?}"
+    );
 }

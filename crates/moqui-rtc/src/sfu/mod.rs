@@ -498,6 +498,13 @@ impl Sfu {
         &self.config
     }
 
+    /// The passive ICE-TCP addresses from now on: a leg that joins after this is offered them, and the legs here keep
+    /// the candidates they were offered (an ICE-TCP port that opened only after the node started, plans/Runtime-Config.md
+    /// RC11-c). The config's other clones are a method's own for its length, so this copies it only while one is held.
+    pub fn set_tcp_candidates(&mut self, candidates: Vec<SocketAddr>) {
+        Arc::make_mut(&mut self.config).tcp_candidates = candidates;
+    }
+
     /// The work counts since this node started ([`SfuStats`]).
     pub fn stats(&self) -> SfuStats {
         self.stats

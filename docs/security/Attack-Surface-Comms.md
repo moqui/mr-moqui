@@ -151,7 +151,9 @@ cluster member may open a link for any room id: the cluster's members are truste
 ICE-TCP (`media-server@tcp-port`, off unless set) takes TCP connections on the same address: at most 1,000, and 64 from one
 source address. A connection that sends
 nothing for 30 seconds is closed. Each carries
-RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes.
+RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. A port that
+did not bind as call media started is opened by the listener registry's retry once it is free, on the running node with
+the same limits ([Runtime-Config](../../plans/Runtime-Config.md) RC11-c).
 
 A bound leg's `mute`, `hand`, `reaction` and `unpublish` call frames are sent to every other leg of the room as a new
 frame of only that frame's own fields (booleans, an emoji of at most 64 bytes, a short `mid` or `source`), with `from`
