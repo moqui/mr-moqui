@@ -393,12 +393,14 @@ fn insert_touches(
             })
             .or_insert_with(|| origin.clone());
     };
-    for touch in &touches {
+    // The documents each write of a related entity reaches, found for all the frame's writes at once.
+    let related = related_ids(facade, conn, &touches, targets, &mut batch)?;
+    for (touch_index, touch) in touches.iter().enumerate() {
         let Some(fields) = touch.fields.as_deref() else {
             continue;
         };
-        for hit in targets.iter().filter(|target| target.entity_name == touch.entity_name) {
-            if !touch_feeds(hit, touch, fields) {
+        for (hit_index, hit) in targets.iter().enumerate() {
+            if hit.entity_name != touch.entity_name || !touch_feeds(hit, touch, fields) {
                 continue;
             }
             if hit.primary {
@@ -411,19 +413,11 @@ fn insert_touches(
                 resolved.shift_remove(&key);
                 resolved.insert(key, (hit.primary_entity.clone(), operation));
             } else {
-                batch.wait(conn)?;
-                let row = if touch.operation == "delete" {
-                    fields.clone()
-                } else {
-                    reread(facade, conn, &touch.entity_name, fields)?.unwrap_or_else(|| fields.clone())
-                };
-                for path in &hit.paths {
-                    for id in walk_to_primary(facade, conn, path, vec![row.clone()])? {
-                        let key = (hit.data_document_id.clone(), id);
-                        note_origin(&key, &touch.origin_agent);
-                        if !resolved.contains_key(&key) {
-                            resolved.insert(key, (hit.primary_entity.clone(), "index"));
-                        }
+                for id in related.get(&(touch_index, hit_index)).into_iter().flatten() {
+                    let key = (hit.data_document_id.clone(), id.clone());
+                    note_origin(&key, &touch.origin_agent);
+                    if !resolved.contains_key(&key) {
+                        resolved.insert(key, (hit.primary_entity.clone(), "index"));
                     }
                 }
             }
@@ -556,6 +550,84 @@ fn insert_touches(
     Ok(inserted)
 }
 
+/// For each write with values of an entity that feeds a document it is not the primary entity of, keyed by the
+/// write's index in `touches` and the target's in `targets`: the ids of the documents it reaches, path by path. A
+/// write other than a delete is read again first, so the walk sees all its fields. The rows are read for all writes at
+/// once, and each relationship step is one query per 200 keys: a read and a walk per write was most of a bulk
+/// import's commit.
+fn related_ids(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    touches: &[Touch],
+    targets: &[DocTarget],
+    batch: &mut Unanswered,
+) -> Result<HashMap<(usize, usize), Vec<String>>, Error> {
+    let mut wanted: Vec<(usize, usize)> = Vec::new();
+    for (touch_index, touch) in touches.iter().enumerate() {
+        let Some(fields) = touch.fields.as_deref() else {
+            continue;
+        };
+        for (hit_index, hit) in targets.iter().enumerate() {
+            if !hit.primary && hit.entity_name == touch.entity_name && touch_feeds(hit, touch, fields) {
+                wanted.push((touch_index, hit_index));
+            }
+        }
+    }
+    let mut found = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(found);
+    }
+    batch.wait(conn)?;
+    let mut lookups = Lookups::new();
+    // The rows as they are now, by touch: each entity's written rows in one read.
+    let mut rows: HashMap<usize, FieldMap> = HashMap::new();
+    let mut reads: indexmap::IndexMap<&str, Vec<usize>> = indexmap::IndexMap::new();
+    let mut planned = HashSet::new();
+    for &(touch_index, _) in &wanted {
+        let touch = &touches[touch_index];
+        if !planned.insert(touch_index) {
+            continue;
+        }
+        if touch.operation == "delete" {
+            rows.insert(touch_index, touch.fields.as_deref().cloned().unwrap_or_default());
+        } else {
+            reads.entry(touch.entity_name.as_str()).or_default().push(touch_index);
+        }
+    }
+    for (entity_name, indexes) in reads {
+        let written: Vec<&FieldMap> = indexes
+            .iter()
+            .filter_map(|&index| touches[index].fields.as_deref())
+            .collect();
+        let now = reread_all(facade, conn, &mut lookups, entity_name, &written)?;
+        for (index, row) in indexes.into_iter().zip(now) {
+            let row = row.unwrap_or_else(|| touches[index].fields.as_deref().cloned().unwrap_or_default());
+            rows.insert(index, row);
+        }
+    }
+    // Each target's paths walked for all of its writes together.
+    let mut by_hit: indexmap::IndexMap<usize, Vec<usize>> = indexmap::IndexMap::new();
+    for &(touch_index, hit_index) in &wanted {
+        by_hit.entry(hit_index).or_default().push(touch_index);
+    }
+    for (hit_index, touch_indexes) in by_hit {
+        let mut ids: Vec<Vec<String>> = vec![Vec::new(); touch_indexes.len()];
+        for path in &targets[hit_index].paths {
+            let starts = touch_indexes
+                .iter()
+                .map(|index| vec![rows.get(index).cloned().unwrap_or_default()])
+                .collect();
+            for (list, more) in ids.iter_mut().zip(walk_each(facade, conn, &mut lookups, path, starts)?) {
+                list.extend(more);
+            }
+        }
+        for (touch_index, list) in touch_indexes.into_iter().zip(ids) {
+            found.insert((touch_index, hit_index), list);
+        }
+    }
+    Ok(found)
+}
+
 /// Whether statements sent before the feed (the transaction cache's batch) may still be unanswered on the connection.
 struct Unanswered(bool);
 
@@ -645,6 +717,137 @@ fn reread(
     Ok(rows.into_iter().next())
 }
 
+/// [`reread`] for many rows of one entity: up to 200 rows a query. Each result is in the place of its written row.
+fn reread_all(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    lookups: &mut Lookups,
+    entity_name: &str,
+    written: &[&FieldMap],
+) -> Result<Vec<Option<FieldMap>>, Error> {
+    let pk_names = facade.with_entity(entity_name, |entity, _, _| {
+        Ok(entity
+            .pk_field_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>())
+    })?;
+    // A row with a key value missing is not read, as in [`reread`].
+    let keys: Vec<Option<Vec<Value>>> = written
+        .iter()
+        .map(|fields| {
+            pk_names
+                .iter()
+                .map(|name| fields.get(name.as_str()).filter(|value| !value.is_null()).cloned())
+                .collect::<Option<Vec<Value>>>()
+                .filter(|key| !key.is_empty())
+        })
+        .collect();
+    let distinct: Vec<Vec<Value>> = keys.iter().flatten().cloned().collect();
+    let now = rows_by_key(facade, conn, lookups, entity_name, &pk_names, distinct, true)?;
+    Ok(keys
+        .iter()
+        .map(|key| {
+            key.as_ref()
+                .and_then(|key| now.get(&key_text(key)))
+                .and_then(|rows| rows.first().cloned())
+        })
+        .collect())
+}
+
+/// The rows already read in one feed insert, by entity and key fields, then by [`key_text`] of the key. The insert
+/// only reads, so a key read for one document's walk serves every other document that walks through it.
+type Lookups = HashMap<(String, Vec<String>), HashMap<String, Vec<FieldMap>>>;
+
+/// The rows of `entity_name` whose `fields` hold each of these keys, by [`key_text`] of the key: one query per 200
+/// keys not in `lookups`. With `alone`, a key the batched read gives no rows for is read again by itself, so a value whose text differs
+/// from the database's (a timestamp to the nanosecond) still finds its row. A walk leaves it off: a key with no parent
+/// rows is common there, and the written values are converted to the field types already.
+fn rows_by_key(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    lookups: &mut Lookups,
+    entity_name: &str,
+    fields: &[String],
+    keys: Vec<Vec<Value>>,
+    alone: bool,
+) -> Result<HashMap<String, Vec<FieldMap>>, Error> {
+    let names = facade.with_entity(entity_name, |entity, _, _| {
+        Ok(entity.fields.iter().map(|field| field.name.clone()).collect::<Vec<_>>())
+    })?;
+    let names = names.as_slice();
+    let known = lookups.entry((entity_name.to_string(), fields.to_vec())).or_default();
+    let mut distinct: Vec<Vec<Value>> = Vec::new();
+    let mut found: HashMap<String, Vec<FieldMap>> = HashMap::new();
+    for key in keys {
+        let text = key_text(&key);
+        if found.contains_key(&text) {
+            continue;
+        }
+        match known.get(&text) {
+            Some(rows) => {
+                found.insert(text, rows.clone());
+            }
+            None => {
+                found.insert(text, Vec::new());
+                distinct.push(key);
+            }
+        }
+    }
+    let mut read: HashMap<String, Vec<FieldMap>> = HashMap::new();
+    for chunk in distinct.chunks(RELATED_BATCH) {
+        let chunk: Vec<&Vec<Value>> = chunk.iter().collect();
+        for row in select_rows(facade, conn, entity_name, names, key_condition(fields, &chunk))? {
+            let key: Option<Vec<Value>> = fields.iter().map(|field| row.get(field.as_str()).cloned()).collect();
+            if let Some(key) = key {
+                read.entry(key_text(&key)).or_default().push(row);
+            }
+        }
+    }
+    for key in &distinct {
+        let text = key_text(key);
+        let rows = match read.remove(&text) {
+            Some(rows) => rows,
+            None if alone => select_rows(facade, conn, entity_name, names, key_condition(fields, &[key]))?,
+            None => Vec::new(),
+        };
+        known.insert(text.clone(), rows.clone());
+        found.insert(text, rows);
+    }
+    Ok(found)
+}
+
+/// The rows whose `fields` hold one of these keys, a value per field each.
+fn key_condition(fields: &[String], keys: &[&Vec<Value>]) -> Condition {
+    if fields.len() == 1 {
+        return Condition::is_in(
+            FieldRef::new(fields[0].clone()),
+            keys.iter().map(|key| key[0].clone()).collect(),
+        );
+    }
+    Condition::or(
+        keys.iter()
+            .map(|key| {
+                Condition::and(
+                    fields
+                        .iter()
+                        .zip(key.iter())
+                        .map(|(field, value)| Condition::equals(FieldRef::new(field.clone()), value.clone()))
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// A key's values as one text, so a key written as text and the same key read back from the database match.
+fn key_text(key: &[Value]) -> String {
+    key.iter()
+        .map(|value| scalar_text(value).unwrap_or_else(|| format!("{value:?}")))
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
+}
+
 fn select_rows(
     facade: &EntityFacade,
     conn: &mut dyn DbConnection,
@@ -671,86 +874,94 @@ fn select_rows(
         .collect())
 }
 
-/// Walk relationship steps back from rows of the last entity to the primary entity's ids.
-/// How many related keys one query of [`walk_to_primary`] looks up.
+/// How many related keys one query of [`walk_each`] looks up.
 const RELATED_BATCH: usize = 200;
 
+/// Walk relationship steps back from rows of the last entity to the primary entity's ids.
 fn walk_to_primary(
     facade: &EntityFacade,
     conn: &mut dyn DbConnection,
     path: &[(String, String)],
     rows: Vec<FieldMap>,
 ) -> Result<Vec<String>, Error> {
-    let mut rows = rows;
+    Ok(walk_each(facade, conn, &mut Lookups::new(), path, vec![rows])?
+        .pop()
+        .unwrap_or_default())
+}
+
+/// [`walk_to_primary`] for many sets of rows at once: each step reads the parents of all the sets together, up to
+/// 200 keys a query, and gives each set the parents of its own rows. The result has the ids of each set, in order.
+fn walk_each(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    lookups: &mut Lookups,
+    path: &[(String, String)],
+    sets: Vec<Vec<FieldMap>>,
+) -> Result<Vec<Vec<String>>, Error> {
+    let mut sets = sets;
     for (parent, relationship) in path.iter().rev() {
         let (_, pairs) = crate::entity::query_rest::relationship_pairs(facade, parent, relationship)?;
-        let names = facade.with_entity(parent, |entity, _, _| {
-            Ok(entity.fields.iter().map(|field| field.name.clone()).collect::<Vec<_>>())
-        })?;
-        // The distinct keys of the parent rows, looked up up to 200 at a time.
-        let mut keys: Vec<Vec<Value>> = Vec::new();
-        let mut seen = HashSet::new();
-        for row in &rows {
-            let key: Option<Vec<Value>> = pairs
+        let parent_fields: Vec<String> = pairs.iter().map(|(field, _)| field.clone()).collect();
+        let key_of = |row: &FieldMap| -> Option<Vec<Value>> {
+            pairs
                 .iter()
                 .map(|(_, related)| row.get(related.as_str()).filter(|value| !value.is_null()).cloned())
-                .collect();
-            let Some(key) = key.filter(|key| !key.is_empty()) else {
-                continue;
-            };
-            if seen.insert(format!("{key:?}")) {
-                keys.push(key);
+                .collect::<Option<Vec<Value>>>()
+                .filter(|key| !key.is_empty())
+        };
+        // The distinct keys of the parent rows of all the sets, looked up up to 200 at a time.
+        let mut keys: Vec<Vec<Value>> = Vec::new();
+        let mut seen = HashSet::new();
+        for row in sets.iter().flatten() {
+            if let Some(key) = key_of(row) {
+                if seen.insert(key_text(&key)) {
+                    keys.push(key);
+                }
             }
         }
-        let mut next = Vec::new();
-        for batch in keys.chunks(RELATED_BATCH) {
-            let condition = if pairs.len() == 1 {
-                Condition::is_in(
-                    FieldRef::new(pairs[0].0.clone()),
-                    batch.iter().map(|key| key[0].clone()).collect(),
-                )
-            } else {
-                Condition::or(
-                    batch
-                        .iter()
-                        .map(|key| {
-                            Condition::and(
-                                pairs
-                                    .iter()
-                                    .zip(key)
-                                    .map(|((field, _), value)| {
-                                        Condition::equals(FieldRef::new(field.clone()), value.clone())
-                                    })
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                )
-            };
-            next.extend(select_rows(facade, conn, parent, &names, condition)?);
-            if next.len() > MAX_RELATED_DOCS {
-                tracing::warn!(
-                    entity = %parent,
-                    limit = MAX_RELATED_DOCS,
-                    "a related write reaches too many documents; rebuild the feed to index the rest"
-                );
-                next.truncate(MAX_RELATED_DOCS);
-                break;
-            }
-        }
-        rows = next;
+        let parents = rows_by_key(facade, conn, lookups, parent, &parent_fields, keys, false)?;
+        sets = sets
+            .into_iter()
+            .map(|rows| {
+                let mut next = Vec::new();
+                let mut own = HashSet::new();
+                for row in &rows {
+                    let Some(key) = key_of(row) else {
+                        continue;
+                    };
+                    let text = key_text(&key);
+                    if own.insert(text.clone()) {
+                        next.extend(parents.get(&text).into_iter().flatten().cloned());
+                    }
+                }
+                if next.len() > MAX_RELATED_DOCS {
+                    tracing::warn!(
+                        entity = %parent,
+                        limit = MAX_RELATED_DOCS,
+                        "a related write reaches too many documents; rebuild the feed to index the rest"
+                    );
+                    next.truncate(MAX_RELATED_DOCS);
+                }
+                next
+            })
+            .collect();
     }
     let primary = path.first().map(|(entity, _)| entity.clone()).unwrap_or_default();
-    let mut ids = Vec::new();
-    let mut known = HashSet::new();
-    for row in &rows {
-        if let Some(id) = pk_text(facade, &primary, row) {
-            if known.insert(id.clone()) {
-                ids.push(id);
+    Ok(sets
+        .iter()
+        .map(|rows| {
+            let mut ids = Vec::new();
+            let mut known = HashSet::new();
+            for row in rows {
+                if let Some(id) = pk_text(facade, &primary, row) {
+                    if known.insert(id.clone()) {
+                        ids.push(id);
+                    }
+                }
             }
-        }
-    }
-    Ok(ids)
+            ids
+        })
+        .collect())
 }
 
 fn aggregate_touches(touches: &[Touch]) -> HashMap<String, Agg> {

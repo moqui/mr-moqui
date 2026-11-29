@@ -430,6 +430,67 @@ fn load_data_stores_eca_and_inserts_pending() {
     );
     facade.set_disable_data_feed(false);
 
+    // Writes of a related entity are fed as their primary documents: many in one commit are read and walked
+    // together, and each document gets one pending row.
+    create_row(
+        &facade,
+        "moqui.entity.document.DataDocument",
+        &[
+            ("dataDocumentId", "DOC2"),
+            ("primaryEntityName", "moqui.security.UserGroup"),
+        ],
+    );
+    create_row(
+        &facade,
+        "moqui.entity.document.DataDocumentField",
+        &[
+            ("dataDocumentId", "DOC2"),
+            ("fieldSeqId", "01"),
+            ("fieldPath", "permissions:userPermissionId"),
+        ],
+    );
+    create_row(
+        &facade,
+        "moqui.entity.feed.DataFeedDocument",
+        &[("dataFeedId", "FEED1"), ("dataDocumentId", "DOC2")],
+    );
+    create_row(&facade, "moqui.security.UserGroup", &[("userGroupId", "G2")]);
+    create_row(&facade, "moqui.security.UserGroup", &[("userGroupId", "G3")]);
+    create_row(&facade, "moqui.security.UserGroup", &[("userGroupId", "G4")]);
+    let doc2 = |group: &str| {
+        pending_for(&facade, group)
+            .into_iter()
+            .filter(|(document, _, _)| document == "DOC2")
+            .collect::<Vec<_>>()
+    };
+    let index = (
+        "DOC2".to_string(),
+        "moqui.security.UserGroup".to_string(),
+        "index".to_string(),
+    );
+    let before = (doc2("G2").len(), doc2("G3").len(), doc2("G4").len());
+    facade.begin("moqui.security.UserGroupPermission", None).unwrap();
+    for (group, permission) in [("G2", "P1"), ("G2", "P2"), ("G3", "P1")] {
+        create_row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", group),
+                ("userPermissionId", permission),
+                ("fromDate", "2026-01-01 00:00:00"),
+            ],
+        );
+    }
+    facade.commit("moqui.security.UserGroupPermission").unwrap();
+    assert_eq!(doc2("G2").len(), before.0 + 1);
+    assert_eq!(doc2("G3").len(), before.1 + 1);
+    assert_eq!(
+        doc2("G4").len(),
+        before.2,
+        "a group with no written permission is not fed"
+    );
+    assert!(doc2("G2").contains(&index));
+
     drop(facade);
     drop(cluster);
 }

@@ -6,7 +6,8 @@ transaction time.
 
 Contents: [1 where the time goes](#1-where-the-time-goes) · [2 the apis](#2-the-apis) · [3 example](#3-example) ·
 [4 batches](#4-batches) · [5 background jobs](#5-background-jobs) · [6 progress](#6-progress) ·
-[7 transaction time](#7-transaction-time) · [8 measure](#8-measure) · [9 checklist](#9-checklist)
+[7 the commit](#7-the-commit) · [8 transaction time](#8-transaction-time) · [9 measure](#9-measure) ·
+[10 checklist](#10-checklist)
 
 ## 1. Where the time goes
 
@@ -20,14 +21,18 @@ A release build ran it on one desktop computer.
 | Read the rows to import, at upload | 2,635 ms | 326 ms | The same |
 | Read the rows to import, in each batch | 2,500–2,800 ms | about 250 ms | The same |
 | HTTP GETs of remote image locations, all batches | 10,316 | 0 | `getLocationReference` of an `http(s)` location sends no GET until it is read |
-| The whole import (18 batches) | 107.6 s | 77–80 s | Both |
+| The whole import (18 batches) | 107.6 s | 77–80 s | The three changes above |
+| SQL statements of the whole import | 346,107 | 195,470 | One find for each batch in place of one find for each row ([4 batches](#4-batches)) |
+| The whole import | 77.3 s | 50.2 s | The same |
+| The data feed at commit, all batches | about 29 s | about 4 s | The framework reads the related rows of all the writes of a commit together ([7 commit](#7-the-commit)) |
+| The whole import | 50.2 s | 24.3 s | The data feed change and `transaction="cache"` on the batch service |
 
-What is left after these changes:
+What is left after these changes (about 1.35 s for each batch):
 
-- **One find for each row.** A batch of 300 rows runs about 19,000 SQL statements. Each takes 0.1–0.5 ms. Most are
-  finds that ask if a record is already there.
-- **Writes are not the problem.** The transaction cache holds the writes of a transaction and sends them at commit.
-  The data feed rows are written in groups at commit too.
+- **The script itself** takes about 0.7 s of each batch. About 0.2 s of it reads the file again.
+- **The inserts** take about 0.4 s of each batch. A batch writes about 1,500 records, 1,150 audit log rows and the
+  data feed rows. The database does this work.
+- **The data feed** takes about 0.2 s of each commit. See [7 the commit](#7-the-commit).
 - **Parsing in JavaScript is slow and big.** A file reader written in JavaScript took about 2.5 s for each pass over
   the file. It also hit the script heap limit (64 MiB) when two passes held their rows at the same time.
 
@@ -96,6 +101,9 @@ next = rows.length < 300 ? null : from + 300
 - Get the lookups of a batch with one find each (`condition(field, "in", ids)`). Keep the results in a `Map` or a
   `Set` for the batch. Do not run one find for each row.
 - Do the work that needs all the rows (for example lists that point to rows of earlier batches) in the last batch.
+- Give the batch service `transaction="cache"`. The transaction cache holds the writes and sends them as multi-row
+  inserts. A find in the batch sees the held writes. In the measured import, this cut each batch from 1.65 s to
+  1.35 s.
 
 ## 5. Background jobs
 
@@ -119,7 +127,33 @@ itself can use `transaction="ignore"`: each batch has its own transaction.
 - At the end, set the state to `done` or `failed` with the error text. Remove the kept file in both cases.
 - Do not start a second import while one is `running` and its `updatedDate` is recent.
 
-## 7. Transaction time
+## 7. The commit
+
+At commit, two framework parts add work for each written record. Know what they cost.
+
+**The data feed.** A write of an entity that a data document uses adds a `DataFeedPending` row at commit. For a write
+of the document's primary entity, the framework takes the document id from the written values. For a write of a
+related entity, it must find the primary records: it reads the written row again, then follows the relationships back
+to the primary entity.
+
+- The framework does this for all the writes of a commit together. It reads the rows of each entity with one query for
+  each 200 keys. It follows each relationship step with one query for each 200 keys. A key that one document reads
+  serves all the other documents of the commit.
+- Before this change, it ran these queries for each write. In the measured import, that was about 29 s of 50 s.
+- You do not have to change your import for this. But many documents on the entities you write still cost one query
+  for each relationship step of each document, in each commit. Bigger batches share these queries over more rows.
+- A data load can turn the feed off (`disableDataFeed`). Do not do that for an import that users must find with
+  search: the records then are not indexed.
+
+**The audit log.** A field with `enable-audit-log` adds an `EntityAuditLog` row for each write that sets it. In the
+measured import, that was about 20,800 rows, more than one for each record.
+
+- The only documented way to turn the audit log off is the data loader option `disableAuditLog`. A service or a script
+  has no way to do it.
+- Keep the audit log for an import of user data. Its rows record the first value of each audited field, who set it
+  and when. The history screens and tools read these rows.
+
+## 8. Transaction time
 
 - The default transaction timeout is 60 s. A data load gives each file 600 s ([Run-Deploy](../Run-Deploy.md)).
 - A service can set its own limit with `transaction-timeout="600"`, and a call with `transactionTimeout(seconds)`.
@@ -128,7 +162,7 @@ itself can use `transaction="ignore"`: each batch has its own transaction.
 - A script outside a transaction has its own limit (`script-timeout`, see
   [JS-Service-Scripts](JS-Service-Scripts.md)).
 
-## 8. Measure
+## 9. Measure
 
 Turn on the statement statistics and run one batch:
 
@@ -140,12 +174,13 @@ In the spec, call `ec.entity.clearQueryStats()` before the batch. After it, read
 `ec.entity.getQueryStatsList("-totalTime", "", "")`. Add up `hitCount` and `totalTime` (µs) by statement verb and
 entity. The statement with the most hits is usually a find for each row that one find for the batch can replace.
 
-## 9. Checklist
+## 10. Checklist
 
 - [ ] The file is read with `readSqlite` (or another native reader), with only the columns the import uses.
 - [ ] A kept file is read by its location, not as bytes in the script.
 - [ ] Each batch has its own transaction and can run again.
 - [ ] Each lookup is one find for the batch.
+- [ ] The batch service has `transaction="cache"`.
 - [ ] The import runs on a worker (`ec.service.async()`) and writes its progress after each batch.
 - [ ] The kept file is removed when the job ends.
 - [ ] One batch is measured with the statement statistics.
