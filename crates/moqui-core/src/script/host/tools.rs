@@ -496,10 +496,22 @@ macro_rules! tools_js {
     const childOf = (childRef, directoryRef) => { if (childRef != null) childRef.childOfLocation = directoryRef.location; return childRef; };
     const joinPath = (location, path) => location.replace(/\/$/, "") + (path.charAt(0) === "/" ? "" : "/") + path;
     wrappers.Resource = function (ref) {
+        // an http(s) reference (`probe`) sends its GET the first time `exists`, `file` or the size is read, not when it
+        // is made. The getters are not enumerable, so a reference kept in the context sends none: it goes there as its
+        // data with `probe`, and comes back with the getters again
+        if (ref.probe) {
+            let found = null;
+            const probe = () => found ??= (host.resourceInfo(ref.location) || {});
+            let stat = null;
+            const statOf = () => stat ??= (probe().exists ? host.resourceStat(ref.location) || {} : {});
+            for (const [name, get] of [["exists", () => probe().exists === true], ["file", () => probe().file === true],
+                ["size", () => statOf().size ?? null], ["lastModified", () => statOf().lastModified ?? null]])
+                Object.defineProperty(ref, name, { get, enumerable: false, configurable: true });
+        }
         // size, lastModified and children are read the first time a script asks for them
         if (!("size" in ref)) {
-            let stat = ref.exists ? null : {};
-            const statOf = () => stat ??= (host.resourceStat(ref.location) || {});
+            let stat = null;
+            const statOf = () => stat ??= (ref.exists ? host.resourceStat(ref.location) || {} : {});
             Object.defineProperty(ref, "size", { get: () => statOf().size ?? null, enumerable: true, configurable: true });
             Object.defineProperty(ref, "lastModified", { get: () => statOf().lastModified ?? null, enumerable: true,
                 configurable: true });
@@ -706,7 +718,7 @@ macro_rules! tools_js {
     // `location#versionName` (a past version, as get#ResourceInfo of FileServices gives it): the reference of the file,
     // with versionName, which getText() and openStream() read
     const makeRef = (location) => {
-        const info = host.resourceInfo(location);
+        const info = host.resourceRefInfo(location);
         const hash = location.indexOf('#');
         if (info != null && hash > 0 && hash + 1 < location.length) info.versionName = location.substring(hash + 1);
         if (info != null && hash >= 0)
@@ -1119,8 +1131,8 @@ macro_rules! tools_js {
 }
 
 /// The tools shim: the tools methods across `ec` and the helper objects (`tools_js!`), then `ec.web.request` and
-/// `ec.web.response` (`web.rs`), `ec.service.passAuthority` (`pass.rs`) and the drive calls on `ec.resource`
-/// (`files.rs`), each over the hidden functions of all five files.
+/// `ec.web.response` (`web.rs`), `ec.service.passAuthority` (`pass.rs`), the drive calls on `ec.resource`
+/// (`files.rs`) and `ec.resource.readSqlite` (`sqlite.rs`), each over the hidden functions of all the files.
 pub(super) static SHIM: Shim = Shim {
     js: concat!(
         "(function (global, hidden, helpers) {\n    const ec = global.ec;\n    (",
@@ -1132,6 +1144,8 @@ pub(super) static SHIM: Shim = Shim {
         ")(ec, hidden);\n    (",
         super::files::files_js!(),
         ")(ec, hidden);\n    (",
+        super::sqlite::sqlite_js!(),
+        ")(ec, hidden);\n    (",
         super::context::context_js!(),
         ")(ec, hidden, global);\n})"
     ),
@@ -1141,6 +1155,7 @@ pub(super) static SHIM: Shim = Shim {
         super::archive::METHODS,
         super::pass::METHODS,
         super::files::METHODS,
+        super::sqlite::METHODS,
         super::context::METHODS,
     ],
 };
@@ -1265,6 +1280,7 @@ static METHODS: &[Method] = &[
         get_available_time_zones
     ),
     method!("tools", "resourceInfo", [Text], resource_info),
+    method!("tools", "resourceRefInfo", [Text], resource_ref_info),
     method!("tools", "resourceStat", [Text], resource_stat),
     method!("tools", "resourceVersionStream", [Text, Text], resource_version_stream),
     method!("tools", "restRootResources", [], rest_root_resources),
@@ -2379,6 +2395,25 @@ fn resource_stat(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn resource_info(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let location = call.text_or_empty(0);
     match with_ec(|ec| ec.factory().resource().get(&location))? {
+        Ok(resource) => Ok(Ret::Value(resource_info_value(&resource))),
+        Err(_) if location.starts_with("dbresource:") => Ok(Ret::Value(missing_info_value(&location))),
+        Err(_) => Ok(Ret::Value(Value::Null)),
+    }
+}
+
+/// [`resource_info`] for `getLocationReference`, with no GET: for an `http` or `https` location `exists` and `file` are
+/// left to the script (`probe: true`), whose wrapper asks [`resource_info`] the first time it reads one. So a reference
+/// made to ask a file name's content type (`isText()`) sends no request, as in Java.
+fn resource_ref_info(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    match with_ec(|ec| ec.factory().resource().get(&location))? {
+        Ok(resource) if resource.is_remote() => {
+            let mut info = info_value(resource.location(), false, false, false);
+            if let Value::Map(map) = &mut info {
+                map.insert("probe".to_string(), Value::Bool(true));
+            }
+            Ok(Ret::Value(info))
+        }
         Ok(resource) => Ok(Ret::Value(resource_info_value(&resource))),
         Err(_) if location.starts_with("dbresource:") => Ok(Ret::Value(missing_info_value(&location))),
         Err(_) => Ok(Ret::Value(Value::Null)),

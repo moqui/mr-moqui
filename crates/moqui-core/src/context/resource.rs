@@ -185,6 +185,11 @@ impl ResourceRef {
         }
     }
 
+    /// True for an `http` or `https` location: [`ResourceRef::exists`] and [`ResourceRef::is_file`] do a GET.
+    pub fn is_remote(&self) -> bool {
+        matches!(self.stored, Stored::Http(_))
+    }
+
     pub fn exists(&self) -> bool {
         match &self.stored {
             Stored::Native(provider) => provider.stat(&self.location).ok().flatten().is_some(),

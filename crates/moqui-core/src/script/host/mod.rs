@@ -48,6 +48,7 @@ mod screen;
 mod search;
 mod service;
 mod sftp;
+mod sqlite;
 mod sri;
 mod theme;
 mod tools;

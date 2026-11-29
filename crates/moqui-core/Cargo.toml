@@ -61,6 +61,9 @@ ironcalc = { workspace = true, optional = true }
 calamine = { workspace = true, optional = true }
 zip = { workspace = true }
 image = { workspace = true, optional = true }
+# ec.resource.readSqlite (script/host/sqlite.rs): reads an uploaded SQLite file. hooks for the query deadline, limits for
+# the size of a value.
+rusqlite = { workspace = true, optional = true, features = ["hooks", "limits"] }
 pulldown-cmark = { workspace = true }
 # gzip of outgoing OTLP; already linked through zip's deflate.
 flate2 = { workspace = true }
@@ -82,7 +85,7 @@ rustix = { workspace = true, features = ["fs", "process"] }
 telemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-proto", "dep:prost"]
 # The generated OTLP gRPC services, for the host's receiver.
 grpc = ["telemetry", "opentelemetry-proto/gen-tonic"]
-default = ["http", "cluster-tls", "image", "xlsx", "web-push", "backup-s3"]
+default = ["http", "cluster-tls", "image", "xlsx", "web-push", "backup-s3", "sqlite"]
 # remote-rest services, http resource locations, and the OpenSearch backend (blocking reqwest).
 http = ["moqui-lib/http", "moqui-lib/sigv4"]
 # The S3 transport and the age encryption of the embedded database backup mirror (service/backup_store.rs).
@@ -96,6 +99,8 @@ image = ["dep:image"]
 # The xlsx render mode, org.moqui.resource.SpreadsheetServices and moqui_core::workbook: calamine reads, the IronCalc
 # engine writes and calculates (plans/archive/IronCalc-DB.md).
 xlsx = ["dep:ironcalc", "dep:calamine"]
+# ec.resource.readSqlite: SQL over an uploaded SQLite file (docs/dev/Fast-Bulk-Import.md).
+sqlite = ["dep:rusqlite"]
 # moqui_core::testing, the in-memory entity facade, and the test helpers of the crates on this one (moqui-llm,
 # moqui-git, moqui-mail).
 test-support = ["moqui-entity/test-support"]
