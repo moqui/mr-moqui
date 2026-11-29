@@ -50,11 +50,11 @@ use moqui_lib::sync::lock;
 use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
 use moqui_rtc::audio::{FRAME, FRAME_MS};
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 use tungstenite::{Message, WebSocket};
 
-use super::Command;
 use super::media::{Kinds, PcmSource};
+use super::Command;
 
 /// The rate the room's audio goes to the worker at.
 pub(crate) const IN_RATE: u32 = 16_000;
@@ -332,8 +332,10 @@ pub(crate) fn message_pcm(bytes: &[u8]) -> Vec<i16> {
     bytes
         .get(1..)
         .unwrap_or_default()
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
         .collect()
 }
 
@@ -471,10 +473,10 @@ impl Agent {
                             let _ = self.source.clear();
                             self.clock.cleared(self.source.played_frames());
                         }
-                        if self.events.iter().any(|name| *name == kind) {
+                        if self.events.contains(&kind) {
                             sink.send(event.clone());
                         }
-                        if self.room_events.iter().any(|name| *name == kind) {
+                        if self.room_events.contains(&kind) {
                             to_played(&mut event, &self.clock);
                             to_room(room, json!({"rtc": "agent", "leg": self.leg, "event": event}));
                         }

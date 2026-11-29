@@ -3298,6 +3298,221 @@
               ], 4))
             }
         } },
+        "m-chat-assist-card": { hash: "19ada0ca", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, resolveComponent: _resolveComponent, createBlock: _createBlock, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_toggle = _resolveComponent("q-toggle")
+              const _component_q_select = _resolveComponent("q-select")
+
+              return (_ctx.card && _ctx.card.kind !== 'reply')
+                ? (_openBlock(), _createElementBlock("div", {
+                    key: 0,
+                    class: _normalizeClass(["m-assist-card", 'm-assist-' + _ctx.card.kind + ' m-assist-state-' + _ctx.card.state])
+                  }, [
+                    _createElementVNode("div", { class: "m-assist-card-title text-weight-medium" }, [
+                      _createTextVNode(_toDisplayString(_ctx.card.title) + " ", 1),
+                      _createElementVNode("span", { class: "m-assist-card-state text-caption" }, _toDisplayString(_ctx.card.stateLabel), 1)
+                    ]),
+                    (_ctx.card.summary)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 0,
+                          class: "m-assist-card-summary"
+                        }, _toDisplayString(_ctx.card.summary), 1))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.rows.length)
+                      ? (_openBlock(), _createElementBlock("table", {
+                          key: 1,
+                          class: "m-assist-card-rows"
+                        }, [
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.rows, (row) => {
+                            return (_openBlock(), _createElementBlock("tr", {
+                              key: row.label
+                            }, [
+                              _createElementVNode("th", null, _toDisplayString(row.label), 1),
+                              _createElementVNode("td", { class: "m-assist-current" }, _toDisplayString(row.current), 1),
+                              _createElementVNode("td", null, "→"),
+                              _createElementVNode("td", { class: "m-assist-proposed" }, _toDisplayString(row.proposed), 1)
+                            ]))
+                          }), 128))
+                        ]))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.askedBy)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 2,
+                          class: "m-assist-card-asked text-caption"
+                        }, _toDisplayString(_ctx.card.askedBy), 1))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.canDecide)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 3,
+                          class: "m-assist-card-actions"
+                        }, [
+                          (_ctx.rejecting)
+                            ? (_openBlock(), _createBlock(_component_q_input, {
+                                key: 0,
+                                modelValue: _ctx.feedback,
+                                "onUpdate:modelValue": $event => ((_ctx.feedback) = $event),
+                                dense: "",
+                                outlined: "",
+                                autogrow: "",
+                                label: _ctx.labels.assistFeedback,
+                                class: "m-assist-feedback"
+                              }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                            : _createCommentVNode("", true),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            dense: "",
+                            color: "primary",
+                            label: _ctx.labels.assistApprove,
+                            loading: _ctx.busy,
+                            class: "m-assist-approve",
+                            onClick: _ctx.approve
+                          }, null, 8, ["label", "loading", "onClick"]),
+                          _createVNode(_component_q_btn, {
+                            flat: "",
+                            "no-caps": "",
+                            dense: "",
+                            label: _ctx.labels.assistReject,
+                            disable: _ctx.busy,
+                            class: "m-assist-reject",
+                            onClick: _ctx.reject
+                          }, null, 8, ["label", "disable", "onClick"])
+                        ]))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.canAnswer)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 4,
+                          class: "m-assist-card-actions"
+                        }, [
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.options, (option) => {
+                            return (_openBlock(), _createBlock(_component_q_btn, {
+                              key: option,
+                              outline: "",
+                              "no-caps": "",
+                              dense: "",
+                              label: option,
+                              disable: _ctx.busy,
+                              class: "m-assist-option",
+                              onClick: $event => (_ctx.answer(option))
+                            }, null, 8, ["label", "disable", "onClick"]))
+                          }), 128))
+                        ]))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.canAnswerForm)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 5,
+                          class: "m-assist-card-form q-gutter-y-xs"
+                        }, [
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.card.fields, (field) => {
+                            return (_openBlock(), _createElementBlock(_Fragment, {
+                              key: field.name
+                            }, [
+                              (field.type === 'boolean')
+                                ? (_openBlock(), _createBlock(_component_q_toggle, {
+                                    key: 0,
+                                    modelValue: _ctx.values[field.name],
+                                    "onUpdate:modelValue": $event => ((_ctx.values[field.name]) = $event),
+                                    dense: "",
+                                    label: field.label,
+                                    "data-assist-field": field.name
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "data-assist-field"]))
+                                : (field.type === 'choice')
+                                  ? (_openBlock(), _createBlock(_component_q_select, {
+                                      key: 1,
+                                      modelValue: _ctx.values[field.name],
+                                      "onUpdate:modelValue": $event => ((_ctx.values[field.name]) = $event),
+                                      options: field.options,
+                                      dense: "",
+                                      outlined: "",
+                                      label: field.label + (field.required ? ' *' : ''),
+                                      "data-assist-field": field.name
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label", "data-assist-field"]))
+                                  : (_openBlock(), _createBlock(_component_q_input, {
+                                      key: 2,
+                                      modelValue: _ctx.values[field.name],
+                                      "onUpdate:modelValue": $event => ((_ctx.values[field.name]) = $event),
+                                      dense: "",
+                                      outlined: "",
+                                      type: _ctx.inputType(field),
+                                      autogrow: field.type === 'textarea',
+                                      label: field.label + (field.required ? ' *' : ''),
+                                      "data-assist-field": field.name
+                                    }, null, 8, ["modelValue", "onUpdate:modelValue", "type", "autogrow", "label", "data-assist-field"]))
+                            ], 64))
+                          }), 128)),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            dense: "",
+                            color: "primary",
+                            label: _ctx.labels.assistSendAnswer,
+                            loading: _ctx.busy,
+                            class: "m-assist-send-answer",
+                            onClick: _ctx.answerForm
+                          }, null, 8, ["label", "loading", "onClick"])
+                        ]))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.answerInAssist)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 6,
+                          class: "m-assist-card-waiting text-caption"
+                        }, [
+                          _createTextVNode(_toDisplayString(_ctx.labels.assistAnswerInAssist), 1),
+                          (_ctx.card.canViewRun)
+                            ? (_openBlock(), _createBlock(_component_q_btn, {
+                                key: 0,
+                                flat: "",
+                                "no-caps": "",
+                                dense: "",
+                                size: "sm",
+                                label: _ctx.labels.assistViewRun,
+                                class: "m-assist-view-run q-ml-xs",
+                                onClick: _ctx.viewRun
+                              }, null, 8, ["label", "onClick"]))
+                            : _createCommentVNode("", true)
+                        ]))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.waiting)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 7,
+                          class: "m-assist-card-waiting text-caption"
+                        }, _toDisplayString(_ctx.card.waiting), 1))
+                      : _createCommentVNode("", true),
+                    (_ctx.card.decided)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 8,
+                          class: "m-assist-card-decided text-caption"
+                        }, _toDisplayString(_ctx.card.decided), 1))
+                      : _createCommentVNode("", true),
+                    (_ctx.error)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 9,
+                          class: "m-assist-card-error text-negative text-caption"
+                        }, _toDisplayString(_ctx.error), 1))
+                      : _createCommentVNode("", true)
+                  ], 2))
+                : (_ctx.card && _ctx.card.canViewRun)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 1,
+                      class: "m-assist-card-run"
+                    }, [
+                      _createVNode(_component_q_btn, {
+                        flat: "",
+                        "no-caps": "",
+                        dense: "",
+                        size: "sm",
+                        label: _ctx.labels.assistViewRun,
+                        class: "m-assist-view-run",
+                        onClick: _ctx.viewRun
+                      }, null, 8, ["label", "onClick"])
+                    ]))
+                  : _createCommentVNode("", true)
+            }
+        } },
         "m-chat-device-setup": { hash: "73e6a134", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, withCtx: _withCtx, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, createBlock: _createBlock, normalizeStyle: _normalizeStyle } = Vue
 

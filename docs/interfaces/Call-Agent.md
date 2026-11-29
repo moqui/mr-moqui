@@ -9,8 +9,10 @@ WebSocket, the agent bridge.
 1. A person starts a call in a room with an agent member (`start#Call`). Agents are never rung. A room whose only
    other member is an agent that takes calls (`takesCalls` in `get#Room`: the agent user has the preference of step 2)
    still shows the voice and video call buttons.
-2. When the agent user has the `moqui.call.agentService` UserPreference, the service it names is called after the
-   commit, with `callSessionId`, `agentUserId`, `startedByUserId` and `video`.
+2. When the agent user has the `moqui.call.agentService` UserPreference and the service it names is one of
+   `calls/agent@services`, that service is called after the commit, with `callSessionId`, `agentUserId`,
+   `startedByUserId` and `video`. A preference naming any other service is ignored (logged): a user sets their own
+   preferences, and a room owner may make a member an agent.
 3. That service applies the app's own rules. To join, it calls `org.moqui.call.CallAgentServices.join#AgentLeg`.
 4. `join#AgentLeg` makes an answered leg of type `CltAgent` and sends `startAgent` to the call's media node.
 5. The media node (`crates/moqui-host/src/rtc/agent.rs`) connects to the worker and runs the leg.
@@ -27,6 +29,7 @@ All three services are internal (`allow-remote="false"`).
 | `calls/agent@url` | The worker's URL. Only `ws://`. |
 | `calls/agent@token` | The bearer token, sent as `Authorization: Bearer <token>`. |
 | `calls/agent@token-file` | A file with the token, used when `calls/agent@token` is empty. `~/` is the home directory. |
+| `calls/agent@services` | A comma list of the services an agent's `moqui.call.agentService` preference may name. Empty: no agent is asked to join. |
 
 The URL and the token are settings only. A request never names them.
 

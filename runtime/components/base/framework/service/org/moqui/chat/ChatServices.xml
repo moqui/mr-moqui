@@ -1502,11 +1502,14 @@ along with this software (see the LICENSE.md file). If not, see
             const others = localIds.filter((id) => id !== me)
             const receiptsOff = new Set(others.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ReceiptsOffUsers')
                     .parameter('userIdList', others).call().offUserIdList || [] : [])
-            // agents that take calls: their user names the service that decides whether they join (Calls.js offerAgents)
+            // agents that take calls: their user names the service that decides whether they join, one of
+            // calls/agent@services (Calls.js offerAgents)
             const agentIds = rows.filter((row) => row.userId && row.roleEnumId === 'CmrAgent').map((row) => row.userId)
-            const takesCalls = new Set(agentIds.length ? Array.from(ec.entity.find('moqui.security.UserPreference')
+            const agentServices = new Set(String(ec.factory.getConfValue('calls/agent@services') || '').split(',')
+                    .map((name) => name.trim()).filter((name) => name))
+            const takesCalls = new Set(agentIds.length && agentServices.size ? Array.from(ec.entity.find('moqui.security.UserPreference')
                     .condition('userId', 'in', agentIds).condition('preferenceKey', 'moqui.call.agentService').selectField('userId')
-                    .selectField('preferenceValue').disableAuthz().list()).filter((pref) => String(pref.preferenceValue || '').trim())
+                    .selectField('preferenceValue').disableAuthz().list()).filter((pref) => agentServices.has(String(pref.preferenceValue || '').trim()))
                     .map((pref) => pref.userId) : [])
             memberList = rows.map((row) => {
                 const actor = row.userId ? null : actors[row.chatActorId] || {}

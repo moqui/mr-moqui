@@ -722,6 +722,12 @@ function answeredLegCount(callSessionId) {
 
 /** The UserPreference of an agent user naming the service that decides whether it joins a call of its room. */
 const AGENT_SERVICE_PREF = 'moqui.call.agentService'
+/**
+ * The services an agent's preference may name (calls/agent@services). A user sets their own preferences and a room
+ * owner may make a member an agent, so the preference alone would let anyone run any service as a call's starter.
+ */
+const agentServices = () => new Set(String(ec.factory.getConfValue('calls/agent@services') || '').split(',')
+  .map((name) => name.trim()).filter((name) => name))
 
 /**
  * A call started in a room with agent members: each agent whose user has the moqui.call.agentService preference has
@@ -729,10 +735,16 @@ const AGENT_SERVICE_PREF = 'moqui.call.agentService'
  * (its own rules: who may call, when) and joins with join#AgentLeg, or does nothing. No preference, no agent in the call.
  */
 function offerAgents(session, agentUserIds, startedByUserId) {
+  let allowed = null
   for (const agentUserId of new Set(agentUserIds)) {
     const pref = one('moqui.security.UserPreference', { userId: agentUserId, preferenceKey: AGENT_SERVICE_PREF })
     const service = String(pref?.preferenceValue || '').trim()
     if (!service) continue
+    if (!allowed) allowed = agentServices()
+    if (!allowed.has(service)) {
+      ec.logger.warn(`The agent service ${service} of user ${agentUserId} is not in calls/agent@services: the agent is not asked to join call ${session.callSessionId}`)
+      continue
+    }
     ec.service.special().name(service).parameters({ callSessionId: session.callSessionId, agentUserId, startedByUserId,
       video: session.video === 'Y' }).registerOnCommit()
   }
