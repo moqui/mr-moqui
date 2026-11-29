@@ -64,11 +64,6 @@ pub(crate) struct GraceStop {
 }
 
 impl GraceStop {
-    /// Whether it has begun.
-    pub(crate) fn begun(&self) -> bool {
-        self.begun
-    }
-
     /// Run `finish` after `grace` (none: at once) on a thread of its own named `name`, then open its done gate. Begun
     /// already, a stop with no grace ends that one's grace now and `finish` is dropped. A thread that does not start
     /// runs `finish` here.

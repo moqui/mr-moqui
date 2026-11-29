@@ -13,11 +13,17 @@
  */
 
 use std::collections::HashMap;
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
+use moqui_core::context::ExecutionContextFactory;
+use moqui_core::listeners::Cause;
 use moqui_core::startup::State;
 
 use super::{sip_wanted, skipped_at_boot, state_of, Sip, MEDIA_OFF};
-use crate::listeners::{Listener, Wanted};
+use crate::listeners::{BootInputs, Ctx, Draining, Listener, Running, StopHow, Wanted};
 use crate::sip::SipSettings;
 
 /// What the SIP engine wants of the conf `given` (selectors in `sip-server`, or whole), with call media running or not,
@@ -124,7 +130,7 @@ fn the_boot_skips_it_only_when_every_listener_was_busy() {
     assert_eq!(skipped_at_boot(&tls, &[5060, 5060]), None);
 }
 
-/// The row names each listener, and one that did not open.
+/// The row names each listener, and one that did not open, which the retry opens (plans/Runtime-Config.md RC11-d).
 #[test]
 fn its_row_names_its_listeners_and_one_that_did_not_open() {
     let bound = moqui_sip::ua::Bound {
@@ -133,11 +139,153 @@ fn its_row_names_its_listeners_and_one_that_did_not_open() {
         tls: None,
     };
     assert_eq!(
-        state_of(&bound, &["sip-server@tls-port 5061 did not open: no certificate".to_string()]),
+        state_of(
+            &bound,
+            &["sip-server@tls-port 5061 did not open: no certificate".to_string()]
+        ),
         State::On(
-            "udp 127.0.0.1:5060, tcp 127.0.0.1:5060; sip-server@tls-port 5061 did not open: no certificate, which opens \
-             when SIP starts again"
+            "udp 127.0.0.1:5060, tcp 127.0.0.1:5060; sip-server@tls-port 5061 did not open: no certificate, which the \
+             retry opens"
                 .to_string()
         )
     );
+}
+
+/// A listener that did not open is logged once for each reason while the engine is taken over by the retry, and again
+/// for an engine started anew (plans/Runtime-Config.md RC11-d).
+#[test]
+fn a_reason_is_logged_once_until_it_changes_or_the_engine_is_new() {
+    let sip = Sip::new();
+    let (tls, tcp) = ("no certificate".to_string(), "TCP busy".to_string());
+    assert_eq!(
+        sip.newly_failing(&[tls.clone(), tcp.clone()], true),
+        ["no certificate", "TCP busy"]
+    );
+    assert!(
+        sip.newly_failing(&[tls.clone(), tcp.clone()], false).is_empty(),
+        "the same at the retry"
+    );
+    assert!(
+        sip.newly_failing(std::slice::from_ref(&tls), false).is_empty(),
+        "TCP opened"
+    );
+    assert_eq!(
+        sip.newly_failing(&[tls.clone(), tcp.clone()], false),
+        ["TCP busy"],
+        "busy again"
+    );
+    assert_eq!(
+        sip.newly_failing(&[tls.clone(), tcp], true),
+        ["no certificate", "TCP busy"],
+        "a new engine"
+    );
+    assert!(sip.newly_failing(&[], false).is_empty());
+    assert_eq!(
+        sip.newly_failing(&[tls], false),
+        ["no certificate"],
+        "forgotten once it opened"
+    );
+}
+
+/// The context of a pass by the retry, for a start called alone.
+fn pass_ctx<'a>(
+    factory: &'a Arc<ExecutionContextFactory>,
+    draining: &'a Arc<Draining>,
+    boot: &'a BootInputs,
+    cause: &'a Cause,
+) -> Ctx<'a> {
+    Ctx {
+        factory,
+        conf: factory.conf_snapshot(),
+        draining,
+        boot,
+        web: None,
+        cause,
+    }
+}
+
+/// A loopback port whose TCP side the answer holds and whose UDP side is free.
+fn tcp_held_udp_free() -> (TcpListener, u16) {
+    loop {
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+            return (held, port);
+        }
+    }
+}
+
+/// On, on `port` (UDP and TCP).
+fn on_port(port: u16) -> SipSettings {
+    let port = port.to_string();
+    match wanted(&[("enabled", "true"), ("port", &port)], true) {
+        Wanted::On { bind, .. } => bind,
+        other => panic!("{port}: {other:?}"),
+    }
+}
+
+/// A TCP port another socket holds (plans/Runtime-Config.md RC11-d): the start runs the engine on UDP, names the port on
+/// its row and in `incomplete`, which the registry keeps as its last error; once the port is free, a start for the same
+/// settings takes the running engine over (the same address) and opens it, and the old run's stop then stops nothing,
+/// with nothing to end now. A start of other settings while it runs is refused, never a second engine; the last run's
+/// stop lets the ports go.
+#[test]
+fn a_start_for_the_same_settings_takes_the_engine_over_to_open_a_listener() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let (draining, cause) = (Arc::default(), Cause::Signal("retry"));
+    let boot = BootInputs {
+        bind: crate::ListenBind::None,
+        runtime_dir: PathBuf::from("runtime-of-the-test"),
+        cluster_posts: Arc::default(),
+    };
+    let ctx = pass_ctx(&factory, &draining, &boot, &cause);
+    let (held, port) = tcp_held_udp_free();
+    let at = SocketAddr::from(([127, 0, 0, 1], port));
+    let settings = on_port(port);
+    let sip = Sip::new();
+
+    let mut first = sip.start(&ctx, &settings, &()).unwrap().expect("a run");
+    let missing = first.incomplete().expect("the TCP listener is named");
+    assert!(missing.contains(&format!("SIP TCP {at}")), "{missing}");
+    let State::On(text) = first.state() else { panic!("on") };
+    assert!(text.starts_with(&format!("udp {at}; ")), "{text}");
+    assert!(text.ends_with(", which the retry opens"), "{text}");
+    assert_eq!(first.address(), Some(at));
+    assert_eq!(crate::sip::address(&factory), Some(at));
+
+    drop(held);
+    let mut second = sip.start(&ctx, &settings, &()).unwrap().expect("a run");
+    assert!(
+        first.node.fresh && !second.node.fresh,
+        "the second took the first's engine over"
+    );
+    assert_eq!(second.incomplete(), None);
+    assert_eq!(second.address(), Some(at), "the same engine");
+    assert_eq!(second.state(), State::On(format!("udp {at}, tcp {at}")));
+    first.begin_stop(StopHow::Grace(Duration::from_secs(5)));
+    assert!(first.end_now().is_none(), "the old run stopped nothing");
+    assert!(first.finished(Duration::ZERO));
+    drop(first);
+    assert!(crate::sip::running(&factory), "the engine goes on with the new run");
+    assert_eq!(crate::sip::address(&factory), Some(at));
+    assert!(TcpStream::connect(at).is_ok(), "the TCP listener accepts");
+
+    let (_other_held, other_port) = tcp_held_udp_free();
+    let refused = sip
+        .start(&ctx, &on_port(other_port), &())
+        .err()
+        .expect("other settings while it runs");
+    assert!(refused.to_string().contains("other settings"), "{refused}");
+
+    second.begin_stop(StopHow::Now);
+    assert!(second.end_now().is_some());
+    assert!(
+        second.finished(Duration::from_secs(10)),
+        "the last run's stop stops the engine"
+    );
+    drop(second);
+    assert!(!crate::sip::running(&factory));
+    assert!(UdpSocket::bind(at).is_ok(), "the UDP port is let go");
+    assert!(TcpListener::bind(at).is_ok(), "the TCP port is let go");
 }

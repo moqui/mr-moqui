@@ -45,7 +45,9 @@
 //!   another, since its command channel is the process's one ([`engine`]). A stop registers the node draining, refuses
 //!   a call that still comes (503) and dials, keeps the calls through the grace, then hangs each up as a hangup does and
 //!   tells the voice services each leg ended; turned off while the server runs it lets its trunks' registrations go
-//!   (Expires 0); then it lets the ports go and removes the node's row, as the process stop does.
+//!   (Expires 0); then it lets the ports go and removes the node's row, as the process stop does. A listener that did
+//!   not open is opened by the registry's retry on the running engine (RC11-d): a start for the same settings takes
+//!   the engine over ([`SipShared::open_missing`]), its calls and trunk registrations going on.
 //! - **On an edge node** (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8, `edge.rs`, `fallback.rs`): the voice services it
 //!   calls run on the local node (delegated), its trunks come from the replicated copy, it registers no `SipNode` (the
 //!   local node keeps its row from the link's Hello), its messages and the greetings it plays cross the link's queue,
@@ -77,7 +79,7 @@ mod voicemail;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -276,14 +278,25 @@ pub(crate) fn install_crypto() {
     moqui_sip::install_crypto();
 }
 
-/// The SIP engine as it runs now, per factory (plans/Runtime-Config.md RC8): its generation and listener address, for
-/// `Server::sip_address`, call media's dependents and the rows. Set by a start, cleared as its stop begins.
+/// The SIP engine as it runs now, per factory (plans/Runtime-Config.md RC8): its listener address, for
+/// `Server::sip_address`, call media's dependents and the rows, and the engine, which a start for the same settings
+/// takes over (RC11-d). Set by a start, cleared as its stop begins.
 #[derive(Default)]
-pub(crate) struct SipSlot(Mutex<Option<(u64, Option<SocketAddr>)>>);
+pub(crate) struct SipSlot(Mutex<Option<SipNow>>);
+
+/// A running engine, as [`SipSlot`] holds it.
+struct SipNow {
+    generation: u64,
+    /// Its UDP and TCP listener's address, else its TLS one's: as they open.
+    address: Option<SocketAddr>,
+    shared: Arc<SipShared>,
+}
 
 /// The SIP engine's listener address (UDP and TCP, else TLS) while it runs.
 pub(crate) fn address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
-    lock(&factory.extension(|_| SipSlot::default()).0).and_then(|(_, address)| address)
+    lock(&factory.extension(|_| SipSlot::default()).0)
+        .as_ref()
+        .and_then(|now| now.address)
 }
 
 /// Whether the SIP engine of `factory` runs now (and is not stopping).
@@ -440,24 +453,40 @@ fn engine() -> &'static Mutex<Option<EngineChannel>> {
 /// An engine's generation and its command channel.
 type EngineChannel = (u64, UnboundedSender<Command>);
 
-/// The running engine. Its stop ([`SipNode::begin_stop`]) keeps its calls through the grace on a thread of its own
-/// ([`crate::rtc::stop::GraceStop`]); dropped, it stops at once (before the factory: its last act deregisters the node).
+/// A run of the engine, as the listener registry holds it: the engine it started, or took over to open a listener an
+/// earlier start of the same settings could not (plans/Runtime-Config.md RC11-d), as call media's ICE-TCP port and
+/// TURN's listeners are. Its stop ([`SipNode::begin_stop`]) keeps the calls through the grace on a thread of its own
+/// ([`crate::rtc::stop::GraceStop`]), unless a newer run holds the engine, which goes on with it; dropped, it stops the
+/// engine at once (before the factory: its last act deregisters the node) when it was the engine's last run.
 pub(crate) struct SipNode {
     shared: Arc<SipShared>,
     stop: crate::rtc::stop::GraceStop,
-    /// The listeners' bound addresses.
+    /// Its stop stopped the engine: no newer run held it ([`SipShared::runs`]).
+    stopped: bool,
+    /// It started the engine, rather than taking over one that ran.
+    pub(crate) fresh: bool,
+    /// The listeners' bound addresses, as they were open when this run began.
     pub(crate) bound: moqui_sip::ua::Bound,
     /// The listeners set that did not open, each with why.
     pub(crate) failed: Vec<String>,
 }
 
-/// What a running engine and its stop share.
+/// What a running engine, its runs and its stop share.
 struct SipShared {
     generation: u64,
     factory: std::sync::Weak<ExecutionContextFactory>,
+    /// The settings it was started for: a start for the same takes it over ([`SipShared::takes_over`]).
+    settings: SipSettings,
     /// It takes no new call or dial: it is stopping.
     stopping: Arc<AtomicBool>,
     commands: UnboundedSender<Command>,
+    /// The addresses its registration and its advert tell, which a listener opened later changes.
+    addresses: Arc<Addresses>,
+    /// On a dedicated edge node (E8): its advert names its realm.
+    dedicated: bool,
+    /// The registry's runs that hold it ([`SipNode`]): a run's stop stops it only while no newer run took it over.
+    /// Counted, not read off its `Arc`, which [`SipSlot`] holds too (plans/Runtime-Config.md RC11-d).
+    runs: AtomicUsize,
     running: Mutex<Option<SipRunning>>,
 }
 
@@ -475,7 +504,112 @@ struct SipRunning {
     trunk_member: Option<String>,
 }
 
+/// The addresses the engine's registration and advert tell, which a listener opened by a later pass changes
+/// (plans/Runtime-Config.md RC11-d).
+struct Addresses {
+    now: Mutex<Vec<(&'static str, String)>>,
+    /// Counts the changes: the registration loop registers again at its next turn after one.
+    changes: AtomicU64,
+}
+
+impl Addresses {
+    fn new(now: Vec<(&'static str, String)>) -> Self {
+        Addresses {
+            now: Mutex::new(now),
+            changes: AtomicU64::new(0),
+        }
+    }
+
+    fn now(&self) -> Vec<(&'static str, String)> {
+        lock(&self.now).clone()
+    }
+
+    fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Acquire)
+    }
+
+    /// Take `now`, counted as a change when it is one: whether it was.
+    fn set(&self, now: Vec<(&'static str, String)>) -> bool {
+        let mut kept = lock(&self.now);
+        if *kept == now {
+            return false;
+        }
+        *kept = now;
+        self.changes.fetch_add(1, Ordering::AcqRel);
+        true
+    }
+}
+
+/// How long a later pass waits for the engine's runtime to open its missing listeners.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+
+/// Why a start that would take the engine over did not, as its stop took it meanwhile.
+const SIP_STOPPING: &str = "SIP is stopping: it starts again once it has stopped";
+
 impl SipShared {
+    /// Whether a start for `settings` may take this engine over to open what it lacks: the same settings, and its stop
+    /// has not begun (a stop leaves [`SipSlot`] first, so a stopping engine is not found there).
+    fn takes_over(&self, settings: &SipSettings) -> bool {
+        self.settings == *settings && !self.stopping.load(Ordering::Acquire)
+    }
+
+    /// The runs that hold it now.
+    fn runs(&self) -> usize {
+        self.runs.load(Ordering::Acquire)
+    }
+
+    /// A run lets go of it: the runs that still hold it.
+    fn let_go(&self) -> usize {
+        self.runs.fetch_sub(1, Ordering::AcqRel).saturating_sub(1)
+    }
+
+    /// Open each listener set that is not open, on the running engine (plans/Runtime-Config.md RC11-d), with the
+    /// engine held, so a stop that took it already leaves them closed and one that comes later waits: TLS's
+    /// certificate is read again, so one added since the start opens it, and the user agent opens the rest on its own
+    /// runtime, its calls and trunk registrations going on. What is open then is told ([`SipShared::tell`]), at each
+    /// call, so a listener that opened after a try gave up waiting is told by the next. Its listeners as open now, and
+    /// those still not open, each with why; an error when its stop took it already.
+    fn open_missing(&self) -> Result<(moqui_sip::ua::Bound, Vec<String>), String> {
+        let held = lock(&self.running);
+        let (Some(running), Some(factory)) = (held.as_ref(), self.factory.upgrade()) else {
+            return Err(SIP_STOPPING.to_string());
+        };
+        let mut failed = Vec::new();
+        let tls = if running.ua.bound().tls.is_some() {
+            None
+        } else {
+            tls_of(&factory, &self.settings, &mut failed)
+        };
+        let ua = running.ua.clone();
+        let opened = crate::edge::on_runtime(running.runtime.handle(), OPEN_WAIT, async move {
+            ua.open_missing(tls).await
+        });
+        match opened {
+            Ok(more) => failed.extend(more),
+            Err(err) => failed.push(format!("the SIP listeners did not open: {err}")),
+        }
+        let bound = running.ua.bound();
+        self.tell(&factory, &bound, running.advertised);
+        Ok((bound, failed))
+    }
+
+    /// Tell what of the engine is open, `bound`: the slot's address while the slot is this engine's, and, when they
+    /// changed (UDP or TCP after TLS alone, TLS later), the registration's addresses, which it registers again at its
+    /// next turn, and on a node that takes links (`advertised`) the advert of its Hello.
+    fn tell(&self, factory: &ExecutionContextFactory, bound: &moqui_sip::ua::Bound, advertised: bool) {
+        if let Some(now) = lock(&factory.extension(|_| SipSlot::default()).0)
+            .as_mut()
+            .filter(|now| now.generation == self.generation)
+        {
+            now.address = address_of(bound);
+        }
+        let addresses = addresses_of(bound, self.settings.public);
+        if self.addresses.set(addresses.clone()) && advertised {
+            let advert = sip_advert(&addresses, &self.settings, self.dedicated);
+            moqui_core::edge::media::set_sip_advert(factory, Some(advert));
+        }
+    }
+
     /// Leave [`SipSlot`] while it is this engine's.
     fn leave_slot(&self) {
         let Some(factory) = self.factory.upgrade() else {
@@ -483,7 +617,7 @@ impl SipShared {
         };
         let slot = factory.extension(|_| SipSlot::default());
         let mut now = lock(&slot.0);
-        if now.is_some_and(|(generation, _)| generation == self.generation) {
+        if now.as_ref().is_some_and(|now| now.generation == self.generation) {
             *now = None;
         }
     }
@@ -540,16 +674,34 @@ impl SipShared {
 }
 
 impl SipNode {
-    /// Begin to stop: it takes no new call or dial from now on and registers draining, its calls go on for `grace`
-    /// (none: at once), then they are hung up and its ports let go; a `live` stop (turned off or changed while the
-    /// server runs, not the process stop) lets its trunks' registrations go too. A second begin with no grace ends the
-    /// grace now.
+    /// A run that holds `shared` from now on, which it started (`fresh`) or took over, with `bound` open and `failed`.
+    fn holding(shared: Arc<SipShared>, bound: moqui_sip::ua::Bound, failed: Vec<String>, fresh: bool) -> Self {
+        shared.runs.fetch_add(1, Ordering::AcqRel);
+        SipNode {
+            shared,
+            stop: crate::rtc::stop::GraceStop::default(),
+            stopped: false,
+            fresh,
+            bound,
+            failed,
+        }
+    }
+
+    /// Begin to stop, unless a newer run took the engine over (it holds it too): that run goes on with it. Else it
+    /// takes no new call or dial from now on and registers draining, its calls go on for `grace` (none: at once), then
+    /// they are hung up and its ports let go; a `live` stop (turned off or changed while the server runs, not the
+    /// process stop) lets its trunks' registrations go too. A second begin with no grace ends the grace now.
     pub(crate) fn begin_stop(&mut self, grace: Option<Duration>, live: bool) {
-        let counted = (!self.stop.begun()).then(|| {
+        let mut counted = None;
+        if !self.stopped {
+            if self.shared.runs() > 1 {
+                return;
+            }
+            self.stopped = true;
             self.shared.stopping.store(true, Ordering::Release);
             self.shared.leave_slot();
-            Stopping::count()
-        });
+            counted = Some(Stopping::count());
+        }
         let shared = Arc::clone(&self.shared);
         self.stop.begin("moqui-sip-stop", grace, move || {
             // counted off however the finish ends, a panic included, so call media's stop does not wait for it
@@ -558,21 +710,92 @@ impl SipNode {
         });
     }
 
-    /// What ends the grace now.
-    pub(crate) fn end_now_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
-        self.stop.end_now_handle()
+    /// What ends the grace now, while its stop stops the engine.
+    pub(crate) fn end_now_handle(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.stopped.then(|| self.stop.end_now_handle())
     }
 
-    /// Wait up to `wait` for its stop to have ended its calls and let its ports go.
+    /// Wait up to `wait` for its stop to have ended its calls and let its ports go; at once for a run whose stop left
+    /// the engine to a newer run.
     pub(crate) fn finished(&self, wait: Duration) -> bool {
-        self.stop.finished(wait)
+        !self.stopped || self.stop.finished(wait)
     }
 }
 
+/// Dropped, it lets go of the engine, and stops it at once when its stop stopped it (the grace ended now) or no other
+/// run holds it (the registry's close, a run dropped with no stop); a run whose engine a newer run holds stops nothing.
 impl Drop for SipNode {
     fn drop(&mut self) {
-        let shared = Arc::clone(&self.shared);
-        self.stop.end(move || shared.finish(false));
+        let others = self.shared.let_go();
+        if self.stopped || others == 0 {
+            let shared = Arc::clone(&self.shared);
+            self.stop.end(move || shared.finish(false));
+        }
+    }
+}
+
+/// The TLS listener's address and its certificate and key, while `sip-server@tls-port` is set and `runtime/cert` has
+/// them (read at each call, so one added since opens it); one it lacks is noted in `failed`.
+fn tls_of(
+    factory: &ExecutionContextFactory,
+    settings: &SipSettings,
+    failed: &mut Vec<String>,
+) -> Option<(SocketAddr, Vec<u8>, Vec<u8>)> {
+    let addr = settings.tls?;
+    let name = settings.public.map(|p| p.to_string());
+    match tls_pair(factory.runtime_dir(), name.as_deref()) {
+        Some((cert, key)) => Some((addr, cert, key)),
+        None => {
+            failed.push(format!(
+                "sip-server@tls-port {} did not open: no certificate in runtime/cert (default or the public address)",
+                addr.port()
+            ));
+            None
+        }
+    }
+}
+
+/// The engine's listener address: UDP's (TCP's on the same port), else TCP's, else TLS's.
+fn address_of(bound: &moqui_sip::ua::Bound) -> Option<SocketAddr> {
+    bound.udp.or(bound.tcp).or(bound.tls)
+}
+
+/// The addresses the node registers with and advertises: its UDP and TCP listener's (`sipAddress`) and its TLS
+/// listener's (`tlsAddress`) while each is open, each at the public address when it is set.
+fn addresses_of(bound: &moqui_sip::ua::Bound, public: Option<IpAddr>) -> Vec<(&'static str, String)> {
+    [
+        ("sipAddress", bound.udp.or(bound.tcp).map(|a| public_of(a, public))),
+        ("tlsAddress", bound.tls.map(|a| public_of(a, public))),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| (k, v.to_string())))
+    .collect()
+}
+
+/// What a node that takes links tells of its SIP engine in its Hello (E8): its `addresses`, and on a dedicated edge
+/// node the realm its registrar takes a pairing's phones in. An all-in-one node's own realm is its own; each pairing's
+/// Hello and offer name the domain its Configure named instead (E12, E16, `moqui_core::edge::sip::pairing_realm`).
+fn sip_advert(
+    addresses: &[(&'static str, String)],
+    settings: &SipSettings,
+    dedicated: bool,
+) -> moqui_core::edge::media::SipAdvert {
+    let address = |key: &str| {
+        addresses
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    moqui_core::edge::media::SipAdvert {
+        sip_address: address("sipAddress"),
+        tls_address: address("tlsAddress"),
+        domain: if dedicated {
+            settings.domain.clone()
+        } else {
+            String::new()
+        },
+        registrar: settings.registrar.is_some(),
     }
 }
 
@@ -644,28 +867,33 @@ pub(crate) fn refusal(settings: &SipSettings) -> Option<String> {
 }
 
 impl SipNode {
-    /// Start the engine for `settings`, which [`refusal`] found none in, beside call media: each listener opens on its
-    /// own ([`SipNode::failed`] names one that did not, TLS with no certificate in `runtime/cert` among them).
+    /// Take over the engine of `factory` that runs for `settings`, opening each listener set that is not open (a pass
+    /// after a start one of whose listeners did not open, plans/Runtime-Config.md RC11-d), its calls and trunk
+    /// registrations going on; or, with none running, start the engine for `settings`, which [`refusal`] found none in,
+    /// beside call media: each listener opens on its own ([`SipNode::failed`] names one that did not, TLS with no
+    /// certificate in `runtime/cert` among them).
     ///
     /// # Errors
     ///
-    /// None of the listeners set opened, its RTP ports are not a range, or its runtime did not start.
+    /// An engine of other settings runs, which must stop first (its command channel is the process's one); none of the
+    /// listeners set opened, its RTP ports are not a range, or its runtime did not start.
     pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, settings: &SipSettings) -> Result<SipNode, String> {
+        let running = lock(&factory.extension(|_| SipSlot::default()).0)
+            .as_ref()
+            .map(|now| (Arc::clone(&now.shared), now.address));
+        if let Some((shared, address)) = running {
+            if !shared.takes_over(settings) {
+                let on = address.map(|at| format!(", on {at},")).unwrap_or_default();
+                return Err(format!(
+                    "SIP runs already{on} with other settings, and stops before it starts again"
+                ));
+            }
+            let (bound, failed) = shared.open_missing()?;
+            return Ok(SipNode::holding(shared, bound, failed, false));
+        }
         let ports = Arc::new(PortRange::parse(&settings.rtp_ports, settings.rtp_host)?);
         let mut failed = Vec::new();
-        let tls = settings.tls.and_then(|addr| {
-            let name = settings.public.map(|p| p.to_string());
-            match tls_pair(factory.runtime_dir(), name.as_deref()) {
-                Some((cert, key)) => Some((addr, cert, key)),
-                None => {
-                    failed.push(format!(
-                        "sip-server@tls-port {} did not open: no certificate in runtime/cert (default or the public address)",
-                        addr.port()
-                    ));
-                    None
-                }
-            }
-        });
+        let tls = tls_of(factory, settings, &mut failed);
         if settings.listen.is_none() && tls.is_none() {
             return Err(failed.join("; "));
         }
@@ -749,43 +977,11 @@ impl SipNode {
         };
         let own = crate::rtc::own_node(factory);
         let stop = Arc::new(AtomicBool::new(false));
-        let sip_address = bound.udp.or(bound.tcp).or(bound.tls);
-        let addresses = [
-            (
-                "sipAddress",
-                bound.udp.or(bound.tcp).map(|a| public_of(a, settings.public)),
-            ),
-            ("tlsAddress", bound.tls.map(|a| public_of(a, settings.public))),
-        ];
-        let addresses: Vec<(&'static str, String)> = addresses
-            .into_iter()
-            .filter_map(|(k, v)| v.map(|v| (k, v.to_string())))
-            .collect();
-        // a node that takes links tells its addresses in its Hello, and the local node keeps the row (E8). A dedicated edge
-        // node's registrar takes a pairing's phones in its own realm; an all-in-one node's own realm is its own. Each
-        // pairing's Hello and offer name the domain its Configure named instead (E12, E16,
-        // `moqui_core::edge::sip::pairing_realm`)
-        let advert = links.then(|| {
-            let address = |key: &str| {
-                addresses
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_default()
-            };
-            moqui_core::edge::media::SipAdvert {
-                sip_address: address("sipAddress"),
-                tls_address: address("tlsAddress"),
-                domain: if dedicated {
-                    settings.domain.clone()
-                } else {
-                    String::new()
-                },
-                registrar: settings.registrar.is_some(),
-            }
-        });
-        if let Some(advert) = &advert {
-            moqui_core::edge::media::set_sip_advert(factory, Some(advert.clone()));
+        let addresses = Arc::new(Addresses::new(addresses_of(&bound, settings.public)));
+        // a node that takes links tells its addresses in its Hello, and the local node keeps the row (E8)
+        if links {
+            let advert = sip_advert(&addresses.now(), settings, dedicated);
+            moqui_core::edge::media::set_sip_advert(factory, Some(advert));
         }
         let engine = Engine {
             factory: Arc::clone(factory),
@@ -825,18 +1021,22 @@ impl SipNode {
             let factory = Arc::clone(factory);
             let stop = Arc::clone(&stop);
             let draining = Arc::clone(&stopping);
+            let addresses = Arc::clone(&addresses);
             let rtp_ports = settings.rtp_ports.clone();
             std::thread::Builder::new()
                 .name("moqui-sip-register".to_string())
                 .spawn(move || register_loop(&factory, &own, &addresses, &rtp_ports, &draining, &stop))
                 .ok()
         };
-        *lock(&factory.extension(|_| SipSlot::default()).0) = Some((generation, sip_address));
         let shared = Arc::new(SipShared {
             generation,
             factory: Arc::downgrade(factory),
+            settings: settings.clone(),
             stopping,
             commands: commands_tx,
+            addresses,
+            dedicated,
+            runs: AtomicUsize::new(0),
             running: Mutex::new(Some(SipRunning {
                 runtime,
                 ua,
@@ -847,12 +1047,12 @@ impl SipNode {
                 trunk_member: links.then(|| trunk_lock::member_id(factory)),
             })),
         });
-        Ok(SipNode {
-            shared,
-            stop: crate::rtc::stop::GraceStop::default(),
-            bound,
-            failed,
-        })
+        *lock(&factory.extension(|_| SipSlot::default()).0) = Some(SipNow {
+            generation,
+            address: address_of(&bound),
+            shared: Arc::clone(&shared),
+        });
+        Ok(SipNode::holding(shared, bound, failed, true))
     }
 }
 
@@ -861,27 +1061,31 @@ fn public_of(bound: SocketAddr, public: Option<IpAddr>) -> SocketAddr {
 }
 
 /// The node's registration: every [`REGISTER_EVERY`], at once when its stop begins (`draining`: the voice services place
-/// no new call on it, plans/Runtime-Config.md RC8), and last its row's removal as it stops.
+/// no new call on it, plans/Runtime-Config.md RC8) and when a listener opened later changed its `addresses` (RC11-d),
+/// and last its row's removal as it stops.
 fn register_loop(
     factory: &Arc<ExecutionContextFactory>,
     own: &str,
-    addresses: &[(&'static str, String)],
+    addresses: &Addresses,
     rtp_ports: &str,
     draining: &AtomicBool,
     stop: &AtomicBool,
 ) {
     let mut next = Instant::now();
     let mut registered_draining = false;
+    let mut registered_changes = addresses.changes();
     while !stop.load(Ordering::Acquire) {
         let drains = draining.load(Ordering::Acquire);
-        if Instant::now() >= next || drains != registered_draining {
-            register(factory, own, addresses, rtp_ports, drains, false);
+        let changes = addresses.changes();
+        if Instant::now() >= next || drains != registered_draining || changes != registered_changes {
+            register(factory, own, &addresses.now(), rtp_ports, drains, false);
             registered_draining = drains;
+            registered_changes = changes;
             next = Instant::now() + REGISTER_EVERY;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    register(factory, own, addresses, rtp_ports, true, true);
+    register(factory, own, &addresses.now(), rtp_ports, true, true);
 }
 
 fn register(

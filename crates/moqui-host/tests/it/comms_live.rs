@@ -17,7 +17,8 @@
 //! until the grace ends; a busy ICE-TCP port opened by the retry with the call kept (RC11-c); TURN on, moved to another
 //! port with its allocation ended, and Failed once call media is off;
 //! SIP Failed while call media is off and started in the same pass that turns call media on, call media's turn-off
-//! refused while SIP depends on it unless confirmed, and SIP off with the grace.
+//! refused while SIP depends on it unless confirmed, SIP off with the grace, and a busy SIP TCP port opened by the retry
+//! on the same engine with its trunk's registration kept (RC11-d).
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "rtc"))]
 
@@ -714,6 +715,41 @@ fn sip_node_draining(factory: &Arc<ExecutionContextFactory>) -> Option<bool> {
     draining
 }
 
+/// A trunk to `trunk` that registers, stored by john.doe once this node's SIP engine and call media are registered:
+/// its id. The engine loads it and sends its REGISTER, which the test answers.
+#[cfg(feature = "sip")]
+fn store_registering_trunk(factory: &Arc<ExecutionContextFactory>, trunk: &crate::sip::Trunk) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        let status = crate::rtc::call("org.moqui.call.VoiceServices.get#VoiceStatus", &[]);
+        let up = |key: &str| matches!(status.get(key), Some(Value::List(list)) if !list.is_empty());
+        if up("sipNodeList") && up("mediaNodeList") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    crate::rtc::text(
+        &crate::rtc::call(
+            "org.moqui.call.VoiceServices.store#VoiceTrunk",
+            &[
+                ("name", Value::string("Fake trunk")),
+                ("host", Value::string("127.0.0.1")),
+                ("port", Value::I32(i32::from(trunk.addr().port()))),
+                ("transportEnumId", Value::string("VtrUdp")),
+                ("mediaEncryptionEnumId", Value::string("VmePlain")),
+                ("providerProfileEnumId", Value::string("VppPlainLan")),
+                ("username", Value::string("acct")),
+                ("password", Value::string("pw-of-acct")),
+                ("registerFlag", Value::string("Y")),
+            ],
+        ),
+        "voiceTrunkId",
+    )
+}
+
 /// The SIP engine turned off with a call on it: through its grace it registers draining and refuses a new call from its
 /// trunk with 503; then it hangs the call up (the trunk gets a BYE, and the call's phone leg is no longer answered), and,
 /// turned off while the server runs, lets its trunk's registration go (a REGISTER with Expires 0).
@@ -740,36 +776,11 @@ fn sip_off_refuses_new_calls_then_hangs_up_and_lets_its_trunk_go() {
     );
     let sip_at = gate.server.sip_address().expect("the SIP listener is up");
     let factory = Arc::clone(gate.server.factory());
+    let trunk_id = store_registering_trunk(&factory, &trunk);
     {
         let context = factory.new_context();
         let _entered = context.enter();
         moqui_core::user::internal_login_user("john.doe").unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < until {
-            let status = crate::rtc::call("org.moqui.call.VoiceServices.get#VoiceStatus", &[]);
-            let up = |key: &str| matches!(status.get(key), Some(Value::List(list)) if !list.is_empty());
-            if up("sipNodeList") && up("mediaNodeList") {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let trunk_id = crate::rtc::text(
-            &crate::rtc::call(
-                "org.moqui.call.VoiceServices.store#VoiceTrunk",
-                &[
-                    ("name", Value::string("Fake trunk")),
-                    ("host", Value::string("127.0.0.1")),
-                    ("port", Value::I32(i32::from(trunk.addr().port()))),
-                    ("transportEnumId", Value::string("VtrUdp")),
-                    ("mediaEncryptionEnumId", Value::string("VmePlain")),
-                    ("providerProfileEnumId", Value::string("VppPlainLan")),
-                    ("username", Value::string("acct")),
-                    ("password", Value::string("pw-of-acct")),
-                    ("registerFlag", Value::string("Y")),
-                ],
-            ),
-            "voiceTrunkId",
-        );
         let john = moqui_core::user::current_user_id().unwrap().expect("john is signed in");
         crate::rtc::call(
             "org.moqui.call.VoiceServices.store#PhoneNumber",
@@ -887,4 +898,91 @@ fn sip_off_refuses_new_calls_then_hangs_up_and_lets_its_trunk_go() {
     soon(Instant::now(), Duration::from_secs(3), "the phone leg ended", &|| {
         !phone_leg_open()
     });
+}
+
+/// A loopback port whose TCP side the answer holds and whose UDP side is free.
+#[cfg(feature = "sip")]
+fn tcp_held_udp_free() -> (std::net::TcpListener, u16) {
+    loop {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        if udp_free(port) {
+            return (held, port);
+        }
+    }
+}
+
+/// The SIP port's TCP side held by another socket as SIP is turned on (plans/Runtime-Config.md RC11-d): the engine runs
+/// on UDP and registers a trunk, and its row names the TCP port, which the listener keeps as its last error; once the
+/// port is let go, the retry opens it on the same engine (the same SIP address), the trunk's registration kept (no
+/// REGISTER again), the engine's `SipNode` row not draining, and the row clean.
+#[cfg(feature = "sip")]
+#[test]
+fn a_busy_sip_tcp_port_is_opened_by_the_retry_on_the_same_engine() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let (held, sip) = tcp_held_udp_free();
+    let trunk = crate::sip::Trunk::new();
+    let gate = crate::common::start_with_properties(
+        "sip-tcp-refill",
+        None,
+        &[
+            ("moqui_conf__media_server__enabled", "true"),
+            ("moqui_conf__media_server__port", "0"),
+            ("moqui_conf__sip_server__enabled", "false"),
+            ("moqui_conf__sip_server__port", &sip.to_string()),
+        ],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let control = moqui_core::listeners::control(&factory).unwrap();
+    let last_error = || {
+        control
+            .listeners()
+            .into_iter()
+            .find(|info| info.name == "SIP")
+            .expect("SIP's entry")
+            .last_error
+    };
+
+    set(&factory, &[("sip-server@enabled", "true")]);
+    assert_eq!(outcome(&pass(&factory, &[]), "SIP").action, Action::Started);
+    let at = gate.server.sip_address().expect("the UDP listener runs");
+    assert_eq!(at.port(), sip);
+    let named = format!("SIP TCP 127.0.0.1:{sip}");
+    assert!(
+        matches!(row(&factory, "SIP"), State::On(text) if text.contains(&named) && text.ends_with("which the retry opens")),
+        "{:?}",
+        row(&factory, "SIP")
+    );
+    assert!(
+        last_error().is_some_and(|error| error.contains(&named)),
+        "{:?}",
+        last_error()
+    );
+    store_registering_trunk(&factory, &trunk);
+    let (register, from) = trunk.request("REGISTER");
+    let contact = crate::sip::values(&register.headers, "Contact")[0].clone();
+    trunk.reply(&register, from, 200, &format!("Contact: {contact};expires=300\r\n"), "");
+
+    drop(held);
+    let outcomes = control
+        .reconcile(ReconcileRequest::new(Cause::Signal("retry")), Duration::from_secs(10))
+        .unwrap();
+    let refilled = outcome(&outcomes, "SIP");
+    assert_eq!(refilled.action, Action::Applied, "{refilled:?}");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", sip)).is_ok(),
+        "the TCP listener opened"
+    );
+    assert_eq!(gate.server.sip_address(), Some(at), "the same engine");
+    assert_eq!(row(&factory, "SIP"), State::On(format!("udp {at}, tcp {at}")));
+    assert_eq!(last_error(), None);
+    assert_eq!(sip_node_draining(&factory), Some(false), "the engine never drained");
+    // a short look only: the user agent's own test waits longer for a REGISTER that does not come
+    let again = trunk.recv(Instant::now() + Duration::from_millis(300));
+    assert!(
+        !matches!(&again, Some((rsipstack::sip::SipMessage::Request(request), _)) if request.method.to_string() == "REGISTER"),
+        "the trunk's registration is kept: {again:?}"
+    );
 }

@@ -309,3 +309,85 @@ fn a_step_token_reads_from_text_or_a_number() {
     assert_eq!(super::step_token(&serde_json::json!({"stepToken": null})), None);
     assert_eq!(super::step_token(&serde_json::json!({})), None);
 }
+
+/// What a listener opened by a later pass tells (plans/Runtime-Config.md RC11-d): TLS opened beside UDP and TCP adds
+/// `tlsAddress`, so the node registers again (the change count moves) and a node that takes links advertises it; TCP
+/// beside UDP on the same port changes no address, so nothing registers again; the slot's address follows what is open
+/// while the slot is this engine's.
+#[test]
+fn a_listener_opened_later_is_registered_and_advertised_only_when_an_address_changes() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let settings = on(&[
+        ("sip-server@port", "5060"),
+        ("sip-server@tls-port", "5061"),
+        ("sip-server@domain", "sip.example.test"),
+    ])
+    .unwrap()
+    .unwrap();
+    let udp: SocketAddr = "127.0.0.1:5060".parse().unwrap();
+    let tls: SocketAddr = "127.0.0.1:5061".parse().unwrap();
+    let tcp_only = moqui_sip::ua::Bound {
+        udp: None,
+        tcp: Some(udp),
+        tls: None,
+    };
+    let shared = Arc::new(SipShared {
+        generation: 7,
+        factory: Arc::downgrade(&factory),
+        settings: settings.clone(),
+        stopping: Arc::new(AtomicBool::new(false)),
+        commands: unbounded_channel().0,
+        addresses: Arc::new(Addresses::new(addresses_of(&tcp_only, settings.public))),
+        dedicated: true,
+        runs: AtomicUsize::new(0),
+        running: Mutex::new(None),
+    });
+    *lock(&factory.extension(|_| SipSlot::default()).0) = Some(SipNow {
+        generation: 7,
+        address: address_of(&tcp_only),
+        shared: Arc::clone(&shared),
+    });
+
+    let both = moqui_sip::ua::Bound {
+        udp: Some(udp),
+        ..tcp_only
+    };
+    shared.tell(&factory, &both, true);
+    assert_eq!(shared.addresses.changes(), 0, "UDP on TCP's port changes no address");
+    assert_eq!(
+        moqui_core::edge::media::sip_advert(&factory),
+        None,
+        "nothing to advertise anew"
+    );
+    assert_eq!(address(&factory), Some(udp));
+
+    let all = moqui_sip::ua::Bound { tls: Some(tls), ..both };
+    shared.tell(&factory, &all, true);
+    assert_eq!(shared.addresses.changes(), 1, "registered again");
+    assert_eq!(
+        shared.addresses.now(),
+        vec![("sipAddress", udp.to_string()), ("tlsAddress", tls.to_string())]
+    );
+    let advert = moqui_core::edge::media::sip_advert(&factory).expect("advertised");
+    assert_eq!(
+        (
+            advert.sip_address.as_str(),
+            advert.tls_address.as_str(),
+            advert.domain.as_str()
+        ),
+        ("127.0.0.1:5060", "127.0.0.1:5061", "sip.example.test")
+    );
+    shared.tell(&factory, &all, true);
+    assert_eq!(shared.addresses.changes(), 1, "told again, nothing new");
+
+    // another engine's slot is left as it is
+    *lock(&factory.extension(|_| SipSlot::default()).0) = Some(SipNow {
+        generation: 8,
+        address: None,
+        shared: Arc::clone(&shared),
+    });
+    shared.tell(&factory, &all, false);
+    assert_eq!(address(&factory), None);
+    *lock(&factory.extension(|_| SipSlot::default()).0) = None;
+}

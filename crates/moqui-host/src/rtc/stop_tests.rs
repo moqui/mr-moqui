@@ -29,7 +29,6 @@ fn a_grace_stop_finishes_once_after_its_grace_or_when_ended_now() {
     stop.begin("test-stop", Some(Duration::from_secs(30)), move || {
         counted.fetch_add(1, Ordering::SeqCst);
     });
-    assert!(stop.begun());
     assert!(!stop.finished(Duration::from_millis(50)), "within the grace");
     let again = Arc::clone(&ran);
     stop.begin("test-stop", Some(Duration::from_secs(30)), move || {

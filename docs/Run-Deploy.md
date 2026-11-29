@@ -624,10 +624,12 @@ and the new one starts then, so for about those 5 seconds the server gives no TU
 written and looked up as a server starts. Its `allowed-peers`, `max-allocations` and `max-kbps` (and call
 media moved to another port, its relay peer) apply to the running server, for new permissions and allocations;
 `credential-hours` and `external-urls` are read each time ICE servers are asked for. TURN's listeners, call media's
-ICE-TCP port and the SIP engine's listeners each open on their own: one that does not is named on the row, TURN's
-opened by the 30-second retry on the same server, call media's ICE-TCP port by it on the same media node (its calls go
-on, and the legs that join from then on are offered it), and the SIP engine's when it starts again; at the start each
-is skipped only when all its ports are busy (call media when its media port is). `/callws` and the call frames on
+ICE-TCP port and the SIP engine's listeners each open on their own: one that does not is named on the row and opened
+by the 30-second retry, TURN's on the same server, call media's ICE-TCP port on the same media node (its calls go on,
+and the legs that join from then on are offered it), and the SIP engine's on the same engine (its calls and trunk
+registrations go on; TLS's certificate is read at each try, so one added later opens it, and a TLS port with none has
+the retry try it every 30 seconds while SIP is on); at the start each is skipped only when all its ports are busy (call
+media when its media port is). `/callws` and the call frames on
 `/notws` stay mounted whatever this node's call media does, since a call's media may be on another member: with it
 off, a frame for it is answered `noMedia`. On an
 edge node the offer and the next link's Hello carry the media node and SIP engine as they run, and a link already up is

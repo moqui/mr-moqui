@@ -458,7 +458,10 @@ opus-rs = "0.1.40"
 # SIP for phone calls (moqui-sip, plans/archive/Comms-Framework.md §5.2, "The V1 gate"): transactions, dialogs and the UDP, TCP
 # and TLS transports, on Tokio. default-features off leaves out WebSocket (tokio-tungstenite), SRV lookup
 # (hickory-resolver) and rustls-ring. Its rustls feature has no crypto provider of its own (since 0.8.5); its TLS builds
-# its configs from rustls's process default, aws-lc.
+# its configs from rustls's process default, aws-lc. moqui-sip leans on 0.8.6 internals (plans/Runtime-Config.md RC11-d):
+# `ua.rs` `serve_endpoint` takes the endpoint's first poll to have served `listens` (still empty) before its first wait,
+# and the UDP listener is served through `serve_connection`, which skips a whitelist `serve_listens` would apply (none
+# is set); check both when rsipstack changes.
 rsipstack = { version = "0.8.5", default-features = false, features = ["platform-tokio", "rustls"] }
 tokio-util = { version = "0.7", default-features = false }
 # XMPP for local users (moqui-xmpp, plans/archive/Comms-Framework.md §4.3 "XMPP server (C3)", D-C3): rxml parses the client's

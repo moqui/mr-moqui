@@ -1800,6 +1800,264 @@ async fn a_busy_tcp_port_is_named_and_the_udp_listener_serves() {
     ua.shutdown();
 }
 
+/// The first answer read from `stream` within [`WAIT`], up to its blank line.
+async fn read_answer(stream: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut answer = Vec::new();
+    let mut buf = [0_u8; 2048];
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !answer.windows(4).any(|end| end == b"\r\n\r\n") {
+        match tokio::time::timeout_at(deadline, stream.read(&mut buf)).await {
+            Ok(Ok(read)) if read > 0 => answer.extend_from_slice(&buf[..read]),
+            other => panic!("no answer: {other:?}, {}", String::from_utf8_lossy(&answer)),
+        }
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// A listener that did not bind opens later on the running endpoint (plans/Runtime-Config.md RC11-d): beside UDP, a
+/// TCP port another socket held; a trunk registered over UDP. Once the port is let go, `open_missing` opens it and none
+/// is left failing; it answers the trunk's OPTIONS over TCP, and the trunk's registration goes on with no new REGISTER.
+#[tokio::test]
+async fn a_listener_that_did_not_bind_opens_later_and_the_trunk_stays_registered() {
+    use tokio::io::AsyncWriteExt;
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap();
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            udp: Some("127.0.0.1:0".parse().unwrap()),
+            tcp: Some(busy),
+            realm: "moqui.test".to_string(),
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    let udp = ua.bound().udp;
+    assert!(udp.is_some());
+    assert_eq!(ua.bound().tcp, None);
+    let trunk = FakeTrunk::on("127.0.0.1").await;
+    ua.set_trunks(vec![trunk_config(&trunk, true)]).await;
+    let (first, from) = trunk.request(Method::Register).await;
+    trunk
+        .reply(&first, from, 401, "", &trunk.challenge("WWW-Authenticate"), "")
+        .await;
+    let (second, from) = trunk.request(Method::Register).await;
+    let contact = header_values(&second.headers, "Contact")[0].clone();
+    trunk
+        .reply(
+            &second,
+            from,
+            200,
+            "",
+            &format!("Contact: {contact};expires=60\r\n"),
+            "",
+        )
+        .await;
+    let registered = tokio::time::timeout(WAIT, events.recv()).await;
+    assert!(
+        matches!(
+            registered,
+            Ok(Some(UaEvent::TrunkStatus {
+                state: TrunkState::Registered,
+                ..
+            }))
+        ),
+        "{registered:?}"
+    );
+
+    drop(held);
+    assert_eq!(ua.open_missing(None).await, Vec::<String>::new());
+    assert!(ua.failed().is_empty(), "{:?}", ua.failed());
+    assert_eq!(ua.bound().tcp, Some(busy));
+    assert_eq!(ua.bound().udp, udp, "UDP as it was");
+    let mut stream = tokio::net::TcpStream::connect(busy).await.unwrap();
+    let local = stream.local_addr().unwrap();
+    let options = format!(
+        "OPTIONS sip:moqui@{busy} SIP/2.0\r\nVia: SIP/2.0/TCP {local};branch=z9hG4bK-late-1\r\nMax-Forwards: 70\r\n\
+         From: <sip:trunk@{local}>;tag=late-1\r\nTo: <sip:moqui@{busy}>\r\nCall-ID: late-tcp-1\r\n\
+         CSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+    );
+    stream.write_all(options.as_bytes()).await.unwrap();
+    let answer = read_answer(&mut stream).await;
+    assert!(answer.starts_with("SIP/2.0 200"), "{answer}");
+    assert!(
+        trunk
+            .try_request(Method::Register, Duration::from_millis(500))
+            .await
+            .is_none(),
+        "the registration goes on as it was"
+    );
+    assert!(events.try_recv().is_err(), "nothing new of the trunk");
+    ua.shutdown();
+}
+
+/// A UDP listener opened later is listed ahead of the TCP one that opened at the start (plans/Runtime-Config.md RC11-d),
+/// as both are when they open together: rsipstack takes the first listener for the Via of an INVITE over UDP.
+#[tokio::test]
+async fn a_udp_listener_opened_later_is_listed_ahead_of_tcp() {
+    let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            udp: Some(busy),
+            tcp: Some("127.0.0.1:0".parse().unwrap()),
+            realm: "moqui.test".to_string(),
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ua.bound().udp, None);
+    drop(held);
+    assert_eq!(ua.open_missing(None).await, Vec::<String>::new());
+    assert_eq!(ua.bound().udp, Some(busy));
+    let listed: Vec<_> = ua
+        .inner
+        .endpoint
+        .transport_layer
+        .get_listen_addrs()
+        .into_iter()
+        .map(|addr| addr.r#type)
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            Some(rsipstack::sip::transport::Transport::Udp),
+            Some(rsipstack::sip::transport::Transport::Tcp)
+        ]
+    );
+    ua.shutdown();
+}
+
+/// How long `stream`, which sends only CRLF keepalives from now on, stays open: none when it is not closed within
+/// `within`.
+async fn open_while_keeping_alive<S>(stream: &mut S, within: Duration) -> Option<Duration>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let since = tokio::time::Instant::now();
+    let mut buf = [0_u8; 64];
+    tokio::time::timeout(within, async {
+        loop {
+            if stream.write_all(b"\r\n\r\n").await.is_err() || stream.flush().await.is_err() {
+                return;
+            }
+            match tokio::time::timeout(Duration::from_millis(200), stream.read(&mut buf)).await {
+                Ok(Ok(0) | Err(_)) => return,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .ok()
+    .map(|()| since.elapsed())
+}
+
+/// A self-signed certificate for 127.0.0.1: its PEM chain and key for a listener, and its DER for a client's roots.
+fn loopback_certificate() -> (Vec<u8>, Vec<u8>, rustls::pki_types::CertificateDer<'static>) {
+    let issued = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+    let cert = pem("CERTIFICATE", issued.cert.der());
+    let key = pem("PRIVATE KEY", &issued.signing_key.serialize_der());
+    (cert, key, issued.cert.der().clone())
+}
+
+/// A TLS client of `at`, its handshake done, trusting `root` alone.
+async fn tls_client(
+    at: SocketAddr,
+    root: &rustls::pki_types::CertificateDer<'static>,
+) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(root.clone()).unwrap();
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(at).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .expect("the handshake")
+}
+
+/// Whether an unauthenticated connection was closed at about `sip-server/limits@unauthenticated-seconds` (1 s here), by
+/// how long it stayed open: not at once, as a refused handshake or a cap would close it, and well within 4 s.
+fn closed_at_the_deadline(open: Option<Duration>) -> bool {
+    open.is_some_and(|open| open >= Duration::from_millis(800))
+}
+
+/// SEC-COM-26 on listeners opened later (plans/Runtime-Config.md RC11-d): a TCP listener whose port was busy at the start
+/// and a TLS listener given later (its certificate added since the start) count as listeners, so a connection to one on
+/// which nothing authenticates, TLS with its handshake done, is closed at `sip-server/limits@unauthenticated-seconds`,
+/// as on one opened at the start.
+#[tokio::test]
+async fn listeners_opened_later_close_an_unauthenticated_connection() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            udp: Some("127.0.0.1:0".parse().unwrap()),
+            tcp: Some(busy),
+            realm: "moqui.test".to_string(),
+            limits: RequestLimits {
+                unauthenticated_seconds: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    drop(held);
+    let (cert, key, root) = loopback_certificate();
+    let tls = Some(("127.0.0.1:0".parse().unwrap(), cert, key));
+    assert_eq!(ua.open_missing(tls).await, Vec::<String>::new());
+    assert_eq!(ua.bound().tcp, Some(busy));
+    let tls_at = ua.bound().tls.expect("the TLS listener opened");
+    let mut tcp_stranger = tokio::net::TcpStream::connect(busy).await.unwrap();
+    let mut tls_stranger = tls_client(tls_at, &root).await;
+    let (tcp_open, tls_open) = tokio::join!(
+        open_while_keeping_alive(&mut tcp_stranger, Duration::from_secs(4)),
+        open_while_keeping_alive(&mut tls_stranger, Duration::from_secs(4)),
+    );
+    assert!(closed_at_the_deadline(tcp_open), "TCP: {tcp_open:?}");
+    assert!(closed_at_the_deadline(tls_open), "TLS: {tls_open:?}");
+    ua.shutdown();
+}
+
+/// SEC-COM-26 on a TLS listener opened at the start: a client whose handshake is done and that authenticates nothing is
+/// closed at `sip-server/limits@unauthenticated-seconds`.
+#[tokio::test]
+async fn an_unauthenticated_tls_connection_is_closed_after_its_deadline() {
+    let (cert, key, root) = loopback_certificate();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let ua = Ua::start(
+        UaConfig {
+            tls: Some(("127.0.0.1:0".parse().unwrap(), cert, key)),
+            realm: "moqui.test".to_string(),
+            limits: RequestLimits {
+                unauthenticated_seconds: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        tx,
+    )
+    .await
+    .unwrap();
+    let mut stranger = tls_client(ua.bound().tls.expect("TLS"), &root).await;
+    let open = open_while_keeping_alive(&mut stranger, Duration::from_secs(4)).await;
+    assert!(closed_at_the_deadline(open), "{open:?}");
+    ua.shutdown();
+}
+
 /// Trunks let go as the engine is turned off while the server runs (plans/Runtime-Config.md RC8): a registered trunk's
 /// registration is removed with a REGISTER of Expires 0, answered before the wait ends, and reported unregistered.
 #[tokio::test]

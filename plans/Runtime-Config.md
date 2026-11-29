@@ -1,10 +1,11 @@
 # Runtime Config: services and ports on and off while running
 
-Status 2026-11-28: RC0 to RC10 built in one run; RC11, the follow-ups they left (§4 "RC11 follow-ups"), in
-progress. Its open points were decided with the user on 2026-11-27 (§6). The review's corrections are in place below,
-and the implementation design is §8. Built: RC0 to RC10 (RC8-a, SMTP and the edge conf tunnels; RC8-b, XMPP; RC8-c,
-call media, TURN and SIP; RC9, the services carried on the web listeners; RC10, `allMembers` and the member listener
-summary, its As built in §3.6).
+Status 2026-11-28: RC0 to RC11 built, the plan complete: RC0 to RC10 in one run, then RC11, the follow-ups they left
+(§4 "RC11 follow-ups", RC11-a to RC11-d). Its open points were decided with the user on 2026-11-27 (§6). The review's
+corrections are in place below, and the implementation design is §8. Built: RC0 to RC10 (RC8-a, SMTP and the edge
+conf tunnels; RC8-b, XMPP; RC8-c, call media, TURN and SIP; RC9, the services carried on the web listeners; RC10,
+`allMembers` and the member listener summary, its As built in §3.6); RC11 (RC11-a, the control surface; RC11-b, edge
+links already up; RC11-c, ICE-TCP and the all-in-one XMPP port; RC11-d, SIP's listeners opened by the retry).
 
 Goal: an administrator turns services and ports on and off while the server runs, from a dialog on System Home, from
 the terminal, or by editing the conf, and no listener setting waits for a restart. It serves two tasks: setting a
@@ -620,7 +621,7 @@ for gRPC with no gRPC URL.
 | RC8 | SMTP, XMPP, SIP, call media, TURN and the edge conf tunnels live (TURN split out of call media and the conf tunnels out of `edge_link::start`; call media and SIP stop before they start again, as their engines are process-wide) |
 | RC9 | Services carried on a listener (§3.8); built, its As built in §3.8 |
 | RC10 | `allMembers` and the member listener summary (§3.6); built, its As built in §3.6 |
-| RC11 | The follow-ups RC0 to RC10 left (§4 "RC11 follow-ups"): the operator socket and the all-members control for the carried services, the services in the member summary, a `/ci/runner/` switch, startup rows that follow the switches, edge links already up told of a change, and the SIP, ICE-TCP and all-in-one XMPP ports opened by the retry |
+| RC11 | The follow-ups RC0 to RC10 left (§4 "RC11 follow-ups"): the operator socket and the all-members control for the carried services, the services in the member summary, a `/ci/runner/` switch, startup rows that follow the switches, edge links already up told of a change, and the SIP, ICE-TCP and all-in-one XMPP ports opened by the retry; built (RC11-a to RC11-d), each batch's As built in §4 "RC11 follow-ups" |
 
 Order: RC0 to RC5 give the first usable slice (HTTP, HTTPS and SSH switched from Home and the terminal) with today's
 defaults. RC6 and RC7 change the defaults and wait for it, since a server that opens only 8443 and 2222 needs the
@@ -798,7 +799,8 @@ through the grace, then `TurnNode::shut` closes its listeners, connections and r
 and nothing is in place; on with call media off is `Wanted::Failed("call media is off: …")`, and as call media turns on
 or off in a pass it starts or fails in the same pass. moqui-sip's `Ua::start` now binds each listener on its own
 (`Ua::failed`), failing only when none binds; one that did not (TLS with no certificate too) is named on the row and
-opens when the engine starts again (no refill: its engine is the process's). A stop refuses new calls (503) and dials,
+was opened when the engine started again (no refill), until RC11-d opened it by the retry on the running engine (§4
+"RC11 follow-ups"). A stop refuses new calls (503) and dials,
 keeps its calls through the grace, then `Command::EndCalls` hangs each leg up and notes it `ended` to the voice services
 (waited for up to 2 s), the registration's last act removes the `SipNode` row, and the user agent and runtime stop;
 trunks are not unregistered, as at the process stop. `Listener::depends_on` lets "end connections now" asked of call
@@ -823,7 +825,8 @@ starts (`turn::public_ip_of`, call media's public address, `TurnLive::fallback_i
 lookup that answers another address, or none, at a pass starts no new server and a pass never waits on the resolver.
 A stop draining is kept in `Draining` under its name and its `depends_on` names, so "end connections now" for call media
 ends SIP's and TURN's stops at once also when it comes while they drain. moqui-sip's TCP listener is bound once and let go
-before rsipstack takes it (`tcp_transport`), so a busy TCP port is named on SIP's row rather than shown as listening.
+before rsipstack takes it (`tcp_transport`), so a busy TCP port is named on SIP's row rather than shown as listening
+(RC11-d dropped the probe: the user agent calls rsipstack's `serve_listener` itself, which answers the bind's error).
 TURN's take-over counts its runs on the server (`TurnNode::hold`, `let_go`, `runs`) rather than reading its `Arc`'s
 count, which the driver's revocations and `Server::turn_address` upgrade for a moment; a run dropped with no stop stops
 its server there. XMPP's refill is left as it is: its node's only `Weak` is the entry's own, upgraded only in its start,
@@ -1053,9 +1056,61 @@ leg that joins after the refill is answered with the ICE-TCP candidate on that p
 **RC11-d, SIP.** A SIP listener that did not open is opened by the retry on the running engine: moqui-sip's
 `Ua::open_missing` serves a late UDP (`serve_connection`), TCP (`TcpListenerConnection::serve_listener`, which returns the
 bind error, so the probe goes) or TLS (`accept_tls`) listener on the serving endpoint, adds it to `listens` and to the
-ports the block inspector counts as accepted (SEC-COM-26 and the connection caps); the host refreshes the SIP address,
-the register addresses and the advert, and reads the TLS pair again, so a certificate added later opens TLS. Calls and
-trunk registrations stay.
+ports the block inspector counts as accepted (SEC-COM-26's close of a connection that authenticates nothing); the host
+refreshes the SIP address, the register addresses and the advert, and reads the TLS pair again, so a certificate added
+later opens TLS. Calls and trunk registrations stay.
+
+As built (RC11-d): moqui-sip's `Ua::open_missing(tls)` opens each listener set that is not open, each on its own, on the
+serving endpoint, under an async `opening` lock (one at a time): UDP by `udp_transport`, then
+`transport_layer.add_transport` (rsipstack's `listens`, which outbound UDP, the Via and `get_listen_addrs` read) and
+`transport_layer.inner.serve_connection`, listed ahead of a TCP listener that opened before it (UDP listed, then TCP's
+`del_transport` and `add_transport` again, so `listens` is never empty), as at the start, since rsipstack takes the
+first listener for the Via, Record-Route and Contact of what it sends with no transport of its own (an INVITE over UDP);
+TCP by `TcpListenerConnection::serve_listener` (given `layer.inner`), which binds (SO_REUSEADDR, as tokio's bind) and
+answers the bind's error, then `add_transport`, so the probe-then-drop is gone (`free_port` still picks a port of 0
+first, so the port is known); TLS by `tls_transport` and a spawned `accept_tls`, as before (not in `listens`, as
+before). `UaConfig::udp` and `tcp` are kept (`udp_set`, `tcp_set`), and TLS comes with each call (its address,
+certificate and key), so the host decides it. `Ua::start` builds the endpoint with no listener, serves it, then opens
+them all through `open_missing` (one path; none open is still an error, the UA shut down): rsipstack's `serve_listens`
+serves what `listens` holds once, as the endpoint starts, so `serve_endpoint` spawns the endpoint's `serve` and answers
+once its first poll ran, which in 0.8.6 has claimed the transport events and served the (empty) `listens` before its
+first wait, and no listener is ever served twice. `Inner.bound` and `Inner.failed` are behind locks (`Ua::bound`,
+`Ua::failed`, `contact`); `failed` is the last try's. **Security:** the block inspector's `listen_ports`, which decides
+`accepted` and so the SEC-COM-26 close of a connection that authenticates nothing (the connection caps,
+`connection_opened`, hold on every stream connection whatever its port), is an `Arc<RwLock<Vec<u16>>>` shared with
+`Inner`; a TCP listener's port is added before `serve_listener` binds it (taken out again when the bind fails), a TLS
+listener's before `accept_tls` starts, so no connection on a late listener skips that close. On the host, `SipSlot`
+holds `SipNow { generation, address, shared }` and `SipShared` the `SipSettings` it was started for, a run counter
+(`runs`, `let_go`; `SipNode::holding`), the registration's `Addresses` (shared with the register thread, whose loop
+registers again when their change count moves) and `dedicated`. `SipNode::start` takes over the engine in the slot when
+`SipShared::takes_over` (the same settings, not stopping), else refuses one of other settings ("SIP runs already, on …,
+with other settings"), else starts one; `SipShared::open_missing` holds `running` (none: an error, as its stop took it),
+reads the TLS pair again through `tls_of` (shared with the start) unless TLS is open, runs `Ua::open_missing` on the
+engine's runtime with `edge::on_runtime` (5 s), and then tells what is open (`SipShared::tell`, at every call, so a
+listener that opened after a try gave up waiting is told by the next): the slot's address, and, when they changed
+(`Addresses::set` answers whether they did: TLS later, or UDP and TCP after TLS alone; TCP beside UDP on one port
+changes none), the registration's addresses and the advert (`sip_advert`). `SipNode::begin_stop` returns at once while
+another run holds the engine, before it sets `stopping`, leaves the slot, counts `Stopping` or registers draining;
+`end_now_handle` is none and `finished` true for a run that did not stop; its drop stops the engine only when its stop
+stopped it or it was the last run. `SipRun::incomplete` names the listeners that did not open, so the registry keeps
+them as the last error and its retry refills (the row says "…, which the retry opens"); `Sip::log_failed` logs a reason
+once until it changes, and all again for an engine started rather than taken over (`SipNode::fresh`,
+`Sip::newly_failing`). A listener that stays missing (TLS with no certificate) has the retry run every 30 s while SIP is
+on: each takes the engine over, reads `runtime/cert` and opens nothing, its logs deduplicated and the row On with its
+last error. `GraceStop::begun`, which only SIP's stop read, is gone. Tests: moqui-sip's `ua_tests`
+(`a_listener_that_did_not_bind_opens_later_and_the_trunk_stays_registered`: a busy TCP port beside UDP, a trunk
+registered over UDP, the port let go, `open_missing` leaves none failing, TCP answers the trunk's OPTIONS, no REGISTER
+again; `listeners_opened_later_close_an_unauthenticated_connection`: SEC-COM-26 on a late TCP listener and on a TLS
+listener given later, a client's handshake done, each closed at about the limit, which fails without its port in
+`listen_ports`; `an_unauthenticated_tls_connection_is_closed_after_its_deadline`, the same on TLS opened at the start;
+`a_udp_listener_opened_later_is_listed_ahead_of_tcp`), the host's `sip/tests`
+(`a_listener_opened_later_is_registered_and_advertised_only_when_an_address_changes`), `listeners/sip_tests` (the row;
+`a_reason_is_logged_once_until_it_changes_or_the_engine_is_new`;
+`a_start_for_the_same_settings_takes_the_engine_over_to_open_a_listener`: the busy TCP port in `incomplete`, the same
+engine taken over and the port opened, the old run's stop stopping nothing, other settings refused, the last run's stop
+letting the ports go) and `it/comms_live.rs` (`a_busy_sip_tcp_port_is_opened_by_the_retry_on_the_same_engine`: the retry
+`Applied`, TCP accepting, the same SIP address, the row clean, the `SipNode` row not draining, the trunk's registration
+kept).
 
 ## 5 Tests
 
@@ -1313,4 +1368,4 @@ the startup fields, the port check pieces, the registry with its unit tests, not
 comms entries, the staged boot, `ServeProcess`), RC0-C (the web entries, `http::listen`); RC1-a (the core mechanism),
 RC1-b (web), RC1-c (SSH and SMTP), RC1-d (XMPP, SIP, call media, TURN), RC1-e (the warning, `SWITCHES`, data, docs);
 RC2; RC3; RC4-a (the services), RC4-b (the operator socket); RC5; RC6; RC7-a (the certificate), RC7-b (the defaults);
-RC8-a (SMTP and the edge conf tunnels), RC8-b (XMPP), RC8-c (call media, TURN, SIP); RC9; RC10.
+RC8-a (SMTP and the edge conf tunnels), RC8-b (XMPP), RC8-c (call media, TURN, SIP); RC9; RC10; RC11-a to RC11-d.

@@ -21,25 +21,30 @@
 //! ends its calls.
 //!
 //! It needs call media, where a phone leg's audio joins its call's room: with call media not running (off, Failed or
-//! skipped) it is a Failed row
-//! naming it (§3.2), and as call media turns on or off in a pass, it starts or fails in the same pass. On but missing
-//! what it needs (a setting that does not parse, every address bound with no public address, RTP ports that are no
-//! range) it is Failed too; a front node never runs it. Each listener opens on its own where the user agent allows it:
-//! one that does not is named on the row and opens when the engine starts again; the start fails only when none opens,
-//! and the boot leaves it out only when every port it sets was busy at the start check. Its stop registers it draining
-//! (the voice services route no new call to it), refuses a call that still comes (503) and dials, keeps the calls
-//! through the grace, or none with "end connections now" (for it or for call media) and at the process stop, then hangs
-//! them up and tells the voice services each ended; a live stop lets its trunks' registrations go too; last it removes
-//! its row and lets its ports go (`sip::SipNode`).
+//! skipped) it is a Failed row naming it (§3.2), and as call media turns on or off in a pass, it starts or fails in the
+//! same pass. On but missing what it needs (a setting that does not parse, every address bound with no public address,
+//! RTP ports that are no range) it is Failed too; a front node never runs it. Each listener (UDP, TCP, TLS) opens on its
+//! own: one that does not (TLS with no certificate in `runtime/cert` among them) is named on the row and is
+//! [`Running::incomplete`], so the registry's retry starts the engine again with the same settings, which takes the
+//! running engine over and opens only what it lacks (RC11-d), its calls and trunk registrations going on; the start
+//! fails only when none opens, and the boot leaves it out only when every port it sets was busy at the start check. A
+//! listener that stays missing (TLS with no certificate) has the retry try it every 30 s while SIP is on, logged once
+//! for each reason, the row On with it as its last error. Its stop registers it draining (the voice services route no
+//! new call to it), refuses a call that still comes (503) and dials, keeps the calls through the grace, or none with
+//! "end connections now" (for it or for call media) and at the process stop, then hangs them up and tells the voice
+//! services each ended; a live stop lets its trunks' registrations go too; last it removes its row and lets its ports
+//! go (`sip::SipNode`).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use moqui_core::context::conf_env::switch_on;
 use moqui_core::listeners::Cause;
 use moqui_core::startup::State;
 use moqui_lib::error::Error;
+use moqui_lib::sync::lock;
 
 use super::{Ctx, EndNow, Listener, Running, Stage, StopHow, StopPhase, Wanted};
 use crate::port_check::{Proto, Target};
@@ -151,12 +156,15 @@ pub(super) fn state_of(bound: &moqui_sip::ua::Bound, failed: &[String]) -> State
         .collect::<Vec<_>>()
         .join(", ");
     for note in failed {
-        text = format!("{text}; {note}, which opens when SIP starts again");
+        text = format!("{text}; {note}, which the retry opens");
     }
     State::On(text)
 }
 
-/// A start of the SIP engine, as the registry holds it.
+/// A start of the SIP engine, as the registry holds it: the engine it started, or took over to open a listener it lacked
+/// ([`SipNode`], whose runs are counted on the engine as call media's are on its node). Its stop stops the engine only
+/// while no newer run holds it; one that left it to a newer run (the registry's refill) stopped nothing, so it has
+/// nothing to end now and has finished at once, and dropped it lets the engine go to that run.
 pub(crate) struct SipRun {
     node: SipNode,
     state: State,
@@ -178,7 +186,7 @@ impl Running<()> for SipRun {
     }
 
     fn end_now(&self) -> Option<EndNow> {
-        Some(self.node.end_now_handle())
+        self.node.end_now_handle()
     }
 
     /// Its ports go with its calls, after the grace: the user agent carries both on the same sockets.
@@ -189,17 +197,49 @@ impl Running<()> for SipRun {
     fn finished(&mut self, wait: Duration) -> bool {
         self.node.finished(wait)
     }
+
+    /// The listeners that did not open: the registry keeps them as the last error, and its retry starts SIP again with
+    /// the same settings, which takes this engine over and tries only those.
+    fn incomplete(&self) -> Option<String> {
+        (!self.node.failed.is_empty()).then(|| self.node.failed.join("; "))
+    }
 }
 
 /// The SIP engine. On a front node its refusal is logged once each time its switch is turned on.
 #[derive(Default)]
 pub(crate) struct Sip {
     front_warned: AtomicBool,
+    /// Why each listener last did not open on the engine that runs, so a retry that fails the same way logs nothing new.
+    failing: Mutex<Vec<String>>,
 }
 
 impl Sip {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Log the listeners that did not open whose reason is new ([`Sip::newly_failing`]).
+    fn log_failed(&self, failed: &[String], fresh: bool) {
+        for reason in self.newly_failing(failed, fresh) {
+            tracing::error!("SIP: a listener did not open, the others go on, and the retry opens it: {reason}");
+        }
+    }
+
+    /// Of the listeners that did not open, `failed`, those whose reason is new since the last start, or all of them for
+    /// an engine that is new (`fresh`: started after SIP was off, Failed or stopped for other settings, not taken over);
+    /// `failed` is kept for the next.
+    fn newly_failing<'a>(&self, failed: &'a [String], fresh: bool) -> Vec<&'a str> {
+        let mut failing = lock(&self.failing);
+        if fresh {
+            failing.clear();
+        }
+        let new = failed
+            .iter()
+            .filter(|reason| !failing.contains(reason))
+            .map(String::as_str)
+            .collect();
+        *failing = failed.to_vec();
+        new
     }
 }
 
@@ -255,11 +295,10 @@ impl Listener for Sip {
         }
     }
 
+    /// Take over the engine a start for the same settings made, to open the listeners it lacks, or start a new one.
     fn start(&self, ctx: &Ctx, settings: &SipSettings, _in_place: &()) -> Result<Option<SipRun>, Error> {
         let node = SipNode::start(ctx.factory, settings).map_err(Error::new)?;
-        for failed in &node.failed {
-            tracing::error!("SIP: a listener did not open, the others go on: {failed}");
-        }
+        self.log_failed(&node.failed, node.fresh);
         Ok(Some(SipRun {
             state: state_of(&node.bound, &node.failed),
             node,
@@ -277,7 +316,8 @@ impl Listener for Sip {
         SIP_STOP_MARGIN
     }
 
-    /// Always: the engine's channel is the process's one, so the old engine stops before a new one starts.
+    /// Always: the engine's channel is the process's one, so the old engine stops before a new one starts (a pass for the
+    /// same settings that opens a listener it lacks takes the engine over instead, never starting another).
     fn overlaps(&self, _old: &SipSettings, _new: &SipSettings) -> bool {
         true
     }

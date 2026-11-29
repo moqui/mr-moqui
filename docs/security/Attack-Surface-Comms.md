@@ -276,7 +276,10 @@ again for any changed setting (its user agent takes them all at its start), it r
 route no new call to it), refuses a new call with 503 and new dials, hangs its calls up 5 seconds later (at once with
 "end connections now", for it or for call media, and at the process stop) and tells the voice services each ended; a
 live stop then lets its trunks' registrations go (Expires 0); last it closes its listeners and removes its `SipNode`
-row. Its command
+row. A listener that did not open (a busy port, TLS with no certificate) is opened by the 30-second retry on the running
+engine (RC11-d), with the same limits as one opened at the start: its port is counted as a listener's before it takes a
+connection, so the unauthenticated close below holds on it too (the connection caps hold on every stream connection,
+whatever its port). Its command
 channel is one per process and cleared by the stop that owns it. An exposed SIP listener is scanned within hours, so its
 rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 

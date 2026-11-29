@@ -71,8 +71,11 @@ or changed while the server runs it then lets each trunk's registration go (a RE
 2 seconds), since it may stay off and the provider would go on sending calls; at the process stop registrations are
 left to expire, for the next start to take back. Last it lets the ports go and removes the node's `SipNode` row. Each
 listener opens on its own: one that does not (a busy UDP, TCP or TLS port, TLS with no certificate) is named on the row
-and opens when the engine starts again; the start fails only when none opens. `sip-server/limits@edge-blocks-per-hour` and `edge-alerts-per-hour` are read by
-the voice services at each report.
+and opened by the 30-second retry on the running engine (RC11-d), its calls and trunk registrations going on; the node
+registers again when its addresses change (TLS opened later, or UDP and TCP after TLS alone; TCP opened beside UDP on
+the same port changes none). TLS's certificate is read at each try, so one added to `runtime/cert` later opens it. The
+start fails only when none opens. `sip-server/limits@edge-blocks-per-hour` and `edge-alerts-per-hour` are read by the
+voice services at each report.
 
 Trunks, numbers, caller-ID grants, fraud limits and emergency locations are records, set up in System, Voice:
 `VoiceTrunk`, `PhoneNumber`, `PhoneNumberUser`, `VoicePolicy`, `VoiceUserSetting` and `EmergencyLocation`.
