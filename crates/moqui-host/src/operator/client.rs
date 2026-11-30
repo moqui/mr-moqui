@@ -163,6 +163,21 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["keyring-reset", purpose, options @ ..] => {
+            let accept = options.contains(&"--accept");
+            if options.iter().any(|option| *option != "--accept") {
+                return Err(crate::usage::command_usage("operator"));
+            }
+            let answer = call(
+                &socket,
+                json!({"command": "keyring-reset", "name": purpose, "force": accept}),
+            )?;
+            println!(
+                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable.",
+                answer["keyId"].as_str().unwrap_or_default()
+            );
+            Ok(())
+        }
         ["surface"] => {
             let answer = call(&socket, json!({"command": "surface"}))?;
             for line in surface_lines(&answer["surface"]) {
