@@ -744,12 +744,25 @@ impl<L: ScreenLink> Agent<L> {
             _ => None,
         };
         let tidy = |label: String| label.trim_end_matches('…').trim().to_lowercase();
-        for item in &index.order {
-            if tidy(self.label(item)) != wanted && item.key.to_lowercase() != wanted {
-                continue;
+        let named: Vec<_> = index
+            .order
+            .iter()
+            .filter(|item| tidy(self.label(item)) == wanted || item.key.to_lowercase() == wanted)
+            .collect();
+        // a list's find first: filtering is a read, while a closed dialog of the same field name is most often a create
+        // nobody asked for (Username of a user list's find and of its Create User Account dialog)
+        for item in &named {
+            if let Scope::Find(list) = &item.scope {
+                if finding != Some(list.as_str()) {
+                    return Some(format!(
+                        "{text} is a find field of the list {list}; do Find to open its find, set it, then do Find to filter"
+                    ));
+                }
             }
-            match &item.scope {
-                Scope::Dialog(id) if !open.contains(&id.as_str()) => {
+        }
+        for item in &named {
+            if let Scope::Dialog(id) = &item.scope {
+                if !open.contains(&id.as_str()) {
                     let title = index.dialogs.get(id).cloned().unwrap_or_else(|| id.clone());
                     let button = index
                         .order
@@ -762,12 +775,6 @@ impl<L: ScreenLink> Agent<L> {
                         "{text} is a field of the dialog \"{title}\", which is closed; open it first with do \"{button}\", then set it"
                     ));
                 }
-                Scope::Find(list) if finding != Some(list.as_str()) => {
-                    return Some(format!(
-                        "{text} is a find field of the list {list}; do Find to open its find, set it, then do Find to filter"
-                    ));
-                }
-                _ => {}
             }
         }
         None

@@ -864,3 +864,23 @@ fn do_and_find_name_a_tab_by_its_title() {
         link.calls()
     );
 }
+
+#[test]
+fn a_name_both_a_closed_dialog_and_a_list_find_have_goes_to_the_find() {
+    // the user list's Username find and its Create dialog's Username: filtering is what was asked
+    let json = DIALOG_FIND_JSON.replace(
+        r#"{ "t": "field", "id": "NewGroup.description", "name": "description", "title": "Description","#,
+        r#"{ "t": "field", "id": "NewGroup.groupName", "name": "groupName", "title": "Group Name",
+          "w": { "kind": "textLine", "value": "" } },
+        { "t": "field", "id": "NewGroup.description", "name": "description", "title": "Description","#,
+    );
+    assert_ne!(json, DIALOG_FIND_JSON, "the fixture took the dialog's second field");
+    let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+    let mut agent = Agent::open(link.clone(), "/groups", 100, 40);
+    let set = agent.set_field("Group Name", "AGENT");
+    assert!(
+        !set.text.contains("is a field of the dialog"),
+        "the closed create dialog was named: {}",
+        set.text
+    );
+}
