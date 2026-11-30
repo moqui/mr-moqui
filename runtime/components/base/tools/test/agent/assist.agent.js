@@ -61,13 +61,13 @@ agentSpec({
                 ;[1, 2, 3, 20, 40].forEach((days, index) => make("moqui.server.Visit", {
                     visitId: `AGENT_EVAL_V${index + 1}`, fromDate: daysAgo(days), initialRequest: `${visitPrefix}page${index + 1}`,
                     clientIpAddress: "10.0.0.7" }))
-                // recent visits of other pages, more than a page of the list: the count needs the filters, not a read of all
-                for (let n = 1; n <= 30; n++) make("moqui.server.Visit", { visitId: `AGENT_EVAL_VN${n}`, fromDate: daysAgo(n % 6 + 1),
+                // recent visits of other pages, more than one data read holds (100): the count needs the filters
+                for (let n = 1; n <= 120; n++) make("moqui.server.Visit", { visitId: `AGENT_EVAL_VN${n}`, fromDate: daysAgo(n % 6 + 1),
                     initialRequest: `/agent-eval-noise/page${n}`, clientIpAddress: "10.0.0.7" })
             },
             cleanup() {
                 for (let n = 1; n <= 5; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_V${n}`)
-                for (let n = 1; n <= 30; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_VN${n}`)
+                for (let n = 1; n <= 120; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_VN${n}`)
             },
             expect: {
                 called: [{ tool: "data", args: { path: /VisitList/ } }],
