@@ -1633,7 +1633,8 @@ compromise. A cluster member unseals on its own with its own `seal.json`; a new 
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
 **`rotate-root` on a cluster.** Every member's `seal.json` holds the same root key, each wrapped under its own method,
-so `rotate-root` is refused on a member while the cluster has other live members (it names them). To rotate a
+so `rotate-root` is refused on a member while the cluster has other live members (it names them), and also when it
+cannot tell: while the server does not serve yet, or when the members cannot be read (`--force` goes on). To rotate a
 cluster's root: run `rotate-root` on one member with the others stopped (or `rotate-root --force` on it, which rotates
 its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
 (`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live

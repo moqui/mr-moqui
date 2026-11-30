@@ -718,24 +718,31 @@ pub fn is_live_cluster_member(
 /// which a keyring rotation waits for (plans/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
 /// read, none, logged.
 pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
+    live_peers(facade).unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "the live cluster members were not read");
+        Vec::new()
+    })
+}
+
+/// [`live_peer_ids`], with an error when this member is linked to a cluster and its members cannot be read: for a check
+/// that must fail closed (`rotate-root`, plans/Sealed-Secrets.md §3.3). Empty with no cluster.
+///
+/// # Errors
+///
+/// The member rows cannot be read, or the factory of the linked cluster is gone.
+pub fn live_peers(facade: &EntityFacade) -> Result<Vec<String>, Error> {
     let Some(state) = linked_state(facade) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(factory) = lock(&state.factory).upgrade() else {
-        return Vec::new();
+        return Err(Error::new("the cluster's factory is gone"));
     };
     let own = state.instance_id();
-    match live_cluster_members(&factory, facade) {
-        Ok(members) => members
-            .into_iter()
-            .map(|member| member.instance_id)
-            .filter(|id| *id != own)
-            .collect(),
-        Err(err) => {
-            tracing::warn!(error = %err, "the live cluster members were not read");
-            Vec::new()
-        }
-    }
+    Ok(live_cluster_members(&factory, facade)?
+        .into_iter()
+        .map(|member| member.instance_id)
+        .filter(|id| *id != own)
+        .collect())
 }
 
 /// Whether this factory's cluster has other live members, as the heartbeat last read them (in memory, no database read).

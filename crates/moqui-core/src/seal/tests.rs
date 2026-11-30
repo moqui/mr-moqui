@@ -1119,3 +1119,21 @@ fn rotate_root_is_refused_on_a_cluster_member_unless_forced() {
     assert!(rotate::cluster_refusal(&peers, true).is_none());
     assert!(rotate::cluster_refusal(&[], false).is_none());
 }
+
+/// The check before `rotate-root` fails closed: members that could not be read, or a server that does not serve yet
+/// (nothing to read them from), refuse unless forced; a read with no other member goes on, and one with members is
+/// [`rotate::cluster_refusal`]'s answer.
+#[test]
+fn rotate_root_is_refused_when_the_cluster_members_cannot_be_read() {
+    let failed = || Some(Err(Error::new("no database")));
+    let refused = rotate::cluster_check(failed(), false).unwrap_err();
+    assert!(refused.message().contains("no database"), "{refused}");
+    assert!(rotate::cluster_check(failed(), true).unwrap().is_empty());
+    let unread = rotate::cluster_check(None, false).unwrap_err();
+    assert!(unread.message().contains("does not serve yet"), "{unread}");
+    assert!(rotate::cluster_check(None, true).unwrap().is_empty());
+    assert!(rotate::cluster_check(Some(Ok(Vec::new())), false).unwrap().is_empty());
+    let peers = || Some(Ok(vec!["m2".to_string()]));
+    assert!(rotate::cluster_check(peers(), false).is_err());
+    assert_eq!(rotate::cluster_check(peers(), true).unwrap(), vec!["m2".to_string()]);
+}
