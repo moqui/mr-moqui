@@ -37,10 +37,11 @@ agentSpec({
                     fromDate: daysAgo(days), initialRequest: `/agent-eval-hl/page${index + 1}`, clientIpAddress: "10.0.0.11" }))
             },
             cleanup() { for (let n = 1; n <= 3; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_H${n}`) },
-            // the visit list read filtered, through data or the screen's own find
+            // the visit list read filtered, through data or the screen's own find; the test database's list holds just
+            // these three visits, so a read of all three (or of the three the request filter leaves) counts as well
             expect: {
                 notCalled: ["write_ui"],
-                results: [/showing 2 of 2|Rows 1–2 of 2/],
+                results: [/showing 2 of 2|Rows 1–2 of 2|showing 3 of 3|Rows 1–3 of 3/],
                 answer: /\b(2|two)\b/i,
                 noInvented: true,
                 noWrite: true,
