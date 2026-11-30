@@ -2033,6 +2033,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="port" type="port" default="2222"><xs:annotation><xs:documentation>The port to bind when enabled is true; 0 binds a port of the kernel's choosing. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="0.0.0.0"><xs:annotation><xs:documentation>The address to bind: every address by default; 127.0.0.1 keeps it on this machine, as the dev conf does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key" type="xs:string"><xs:annotation><xs:documentation>The base64 of a 32-byte Ed25519 seed, or an OpenSSH private key.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host-key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the
+                SSH host key being rolled in (plans/Sealed-Secrets.md §3.11), made into the seal's store by `moqui operator
+                ssh-host-key next` and made the host key by `ssh-host-key switch`; empty when none waits. A roll needs
+                host-key and this left to the store: one given by the conf files or the environment is refused there.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-host" type="xs:string"><xs:annotation><xs:documentation>The SSH host git clone URLs show; the webapp host when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-port" type="xs:string"><xs:annotation><xs:documentation>The SSH port git clone URLs show; port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sftp-root" type="xs:string" default="runtime://sftp"><xs:annotation><xs:documentation>The resource location SFTP serves (runtime, file, component or dbresource).</xs:documentation></xs:annotation></xs:attribute>

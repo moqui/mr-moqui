@@ -235,3 +235,27 @@ fn an_ssh_host_key_roll_needs_the_operator_and_shows_the_offered_fingerprint() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The SSH host key the listener serves comes from the conf files or the environment before the seal's store, so a
+/// roll in the store is refused while they give it: the refusal names the setting and its environment variable. A
+/// key left at the conf's CHANGEME is the store's to roll.
+#[test]
+fn an_ssh_host_key_given_by_the_conf_is_not_rolled_in_the_store() {
+    let given = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><ssh-server host-key="AAAA-given-by-the-conf"/></moqui-conf>"#,
+    );
+    assert_eq!(
+        conf_given(given.factory(), SSH_HOST_KEY).as_deref().map(String::as_str),
+        Some("AAAA-given-by-the-conf")
+    );
+    assert!(conf_given(given.factory(), SSH_HOST_KEY_NEXT).is_none());
+    let left = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><ssh-server host-key="CHANGEME"/></moqui-conf>"#,
+    );
+    assert!(conf_given(left.factory(), SSH_HOST_KEY).is_none());
+    let refusal = conf_given_refusal(SSH_HOST_KEY).to_string();
+    assert!(
+        refusal.contains("ssh-server@host-key") && refusal.contains("moqui_conf__ssh_server__host_key"),
+        "{refusal}"
+    );
+}

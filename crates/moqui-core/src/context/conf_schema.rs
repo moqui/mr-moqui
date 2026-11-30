@@ -584,7 +584,7 @@ pub static CATALOG: &[Unit] = &[
             ("git-enabled", LISTENERS),
             ("shell-enabled", LISTENERS),
         ])
-        .secrets(&[("host-key", Secret::Generated)]),
+        .secrets(&[("host-key", Secret::Generated), ("host-key-next", Secret::Kept)]),
     single("terminal", Class::Live)
         .secrets(&[("token-key", Secret::Generated)])
         .children(&[keyed("host-profile", &["name"], Class::Live)]),

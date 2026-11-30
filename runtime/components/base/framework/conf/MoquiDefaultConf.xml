@@ -1288,12 +1288,14 @@
         shell-enabled: the terminal client (apps, agent-apps and the login dialog), the sftp subsystem, git over SSH and
         the admin shell, each turned off for everyone when false and checked when a channel asks for it; the SSH_*
         permissions still decide per user.
+        host-key-next: the host key being rolled in, made and switched to by moqui operator ssh-host-key (only with
+        host-key left to the seal's store).
         Every setting here but host-key, public-host, public-port and sftp-root applies while the server runs: the
         switch, port and host start, stop or bind it again (the old socket's sessions end 5 s later), the rest
         applies to the next connection, login or channel. The host key is read again at each bind, sftp-root at
         the first start.
     -->
-    <ssh-server enabled="true" port="2222" host="0.0.0.0" host-key="CHANGEME" public-host=""
+    <ssh-server enabled="true" port="2222" host="0.0.0.0" host-key="CHANGEME" host-key-next="" public-host=""
             public-port="" sftp-root="runtime://sftp" sftp-max-file="268435456" max-sessions="8"
             max-sessions-per-user="4" max-sessions-per-source="4" max-dialog-sessions="4"
             max-dialog-sessions-per-source="2" git-password-auth="false" git-any-account="false" access="open"

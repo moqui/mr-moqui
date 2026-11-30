@@ -1699,8 +1699,11 @@ before it, while the purpose's first version does.
 The SSH host key is rolled in two steps, since an SSH server offers one key of an algorithm: `moqui operator
 ssh-host-key next` makes the coming key and shows its fingerprint, to add to the clients' `known_hosts` first; `moqui
 operator ssh-host-key switch` then makes it the host key, which the SSH listener takes at its next bind (`moqui
-operator listener ssh off`, then `on`, or a restart); `ssh-host-key status` shows both. A cluster member's peers read
-its fingerprint from its member row, which it writes again at its bind.
+operator listener ssh off`, then `on`, or a restart); `ssh-host-key status` shows both as the listener reads them and
+makes no key. The roll works on the seal's store: while the conf files or the environment
+(`moqui_conf__ssh_server__host_key`) give the host key, the listener serves that one, so `next` and `switch` are refused
+until it is removed there. A cluster member's peers read its fingerprint from its member row, which it writes again at
+its bind.
 
 System › Security › Keys shows the inventory: each purpose's versions, the age of the active one (warned of past
 `seal@key-rotation-days`, 365 by default), the values sealed under each version of an encryption key (warned of at a
