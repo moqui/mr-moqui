@@ -17,7 +17,8 @@
 //! user may open, each in its app's context); Screens and Actions come from the shell data (the menus to depth two and
 //! the palette actions) ranked with Java's browse weights: a title word 80, the screen's name 40, a parent's title 10,
 //! the whole text in the title +200, a component alias of a word half of its weight ([`SkillIndex::alias_words`]), and
-//! a component's phrase alias of the whole text ("user groups") every word and +200 on the screen its term titles.
+//! a component's phrase alias of the whole text ("user groups") every word and +190 on the screen its term titles,
+//! just below a title that holds the text itself.
 //! The answer is one line a hit, at most `limit` (5, up to 10) a group, with a `more:` line where a group has more.
 
 use std::collections::BTreeMap;
@@ -325,7 +326,8 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
         .to_lowercase();
     let trail = entry.trail.to_lowercase();
     if titled_by_phrase_alias(&title_words, query, index) {
-        return (query.len(), 80 * i64::try_from(query.len()).unwrap_or(1) + 200);
+        // just below the text itself in the title (every word's 80 and +200)
+        return (query.len(), 80 * i64::try_from(query.len()).unwrap_or(1) + ALIAS_TITLE);
     }
     let mut matched = 0;
     let mut score = 0;
@@ -355,9 +357,14 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
     (matched, score)
 }
 
+/// The weight of a screen whose title a phrase alias of the whole text names: just below the text in its title (+200).
+const ALIAS_TITLE: i64 = 190;
+
 /// Whether a phrase alias of the whole query names the entry's title: with `"group": ["user group"]` in a component's
-/// aliases, "user groups" is the screen titled Groups (not Feature groups), as if its title held every word. The query
-/// is tried as written and with each word stemmed; the title matches the term word for word, a plural as its singular.
+/// aliases, "user groups" is the screen titled Groups (not Feature groups), as if its title held every word. One way
+/// only: the query is an alias and the title is its term, never the other way ("group" does not find a screen titled
+/// User group by this). The query is tried as written and with each word stemmed; the title matches the term word for
+/// word, a plural as its singular and nothing looser ("list" is not "Listing").
 fn titled_by_phrase_alias(title_words: &[String], query: &[String], index: &SkillIndex) -> bool {
     if query.len() < 2 || title_words.is_empty() {
         return false;
@@ -366,18 +373,26 @@ fn titled_by_phrase_alias(title_words: &[String], query: &[String], index: &Skil
         .iter()
         .map(|word| word_forms(word).pop().unwrap_or_else(|| word.clone()))
         .collect();
-    let same = |left: &str, right: &str| {
-        left == right
-            || word_forms(left).iter().any(|form| form == right)
-            || word_forms(right).iter().any(|form| form == left)
-    };
-    [query.join(" "), stemmed.join(" ")]
+    let phrases = [query.join(" "), stemmed.join(" ")];
+    index
+        .aliases
         .iter()
-        .flat_map(|phrase| index.alias_words(phrase))
-        .any(|term| {
-            let term = words(&term);
-            term.len() == title_words.len() && term.iter().zip(title_words).all(|(term, title)| same(term, title))
+        .filter(|(_, aliases)| aliases.iter().any(|alias| phrases.contains(alias)))
+        .any(|(term, _)| {
+            let term = words(term);
+            term.len() == title_words.len()
+                && term
+                    .iter()
+                    .zip(title_words)
+                    .all(|(term, title)| same_or_plural(term, title))
         })
+}
+
+/// The same word, or one the plural of the other (`group`, `groups`; `entry`, `entries`).
+fn same_or_plural(left: &str, right: &str) -> bool {
+    let plural_of =
+        |plural: &str, single: &str| plural.ends_with('s') && word_forms(plural).iter().any(|form| form == single);
+    left == right || plural_of(left, right) || plural_of(right, left)
 }
 
 crate::submit_tool!(Search);
@@ -490,6 +505,49 @@ mod tests {
             "/apps/system/Access/Groups"
         );
         assert_eq!(rank(&entries, "groups", &index).len(), 3, "one word is no phrase");
+    }
+
+    /// The alias goes one way (the text is an alias, the title its term), weighs just below the text in a title, and
+    /// a plural is the only looser form: the term as the text does not find the alias's title.
+    #[test]
+    fn a_phrase_alias_goes_one_way_and_below_the_text_itself() {
+        let entries = vec![
+            entry("Job Card", "Maintenance", "/apps/Maintenance/JobCard"),
+            entry("Repair Order", "Maintenance", "/apps/Maintenance/RepairOrder"),
+            entry("Work Orders", "Manufacturing", "/apps/Manufacturing/WorkOrders"),
+            entry("Listing", "Commerce", "/apps/Commerce/Listing"),
+        ];
+        let mut index = SkillIndex::default();
+        index
+            .aliases
+            .insert("work order".to_string(), vec!["job card".to_string()]);
+        index
+            .aliases
+            .insert("repair order".to_string(), vec!["work order".to_string()]);
+        index
+            .aliases
+            .insert("listing".to_string(), vec!["price list".to_string()]);
+        let hits = rank(&entries, "work order", &index);
+        assert_eq!(
+            hits[0].path, "/apps/Manufacturing/WorkOrders",
+            "the text itself first: {hits:?}"
+        );
+        assert_eq!(
+            hits[1].path, "/apps/Maintenance/RepairOrder",
+            "then the term of its alias: {hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|hit| hit.title == "Job Card"),
+            "never the reverse: {hits:?}"
+        );
+        assert!(rank(&entries, "price lists", &index)
+            .iter()
+            .any(|hit| hit.title == "Listing"));
+        assert!(
+            !same_or_plural("list", "listing")
+                && same_or_plural("groups", "group")
+                && same_or_plural("entry", "entries")
+        );
     }
 
     #[test]

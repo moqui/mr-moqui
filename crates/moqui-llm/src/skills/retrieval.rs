@@ -16,11 +16,11 @@
 //!
 //! The query is normalized (lower case, words), its intent and filler words are dropped as loose tokens (they still
 //! count in a whole phrase), and each word is stemmed on the query side only (Carbon's catalog search: `accounts`
-//! finds `account`, the skill's text is not stemmed) and widened by the component aliases (`skill/aliases.json`) at
-//! half weight. A skill scores: the whole query as its name or title 100; the query inside its name or title 40; two
-//! or more words as a phrase in its name, title or description 40; each word in its name or title, or one of its
-//! front matter aliases, 20; in its description 8; in its body 2; an alias phrase of its front matter in the query
-//! 20; the page among its `screens` 30.
+//! finds `account`, the skill's text is not stemmed) and widened by the component aliases (`skill/aliases.json`) of
+//! one word at half weight. A skill scores: the whole query as its name or title 100; the query inside its name or
+//! title 40; two or more words as a phrase in its name, title or description 40; each word in its name or title, or
+//! one of its front matter aliases, 20; in its description 8; in its body 2; an alias phrase of its front matter in
+//! the query 20; the page among its `screens` 30.
 //!
 //! A match is **strong** (the tail's `skills that may fit`, and no strong false matches in the retrieval tests) when
 //! the query is its name or title or holds it, when a phrase of two or more words is in its name, title or
@@ -174,9 +174,12 @@ pub fn score(index: &SkillIndex, skill: &Skill, text: &str, page: Option<&str>) 
     let mut named_hits = 0;
     for word in &content {
         let forms = word_forms(word);
+        // a one-word alias only: a phrase alias ("user group") is a phrase, and its words one by one ("user") would
+        // match skills the phrase is not about
         let widened: Vec<String> = index
             .alias_words(word)
             .iter()
+            .filter(|alias| words(alias).len() == 1)
             .flat_map(|alias| words(alias))
             .filter(|alias| !is_stop(alias))
             .collect();
