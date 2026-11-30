@@ -4780,6 +4780,7 @@ dependencies = [
  "subtle",
  "tar",
  "tracing",
+ "unicode-normalization",
  "zeroize",
  "zip",
 ]

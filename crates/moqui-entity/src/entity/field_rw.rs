@@ -134,13 +134,66 @@ pub fn after_read(facade: &EntityFacade, entity: &EntityDefinition, values: Fiel
     decrypt_fields(facade, entity, values)
 }
 
-/// Decrypt a row for the find cache.
-pub(crate) fn decrypt_stored(
+/// A `v2` value a read left as it is stored: the name the row holds it by and the primary key its value is bound to,
+/// taken when the row was read (plans/Sealed-Secrets.md §3.2: a value keeps the entity and key it was read under).
+#[derive(Debug, Clone)]
+pub(crate) struct SealedRead {
+    pub name: Arc<str>,
+    pub pk: Arc<[String]>,
+}
+
+/// A row as a find reads it, with each `v2` value left as it is stored, to be opened when its field is read
+/// ([`open_sealed`], plans/Sealed-Secrets.md §3.5): so the entity cache holds ciphertext and a find that never reads an
+/// encrypted field decrypts nothing. A value in a format of Moqui Java is decrypted here, as [`after_read`] does.
+pub(crate) fn seal_read(
     facade: &EntityFacade,
     entity: &EntityDefinition,
     values: FieldMap,
-) -> Result<FieldMap, Error> {
-    decrypt_fields(facade, entity, values)
+) -> Result<(FieldMap, Vec<SealedRead>), Error> {
+    open_read(facade, entity, values, true)
+}
+
+/// The text of `stored`, the `v2` value of `name` in a row of `entity_name` read under the primary key `pk`
+/// ([`seal_read`]); [`DECRYPT_FAILED`] when it does not open, logged, as a read that decrypts gives it.
+pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, stored: &str, pk: &[String]) -> Value {
+    let opened = facade.with_entity(entity_name, |entity, _, _| {
+        let fields = encrypted_fields(entity);
+        let Some(field) = fields.iter().find(|field| field.name == name) else {
+            return Err(Error::new(format!("{name} is not an encrypted field of {entity_name}")));
+        };
+        let Some(keys) = facade.field_keys()? else {
+            return Err(Error::new("field encryption is off (no entity-facade@crypt-pass)"));
+        };
+        counted_open(
+            &keys,
+            &FieldAd {
+                entity: field.entity,
+                field: field.field,
+                pk,
+            },
+            stored,
+        )
+    });
+    match opened {
+        Ok(plain) => Value::string(plain),
+        Err(err) => {
+            tracing::error!(error = %err, "Error decrypting field {name} of entity {entity_name}");
+            Value::string(DECRYPT_FAILED)
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many `v2` values this thread opened, for the tests of when a read decrypts.
+    pub(crate) static OPENED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// [`open_v2`], counted in tests.
+fn counted_open(keys: &FieldKeys, ad: &FieldAd<'_>, stored: &str) -> Result<String, Error> {
+    #[cfg(test)]
+    OPENED.with(|opened| opened.set(opened.get() + 1));
+    open_v2(keys, ad, stored)
 }
 
 fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: FieldMap) -> Result<FieldMap, Error> {
@@ -177,15 +230,22 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
                 field.name, entity.full_name
             )));
         };
-        if field.blind_index {
-            let index = blind_index(&keys, &entity.full_name, &field.name, &plain);
-            values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::string(index));
-        }
         let ad = FieldAd {
             entity: &entity.full_name,
             field: &field.name,
             pk,
         };
+        // A value as a read left it ([`seal_read`]), written back to the row it was read from: it opens here, so it
+        // is kept as it is stored (plans/Sealed-Secrets.md §3.5); a copy into another row does not open, and is sealed
+        // again as text, which the value's own reads never hand to a write.
+        let kept = is_v2(&plain).then(|| counted_open(&keys, &ad, &plain).ok()).flatten();
+        if field.blind_index {
+            let index = blind_index(&keys, &entity.full_name, &field.name, kept.as_deref().unwrap_or(&plain));
+            values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::string(index));
+        }
+        if kept.is_some() {
+            continue;
+        }
         let stored = seal_v2(&keys, &ad, &plain);
         values.insert(Arc::from(field.name.as_str()), Value::string(stored));
     }
@@ -227,10 +287,22 @@ fn pk_texts<S: AsRef<str>>(names: &[S], values: &FieldMap) -> Option<Vec<String>
         .collect()
 }
 
-fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: FieldMap) -> Result<FieldMap, Error> {
+fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, values: FieldMap) -> Result<FieldMap, Error> {
+    open_read(facade, entity, values, false).map(|(values, _)| values)
+}
+
+/// A row as read: each encrypted value decrypted, or with `lazy` each `v2` value left as stored and named in the list
+/// returned, with the key it is bound to ([`seal_read`]).
+fn open_read(
+    facade: &EntityFacade,
+    entity: &EntityDefinition,
+    mut values: FieldMap,
+    lazy: bool,
+) -> Result<(FieldMap, Vec<SealedRead>), Error> {
+    let mut sealed = Vec::new();
     let fields = encrypted_fields(entity);
     if fields.is_empty() {
-        return Ok(values);
+        return Ok((values, sealed));
     }
     for name in blind_index_columns(entity) {
         values.remove(name);
@@ -243,11 +315,29 @@ fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
         let Some(stored) = take_string(entity, name, &values)? else {
             continue;
         };
+        if is_v2(&stored) && lazy {
+            match pk_texts(&field.pk_names, &values) {
+                Some(pk) => sealed.push(SealedRead {
+                    name: Arc::from(name),
+                    pk: pk.into(),
+                }),
+                None => {
+                    tracing::error!(
+                        "Error decrypting field {name} of entity {}: read without the primary key of {} its value is \
+                         bound to",
+                        entity.full_name,
+                        field.entity
+                    );
+                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                }
+            }
+            continue;
+        }
         if is_v2(&stored) {
             let held = keys.get_or_insert_with(|| facade.field_keys());
             let opened = match held {
                 Ok(Some(keys)) => match pk_texts(&field.pk_names, &values) {
-                    Some(pk) => open_v2(
+                    Some(pk) => counted_open(
                         keys,
                         &FieldAd {
                             entity: field.entity,
@@ -315,7 +405,7 @@ fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
             }
         }
     }
-    Ok(values)
+    Ok((values, sealed))
 }
 
 /// A find condition on an encrypted field (plans/Sealed-Secrets.md §3.2, Conditions). A `v2` value has a random nonce,
@@ -369,6 +459,27 @@ impl BlindCheck {
         row.get(self.name.as_str())
             .and_then(Value::as_str)
             .is_some_and(|value| self.values.iter().any(|wanted| wanted == value))
+    }
+
+    /// [`Self::holds`] for a row a find read with its `v2` values left stored ([`seal_read`]): the field checked is
+    /// opened for the check, and not kept open.
+    pub(super) fn holds_sealed(
+        &self,
+        facade: &EntityFacade,
+        entity_name: &str,
+        row: &FieldMap,
+        sealed: &[SealedRead],
+    ) -> bool {
+        let Some(read) = sealed.iter().find(|read| *read.name == *self.name) else {
+            return self.holds(row);
+        };
+        let Some(stored) = row.get(self.name.as_str()).and_then(Value::as_str) else {
+            return false;
+        };
+        let opened = open_sealed(facade, entity_name, &self.name, stored, &read.pk);
+        opened
+            .as_str()
+            .is_some_and(|value| value != DECRYPT_FAILED && self.values.iter().any(|wanted| wanted == value))
     }
 }
 

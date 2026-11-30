@@ -173,6 +173,8 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::user_keys::create_app_password",
         "moqui_core::service::user_keys::create_scoped_key",
         "moqui_core::service::user_keys::create_ssh_key",
+        "moqui_core::service::user_keys::fill_canonical_usernames",
+        "moqui_core::service::user_keys::find_username_collisions",
         "moqui_core::service::user_keys::delete_ssh_key",
         "moqui_core::service::user_keys::find_access_tokens",
         "moqui_core::service::user_keys::find_ssh_keys",

@@ -1,0 +1,65 @@
+{
+  "id": "security-events",
+  "type": "alert",
+  "title": "Security event",
+  "body": {
+    "folder": "Security",
+    "description": "Fires on any security event in the last 5 minutes (moqui.security.events, by moqui.security.event: a membership written in a privileged group, a component deploy or update, revoke#AllAccess; docs/security/Incident-Response.md). Save a copy and give it an email or webhook contact point outside this server, so a compromised server cannot silence what it already sent.",
+    "query": {
+      "datasetId": "otel_metrics",
+      "from": "now-5m",
+      "thru": "now",
+      "queryString": "name:\"moqui.security.events\"",
+      "aggregations": [
+        {
+          "id": "event",
+          "type": "terms",
+          "role": "split-rows",
+          "params": {
+            "field": "moqui.security.event",
+            "size": 200
+          }
+        },
+        {
+          "id": "value",
+          "type": "sum",
+          "role": "metric",
+          "params": {
+            "field": "sum"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "type": "organize",
+          "hide": [
+            "count"
+          ]
+        }
+      ]
+    },
+    "field": "value",
+    "reduce": "last",
+    "condition": {
+      "type": "above",
+      "threshold": 0
+    },
+    "intervalSeconds": 60,
+    "pendingSeconds": 0,
+    "keepFiringSeconds": 0,
+    "labels": {
+      "team": "security",
+      "severity": "major"
+    },
+    "contactPoints": [
+      {
+        "id": "administrators",
+        "type": "notification",
+        "topic": "ReportAlert",
+        "userGroupId": "ADMIN",
+        "groupWaitSeconds": 0,
+        "repeatSeconds": 3600
+      }
+    ]
+  }
+}

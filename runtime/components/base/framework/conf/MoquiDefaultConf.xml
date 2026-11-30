@@ -519,6 +519,10 @@
         <metric name="moqui.instance.items_past_rotation" attributes="moqui.instance.environment"/>
         <metric name="moqui.instance.unseals" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.new_address"/>
         <metric name="moqui.instance.deploys_failed" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
+        <!-- Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12), which the shipped security alert
+             rules read (tools/report/security-*.json): each event by kind, and failed sign-ins by account -->
+        <metric name="moqui.security.events" attributes="moqui.security.event"/>
+        <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>

@@ -367,6 +367,8 @@ throws, so the write fails.
 | `sealedPermissions()` | The effective sealed permission ids, sorted |
 | `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. It checks no authority: the caller does |
 | `seedLoadRunning()` | Whether a seed or install load runs here (an entity data load of a location that does not restrict sensitive entities: the CLI's, a deploy's, a component's data files), not a Tools load, an entity sync or a load of a request's text. The endpoint-change rule (`admin/EndpointSecrets.js`) lets only such a load keep a stored secret beside a new address |
+| `assertUsernameFree(username, userId)` | The `UserAccountCanonicalUsername` rule's check of a write of a username: its canonical form (NFKC, trimmed, case folded; [Sealed-Secrets §3.6](../../plans/Sealed-Secrets.md)) to store, or null for a name that collides with another account's during a seed or install load (no account of that form then keeps one). Throws when another account has the form outside such a load |
+| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access` and `privileged_member`; another kind throws |
 
 ## MNode
 

@@ -938,6 +938,8 @@ interface MoquiUserFacade {
     accountMaySignIn(username: string): boolean;
     /** Whether the account of username is open now: not disabled for good, not in a lock window, not past its end date; changes nothing. For a device with its own credential (a SIP phone), which a pending password change, an expired password or a display account does not stop. */
     accountOpen(username: string): boolean;
+    /** The username's canonical form (Unicode NFKC, trimmed, case folded): the form every sign-in finds the account by, and that no two accounts share (UserAccount.canonicalUsername). */
+    canonicalUsername(username: string): string;
     /** Take a factor's code once: a single-use code (no step) only while it has not ended, an authenticator code only for a step after the last one taken. One conditional update in the caller's transaction, so of two right submissions of one code only one takes it; a caller that rolls back gives the code back. True when this call took it. */
     takeFactorCode(factorId: string, step?: number | string | null): boolean;
     /** The step an authenticator code of the secret is valid for now (one step either side) when it is after afterStep, the last step a code of the factor was taken for: a code works once. Null when the code is not valid now or its step was taken. */
