@@ -41,6 +41,8 @@ pub fn open_for_factory(
     facade.crypt_from_conf(&conf)?;
     // the field keys from the keyring under the seal, once a row is there (plans/Sealed-Secrets.md S1)
     if let Some(keeper) = factory.seal_keeper() {
+        // the "v2 only" marks of the entities the rewrap moved (S1.5)
+        crate::seal::v2_only::install(&facade, keeper.clone());
         crate::seal::keyring::install(&facade, keeper);
     }
     // statement stats: entity-facade@query-stats, read once here

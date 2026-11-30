@@ -38,6 +38,7 @@ mod meta;
 mod meta_compare;
 mod params;
 mod relink;
+pub mod rewrap;
 mod schema;
 mod search_form;
 mod sequence;

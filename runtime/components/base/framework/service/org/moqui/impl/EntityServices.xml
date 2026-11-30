@@ -338,44 +338,37 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Entity Re-Encrypt Services ========== -->
     <!-- ================================================ -->
 
-    <service verb="rewrite" noun="EntityEncryptedFieldsAll" authenticate="false" transaction="ignore">
+    <service verb="rewrap" noun="EncryptedFields" type="rust"
+            location="moqui_core::service::tools::rewrap_encrypted_fields" transaction="ignore">
+        <description>Moves every value of an encrypted field, and each audit copy of one, to the v2 format under the
+            active field key version, with its blind index (plans/Sealed-Secrets.md §3.2, §3.11): values in a format of
+            Moqui Java, under an earlier key version, and audit copies bound to the live row. Rows are read and written
+            a page at a time, each page one transaction, and a row is written only if it was not changed meanwhile; a
+            row that does not open is logged and left. Run again, it writes only what is left, so one stopped midway is
+            simply run again. An entity left with no value in a format of Moqui Java is marked "v2 only" in seal.json,
+            and from then on such a value read there is refused. Replaces rewrite#EntityEncryptedFields and
+            rewrite#EntityEncryptedFieldsAll. Needs the sealed ENCRYPTION_REWRAP permission. The body is Rust
+            (crates/moqui-core/src/service/tools.rs, moqui_entity::entity::rewrap).</description>
         <in-parameters>
-            <parameter name="entityNameRegex"/>
+            <parameter name="entityNameRegex"><description>Only the entities whose full name this matches; all when
+                empty.</description></parameter>
         </in-parameters>
         <out-parameters>
-            <parameter name="entitiesUpdated" type="Long"/>
-            <parameter name="recordsUpdated" type="Long"/>
+            <parameter name="entitiesDone" type="Long"/>
+            <parameter name="recordsRewrapped" type="Long"/>
+            <parameter name="recordsSkipped" type="Long"/>
+            <parameter name="oldFormatLeft" type="Long"/>
+            <parameter name="entityList" type="List"/>
         </out-parameters>
-        <actions>
-            <!-- Java compiles the pattern case-insensitive with DOTALL -->
-            <set field="entityNamePattern" from="entityNameRegex ? new RegExp('^(?:' + entityNameRegex + ')$', 'is') : null"/>
-            <set field="entitiesUpdated" from="0"/>
-            <set field="recordsUpdated" from="0"/>
-            <iterate list="ec.entity.getAllEntityNames()" entry="entityName">
-                <if condition="entityNamePattern != null &amp;&amp; !entityNamePattern.test(entityName)"><continue/></if>
-
-                <set field="entityDef" from="ec.entity.getEntityDefinition(entityName)"/>
-                <if condition="entityDef.isViewEntity"><continue/></if>
-                <if condition="entityDef.entityInfo.needsEncrypt">
-                    <log message="Starting encrypted fields rewrite for entity ${entityName}"/>
-                    <service-call name="org.moqui.impl.EntityServices.rewrite#EntityEncryptedFields" transaction="force-new"
-                            out-map="rewriteOut" out-map-add-to-existing="false" in-map="{entityName: entityName}"/>
-                    <log message="Finished encrypted fields rewrite for entity ${entityName}, updated ${rewriteOut.recordsUpdated} records"/>
-                    <set field="entitiesUpdated" from="entitiesUpdated + 1"/>
-                    <set field="recordsUpdated" from="recordsUpdated + (rewriteOut.recordsUpdated || 0)"/>
-                </if>
-            </iterate>
-        </actions>
     </service>
-    <service verb="rewrite" noun="EntityEncryptedFields" type="rust"
-            location="moqui_core::service::tools::rewrite_encrypted_fields" authenticate="anonymous-all"
-            transaction-timeout="900">
-        <description>The body is Rust (crates/moqui-core/src/service/tools.rs). A record with a value that does not decrypt is logged and skipped, as in Java.</description>
-        <in-parameters>
-            <parameter name="entityName" required="true"/>
-        </in-parameters>
+    <service verb="get" noun="EncryptedFieldStatus" type="rust"
+            location="moqui_core::service::tools::get_encrypted_field_status" transaction="ignore">
+        <description>For each entity with an encrypted field: the values still in a format of Moqui Java
+            (oldFormatCount) and whether it is marked v2 only (plans/Sealed-Secrets.md §3.2), for System. Needs a
+            sign-in; it gives counts only, never a value.</description>
         <out-parameters>
-            <parameter name="recordsUpdated" type="Long"/>
+            <parameter name="oldFormatTotal" type="Long"/>
+            <parameter name="entityList" type="List"/>
         </out-parameters>
     </service>
 </services>

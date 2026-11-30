@@ -64,6 +64,10 @@ pub struct SealFile {
     /// newest generation of each purpose's data key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyring: Option<KeyringSeal>,
+    /// The entities marked "v2 only" (S1.5, `super::v2_only`): each holds no value of an encrypted field in a format
+    /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub v2_only: std::collections::BTreeSet<String>,
 }
 
 /// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are

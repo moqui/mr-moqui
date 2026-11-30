@@ -275,6 +275,17 @@ fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
             }
             continue;
         }
+        // An entity marked "v2 only" holds no value in a format of Moqui Java: one there now was put by a writer of
+        // the database, and is neither Java's ciphertext nor plaintext (plans/Sealed-Secrets.md §3.2, No fallback).
+        if facade.is_v2_only(field.entity) {
+            tracing::error!(
+                "Field {name} of entity {} holds a value that is not v2, and {} is marked v2 only: not read",
+                entity.full_name,
+                field.entity
+            );
+            values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+            continue;
+        }
         let Some((primary, alts)) = crypt.as_ref() else {
             continue;
         };
