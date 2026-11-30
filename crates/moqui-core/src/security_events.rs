@@ -55,6 +55,20 @@ pub fn note(event: &str, detail: &str) {
     }
 }
 
+/// The counter of failed credentials of machine peers, labelled by `moqui.peer.kind` and `moqui.peer.id`.
+pub const PEER_FAILURES: &str = "moqui.security.peer_failures";
+
+/// Record a failed credential of the machine peer `id` of `kind` (a remote system, a PASS client): counted by peer,
+/// never toward an account's lock (plans/Sealed-Secrets.md §3.6).
+pub fn note_peer_failure(kind: &str, id: &str) {
+    let mut attributes = ValueMap::default();
+    attributes.insert("moqui.peer.kind".to_string(), Value::string(kind));
+    attributes.insert("moqui.peer.id".to_string(), Value::string(id));
+    if let Some(telemetry) = crate::telemetry::current() {
+        telemetry.add_counter(PEER_FAILURES, 1, attributes);
+    }
+}
+
 /// Record a failed sign-in of the account `user_id`, on any path that counts one toward its lock: the alert of failed
 /// sign-ins of one account across protocols reads the counter by account.
 pub fn note_signin_failure(user_id: &str) {

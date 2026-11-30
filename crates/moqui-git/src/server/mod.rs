@@ -641,7 +641,11 @@ fn authenticate_with(authorization: Option<&str>, api_key: Option<&str>) -> Resu
                 moqui_core::web::take_auth_failure();
             }
             moqui_core::user::login_user(&username, &password).map_err(refused)?;
-            if current_user().is_none() {
+            // the Git password's row of the factor table: a second factor that waits is refused, Git cannot ask
+            let path = moqui_core::user::signin_core::path::GIT_PASSWORD;
+            if moqui_core::user::signin_core::after_password(path, current_user().is_none())
+                != moqui_core::user::signin_core::AfterPassword::SignedIn
+            {
                 return Err(Refusal::Unauthenticated(
                     "this account needs a second factor: use an access token as the password".into(),
                 ));

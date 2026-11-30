@@ -744,7 +744,16 @@ fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Perm
         let _ = moqui_core::web::take_auth_failure();
         moqui_core::user::with_client_ip(client_ip, || moqui_core::user::login_user(username, secret))?;
     }
-    if moqui_core::user::current_user_id()?.is_none_or(|id| id.is_empty()) {
+    // the account password's row of the factor table: a second factor that waits is refused, SSH does not ask
+    let pending = moqui_core::user::current_user_id()?.is_none_or(|id| id.is_empty());
+    let path = if by_app_password {
+        moqui_core::user::signin_core::path::APP_PASSWORDS
+    } else {
+        moqui_core::user::signin_core::path::SSH_PASSWORD
+    };
+    if moqui_core::user::signin_core::after_password(path, pending)
+        != moqui_core::user::signin_core::AfterPassword::SignedIn
+    {
         return Err(CoreError::new("a second factor is required, which SSH does not take"));
     }
     let by = if by_app_password {

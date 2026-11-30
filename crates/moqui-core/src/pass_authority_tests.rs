@@ -182,3 +182,12 @@ fn a_handle_signed_before_a_rotation_verifies_until_an_emergency() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A PASS client is a machine peer of the sign-in core (plans/Sealed-Secrets.md §3.6): a credential that is not a
+/// registered client's is refused and counted for the client's address, never toward an account.
+#[test]
+fn a_client_that_is_not_registered_is_refused_and_counted_for_its_address() {
+    crate::web::take_auth_failure();
+    assert!(super::check_client("pass1", "").is_err());
+    assert!(crate::web::take_auth_failure());
+}

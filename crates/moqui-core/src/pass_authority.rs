@@ -371,9 +371,13 @@ pub struct Refused(pub String);
 ///
 /// Returns [`Refused`] when they are not a registered client's.
 pub fn check_client(id: &str, secret: &str) -> Result<String, Refused> {
-    if registered(id, secret) {
+    use crate::user::signin_core::{admit_peer, note_peer_failure, PeerKind, Verifier};
+    // the client's secret is the one registered in the conf or the seal's store for that id (a machine peer of the
+    // sign-in core: counted by client and address, never toward an account)
+    if registered(id, secret) && admit_peer(PeerKind::PassClient, id, Verifier::Configured).is_ok() {
         Ok(id.to_string())
     } else {
+        note_peer_failure(PeerKind::PassClient, id);
         Err(Refused(format!(
             "{id} is not a registered PASS client, or its secret is wrong"
         )))

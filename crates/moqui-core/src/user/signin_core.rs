@@ -26,9 +26,13 @@
 //! - **`ipAllowed`** is checked by the login with the client address; a credential's sign-in that gives no address is
 //!   refused for an identity held to it (`login.rs`, `Address::Required`).
 //! - **Identity kinds** ([`IdentityKind`]): an account (found by its canonical username, `canonical.rs`), a SIP device
-//!   (its own username, which is not an account name; its checks are its account's), a machine peer (a PASS client, a
-//!   remote system, an edge or cluster member: a client or remote id, no account).
-//! - **The factor rule** ([`FACTOR_RULES`]): ask, refuse, leave signed out, or skip, by path.
+//!   (its own username, which is not an account name; its checks are its account's, through [`admit`] with
+//!   [`Credential::SipDevice`]; its count is the SIP layer's, per source and device), a machine peer (a remote system
+//!   on `/rest/sm` and a PASS client, through [`admit_peer`], each failure counted by [`note_peer_failure`] for its
+//!   kind, id and address; an edge or cluster member is admitted by the key its pairing pinned, in its link's own code).
+//!   The request never chooses the verifier ([`Verifier`]).
+//! - **The factor rule** ([`FACTOR_RULES`]): ask, refuse, leave signed out, or skip, by path; each password path reads
+//!   its row by name ([`path`], [`after_password`]).
 //! - **Credential scope** ([`sealed_permission_allowed`]): a credential that is not a password plus a factor, and is
 //!   not on the list of routes that take one for the account's full authority ([`SCOPE_EXCEPTIONS`]), is refused the
 //!   sealed permissions but its route's own ([`NARROW_ALLOWED`]).
@@ -107,6 +111,8 @@ pub enum Refused {
     Ended,
     /// In a lock window after failed guesses, and the credential is one that can be guessed.
     Locked,
+    /// A machine peer whose verifier the request chose ([`admit_peer`]).
+    VerifierFromRequest,
 }
 
 /// The one check (§3.6): whether `account` may sign in now with `credential`, read one way on every path.
@@ -127,6 +133,61 @@ pub fn admit(account: &EntityValue, credential: Credential, now: i64, lock_minut
         return Err(Refused::Locked);
     }
     Ok(())
+}
+
+/// A machine peer's kind (§3.6 "Identity kinds"): an id of its own, no account; its count is per kind and id
+/// ([`note_peer_failure`]) and per client address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerKind {
+    /// A remote system posting to `/rest/sm` (`SystemMessageRemote`).
+    RemoteSystem,
+    /// A PASS node calling the authority directly (`pass-authority/client[id]`).
+    PassClient,
+}
+
+impl PeerKind {
+    /// The kind's name in a log line and a counter's label.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RemoteSystem => "remote-system",
+            Self::PassClient => "pass-client",
+        }
+    }
+}
+
+/// Where the verifier of a peer's credential came from (§3.6 "The request never chooses the verifier").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verifier {
+    /// The key, secret, method or endpoint came from a row or the conf the request only named (a remote's HMAC
+    /// secret and header, its URL token, a client's registered secret).
+    Configured,
+    /// The row says the peer takes no credential (`SmatNone`), which an administrator set; the path still checks
+    /// what such a peer may deliver.
+    ConfiguredNone,
+    /// The request carried the key or chose the method: never admitted.
+    Request,
+}
+
+/// The one check for a machine peer, after its path checked its credential: its verifier came from configuration,
+/// never from the request. The refusal text is [`REFUSAL`]'s; the log says which peer.
+///
+/// # Errors
+///
+/// [`Refused::VerifierFromRequest`] when the request chose the verifier.
+pub fn admit_peer(kind: PeerKind, id: &str, verifier: Verifier) -> Result<(), Refused> {
+    if matches!(verifier, Verifier::Request) {
+        tracing::warn!("Sign-in refused: the {} {id} named its own verifier", kind.name());
+        return Err(Refused::VerifierFromRequest);
+    }
+    Ok(())
+}
+
+/// Count a machine peer's failed credential: per client address (the web protection) and per kind and id (the
+/// `moqui.security.peer_failures` counter the alerts read), never toward an account's lock.
+pub fn note_peer_failure(kind: PeerKind, id: &str) {
+    crate::web::note_auth_failure();
+    crate::security_events::note_peer_failure(kind.name(), id);
 }
 
 /// Disabled with no `disabledDateTime`, as `disable#UserAccount` leaves it.
@@ -157,30 +218,52 @@ pub enum FactorRule {
     Skip,
 }
 
-/// The factor rule by path, as each path applies it today (§2.1). A path's own code applies its row; a new path adds
-/// one here.
+/// The names of the paths in [`FACTOR_RULES`]: a path reads its row by its name ([`after_password`]).
+pub mod path {
+    /// The login form and `/rest/login`.
+    pub const LOGIN_FORM: &str = "login form, /rest/login";
+    /// The SSH admin shell's login dialog and the terminal's (`moqui term`).
+    pub const SSH_DIALOG: &str = "SSH login dialog";
+    /// PASS's public account sign-in.
+    pub const PASS_ACCOUNT: &str = "PASS account sign-in";
+    /// The account password as the SSH password.
+    pub const SSH_PASSWORD: &str = "SSH password";
+    /// The account password as a Git password over HTTP.
+    pub const GIT_PASSWORD: &str = "Git over HTTP, password";
+    /// The account password over DAV (`dav@account-password`).
+    pub const DAV_PASSWORD: &str = "DAV, account password";
+    /// HTTP Basic and the `authUsername`/`authPassword` parameters on any screen or REST request.
+    pub const HTTP_BASIC: &str = "HTTP Basic, authUsername parameters";
+    /// The `api_key`/`login_key` headers, the sockets and a Git access token.
+    pub const KEYS: &str = "api_key, login_key headers; sockets; Git token";
+    /// App passwords.
+    pub const APP_PASSWORDS: &str = "app passwords";
+    /// A user's SSH public key.
+    pub const SSH_KEY: &str = "SSH public key";
+    /// OIDC, OAuth and app SSO.
+    pub const SSO: &str = "OIDC, OAuth, app SSO";
+    /// A SIP device's digest.
+    pub const SIP_DIGEST: &str = "SIP digest";
+    /// Jobs, queued work and run-as.
+    pub const INTERNAL: &str = "jobs, queued work, run-as";
+}
+
+/// The factor rule by path, as each path applied it before the core (§2.1). A path reads its row ([`after_password`]);
+/// a new path adds one here.
 pub const FACTOR_RULES: &[(&str, Credential, FactorRule)] = &[
-    ("login form, /rest/login", Credential::Password, FactorRule::Ask),
-    ("SSH login dialog", Credential::Password, FactorRule::Ask),
-    ("PASS account sign-in", Credential::Password, FactorRule::Ask),
-    ("SSH password", Credential::Password, FactorRule::Refuse),
-    ("Git over HTTP, password", Credential::Password, FactorRule::Refuse),
-    ("DAV, account password", Credential::Password, FactorRule::Refuse),
-    (
-        "HTTP Basic, authUsername parameters",
-        Credential::Password,
-        FactorRule::LeaveSignedOut,
-    ),
-    (
-        "api_key, login_key headers; sockets; Git token",
-        Credential::Key,
-        FactorRule::Skip,
-    ),
-    ("app passwords", Credential::AppPassword, FactorRule::Skip),
-    ("SSH public key", Credential::SshKey, FactorRule::Skip),
-    ("OIDC, OAuth, app SSO", Credential::Sso, FactorRule::Skip),
-    ("SIP digest", Credential::SipDevice, FactorRule::Skip),
-    ("jobs, queued work, run-as", Credential::Internal, FactorRule::Skip),
+    (path::LOGIN_FORM, Credential::Password, FactorRule::Ask),
+    (path::SSH_DIALOG, Credential::Password, FactorRule::Ask),
+    (path::PASS_ACCOUNT, Credential::Password, FactorRule::Ask),
+    (path::SSH_PASSWORD, Credential::Password, FactorRule::Refuse),
+    (path::GIT_PASSWORD, Credential::Password, FactorRule::Refuse),
+    (path::DAV_PASSWORD, Credential::Password, FactorRule::Refuse),
+    (path::HTTP_BASIC, Credential::Password, FactorRule::LeaveSignedOut),
+    (path::KEYS, Credential::Key, FactorRule::Skip),
+    (path::APP_PASSWORDS, Credential::AppPassword, FactorRule::Skip),
+    (path::SSH_KEY, Credential::SshKey, FactorRule::Skip),
+    (path::SSO, Credential::Sso, FactorRule::Skip),
+    (path::SIP_DIGEST, Credential::SipDevice, FactorRule::Skip),
+    (path::INTERNAL, Credential::Internal, FactorRule::Skip),
 ];
 
 /// The factor rule of a path ([`FACTOR_RULES`]); a path not listed asks.
@@ -190,6 +273,34 @@ pub fn factor_rule(path: &str) -> FactorRule {
         .iter()
         .find(|(name, _, _)| *name == path)
         .map_or(FactorRule::Ask, |(_, _, rule)| *rule)
+}
+
+/// What a path does after the account's password passed ([`after_password`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterPassword {
+    /// No second factor waits: the request is signed in.
+    SignedIn,
+    /// A second factor waits and the path asks for its code.
+    AskCode,
+    /// A second factor waits and the request runs signed out.
+    SignedOut,
+    /// A second factor waits and the path cannot ask: refused.
+    Refused,
+}
+
+/// What `path` does once the password passed, `factor_pending` when the account waits for a second factor: the row of
+/// [`FACTOR_RULES`] decides, so every password path reads the one table. A password path never skips a factor that
+/// waits: a `Skip` row there is refused.
+#[must_use]
+pub fn after_password(path: &str, factor_pending: bool) -> AfterPassword {
+    if !factor_pending {
+        return AfterPassword::SignedIn;
+    }
+    match factor_rule(path) {
+        FactorRule::Ask => AfterPassword::AskCode,
+        FactorRule::LeaveSignedOut => AfterPassword::SignedOut,
+        FactorRule::Refuse | FactorRule::Skip => AfterPassword::Refused,
+    }
 }
 
 /// The credentials that are not a password plus a factor and still take the account's full authority, sealed

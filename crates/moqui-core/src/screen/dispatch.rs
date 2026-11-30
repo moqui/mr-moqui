@@ -212,10 +212,18 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
         web::send_json_error(401, err.message());
         return Ok(true);
     }
-    if !user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED) {
-        let logged_in = user::current_username()?.is_some();
-        send_logged_in(logged_in, key.as_deref().filter(|_| logged_in));
-        return Ok(true);
+    let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
+    match user::signin_core::after_password(user::signin_core::path::LOGIN_FORM, pending) {
+        user::signin_core::AfterPassword::SignedIn => {
+            let logged_in = user::current_username()?.is_some();
+            send_logged_in(logged_in, key.as_deref().filter(|_| logged_in));
+            return Ok(true);
+        }
+        user::signin_core::AfterPassword::AskCode => {}
+        user::signin_core::AfterPassword::SignedOut | user::signin_core::AfterPassword::Refused => {
+            web::send_json_error(401, user::signin_core::REFUSAL);
+            return Ok(true);
+        }
     }
     let code = text_param(call.parameters, "code");
     if !code.is_empty() {

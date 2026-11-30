@@ -1177,7 +1177,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         if let Some((username, password)) = web::basic_credentials(header) {
             // A password login that still needs a second factor leaves nobody logged in.
             match login_user(&username, &password) {
-                Ok(()) => by_header = !user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED),
+                Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {
                     let message = err.message().to_string();
@@ -1192,7 +1192,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         let password = text_of(parameters.get("authPassword"));
         if !username.is_empty() && !password.is_empty() {
             match login_user(&username, &password) {
-                Ok(()) => by_header = !user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED),
+                Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {
                     let message = err.message().to_string();
@@ -1207,6 +1207,14 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         user::note_header_login();
     }
     Ok((login_error, by_header))
+}
+
+/// Whether a password given by HTTP Basic or the `authUsername` parameters signed the request in: with a second factor
+/// waiting, its row of the factor table (plans/Sealed-Secrets.md §3.6) leaves the request signed out.
+fn basic_signed_in() -> bool {
+    let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
+    user::signin_core::after_password(user::signin_core::path::HTTP_BASIC, pending)
+        == user::signin_core::AfterPassword::SignedIn
 }
 
 /// Walk `path` from `root` without binding a session.
