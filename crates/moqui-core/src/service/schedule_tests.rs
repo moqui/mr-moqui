@@ -679,8 +679,15 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     let origin = crate::context::AgentOrigin {
         agent_id: "queue-agent".to_string(),
         run_id: Some("QUEUE_RUN_1".to_string()),
+        withheld: None,
     };
     world.ctx.set_agent_origin(Some(origin.clone()));
+    // the run's narrowing (user/withhold.rs) is kept with the stored call and set again where it runs
+    let withheld = Arc::new(crate::user::withhold::Withheld {
+        permissions: ["QUEUED_PERM".to_string()].into(),
+        ..Default::default()
+    });
+    crate::user::withhold::set_withheld(Some(Arc::clone(&withheld)));
     let pools = world.ctx.factory().service_pools();
     let hold = Hold::new();
     fill_queue(pools, &hold);
@@ -689,6 +696,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     pools.submit("mark#Row", &params).expect("stored, not lost");
     pools.submit("see#Caller", &params).expect("stored, not lost");
     world.ctx.set_agent_origin(None);
+    crate::user::withhold::set_withheld(None);
     let stored: Vec<_> = world
         .facade
         .find("moqui.service.job.ServiceJob")
@@ -707,6 +715,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     assert_eq!(call["userName"], "queued-caller");
     assert_eq!(call["agentId"], "queue-agent");
     assert_eq!(call["agentRunId"], "QUEUE_RUN_1");
+    assert_eq!(call["agentWithheld"]["permissions"], serde_json::json!(["QUEUED_PERM"]));
     assert_eq!(call["parameters"]["note"], "queued-call");
     // Jobs run on their own workers, as Java's `jobWorkerPool`, so the stored call runs while the service queue
     // is still full.
@@ -738,7 +747,15 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     });
     let (user, run_origin, names) = seen.lock().unwrap().take().unwrap();
     assert_eq!(user.as_deref(), Some("queued-caller"), "runs as the caller");
-    assert_eq!(run_origin, Some(origin), "works for the caller's agent run");
+    let narrowed = crate::context::AgentOrigin {
+        withheld: Some(withheld),
+        ..origin
+    };
+    assert_eq!(
+        run_origin,
+        Some(narrowed),
+        "works for the caller's agent run, narrowed as it is"
+    );
     assert!(
         names
             .iter()

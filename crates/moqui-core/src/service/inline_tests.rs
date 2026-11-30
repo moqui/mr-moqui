@@ -78,6 +78,14 @@ const SERVICES: &str = r#"<services>
         <out-parameters><parameter name="seen"/></out-parameters>
         <actions><set field="seen" from="extra"/></actions>
     </service>
+    <service verb="inline" noun="Probe" authenticate="false">
+        <in-parameters><parameter name="id"/></in-parameters>
+        <actions>
+            <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+            <script>made.set("testId", id); made.set("testMedium", ec.user.hasPermission("PROBE_PERM") ? "Y" : "N");</script>
+            <entity-create value-field="made"/>
+        </actions>
+    </service>
     <service verb="inline" noun="NoCache" authenticate="false" no-tx-cache="true">
         <in-parameters><parameter name="id"/></in-parameters>
         <out-parameters><parameter name="found"/></out-parameters>
@@ -677,6 +685,75 @@ fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
     super::call_future("authz#Whoami", &whoami("OK2")).unwrap();
     let _authz = ctx.disable_authz();
     assert_eq!(medium(&facade, "OK2").as_deref(), Some("asyncok/asyncok"));
+}
+
+/// An agent run's narrowing (user/withhold.rs) goes with its async work: a call queued, and a future run at once, see
+/// the permission the user turned off as not held, as the run does; the caller's own call before the narrowing sees it.
+#[test]
+fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
+    let (facade, ctx) = inline_context();
+    let _entered = ctx.enter();
+    {
+        let _authz = ctx.disable_authz();
+        let create = |entity: &str, pairs: &[(&str, &str)]| {
+            let mut row = facade.make_value(entity).unwrap();
+            for (name, value) in pairs {
+                row.set(*name, Value::string(*value));
+            }
+            if pairs.iter().any(|(name, _)| *name == "fromDate") {
+                row.set(
+                    "fromDate",
+                    moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+                );
+            }
+            row.create(&facade).unwrap();
+        };
+        create(
+            "moqui.security.UserAccount",
+            &[("userId", "prober"), ("username", "prober")],
+        );
+        create(
+            "moqui.security.UserGroupMember",
+            &[("userId", "prober"), ("userGroupId", "PROBERS"), ("fromDate", "")],
+        );
+        create(
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "PROBERS"),
+                ("userPermissionId", "PROBE_PERM"),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    let probe = |id: &str| {
+        let mut params = BTreeMap::new();
+        params.insert("id".into(), Value::string(id));
+        params
+    };
+    crate::user::internal_login_user("prober").unwrap();
+    super::call_future("inline#Probe", &probe("PR0")).unwrap();
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("PROBE_RUN".to_string()),
+        withheld: None,
+    }));
+    crate::user::withhold::set_withheld(Some(std::sync::Arc::new(crate::user::withhold::Withheld {
+        permissions: ["PROBE_PERM".to_string()].into(),
+        ..Default::default()
+    })));
+    super::async_call("inline#Probe", &probe("PR1")).unwrap();
+    super::call_future("inline#Probe", &probe("PR2")).unwrap();
+    crate::user::logout().unwrap();
+    ctx.set_agent_origin(None);
+    assert_eq!(ctx.factory().run_pending(), 1);
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "PR0").as_deref(), Some("Y"));
+    assert_eq!(
+        medium(&facade, "PR1").as_deref(),
+        Some("N"),
+        "the queued call is narrowed"
+    );
+    assert_eq!(medium(&facade, "PR2").as_deref(), Some("N"), "the future is narrowed");
 }
 
 /// As Java's `callSingle` rethrows `ArtifactAuthorizationException`, an authorization failure in a service's body is an

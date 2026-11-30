@@ -63,6 +63,8 @@ fn world() -> World {
     }
 }
 
+/// Create a row of `name`. A `fromDate` field is set to an early time, and a `thruDate` to one just after it, so a
+/// row with both has ended.
 fn create(world: &World, name: &str, fields: &[(&str, &str)]) {
     let _guard = world.context.disable_authz();
     let mut value = world.facade.make_value(name).unwrap();
@@ -72,7 +74,73 @@ fn create(world: &World, name: &str, fields: &[(&str, &str)]) {
     if fields.iter().any(|(field, _)| *field == "fromDate") {
         value.set("fromDate", stamp());
     }
+    if fields.iter().any(|(field, _)| *field == "thruDate") {
+        value.set(
+            "thruDate",
+            moqui_lib::object::basic_convert(&Value::I64(2_000), "Timestamp").value,
+        );
+    }
     value.create(&world.facade).unwrap();
+}
+
+/// [`grant`] on `artifact_name` with the member's `inheritAuthz`.
+fn grant_inheritable(world: &World, id: &str, artifact_name: &str, inherit: bool) {
+    create(
+        world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", id),
+            ("artifactName", artifact_name),
+            ("artifactTypeEnumId", "AT_SERVICE"),
+            ("nameIsPattern", "N"),
+            ("inheritAuthz", if inherit { "Y" } else { "N" }),
+        ],
+    );
+    create(
+        world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", id),
+            ("userGroupId", "ALL_USERS"),
+            ("artifactGroupId", id),
+            ("authzTypeEnumId", "AUTHZT_ALLOW"),
+            ("authzActionEnumId", "AUTHZA_ALL"),
+        ],
+    );
+}
+
+/// A record of `authz_type` for `ALL_USERS` on [`SERVICE`] in the artifact group `id`, whose authorization service is
+/// `service`.
+fn grant_by_service(world: &World, id: &str, authz_type: &str, service: &str) {
+    create(
+        world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", id),
+            ("artifactName", SERVICE),
+            ("artifactTypeEnumId", "AT_SERVICE"),
+            ("nameIsPattern", "N"),
+            ("inheritAuthz", "N"),
+        ],
+    );
+    create(
+        world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", id),
+            ("userGroupId", "ALL_USERS"),
+            ("artifactGroupId", id),
+            ("authzTypeEnumId", authz_type),
+            ("authzActionEnumId", "AUTHZA_ALL"),
+            ("authzServiceName", service),
+        ],
+    );
+}
+
+fn push_named(world: &World, name: &str) -> Result<(), crate::context::Error> {
+    world
+        .context
+        .push_checked("AT_SERVICE", name, "all", Authz::Required, Tarpit::Skip, None)
 }
 
 fn stamp() -> Value {
@@ -292,7 +360,13 @@ fn logout_and_login_clear_the_narrowing() {
     push(&world).expect("the next login is not narrowed");
     set_withheld(groups(&["W_LOGOUT"]));
     session::set_user("nobody", "nobody");
-    assert!(withheld().is_none(), "a login drops the narrowing");
+    assert!(
+        withheld().is_some(),
+        "a login again as the same user keeps the narrowing"
+    );
+    assert!(push(&world).is_err(), "and its checks are narrowed again");
+    session::set_user("other", "other");
+    assert!(withheld().is_none(), "a login as another user drops the narrowing");
     set_withheld(Some(Arc::new(Withheld::default())));
     assert!(withheld().is_none(), "nothing withheld is no narrowing");
 }
@@ -498,4 +572,217 @@ fn granting_groups_names_the_allowing_groups_of_an_artifact_patterns_included() 
         .map(|group| group.artifact_group_id)
         .collect();
     assert_eq!(ids, ["G_EXACT", "G_PATTERN", "G_VIEW"]);
+}
+
+#[test]
+fn granting_groups_marks_a_group_that_grants_only_under_a_condition() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "C_PLAIN", "SOME_GROUP", SERVICE, "AUTHZT_ALLOW", false);
+    grant_by_service(&world, "C_SERVICE", "AUTHZT_ALLOW", "test.Decides#Authz");
+    create(
+        &world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", "C_FILTER"),
+            ("artifactName", SERVICE),
+            ("artifactTypeEnumId", "AT_SERVICE"),
+            ("filterMap", "[orderId:'O1']"),
+        ],
+    );
+    create(
+        &world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", "C_FILTER"),
+            ("userGroupId", "SOME_GROUP"),
+            ("artifactGroupId", "C_FILTER"),
+            ("authzTypeEnumId", "AUTHZT_ALLOW"),
+            ("authzActionEnumId", "AUTHZA_ALL"),
+        ],
+    );
+    let found: Vec<(String, bool)> = super::granting_groups("AT_SERVICE", SERVICE, "all")
+        .unwrap()
+        .into_iter()
+        .map(|group| (group.artifact_group_id, group.conditional))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("C_FILTER".to_string(), true),
+            ("C_PLAIN".to_string(), false),
+            ("C_SERVICE".to_string(), true),
+        ]
+    );
+}
+
+/// The frame's own record is not inheritable and is withheld: the frame must not fall back to the inheritable grant of
+/// the frame below and hand it on to a frame above that has no grant.
+#[test]
+fn a_withheld_record_that_is_not_inheritable_does_not_let_an_inherited_grant_through() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant_inheritable(&world, "I_PARENT", "test.Parent#Run", true);
+    grant_inheritable(&world, "I_CHILD", "test.Child#Run", false);
+    session::set_user("nobody", "nobody");
+    let walk = |world: &World| -> Result<(), crate::context::Error> {
+        push_named(world, "test.Parent#Run")?;
+        let outcome = push_named(world, "test.Child#Run").and_then(|()| {
+            let grandchild = push_named(world, "test.Grandchild#Run");
+            if grandchild.is_ok() {
+                world.context.pop().unwrap();
+            }
+            world.context.pop().unwrap();
+            grandchild
+        });
+        world.context.pop().unwrap();
+        outcome
+    };
+    assert!(walk(&world).is_err(), "the child's own grant is not handed on");
+    set_withheld(groups(&["I_CHILD"]));
+    let err = walk(&world).expect_err("withheld, the child still hands nothing on");
+    assert!(err.to_string().contains("test.Grandchild#Run"), "{err}");
+    // the child itself is still permitted through the parent's inheritable grant
+    push_named(&world, "test.Parent#Run").unwrap();
+    push_named(&world, "test.Child#Run").expect("inherited from the parent");
+    world.context.pop().unwrap();
+    world.context.pop().unwrap();
+}
+
+#[test]
+fn another_group_that_grants_the_same_artifact_still_permits() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "B_ONE", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    grant(&world, "B_TWO", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    session::set_user("nobody", "nobody");
+    set_withheld(groups(&["B_ONE"]));
+    push(&world).expect("the other group's record still grants");
+    set_withheld(groups(&["B_ONE", "B_TWO"]));
+    assert!(push(&world).is_err());
+}
+
+const AUTHZ_SERVICES: &str = r#"<services>
+    <service verb="answer" noun="Deny" authenticate="false">
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions><set field="authzTypeEnumId" value="AUTHZT_DENY"/></actions>
+    </service>
+    <service verb="answer" noun="Always" authenticate="false">
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions><set field="authzTypeEnumId" value="AUTHZT_ALWAYS"/></actions>
+    </service>
+</services>"#;
+
+fn install_authz_services(world: &World) {
+    let path = world.runtime.join("authz-services.xml");
+    std::fs::write(&path, AUTHZ_SERVICES).unwrap();
+    let _authz = world.context.disable_authz();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// A withheld group's record with an authorization service counts only when the service answers deny: an allow
+/// record whose service denies still denies.
+#[test]
+fn a_withheld_allow_whose_authorization_service_denies_still_denies() {
+    let world = world();
+    let _entered = world.context.enter();
+    install_authz_services(&world);
+    grant(&world, "S_PLAIN", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    grant_by_service(&world, "S_DENIES", "AUTHZT_ALLOW", "answer#Deny");
+    session::set_user("nobody", "nobody");
+    assert!(push(&world).is_err(), "the service answers deny");
+    set_withheld(groups(&["S_DENIES"]));
+    assert!(push(&world).is_err(), "withheld, its service's deny still counts");
+}
+
+/// ... and a withheld deny record whose service answers always-allow grants nothing.
+#[test]
+fn a_withheld_deny_whose_authorization_service_allows_grants_nothing() {
+    let world = world();
+    let _entered = world.context.enter();
+    install_authz_services(&world);
+    grant_by_service(&world, "S_ALWAYS", "AUTHZT_DENY", "answer#Always");
+    session::set_user("nobody", "nobody");
+    push(&world).expect("the service answers always-allow");
+    set_withheld(groups(&["S_ALWAYS"]));
+    let err = push(&world).expect_err("withheld, its service's always-allow grants nothing");
+    assert!(err.to_string().contains("turned off the authorization"), "{err}");
+}
+
+#[test]
+fn held_permissions_leaves_out_ended_grants_and_what_an_external_user_never_holds() {
+    let world = world();
+    let _entered = world.context.enter();
+    // an ended membership, and an ended grant through an open one
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", "E_OLD"),
+            ("userId", "inside"),
+            ("fromDate", ""),
+            ("thruDate", ""),
+        ],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "E_OLD"),
+            ("userPermissionId", "E_FROM_OLD"),
+            ("fromDate", ""),
+        ],
+    );
+    for user in ["inside", "outside"] {
+        create(
+            &world,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", "E_GROUP"), ("userId", user), ("fromDate", "")],
+        );
+    }
+    create(
+        &world,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "E_GROUP"),
+            ("userPermissionId", "E_ENDED"),
+            ("fromDate", ""),
+            ("thruDate", ""),
+        ],
+    );
+    for permission in ["E_HELD", "AgentUse"] {
+        create(
+            &world,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "E_GROUP"),
+                ("userPermissionId", permission),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "E_EXTERNAL"), ("userId", "outside"), ("fromDate", "")],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "E_EXTERNAL"),
+            ("userPermissionId", super::super::EXTERNAL_USER),
+            ("fromDate", ""),
+        ],
+    );
+    let ids = |user: &str| -> Vec<String> {
+        super::held_permissions(user)
+            .unwrap()
+            .into_iter()
+            .map(|held| held.id)
+            .collect()
+    };
+    assert_eq!(ids("inside"), ["AgentUse", "E_HELD"]);
+    assert_eq!(ids("outside"), ["E_HELD"], "an external user never holds AgentUse");
 }

@@ -1272,6 +1272,10 @@ impl ExecutionContextFactory {
 pub struct AgentOrigin {
     pub agent_id: String,
     pub run_id: Option<String>,
+    /// What the run's user turned off for agents ([`crate::user::withhold`]), carried to the run's async and queued work
+    /// so it is narrowed as the run is: filled from the session when the work is submitted, and set again on the
+    /// worker's session after its login ([`ExecutionContext::adopt_agent_origin`]).
+    pub withheld: Option<std::sync::Arc<crate::user::withhold::Withheld>>,
 }
 
 /// One thread's execution context. It is not `Send`: it stays on the thread that made it.
@@ -1348,6 +1352,17 @@ impl ExecutionContext {
 
     pub fn set_agent_origin(&self, origin: Option<AgentOrigin>) {
         *self.state.agent_origin.borrow_mut() = origin;
+    }
+
+    /// [`Self::set_agent_origin`] for work run on behalf of an agent run (an async call, tx rules, a queued job), after
+    /// the work's login: the run's narrowing ([`AgentOrigin::withheld`]) is set on this context's session too.
+    pub(crate) fn adopt_agent_origin(&self, origin: Option<AgentOrigin>) {
+        if let Some(withheld) = origin.as_ref().and_then(|origin| origin.withheld.clone()) {
+            let mut session = self.session();
+            session.authz.withheld = Some(withheld);
+            session.authz.checks = None;
+        }
+        self.set_agent_origin(origin);
     }
 
     /// The listener this context's work came over, as its host set it ([`Self::set_listener_origin`]); a served
@@ -1445,15 +1460,7 @@ impl ExecutionContext {
             } else {
                 tracing::debug!(artifact_type, name, action, "artifact authorization check refused");
             }
-            return Err(crate::user::refused(
-                artifact_type,
-                name,
-                action,
-                &permit,
-                last.as_ref(),
-                ancestor_deny,
-                &info,
-            ));
+            return Err(crate::user::denied(artifact_type, name, action, &info));
         }
         let errors = self.errors_at_push();
         let wants_user = self

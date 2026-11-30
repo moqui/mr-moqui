@@ -365,7 +365,12 @@ pub(crate) struct CallJob {
 
 /// The agent run the current context works for, carried with async work so its writes keep their origin.
 pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
-    ExecutionContext::with_current(|ec| ec.agent_origin()).flatten()
+    let origin = ExecutionContext::with_current(|ec| ec.agent_origin()).flatten()?;
+    // the run's narrowing goes with it (user/withhold.rs), so the work is narrowed as the run is
+    Some(crate::context::AgentOrigin {
+        withheld: origin.withheld.clone().or_else(crate::user::withhold::withheld),
+        ..origin
+    })
 }
 
 /// A fire-and-forget call already checked as its caller (`call::prepare_async`), with the caller it runs as.
@@ -1226,7 +1231,7 @@ fn invoke(
     if let Some(user_name) = user_name {
         crate::user::internal_login_queued_user(user_name)?;
     }
-    ctx.set_agent_origin(origin.cloned());
+    ctx.adopt_agent_origin(origin.cloned());
     // As Java's `AsyncServiceInfo`: authorization was checked as the caller before the call was queued.
     let options = super::call::CallOptions {
         disable_authz: true,
@@ -1258,7 +1263,7 @@ fn call_now(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap
         if let Some(user_name) = user_name.as_deref() {
             crate::user::internal_login_queued_user(user_name)?;
         }
-        ctx.set_agent_origin(origin);
+        ctx.adopt_agent_origin(origin);
         super::call::sync_with(name, parameters, &options)
     }));
     unwind_result(result)
@@ -1559,7 +1564,7 @@ fn run_rules(job: RulesJob, own_cleanup: bool) {
                 tracing::warn!(service = %rules.service, when = %rules.when, error = %err, "could not log in the user of tx rules");
             }
         }
-        ctx.set_agent_origin(origin);
+        ctx.adopt_agent_origin(origin);
         let outbox_id = outbox.as_ref().map(|entry| entry.id.as_str());
         super::call::run_tx_rules(&factory, &mut rules, outbox_id).map(|()| BTreeMap::new())
     })));

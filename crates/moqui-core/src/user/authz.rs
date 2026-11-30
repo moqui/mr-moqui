@@ -128,6 +128,14 @@ pub(crate) struct AuthInfo {
     pub(crate) inheritable: bool,
     pub(crate) granted: Option<bool>,
     pub(crate) aacv: Option<Arc<AuthzCheck>>,
+    /// In a session narrowed by what the user turned off for agents ([`super::withhold`]): the same frame decided
+    /// without the narrowing, asked and not used. The next frame's shadow decision chains from it, the frame is
+    /// inheritable only when both are, and its entity filters are those of both records ([`super::filter`]), so the
+    /// narrowing never widens through inheritance or row filters. None in a session that is not narrowed.
+    pub(crate) unnarrowed: Option<Box<AuthInfo>>,
+    /// On a refusal the narrowing made (the shadow decision permits): the artifact group whose record permits without
+    /// the narrowing, empty when none is named, for the refusal's text.
+    pub(crate) withheld_by: Option<String>,
 }
 
 /// What a check reads from the artifact stack: the frame below, whether a frame on the stack carries a deny, and whether
@@ -199,6 +207,8 @@ impl RegisteredAuthz {
                 inheritable: flag(frame.get("inheritable")),
                 granted: frame.get("granted").and_then(serde_json::Value::as_bool),
                 aacv: None,
+                unnarrowed: None,
+                withheld_by: None,
             }
         });
         Self {
@@ -218,11 +228,16 @@ impl AuthInfo {
             inheritable: check.inherit_authz,
             granted: Some(granted),
             aacv: Some(Arc::clone(check)),
+            unnarrowed: None,
+            withheld_by: None,
         }
     }
 
     /// Mark the frame inheritable for any action, as `setAnonymousAuthorizedAll` does.
     pub(crate) fn anonymous_all(&mut self, user_id: &str) {
+        if let Some(unnarrowed) = self.unnarrowed.as_mut() {
+            unnarrowed.anonymous_all(user_id);
+        }
         self.inheritable = true;
         self.user_id = if user_id.is_empty() {
             "_NA_".to_string()
@@ -237,6 +252,9 @@ impl AuthInfo {
 
     /// Mark the frame inheritable for view, as `setAnonymousAuthorizedView` does.
     pub(crate) fn anonymous_view(&mut self, user_id: &str) {
+        if let Some(unnarrowed) = self.unnarrowed.as_mut() {
+            unnarrowed.anonymous_view(user_id);
+        }
         self.inheritable = true;
         self.user_id = if user_id.is_empty() {
             "_NA_".to_string()
@@ -297,15 +315,7 @@ pub fn authorize(artifact_type: &str, name: &str, action: &str) -> Result<(), Er
     if permitted {
         Ok(())
     } else {
-        Err(refused(
-            artifact_type,
-            name,
-            action,
-            &permit,
-            last.as_ref(),
-            ancestor_deny,
-            &info,
-        ))
+        Err(denied(artifact_type, name, action, &info))
     }
 }
 
@@ -378,15 +388,7 @@ fn authorize_own_as(artifact_type: &str, name: &str, action: &str, is_access: bo
     if permitted {
         Ok(())
     } else {
-        Err(refused(
-            artifact_type,
-            name,
-            action,
-            &permit,
-            None,
-            ancestor_deny,
-            &info,
-        ))
+        Err(denied(artifact_type, name, action, &info))
     }
 }
 
@@ -434,69 +436,23 @@ pub(crate) struct Permit<'a> {
     pub(crate) parameters: Option<&'a BTreeMap<String, Value>>,
 }
 
-/// The refusal of a decision [`is_permitted`] made with `permit`, `last` and `ancestor_deny`, naming the user, artifact
-/// and action, and saying so when the user turned off for agents what would have permitted it.
-pub(crate) fn refused(
-    artifact_type: &str,
-    name: &str,
-    action: &str,
-    permit: &Permit<'_>,
-    last: Option<&AuthInfo>,
-    ancestor_deny: bool,
-    info: &AuthInfo,
-) -> Error {
-    let off = turned_off_for(artifact_type, name, action, permit, last, ancestor_deny);
-    denied(artifact_type, name, action, info, off.as_deref())
-}
-
-/// What the user turned off that would have permitted a refused decision: the decision again without the narrowing,
-/// asked and not used (no tarpit hit, no failure row), only when something is withheld. The artifact group's
-/// description, or its id, when the decision then permits through a record of a withheld group.
-fn turned_off_for(
-    artifact_type: &str,
-    name: &str,
-    action: &str,
-    permit: &Permit<'_>,
-    last: Option<&AuthInfo>,
-    ancestor_deny: bool,
-) -> Option<String> {
-    let withheld = super::withhold::withheld().filter(|held| !held.artifact_groups.is_empty())?;
-    let asked = Permit {
-        requires_authz: permit.requires_authz,
-        authz_disabled: permit.authz_disabled,
-        count_tarpit: false,
-        is_access: false,
-        parameters: permit.parameters,
-    };
-    let (permitted, info) = match decide(
-        artifact_type,
-        name,
-        action,
-        &asked,
-        last,
-        ancestor_deny,
-        Checks::Unnarrowed,
-    ) {
-        Ok(decided) => decided,
-        Err(err) => {
-            tracing::debug!(error = %err, "a refusal was not decided again without what the user turned off");
-            return None;
-        }
-    };
-    let group = &info.aacv.as_ref()?.artifact_group_id;
-    (permitted && withheld.artifact_groups.contains(group)).then(|| super::withhold::artifact_group_label(group))
-}
-
-fn denied(artifact_type: &str, name: &str, action: &str, info: &AuthInfo, off: Option<&str>) -> Error {
+/// The refusal of a decision [`is_permitted`] returned `info` for, naming the user, artifact and action, and saying so
+/// when the narrowing by what the user turned off for agents made it ([`AuthInfo::withheld_by`]).
+pub(crate) fn denied(artifact_type: &str, name: &str, action: &str, info: &AuthInfo) -> Error {
     let user = current_user_id().ok().flatten().unwrap_or_default();
     let user = if user.is_empty() { "[No User]".to_string() } else { user };
     let because = match &info.aacv {
         Some(_) if info.granted == Some(false) => " because of a deny record",
         _ => "",
     };
-    let off = off
-        .map(|what| format!(": {}", super::withhold::turned_off(what)))
-        .unwrap_or_default();
+    let off = match info.withheld_by.as_deref() {
+        Some("") => format!(": {}", super::withhold::turned_off("an authorization")),
+        Some(group) => format!(
+            ": {}",
+            super::withhold::turned_off(&super::withhold::artifact_group_label(group))
+        ),
+        None => String::new(),
+    };
     Error::of_kind(
         crate::context::ErrorKind::Unauthorized,
         format!("User {user} is not authorized for {artifact_type} [{name}] action {action}{because}{off}"),
@@ -519,23 +475,60 @@ pub(crate) fn is_permitted(
     last: Option<&AuthInfo>,
     ancestor_deny: bool,
 ) -> Result<(bool, AuthInfo), Error> {
-    decide(
+    let Some(withheld) = super::withhold::withheld().filter(|held| !held.artifact_groups.is_empty()) else {
+        return decide(
+            artifact_type,
+            name,
+            action,
+            permit,
+            last,
+            ancestor_deny,
+            Checks::Narrowed(None),
+        );
+    };
+    // Narrowed: the decision as the narrowing has it, and its shadow without the narrowing, asked and not used (no
+    // tarpit hit, no failure row), chained from the frame below's own shadow. Both must permit, so a withheld record
+    // never lets an inherited grant or a record with fewer filters take its place.
+    let narrowing = Checks::Narrowed(Some(&withheld.artifact_groups));
+    let (permitted, mut info) = decide(artifact_type, name, action, permit, last, ancestor_deny, narrowing)?;
+    let asked = Permit {
+        requires_authz: permit.requires_authz,
+        authz_disabled: permit.authz_disabled,
+        count_tarpit: false,
+        is_access: false,
+        parameters: permit.parameters,
+    };
+    let shadow_last = last.map(|last| last.unnarrowed.as_deref().unwrap_or(last));
+    let (shadow_permitted, mut shadow) = decide(
         artifact_type,
         name,
         action,
-        permit,
-        last,
+        &asked,
+        shadow_last,
         ancestor_deny,
-        Checks::Narrowed,
-    )
+        Checks::Unnarrowed,
+    )?;
+    shadow.unnarrowed = None;
+    shadow.withheld_by = None;
+    info.inheritable &= shadow.inheritable;
+    info.withheld_by = (!permitted && shadow_permitted).then(|| {
+        shadow
+            .aacv
+            .as_ref()
+            .map(|check| check.artifact_group_id.clone())
+            .filter(|group| withheld.artifact_groups.contains(group))
+            .unwrap_or_default()
+    });
+    info.unnarrowed = Some(Box::new(shadow));
+    Ok((permitted && shadow_permitted, info))
 }
 
 /// Which of the user's checks a decision reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Checks {
-    /// As every decision does: narrowed by what the user turned off for agents.
-    Narrowed,
-    /// Without the narrowing, only to name what a refusal came from ([`refused`]).
+enum Checks<'a> {
+    /// As every decision does: narrowed by the withheld artifact groups when the session has them.
+    Narrowed(Option<&'a std::collections::BTreeSet<String>>),
+    /// Without the narrowing: the shadow decision of a narrowed session ([`is_permitted`]).
     Unnarrowed,
 }
 
@@ -546,7 +539,7 @@ fn decide(
     permit: &Permit<'_>,
     last: Option<&AuthInfo>,
     ancestor_deny: bool,
-    which: Checks,
+    which: Checks<'_>,
 ) -> Result<(bool, AuthInfo), Error> {
     let is_entity = artifact_type == AT_ENTITY;
     let inherited = |info: &mut AuthInfo| {
@@ -600,9 +593,9 @@ fn decide(
     {
         let _guard = disable_authz_guard()?;
         let facade = entity_facade()?;
-        let checks = match which {
-            Checks::Narrowed => user_checks(&facade),
-            Checks::Unnarrowed => unnarrowed_checks(&facade),
+        let (checks, withheld) = match which {
+            Checks::Narrowed(withheld) => (user_checks(&facade), withheld),
+            Checks::Unnarrowed => (unnarrowed_checks(&facade), None),
         };
         let checks = match checks {
             Err(err) if permit.authz_disabled => {
@@ -642,6 +635,11 @@ fn decide(
                 {
                     authz_type = overridden;
                 }
+            }
+            // a withheld group's record counts only as a deny: one whose authorization service may answer either way
+            // is kept in the narrowed checks for that (user_checks)
+            if authz_type != AUTHZT_DENY && withheld.is_some_and(|groups| groups.contains(&check.artifact_group_id)) {
+                continue;
             }
             match authz_type.as_str() {
                 AUTHZT_DENY => deny = Some(Arc::clone(check)),
@@ -1031,7 +1029,8 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
 
 /// The user's checks as every decision reads them: narrowed by what the user turned off for agents, when a run set it
 /// ([`super::withhold::set_withheld`]). The narrowing drops the allow and always-allow records of a withheld artifact
-/// group and keeps every deny, so it never widens what the user may do.
+/// group and keeps every deny, so it never widens what the user may do. A withheld group's record with an
+/// authorization service is kept, since the service may answer deny; [`decide`] counts it only as a deny.
 fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
     if let Some(checks) = with_session(|session| session.authz.checks.clone()) {
         return Ok(checks);
@@ -1046,7 +1045,11 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
     let all = unnarrowed_checks(facade)?;
     let checks: Arc<[Arc<AuthzCheck>]> = all
         .iter()
-        .filter(|check| check.authz_type == AUTHZT_DENY || !withheld.artifact_groups.contains(&check.artifact_group_id))
+        .filter(|check| {
+            check.authz_type == AUTHZT_DENY
+                || !check.authz_service_name.is_empty()
+                || !withheld.artifact_groups.contains(&check.artifact_group_id)
+        })
         .cloned()
         .collect();
     with_session(|session| session.authz.checks = Some(checks.clone()));
@@ -1198,7 +1201,7 @@ fn load_tarpit_checks(facade: &EntityFacade, artifact_type: &str) -> Result<Arc<
     Ok(checks.into())
 }
 
-pub(super) fn membership_open(row: &EntityValue, now: &Value) -> bool {
+fn membership_open(row: &EntityValue, now: &Value) -> bool {
     let Some(from) = row.get("fromDate") else {
         return false;
     };

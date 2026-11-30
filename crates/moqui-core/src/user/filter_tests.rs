@@ -485,6 +485,113 @@ fn a_profile_frame_gives_its_filters_to_finds_below_whatever_else_the_user_holds
     session::reset_session();
 }
 
+/// The user holds an unfiltered and a filtered grant of the entity, and the filtered one authorizes the find. Withheld
+/// for agents (user/withhold.rs), the filtered grant's filters still apply: the narrowing only adds restrictions, so the
+/// unfiltered grant left in place does not widen the rows.
+#[test]
+fn a_withheld_filtered_grant_keeps_its_filters() {
+    session::reset_session();
+    clear_context_stack();
+    let runtime = temp_dir("filter-withheld-runtime");
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = crate::user::session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
+    };
+    let (facade, _model_dir) = product_facade();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    session::set_user("withheld-user", "withheld-user");
+    {
+        let _guard = context.disable_authz();
+        for (group, authz) in [("TEST_PLAIN", "TEST_PLAIN_AUTHZ"), ("TEST_SCOPED", "TEST_SCOPED_AUTHZ")] {
+            create(
+                &facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", group),
+                    ("artifactName", "test.product.Product"),
+                    ("artifactTypeEnumId", "AT_ENTITY"),
+                ],
+            );
+            create(
+                &facade,
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", authz),
+                    ("userGroupId", "ALL_USERS"),
+                    ("artifactGroupId", group),
+                    ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                    ("authzActionEnumId", "AUTHZA_ALL"),
+                ],
+            );
+        }
+        create(
+            &facade,
+            "moqui.security.EntityFilterSet",
+            &[("entityFilterSetId", "TEST_SCOPED_ORG")],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_SCOPED_ORG_A"),
+                ("entityFilterSetId", "TEST_SCOPED_ORG"),
+                ("entityName", "test.product.Product"),
+                ("filterMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthzFilter",
+            &[
+                ("artifactAuthzId", "TEST_SCOPED_AUTHZ"),
+                ("entityFilterSetId", "TEST_SCOPED_ORG"),
+            ],
+        );
+        for (id, owner) in [("P1", "ORG1"), ("P2", "ORG9"), ("P3", "ORG2")] {
+            create(
+                &facade,
+                "test.product.Product",
+                &[("productId", id), ("ownerPartyId", owner)],
+            );
+        }
+    }
+    context.user_context().insert(
+        "filterOrgIds".to_string(),
+        Value::List(vec![Value::string("ORG1"), Value::string("ORG2")]),
+    );
+    let ids = || -> Vec<String> {
+        let mut ids: Vec<String> = facade
+            .find("test.product.Product")
+            .unwrap()
+            .list()
+            .unwrap()
+            .values()
+            .iter()
+            .filter_map(|row| row.get("productId").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        ids.sort();
+        ids
+    };
+    // the record read last authorizes the find, as Java's: here the filtered one
+    assert_eq!(ids(), ["P1", "P3"]);
+    crate::user::withhold::set_withheld(Some(std::sync::Arc::new(crate::user::withhold::Withheld {
+        artifact_groups: ["TEST_SCOPED".to_string()].into(),
+        ..Default::default()
+    })));
+    assert_eq!(
+        ids(),
+        ["P1", "P3"],
+        "withheld, the filtered grant's filters still apply"
+    );
+    crate::user::withhold::set_withheld(None);
+
+    clear_context_stack();
+    session::reset_session();
+}
+
 /// HL-024: a cluster peer's change to the filter tables reaches this process only as a remote invalidation, or as the
 /// whole-cache clear after a LISTEN reconnect. Each moves the authorization generation, so the filter sets are read
 /// again. The generation is a process static other tests move too, so what this thread moved is counted apart.

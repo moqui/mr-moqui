@@ -749,6 +749,9 @@ fn call_json(
         if let Some(run_id) = &origin.run_id {
             root.insert("agentRunId".into(), run_id.clone().into());
         }
+        if let Some(withheld) = &origin.withheld {
+            root.insert("agentWithheld".into(), withheld_json(withheld));
+        }
     }
     if let Some(rules) = rules {
         root.insert("when".into(), rules.when.into());
@@ -758,6 +761,36 @@ fn call_json(
         root.insert("authz".into(), rules.authz.to_json());
     }
     serde_json::Value::Object(root).to_string()
+}
+
+/// The agent run's narrowing as a queued call keeps it (`agentWithheld`), read back by [`withheld_from_json`].
+fn withheld_json(withheld: &crate::user::withhold::Withheld) -> serde_json::Value {
+    serde_json::json!({
+        "permissions": withheld.permissions,
+        "artifactGroups": withheld.artifact_groups,
+        "tools": withheld.tools,
+    })
+}
+
+fn withheld_from_json(json: Option<&serde_json::Value>) -> Option<Arc<crate::user::withhold::Withheld>> {
+    let json = json?;
+    let ids = |name: &str| -> std::collections::BTreeSet<String> {
+        json.get(name)
+            .and_then(serde_json::Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let withheld = crate::user::withhold::Withheld {
+        permissions: ids("permissions"),
+        artifact_groups: ids("artifactGroups"),
+        tools: ids("tools"),
+    };
+    (!withheld.is_empty()).then(|| Arc::new(withheld))
 }
 
 /// The tx rules `rules` of a call by `user_name` in the agent run `origin`, as a queued call's JSON, which
@@ -797,6 +830,7 @@ impl QueuedCall {
             origin: field("agentId").map(|agent_id| crate::context::AgentOrigin {
                 agent_id,
                 run_id: field("agentRunId"),
+                withheld: withheld_from_json(json.get("agentWithheld")),
             }),
             rules: field("when").map(|when| QueuedRules {
                 when,
@@ -1006,7 +1040,7 @@ pub(crate) fn run_job(job: JobRun) {
             }
         }
     }
-    context.set_agent_origin(job.origin.clone());
+    context.adopt_agent_origin(job.origin.clone());
     let Some(facade) = factory.entity() else {
         return;
     };
@@ -1491,7 +1525,11 @@ fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Opt
     let user_name = take(QUEUED_USERNAME);
     let agent_id = take(QUEUED_AGENT_ID);
     let run_id = take(QUEUED_RUN_ID);
-    let origin = agent_id.map(|agent_id| crate::context::AgentOrigin { agent_id, run_id });
+    let origin = agent_id.map(|agent_id| crate::context::AgentOrigin {
+        agent_id,
+        run_id,
+        withheld: None,
+    });
     (user_name, origin)
 }
 

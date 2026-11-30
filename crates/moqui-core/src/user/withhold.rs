@@ -34,8 +34,8 @@ use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
-use super::authz::{action_enum, membership_open, pattern_matches};
-use super::login::{entity_facade, now_value};
+use super::authz::{action_enum, pattern_matches};
+use super::login::{entity_facade, now_effective_value};
 use super::session::{current_user_id, with_session};
 use crate::context::{Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue};
@@ -77,9 +77,22 @@ impl Withheld {
 }
 
 /// Narrow the logged-in user's authority on this context's session by `withheld`, or lift the narrowing with `None`.
-/// The user's cached artifact checks are dropped, so the next decision reads them narrowed. A login or logout clears
-/// the narrowing (it is part of the session's authorization cache), so it is set after the run's login.
+/// The user's cached artifact checks are dropped, so the next decision reads them narrowed.
+///
+/// - Set it after the run's login, with nothing on the artifact stack: a frame already there keeps the authorization it
+///   was decided with, which a frame above may inherit. With frames on the stack it is set anyway and an error logged.
+/// - It belongs to the session's authorization cache: a logout, a login as another user and a shared device's display
+///   account (`enter_device`) drop it; a login again as the same user keeps it.
+/// - Async and queued work of the context carries it with the agent origin ([`crate::context::AgentOrigin::withheld`]),
+///   which the run sets too.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
+    let stacked = ExecutionContext::with_current(|ec| ec.artifact_stack_frames().len()).unwrap_or(0);
+    if stacked > 0 && withheld.is_some() {
+        tracing::error!(
+            frames = stacked,
+            "the agent narrowing is set with frames on the artifact stack; they keep the authorization they had"
+        );
+    }
     with_session(|session| {
         session.authz.withheld = withheld.filter(|held| !held.is_empty());
         session.authz.checks = None;
@@ -206,29 +219,38 @@ pub struct HeldPermission {
     pub bundle: Option<PermissionBundle>,
 }
 
-/// The permissions `user_id` holds now, by the clock: open `UserGroupMember` → open `UserGroupPermission` →
-/// `UserPermission`, in id order, as [`super::user_has_permission`] reads them (a grant to `ALL_USERS` counts only with
-/// a membership row). [`NEVER_WITHHELD`] is left out, and for an external user the permissions an external user never
-/// holds. Read with authorization disabled.
+/// The permissions `user_id` holds at the effective time (`ec.user.nowTimestamp`): open `UserGroupMember` → open
+/// `UserGroupPermission` → `UserPermission`, in id order, read as [`super::user_has_permission`] reads them (both ends
+/// of a date range inclusive, a grant to `ALL_USERS` only with a membership row), so everything it counts is listed.
+/// [`NEVER_WITHHELD`] is left out, and for an external user the permissions an external user never holds. Read with
+/// authorization disabled; a group whose grants cannot be read is logged and left out.
 ///
 /// # Errors
 ///
-/// Returns an error when the memberships or grants cannot be read.
+/// Returns an error when the memberships cannot be read.
 pub fn held_permissions(user_id: &str) -> Result<Vec<HeldPermission>, Error> {
     if user_id.is_empty() {
         return Ok(Vec::new());
     }
     let external = super::is_external_user(user_id);
     without_authz(|facade| {
-        let now = now_value();
+        let now = now_effective_value();
         let mut granted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for group in member_groups(facade, user_id, &now)? {
             let grants = facade
                 .find("moqui.security.UserGroupPermission")?
                 .eq("userGroupId", Value::string(&group))
                 .use_cache(true)
-                .list()?;
-            for grant in grants.values().iter().filter(|row| membership_open(row, &now)) {
+                .list();
+            let grants = match grants {
+                Ok(grants) => grants,
+                Err(err) => {
+                    tracing::error!(error = %err, user_group_id = %group, "group permissions not read; left out");
+                    continue;
+                }
+            };
+            let open = |row: &&EntityValue| super::preference::date_open_inclusive(row, &now);
+            for grant in grants.values().iter().filter(open) {
                 let id = text(grant, "userPermissionId");
                 if id.is_empty() || NEVER_WITHHELD.contains(&id.as_str()) {
                     continue;
@@ -288,7 +310,8 @@ pub struct HeldAuthz {
 }
 
 /// The artifact groups `user_id` is authorized through now: the `ArtifactAuthz` records of `ALL_USERS` and of each
-/// group the user has an open membership in, grouped by artifact group, in id order. Read with authorization disabled.
+/// group the user has an open membership in, grouped by artifact group, in id order, as authorization reads them. Read
+/// with authorization disabled; a group whose records cannot be read is logged and left out.
 ///
 /// # Errors
 ///
@@ -302,7 +325,14 @@ pub fn held_authorizations(user_id: &str) -> Result<Vec<HeldAuthz>, Error> {
                 .find("moqui.security.ArtifactAuthz")?
                 .eq("userGroupId", Value::string(group))
                 .use_cache(true)
-                .list()?;
+                .list();
+            let rows = match rows {
+                Ok(rows) => rows,
+                Err(err) => {
+                    tracing::error!(error = %err, user_group_id = %group, "group authorizations not read; left out");
+                    continue;
+                }
+            };
             for row in rows.values() {
                 let artifact_group_id = text(row, "artifactGroupId");
                 if artifact_group_id.is_empty() {
@@ -344,19 +374,23 @@ pub fn held_authorizations(user_id: &str) -> Result<Vec<HeldAuthz>, Error> {
     })
 }
 
-/// An artifact group that would grant an artifact, with the user groups allowed on it.
+/// An artifact group that would grant an artifact, with the user groups allowed on it. `conditional` is true when it
+/// grants only under a condition: each matching member has a `filterMap` (the request's parameters decide), or each
+/// allowing record has an authorization service (the service decides for the user).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactGroupRef {
     pub artifact_group_id: String,
     pub description: String,
     pub user_groups: Vec<String>,
+    pub conditional: bool,
 }
 
 /// The artifact groups that would grant `action` on an artifact: those with a member of `artifact_type` whose name is
 /// `name` or a pattern that matches it, and an allow or always-allow record of some user group for `action` or for
-/// all, in id order. Only the artifact's own members count, not an inheritable grant of an artifact above it. What a
-/// refusal or discovery names as "what grants it"; read through the entity cache with authorization disabled. A
-/// member whose pattern does not evaluate is logged and passed over.
+/// all, in id order. Only the artifact's own members count, not an inheritable grant of an artifact above it. A group
+/// that grants only under a condition is marked [`ArtifactGroupRef::conditional`]. What a refusal or discovery names
+/// as "what grants it"; read through the entity cache with authorization disabled. A member whose pattern does not
+/// evaluate, and a group whose records cannot be read, are logged and passed over.
 ///
 /// # Errors
 ///
@@ -369,7 +403,8 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
             .eq("artifactTypeEnumId", Value::string(artifact_type))
             .use_cache(true)
             .list()?;
-        let mut candidates = BTreeSet::new();
+        // each matching group, and whether a matching member of it has no filterMap
+        let mut candidates: BTreeMap<String, bool> = BTreeMap::new();
         for member in members.values() {
             let pattern = text(member, "artifactName");
             let matches = if text(member, "nameIsPattern") == "Y" {
@@ -381,17 +416,29 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
                 pattern == name
             };
             if matches {
-                candidates.insert(text(member, "artifactGroupId"));
+                let unconditional = text(member, "filterMap").is_empty();
+                let entry = candidates.entry(text(member, "artifactGroupId")).or_insert(false);
+                *entry |= unconditional;
             }
         }
         let mut found = Vec::new();
-        for artifact_group_id in candidates.into_iter().filter(|id| !id.is_empty()) {
+        for (artifact_group_id, member_unconditional) in candidates {
+            if artifact_group_id.is_empty() {
+                continue;
+            }
             let records = facade
                 .find("moqui.security.ArtifactAuthz")?
                 .eq("artifactGroupId", Value::string(&artifact_group_id))
                 .use_cache(true)
-                .list()?;
-            let user_groups: BTreeSet<String> = records
+                .list();
+            let records = match records {
+                Ok(records) => records,
+                Err(err) => {
+                    tracing::error!(error = %err, artifact_group_id = %artifact_group_id, "artifact group records not read; left out");
+                    continue;
+                }
+            };
+            let allowing: Vec<&EntityValue> = records
                 .values()
                 .iter()
                 .filter(|row| matches!(text(row, "authzTypeEnumId").as_str(), AUTHZT_ALLOW | AUTHZT_ALWAYS))
@@ -399,12 +446,13 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
                     let record_action = text(row, "authzActionEnumId");
                     record_action == AUTHZA_ALL || record_action == action_id
                 })
-                .map(|row| text(row, "userGroupId"))
-                .filter(|group| !group.is_empty())
+                .filter(|row| !text(row, "userGroupId").is_empty())
                 .collect();
-            if user_groups.is_empty() {
+            if allowing.is_empty() {
                 continue;
             }
+            let record_unconditional = allowing.iter().any(|row| text(row, "authzServiceName").is_empty());
+            let user_groups: BTreeSet<String> = allowing.iter().map(|row| text(row, "userGroupId")).collect();
             found.push(ArtifactGroupRef {
                 description: described(
                     facade,
@@ -414,13 +462,15 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
                 ),
                 artifact_group_id,
                 user_groups: user_groups.into_iter().collect(),
+                conditional: !(member_unconditional && record_unconditional),
             });
         }
         Ok(found)
     })
 }
 
-/// The groups `user_id` has an open membership in at `now`, in id order.
+/// The groups `user_id` has a membership in at `now`, both ends inclusive as [`super::user_has_permission`] reads them,
+/// in id order.
 fn member_groups(facade: &EntityFacade, user_id: &str, now: &Value) -> Result<BTreeSet<String>, Error> {
     let rows = facade
         .find("moqui.security.UserGroupMember")?
@@ -430,7 +480,7 @@ fn member_groups(facade: &EntityFacade, user_id: &str, now: &Value) -> Result<BT
     Ok(rows
         .values()
         .iter()
-        .filter(|row| membership_open(row, now))
+        .filter(|row| super::preference::date_open_inclusive(row, now))
         .map(|row| text(row, "userGroupId"))
         .filter(|group| !group.is_empty())
         .collect())
