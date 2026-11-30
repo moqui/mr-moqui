@@ -749,35 +749,39 @@ impl<L: ScreenLink> Agent<L> {
             .iter()
             .filter(|item| tidy(self.label(item)) == wanted || item.key.to_lowercase() == wanted)
             .collect();
-        // a list's find first: filtering is a read, while a closed dialog of the same field name is most often a create
-        // nobody asked for (Username of a user list's find and of its Create User Account dialog)
-        for item in &named {
-            if let Scope::Find(list) = &item.scope {
-                if finding != Some(list.as_str()) {
-                    return Some(format!(
-                        "{text} is a find field of the list {list}; do Find to open its find, set it, then do Find to filter"
-                    ));
-                }
+        let find = named.iter().find_map(|item| match &item.scope {
+            Scope::Find(list) if finding != Some(list.as_str()) => Some(list.clone()),
+            _ => None,
+        });
+        let dialog = named.iter().find_map(|item| match &item.scope {
+            Scope::Dialog(id) if !open.contains(&id.as_str()) => {
+                let title = index.dialogs.get(id).cloned().unwrap_or_else(|| id.clone());
+                let button = index
+                    .order
+                    .iter()
+                    .find(|candidate| candidate.kind == FocusKind::Dialog && candidate.key == *id)
+                    .map(|candidate| self.label(candidate).trim_end_matches('…').trim().to_string())
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| title.clone());
+                Some((title, button))
             }
+            _ => None,
+        });
+        // a name both have is not guessed, but both are named: filtering the list is a read, while the dialog is most
+        // often a create nobody asked for (a user list's Username find and its Create User Account dialog)
+        match (find, dialog) {
+            (Some(list), Some((title, button))) => Some(format!(
+                "{text} is a find field of the list {list} (to filter: do Find, set it, then do Find) and a field of \
+                 the dialog \"{title}\", which is closed (to fill it: open it first with do \"{button}\", then set it)"
+            )),
+            (Some(list), None) => Some(format!(
+                "{text} is a find field of the list {list}; do Find to open its find, set it, then do Find to filter"
+            )),
+            (None, Some((title, button))) => Some(format!(
+                "{text} is a field of the dialog \"{title}\", which is closed; open it first with do \"{button}\", then set it"
+            )),
+            (None, None) => None,
         }
-        for item in &named {
-            if let Scope::Dialog(id) = &item.scope {
-                if !open.contains(&id.as_str()) {
-                    let title = index.dialogs.get(id).cloned().unwrap_or_else(|| id.clone());
-                    let button = index
-                        .order
-                        .iter()
-                        .find(|candidate| candidate.kind == FocusKind::Dialog && candidate.key == *id)
-                        .map(|candidate| self.label(candidate).trim_end_matches('…').trim().to_string())
-                        .filter(|label| !label.is_empty())
-                        .unwrap_or_else(|| title.clone());
-                    return Some(format!(
-                        "{text} is a field of the dialog \"{title}\", which is closed; open it first with do \"{button}\", then set it"
-                    ));
-                }
-            }
-        }
-        None
     }
 
     /// The error for a name that finds no element, with the nearest labels when some are near.

@@ -866,7 +866,7 @@ fn do_and_find_name_a_tab_by_its_title() {
 }
 
 #[test]
-fn a_name_both_a_closed_dialog_and_a_list_find_have_goes_to_the_find() {
+fn a_name_both_a_closed_dialog_and_a_list_find_have_names_both() {
     // the user list's Username find and its Create dialog's Username: filtering is what was asked
     let json = DIALOG_FIND_JSON.replace(
         r#"{ "t": "field", "id": "NewGroup.description", "name": "description", "title": "Description","#,
@@ -879,8 +879,10 @@ fn a_name_both_a_closed_dialog_and_a_list_find_have_goes_to_the_find() {
     let mut agent = Agent::open(link.clone(), "/groups", 100, 40);
     let set = agent.set_field("Group Name", "AGENT");
     assert!(
-        !set.text.contains("is a field of the dialog"),
-        "the closed create dialog was named: {}",
+        set.text
+            .contains("Group Name is a find field of the list Groups (to filter: do Find")
+            && set.text.contains("and a field of the dialog \"New Group\""),
+        "both places are named: {}",
         set.text
     );
 }
