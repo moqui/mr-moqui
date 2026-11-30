@@ -179,3 +179,30 @@ fn a_blank_service_is_refused_and_a_service_with_no_listener_audited_as_such() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `keyring-reset` is the operator's alone, names its purpose, and needs `--accept`, since it leaves the values under
+/// the lost keys unreadable; with all of those it asks a serving server (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
+    let (keeper, dir) = keeper("keyring-reset");
+    let own_user = run(
+        &keeper,
+        Access::Status,
+        1000,
+        r#"{"command":"keyring-reset","name":"field","force":true}"#,
+    );
+    assert_eq!(own_user["ok"], false);
+    assert!(own_user["error"].as_str().unwrap().contains("only status"));
+    let unnamed = run(&keeper, Access::All, 0, r#"{"command":"keyring-reset","force":true}"#);
+    assert!(unnamed["error"].as_str().unwrap().contains("name the purpose"));
+    let unaccepted = run(&keeper, Access::All, 0, r#"{"command":"keyring-reset","name":"field"}"#);
+    assert!(unaccepted["error"].as_str().unwrap().contains("--accept"));
+    let not_serving = run(
+        &keeper,
+        Access::All,
+        0,
+        r#"{"command":"keyring-reset","name":"field","force":true}"#,
+    );
+    assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
+    let _ = std::fs::remove_dir_all(dir);
+}

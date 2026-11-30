@@ -853,6 +853,11 @@ moqui operator <command> [--socket PATH]
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
     secret list              The kept secrets' names, kinds (bootstrap or value) and generations
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
+    keyring-reset PURPOSE --accept
+                             Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
+                             holds: a new active key is made and recorded in seal.json, and values written under
+                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup instead
+                             where there is one
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
@@ -1248,7 +1253,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M | rotate-root | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | keyring-reset PURPOSE --accept | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH]"
         }

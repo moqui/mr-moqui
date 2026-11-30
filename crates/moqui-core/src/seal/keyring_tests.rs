@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_vault::keys::Key32;
+use moqui_vault::rng::OsRng;
 
 use crate::seal::{file, Keeper, Mode, SealConf};
 
@@ -101,30 +103,174 @@ fn the_field_key_is_a_keyring_row_made_once_and_recorded_in_the_seal() {
     assert_eq!(field_rows(&facade).len(), 1);
 }
 
+fn put_secret(facade: &EntityFacade, id: &str, text: &str) {
+    let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+    held.set("fooId", Value::string(id));
+    held.set("secretText", Value::string(text));
+    held.create(facade).unwrap();
+}
+
+fn read_secret(facade: &EntityFacade, id: &str) -> Option<String> {
+    facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string(id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .and_then(|row| row.get("secretText").map(to_plain_string))
+}
+
 /// A writer of the database who changes a row's state or purpose gets a row that does not open, and one who drops the
-/// newest row, which seal.json names, gets a refusal, not a new key (plans/Sealed-Secrets.md §3.2).
+/// newest row, which seal.json names, gets a refusal while values written under it remain, not a new key
+/// (plans/Sealed-Secrets.md §3.2).
 #[test]
 fn a_changed_or_dropped_keyring_row_is_refused() {
     let scratch = Scratch::new();
     let keeper = opened(&scratch);
     let facade = crate::testing::open();
     install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "D1", "kept under field.1");
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
 
-    // the state changed to decrypt-only by a writer: its wrap no longer opens, so no active key opens
+    // the state changed to decrypt-only by a writer: its wrap no longer opens, so the newest that opens is older than
+    // the record
     let mut row = field_rows(&facade).get(0).unwrap().clone();
     row.set("state", Value::string(DECRYPT_ONLY));
     row.update(&facade).unwrap();
     facade.clear_field_keys();
-    let err = facade.field_keys().unwrap_err();
-    assert!(err.message().contains("no active field key"), "{err}");
-
-    // the row dropped: seal.json names generation 1, so a new key is not made in its place
-    row.delete(&facade).unwrap();
-    facade.clear_field_keys();
+    changed();
     let err = facade.field_keys().unwrap_err();
     assert!(err.message().contains("a key row was dropped"), "{err}");
+
+    // the row dropped while a value written under it remains: refused, and no key is made in its place
+    row.delete(&facade).unwrap();
+    facade.clear_field_keys();
+    changed();
+    let err = facade.field_keys().unwrap_err();
+    assert!(err.message().contains("holds encrypted values"), "{err}");
     assert!(field_rows(&facade).is_empty());
+}
+
+/// A new or cleaned database under a kept seal (`./moq clean-dev` keeps seal.json) holds no key row and no value
+/// written under one: the field key is made again and recorded, and the server goes on.
+#[test]
+fn a_clean_database_under_a_kept_seal_makes_the_field_key_again() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let first = crate::testing::open();
+    install(&first, Arc::clone(&keeper));
+    put_secret(&first, "C1", "in the first database");
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&1)
+    );
+
+    let clean = crate::testing::open();
+    install(&clean, Arc::clone(&keeper));
+    put_secret(&clean, "C2", "in the clean database");
+    assert_eq!(read_secret(&clean, "C2").as_deref(), Some("in the clean database"));
+    assert_eq!(field_rows(&clean).len(), 1);
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&1)
+    );
+}
+
+/// A row a writer of the database adds that does not open moves nothing: the active key stays, seal.json keeps its
+/// generation, and once the row goes the server still opens (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_row_that_does_not_open_does_not_move_the_record() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+
+    let mut junk = facade.make_value(ENTITY).unwrap();
+    junk.set("keyId", Value::string("field.999"));
+    junk.set("purpose", Value::string(FIELD));
+    junk.set("generation", Value::I64(999));
+    junk.set("state", Value::string(ACTIVE));
+    junk.set("wrappedKey", Value::string("AAAA"));
+    junk.create(&facade).unwrap();
+    facade.clear_field_keys();
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&1)
+    );
+
+    junk.delete(&facade).unwrap();
+    facade.clear_field_keys();
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+}
+
+/// The newest version that opens must be the active one: an older active row brought back beside a newer one that
+/// only decrypts is refused, not used to write.
+#[test]
+fn the_newest_version_that_opens_must_be_active() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+
+    let keyring = keeper.keyring().unwrap();
+    let mut newer = facade.make_value(ENTITY).unwrap();
+    newer.set("keyId", Value::string("field.2"));
+    newer.set("purpose", Value::string(FIELD));
+    newer.set("generation", Value::I64(2));
+    newer.set("state", Value::string(DECRYPT_ONLY));
+    newer.set(
+        "wrappedKey",
+        Value::string(wrap_row(
+            &keyring.key,
+            "field.2",
+            FIELD,
+            DECRYPT_ONLY,
+            2,
+            &Key32::random(&mut OsRng),
+        )),
+    );
+    newer.create(&facade).unwrap();
+    facade.clear_field_keys();
+    changed();
+    let err = facade.field_keys().unwrap_err();
+    assert!(err.message().contains("not active"), "{err}");
+}
+
+/// An operator who accepts the loss of the field keys gets a new key above every generation: values under the lost
+/// key stay unreadable, new ones are written and read, and a held refusal is not given again.
+#[test]
+fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "R1", "under the lost key");
+    for row in field_rows(&facade).iter() {
+        row.clone().delete(&facade).unwrap();
+    }
+    facade.clear_field_keys();
+    changed();
+    assert!(facade.field_keys().is_err());
+    // held: the same refusal, without reading the keyring again
+    assert!(facade
+        .field_keys()
+        .unwrap_err()
+        .message()
+        .contains("holds encrypted values"));
+
+    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.2");
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&2)
+    );
+    assert_ne!(read_secret(&facade, "R1").as_deref(), Some("under the lost key"));
+    put_secret(&facade, "R2", "under the new key");
+    assert_eq!(read_secret(&facade, "R2").as_deref(), Some("under the new key"));
 }
 
 /// Sealed, the keys are dropped and an encrypt is refused; the bundle names the keyring, and a rekey keeps it open.
