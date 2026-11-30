@@ -35,6 +35,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   editor, did-you-mean for screen paths, the reported context length, the gateway key, A2A tasks and CORS, Summarize,
   agent cards in rooms and their form questions. The design and build record is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md) (13.1 to
   13.15).
+- [Assist-Presenter.md](Assist-Presenter.md): Assist as a presenter in a call (plan, Nov 30, 2026, nothing built): a
+  server browser worker runs one Chromium per call, signed in as a presenter agent's user with the role the host picks
+  (read-only; writes go through the screen tool as the requester), shown on the stage by a call tab that captures it;
+  directed from the call's room by hosts and the people they name; the size presets; internal apps only unless a host
+  turns on the web, where a submit asks first; pause, stop and end for hosts, automatic stops and the act log; host
+  takeover; then vision, voice, unattended runs, the desktop-app browser and research on desktop and phone control; phases AP0 to AP10.
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for
@@ -85,6 +91,10 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Comms as a messaging app**
 - [Comms-Messaging2.md](Comms-Messaging2.md): what the Comms messaging plan left (plan, Nov 29, 2026, nothing built): the small follow-ups its phases named (RCS routing and receipts, reminders on Android, a held send in the background, the shell palette, missing walks), the phone's SIM texts (`sim-sms`) and the default phone app (`sim-dialer`) as one direct-download phone APK, the Android contacts sync on CardDAV, and the iMessage adapter on BlueBubbles, each to be designed first; its questions are decided in §7 (Nov 30). The checks on a real phone and with live providers are in [Testing-Needed](Testing-Needed.md#comms-on-a-phone), the rest in [Future-Plans](Future-Plans.md#comms). The built plan, phases 0 to 22, is the archived [Comms-Messaging](archive/Comms-Messaging.md).
+
+**Desktop and mobile apps**
+- [Autofill-Tools.md](Autofill-Tools.md): browsing inside the app with the Moqui tools around the page (plan, Nov 30, 2026, nothing built): web tabs in the desktop app's Chromium in every node mode, isolated from the app's pages, with the app's own chrome; vault fills checked against the site's name, one-time codes and a quick viewer under the vault's locking rules; identity, contact and card fills; a call's mini controls and push-to-talk; the tray beside the page; capture to a Knowledge page, a task or a chat; then Android by the OS's autofill and share, passkeys, and a browser extension last; phases AT0 to AT9. The release checks a browser in the app needs are in Release-Checks.
+- [Release-Checks.md](Release-Checks.md): learning of a new release without going to look (plan, Nov 30, 2026, nothing built; short, to expand before it is built): the project's scheduled watch of Chromium and CEF against the desktop app's pin, a release feed per product with a security mark, the apps' update check with a warning on web tabs when behind a security release, a server's check off by default with a check by hand, shown as System "Needs attention" readiness checks with one notification per release, and installed components checked against their git remote's version tags or a release feed; nothing installs by itself; phases RC1 to RC3.
 
 **Deployment**
 - [Mobile-Desktop-Exit-Checks.md](Mobile-Desktop-Exit-Checks.md): the hand checks on installed apps and a phone that close MD1 to MD6 of the archived [Mobile-Desktop](archive/Mobile-Desktop.md) (the node, the client, offline data, sync, the Android app), the browser terminal's and the vault's; none of the MD checks has run, and their results are recorded there.
