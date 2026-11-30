@@ -310,9 +310,11 @@ pub(crate) fn privileged_groups_of(factory: &crate::context::ExecutionContextFac
 /// by group and then user, the username empty when the account row is gone. The role report lists them
 /// (plans/Sealed-Secrets.md §3.9).
 ///
+/// A group or an account that cannot be read is logged and left out, and the rest are still listed.
+///
 /// # Errors
 ///
-/// The factory has no database, or a find fails.
+/// The factory has no database.
 pub fn privileged_members(
     factory: &crate::context::ExecutionContextFactory,
 ) -> Result<Vec<(String, String, String)>, Error> {
@@ -321,22 +323,35 @@ pub fn privileged_members(
         .ok_or_else(|| Error::new("the server has no database open"))?;
     let now = now_stamp();
     let mut found = Vec::new();
+    // A group or account that cannot be read is logged and left out; the other groups and members are still listed.
     for group_id in privileged_groups_of(factory) {
-        let members = facade
-            .find("moqui.security.UserGroupMember")?
-            .eq("userGroupId", Value::string(&group_id))
-            .list()?;
+        let members = match facade
+            .find("moqui.security.UserGroupMember")
+            .and_then(|find| find.eq("userGroupId", Value::string(&group_id)).list())
+        {
+            Ok(members) => members,
+            Err(err) => {
+                tracing::error!(error = %err, "the members of privileged group {group_id} could not be read");
+                continue;
+            }
+        };
         for member in members.values() {
             if !membership_open(member.get("fromDate"), member.get("thruDate"), &now) {
                 continue;
             }
             let user_id = row_text(member, "userId");
-            let username = facade
-                .find("moqui.security.UserAccount")?
-                .eq("userId", Value::string(&user_id))
-                .one()?
-                .map(|account| row_text(&account, "username"))
-                .unwrap_or_default();
+            let username = match facade
+                .find("moqui.security.UserAccount")
+                .and_then(|find| find.eq("userId", Value::string(&user_id)).one())
+            {
+                Ok(account) => account
+                    .map(|account| row_text(&account, "username"))
+                    .unwrap_or_default(),
+                Err(err) => {
+                    tracing::error!(error = %err, "the account of {user_id} in privileged group {group_id} could not be read");
+                    String::new()
+                }
+            };
             found.push((group_id.clone(), user_id, username));
         }
     }

@@ -844,7 +844,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@relay-host`, `mail-delivery@relay-port` | `127.0.0.1`, `10025` | On an edge node with `moqui_conf__mail_delivery__mta=postfix`, the MTA beside it that mail the local node sends is relayed to (Postfix's relay port) |
 | `mail-delivery@bounce-domain` | empty | On an edge node, the domain of the envelope sender of mail it sends out, `bounce+<item>.<tag>@` it, whose bounces the listener takes back to the message; empty sends from the message's own sender |
 | `smtp-server@internet`, `smtp-server@rspamd-url` | empty | `true` runs the SMTP listener in internet mode (port 25; `true` in `conf/edge/MoquiEdgeConf.xml`), with Rspamd's HTTP API for its spam verdict when the URL is set; its hourly limits per client address and per sender are `smtp-server` `internet-messages-per-hour` and `internet-bytes-per-hour` (1000, 1 GiB) ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-in)) |
-| `mail-delivery/dkim@key`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into `runtime/.env` the first time a server needs it), its selector, and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
+| `mail-delivery/dkim@key`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into the seal's store the first time a server needs it), its selector, and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
 | `smtp-server@arc-trusted-sealers` | empty | Domains whose passing ARC seal overrides a DMARC reject or quarantine on port 25, when the sealer recorded `dmarc=pass` for the From domain; empty for no ARC exception |
 | `mail-delivery@retry-seconds`, `mail-delivery@days` | `300`, `5` | On an edge node with the MTA in moqui, the first wait before a delivery is tried again (doubled each time, to 4 hours), and when a message not delivered goes back as a bounce |
 | `mail-delivery@mx-require-tls` | empty | On an edge node with the MTA in moqui, the recipient domains (comma-separated, `*` for every one) whose MX gets mail only over STARTTLS with a certificate valid for the host, as under an MTA-STS `enforce` policy whatever the domain publishes: an MX with no STARTTLS or a failed handshake or certificate is tried again later and the message bounces after `mail-delivery@days`, never sent in clear text. Empty: STARTTLS when offered, with any certificate, else clear text ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-out)) |
@@ -1659,7 +1659,11 @@ datasource password. Putting a secret removes a line an earlier build kept for i
 echo off, from standard input (a whole PEM piped in), or with `--file`, and is never printed: `secret list` gives names,
 kinds and generations only. A script's `System.getProperty` answers no name the store keeps. Admin's write-only fields
 (connections, OAuth providers) keep their own encrypted rows. Code reads a secret by its handle
-(`ExecutionContextFactory::secret`, `conf_env::secret`), a value cleared when dropped.
+(`ExecutionContextFactory::secret`, `conf_env::secret`), a value cleared when dropped: the chat store and channels
+media keys, the VAPID key, the DKIM key, the ACME seed, the edge link key, the cluster TLS pair, the TURN secret, the
+FCM service account, the terminal token key and `component-deploy@attestation-secret` (so one an operator puts is
+what attested deploys check) among them. A new DKIM key is made only by a running server and kept in its store, never
+in `runtime/.env`.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
 vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,

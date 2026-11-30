@@ -31,6 +31,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
+zeroize = { workspace = true }
 
 [features]
 # The file watcher that reloads changed artifacts on a dev instance; the host's devtools feature (the Maximal package,

@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
             <form-single name="ExportMasterEntity" transition="export" dynamic="true">
                 <auto-fields-entity entity-name="${aen}" include="pk" field-type="hidden"/>
                 <field name="aen"><default-field><hidden/></default-field></field>
-                <field name="filename"><default-field><text-line size="60"/></default-field></field>
+                <field name="filename"><default-field title="Name under runtime/export"><text-line size="60"/></default-field></field>
                 <field name="dependentLevels"><default-field><text-line size="2" default-value="2"/></default-field></field>
                 <field name="masterName"><default-field>
                     <drop-down allow-empty="true"><list-options list="masterNames"/></drop-down></default-field></field>

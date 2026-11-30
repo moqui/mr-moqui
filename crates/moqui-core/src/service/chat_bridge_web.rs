@@ -340,9 +340,8 @@ pub struct MediaFile {
     pub bytes: Vec<u8>,
 }
 
-pub(super) fn media_key() -> Option<String> {
-    let key = crate::context::conf_env::setting(MEDIA_KEY_PROPERTY);
-    (!key.trim().is_empty() && !key.ends_with("CHANGEME")).then_some(key)
+pub(super) fn media_key() -> Option<zeroize::Zeroizing<String>> {
+    crate::context::conf_env::secret_set(MEDIA_KEY_PROPERTY)
 }
 
 fn media_signature(key: &str, bridge_id: &str, attachment_id: &str, expiry: i64) -> Option<Vec<u8>> {

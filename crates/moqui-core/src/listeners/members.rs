@@ -453,16 +453,16 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
 ///
 /// When `cluster-member@tls-key` is not configured, or is not base64.
 pub fn signing_key() -> Result<[u8; 32], String> {
-    let text = conf_env::setting("cluster-member@tls-key");
-    if text.trim().is_empty() || text.ends_with("CHANGEME") {
-        return Err("cluster-member@tls-key is not configured".to_string());
-    }
-    let der = base64::engine::general_purpose::STANDARD
-        .decode(text.trim())
-        .map_err(|_| "cluster-member@tls-key is not base64".to_string())?;
+    let text = conf_env::secret_set("cluster-member@tls-key")
+        .ok_or_else(|| "cluster-member@tls-key is not configured".to_string())?;
+    let der = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .map_err(|_| "cluster-member@tls-key is not base64".to_string())?,
+    );
     let mut hasher = Sha256::new();
     hasher.update(SIGNING_LABEL);
-    hasher.update(&der);
+    hasher.update(der.as_slice());
     Ok(hasher.finalize().into())
 }
 

@@ -75,7 +75,7 @@ pub fn cluster_login_key() -> Result<PrivateKey, Error> {
     let der = crate::cluster_edge::cluster_key_der()?;
     let mut hasher = sha2::Sha256::new();
     hasher.update(b"moqui cluster ssh login\0");
-    hasher.update(&der);
+    hasher.update(der.as_slice());
     let seed: [u8; 32] = hasher.finalize().into();
     Ok(PrivateKey::from(
         russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed),
@@ -92,7 +92,7 @@ pub fn channel_proof_key() -> Result<Ed25519KeyPair, Error> {
     let der = crate::cluster_edge::cluster_key_der()?;
     let mut hasher = sha2::Sha256::new();
     hasher.update(b"moqui cluster ssh channel proof\0");
-    hasher.update(&der);
+    hasher.update(der.as_slice());
     let seed: [u8; 32] = hasher.finalize().into();
     Ed25519KeyPair::from_seed_unchecked(&seed)
         .map_err(|_| Error::new("the cluster channel proof key could not be made"))

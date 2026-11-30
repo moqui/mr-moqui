@@ -81,16 +81,19 @@ impl Config {
 /// JSON itself when the value starts with `{`, else the path of its file. `push/fcm@project-id` defaults to the account's
 /// `project_id`.
 pub(crate) fn config() -> Result<Option<Config>, String> {
-    let given = crate::context::conf_env::setting(ACCOUNT_PROPERTY);
+    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own, or the one the seal's store keeps
+    let Some(given) = crate::context::conf_env::secret(ACCOUNT_PROPERTY) else {
+        return Ok(None);
+    };
     let given = given.trim();
     if given.is_empty() {
         return Ok(None);
     }
-    let json = if given.starts_with('{') {
+    let json = zeroize::Zeroizing::new(if given.starts_with('{') {
         given.to_string()
     } else {
         std::fs::read_to_string(given).map_err(|err| format!("{ACCOUNT_PROPERTY} file {given} not read: {err}"))?
-    };
+    });
     let account = ServiceAccount::parse(&json)?;
     let project_id = Some(crate::context::conf_env::setting(PROJECT_PROPERTY).trim().to_string())
         .filter(|id| !id.is_empty())
@@ -112,7 +115,7 @@ pub(crate) fn config() -> Result<Option<Config>, String> {
 
 /// Whether the properties name a service account (not whether it works): for the clients' feature list.
 pub(crate) fn configured() -> bool {
-    !crate::context::conf_env::setting(ACCOUNT_PROPERTY).trim().is_empty()
+    crate::context::conf_env::secret(ACCOUNT_PROPERTY).is_some_and(|account| !account.trim().is_empty())
 }
 
 static UNSET_LOGGED: AtomicBool = AtomicBool::new(false);

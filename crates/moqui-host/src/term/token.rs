@@ -25,9 +25,8 @@ pub(crate) const SESSION_HEADER: &str = "x-moqui-terminal-session";
 pub(crate) const TOKEN_HEADER: &str = "x-moqui-terminal-token";
 
 /// The conf's token key, when it is set and not the placeholder the conf ships. Read with no context too.
-fn conf_key() -> Option<String> {
-    Some(moqui_core::context::conf_env::setting("terminal@token-key"))
-        .filter(|key| !key.is_empty() && !key.ends_with("CHANGEME"))
+fn conf_key() -> Option<zeroize::Zeroizing<String>> {
+    moqui_core::context::conf_env::secret_set("terminal@token-key")
 }
 
 /// The token of session `id` under `key`.

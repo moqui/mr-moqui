@@ -805,6 +805,27 @@ pub fn account_may_sign_in(username: &str) -> Result<bool, Error> {
         && !password_expired(&account, now))
 }
 
+/// Whether `username`'s account is open now, read only: it is known, not disabled for good or in a lock window, and not
+/// past its end date. Narrower than [`account_may_sign_in`]: for a device with a credential of its own (a SIP phone's
+/// digest), which a pending password change, an expired account password or a display account do not concern
+/// (Sealed-Secrets §3.6).
+///
+/// # Errors
+///
+/// Returns the entity facade's error.
+pub fn account_open(username: &str) -> Result<bool, Error> {
+    if username.is_empty() {
+        return Ok(false);
+    }
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(account) = find_username_cached(&facade, username)? else {
+        return Ok(false);
+    };
+    let now = now_millis();
+    Ok(!still_disabled(&account, now) && !terminated(&account, now))
+}
+
 /// Whether the account is a display account (`UserAccount.displayAccount`, shared devices): it stands for no person
 /// and nothing signs it in. Only a device credential runs as it, for one request at a time (`user/device.rs`).
 pub(crate) fn is_display_account(account: &EntityValue) -> bool {
