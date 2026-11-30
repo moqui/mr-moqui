@@ -134,13 +134,13 @@ pub(crate) use rest::openapi_document;
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use seca::run_seca_rules;
-pub use security_checks::security_checks_run;
 pub(crate) use security_checks::{
     assert_document_condition, assert_document_expression, assert_document_template,
     assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
     assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
     sealed_permissions,
 };
+pub use security_checks::{privileged_members, security_checks_run};
 pub(crate) use system_sync::receive_rest_message;
 // The test client signs with these, the same functions the server uses.
 pub use system_sync::{hmac_base64, timestamp_header, warn_untyped_remotes};

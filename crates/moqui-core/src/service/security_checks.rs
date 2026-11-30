@@ -296,6 +296,55 @@ pub(crate) fn privileged_groups() -> BTreeSet<String> {
     conf_ids("privileged-groups", "privileged-group", DEFAULT_PRIVILEGED_GROUPS)
 }
 
+/// The effective privileged groups of `factory`'s conf, as [`privileged_groups`] reads the current context's: for code
+/// with a factory and no context entered (the operator socket's surface report).
+pub(crate) fn privileged_groups_of(factory: &crate::context::ExecutionContextFactory) -> BTreeSet<String> {
+    join_ids(
+        factory.user_facade_attr("authz", "privileged-groups").as_deref(),
+        DEFAULT_PRIVILEGED_GROUPS,
+        &factory.authz_names("privileged-group"),
+    )
+}
+
+/// The open memberships of the privileged groups ([`privileged_groups_of`]): each `(userGroupId, userId, username)`,
+/// by group and then user, the username empty when the account row is gone. The role report lists them
+/// (plans/Sealed-Secrets.md §3.9).
+///
+/// # Errors
+///
+/// The factory has no database, or a find fails.
+pub fn privileged_members(
+    factory: &crate::context::ExecutionContextFactory,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let facade = factory
+        .entity()
+        .ok_or_else(|| Error::new("the server has no database open"))?;
+    let now = now_stamp();
+    let mut found = Vec::new();
+    for group_id in privileged_groups_of(factory) {
+        let members = facade
+            .find("moqui.security.UserGroupMember")?
+            .eq("userGroupId", Value::string(&group_id))
+            .list()?;
+        for member in members.values() {
+            if !membership_open(member.get("fromDate"), member.get("thruDate"), &now) {
+                continue;
+            }
+            let user_id = row_text(member, "userId");
+            let username = facade
+                .find("moqui.security.UserAccount")?
+                .eq("userId", Value::string(&user_id))
+                .one()?
+                .map(|account| row_text(&account, "username"))
+                .unwrap_or_default();
+            found.push((group_id.clone(), user_id, username));
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
 /// The effective sealed permissions, as [`privileged_groups`]: only a holder of one grants it.
 pub(crate) fn sealed_permissions() -> BTreeSet<String> {
     conf_ids("sealed-permissions", "sealed-permission", DEFAULT_SEALED_PERMISSIONS)

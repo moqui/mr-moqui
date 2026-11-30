@@ -855,7 +855,10 @@ moqui operator <command> [--socket PATH]
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
-                             on it, each on or off (surface is the same)
+                             on it, each on or off
+    surface                  The role report (plans/Sealed-Secrets.md 3.9): the build's package, features and
+                             what it leaves out, the listeners, the integrations, the key files on disk, the
+                             secrets runtime/.env still sets (names only) and the accounts in privileged groups
     listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key]
              [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] [--no-persist]
                              Turn a listener (HTTP, HTTPS, gRPC, SSH, SMTP, XMPP, SIP, \"Call media\", TURN) on or
