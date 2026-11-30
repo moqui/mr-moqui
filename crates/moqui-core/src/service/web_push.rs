@@ -135,11 +135,9 @@ pub(crate) fn endpoint_hash(endpoint: &str) -> String {
 }
 
 fn vapid() -> Result<push_crypto::Vapid, String> {
-    let seed = crate::context::conf_env::setting(KEY_PROPERTY);
-    if seed.is_empty() || seed.ends_with("CHANGEME") {
-        return Err(format!("{KEY_PROPERTY} is not set"));
-    }
-    push_crypto::Vapid::from_seed(&seed)
+    let seed =
+        crate::context::conf_env::secret_set(KEY_PROPERTY).ok_or_else(|| format!("{KEY_PROPERTY} is not set"))?;
+    push_crypto::Vapid::from_seed(seed.trim())
 }
 
 /// `get#WebPushStatus`: whether this host can push (`supported`), has its key (`configured`, with the `publicKey` a

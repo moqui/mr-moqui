@@ -79,11 +79,45 @@ fn the_gate_conf_is_read_once_and_a_conf_reload_does_not_turn_the_gate_off() {
     // whatever the reload makes of the rest of this test's conf, the gate is as it was read
     let _ = moqui_core::context::conf_reload::apply_conf(factory, &off);
     assert!(crate::deploy::require_passed_run(factory));
-    assert_eq!(super::conf(factory).secret, SECRET);
+    assert_eq!(super::conf(factory).secret.as_str(), SECRET);
     let unit = CATALOG
         .iter()
         .find(|unit| unit.name == "component-deploy")
         .expect("the conf reload knows component-deploy");
     assert!(matches!(unit.class, Class::Restart(_)), "{:?}", unit.class);
     assert!(matches!(unit.attr_class("require-passed-run"), Class::Restart(_)));
+}
+
+/// The attestation secret is read by its handle: where the conf leaves it to the store, the one `moqui operator secret
+/// put` kept in the seal's store answers (plans/Sealed-Secrets.md S4); with neither, no attested deploy is taken.
+#[test]
+fn the_attestation_secret_comes_from_the_seal_store_when_the_conf_leaves_it() {
+    use moqui_core::seal::{file, secrets, Keeper, Mode, SealConf};
+    let dir = std::env::temp_dir().join(format!("moqui-gate-secret-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = std::sync::Arc::new(Keeper::open(&file::path_in(&dir), SealConf::with_purpose("dev")).unwrap());
+    keeper.start(Mode::Unattended).unwrap();
+    let facade = moqui_core::testing::open();
+    let context = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><component-deploy attestation-secret="CHANGEME"/></moqui-conf>"#,
+    );
+    context.factory().set_entity(facade.clone());
+    context.factory().set_seal_keeper(std::sync::Arc::clone(&keeper));
+    assert!(
+        GateConf::read(context.factory()).secret.is_empty(),
+        "the placeholder takes no attested deploy"
+    );
+    secrets::write_to(
+        &keeper,
+        Some(&facade),
+        "component-deploy@attestation-secret",
+        "kept-by-the-operator",
+    )
+    .unwrap();
+    assert_eq!(
+        GateConf::read(context.factory()).secret.as_str(),
+        "kept-by-the-operator"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -51,13 +51,12 @@ fn derive_store_key(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let secret = crate::context::conf_env::setting(SECRET_PROPERTY);
-    let secret = secret.trim();
-    if secret.is_empty() || secret.ends_with("CHANGEME") {
+    let Some(secret) = crate::context::conf_env::secret_set(SECRET_PROPERTY) else {
         return Err(LibError::new(format!(
             "{SECRET_PROPERTY} is not set: no chat store key can be made"
         )));
-    }
+    };
+    let secret = secret.trim();
     let user_id = param_text(parameters, "userId");
     let device_id = param_text(parameters, "deviceId");
     if user_id.is_empty() || device_id.is_empty() {

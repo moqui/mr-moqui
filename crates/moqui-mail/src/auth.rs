@@ -195,26 +195,36 @@ pub fn enable_key_generation(env_file_path: std::path::PathBuf) {
 pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
     static KEY: Mutex<Option<Arc<DkimKey>>> = Mutex::new(None);
     let mut kept = lock(&KEY);
-    let mut text = moqui_core::context::conf_env::setting(DKIM_KEY);
-    if let Some(key) = kept.as_ref().filter(|key| key.text == text) {
+    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own key, or the one the seal's store keeps
+    let given = moqui_core::context::conf_env::secret_set(DKIM_KEY);
+    if let Some(key) = kept
+        .as_ref()
+        .filter(|key| given.as_deref().is_some_and(|text| key.text == *text))
+    {
         return Ok(Some(Arc::clone(key)));
     }
-    if text.is_empty() || text.ends_with("CHANGEME") {
-        let Some(env) = lock(env_file()).clone() else {
-            return Ok(None);
-        };
-        text = DkimKey::generate()?;
-        keep_new_key(&env, &text)?;
-        tracing::info!("Generated secret {DKIM_KEY} (RSA-2048)");
-    }
-    let key = Arc::new(DkimKey::parse(&text)?);
+    let key = match given {
+        Some(text) => DkimKey::parse(&text)?,
+        None => {
+            let Some(env) = lock(env_file()).clone() else {
+                return Ok(None);
+            };
+            let text = DkimKey::generate()?;
+            keep_new_key(&env, &text)?;
+            tracing::info!("Generated secret {DKIM_KEY} (RSA-2048)");
+            DkimKey::parse(&text)?
+        }
+    };
+    let key = Arc::new(key);
     *kept = Some(Arc::clone(&key));
     Ok(Some(key))
 }
 
-/// Keep a new key: by the running factory's conf when this thread has one or the process booted one (into its seal's
-/// store, or a test factory's `runtime/.env`, and set in its live conf), else in `env` and as a process property of the
-/// attribute's environment name, which [`moqui_core::context::conf_env::setting`] reads first.
+/// Keep a new key by the running factory of `env`'s runtime, when this thread has one or the process booted one: into
+/// its seal's store (plans/Sealed-Secrets.md S4; a test factory, which has no seal, keeps it in its `runtime/.env`).
+/// With no such factory (another server of this process, a tool) it is held in this process's memory only, as the
+/// process property of the attribute's environment name that [`moqui_core::context::conf_env::secret`] reads first:
+/// never written to `.env`.
 fn keep_new_key(env: &std::path::Path, text: &str) -> Result<(), String> {
     use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
     let factory =
@@ -229,8 +239,10 @@ fn keep_new_key(env: &std::path::Path, text: &str) -> Result<(), String> {
         .ok()
         .and_then(|path| path.env_name())
         .unwrap_or_default();
-    moqui_lib::env::update_dotenv_file(env, &[(name.clone(), text.to_string())], &[])
-        .map_err(|err| format!("a new {DKIM_KEY} was not written to {}: {err}", env.display()))?;
+    tracing::error!(
+        "The new {DKIM_KEY} is held in this process's memory only: no running server of {} to keep it in its seal",
+        env.display()
+    );
     moqui_lib::env::set_property(&name, text);
     Ok(())
 }
@@ -560,9 +572,7 @@ pub fn is_own_listener(port: u16) -> bool {
 /// so a node never sends a signature of a key it has not published.
 #[must_use]
 pub fn key_configured() -> bool {
-    let text = moqui_core::context::conf_env::setting(DKIM_KEY);
-    let text = text.trim();
-    !text.is_empty() && !text.ends_with("CHANGEME")
+    moqui_core::context::conf_env::secret_set(DKIM_KEY).is_some()
 }
 
 /// `raw` signed with the node's key when its From domain is one this node signs for (see [`signing_domain`]); as it is

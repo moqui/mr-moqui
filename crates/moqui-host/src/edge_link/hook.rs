@@ -173,7 +173,7 @@ pub(crate) fn start(
     };
     let server = match (takes_links, resolver) {
         (true, Some(resolver)) => {
-            let key = moqui_core::context::conf_env::setting(moqui_core::edge::LINK_KEY);
+            let key = moqui_core::context::conf_env::secret(moqui_core::edge::LINK_KEY).unwrap_or_default();
             match Identity::from_key(&key, "moqui-edge-link") {
                 Ok(identity) => {
                     let mut config = EdgeConfig::from_properties(&instance_id(factory));

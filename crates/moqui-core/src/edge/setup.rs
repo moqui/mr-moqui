@@ -1000,8 +1000,7 @@ fn echo_allowed(node: &str) -> bool {
 fn mta_ready() -> (bool, String) {
     let setting = crate::context::conf_env::setting;
     if setting("mail-delivery@mta") == "moqui" {
-        let key = setting("mail-delivery/dkim@key");
-        if key.is_empty() || key == "CHANGEME" {
+        if crate::context::conf_env::secret_set("mail-delivery/dkim@key").is_none() {
             return (
                 false,
                 "The edge node has no DKIM key yet (mail-delivery/dkim@key): read its offer again, which makes one"

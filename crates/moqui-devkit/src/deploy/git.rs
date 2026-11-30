@@ -713,7 +713,7 @@ pub fn verify_attestation(
 ) -> Result<moqui_git::ci::attest::Attestation, String> {
     use moqui_git::ci::attest::{self, Refusal};
     let conf = super::gate::conf(factory);
-    let attestation = match attest::verify(&conf.secret, text, signature, now, conf.max_age_millis) {
+    let attestation = match attest::verify(conf.secret.as_str(), text, signature, now, conf.max_age_millis) {
         Ok(attestation) => attestation,
         Err(refusal @ (Refusal::NoSecret | Refusal::Signature)) => {
             moqui_core::web::note_auth_failure();

@@ -306,10 +306,14 @@ pub fn instance_purpose() -> String {
 /// (`-D`) or OS environment variable of the attribute's canonical environment name, which an override sets it to
 /// over every conf file; else the current execution context's factory's running conf; else that of the server factory
 /// this process booted last; else the loaded `runtime/.env`'s value of the name (a command before any boot). Empty
-/// when not set. A secret is answered too: this is for the server's own code, never a script's
-/// (`ec.factory.getConfValue`).
+/// when not set. A secret is answered too, as a shim for the readers that still take a `String`: new code reads a secret
+/// by its handle ([`secret`], [`secret_set`]), which a development build says once per selector, and the test
+/// `a_secret_is_read_by_its_handle_or_the_site_is_listed` keeps to the listed sites (plans/Sealed-Secrets.md §3.1). This
+/// is for the server's own code, never a script's (`ec.factory.getConfValue`).
 #[must_use]
 pub fn setting(selector: &str) -> String {
+    #[cfg(debug_assertions)]
+    shim_read(selector);
     let name = AttrPath::parse(selector).ok().and_then(|path| path.env_name());
     if let Some(name) = &name {
         let given = env::get_property(name).or_else(|| std::env::var(name).ok().filter(|value| !value.is_empty()));
@@ -422,6 +426,32 @@ fn runtime_factory(env_path: &Path) -> Option<std::sync::Arc<super::ExecutionCon
     super::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .filter(|factory| same(factory))
         .or_else(|| super::ExecutionContextFactory::running().filter(|factory| same(factory)))
+}
+
+/// A development build's note, once per selector, that a secret was read as a `String` through [`setting`].
+#[cfg(debug_assertions)]
+fn shim_read(selector: &str) {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    if !selector.contains('@') || !selector_secret(selector) {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.get_or_insert_with(Default::default).insert(selector.to_string()) {
+        tracing::warn!(
+            "The secret {selector} was read as a String (conf_env::setting): read it by its handle, conf_env::secret \
+             (plans/Sealed-Secrets.md §3.1, Secret handles)"
+        );
+    }
+}
+
+/// [`secret`] when it is set: not empty and not the `CHANGEME` placeholder the conf ships. What a reader that signs or
+/// derives with the secret takes, so a placeholder is never used as a key.
+#[must_use]
+pub fn secret_set(selector: &str) -> Option<zeroize::Zeroizing<String>> {
+    secret(selector).filter(|value| {
+        let value = value.trim();
+        !value.is_empty() && !value.ends_with("CHANGEME")
+    })
 }
 
 /// The handle of the secret conf attribute `selector` (plans/Sealed-Secrets.md §3.1, Secret handles), for code with no

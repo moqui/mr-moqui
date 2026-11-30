@@ -77,7 +77,8 @@ type CoreError = moqui_core::context::Error;
 
 struct Material {
     cert: Vec<u8>,
-    key: Vec<u8>,
+    /// The private key's DER, cleared when the material is dropped (plans/Sealed-Secrets.md §3.1, Secret handles).
+    key: zeroize::Zeroizing<Vec<u8>>,
     digest: [u8; 32],
 }
 
@@ -214,7 +215,7 @@ pub(crate) fn url_host(url: &str) -> Option<(String, u16)> {
 
 /// The shared cluster key `cluster-member@tls-key`, as DER, for the SSH channel's derived login key.
 #[cfg(feature = "ssh")]
-pub(crate) fn cluster_key_der() -> Result<Vec<u8>, HostError> {
+pub(crate) fn cluster_key_der() -> Result<zeroize::Zeroizing<Vec<u8>>, HostError> {
     let material = load_material()?;
     Ok(material.key)
 }
@@ -575,19 +576,16 @@ fn load_material() -> Result<Material, HostError> {
     let cert_b64 = require_configured("cluster-member@tls-cert")?;
     let key_b64 = require_configured("cluster-member@tls-key")?;
     let cert = decode_der("cluster-member@tls-cert", &cert_b64)?;
-    let key = decode_der("cluster-member@tls-key", &key_b64)?;
+    let key = zeroize::Zeroizing::new(decode_der("cluster-member@tls-key", &key_b64)?);
     let hashed = Sha256::digest(&cert);
     let mut digest = [0_u8; 32];
     digest.copy_from_slice(&hashed);
     Ok(Material { cert, key, digest })
 }
 
-fn require_configured(name: &str) -> Result<String, HostError> {
-    let value = moqui_core::context::conf_env::setting(name);
-    if value.is_empty() || value.ends_with("CHANGEME") {
-        return Err(HostError::new(format!("{name} is not configured")));
-    }
-    Ok(value)
+/// The handle of the cluster secret `name` ([`moqui_core::context::conf_env::secret_set`]).
+fn require_configured(name: &str) -> Result<zeroize::Zeroizing<String>, HostError> {
+    moqui_core::context::conf_env::secret_set(name).ok_or_else(|| HostError::new(format!("{name} is not configured")))
 }
 
 fn decode_der(name: &str, text: &str) -> Result<Vec<u8>, HostError> {
