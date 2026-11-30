@@ -486,7 +486,87 @@ fn signing_domains(facade: &moqui_core::entity::EntityFacade) -> Result<Vec<Stri
 /// published for mail already sent until the operator removes it; `status`, the default, answers both keys' selectors
 /// and records and, for the coming key, each domain and whether DNS answers it. The keys are kept as the key is
 /// ([`keep_new_key`]); no key is returned.
+///
+/// `next` and `switch` need the sealed KEY_ROTATE and a recent sign-in, as `rotate#Key` does (`reasonCode`
+/// `reauthRequired` when the sign-in is not recent), and each one, done or refused, writes an audit row with no key.
 pub(super) fn roll_dkim_key(
+    parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    facade: &moqui_core::entity::EntityFacade,
+) -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, moqui_lib::error::Error> {
+    use moqui_lib::object::{to_plain_string, Value};
+    let action = parameters.get("action").map(to_plain_string).unwrap_or_default();
+    let action = action.trim().to_string();
+    if !matches!(action.as_str(), "next" | "switch") {
+        return roll_dkim_key_as_allowed(parameters, facade);
+    }
+    let audit = |summary: String| moqui_core::service::keys::audit_rotation(facade, DKIM_PURPOSE, &summary);
+    match moqui_core::service::keys::rotation_allowed() {
+        Err(err) => {
+            audit(format!("{action} refused: {err}"));
+            return Err(err);
+        }
+        Ok(false) => {
+            audit(format!("{action} refused: a recent sign-in is needed"));
+            return Ok(std::collections::BTreeMap::from([(
+                "reasonCode".to_string(),
+                Value::string("reauthRequired"),
+            )]));
+        }
+        Ok(true) => {}
+    }
+    let result = roll_dkim_key_as_allowed(parameters, facade);
+    match &result {
+        Ok(out) if action == "switch" => audit(format!(
+            "switch: signs under {} from now, after {}",
+            out.get("selector").map(to_plain_string).unwrap_or_default(),
+            out.get("previousSelector").map(to_plain_string).unwrap_or_default()
+        )),
+        Ok(out) => audit(format!(
+            "next: the coming key signs under {}",
+            out.get("nextSelector").map(to_plain_string).unwrap_or_default()
+        )),
+        Err(err) => audit(format!("{action} refused: {err}")),
+    }
+    result
+}
+
+/// What the Keys screen and the audit rows call a DKIM roll.
+const DKIM_PURPOSE: &str = "dkim";
+
+/// Why a switch to the coming key under `selector` is refused, if it is: a key that names no selector of its own (it
+/// would sign under the conf's selector, whose record holds the old key), no domain to check in DNS, or a domain whose
+/// DNS does not answer the new record yet. `force` passes the two DNS answers, never a key with no selector.
+fn switch_refusal(selector: &str, domains: &[String], unpublished: &[&String], force: bool) -> Option<String> {
+    if selector.is_empty() {
+        return Some(
+            "the coming DKIM key names no selector (its first line is not selector=NAME): clear \
+             mail-delivery/dkim@key-next and make it again with action next"
+                .to_string(),
+        );
+    }
+    if force {
+        return None;
+    }
+    if domains.is_empty() {
+        return Some(format!(
+            "no domain signs with DKIM here (none in mail-delivery/dkim@domains and none hosted), so DNS cannot be \
+             checked for {selector}: switch with force once its record is published"
+        ));
+    }
+    (!unpublished.is_empty()).then(|| {
+        format!(
+            "DNS does not answer the record of {selector} for {}: publish it, then switch",
+            unpublished
+                .iter()
+                .map(|domain| domain.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+/// [`roll_dkim_key`] once its guard passed (or for `status`, which needs none).
+fn roll_dkim_key_as_allowed(
     parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
     facade: &moqui_core::entity::EntityFacade,
 ) -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, moqui_lib::error::Error> {
@@ -511,6 +591,12 @@ pub(super) fn roll_dkim_key(
     match action.trim() {
         "" | "status" => {}
         "next" => {
+            if next.as_ref().is_some_and(|coming| coming.own_selector().is_none()) {
+                return Err(Error::new(
+                    "the coming DKIM key names no selector (its first line is not selector=NAME): clear \
+                     mail-delivery/dkim@key-next and make it again with action next",
+                ));
+            }
             if next.is_none() {
                 let date = jiff::Zoned::now().strftime("%Y%m%d").to_string();
                 let rolled = rolled_selector(&conf_selector(), &current_selector, &date);
@@ -531,15 +617,8 @@ pub(super) fn roll_dkim_key(
                 .iter()
                 .filter(|domain| !published(&coming_selector, domain, &coming.public).unwrap_or(false))
                 .collect();
-            if !unpublished.is_empty() && !force {
-                return Err(Error::new(format!(
-                    "DNS does not answer the record of {coming_selector} for {}: publish it, then switch",
-                    unpublished
-                        .iter()
-                        .map(|domain| domain.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )));
+            if let Some(refusal) = switch_refusal(&coming_selector, &domains, &unpublished, force) {
+                return Err(Error::new(refusal));
             }
             let text = coming.text.clone();
             factory
@@ -549,7 +628,8 @@ pub(super) fn roll_dkim_key(
                 .set_conf_value(DKIM_KEY_NEXT, None, true)
                 .map_err(|err| Error::new(format!("the coming DKIM key was not cleared: {err}")))?;
             tracing::warn!(
-                "The DKIM key was switched to the selector {coming_selector}; keep {current_selector}'s record                  published until the mail signed under it has been read"
+                "The DKIM key was switched to the selector {coming_selector}; keep {current_selector}'s record \
+                 published until the mail signed under it has been read"
             );
             return Ok(std::collections::BTreeMap::from([
                 ("selector".to_string(), Value::string(coming_selector)),

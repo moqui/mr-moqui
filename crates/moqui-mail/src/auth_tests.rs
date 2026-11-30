@@ -543,3 +543,25 @@ fn a_coming_key_is_published_only_when_dns_answers_its_key() {
         .ok();
     assert!(!published(selector, "other-check.example.com", &key.public).unwrap());
 }
+
+/// A switch to the coming DKIM key is refused when the key names no selector (even with force: it would sign under the
+/// old selector's record), when no domain signs (DNS cannot be checked) and when a domain's DNS lacks the new record;
+/// force passes the two DNS answers.
+#[test]
+fn a_switch_needs_a_selector_and_a_published_record_for_each_signing_domain() {
+    let domains = vec!["example.com".to_string(), "example.org".to_string()];
+    let none: Vec<&String> = Vec::new();
+    let lacking: Vec<&String> = vec![&domains[1]];
+    let no_selector = switch_refusal("", &domains, &none, true).unwrap();
+    assert!(no_selector.contains("names no selector"), "{no_selector}");
+    let no_domain = switch_refusal("moqui20261130", &[], &none, false).unwrap();
+    assert!(no_domain.contains("no domain signs"), "{no_domain}");
+    assert_eq!(switch_refusal("moqui20261130", &[], &none, true), None);
+    let unpublished = switch_refusal("moqui20261130", &domains, &lacking, false).unwrap();
+    assert!(
+        unpublished.contains("example.org") && !unpublished.contains("example.com,"),
+        "{unpublished}"
+    );
+    assert_eq!(switch_refusal("moqui20261130", &domains, &lacking, true), None);
+    assert_eq!(switch_refusal("moqui20261130", &domains, &none, false), None);
+}

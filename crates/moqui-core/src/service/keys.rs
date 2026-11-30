@@ -222,6 +222,24 @@ pub fn audit_rotation(facade: &EntityFacade, purpose: &str, summary: &str) {
     }
 }
 
+/// The guard of a key rotation made outside the keyring, as a DKIM roll (plans/Sealed-Secrets.md §3.11): the sealed
+/// KEY_ROTATE and a sign-in in the last five minutes, as `rotate#Key` asks. A caller that disabled authorization (a
+/// job, a setup service) answers for the rotation and passes. `Ok(false)` when a fresh sign-in is needed (the error
+/// asking for it is added).
+///
+/// # Errors
+///
+/// The caller does not hold KEY_ROTATE.
+pub fn rotation_allowed() -> Result<bool, LibError> {
+    if ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+        return Ok(true);
+    }
+    if !crate::user::has_permission(ROTATE_PERMISSION).unwrap_or(false) {
+        return Err(LibError::new(format!("{ROTATE_PERMISSION} is required")));
+    }
+    Ok(crate::service::recent_auth::require_recent_auth())
+}
+
 /// `rotate#Key`: rotate `purpose` (or `all`, every purpose the keyring holds) as `moqui operator rotate` does; with
 /// `emergency` the previous signing versions verify nothing from now on, every session ends, and `externalList` names
 /// the credentials to change at their providers. Needs the sealed KEY_ROTATE and a sign-in in the last five minutes

@@ -1713,7 +1713,10 @@ inventory in docs/security/Attack-Surface-Data.md says. The DKIM key is rolled u
 `org.moqui.mail.EmailServices.roll#DkimKey` with `action` `next` makes the coming key under the conf's selector and the
 day (`moqui20261201`) and answers its record, to publish at `<nextSelector>._domainkey.<domain>` for each domain it
 signs for; `status` says which domains DNS answers it for, and `switch` makes it the key once every one does (`force`
-switches anyway). Keep the previous selector's record published for a week or so, for mail signed before the switch.
+switches anyway, and is needed when no domain signs here, so DNS cannot be checked; a coming key that names no
+selector is never switched to). `next` and `switch` need the sealed `KEY_ROTATE` and a recent sign-in, as a rotation on
+the Keys screen does, and each, done or refused, writes an audit row. Keep the previous selector's record published
+for a week or so, for mail signed before the switch.
 
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,

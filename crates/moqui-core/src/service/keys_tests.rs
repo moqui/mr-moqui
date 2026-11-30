@@ -111,6 +111,19 @@ fn a_rotation_needs_the_sealed_permission() {
     assert!(err.message().contains(ROTATE_PERMISSION), "{err}");
 }
 
+/// A key rolled outside the keyring (a DKIM roll) needs the sealed KEY_ROTATE as `rotate#Key` does; a caller that
+/// disabled authorization (a job, a setup) answers for it.
+#[test]
+fn a_rotation_outside_the_keyring_needs_the_sealed_permission_unless_authorization_is_off() {
+    let ctx = crate::context::ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    let err = rotation_allowed().unwrap_err();
+    assert!(err.message().contains(ROTATE_PERMISSION), "{err}");
+    let _authz = ctx.disable_authz();
+    assert!(rotation_allowed().unwrap());
+}
+
 /// An emergency ends every session only when it refuses the key sessions are signed under: of all keys, or of the
 /// session key; one of a bounce tag's or a field key alone leaves them.
 #[test]
