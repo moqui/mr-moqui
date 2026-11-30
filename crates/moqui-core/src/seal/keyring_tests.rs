@@ -925,6 +925,7 @@ fn a_cluster_rotation_is_pending_until_every_live_member_loaded_it() {
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "P1", "under field.1");
     let live = ["m1".to_string(), "m2".to_string()];
+    acknowledge_version(&facade, PROTOCOL_MARK, "m2");
 
     let rotated = rotate_among(&keeper, &facade, FIELD, false, false, &live[1..]).unwrap();
     assert!(rotated.pending);
@@ -952,6 +953,58 @@ fn a_cluster_rotation_is_pending_until_every_live_member_loaded_it() {
     assert_eq!(read_secret(&facade, "P2").as_deref(), Some("under field.2"));
 }
 
+/// A signing version promoted after waiting longer than its purpose's lifetime still lets the version before it verify
+/// for a lifetime from the promotion (what that version signed while it was active stays good), and a second promotion
+/// of it does nothing: no reload, no rewrap, no second rotation event.
+#[test]
+fn a_late_promotion_keeps_the_version_before_verifying_and_a_second_one_does_nothing() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("no conf key"));
+    let first = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(first.generation(), Some(1));
+    let signed_first = first.signing_key().to_vec();
+
+    // a rotation begun a day ago, its bound on version 1 long past, still pending
+    let keyring = keeper.keyring().unwrap();
+    let begun = now_millis() - 24 * 3_600_000;
+    assert!(create_version_in(
+        &keyring.key,
+        &facade,
+        PASS_HANDLE,
+        2,
+        Some(begun),
+        Some(1),
+        true,
+        PENDING
+    )
+    .unwrap());
+    keeper.note_keyring_generation(PASS_HANDLE, 2).unwrap();
+    let read = read_versions(&keyring.key, &facade, PASS_HANDLE).unwrap();
+    let pending = read
+        .opened
+        .iter()
+        .find(|version| version.generation == 2)
+        .cloned()
+        .unwrap();
+
+    let promoted = promote(&keeper, &facade, PASS_HANDLE, &pending, &read.opened).unwrap();
+    assert_eq!(promoted, Promoted::Now(vec!["pass-handle.1".to_string()]));
+    changed();
+    forget_cached(&keeper);
+    let now = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(now.generation(), Some(2));
+    assert_eq!(
+        now.verifying_key(Some(1)),
+        Some(signed_first.as_slice()),
+        "version 1 verifies for a lifetime from the promotion"
+    );
+
+    let again = promote(&keeper, &facade, PASS_HANDLE, &pending, &read.opened).unwrap();
+    assert_eq!(again, Promoted::Not);
+}
+
 /// `--force` makes a pending rotation active without the members that have not loaded it; an emergency rotation during
 /// one is active at once and leaves the pending version only decrypting, never made active later.
 #[test]
@@ -962,6 +1015,7 @@ fn a_forced_or_emergency_rotation_does_not_wait_for_the_members() {
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "Q1", "under field.1");
     let peers = ["m2".to_string()];
+    acknowledge_version(&facade, PROTOCOL_MARK, "m2");
 
     rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
     let forced = rotate_among(&keeper, &facade, FIELD, false, true, &peers).unwrap();
@@ -985,6 +1039,31 @@ fn a_forced_or_emergency_rotation_does_not_wait_for_the_members() {
         "no pending version is left to be made active"
     );
     assert_eq!(read_secret(&facade, "Q1").as_deref(), Some("under field.1"));
+}
+
+/// A rotation that would wait is refused while a live member has not marked that its build knows a pending rotation
+/// (an older build during a rolling upgrade would refuse every keyring use and never load it); `--force`, active at
+/// once, goes ahead, and a member's heartbeat marks it.
+#[test]
+fn a_rotation_does_not_wait_on_a_member_whose_build_does_not_know_a_pending_one() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let peers = ["old-build".to_string()];
+
+    let err = rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap_err();
+    assert!(err.message().contains("old-build"), "{err}");
+    assert_eq!(state_of(&facade, "field.2"), "", "nothing was made");
+
+    let forced = rotate_among(&keeper, &facade, FIELD, false, true, &peers).unwrap();
+    assert!(!forced.pending);
+    assert_eq!(state_of(&facade, forced.key_id.as_str()), ACTIVE);
+
+    // the member's heartbeat on this build marks it; then a rotation waits for it
+    cluster_beat(&keeper, &facade, "old-build", &["old-build".to_string()]);
+    let rotated = rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
+    assert!(rotated.pending);
 }
 
 /// Another member's emergency rotation (§3.4): its notice (`keyring-reload`, as the cluster carries it) has this member

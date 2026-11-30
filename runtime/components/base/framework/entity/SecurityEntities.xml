@@ -1173,8 +1173,9 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="SecretKeyringAck" package="moqui.security" use="configuration" cache="never">
         <description>A member's load of a pending keyring version (plans/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
-            holds it, and dropped once it is active. Written and read only by the server's own code
-            (moqui_core::seal::keyring); it holds no key.</description>
+            holds it, and dropped once it is active. A row of keyId keyring-protocol.2 is a member's mark, written at each
+            heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one.
+            Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
         <field name="keyId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="ackDate" type="date-time"/>

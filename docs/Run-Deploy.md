@@ -1633,7 +1633,8 @@ compromise. A cluster member unseals on its own with its own `seal.json`; a new 
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
 **`rotate-root` on a cluster.** Every member's `seal.json` holds the same root key, each wrapped under its own method,
-so `rotate-root` is refused on a member while the cluster has other live members (it names them). To rotate a
+so `rotate-root` is refused on a member while the cluster has other live members (it names them), and also when it
+cannot tell: while the server does not serve yet, or when the members cannot be read (`--force` goes on). To rotate a
 cluster's root: run `rotate-root` on one member with the others stopped (or `rotate-root --force` on it, which rotates
 its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
 (`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live
@@ -1709,7 +1710,12 @@ ten minutes each heartbeat names the members that have not loaded it, and the Ke
 rotate PURPOSE --force` makes it active without them (a member that has not loaded it reads the keyring at its next
 heartbeat, and writes under the version before until then, which every member still decrypts). An emergency rotation
 does not wait: it is active at once, and every member takes the notice at once and stops verifying the refused
-version; a member that missed the notice reads the keyring at its next heartbeat or at a cluster recovery. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
+version; a member that missed the notice reads the keyring at its next heartbeat or at a cluster recovery. A version
+made active after waiting lets the one before verify for the purpose's lifetime from then, so what the one before
+signed while it was active stays good. **Every member must run this build before a rotation:** a member on an earlier
+build refuses every keyring use while a version is pending and never loads it, so a rotation that would wait is refused
+while a live member has not marked at its heartbeat that its build knows a pending rotation (it names the members);
+upgrade them first, or `--force`, which makes the new version active at once. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
 `entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
 `xmpp-server/upload@secret`), and with a keyring those still verify or decrypt what was signed or written under them
 before it, while the purpose's first version does.
