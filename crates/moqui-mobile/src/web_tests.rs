@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     allowed_url, answer_body, client, header_allowed, header_on_hop, host_allowed, host_entry, host_list, method,
-    request, text_type, time_left, Slots, HOSTS_MAX,
+    request, send_error, send_error_text, text_type, time_left, Slots, HOSTS_MAX,
 };
 
 fn list(hosts: &[&str]) -> Vec<String> {
@@ -199,4 +199,97 @@ fn a_request_off_the_list_is_refused_before_it_goes() {
     assert!(err.contains("not on the list"), "{err}");
     let err = request("GET", "https://api.example.com/", &[], None, &[]).unwrap_err();
     assert!(err.contains("allows no hosts"), "{err}");
+}
+
+#[test]
+fn a_failed_send_names_its_cause_and_the_host() {
+    use std::io::ErrorKind;
+    let say = |timeout, connect, causes: &[&str], kind| {
+        let causes: Vec<String> = causes.iter().map(|c| c.to_string()).collect();
+        send_error_text(timeout, connect, &causes, kind, "www.youtube.com")
+    };
+    assert_eq!(say(true, false, &[], None), "No answer from www.youtube.com in time");
+    let dns = say(
+        false,
+        true,
+        &[
+            "client error (Connect)",
+            "dns error",
+            "failed to lookup address information: No address associated with hostname",
+        ],
+        None,
+    );
+    assert!(dns.starts_with("No DNS answer for www.youtube.com"), "{dns}");
+    assert!(
+        dns.ends_with("(failed to lookup address information: No address associated with hostname)"),
+        "{dns}"
+    );
+    let local = say(
+        false,
+        true,
+        &[
+            "dns error",
+            "www.youtube.com is an internal address and is not allowed here",
+        ],
+        None,
+    );
+    assert!(
+        local.starts_with("The DNS answer for www.youtube.com is a local address"),
+        "{local}"
+    );
+    let refused = say(
+        false,
+        true,
+        &["tcp connect error", "Connection refused (os error 111)"],
+        Some(ErrorKind::ConnectionRefused),
+    );
+    assert!(
+        refused.starts_with("www.youtube.com refused the connection"),
+        "{refused}"
+    );
+    let cut = say(false, false, &["connection reset"], Some(ErrorKind::ConnectionReset));
+    assert!(cut.starts_with("The connection to www.youtube.com was cut"), "{cut}");
+    let route = say(
+        false,
+        true,
+        &["tcp connect error", "Network is unreachable (os error 101)"],
+        Some(ErrorKind::NetworkUnreachable),
+    );
+    assert!(route.starts_with("No route to www.youtube.com"), "{route}");
+    let tls = say(false, true, &["invalid peer certificate: UnknownIssuer"], None);
+    assert!(
+        tls.starts_with("The secure connection to www.youtube.com failed"),
+        "{tls}"
+    );
+    assert_eq!(say(false, false, &[], None), "The request to www.youtube.com failed");
+    // none of them reads as a video the page may not play (the plugin's words for one)
+    for text in [dns, local, refused, cut, route, tls] {
+        let lower = text.to_ascii_lowercase();
+        for word in [
+            "private",
+            "members",
+            "purchase",
+            "rent",
+            "paid",
+            "removed",
+            "terminated",
+            "copyright",
+        ] {
+            assert!(!lower.contains(word), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_real_refused_connection_says_so() {
+    // a port nothing listens on, on this machine; a plain client (the shared one refuses a local address)
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let err = reqwest::blocking::Client::new()
+        .get(format!("http://127.0.0.1:{port}/"))
+        .send()
+        .unwrap_err();
+    let text = send_error(&err, "127.0.0.1");
+    assert!(text.starts_with("127.0.0.1 refused the connection ("), "{text}");
 }
