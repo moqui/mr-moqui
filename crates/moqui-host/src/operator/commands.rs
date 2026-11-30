@@ -13,7 +13,7 @@
  */
 
 //! The operator socket's commands (plans/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
-//! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `keyring-reset` (S1),
+//! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
 //! and `listeners` and
 //! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with `command`
@@ -40,8 +40,10 @@ struct Request {
     share: Option<Zeroizing<String>>,
     recovery: bool,
     take_shares: bool,
-    /// `secret put --force`: replace the crypt pass.
+    /// `secret put --force`: replace the crypt pass; `keyring-reset --accept`.
     force: bool,
+    /// `rotate --emergency`: previous signing keys verify nothing from now on.
+    emergency: bool,
     /// The recovery shares of `rekey` and `rotate-root`.
     shares: Vec<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
@@ -104,6 +106,7 @@ impl Request {
             recovery: value["recovery"] == Value::Bool(true),
             take_shares: value["take_shares"] == Value::Bool(true),
             force: value["force"] == Value::Bool(true),
+            emergency: value["emergency"] == Value::Bool(true),
             shares,
             bundle,
             name,
@@ -271,6 +274,26 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "rotate" => {
+            let purpose = request
+                .name
+                .filter(|purpose| !purpose.trim().is_empty())
+                .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
+            let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
+            let emergency = request.emergency;
+            if purpose.trim() == "all" {
+                let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
+                let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
+                // answered whole, so the client names each purpose rotated and each one that failed
+                return Ok(json!({
+                    "ok": true,
+                    "rotated": done.into_iter().filter_map(Result::ok).collect::<Vec<_>>(),
+                    "failed": failed.into_iter().filter_map(Result::err).collect::<Vec<_>>(),
+                }));
+            }
+            let rotated = moqui_core::seal::keyring::rotate(keeper, &facade, purpose.trim(), emergency)?;
+            Ok(json!({"ok": true, "rotated": [rotated]}))
+        }
         "keyring-reset" => {
             let purpose = request
                 .name

@@ -163,6 +163,53 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["rotate", purpose, options @ ..] => {
+            let emergency = options.contains(&"--emergency");
+            if options.iter().any(|option| *option != "--emergency") {
+                return Err(crate::usage::command_usage("operator"));
+            }
+            let answer = call(
+                &socket,
+                json!({"command": "rotate", "name": purpose, "emergency": emergency}),
+            )?;
+            for rotated in answer["rotated"].as_array().into_iter().flatten() {
+                let previous: Vec<&str> = rotated["previous"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                println!(
+                    "{}: {} is active{}{}",
+                    rotated["purpose"].as_str().unwrap_or_default(),
+                    rotated["keyId"].as_str().unwrap_or_default(),
+                    if previous.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; before it: {}", previous.join(", "))
+                    },
+                    if rotated["rewrapStarted"] == Value::Bool(true) {
+                        "; the rewrap started"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let failed: Vec<&str> = answer["failed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            for failure in &failed {
+                eprintln!("Not rotated: {failure}");
+            }
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::new("some purposes were not rotated"))
+            }
+        }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");
             if options.iter().any(|option| *option != "--accept") {

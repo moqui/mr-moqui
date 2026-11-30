@@ -230,6 +230,7 @@ fn the_newest_version_that_opens_must_be_active() {
             FIELD,
             DECRYPT_ONLY,
             2,
+            None,
             &Key32::random(&mut OsRng),
         )),
     );
@@ -287,4 +288,143 @@ fn sealed_keys_are_dropped_and_the_bundle_names_the_keyring() {
     keeper.seal();
     let err = facade.field_keys().unwrap_err();
     assert!(err.message().contains("sealed"), "{err}");
+}
+
+/// A rotation of the field key (S2, §3.11): a new version above, active at once and recorded in seal.json; the version
+/// before only decrypts, so a value written under it still reads, and the next value is written under the new one.
+#[test]
+fn a_rotated_field_key_writes_under_the_new_version_and_reads_the_old() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "F1", "under field.1");
+
+    let rotated = rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(rotated.key_id, "field.2");
+    assert_eq!(rotated.previous, vec!["field.1".to_string()]);
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&2)
+    );
+    let states: Vec<(String, String)> = field_rows(&facade)
+        .iter()
+        .map(|row| {
+            (
+                to_plain_string(row.get("keyId").unwrap()),
+                to_plain_string(row.get("state").unwrap()),
+            )
+        })
+        .collect();
+    assert!(states.contains(&("field.1".into(), DECRYPT_ONLY.into())), "{states:?}");
+    assert!(states.contains(&("field.2".into(), ACTIVE.into())), "{states:?}");
+
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+    assert_eq!(read_secret(&facade, "F1").as_deref(), Some("under field.1"));
+    put_secret(&facade, "F2", "under field.2");
+    assert_eq!(read_secret(&facade, "F2").as_deref(), Some("under field.2"));
+}
+
+/// A signing purpose's keys (S2): signed under the active version with its generation; after a rotation the version
+/// before still verifies for the purpose's lifetime, and after an emergency rotation it verifies nothing. A key from
+/// before the keyring (`legacy`) verifies while the first version does.
+#[test]
+fn a_rotated_signing_key_verifies_until_its_lifetime_and_not_after_an_emergency() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Ok(zeroize::Zeroizing::new(vec![9_u8; 32]));
+    let first = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(first.generation(), Some(1));
+    assert!(
+        first.verifying_key(None).is_some(),
+        "the key from before the keyring verifies"
+    );
+    let signed_first = first.signing_key().to_vec();
+
+    rotate(&keeper, &facade, SESSION, false).unwrap();
+    let second = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(second.generation(), Some(2));
+    assert_ne!(second.signing_key(), signed_first.as_slice());
+    assert_eq!(second.verifying_key(Some(1)), Some(signed_first.as_slice()));
+    assert!(second.verifying_key(None).is_some());
+
+    rotate(&keeper, &facade, SESSION, true).unwrap();
+    let third = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(third.generation(), Some(3));
+    assert!(third.verifying_key(Some(1)).is_none());
+    assert!(third.verifying_key(Some(2)).is_none());
+    assert!(
+        third.verifying_key(None).is_none(),
+        "nothing from before the keyring after an emergency"
+    );
+}
+
+/// Two rotations in a row keep the first version verifying for its lifetime (a session made before both stays good).
+#[test]
+fn two_rotations_in_a_row_keep_the_first_version_verifying() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("no conf key"));
+    let first = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    let key = first.signing_key().to_vec();
+    rotate(&keeper, &facade, PASS_HANDLE, false).unwrap();
+    rotate(&keeper, &facade, PASS_HANDLE, false).unwrap();
+    let now = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(now.generation(), Some(3));
+    assert_eq!(now.verifying_key(Some(1)), Some(key.as_slice()));
+}
+
+/// A purpose the keyring does not know is refused; `rotate all` rotates each purpose the database holds and no other.
+#[test]
+fn rotate_all_rotates_each_purpose_held_and_an_unknown_one_is_refused() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    assert!(rotate(&keeper, &facade, "nonesuch", false)
+        .unwrap_err()
+        .message()
+        .contains("no purpose"));
+    facade.field_keys().unwrap();
+    signing_keys_of(&keeper, &facade, SESSION, "label", || Err(Error::new("none"))).unwrap();
+    let rotated: Vec<String> = rotate_all(&keeper, &facade, false)
+        .unwrap()
+        .into_iter()
+        .map(|done| done.unwrap().key_id)
+        .collect();
+    assert_eq!(rotated, vec!["field.2".to_string(), "session.2".to_string()]);
+    let inventory = inventory(&facade).unwrap();
+    assert_eq!(inventory.len(), 4);
+    assert!(inventory.iter().all(|row| row.get("wrappedKey").is_none()));
+}
+
+/// A writer of the database who pushes a signing version's verify time on does not keep it verifying: the time is in
+/// its wrap's associated data, so the row no longer opens.
+#[test]
+fn a_verify_time_changed_in_the_database_does_not_open() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    rotate(&keeper, &facade, SESSION, false).unwrap();
+    assert!(signing_keys_of(&keeper, &facade, SESSION, "label", legacy)
+        .unwrap()
+        .verifying_key(Some(1))
+        .is_some());
+    let mut row = facade
+        .find(ENTITY)
+        .unwrap()
+        .eq("keyId", Value::string("session.1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    row.set("verifyUntilMillis", Value::I64(i64::MAX));
+    row.update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert!(keys.verifying_key(Some(1)).is_none());
 }
