@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     allowed_url, answer_body, client, header_allowed, header_on_hop, host_allowed, host_entry, host_list, method,
-    request, send_error, send_error_text, text_type, time_left, Slots, HOSTS_MAX,
+    read_error, read_error_text, request, send_error, send_error_text, text_type, time_left, Slots, HOSTS_MAX,
 };
 
 fn list(hosts: &[&str]) -> Vec<String> {
@@ -292,4 +292,47 @@ fn a_real_refused_connection_says_so() {
         .unwrap_err();
     let text = send_error(&err, "127.0.0.1");
     assert!(text.starts_with("127.0.0.1 refused the connection ("), "{text}");
+}
+
+#[test]
+fn a_body_that_stops_part_way_says_so() {
+    use std::io::ErrorKind;
+    let cut = read_error_text(
+        false,
+        &["connection reset".to_string()],
+        Some(ErrorKind::ConnectionReset),
+        "cdn.example.com",
+    );
+    assert!(cut.starts_with("The connection to cdn.example.com was cut"), "{cut}");
+    assert_eq!(
+        read_error_text(false, &[], None, "cdn.example.com"),
+        "The answer from cdn.example.com stopped part way"
+    );
+    assert!(read_error_text(true, &[], None, "cdn.example.com").starts_with("No answer from cdn.example.com in time"));
+}
+
+#[test]
+fn a_real_answer_cut_after_its_headers_says_so() {
+    use std::io::{Read as _, Write as _};
+    // a server on this machine that promises 100 bytes, sends 5 and closes; a plain client, as above
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\r\nhello")
+            .unwrap();
+    });
+    let mut response = reqwest::blocking::Client::new()
+        .get(format!("http://127.0.0.1:{port}/"))
+        .send()
+        .unwrap();
+    server.join().unwrap();
+    let mut bytes = Vec::new();
+    let err = response.read_to_end(&mut bytes).unwrap_err();
+    let text = read_error(&err, "127.0.0.1");
+    assert!(!text.contains("error decoding response body"), "{text}");
+    assert!(text.starts_with("The connection to 127.0.0.1 was cut ("), "{text}");
 }

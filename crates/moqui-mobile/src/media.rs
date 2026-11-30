@@ -346,7 +346,7 @@ fn relay_fetch(mut url: Url, allowed: &[String], range: Range) -> Result<Respons
         response
             .take(limit + 1)
             .read_to_end(&mut bytes)
-            .map_err(|err| format!("The answer was not read: {err}"))?;
+            .map_err(|err| crate::web::read_error(&err, url.host_str().unwrap_or_default()))?;
         // a host that sends the whole file for a range: too much to hand on as it is
         if status == reqwest::StatusCode::OK && bytes.len() as u64 > limit {
             return Err("The host does not answer ranges".to_string());
