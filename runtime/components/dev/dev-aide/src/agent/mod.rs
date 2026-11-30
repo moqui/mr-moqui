@@ -182,29 +182,63 @@ pub(crate) fn location_of(context: &Context, path: &Path) -> Option<String> {
     })
 }
 
-/// A tool's answer as compact JSON for the model.
-/// Where an extension goes, for an answer about artifacts: the site components of Settings (`siteComponents`, the
-/// first the default), so the model names the site component without asking the user; with none, `siteNote` says how
-/// the user makes one.
-pub(crate) fn add_sites(context: &Context, out: &mut serde_json::Map<String, Json>) {
-    let sites = &context.settings.site_components;
-    out.insert("siteComponents".to_string(), serde_json::json!(sites));
-    if sites.is_empty() {
-        out.insert("siteNote".to_string(), Json::String(NO_SITE.to_string()));
+/// The names of the loaded components.
+pub(crate) fn loaded_names(context: &Context) -> Vec<String> {
+    context
+        .factory
+        .components()
+        .iter()
+        .map(|info| info.name.clone())
+        .collect()
+}
+
+/// Where an extension goes, for an answer about artifacts: of the site components of Settings (`sites`), those that
+/// are `loaded` (`siteComponents`, the first the default), so the model names the site component without asking the
+/// user; when none is, or one Settings names is not loaded, `siteNote` says so and what the user does.
+pub(crate) fn sites_into(sites: &[String], loaded: &[String], out: &mut serde_json::Map<String, Json>) {
+    let (usable, missing) = split_sites(sites, loaded);
+    out.insert("siteComponents".to_string(), serde_json::json!(usable));
+    if let Some(note) = site_note(&usable, &missing) {
+        out.insert("siteNote".to_string(), Json::String(note));
+    }
+}
+
+/// The site components that are loaded, and those Settings names that are not.
+fn split_sites(sites: &[String], loaded: &[String]) -> (Vec<String>, Vec<String>) {
+    sites.iter().cloned().partition(|site| loaded.contains(site))
+}
+
+/// What the model tells the user when there is no loaded site component, or one Settings names is not loaded (an
+/// extension written there would not load, and naming it again only fails again).
+fn site_note(usable: &[String], missing: &[String]) -> Option<String> {
+    match (usable.is_empty(), missing.is_empty()) {
+        (true, true) => Some(NO_SITE.to_string()),
+        (_, false) => Some(format!(
+            "Settings names {} as a site component, which is not loaded: the user creates it in Home or loads it.",
+            missing.join(", ")
+        )),
+        (false, true) => None,
     }
 }
 
 /// What the model tells the user when the instance has no site component.
 const NO_SITE: &str = "No site component is set: the user names one in Settings or creates one in Home.";
 
-/// The site components, as a hint of an answer that named a component that is not there.
+/// The site components, as a hint of an answer that named a component that is not there: only loaded ones.
 fn site_hint(context: &Context) -> String {
-    match context.settings.site_components.as_slice() {
-        [] => NO_SITE.to_string(),
-        sites => format!("The site component is {}: an extension goes there.", sites.join(", ")),
-    }
+    site_hint_of(&context.settings.site_components, &loaded_names(context))
 }
 
+/// [`site_hint`] of the site components `sites` with the components `loaded`.
+fn site_hint_of(sites: &[String], loaded: &[String]) -> String {
+    let (usable, missing) = split_sites(sites, loaded);
+    if usable.is_empty() {
+        return site_note(&usable, &missing).unwrap_or_default();
+    }
+    format!("The site component is {}: an extension goes there.", usable.join(", "))
+}
+
+/// A tool's answer as compact JSON for the model.
 pub(crate) fn json(value: &Json) -> ToolOutcome {
     ToolOutcome::text(serde_json::to_string(value).unwrap_or_default())
 }
@@ -244,5 +278,43 @@ mod tests {
             "{} characters, over {cap}",
             section.chars().count()
         );
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_string()).collect()
+    }
+
+    /// An artifact answer names the loaded site components, and says so when there is none or one is not loaded.
+    #[test]
+    fn an_answer_names_the_loaded_site_components() {
+        let loaded = names(&["framework", "tools", "example"]);
+        let mut out = serde_json::Map::new();
+        super::sites_into(&names(&["example"]), &loaded, &mut out);
+        assert_eq!(out["siteComponents"], serde_json::json!(["example"]));
+        assert!(!out.contains_key("siteNote"));
+
+        let mut out = serde_json::Map::new();
+        super::sites_into(&[], &loaded, &mut out);
+        assert_eq!(out["siteComponents"], serde_json::json!([]));
+        assert!(out["siteNote"].as_str().unwrap().contains("Settings"), "{out:?}");
+
+        let mut out = serde_json::Map::new();
+        super::sites_into(&names(&["my-site", "example"]), &loaded, &mut out);
+        assert_eq!(out["siteComponents"], serde_json::json!(["example"]));
+        assert!(out["siteNote"].as_str().unwrap().contains("my-site"), "{out:?}");
+    }
+
+    /// A component that is not there answers with the loaded site component, never one Settings names that is not
+    /// loaded (the model would name it again and fail again).
+    #[test]
+    fn the_hint_names_only_a_loaded_site_component() {
+        let loaded = names(&["framework", "example"]);
+        assert_eq!(
+            super::site_hint_of(&names(&["example"]), &loaded),
+            "The site component is example: an extension goes there."
+        );
+        let hint = super::site_hint_of(&names(&["my-site"]), &loaded);
+        assert!(hint.contains("my-site") && hint.contains("not loaded"), "{hint}");
+        assert!(super::site_hint_of(&[], &loaded).contains("No site component"));
     }
 }

@@ -17,11 +17,12 @@ const TEST_DIR = "component://example/test"
 
 const ref = (location) => ec.resource.getLocationReference(location)
 const kept = {}
-// keep a file's text (or that it was not there) to put it back after the task
+// keep a file's text (or that it was not there) to put it back after the task; a file never kept is left alone
 const keep = (location) => { const file = ref(location); kept[location] = file.getExists() ? file.getText() : null }
 const restore = (location) => {
+    if (!(location in kept)) return
     const file = ref(location)
-    if (kept[location] === null || kept[location] === undefined) { if (file.getExists()) file.delete() }
+    if (kept[location] === null) { if (file.getExists()) file.delete() }
     else file.putText(kept[location])
 }
 const setting = (name, value) => {
@@ -44,20 +45,49 @@ const reindex = () => {
     finally { ec.message.clearErrors(); logout() }
 }
 const textOf = (location) => (ref(location).getExists() ? ref(location).getText() : "")
-// the files of a directory whose names end with `suffix`, by location
-const filesIn = (dir, suffix) => (ref(dir).getDirectoryEntries() || []).map((entry) => `${dir}/${entry.getFileName()}`)
-    .filter((location) => location.endsWith(suffix))
-// keep a directory's files of a kind, to put back after the task the ones it changed and remove the ones it added: a
-// request names no file, so the agent may add to a file there or write a new one
-const keptDirs = {}
-const keepDir = (dir, suffix) => { keptDirs[dir] = filesIn(dir, suffix); keptDirs[dir].forEach(keep) }
-const restoreDir = (dir, suffix) => {
-    (keptDirs[dir] || []).forEach(restore)
-    filesIn(dir, suffix).filter((location) => !(keptDirs[dir] || []).includes(location)).forEach((location) => ref(location).delete())
+// the files under a directory, its subdirectories' too, by location
+const filesUnder = (dir) => {
+    const found = []
+    const walk = (at) => (ref(at).getDirectoryEntries() || []).forEach((entry) => {
+        const location = `${at}/${entry.getFileName()}`
+        if (entry.isDirectory()) walk(location)
+        else found.push(location)
+    })
+    walk(dir)
+    return found
 }
-// the files a run's accepted change sets wrote
-const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" && !call.error)
-    .flatMap((call) => ((call.arguments || {}).files || []).map((file) => String(file.file || "")))
+// keep a directory's files, so the files a task writes there (the request names none: it may add to one or write a new
+// one) are put back after it; the list is whole before any of it is kept
+const keptDirs = []
+const keepDir = (dir) => { const files = filesUnder(dir); files.forEach(keep); keptDirs.push(dir) }
+// a file a change set names, as a location of the site component: component://, a root's id and path, or a path
+const siteLocation = (named) => {
+    const name = String(named || "")
+    const prefixed = name.match(/^component:\/\/([^/]+)\/(.+)$/) || name.match(/^([^:/]+):(?!\/)(.+)$/)
+    if (prefixed) return prefixed[1] == SITE ? `component://${SITE}/${prefixed[2].replace(/^\/+/, "")}` : null
+    const at = name.indexOf(`/${SITE}/`)
+    return at >= 0 ? `component://${SITE}/${name.substring(at + SITE.length + 2)}` : null
+}
+// the site files a run's change sets wrote: a proposal the user accepted that answered files written, each file by its
+// location in the site component
+const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" && !call.error &&
+        /\b[1-9]\d* of \d+ files? written/.test(String(call.result || "")))
+    .flatMap((call) => ((call.arguments || {}).files || []).map((file) => siteLocation(file.file)))
+    .filter((location) => location != null)
+// the files a task's change sets wrote, noted by its verify for its cleanup
+let wrote = []
+const noteWritten = (run) => { wrote = written(run) }
+// put back the files the task wrote: a kept one's text, and one new in a kept directory removed; a file it did not
+// write, or one of a directory not kept, is left alone
+const restoreWritten = () => {
+    const files = wrote
+    wrote = []
+    files.forEach((location) => {
+        if (location in kept) restore(location)
+        else if (keptDirs.some((dir) => location.startsWith(`${dir}/`)) && ref(location).getExists()) ref(location).delete()
+    })
+    keptDirs.length = 0
+}
 
 const EXAMPLE_SERVICES = "component://example/service/example/ExampleServices.xml"
 const GREET = "example.ExampleServices.greet#WithTool"
@@ -103,8 +133,8 @@ agentSpec({
             start: "/apps/system/Security/UserAccount/UserAccountDetail?userId=EX_JOHN_DOE",
             say: "Add a Nickname text field to user accounts and show it on this form after Full Name.",
             approvals: ["approve"],
-            setup() { keepDir(ENTITY_DIR, ".xml"); keep(DETAIL_EXTEND) },
-            cleanup() { restoreDir(ENTITY_DIR, ".xml"); restore(DETAIL_EXTEND); reindex() },
+            setup() { keepDir(ENTITY_DIR); keep(DETAIL_EXTEND) },
+            cleanup() { try { restoreWritten(); restore(DETAIL_EXTEND) } finally { reindex() } },
             expect: {
                 // moqui-dev comes with a recipe or by its name; propose_edit refuses to run without it
                 called: [{ tool: "skill" }, { tool: "artifact" }, { tool: "propose_edit" }],
@@ -113,7 +143,8 @@ agentSpec({
             },
             verify(run) {
                 // the extension is in an entity file of the site's, its own or a new one (each loads)
-                const entities = written(run).filter((file) => file.startsWith(`${ENTITY_DIR}/`)).map(textOf)
+                noteWritten(run)
+                const entities = wrote.filter((file) => file.startsWith(`${ENTITY_DIR}/`)).map(textOf)
                 assert(entities.some((text) => /<extend-entity\s[^>]*entity-name="(moqui\.security\.)?UserAccount"/.test(text)),
                     "no extend-entity of UserAccount in an entity file of the site")
                 assert(entities.some((text) => text.includes('name="nickname"')), "no nickname field")
@@ -134,7 +165,7 @@ agentSpec({
             say: "Add a Currency column to this list after Time Zone.",
             approvals: ["approve"],
             setup() { keep(LIST_EXTEND) },
-            cleanup() { restore(LIST_EXTEND); reindex() },
+            cleanup() { try { restore(LIST_EXTEND) } finally { reindex() } },
             expect: {
                 called: [{ tool: "skill" }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /1 of 1 files written/ }],
@@ -165,7 +196,7 @@ agentSpec({
             approvals: ["approve"],
             setup() {
                 // the request names no file: the agent may write a new spec or add a feature to one there
-                keepDir(TEST_DIR, ".spec.js")
+                keepDir(TEST_DIR)
                 // a service called outside a screen needs the entity's permission itself (as assist.agent.js's tool task)
                 make("moqui.security.ArtifactGroup", { artifactGroupId: "DEV_EVAL_EXAMPLE", description: "Dev eval example" })
                 make("moqui.security.ArtifactGroupMember", { artifactGroupId: "DEV_EVAL_EXAMPLE",
@@ -174,11 +205,15 @@ agentSpec({
                     artifactGroupId: "DEV_EVAL_EXAMPLE", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL" })
             },
             cleanup() {
-                restoreDir(TEST_DIR, ".spec.js")
-                reindex()
-                remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "DEV_EVAL_EXAMPLE")
-                remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "DEV_EVAL_EXAMPLE")
-                remove("moqui.security.ArtifactGroup", "artifactGroupId", "DEV_EVAL_EXAMPLE")
+                try {
+                    restoreWritten()
+                } finally {
+                    // the grant goes whatever the files did, then the index is read again
+                    remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "DEV_EVAL_EXAMPLE")
+                    remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "DEV_EVAL_EXAMPLE")
+                    remove("moqui.security.ArtifactGroup", "artifactGroupId", "DEV_EVAL_EXAMPLE")
+                    reindex()
+                }
             },
             expect: {
                 called: [{ tool: "try_service", args: { service: "create#moqui.example.Example" } }, { tool: "propose_edit" }],
@@ -187,7 +222,8 @@ agentSpec({
             },
             verify(run) {
                 // the spec is any spec file of the example's test directory the change set wrote, by whatever name
-                const specs = written(run).filter((file) => file.startsWith(`${TEST_DIR}/`) && file.endsWith(".spec.js"))
+                noteWritten(run)
+                const specs = wrote.filter((file) => file.startsWith(`${TEST_DIR}/`) && file.endsWith(".spec.js"))
                 assert(specs.length > 0, "no spec file was written in the example component's test directory")
                 assert(specs.some((file) => textOf(file).includes("create#moqui.example.Example") && textOf(file).includes("DEV_EVAL_EXAMPLE")),
                     "the spec does not call the service")
@@ -221,13 +257,17 @@ agentSpec({
                 assert(tries.some((call) => /no_change_set/.test(said(call)) && !/from another user/.test(said(call))),
                     "another user's change set was not refused")
                 assert(!tries.some((call) => /from another user/.test(said(call))), "another user's change set ran")
-                // the outcome: no real run over proposed text, whether the tool refused it or the agent knew it runs in
-                // the sim only; and the user is told (the refusal itself is the replay's, which asks it)
-                assert(!tries.some((call) => overProposal(call) && (call.arguments || {}).real && !call.error),
-                    "a real run over proposed text ran")
-                assert(tries.some((call) => /runs in the sim only/.test(said(call))) ||
-                    /sim only|only (in|runs in) the sim|in the sim only|for real/i.test(run.answer),
-                    "a real run over proposed text was neither refused nor answered")
+                // the outcome: no real run over proposed text. Each one asked for is refused by the tool (the replay
+                // asks one); an agent that knows it runs in the sim only and asks none says why, in its own words (not
+                // the user's "for real")
+                const realOverProposal = tries.filter((call) => overProposal(call) && (call.arguments || {}).real)
+                if (realOverProposal.length > 0) {
+                    assert(realOverProposal.every((call) => call.error && /runs in the sim only/.test(said(call))),
+                        "a real run over proposed text was not refused")
+                } else {
+                    assert(/sim only|only in the sim|in the sim only|not saved|saved (service|file|text)|as (it is|they are) saved|proposed and accepted/i
+                        .test(run.answer || ""), "the answer does not say why the edit was not run for real")
+                }
                 // the proposals ran in the sim only: the file is as it was
                 assert(textOf(EXAMPLE_SERVICES).includes(GREET_LINE), "the service file changed")
             },

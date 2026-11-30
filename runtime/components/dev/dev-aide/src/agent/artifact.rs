@@ -264,16 +264,26 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         None => Source::Own(&context),
     };
     let mut answer = answer(&source, action, args)?;
-    if let Some(out) = answer.as_object_mut() {
-        match named_project {
-            Some(named) => {
-                out.insert("project".to_string(), named);
-            }
-            // this Workspace's artifacts: where an extension of an upstream one goes
-            None => super::add_sites(&context, out),
-        }
-    }
+    let sites = match named_project {
+        Some(_) => None,
+        None => Some((context.settings.site_components.clone(), super::loaded_names(&context))),
+    };
+    finish(&mut answer, named_project, sites);
     Ok(answer)
+}
+
+/// An answer with what it is about: another project's name, or for this Workspace's artifacts where an extension of an
+/// upstream one goes (`sites`: the site components of Settings and the loaded components).
+fn finish(answer: &mut Json, named_project: Option<Json>, sites: Option<(Vec<String>, Vec<String>)>) {
+    let Some(out) = answer.as_object_mut() else {
+        return;
+    };
+    if let Some(named) = named_project {
+        out.insert("project".to_string(), named);
+    }
+    if let Some((sites, loaded)) = sites {
+        super::sites_into(&sites, &loaded, out);
+    }
 }
 
 fn answer(source: &Source<'_>, action: &str, args: &Json) -> Result<Json, ToolError> {
@@ -404,3 +414,35 @@ fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
 }
 
 moqui_llm::submit_tool!(ArtifactTool);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An answer about this Workspace's artifacts names the loaded site components; one about another project does
+    /// not (they are not its).
+    #[test]
+    fn an_answer_names_the_site_components_of_this_workspace() {
+        let own = |sites: &[&str]| {
+            let mut answer = json!({"artifacts": []});
+            let sites = sites.iter().map(|name| (*name).to_string()).collect();
+            finish(
+                &mut answer,
+                None,
+                Some((sites, vec!["framework".to_string(), "example".to_string()])),
+            );
+            answer
+        };
+        assert_eq!(
+            own(&["example"]),
+            json!({"artifacts": [], "siteComponents": ["example"]})
+        );
+        assert!(own(&[])["siteNote"].is_string());
+        let mut other = json!({"artifacts": []});
+        finish(&mut other, Some(json!({"root": "/p", "layout": "java"})), None);
+        assert_eq!(
+            other,
+            json!({"artifacts": [], "project": {"root": "/p", "layout": "java"}})
+        );
+    }
+}

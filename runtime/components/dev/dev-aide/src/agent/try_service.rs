@@ -200,12 +200,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     let context = session_context(ctx, Tier::View)?;
     let asks_proposal = arg(args, "changeSet").is_some_and(|id| !id.trim().is_empty())
         || args.get("files").is_some_and(|files| !files.is_null());
-    // proposed text is code run in the server: the extend tier, as a snippet (SEC-DEV-02)
-    if asks_proposal && context.tier == Tier::View {
-        return Err(ToolError::new(
-            "not_allowed",
-            "Trying proposed text needs the extend tier of Dev AIDE.",
-        ));
+    if let Some(refused) = proposal_refusal(context.tier, asks_proposal) {
+        return Err(refused);
     }
     let overlay = proposed(&context, args)?;
     let defined_here = overlay.as_ref().is_some_and(|overlay| overlay.defines(&service));
@@ -215,12 +211,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     }
     let parameters = parameters_of(args);
     let real_run = args.get("real").and_then(Json::as_bool).unwrap_or(false);
-    if real_run && overlay.is_some() {
-        return Err(ToolError::new(
-            "not_in_sim",
-            "Proposed text runs in the sim only; a real run runs the files as they are.",
-        )
-        .hint("Leave real out to try the proposal, or leave changeSet and files out to run the saved files."));
+    if let Some(refused) = real_refusal(context.tier, real_run, overlay.is_some()) {
+        return Err(refused);
     }
     if !real_run {
         // judged as the proposal defines it, so a proposed definition cannot carry a refused one past the check
@@ -229,12 +221,6 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         }
     }
     if real_run {
-        if context.tier == Tier::View {
-            return Err(ToolError::new(
-                "not_allowed",
-                "Running a service for real needs the extend tier of Dev AIDE.",
-            ));
-        }
         let request = ApprovalRequest {
             target_kind: TargetKind::Service,
             target_name: service.clone(),
@@ -293,6 +279,36 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     Ok(super::json(&answer))
 }
 
+/// Why a try that names proposed text (`asks_proposal`: a change set or files) is refused before anything is read:
+/// proposed text is code run in the server, so it needs the extend tier, as a snippet does (SEC-DEV-02).
+fn proposal_refusal(tier: Tier, asks_proposal: bool) -> Option<ToolError> {
+    (asks_proposal && tier == Tier::View)
+        .then(|| ToolError::new("not_allowed", "Trying proposed text needs the extend tier of Dev AIDE."))
+}
+
+/// Why a real run (`real`) is refused before it is asked for: over proposed text (`over_proposal`), which runs in the
+/// sim only, at any tier; and below the extend tier.
+fn real_refusal(tier: Tier, real: bool, over_proposal: bool) -> Option<ToolError> {
+    if !real {
+        return None;
+    }
+    if over_proposal {
+        return Some(
+            ToolError::new(
+                "not_in_sim",
+                "Proposed text runs in the sim only; a real run runs the files as they are.",
+            )
+            .hint("Leave real out to try the proposal, or leave changeSet and files out to run the saved files."),
+        );
+    }
+    (tier == Tier::View).then(|| {
+        ToolError::new(
+            "not_allowed",
+            "Running a service for real needs the extend tier of Dev AIDE.",
+        )
+    })
+}
+
 /// The approved real run.
 fn real(ctx: &mut TurnContext<'_>, approval_id: &str, service: &str, parameters: &Json) -> ToolOutcome {
     // asked again at the approved run, as propose_edit's accept asks: a user who lost the extend tier, or an instance no
@@ -318,3 +334,42 @@ fn real(ctx: &mut TurnContext<'_>, approval_id: &str, service: &str, parameters:
 }
 
 moqui_llm::submit_tool!(TryServiceTool);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Proposed text is tried at the extend tier and above only; a reader is refused before it is read.
+    #[test]
+    fn a_reader_may_not_try_proposed_text() {
+        let refused = proposal_refusal(Tier::View, true).expect("refused for a reader");
+        assert_eq!(refused.code, "not_allowed");
+        assert!(refused.instruction.contains("extend tier"), "{}", refused.instruction);
+        assert!(
+            proposal_refusal(Tier::View, false).is_none(),
+            "a reader tries saved files"
+        );
+        assert!(proposal_refusal(Tier::Extend, true).is_none());
+        assert!(proposal_refusal(Tier::Full, true).is_none());
+    }
+
+    /// A real run over proposed text is refused at every tier, a real run below the extend tier too, and a sim run never.
+    #[test]
+    fn a_real_run_over_proposed_text_is_refused() {
+        for tier in [Tier::View, Tier::Extend, Tier::Full] {
+            let refused = real_refusal(tier, true, true).expect("refused over proposed text");
+            assert_eq!(refused.code, "not_in_sim");
+            assert!(
+                refused.instruction.contains("runs in the sim only"),
+                "{}",
+                refused.instruction
+            );
+            assert!(real_refusal(tier, false, true).is_none(), "the sim takes proposed text");
+        }
+        assert_eq!(
+            real_refusal(Tier::View, true, false).map(|error| error.code),
+            Some("not_allowed".to_string())
+        );
+        assert!(real_refusal(Tier::Extend, true, false).is_none());
+    }
+}
