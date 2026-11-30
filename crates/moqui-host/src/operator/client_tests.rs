@@ -14,7 +14,7 @@
 
 use serde_json::json;
 
-use super::{answer_lines, listener_lines, listener_request};
+use super::{answer_lines, listener_lines, listener_request, surface_lines};
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -135,6 +135,47 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
             "  webapp-list/webapp[webroot]@http-listen-enabled = false: kept in runtime/.env; it applies now",
             "  HTTP stopped",
             "  No way in over the network is left. The ways back: ...",
+        ]
+    );
+}
+
+/// `moqui operator surface` prints each section of the role report (plans/Sealed-Secrets.md §3.9 item 6), "none" for an
+/// empty one, and a part the server could not read.
+#[test]
+fn the_surface_report_prints_every_section() {
+    let report = json!({
+        "package": "lite",
+        "features": ["http", "ssh"],
+        "notBuilt": [],
+        "listeners": [{"name": "HTTPS", "state": "on", "address": "0.0.0.0:8443"}],
+        "integrations": [{"name": "Search", "state": "on", "detail": "postgres"}],
+        "keyFiles": [{"path": "cert/shop.example.key", "what": "TLS private key (an operator's)"}],
+        "envSecrets": [],
+        "privilegedAccounts": [{"userGroupId": "ADMIN", "userId": "100", "username": "ann"}],
+        "errors": ["privileged accounts: no database"],
+    });
+    assert_eq!(
+        surface_lines(&report),
+        [
+            "Build: lite",
+            "Features: http, ssh",
+            "Not built: none",
+            "",
+            "Listeners:",
+            "  HTTPS        on           0.0.0.0:8443",
+            "",
+            "Integrations:",
+            "  Search               on       postgres",
+            "",
+            "Key files on disk (a secret belongs in the seal's store: moqui operator secret put):",
+            "  cert/shop.example.key  TLS private key (an operator's)",
+            "",
+            "Secrets set in runtime/.env (names only):",
+            "  none",
+            "",
+            "Accounts in privileged groups:",
+            "  ADMIN                ann (100)",
+            "Not read: privileged accounts: no database",
         ]
     );
 }

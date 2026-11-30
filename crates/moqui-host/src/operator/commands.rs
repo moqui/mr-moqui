@@ -265,6 +265,10 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let factory = serving(keeper)?;
             Ok(json!({"ok": true, "listeners": moqui_core::listeners::rows(&factory, None)}))
         }
+        "surface" => {
+            let factory = serving(keeper)?;
+            Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
+        }
         "listener" => listener(keeper, uid, request),
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
     }

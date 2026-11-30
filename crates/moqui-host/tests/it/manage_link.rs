@@ -85,6 +85,9 @@ impl Managed for Fake {
     fn export_seal(&self) -> Result<String, String> {
         Ok("wrapped values only".to_string())
     }
+    fn surface_report(&self) -> Result<String, String> {
+        Ok(r#"{"listeners":[],"keyFiles":[]}"#.to_string())
+    }
     fn unsealed_proof_key(&self) -> Option<moqui_vault::sign::SigningKey> {
         if self.sealed.load(Ordering::SeqCst) {
             return None;
@@ -477,8 +480,13 @@ fn an_instance_pairs_once_links_sealed_then_unsealed_and_a_revoke_cuts_it() {
         "call#InstanceCommand",
         &[("appInstanceId", "ML_APP"), ("command", "surface-report")],
     )
-    .unwrap_err();
-    assert!(surface.contains("not built"), "{surface}");
+    .unwrap();
+    // the instance's role report (Sealed-Secrets S12) comes back to the manager as its JSON text
+    let report: serde_json::Value = serde_json::from_str(&text(&surface, "text")).unwrap();
+    assert!(
+        report["listeners"].is_array() && report["keyFiles"].is_array(),
+        "{report}"
+    );
 
     // seal over the link: the Serve stream closes and only status goes on
     call(

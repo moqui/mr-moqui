@@ -16,7 +16,7 @@
 //! [`run`] takes a command off the link and answers it. Only the commands of [`CommandKind`] run, as the link's one
 //! system identity ([`Managed`]): status; seal; restart; drain and undrain; put a secret (`moqui operator secret put`'s
 //! rules, Sealed-Secrets S4); Component-Deploy's deploy (the manager's own, M3, or an attested one); export the seal
-//! bundle; the surface report (S12, "not built" until then); and a changed approver set, taken only when an approver
+//! bundle; the role report (`moqui operator surface`, Sealed-Secrets S12) as JSON; and a changed approver set, taken only when an approver
 //! the instance pinned signed it. A command that is none of these is refused, and while sealed only status runs.
 
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ pub trait Managed: Send + Sync + 'static {
     fn deploy_component(&self, deploy: &super::proto::DeployComponentCommand) -> Result<String, String>;
     /// The seal's recovery bundle (`moqui operator export-seal`): wrapped values only.
     fn export_seal(&self) -> Result<String, String>;
+    /// The role report (`moqui operator surface`, plans/Sealed-Secrets.md §3.9 item 6) as JSON.
+    fn surface_report(&self) -> Result<String, String>;
     /// Keep the bootstrap bundle's secrets in the seal's store.
     fn store_bundle(&self, values: &Values) -> Result<(), String>;
 
@@ -190,9 +192,7 @@ pub(crate) fn run(managed: &dyn Managed, link: &LinkContext, command: Command) -
         }
         Some(command::Body::DeployComponent(deploy)) => managed.deploy_component(&deploy),
         Some(command::Body::ExportSeal(_)) => managed.export_seal(),
-        Some(command::Body::SurfaceReport(_)) => {
-            Err("the surface report is not built yet (Sealed-Secrets S12)".to_string())
-        }
+        Some(command::Body::SurfaceReport(_)) => managed.surface_report(),
         Some(command::Body::Approvers(set)) => take_approvers(link, &set).map(|()| String::new()),
         None => Err("not a command of the manager link: refused".to_string()),
     };
@@ -532,6 +532,13 @@ impl Managed for ServerManaged {
 
     fn export_seal(&self) -> Result<String, String> {
         self.keeper_or_err()?.export_bundle().map_err(|err| err.to_string())
+    }
+
+    fn surface_report(&self) -> Result<String, String> {
+        let factory = self
+            .factory()
+            .ok_or_else(|| "this server does not serve yet".to_string())?;
+        Ok(moqui_core::surface::report(&factory).to_string())
     }
 
     fn store_bundle(&self, values: &Values) -> Result<(), String> {
