@@ -73,6 +73,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secretText" type="text-long" encrypt="true" enable-audit-log="true"/>
         <field name="lookupToken" type="text-medium" encrypt="true" index="blind"/>
     </entity>
+    <!-- the decrypt log's modes (plans/Sealed-Secrets.md §3.10): a line each, required, counted, and with an HMAC -->
+    <entity entity-name="TestAuditedSecret" package="moqui.test">
+        <field name="auditedId" type="id" is-pk="true"/>
+        <field name="loggedText" type="text-medium" encrypt="true"/>
+        <field name="requiredText" type="text-medium" encrypt="true" audit="required"/>
+        <field name="countedText" type="text-medium" encrypt="true" audit="count"/>
+        <field name="tokenText" type="text-medium" encrypt="true" audit-hmac="true"/>
+    </entity>
     <view-entity entity-name="FooAndSecret" package="moqui.test">
         <member-entity entity-alias="T1" entity-name="moqui.test.Foo"/>
         <member-entity entity-alias="T2" entity-name="moqui.test.TestSecret" join-from-alias="T1">

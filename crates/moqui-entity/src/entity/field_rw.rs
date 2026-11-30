@@ -164,7 +164,7 @@ pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, 
         let Some(keys) = facade.field_keys()? else {
             return Err(Error::new("field encryption is off (no entity-facade@crypt-pass)"));
         };
-        counted_open(
+        let plain = counted_open(
             &keys,
             &FieldAd {
                 entity: field.entity,
@@ -172,7 +172,13 @@ pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, 
                 pk,
             },
             stored,
-        )
+        )?;
+        Ok((field.entity.to_string(), field.field.to_string(), plain, keys))
+    });
+    // logged outside the definition's lock: the log reads the field's own definition
+    let opened = opened.and_then(|(stored_in, stored_field, plain, keys)| {
+        facade.log_decrypt(&stored_in, &stored_field, pk, stored, &plain, Some(&keys))?;
+        Ok(plain)
     });
     match opened {
         Ok(plain) => Value::string(plain),
@@ -354,7 +360,11 @@ fn open_read(
                             pk: &pk,
                         },
                         &stored,
-                    ),
+                    )
+                    .and_then(|plain| {
+                        facade.log_decrypt(field.entity, field.field, &pk, &stored, &plain, Some(keys))?;
+                        Ok(plain)
+                    }),
                     None => Err(Error::new(format!(
                         "field {name} of {} is read without the primary key of {} its value is bound to",
                         entity.full_name, field.entity
@@ -390,6 +400,12 @@ fn open_read(
         };
         match decrypt_with_alts(&stored, primary, alts) {
             Ok(plain) => {
+                let pk = pk_texts(&field.pk_names, &values).unwrap_or_default();
+                if let Err(err) = facade.log_decrypt(field.entity, field.field, &pk, &stored, &plain, None) {
+                    tracing::error!(error = %err, "Field {name} of entity {} not read", entity.full_name);
+                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                    continue;
+                }
                 values.insert(Arc::from(name), Value::string(plain));
             }
             // A value with no colon that is not hex was stored as plaintext: read as it is only while a migration

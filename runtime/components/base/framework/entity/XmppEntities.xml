@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appPasswordId" type="id" not-null="true"/>
         <field name="userAgentId" type="text-medium"/>
         <field name="mechanism" type="text-short"/>
-        <field name="token" type="text-medium" encrypt="true"/>
+        <field name="token" type="text-medium" encrypt="true" audit="count" audit-hmac="true"/>
         <field name="lastCount" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resource" type="text-medium"/>
         <field name="pushJid" type="text-medium"/>
         <field name="node" type="text-medium"/>
-        <field name="optionsJson" type="text-long" encrypt="true"/>
+        <field name="optionsJson" type="text-long" encrypt="true" audit="count"/>
         <field name="createdDate" type="date-time"/>
         <field name="lastSentDate" type="date-time"/>
         <field name="lastErrorText" type="text-medium"/>

@@ -17,6 +17,7 @@
 pub mod cache;
 pub mod crypto;
 pub mod datasource;
+pub mod decrypt_log;
 pub mod document;
 pub mod fence;
 pub mod field_rw;

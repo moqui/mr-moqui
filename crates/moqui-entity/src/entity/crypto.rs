@@ -462,6 +462,27 @@ fn blind_index_under(id: &str, data_key: &Key32, entity: &str, field: &str, plai
     format!("{id}:{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
 }
 
+/// The HMAC of an encrypted field's value for its line in the decrypt log (plans/Sealed-Secrets.md §3.10): HMAC-SHA256
+/// under a key derived from the active field data key with the label `audit`, apart from every field's own key and
+/// blind index, over the entity, the field and the value, prefixed with the key version, so a known value can be
+/// matched in the log without the log holding it.
+#[must_use]
+pub fn audit_hmac(keys: &FieldKeys, entity: &str, field: &str, plain: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let (id, data_key) = (&keys.active.0, &keys.active.1);
+    let audit_key = hkdf_sha256(data_key.as_bytes(), V2_DOMAIN, b"audit");
+    let Ok(mut mac) = <Hmac<Sha256> as KeyInit>::new_from_slice(audit_key.as_bytes()) else {
+        unreachable!("HMAC takes a key of any length")
+    };
+    mac.update(&aead::associated_data(&[
+        b"moqui-audit v1",
+        entity.as_bytes(),
+        field.as_bytes(),
+        plain.as_bytes(),
+    ]));
+    format!("{id}:{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+}
+
 /// Whether `stored` is in the `v2` format.
 #[must_use]
 pub fn is_v2(stored: &str) -> bool {

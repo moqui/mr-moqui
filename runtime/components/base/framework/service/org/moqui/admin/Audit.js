@@ -526,7 +526,42 @@ function findChanges(p) {
     })
 }
 
-const operations = {findChanges, callChangeSource}
+// ===== the decrypt log =====
+// The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10), read with ADMIN_ACCESS_VIEW: who read
+// which encrypted field of which record, under which key version, and the counted uses; never a value.
+const SECRET_ACCESS = "moqui.security.SecretAccessLog"
+function findSecretAccess(p) {
+    if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to read the decrypt log"))
+    if (!ec.user.hasPermission("ADMIN_ACCESS_VIEW")) throw new Error("ADMIN_ACCESS_VIEW is required")
+    const pageSize = Math.min(500, Math.max(1, Number(p.pageSize) || 100))
+    // the held lines first, so the answer holds the reads made until now
+    ec.factory.flushSecretLog()
+    let found = ec.entity.find(SECRET_ACCESS).disableAuthz()
+    for (const name of ["entityName", "fieldName", "userId", "accessKind"]) {
+        if (p[name]) found = found.condition(name, p[name])
+    }
+    if (p.fromDate != null) found = found.condition("accessDate", "greater-equals", new Date(Number(p.fromDate)))
+    if (p.thruDate != null) found = found.condition("accessDate", "less", new Date(Number(p.thruDate)))
+    const accessList = Array.from(found.orderBy("-accessDate").limit(pageSize).list()).map(row => ({
+        secretAccessLogId: row.secretAccessLogId,
+        accessDate: row.accessDate == null ? null : Number(row.accessDate),
+        accessKind: row.accessKind,
+        userId: row.userId,
+        visitId: row.visitId,
+        jobName: row.jobName,
+        artifactName: row.artifactName,
+        entityName: row.entityName,
+        fieldName: row.fieldName,
+        pkText: row.pkText,
+        keyId: row.keyId,
+        valueHmac: row.valueHmac,
+        accessCount: row.accessCount == null ? null : Number(row.accessCount),
+        periodStart: row.periodStart == null ? null : Number(row.periodStart)
+    }))
+    return {accessList}
+}
+
+const operations = {findChanges, callChangeSource, findSecretAccess}
 ;({
     categories,
     maxDepth,

@@ -203,6 +203,8 @@ pub(crate) struct Inner {
     crypt_read_plain: AtomicBool,
     /// Where each entity's "v2 only" mark is kept (the seal's file), when one is set ([`super::rewrap::V2OnlyStore`]).
     v2_only: RwLock<Option<Arc<dyn super::rewrap::V2OnlyStore>>>,
+    /// Where each read of an encrypted field is logged, when the framework set a log ([`super::decrypt_log`]).
+    decrypt_log: RwLock<Option<Arc<dyn super::decrypt_log::DecryptLog>>>,
     sim_tx: RwLock<Option<TransactionManager>>,
     /// Starts the overlay cluster on the first `enter_sim`. The mutex also serializes that start.
     sim_starter: Mutex<Option<SimStarter>>,
@@ -396,6 +398,7 @@ impl EntityFacade {
                 field_keys: RwLock::new(None),
                 crypt_read_plain: AtomicBool::new(false),
                 v2_only: RwLock::new(None),
+                decrypt_log: RwLock::new(None),
                 sim_starter: Mutex::new(None),
                 sim_tx: RwLock::new(None),
                 slots: RwLock::new(HashMap::new()),
@@ -565,6 +568,15 @@ impl EntityFacade {
     pub fn set_field_key_source(&self, source: Arc<dyn FieldKeySource>) {
         *write(&self.inner.field_key_source) = Some(source);
         self.clear_field_keys();
+    }
+
+    /// Log each read of an encrypted field to `log` from now on (plans/Sealed-Secrets.md §3.10, A decrypt log).
+    pub fn set_decrypt_log(&self, log: Arc<dyn super::decrypt_log::DecryptLog>) {
+        *write(&self.inner.decrypt_log) = Some(log);
+    }
+
+    pub(crate) fn decrypt_log(&self) -> Option<Arc<dyn super::decrypt_log::DecryptLog>> {
+        read(&self.inner.decrypt_log).clone()
     }
 
     /// Keep each entity's "v2 only" mark in `store` from now on (plans/Sealed-Secrets.md §3.2, No fallback).

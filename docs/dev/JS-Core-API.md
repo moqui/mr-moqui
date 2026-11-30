@@ -1243,6 +1243,7 @@ The server the execution context belongs to.
 | `getConfValue(selector)` | The running conf's attribute at a selector, `webapp-list/webapp[webroot]@dev-marker-color` ([Conf-Paths](../../plans/archive/Conf-Paths.md#1-paths-and-names)): its value as set by the conf files or, over them, by its environment name (a process property of that name set since the boot too, as a spec's `setProperty` does); null when the conf has no such attribute, and for a secret attribute (a password, a key), which a script never gets. Element and attribute names and key values compare without case or punctuation. A selector that does not parse is an error |
 | `isConfValueSet(selector)` | Whether the running conf's attribute at a selector, a secret one too, has a value other than empty or the `CHANGEME` placeholder; the value is not returned. For a check such as "is the OAuth client secret set" |
 | `isConfSecret(selector)` | Whether the attribute at a selector holds a secret (a password, a key) by the conf schema or its name, whatever it is set to |
+| `flushSecretLog()` | Writes the decrypt log's held lines now (they are written every two seconds and at 200 lines), so a reader of `moqui.security.SecretAccessLog` sees the reads made until now ([Attack-Surface-Data, Threat model](../security/Attack-Surface-Data.md#threat-model-stored-secrets)) |
 
 ### Tools
 

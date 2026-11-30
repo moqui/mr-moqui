@@ -129,6 +129,7 @@ const GLOBALS_JS: &str = concat!(
     factory.getConfValue = hidden.getConfValue;
     factory.isConfValueSet = hidden.isConfValueSet;
     factory.isConfSecret = hidden.isConfSecret;
+    factory.flushSecretLog = hidden.flushSecretLog;
     // Java's TransactionFacade (`transaction.rs`)
     // body() in a transaction begun by `begin`: committed when it returns, rolled back (or, joined, marked
     // rollback-only) when it throws, and what it threw is thrown on
@@ -422,6 +423,7 @@ pub(crate) static SHIM: Shim = Shim {
         method!("ec.factory", "getConfValue", [Text], None, leaf, get_conf_value),
         method!("ec.factory", "isConfValueSet", [Text], None, leaf, is_conf_value_set),
         method!("ec.factory", "isConfSecret", [Text], None, leaf, is_conf_secret),
+        method!("ec.factory", "flushSecretLog", [], None, leaf, flush_secret_log),
         method!("ec.transaction", "isTransactionInPlace", [], None, leaf, in_transaction),
         method!(
             "ec.transaction",
@@ -1282,6 +1284,13 @@ fn paginate_parameters(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let size = call.int(0).unwrap_or(0);
     moqui_lib::collection::paginate_parameters(size, &call.text_or_empty(1), &mut entries).map_err(lib)?;
     Ok(Ret::Value(Value::Map(entries)))
+}
+
+/// `ec.factory.flushSecretLog()`: write the decrypt log's held lines now ([`crate::secret_log::flush`]), so a reader of
+/// `moqui.security.SecretAccessLog` (`AuditServices.find#SecretAccess`) sees the reads made until now.
+fn flush_secret_log(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::secret_log::flush();
+    Ok(Ret::Undefined)
 }
 
 fn moqui_version(_: &mut Call<'_>) -> Result<Ret, HostError> {

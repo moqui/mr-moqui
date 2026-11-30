@@ -45,6 +45,7 @@ pub mod script;
 pub mod seal;
 pub mod search;
 /// Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12).
+pub mod secret_log;
 pub mod security_events;
 pub mod service;
 pub mod sftp;

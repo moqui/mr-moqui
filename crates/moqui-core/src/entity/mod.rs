@@ -45,6 +45,8 @@ pub fn open_for_factory(
         crate::seal::v2_only::install(&facade, keeper.clone());
         crate::seal::keyring::install(&facade, keeper);
     }
+    // each read of an encrypted field, and each use of a secret handle, logged (plans/Sealed-Secrets.md §3.10)
+    crate::secret_log::install(&facade);
     // statement stats: entity-facade@query-stats, read once here
     moqui_entity::entity::query_stats::configure(&conf);
     Ok(facade)

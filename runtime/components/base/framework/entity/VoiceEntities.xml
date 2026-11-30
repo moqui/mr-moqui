@@ -350,7 +350,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sipDeviceId" type="id" is-pk="true"/>
         <field name="algorithm" type="text-short" is-pk="true"/>
         <field name="realm" type="text-medium" is-pk="true"/>
-        <field name="ha1" type="text-medium" encrypt="true"/>
+        <field name="ha1" type="text-medium" encrypt="true" audit="count"/>
         <field name="credentialRevision" type="number-integer"/>
         <relationship type="one" related="moqui.call.SipDevice" short-alias="device"/>
     </entity>
