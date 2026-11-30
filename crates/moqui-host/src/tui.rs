@@ -231,7 +231,7 @@ pub struct InProcess {
     /// That user's id, known after the first call: the notifications a push takes are routed by it.
     user_id: Arc<Mutex<Option<String>>>,
     /// The client's address (the SSH peer, the browser terminal's request), which a login checks `ipAllowed`
-    /// against; empty checks nothing, as for a login outside a request.
+    /// against; with none, an account held to one is refused, as for any credential's sign-in.
     client_ip: Arc<Mutex<String>>,
     /// The origin, transition gate and read fence of each render (plans/archive/LLM-A2A-Assist.md 4.7): a person's terminal,
     /// unless the owner of the link says otherwise (`agent-apps`, an agent's screen session).

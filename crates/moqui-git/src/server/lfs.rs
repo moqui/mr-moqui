@@ -412,7 +412,9 @@ pub fn serve_lfs(request: &LfsHttpRequest, body: &mut dyn Read, out: &mut dyn Ht
             }
             None => (
                 None,
-                authenticate_with(request.authorization.as_deref(), request.api_key.as_deref())?,
+                moqui_core::user::with_client_ip(&request.client_ip, || {
+                    authenticate_with(request.authorization.as_deref(), request.api_key.as_deref())
+                })?,
             ),
         };
         let repo = open_path(&provider, &request.repository, GitService::UploadPack, logged_in)?;

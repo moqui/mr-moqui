@@ -17,6 +17,8 @@ declare const System: {
     getProperty(name: string): string | null;
     isPropertySet(name: string): boolean;
     propertyMatches(name: string, given: string | null): boolean;
+    /** Whether two texts are equal, compared in constant time; false when either is empty. For a secret, MAC or digest. */
+    secretEquals(given: string | null, expected: string | null): boolean;
     secretCodeHash(name: "xmpp-server/upload@secret", text: string | null): string | null;
 };
 /** Java's `MNode` statics: an XML text or resource parsed, or a new element. */

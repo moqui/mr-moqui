@@ -381,19 +381,9 @@ fn the_main_stack_declared_is_the_limit_less_what_is_above_main() {
     assert_eq!(main_stack_size(Some(512 * 1024), 0), None);
 }
 
-/// The security proof of OWASP ASVS 5.0.0 v5.0.0-1.4.1 and v5.0.0-1.4.3 (docs/security/proofs/V1-Encoding-and-Sanitization.md),
-/// in-process: the server is safe Rust but for a few named sites. In the sources of the crates the server binary links
-/// (the workspace crates less the browser, desktop and mobile clients, and the dev components), not counting tests,
-/// `unsafe` code is in exactly the files listed here, as many times each, and each site says why it holds in a
-/// `// SAFETY:` comment just above it: detaching the process and the systemd clock (`libc` calls), `moqui test`'s
-/// effective uid, the embedded Postgres handle's one drop, the MySQL driver's connection, a leaked box its streaming
-/// result borrows and that only `Drop` frees, and the operator socket's inherited descriptor (sealed start); and the
-/// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
-/// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
-/// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
-/// the C of aws-lc; the script engine, quickjs-oxide, forbids `unsafe_code` in its own workspace lints (not read here).
-#[test]
-fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
+/// The sources of the crates the server binary links (the workspace crates less the browser, desktop and mobile
+/// clients, and the dev components), not counting tests: the repository root and each file.
+fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     const CLIENTS: [&str; 5] = [
         "moqui-browser",
         "moqui-client",
@@ -401,17 +391,6 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         "moqui-desktop",
         "moqui-mobile",
     ];
-    let listed: std::collections::BTreeMap<&str, usize> = [
-        ("crates/moqui-drivers/src/embedded.rs", 1),
-        ("crates/moqui-drivers/src/mysql.rs", 4),
-        ("crates/moqui-host/src/detach.rs", 3),
-        ("crates/moqui-host/src/operator/socket.rs", 1),
-        ("crates/moqui-host/src/systemd_notify.rs", 1),
-        ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),
-        ("crates/moqui-vault/src/wasm.rs", 5),
-    ]
-    .into_iter()
-    .collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = Vec::new();
     let mut walk = vec![root.join("runtime/components/dev")];
@@ -441,6 +420,34 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         }
     }
     assert!(sources.len() > 1000, "the sources were found: {}", sources.len());
+    (root, sources)
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-1.4.1 and v5.0.0-1.4.3 (docs/security/proofs/V1-Encoding-and-Sanitization.md),
+/// in-process: the server is safe Rust but for a few named sites. In the sources of the crates the server binary links
+/// (the workspace crates less the browser, desktop and mobile clients, and the dev components), not counting tests,
+/// `unsafe` code is in exactly the files listed here, as many times each, and each site says why it holds in a
+/// `// SAFETY:` comment just above it: detaching the process and the systemd clock (`libc` calls), `moqui test`'s
+/// effective uid, the embedded Postgres handle's one drop, the MySQL driver's connection, a leaked box its streaming
+/// result borrows and that only `Drop` frees, and the operator socket's inherited descriptor (sealed start); and the
+/// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
+/// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
+/// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
+/// the C of aws-lc; the script engine, quickjs-oxide, forbids `unsafe_code` in its own workspace lints (not read here).
+#[test]
+fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
+    let listed: std::collections::BTreeMap<&str, usize> = [
+        ("crates/moqui-drivers/src/embedded.rs", 1),
+        ("crates/moqui-drivers/src/mysql.rs", 4),
+        ("crates/moqui-host/src/detach.rs", 3),
+        ("crates/moqui-host/src/operator/socket.rs", 1),
+        ("crates/moqui-host/src/systemd_notify.rs", 1),
+        ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),
+        ("crates/moqui-vault/src/wasm.rs", 5),
+    ]
+    .into_iter()
+    .collect();
+    let (root, sources) = server_sources();
 
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let mut found: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -483,6 +490,162 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
     }
     let found: std::collections::BTreeMap<&str, usize> = found.iter().map(|(path, n)| (path.as_str(), *n)).collect();
     assert_eq!(found, listed, "unsafe code in the server's crates");
+}
+
+/// Sealed-Secrets §3.6 "constant time": a secret, MAC, digest, signature or token is compared with `subtle`,
+/// `Mac::verify_slice` or `moqui_lib::codec::constant_time_eq`, never with `==` or `!=`, which stop at the first byte
+/// that differs. In the server's sources (as [`server_sources`]), an `==` or `!=` with an operand named for one (a word
+/// `secret`, `token`, `mac`, `digest`, `signature`, `sig`, `hmac`, `verifier` or `challenge`) is counted, except against
+/// a literal, a constant, a length or a `Token::` kind. Each file's count is listed: the sites there were read and
+/// compare no secret a caller can probe (a transaction's frame token, a public certificate digest, a value already
+/// verified under its MAC, a test fake). A new site fails until it is changed to a constant-time compare or read and
+/// listed. A heuristic, it does not prove the absence of a timing leak; scripts use `System.secretEquals`.
+#[test]
+fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
+    let listed: std::collections::BTreeMap<&str, usize> = [
+        // ids and transaction or frame tokens, not secrets
+        ("crates/moqui-core/src/edge/signal.rs", 1),
+        ("crates/moqui-core/src/service/call.rs", 1),
+        ("crates/moqui-core/src/service/user_keys.rs", 1),
+        ("crates/moqui-entity/src/entity/cache/tx.rs", 1),
+        ("crates/moqui-entity/src/entity/find.rs", 2),
+        ("crates/moqui-entity/src/transaction/manager.rs", 1),
+        ("crates/moqui-entity/src/transaction/shapes.rs", 1),
+        ("crates/moqui-instance/src/rotate/claim.rs", 2),
+        ("crates/moqui-lib/src/geo/overlay/wkt.rs", 1),
+        ("crates/moqui-report/src/patterns.rs", 2),
+        ("crates/moqui-tui/src/components/code.rs", 1),
+        // a content digest that tells a changed script or form row apart (dev-aide)
+        ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
+        ("runtime/components/dev/dev-aide/src/local_run.rs", 1),
+        // names of secrets, not their values
+        ("crates/moqui-host/src/manage_link/commands.rs", 2),
+        ("crates/moqui-instance/src/provision.rs", 1),
+        ("crates/moqui-instance/src/rotate/mod.rs", 1),
+        ("crates/moqui-lib/src/docker/spec.rs", 4),
+        // public digests: a static file's, an ACME challenge's, a pinned certificate's; a DAV lock token
+        ("crates/moqui-core/src/screen/static_files.rs", 1),
+        ("crates/moqui-dav/src/dav/locks.rs", 1),
+        ("crates/moqui-host/src/acme/challenge.rs", 1),
+        ("crates/moqui-host/src/acme/check.rs", 1),
+        ("crates/moqui-host/src/acme/mod.rs", 1),
+        ("crates/moqui-host/src/tls_pin.rs", 1),
+        // an OpenID subject; a value checked after its MAC verified (MCP state); the mail client's own cached tokens
+        ("crates/moqui-host/src/sso.rs", 1),
+        ("crates/moqui-llm/src/mcp/state.rs", 1),
+        ("crates/moqui-mail/src/implementation.rs", 1),
+        ("crates/moqui-mail/src/oauth.rs", 2),
+        ("crates/moqui-mail/src/sync.rs", 2),
+        // test fakes of a registry and of mail and OAuth servers
+        ("crates/moqui-lib/src/docker/fake.rs", 2),
+        ("crates/moqui-mail/src/fake_servers.rs", 4),
+    ]
+    .into_iter()
+    .collect();
+    let (root, sources) = server_sources();
+    let class = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '(' | ')' | '&' | '*');
+    let starts = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let left_operand = |text: &str| -> String {
+        let text = text.trim_end();
+        let run_start = text
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| class(*c))
+            .last()
+            .map_or(text.len(), |(at, _)| at);
+        let run = &text[run_start..];
+        run.find(starts).map_or(String::new(), |at| run[at..].to_string())
+    };
+    let right_operand = |text: &str| -> String {
+        let text = text.trim_start().trim_start_matches(['&', '*']);
+        if !text.starts_with(starts) {
+            return String::new();
+        }
+        text.chars().take_while(|c| class(*c)).collect()
+    };
+    const WORDS: [&str; 9] = [
+        "secret",
+        "secrets",
+        "token",
+        "mac",
+        "digest",
+        "signature",
+        "sig",
+        "hmac",
+        "verifier",
+    ];
+    let sensitive = |operand: &str| {
+        let words: Vec<String> = operand
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let Some(last) = words.last() else { return false };
+        if ["len", "kind", "count", "empty"].contains(&last.as_str()) {
+            return false;
+        }
+        words
+            .iter()
+            .any(|word| WORDS.contains(&word.as_str()) || word == "challenge")
+    };
+    let constant = |operand: &str| {
+        operand.contains("Token::")
+            || operand.split(['.', ':']).any(|part| {
+                let part = part.split('[').next().unwrap_or("");
+                part.len() > 1
+                    && part.starts_with(|c: char| c.is_ascii_uppercase())
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            })
+    };
+    let literal = |rest: &str| {
+        ["\"", "b\"", "None", "Some(", "'", "true", "false", "[", "&[", "null"]
+            .iter()
+            .any(|start| rest.starts_with(start))
+            || rest.starts_with(|c: char| c.is_ascii_digit())
+    };
+    let mut found: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut sites = Vec::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path).unwrap();
+        let shown = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        for (at, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let bytes = code.as_bytes();
+            for index in 0..bytes.len().saturating_sub(1) {
+                let pair = &bytes[index..index + 2];
+                if (pair != b"==" && pair != b"!=")
+                    || (index > 0 && matches!(bytes[index - 1], b'=' | b'!' | b'<' | b'>'))
+                    || bytes.get(index + 2) == Some(&b'=')
+                {
+                    continue;
+                }
+                let (left, right) = (left_operand(&code[..index]), right_operand(&code[index + 2..]));
+                let rest = code[index + 2..].trim_start();
+                if !(sensitive(&left) || sensitive(&right))
+                    || literal(rest)
+                    || constant(&left)
+                    || constant(&right)
+                    || rest.contains("Token::")
+                    || left.ends_with("is_some()")
+                    || left.ends_with(".len()")
+                    || right.ends_with(".len()")
+                {
+                    continue;
+                }
+                *found.entry(shown.clone()).or_default() += 1;
+                sites.push(format!("{shown}:{}: {}", at + 1, code.trim()));
+            }
+        }
+    }
+    let found: std::collections::BTreeMap<&str, usize> = found.iter().map(|(path, n)| (path.as_str(), *n)).collect();
+    assert_eq!(
+        found,
+        listed,
+        "== or != on a secret-named operand:\n{}",
+        sites.join("\n")
+    );
 }
 
 /// SEC-CLI-114: `save-db` takes `--recipient <age1...>` and `load-save` `--identity <file>` (or `=`), the identity

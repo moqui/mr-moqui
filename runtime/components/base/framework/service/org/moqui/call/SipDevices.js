@@ -275,7 +275,8 @@ function deviceAuth(p) {
   const device = blank(p.username) ? null : one(DEVICE, { username: String(p.username) })
   if (!device || device.statusId !== 'SdsActive') return {}
   const account = one('moqui.security.UserAccount', { userId: device.userId })
-  if (!account || account.disabled === 'Y') return {}
+  // the lock, a disable for good and the end date as the sign-in gate reads them (Sealed-Secrets §3.6)
+  if (!account || !ec.user.accountMaySignIn(account.username)) return {}
   const verifierList = []
   for (const v of rows(VERIFIER, { sipDeviceId: device.sipDeviceId, realm: String(p.realm || device.realm || '') })) {
     try {
@@ -322,7 +323,8 @@ function checkDigest(p) {
       algorithm: verifier.algorithm, ha1: verifier.ha1, nonce: p.nonce, nc: p.nc || null, cnonce: p.cnonce || null,
       qop: p.qop || null, ha2: p.ha2 }).disableAuthz().call()?.response || ''
   }
-  if (!expected || expected !== String(p.response || '').toLowerCase()) return { matched: false }
+  // in constant time, so the time does not tell how much of the response matched
+  if (!expected || !System.secretEquals(String(p.response || '').toLowerCase(), expected)) return { matched: false }
   if (isEdgeCaller()) {
     // an answer the edge node kept, sent again (an old nonce, or a count taken before), signs nobody in
     const fresh = ec.service.sync().name('org.moqui.call.SipDeviceServices.claim#SipDigestNonce')
