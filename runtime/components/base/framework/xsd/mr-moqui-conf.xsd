@@ -2330,6 +2330,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
                 rotation policy of the keyring's keys (plans/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
                 key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
+                long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/Sealed-Secrets.md
+                §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each
+                run of the job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="kms-provider" type="xs:string"><xs:annotation><xs:documentation>The kms method's cloud:
                 aws, gcp or azure. The kms and transit settings say where the root key is sent and whose credential goes
                 with it, so they are read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>

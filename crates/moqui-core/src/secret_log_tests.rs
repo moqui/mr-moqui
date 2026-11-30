@@ -127,8 +127,9 @@ fn a_hot_path_field_and_a_handle_are_counted() {
     assert!(used.iter().all(|row| text(row, "fieldName") == "edge@link-key"));
 }
 
-/// With the log's store down, a field marked audit="required" is not read; another is, and once the store is back a
-/// gap row counts the lines lost (§4 S13).
+/// With the log's store down, a field marked audit="required" is not read; another is, and its line is kept for the
+/// next write; once writes have failed [`MAX_ATTEMPTS`] times in a row the lines are counted as lost, and a gap row says
+/// so when the store is back (§4 S13).
 #[test]
 fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     let (facade, log) = logged();
@@ -136,11 +137,100 @@ fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     assert_eq!(read(&facade, "requiredText"), DECRYPT_FAILED);
     assert_eq!(read(&facade, "loggedText"), "logged");
     assert_eq!(read(&facade, "loggedText"), "logged");
-    log.flush();
+    for _ in 0..MAX_ATTEMPTS {
+        log.flush();
+    }
     log.fail_writes(false);
     log.flush();
     let gaps = rows(&facade, "gap");
     assert_eq!(count(&gaps), 2, "two lines lost");
     assert_eq!(read(&facade, "requiredText"), "required");
     assert_eq!(rows(&facade, "decrypt").len(), 1, "the required read's own line");
+}
+
+/// A write that fails once keeps its lines for the next: nothing is lost and no gap is written.
+#[test]
+fn a_failed_write_keeps_its_lines_for_the_next() {
+    let (facade, log) = logged();
+    assert_eq!(read(&facade, "loggedText"), "logged");
+    log.fail_writes(true);
+    log.flush();
+    log.fail_writes(false);
+    log.flush();
+    assert_eq!(rows(&facade, "decrypt").len(), 1);
+    assert!(rows(&facade, "gap").is_empty());
+}
+
+/// The reader's thread never writes the log: a read under the read fence (a READ tool, an agent's render) is logged by
+/// the writer, and a required field is answered there with its line kept (batch 4 review).
+#[test]
+fn a_fenced_read_is_logged_and_a_required_field_is_answered() {
+    let (facade, log) = logged();
+    {
+        let _fence = moqui_entity::entity::fence::enter("a READ tool");
+        assert_eq!(read(&facade, "requiredText"), "required");
+        assert_eq!(read(&facade, "loggedText"), "logged");
+    }
+    log.flush();
+    let fields: Vec<String> = rows(&facade, "decrypt")
+        .iter()
+        .map(|row| text(row, "fieldName"))
+        .collect();
+    assert!(fields.contains(&"requiredText".to_string()), "{fields:?}");
+    assert!(fields.contains(&"loggedText".to_string()), "{fields:?}");
+}
+
+/// A read in a sim preview is logged in the database, not in the sim's overlay that is thrown away.
+#[test]
+fn a_read_in_a_sim_is_logged_outside_it() {
+    let (facade, log) = logged();
+    facade.set_sim_active(true);
+    let required = read(&facade, "requiredText");
+    let logged = read(&facade, "loggedText");
+    facade.set_sim_active(false);
+    assert_eq!(required, "required");
+    assert_eq!(logged, "logged");
+    log.flush();
+    assert_eq!(rows(&facade, "decrypt").len(), 2);
+}
+
+/// A required read inside the caller's own write transaction is logged in the writer's transaction, which commits
+/// whether the caller's does or not: the line stays when the caller rolls back.
+#[test]
+fn a_required_read_in_a_callers_transaction_keeps_its_line_when_the_caller_rolls_back() {
+    let (facade, log) = logged();
+    let tx = facade.transactions_for(AUDITED).unwrap();
+    let answer: Result<(), moqui_lib::error::Error> = tx.run(
+        moqui_entity::transaction::TransactionAttribute::UseOrBegin,
+        None,
+        || {
+            let mut row = facade.make_value(AUDITED).unwrap();
+            row.set("auditedId", Value::string("A2"));
+            row.set("loggedText", Value::string("in the caller's transaction"));
+            row.create(&facade)?;
+            assert_eq!(read(&facade, "requiredText"), "required");
+            Err(moqui_lib::error::Error::new("rolled back"))
+        },
+    );
+    assert!(answer.is_err());
+    log.flush();
+    let lines = rows(&facade, "decrypt");
+    assert!(
+        lines.iter().any(|row| text(row, "fieldName") == "requiredText"),
+        "{}",
+        lines.len()
+    );
+}
+
+/// Rows past `seal@secret-access-retention-days` are deleted by the daily purge; newer ones stay.
+#[test]
+fn the_purge_deletes_rows_past_the_retention() {
+    let (facade, log) = logged();
+    assert_eq!(read(&facade, "loggedText"), "logged");
+    log.flush();
+    assert_eq!(rows(&facade, "decrypt").len(), 1);
+    assert_eq!(purge(&facade, now_millis()).unwrap(), 0, "a row of today is kept");
+    let later = now_millis() + i64::try_from(retention_days() + 1).unwrap() * 86_400_000;
+    assert_eq!(purge(&facade, later).unwrap(), 1);
+    assert!(rows(&facade, "decrypt").is_empty());
 }

@@ -86,7 +86,8 @@ impl EntityFacade {
                     .unwrap_or_default())
             })
             .unwrap_or_default();
-        let value_hmac = hmac
+        // a field read on a hot path is counted, with no line of its own to carry an HMAC: none is made
+        let value_hmac = (hmac && audit != FieldAudit::Count)
             .then_some(keys)
             .flatten()
             .map(|keys| audit_hmac(keys, entity, field, plain));
