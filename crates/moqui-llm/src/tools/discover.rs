@@ -711,6 +711,38 @@ const STOP_WORDS: [&str; 12] = [
     "the", "and", "for", "with", "from", "into", "that", "this", "tool", "tools", "service", "services",
 ];
 
+/// Words a person uses for a change, by the verb transitions and services are named with (`updateUserGroup`,
+/// `create#Note`, `delete#Party`).
+const VERBS: [(&str, &str); 13] = [
+    ("edit", "update"),
+    ("change", "update"),
+    ("modify", "update"),
+    ("rename", "update"),
+    ("set", "update"),
+    ("save", "update"),
+    ("add", "create"),
+    ("new", "create"),
+    ("make", "create"),
+    ("remove", "delete"),
+    ("drop", "delete"),
+    ("erase", "delete"),
+    ("cancel", "delete"),
+];
+
+/// `text` with the verb transitions and services are named by in place of a person's word for it.
+fn with_verbs(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| {
+            let lower = word.to_lowercase();
+            VERBS
+                .iter()
+                .find(|(said, _)| lower == *said || lower.strip_suffix('s') == Some(*said))
+                .map_or(word, |(_, named)| *named)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The query's words and their forms, as `find_tools` matches them: three letters or more, no stop words.
 fn query_of(text: &str) -> Vec<Vec<String>> {
     name_words(text)
@@ -854,6 +886,9 @@ fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
 /// services no exposure offers that match the words.
 pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, limit: usize) -> String {
+    // a person's word for a change matches the verb services are named by (edit is update); find_tools and its
+    // count of what more matched keep the words as given
+    let text = &with_verbs(text);
     let matched = matching_entries(catalog, text);
     let mut total = matched.len();
     let mut found: Vec<Found> = matched
@@ -1115,9 +1150,15 @@ fn screens_text(
         entries.iter().map(|entry| entry.path.clone()).collect()
     } else {
         let aliases = SkillIndex::with_aliases(factory);
-        let mut hits = super::search::rank(&entries, text, &aliases);
+        // an action is named by its transition's verb: "edit the description" finds updateUserGroup
+        let text = if kind == Kind::Actions {
+            with_verbs(text)
+        } else {
+            text.to_string()
+        };
+        let mut hits = super::search::rank(&entries, &text, &aliases);
         if hits.is_empty() {
-            hits = super::search::closest(&entries, text, &aliases);
+            hits = super::search::closest(&entries, &text, &aliases);
         }
         hits.into_iter().map(|hit| hit.path).collect()
     };

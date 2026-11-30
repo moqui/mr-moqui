@@ -950,3 +950,17 @@ fn the_key_says_what_a_ready_line_opened_through_another_grant_means() {
         "{text}"
     );
 }
+
+#[test]
+fn a_persons_word_for_a_change_matches_the_verb_names_use() {
+    assert_eq!(
+        with_verbs("Edit the user group description"),
+        "update the user group description"
+    );
+    assert_eq!(
+        with_verbs("add a note, remove the tag"),
+        "create a note, delete the tag"
+    );
+    assert_eq!(with_verbs("changes"), "update");
+    assert_eq!(with_verbs("settings"), "settings");
+}
