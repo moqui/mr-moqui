@@ -4,7 +4,7 @@ title: Add a filter to this list
 description: Use when the user wants to filter a list by another field: add it to the list's find form from the site.
 kind: procedure
 screens: [/apps]
-requires: [site-customizing]
+requires: [site-customizing, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [filter, search field, find by]

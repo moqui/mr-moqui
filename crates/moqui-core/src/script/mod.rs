@@ -28,6 +28,7 @@ pub mod template;
 pub(crate) mod text;
 pub mod theme;
 pub(crate) mod trace;
+pub mod untrusted;
 pub(crate) mod walker;
 
 pub use run::{declare_thread_stack, spawn_script_thread, ReleaseScope};

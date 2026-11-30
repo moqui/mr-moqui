@@ -4,7 +4,7 @@ title: Add a status flow
 description: Use when the user wants records to move through statuses: a status field, its items and the allowed moves.
 kind: procedure
 screens: [/apps, /apps/dev]
-requires: [site-customizing]
+requires: [site-customizing, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [status, workflow, state machine]

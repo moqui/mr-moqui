@@ -60,6 +60,8 @@ mod field_rw_tests;
 #[cfg(test)]
 mod load_feed_tests;
 #[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
 mod search_form_tests;
 #[cfg(test)]
 mod tests;

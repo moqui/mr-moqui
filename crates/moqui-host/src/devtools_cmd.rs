@@ -163,9 +163,7 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         }
         None => {
             let factory = model_only(args.project.as_ref())?;
-            for file in &files {
-                problems.extend(check::check_file(&factory, file));
-            }
+            problems.extend(check::check_files(&factory, &files));
             if args.extensions {
                 problems.extend(check::check_extensions(&factory));
             }

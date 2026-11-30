@@ -104,7 +104,7 @@ fn eval_condition(
         return Ok(out);
     }
     let actions = condition_actions(&condition, &object_in(parameters, "against"));
-    moqui_core::script::check_actions(&actions)?;
+    moqui_core::script::untrusted::check_actions(&actions).into_result()??;
     let answer = in_sim(
         &context,
         service.name,
@@ -714,7 +714,7 @@ fn try_snippet(
         &text(parameters, "body"),
         &object_in(parameters, "parameters"),
     );
-    moqui_core::script::check_actions(&actions)?;
+    moqui_core::script::untrusted::check_actions(&actions).into_result()??;
     let answer = in_sim(
         &context,
         service.name,

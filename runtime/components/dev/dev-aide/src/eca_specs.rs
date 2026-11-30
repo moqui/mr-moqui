@@ -306,7 +306,7 @@ fn rule_trial(context: &Context, caller: &str, asked: &RuleAsked<'_>, trace: boo
             let in_spec_js = trigger_js(kind, target, asked.operation, true)?;
             let body = format!("const fixture = {};\n{in_sim_js}", Json::Object(fixture.clone()));
             let actions = crate::services::snippet_actions("javascript", &body, &serde_json::Map::new());
-            moqui_core::script::check_actions(&actions)?;
+            moqui_core::script::untrusted::check_actions(&actions).into_result()??;
             let label = format!("A {kind} rule's trigger on {target}");
             let over = Over { overlay: None, trace };
             let run = in_sim(context, caller, &label, over, move || {
@@ -340,7 +340,7 @@ fn rule_trial(context: &Context, caller: &str, asked: &RuleAsked<'_>, trace: boo
                 condition.clone()
             };
             let actions = crate::services::condition_actions(&condition, fixture);
-            moqui_core::script::check_actions(&actions)?;
+            moqui_core::script::untrusted::check_actions(&actions).into_result()??;
             let run = in_sim(
                 context,
                 caller,

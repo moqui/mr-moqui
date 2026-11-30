@@ -287,23 +287,57 @@ fn an_export_and_a_backup_hold_no_plaintext_of_an_encrypted_field() {
     assert!(!backup.contains("the plain secret"), "{backup}");
     assert!(backup.contains("v2:"), "{backup}");
 
-    // the load takes the carried text only where it opens: this keyring, this record
-    let start = backup.find("v2:").unwrap();
-    let end = start + backup[start..].find('"').unwrap();
-    let carried = &backup[start..end];
-    let record = |id: &str| {
-        let mut fields = crate::entity::FieldMap::new();
-        fields.insert(std::sync::Arc::from("fooId"), Value::string(id));
-        fields.insert(std::sync::Arc::from("secretText"), Value::string(carried));
-        fields
+    // a real load takes the carried text only where it opens: this keyring, this record; never sealed again as text
+    let (dir, _guard) = temp_dir();
+    let load = |facade: &EntityFacade, name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        // this crate has no service facade for the store path: dummy foreign keys take create-or-update
+        let options = LoadOptions {
+            dummy_fks: true,
+            ..LoadOptions::default()
+        };
+        load_entity_data(facade, path.to_str().unwrap(), &options)
     };
-    let check = crate::entity::load_feed::check_carried_ciphertext;
-    check(&facade, "moqui.test.TestSecret", &record("S1")).unwrap();
-    let moved = check(&facade, "moqui.test.TestSecret", &record("S2")).unwrap_err();
-    assert!(moved.to_string().contains("secretText"), "{moved}");
+    facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("S1"))
+        .one()
+        .unwrap()
+        .unwrap()
+        .delete(&facade)
+        .unwrap();
+    load(&facade, "same.xml", &backup).unwrap();
+    let read = |facade: &EntityFacade, id: &str| {
+        facade
+            .find("moqui.test.TestSecret")
+            .unwrap()
+            .eq("fooId", Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .and_then(|row| row.get("secretText").and_then(Value::as_str).map(str::to_string))
+    };
+    assert_eq!(read(&facade, "S1").as_deref(), Some("the plain secret"));
+
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("S2"));
+    foo.create(&facade).unwrap();
+    let moved = load(&facade, "moved.xml", &backup.replace("\"S1\"", "\"S2\"")).unwrap_err();
+    assert!(
+        crate::entity::load_feed::error_chain(&moved).contains("secretText"),
+        "{moved}"
+    );
+    assert_eq!(read(&facade, "S2"), None);
+
     let other = secret_held("pass-two");
-    let foreign = check(&other, "moqui.test.TestSecret", &record("S1")).unwrap_err();
-    assert!(foreign.to_string().contains("secretText"), "{foreign}");
+    let foreign = load(&other, "foreign.xml", &backup).unwrap_err();
+    assert!(
+        crate::entity::load_feed::error_chain(&foreign).contains("secretText"),
+        "{foreign}"
+    );
+    assert_eq!(read(&other, "S1").as_deref(), Some("the plain secret"));
 }
 
 /// A sync partner's replica and an entity REST answer hold no plaintext of an encrypted field, and neither decrypts

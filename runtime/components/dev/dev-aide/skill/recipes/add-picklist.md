@@ -4,7 +4,7 @@ title: Add a picklist
 description: Use when the user wants a field chosen from a list of values: an enumeration field with its seed records.
 kind: procedure
 screens: [/apps, /apps/dev]
-requires: [site-customizing]
+requires: [site-customizing, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [picklist, drop-down, enumeration, choice list]

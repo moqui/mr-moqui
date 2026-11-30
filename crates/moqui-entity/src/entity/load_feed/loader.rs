@@ -607,6 +607,7 @@ fn write_tree(facade: &EntityFacade, options: &LoadOptions, record: Record, ance
         };
         // shown as "Could not store {label}: " and the error, whose display has its sources
         written.map_err(|err| Error::new(format!("Could not store {label}")).with_source(err))?;
+        after_keyring_row(facade, &shape.full_name);
         total = 1;
     }
     for child in children {
@@ -650,8 +651,18 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
             } else {
                 value_from(facade, entity, &fields)?.create_or_update(facade)?;
             }
+            after_keyring_row(facade, entity);
             Ok(1)
         })
+}
+
+/// A keyring row a load wrote (a restored backup carries them first) is read at the next field key use: the facade's
+/// keys held from before the row came in are dropped, so a value written under that key opens
+/// (plans/Sealed-Secrets.md §3.10).
+fn after_keyring_row(facade: &EntityFacade, entity_name: &str) {
+    if entity_name == crate::entity::data_writer::KEYRING_ENTITY || entity_name == "SecretKeyring" {
+        facade.clear_field_keys();
+    }
 }
 
 /// Java's CSV primary-key check: with the fields converted to their types, a missing key of a one-field primary key
@@ -812,64 +823,15 @@ fn write_upsert(facade: &EntityFacade, entity_name: &str, fields: FieldMap) -> R
     facade.upsert_record(entity_name, fields)
 }
 
+/// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
+/// ciphertext, plans/Sealed-Secrets.md §3.10) is checked by the write itself, on every load path: kept as stored when it
+/// opens under this keyring for this row, refused, naming the field, when it does not (`field_rw::encrypt_fields`).
 fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
-    check_carried_ciphertext(facade, entity_name, fields)?;
     let mut value = EntityValue::make(facade, entity_name)?;
     for (name, field) in fields {
         value.set(name, field.clone());
     }
     Ok(value)
-}
-
-/// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
-/// ciphertext, plans/Sealed-Secrets.md §3.10) is loaded only when it opens under this keyring for this row: then the
-/// write keeps it as stored. One that does not (another server's keyring, or a value moved to another row) is refused,
-/// naming the field, never sealed again as if its text were the value.
-pub(crate) fn check_carried_ciphertext(
-    facade: &EntityFacade,
-    entity_name: &str,
-    fields: &FieldMap,
-) -> Result<(), Error> {
-    use crate::entity::crypto::{is_v2, open_v2, FieldAd};
-    let (full_name, carried, pk) = facade.with_entity(entity_name, |entity, _, _| {
-        let carried: Vec<(String, String)> = entity
-            .fields
-            .iter()
-            .filter(|field| field.encrypt)
-            .filter_map(|field| {
-                let text = fields.get(field.name.as_str())?.as_str()?;
-                is_v2(text).then(|| (field.name.clone(), text.to_string()))
-            })
-            .collect();
-        let pk = crate::entity::field_rw::pk_texts(&entity.pk_field_names(), fields);
-        Ok((entity.full_name.clone(), carried, pk))
-    })?;
-    if carried.is_empty() {
-        return Ok(());
-    }
-    let keys = facade.field_keys()?;
-    for (name, text) in carried {
-        let opens = match (&keys, &pk) {
-            (Some(keys), Some(pk)) => open_v2(
-                keys,
-                &FieldAd {
-                    entity: &full_name,
-                    field: &name,
-                    pk,
-                },
-                &text,
-            )
-            .is_ok(),
-            _ => false,
-        };
-        if !opens {
-            return Err(Error::new(format!(
-                "{full_name}.{name} is given as ciphertext that does not open under this server's keyring for this \
-                 record (a backup or replica of another keyring, or a value moved to another record): it is not loaded"
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn call_data_file_service(

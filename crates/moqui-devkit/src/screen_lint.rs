@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use moqui_lib::node::MNode;
 
 use moqui_core::context::Error;
+use moqui_core::script::untrusted;
 
 /// Elements that hold XML actions. The generated script of each must parse.
 const ACTION_CONTAINERS: &[&str] = &["actions", "always-actions", "pre-actions", "row-actions"];
@@ -39,6 +40,11 @@ const LOOSE_ACTIONS: &[&str] = &[
 /// Screens that stay Groovy for now, by path suffix and reason. They are listed in the report and not scanned. None
 /// are left: the speed test and the SQL runners became JavaScript in phase 11.
 pub const KNOWN_EXCLUSIONS: &[(&str, &str)] = &[];
+
+/// Whether a file of this root element is a screen or form file the lint reads.
+pub(crate) fn lints_root(name: &str) -> bool {
+    ROOTS.contains(&name)
+}
 
 /// Root elements of screen and form XML files.
 const ROOTS: &[&str] = &[
@@ -231,6 +237,8 @@ pub struct Site {
     pub kind: SiteKind,
     pub text: String,
     pub error: Option<String>,
+    /// Why the text was not parsed (too large, or its check could not run): a warning, not a pass.
+    pub unchecked: Option<String>,
     pub idioms: Vec<(Idiom, String)>,
 }
 
@@ -253,6 +261,8 @@ pub struct FileReport {
     pub path: PathBuf,
     pub sites: Vec<Site>,
     pub generated_errors: Vec<(u32, String)>,
+    /// Actions and conditions whose generated script was not checked (too large, or the check could not run).
+    pub unchecked: Vec<(u32, String)>,
     /// `.ftl` locations. They are listed and not compiled.
     pub ftl: Vec<FtlRef>,
     /// Inline template bodies that compile in the fancy dialect.
@@ -279,6 +289,49 @@ pub struct FileReport {
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
+    /// What the file's checks may still spend: the narrowing re-checks and bytes left, and when its time is up.
+    pub(crate) budget: CheckBudget,
+}
+
+/// The checks one file may still spend ([`FileReport::budget`]): re-checks of descendants to name a failing element,
+/// their XML in all, and the time for all its generated scripts ([`untrusted::FILE_BUDGET`]).
+#[derive(Clone, Debug)]
+pub(crate) struct CheckBudget {
+    narrow_checks: usize,
+    narrow_bytes: usize,
+    until: std::time::Instant,
+    /// The time ran out and that was said.
+    spent: bool,
+}
+
+impl Default for CheckBudget {
+    fn default() -> Self {
+        Self {
+            narrow_checks: NARROW_CHECKS,
+            narrow_bytes: NARROW_BYTES,
+            until: std::time::Instant::now() + untrusted::FILE_BUDGET,
+            spent: false,
+        }
+    }
+}
+
+/// Whether the file's time for its checks is up; the first time it is, that is noted at `node`.
+fn out_of_time(node: &MNode, file: &mut FileReport) -> bool {
+    if std::time::Instant::now() < file.budget.until {
+        return false;
+    }
+    if !file.budget.spent {
+        file.budget.spent = true;
+        file.unchecked.push((
+            node.line(),
+            format!(
+                "{} and what follows not checked: over the {} s a file's checks may take",
+                node.name(),
+                untrusted::FILE_BUDGET.as_secs()
+            ),
+        ));
+    }
+    true
 }
 
 #[derive(Clone, Debug, Default)]
@@ -567,6 +620,17 @@ impl ScreenLintReport {
 ///
 /// Returns an error when a directory cannot be read or an XML file does not parse.
 pub fn lint_screens(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
+    // the whole walk on one check's thread, sized for the largest unit a check reads: each file's checks run there,
+    // inline, and share its parser and the actions generator's engine; when it is busy or does not start, here
+    match untrusted::run(untrusted::MAX_CHECKED, untrusted::MAX_CHECKED, || {
+        lint_screens_here(roots)
+    }) {
+        untrusted::Bounded::Done(report) => report,
+        _ => lint_screens_here(roots),
+    }
+}
+
+fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
     let mut paths = Vec::new();
     for root in roots {
         collect(root, false, &mut paths)?;
@@ -974,29 +1038,76 @@ fn scan_widgets(node: &MNode, names: &HashSet<String>, opaque: &HashSet<String>,
 }
 
 fn check_generated(node: &MNode, file: &mut FileReport) {
-    if let Err(err) = generated_ok(node) {
-        let mut worst = (node.clone(), err.to_string());
-        narrow(node, &mut worst);
+    if out_of_time(node, file) {
+        return;
+    }
+    let xml = actions_xml(node);
+    if let Some(why) = untrusted_actions(node, &xml, file) {
+        let mut worst = (node.clone(), why);
+        // a large block is named whole: each narrowing check generates and parses its subtree again
+        if xml.len() <= NARROW_MAX_BYTES {
+            narrow(node, &mut worst, file);
+        }
         file.generated_errors
             .push((worst.0.line(), format!("{} {}", worst.0.name(), worst.1)));
     }
 }
 
-/// The deepest descendant that fails by itself, so the report names an element and not a whole block.
-fn narrow(node: &MNode, worst: &mut (MNode, String)) {
-    for child in node.child_iter() {
-        if let Err(err) = generated_ok(&child) {
-            *worst = (child.clone(), err.to_string());
-            narrow(&child, worst);
-            return;
+/// How many descendants [`narrow`] checks at most in a file: each check generates and parses its subtree again, so a
+/// block nested deep around a large script would otherwise be read once for each level, and a file of many blocks once
+/// for each block.
+const NARROW_CHECKS: usize = 32;
+
+/// The largest block [`narrow`] looks into; a larger one is named whole.
+const NARROW_MAX_BYTES: usize = 64 * 1024;
+
+/// About how much XML [`narrow`] checks again in all in a file.
+const NARROW_BYTES: usize = 256 * 1024;
+
+/// The deepest descendant that fails by itself, so the report names an element and not a whole block; within the
+/// file's narrowing budget, and only while each check runs: one not run (too large, busy) ends it, the deepest found by
+/// then named.
+fn narrow(node: &MNode, worst: &mut (MNode, String), file: &mut FileReport) {
+    let mut current = node.clone();
+    'down: loop {
+        let children: Vec<MNode> = current.child_iter().collect();
+        for child in children {
+            if file.budget.narrow_checks == 0 || file.budget.narrow_bytes == 0 || out_of_time(&child, file) {
+                return;
+            }
+            let xml = actions_xml(&child);
+            file.budget.narrow_checks -= 1;
+            file.budget.narrow_bytes = file.budget.narrow_bytes.saturating_sub(xml.len());
+            match untrusted::check_actions(&xml) {
+                untrusted::Bounded::Done(Err(err)) => {
+                    *worst = (child.clone(), err.to_string());
+                    current = child;
+                    continue 'down;
+                }
+                untrusted::Bounded::Done(Ok(())) => {}
+                _ => return,
+            }
         }
+        return;
     }
 }
 
-fn generated_ok(node: &MNode) -> Result<(), Error> {
+/// The generated script of `xml` (of `node`) checked as untrusted text: its error, if any. One too large to check, or
+/// whose check could not run, is noted as unchecked on the file, not an error.
+fn untrusted_actions(node: &MNode, xml: &str, file: &mut FileReport) -> Option<String> {
+    let checked = untrusted::check_actions(xml);
+    if let Some(why) = checked.unchecked() {
+        file.unchecked.push((node.line(), format!("{} {why}", node.name())));
+        return None;
+    }
+    checked.done().and_then(Result::err).map(|err| err.to_string())
+}
+
+/// The `actions` XML of an action block or a loose action, as the generator reads it.
+fn actions_xml(node: &MNode) -> String {
     let name = node.name();
     let copy = node.deep_copy();
-    let xml = if ACTION_CONTAINERS.contains(&name.as_str()) {
+    if ACTION_CONTAINERS.contains(&name.as_str()) {
         copy.set_name("actions");
         copy.write_string()
     } else {
@@ -1005,13 +1116,15 @@ fn generated_ok(node: &MNode) -> Result<(), Error> {
             copy.set_attribute("list", "_formList");
         }
         format!("<actions>{}</actions>", copy.write_string())
-    };
-    moqui_core::script::check_actions(&xml)
+    }
 }
 
 fn check_condition(node: &MNode, file: &mut FileReport) {
+    if out_of_time(node, file) {
+        return;
+    }
     let xml = format!("<actions><if>{}</if></actions>", node.deep_copy().write_string());
-    if let Err(err) = moqui_core::script::check_actions(&xml) {
+    if let Some(err) = untrusted_actions(node, &xml, file) {
         file.generated_errors.push((node.line(), format!("condition {err}")));
     }
 }
@@ -1118,7 +1231,16 @@ fn scan_text(node: &MNode, line: u32, file: &mut FileReport) {
 }
 
 fn site(line: u32, element: &str, attr: &str, kind: SiteKind, text: &str, whole: bool) -> Site {
-    let error = moqui_core::script::parse_js(text).err().map(|err| err.to_string());
+    // untrusted text (a file being checked, a model's proposal): an attribute read up to a template expression's
+    // length, a script body up to a file's, each on a stack sized to it
+    let cap = if kind == SiteKind::Script {
+        untrusted::MAX_CHECKED
+    } else {
+        untrusted::MAX_ATTRIBUTE
+    };
+    let checked = untrusted::js_error(text, cap);
+    let unchecked = checked.unchecked();
+    let error = checked.done().flatten().map(|err| err.to_string());
     let mut idioms = classify(text);
     if whole && kind == SiteKind::Expression {
         if let Some(sample) = truthiness_candidate(attr, text) {
@@ -1132,6 +1254,7 @@ fn site(line: u32, element: &str, attr: &str, kind: SiteKind, text: &str, whole:
         kind,
         text: text.to_string(),
         error,
+        unchecked,
         idioms,
     }
 }
