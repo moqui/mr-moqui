@@ -256,6 +256,21 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
         }
     };
     for (field, value) in filters {
+        // a find parameter's name as the key (`fromDate_from`, `fromDate_thru`) is a bound of its field's range, not a
+        // field of its own that the list would leave out
+        if let Some((base, end)) = range_bound_key(field).filter(|_| !matches!(value, Json::Object(_) | Json::Array(_)))
+        {
+            let text = plain(value);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let bound = date(base, text.trim(), end);
+            tests.push((
+                base.to_string(),
+                if end { Test::Thru(bound) } else { Test::From(bound) },
+            ));
+            continue;
+        }
         let test = match value {
             Json::Null => Test::Empty,
             Json::Array(items) => Test::In(items.iter().map(plain).collect()),
@@ -305,6 +320,17 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
     }
     resolved.extend(spans);
     (tests, resolved)
+}
+
+/// The field and whether it is the end, for a key that is a range bound's find parameter: `fromDate_from` is
+/// (`fromDate`, false), `fromDate_thru` (`fromDate`, true).
+fn range_bound_key(key: &str) -> Option<(&str, bool)> {
+    let (base, end) = if let Some(base) = key.strip_suffix("_from") {
+        (base, false)
+    } else {
+        (key.strip_suffix("_thru")?, true)
+    };
+    (!base.is_empty() && !base.ends_with('_')).then_some((base, end))
 }
 
 fn plain(value: &Json) -> String {
@@ -1169,6 +1195,33 @@ mod tests {
             resolved.get("fromDate").map(String::as_str),
             Some("2026-10-14 14:30 thru 2026-10-21 14:30")
         );
+    }
+
+    /// A key that is a find parameter's name for a range bound (`fromDate_from`, as a screen's URL has it) bounds its
+    /// field, as `{"from": …}` and `{"thru": …}` do.
+    #[test]
+    fn a_range_bound_key_bounds_its_field() {
+        let now: Zoned = "2026-10-21T14:30:00[UTC]".parse().unwrap();
+        let filters = json!({"fromDate_from": "2026-10-14", "fromDate_thru": "2026-10-21",
+            "entryDate_from": "2026-10-01 08:00", "initialRequest": "/x/%"});
+        let (tests, _) = tests_of(filters.as_object().unwrap(), &now);
+        let parameters = find_parameters(&tests);
+        let has = |key: &str, value: &str| parameters.iter().any(|(k, v)| k == key && v == value);
+        assert!(
+            has("fromDate_from", "2026-10-14") && has("fromDate_thru", "2026-10-21"),
+            "{parameters:?}"
+        );
+        assert!(has("entryDate_from", "2026-10-01 08:00"), "{parameters:?}");
+        assert!(
+            !parameters
+                .iter()
+                .any(|(key, _)| key.starts_with("fromDate_from_") || key.starts_with("fromDate_thru_")),
+            "{parameters:?}"
+        );
+        assert_eq!(range_bound_key("fromDate_from"), Some(("fromDate", false)));
+        assert_eq!(range_bound_key("fromDate_thru"), Some(("fromDate", true)));
+        assert_eq!(range_bound_key("_from"), None);
+        assert_eq!(range_bound_key("fromDate"), None);
     }
 
     #[test]
