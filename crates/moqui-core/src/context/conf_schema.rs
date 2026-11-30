@@ -607,7 +607,7 @@ pub static CATALOG: &[Unit] = &[
     // the MTA's loop starts at boot; the rest is read at each delivery, the DKIM key at each signature
     single("mail-delivery", Class::Live)
         .attrs(&[("mta", LISTENER)])
-        .children(&[single("dkim", Class::Live).secrets(&[("key", Secret::Kept)])]),
+        .children(&[single("dkim", Class::Live).secrets(&[("key", Secret::Kept), ("key-next", Secret::Kept)])]),
     single(
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),

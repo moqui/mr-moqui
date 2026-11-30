@@ -1509,13 +1509,15 @@
         DNS query.
         dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env
         (moqui_conf__mail_delivery__dkim__key) the first time a server needs it; an edge node signs what it delivers with
-        it, and a send by SMTP is signed only when it is set or goes to this node's own listener. selector: its selector
-        (the TXT record to publish at selector._domainkey.domain is org.moqui.mail.EmailServices.get#DkimRecord's).
+        it, and a send by SMTP is signed only when it is set or goes to this node's own listener. key-next: a key being
+        rolled in under a selector of its own (org.moqui.mail.EmailServices.roll#DkimKey: next, then switch once DNS
+        answers it). selector: its selector, unless the key carries its own (the TXT record to publish at
+        selector._domainkey.domain is org.moqui.mail.EmailServices.get#DkimRecord's).
         domains: the domains signed for, comma-separated; empty for the hosted and shared accounts' domains.
     -->
     <mail-delivery mta="" relay-host="127.0.0.1" relay-port="10025" bounce-domain="" retry-seconds="300" days="5"
             mx-require-tls="" mx-override="" dns-offline="false">
-        <dkim key="" selector="moqui" domains=""/>
+        <dkim key="" key-next="" selector="moqui" domains=""/>
     </mail-delivery>
 
     <!-- How work crosses the edge link (plans/archive/Edge-Node.md §5.2), read by both ends. The queue: items delivered or
