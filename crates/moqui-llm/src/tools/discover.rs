@@ -465,9 +465,12 @@ fn off_what(held: &Withheld, refusal: &PathRefusal, above: &[Candidate]) -> Stri
         .join(" and ")
 }
 
+/// The words of a ready line whose screen an authorization turned off covers while another of the user's grants opens it.
+const OPENS_VIA: &str = "off; opens via";
+
 /// For a screen path the user may use: the authorizations the user turned off that also cover a screen of the path, and
-/// those of the user's that open it, as `the authorization "System App" turned off in Assist settings, but the user's
-/// "IronStone Admin App" opens it`, or `None`.
+/// those of the user's that open it, as `"System App" off; opens via "IronStone Admin App"`, or `None`; the listing's
+/// key says what it means.
 fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<String> {
     let held = withhold::withheld().filter(|held| !held.artifact_groups.is_empty())?;
     let info = moqui_core::screen::ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
@@ -504,17 +507,11 @@ fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option
     if covered.is_empty() {
         return None;
     }
-    let off = format!(
-        "the authorization {} turned off in Assist settings",
-        covered.join(" and ")
-    );
+    let off = format!("{} {OPENS_VIA}", covered.join(" and "));
     Some(if opening.is_empty() {
-        format!("{off}, but another of the user's grants opens it")
+        format!("{off} another grant")
     } else {
-        format!(
-            "{off}, but the user's {} opens it (turn that off too to keep the agent out)",
-            opening.join(" and ")
-        )
+        format!("{off} {}", opening.join(" and "))
     })
 }
 
@@ -668,6 +665,13 @@ fn listing(header: &str, found: Vec<Found>, total: usize, limit: usize, next: &s
             _ => format!("{}: {}", status.word(), status.meaning()),
         })
         .collect();
+    let mut key = key;
+    if ranked.iter().any(|(_, found)| found.why.contains(OPENS_VIA)) {
+        key.push(format!(
+            "\"A\" {OPENS_VIA} \"B\": the user turned authorization A off in Assist settings, which is that one grant; \
+             their grant B still opens it, so it is usable (turning B off too keeps the agent out)"
+        ));
+    }
     if !key.is_empty() {
         lines.push(format!("Key: {}.", key.join("; ")));
     }
@@ -706,6 +710,38 @@ pub(crate) fn name_words(text: &str) -> Vec<String> {
 const STOP_WORDS: [&str; 12] = [
     "the", "and", "for", "with", "from", "into", "that", "this", "tool", "tools", "service", "services",
 ];
+
+/// Words a person uses for a change, by the verb transitions and services are named with (`updateUserGroup`,
+/// `create#Note`, `delete#Party`).
+const VERBS: [(&str, &str); 13] = [
+    ("edit", "update"),
+    ("change", "update"),
+    ("modify", "update"),
+    ("rename", "update"),
+    ("set", "update"),
+    ("save", "update"),
+    ("add", "create"),
+    ("new", "create"),
+    ("make", "create"),
+    ("remove", "delete"),
+    ("drop", "delete"),
+    ("erase", "delete"),
+    ("cancel", "delete"),
+];
+
+/// `text` with the verb transitions and services are named by in place of a person's word for it.
+fn with_verbs(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| {
+            let lower = word.to_lowercase();
+            VERBS
+                .iter()
+                .find(|(said, _)| lower == *said || lower.strip_suffix('s') == Some(*said))
+                .map_or(word, |(_, named)| *named)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// The query's words and their forms, as `find_tools` matches them: three letters or more, no stop words.
 fn query_of(text: &str) -> Vec<Vec<String>> {
@@ -850,6 +886,9 @@ fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
 /// services no exposure offers that match the words.
 pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, limit: usize) -> String {
+    // a person's word for a change matches the verb services are named by (edit is update); find_tools and its
+    // count of what more matched keep the words as given
+    let text = &with_verbs(text);
     let matched = matching_entries(catalog, text);
     let mut total = matched.len();
     let mut found: Vec<Found> = matched
@@ -1111,9 +1150,15 @@ fn screens_text(
         entries.iter().map(|entry| entry.path.clone()).collect()
     } else {
         let aliases = SkillIndex::with_aliases(factory);
-        let mut hits = super::search::rank(&entries, text, &aliases);
+        // an action is named by its transition's verb: "edit the description" finds updateUserGroup
+        let text = if kind == Kind::Actions {
+            with_verbs(text)
+        } else {
+            text.to_string()
+        };
+        let mut hits = super::search::rank(&entries, &text, &aliases);
         if hits.is_empty() {
-            hits = super::search::closest(&entries, text, &aliases);
+            hits = super::search::closest(&entries, &text, &aliases);
         }
         hits.into_iter().map(|hit| hit.path).collect()
     };

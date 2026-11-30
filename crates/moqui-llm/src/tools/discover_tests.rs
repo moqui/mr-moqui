@@ -925,11 +925,42 @@ fn a_screen_another_grant_opens_names_the_authorization_off_and_the_grant_that_o
     ));
     assert_eq!(path_access(&factory, &root, "/Outer/Inner").unwrap(), Access::Permitted);
     let note = also_off(&factory, &root, "/Outer/Inner").unwrap();
-    assert!(
-        note.contains("the authorization \"Inner app\" turned off in Assist settings")
-            && note.contains("the user's \"Outer app\" opens it"),
-        "{note}"
-    );
+    assert!(note == "\"Inner app\" off; opens via \"Outer app\"", "{note}");
     withhold::set_withheld(None);
     moqui_core::user::logout().unwrap();
+}
+
+#[test]
+fn the_key_says_what_a_ready_line_opened_through_another_grant_means() {
+    let text = listing(
+        "Screens",
+        vec![Found {
+            status: Status::Ready,
+            head: "/apps/Admin/System/Access".to_string(),
+            title: "Access".to_string(),
+            why: "\"System App\" off; opens via \"Admin App\"".to_string(),
+        }],
+        1,
+        10,
+        "",
+    );
+    assert!(
+        text.contains("[ready] /apps/Admin/System/Access — Access; \"System App\" off; opens via \"Admin App\"")
+            && text.contains("Key: \"A\" off; opens via \"B\": the user turned authorization A off"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_persons_word_for_a_change_matches_the_verb_names_use() {
+    assert_eq!(
+        with_verbs("Edit the user group description"),
+        "update the user group description"
+    );
+    assert_eq!(
+        with_verbs("add a note, remove the tag"),
+        "create a note, delete the tag"
+    );
+    assert_eq!(with_verbs("changes"), "update");
+    assert_eq!(with_verbs("settings"), "settings");
 }
