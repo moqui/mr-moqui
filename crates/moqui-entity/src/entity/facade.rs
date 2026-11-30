@@ -541,7 +541,14 @@ impl EntityFacade {
     /// with no `crypt-pass` takes the `entity-facade`'s, and one with `old="true"` its `crypt-pass-old`
     /// (plans/archive/Conf-Paths.md §6.6); one whose pass is empty is left out.
     ///
-    /// Attributes expand through [`moqui_lib::env`]. An empty `crypt-pass` leaves encryption off.
+    /// Attributes expand through [`moqui_lib::env`]. An empty `crypt-pass` is refused while an entity has an
+    /// `encrypt="true"` field, since those fields would be stored as plaintext (plans/Sealed-Secrets.md S9); with no
+    /// such field it leaves encryption off.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the first encrypted field when `crypt-pass` is empty, and when a cipher's settings
+    /// cannot be read.
     pub fn crypt_from_conf(&self, conf: &MNode) -> Result<(), Error> {
         let facade = if conf.has_name("entity-facade") {
             conf.clone()
@@ -553,7 +560,13 @@ impl EntityFacade {
         self.set_crypt_read_plain(read_plain.trim() == "true");
         let pass = facade.attribute("crypt-pass").unwrap_or_default();
         if pass.is_empty() {
-            return Ok(());
+            return match self.first_encrypted_field() {
+                Some(field) => Err(Error::new(format!(
+                    "entity-facade@crypt-pass is empty while {field} has encrypt=\"true\": its values would be stored \
+                     as plaintext; leave crypt-pass at CHANGEME for a generated pass, or set one"
+                ))),
+                None => Ok(()),
+            };
         }
         let old_pass = facade.attribute("crypt-pass-old").unwrap_or_default();
         let primary = crypt_config_from(&facade, pass.clone())?;
@@ -571,6 +584,23 @@ impl EntityFacade {
         }
         self.set_crypt(primary, alts);
         Ok(())
+    }
+
+    /// `entity.field` of the first `encrypt="true"` field of an entity (not a view) in the model, if any.
+    fn first_encrypted_field(&self) -> Option<String> {
+        self.with_model(|model| {
+            model
+                .entities()
+                .iter()
+                .filter(|entity| !entity.is_view)
+                .find_map(|entity| {
+                    entity
+                        .fields
+                        .iter()
+                        .find(|field| field.encrypt)
+                        .map(|field| format!("{}.{}", entity.full_name, field.name))
+                })
+        })
     }
 
     pub fn crypt(&self) -> Option<(CryptConfig, Vec<CryptConfig>)> {

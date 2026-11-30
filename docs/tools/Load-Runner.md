@@ -134,7 +134,7 @@ pure client, as `moqui test-client` is: it opens no database, reads no conf and 
 on this machine or another.
 
 ```sh
-./moq run -c conf/MoquiLoadTestConf.xml -p 8090             # the server, in another terminal
+moqui_conf__instance__purpose=test ./moq run -c conf/MoquiLoadTestConf.xml -p 8090   # the server, in another terminal
 ./moq test-load mr-marble                                   # list the component's scripts and their params
 ./moq test-load mr-marble --script OrderToCash -p 8090 --param pdf=false --label "MR"
 moqui test-load mr-marble --script OrderToCash --users 50 --duration 300 --ramp-up 30 --out /tmp/otc
@@ -147,7 +147,7 @@ The target is a component name, a component directory, its `test/load` directory
 calls run only in a server's process. A script that uses `ssh` connects to `--ssh host:port` unless it names a host:
 
 ```sh
-./moq run -c conf/MoquiLoadTestConf.xml -p 8090             # SSH on 2222 too, with room for many sessions
+moqui_conf__instance__purpose=test ./moq run -c conf/MoquiLoadTestConf.xml -p 8090   # SSH on 2222 too
 ./moq test-load tools --script AgentApps -p 8090 --ssh 2222 --users 10
 ```
 
@@ -239,7 +239,9 @@ every other one is dropped. A run against another server has none: the target's 
 - **Tarpits.** A server with the demo data answers 429 once a user passes 120 hits of a screen in 60 seconds: the
   demo `ALL_SCREENS` tarpit is on `ALL_USERS`, which every user is in, so a row for the load user cannot exempt it.
   Run the server on `conf/MoquiLoadTestConf.xml` (in both MR Moqui's and Java's runtime), which turns off the screen,
-  transition and service tarpits and the login history. A run from Tools turns the tarpit off only for its own
+  transition and service tarpits and the login history. A production instance refuses to start with those tarpits
+  off (plans/Sealed-Secrets.md §3.8), so run it with `moqui_conf__instance__purpose=test`; a `moqui test --serve`
+  server is a test run and takes it as it is. A run from Tools turns the tarpit off only for its own
   in-process service calls; its HTTP requests meet the target's tarpits like any other. A wall of 429s in a name's
   outcomes is the usual sign.
 - **The generator's ceiling.** A user is a thread with an interpreted script engine

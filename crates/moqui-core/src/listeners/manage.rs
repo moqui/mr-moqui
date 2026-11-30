@@ -1138,6 +1138,16 @@ fn public_bind(bind: &str) -> bool {
     bind.trim().is_empty() || !on_loopback(bind)
 }
 
+/// Whether HTTP, `on`, serves plain HTTP to every network that reaches the server: bound at a public address (`bind`)
+/// with no proxy believed in front (`proxies` empty). The System listener row's `plainPublic`, and what a production
+/// start refuses (plans/Sealed-Secrets.md §3.8).
+pub(crate) fn plain_http_public(on: bool, bind: &str, proxies: &str) -> bool {
+    on && public_bind(bind) && proxies.trim().is_empty()
+}
+
+/// The selectors [`plain_http_public`] reads at a start: HTTP's switch, its bind and the believed proxies.
+pub(crate) const PLAIN_HTTP_SELECTORS: (&str, &str, &str) = (HTTP_SWITCH.enabled, HTTP_BIND, TRUSTED_PROXIES);
+
 /// The public HTTP guard (§3.3), keyed on HTTP's switch: on after the change, turned on by it or bound elsewhere by it,
 /// at a public address (`bind`) with no proxy believed in front (`proxies` empty).
 fn public_http(on_after: bool, turned_on: bool, bind_moved: bool, bind: &str, proxies: &str) -> Option<String> {
@@ -1843,7 +1853,7 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
                 fields.insert("reachable".to_string(), json!(reachable(&way, local_proxy)));
             }
             if entry.name == HTTP_SWITCH.name {
-                let plain = now.on(entry.name) && public_bind(&now.host(entry.name)) && proxies.is_empty();
+                let plain = plain_http_public(now.on(entry.name), &now.host(entry.name), &proxies);
                 fields.insert("plainPublic".to_string(), json!(plain));
             }
             if entry.name == SSH_SWITCH.name {

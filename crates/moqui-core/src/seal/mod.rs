@@ -227,6 +227,12 @@ pub fn set_test_run() {
     TEST_RUN.store(true, Ordering::SeqCst);
 }
 
+/// Whether this process is a test run ([`set_test_run`]): its runtimes are not production ones, whatever their purpose.
+#[must_use]
+pub fn test_run() -> bool {
+    TEST_RUN.load(Ordering::SeqCst)
+}
+
 /// The root key: 256 random bits, in memory only while unsealed, cleared when dropped. `Debug` shows nothing of it.
 pub struct RootKey(Zeroizing<[u8; 32]>);
 

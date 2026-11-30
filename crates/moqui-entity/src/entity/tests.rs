@@ -434,15 +434,16 @@ fn locale_defaults_to_en_and_crypt_stays_unset() {
     assert!(alts.is_empty());
 }
 
-/// An empty `crypt-pass` leaves field encryption off with no error, so `encrypt="true"` fields are then written as
-/// plaintext. Startup fills `entity-facade@crypt-pass` when it is the `CHANGEME` default, not when it is set empty.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
+/// An empty `crypt-pass` is refused while an entity has an `encrypt="true"` field, naming the field, so those fields
+/// are never written as plaintext (plans/Sealed-Secrets.md S9). Startup fills `entity-facade@crypt-pass` when it is
+/// the `CHANGEME` default, not when it is set empty.
 #[test]
-fn known_gap_an_empty_crypt_pass_turns_field_encryption_off() {
+fn an_empty_crypt_pass_is_refused_while_an_entity_has_an_encrypted_field() {
     let facade = open_fake();
     let empty = MNode::parse_text("conf", r#"<entity-facade crypt-pass=""/>"#).unwrap();
-    facade.crypt_from_conf(&empty).unwrap();
+    let refused = facade.crypt_from_conf(&empty).unwrap_err().to_string();
+    assert!(refused.contains("crypt-pass is empty"), "{refused}");
+    assert!(refused.contains("encrypt=\"true\""), "{refused}");
     assert!(facade.crypt().is_none());
     let set = MNode::parse_text(
         "conf",

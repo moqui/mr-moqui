@@ -135,6 +135,8 @@ Crate tests for [Threat model: stored secrets](Attack-Surface-Data.md#threat-mod
 | Passwords are argon2id, login keys SHA-256, and a legacy hash becomes argon2id | `hash_password_is_an_argon2id_phc_string`, `hash_login_key_stays_sha256_hex` (`crates/moqui-core/src/user/password.rs`), `a_legacy_hash_verifies_and_the_stored_value_becomes_an_argon2_string` (`user/login_tests.rs`) |
 | A session cookie with a bad MAC is no session | `a_bad_mac_is_an_unknown_session` (`crates/moqui-core/src/user/session_tests.rs`) |
 | An admin reads only whether a secret is set; its audit row has no value | `AdminConnectionServices` "an endpoint change without the secret clears it …" (framework) |
+| An empty `crypt-pass` is refused while an entity has an encrypted field (S9) | `an_empty_crypt_pass_is_refused_while_an_entity_has_an_encrypted_field` (`crates/moqui-entity/src/entity/tests.rs`) |
+| A production start refuses `allow-origins` with `*`, an operator-given secret still at `CHANGEME`, a tarpit off for screens, transitions, services or REST paths, and plain HTTP at a public address with no proxy; a default production start and an instance that is not production are not refused (§3.8) | `a_default_production_start_is_not_refused`, `allow_origins_with_a_star_is_refused`, `a_secret_an_operator_gave_as_changeme_is_refused_and_the_conf_files_placeholder_is_not`, `a_tarpit_off_or_missing_for_screens_transitions_services_or_rest_is_refused`, `plain_http_at_a_public_address_with_no_proxy_is_refused`, `an_instance_that_is_not_production_starts_with_them` (`crates/moqui-core/src/context/start_refusals_tests.rs`) |
 | A client device key file is its user's alone | `a_file_key_is_the_owners_alone_and_can_be_forgotten` (`crates/moqui-client/src/keys_tests.rs`) |
 | Gap: equal plaintexts give equal ciphertext | `known_gap_equal_plaintexts_give_equal_ciphertext` (`crypto_tests.rs`) |
 | Gap: a shared 16-byte prefix gives a shared first block | `known_gap_a_shared_16_byte_prefix_gives_a_shared_first_block` (`crypto_tests.rs`) |
@@ -142,7 +144,6 @@ Crate tests for [Threat model: stored secrets](Attack-Surface-Data.md#threat-mod
 | Gap: AES-128 from 10 PBKDF2 iterations and a fixed salt | `known_gap_the_key_is_aes_128_from_10_pbkdf2_iterations_and_a_fixed_salt` (`crypto_tests.rs`) |
 | Gap: DES ciphertext still decrypts | `known_gap_des_ciphertext_still_decrypts_through_the_alternates` (`crypto_tests.rs`) |
 | Gap: a value sealed under the public default pass is read as valid | `known_gap_a_value_sealed_under_the_public_default_pass_is_read_as_valid` (`crypto_tests.rs`) |
-| Gap: an empty `crypt-pass` turns field encryption off | `known_gap_an_empty_crypt_pass_turns_field_encryption_off` (`crates/moqui-entity/src/entity/tests.rs`) |
 | Gap: a new `webapp-list/webapp[webroot]/session-config@cookie-key` ends every session; there is no old key | `known_gap_a_new_session_cookie_key_ends_every_session_cookie` (`session_tests.rs`) |
 
 ### Sealed start
