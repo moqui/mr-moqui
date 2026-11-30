@@ -338,7 +338,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="factorTypeEnumId" type="id"/>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
-        <field name="factorOption" type="text-medium" encrypt="true">
+        <field name="factorOption" type="text-medium" encrypt="true" audit="count">
             <description>Use varies based on factor type: TOTP is shared secret, Single Use is the code, Email Code is email address</description></field>
         <field name="needsValidation" type="text-indicator"/>
         <field name="lastTotpStep" type="number-integer"><description>An authenticator factor: the step (30 second period
@@ -882,7 +882,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appId" type="text-medium"><description>PushFcm: the app's id (the Android package name)</description></field>
         <field name="platform" type="text-short"><description>PushFcm: android (ios later)</description></field>
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
-        <field name="authSecret" type="text-medium" encrypt="true"><description>The browser's 16-byte auth secret (base64url)</description></field>
+        <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
         <field name="visitId" type="id"><description>The visit that stored it, for logout</description></field>
         <field name="createdDate" type="date-time"/>
@@ -1160,6 +1160,59 @@ along with this software (see the LICENSE.md file). If not, see
             <description>For the newest version of a signing key: until when, in epoch milliseconds, every version
                 before it verifies (now after an emergency rotation or a reset). Part of the wrap's associated data, so a
                 version before it that a writer of the database puts back verifies no longer than this.</description></field>
+        <field name="floorGeneration" type="number-integer">
+            <description>For the newest version of a signing key: the lowest generation that may still verify (the new
+                version after an emergency rotation or a reset, else the oldest still verifying at the rotation). Part of
+                the wrap's associated data; seal.json keeps it too, never lowered, so a version below it that a writer of
+                the database puts back verifies nothing.</description></field>
+        <field name="writeCount" type="number-integer">
+            <description>For a version of an encryption key: about how many values were sealed under it (added from
+                each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
+                well before the nonce limit of a random 96-bit nonce (plans/Sealed-Secrets.md §6).</description></field>
     </entity>
 
+    <entity entity-name="SecretAccessLog" package="moqui.security" use="transactional" cache="never">
+        <description>The decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10): one row for each read of an
+            encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
+            (decrypt-count) and for each use of a secret handle (use), and a gap row for lines that could not be
+            written (gap, accessCount lines since periodStart). It names who read (userId, visitId, jobName), from
+            where (artifactName, the service or screen), what (entityName, fieldName or a handle's selector, pkText) and
+            under which key version (keyId); never a value, and for a field marked audit-hmac an HMAC of it under the
+            audit key (valueHmac). Written by the framework only and kept seal@secret-access-retention-days; read by
+            org.moqui.admin.AuditServices.find#SecretAccess with ADMIN_ACCESS_VIEW.</description>
+        <field name="secretAccessLogId" type="id" is-pk="true"/>
+        <field name="accessDate" type="date-time"/>
+        <field name="accessKind" type="text-short"/>
+        <field name="userId" type="id"/>
+        <field name="visitId" type="id"/>
+        <field name="jobName" type="text-medium"/>
+        <field name="artifactName" type="text-medium"/>
+        <field name="entityName" type="text-medium"/>
+        <field name="fieldName" type="text-medium"/>
+        <field name="pkText" type="text-medium"/>
+        <field name="keyId" type="text-short"/>
+        <field name="valueHmac" type="text-short"/>
+        <field name="accessCount" type="number-integer"/>
+        <field name="periodStart" type="date-time"/>
+        <index name="SECRET_ACCESS_DATE"><index-field name="accessDate"/></index>
+        <index name="SECRET_ACCESS_FIELD"><index-field name="entityName"/><index-field name="fieldName"/></index>
+    </entity>
+    <entity entity-name="AuthzHistory" package="moqui.security" use="transactional" cache="never">
+        <description>The dated history of the authorization rows that have no dates of their own (plans/Sealed-Secrets.md
+            §3.10, S13): each create, update and delete of an ArtifactGroupMember, ArtifactAuthz (an app gate or artifact
+            rule), ArtifactAuthzFilter, EntityFilterSet or EntityFilter, with the row before (oldJson) and after (newJson),
+            when (changeDate) and by whom (changedByUserId). Written by the rules of AccessHistory.eecas.xml, never by a data
+            load that turns entity ECA rules off; the access review and the secret access map read it to show these rows as
+            of a past date (AccessHistory.js). A row with no history is as it is now since before the history began. Read
+            with ADMIN_ACCESS_VIEW through the access services only.</description>
+        <field name="authzHistoryId" type="id" is-pk="true"/>
+        <field name="entityName" type="text-medium"/>
+        <field name="pkText" type="text-medium"><description>The row's primary key values, in key order, as JSON</description></field>
+        <field name="changeKind" type="text-short"><description>create, update or delete</description></field>
+        <field name="changeDate" type="date-time"/>
+        <field name="changedByUserId" type="id"/>
+        <field name="oldJson" type="text-very-long"/>
+        <field name="newJson" type="text-very-long"/>
+        <index name="AUTHZ_HISTORY_ENTITY"><index-field name="entityName"/><index-field name="changeDate"/></index>
+    </entity>
 </entities>

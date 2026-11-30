@@ -21,6 +21,12 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroup artifactGroupId="AdminAuditServices" description="Admin audit services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.AuditServices.find#Changes"/>
+    <!-- find#SecretAccess checks ADMIN_ACCESS_VIEW itself and reads the decrypt log with authorization off -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.AuditServices.find#SecretAccess"/>
+    <!-- the decrypt log is kept seal@secret-access-retention-days: older rows are deleted each night -->
+    <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
+            serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <!-- call#ChangeSource: not inheritable, so an owner's audit source is authorized as a direct call of it is and finds

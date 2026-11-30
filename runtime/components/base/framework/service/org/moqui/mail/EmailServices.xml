@@ -203,6 +203,27 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="roll" noun="DkimKey" type="rust" location="moqui_mail::roll_dkim_key" allow-remote="false">
+        <description>Roll this node's DKIM key under a second selector (plans/Sealed-Secrets.md §3.11). action next:
+            make the coming key (mail-delivery/dkim@key-next, under the conf's selector and today's date) or keep the one
+            made before, and answer its record to publish at (nextSelector)._domainkey.(domain); switch: make it the key
+            once every signing domain answers that record (force: true switches anyway), keeping the previous selector's
+            record published for mail already sent; status (the default): both selectors and records, and for each
+            domain whether DNS answers the coming one. No key is returned.</description>
+        <in-parameters>
+            <parameter name="action" default-value="status"/>
+            <parameter name="force" type="Boolean" default-value="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="selector"/>
+            <parameter name="record"/>
+            <parameter name="previousSelector"/>
+            <parameter name="nextSelector"/>
+            <parameter name="nextRecord"/>
+            <parameter name="nextDomainList" type="List"/>
+        </out-parameters>
+    </service>
+
     <service verb="find" noun="RelayServers">
         <description>The Service REST email/servers list (tools moqui.rest.xml): the mail servers that no mail client account
             owns (EmailAccount ownsEmailServer Y), so a user's own mailbox server is never answered here (SEC-MAIL-04), with

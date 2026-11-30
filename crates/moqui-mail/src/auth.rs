@@ -44,6 +44,10 @@ use super::dns::{self, Records};
 pub const DKIM_KEY: &str = "mail-delivery/dkim@key";
 /// The DKIM selector.
 pub const DKIM_SELECTOR: &str = "mail-delivery/dkim@selector";
+/// The DKIM key being rolled in, under a selector of its own ([`roll_dkim_key`]).
+pub const DKIM_KEY_NEXT: &str = "mail-delivery/dkim@key-next";
+/// The first line of a key's text that names the selector it signs under: a key [`roll_dkim_key`] made carries its own.
+const SELECTOR_LINE: &str = "selector=";
 /// The domains signed for.
 pub const DKIM_DOMAINS: &str = "mail-delivery/dkim@domains";
 /// The header fields signed, as RFC 6376 section 5.4.1 recommends; one that is absent is signed as absent. From,
@@ -71,6 +75,8 @@ const SIGNED_FIELDS: [&str; 16] = [
 pub struct DkimKey {
     /// The property text it came from: a change of the property is read again.
     text: String,
+    /// The selector the key carries (its text's first line `selector=NAME`), else none: the conf's.
+    selector: Option<String>,
     pkcs8: Vec<u8>,
     /// The public key, base64 SubjectPublicKeyInfo DER, the record's `p=`.
     public: String,
@@ -83,7 +89,8 @@ impl DkimKey {
     ///
     /// Returns why when it is not an RSA private key.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let body: String = text
+        let (selector, key_text) = split_selector(text);
+        let body: String = key_text
             .lines()
             .filter(|line| !line.trim_start().starts_with("-----"))
             .map(str::trim)
@@ -100,6 +107,7 @@ impl DkimKey {
                 .map_err(|err| format!("the public key of {DKIM_KEY}: {err}"))?;
         Ok(Self {
             text: text.trim().to_string(),
+            selector,
             pkcs8,
             public: base64::engine::general_purpose::STANDARD.encode(public.as_ref()),
         })
@@ -118,6 +126,12 @@ impl DkimKey {
             .as_der()
             .map_err(|err| format!("could not write the DKIM key: {err}"))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(der.as_ref()))
+    }
+
+    /// The selector the key carries, if it names one.
+    #[must_use]
+    pub fn own_selector(&self) -> Option<&str> {
+        self.selector.as_deref()
     }
 
     /// The TXT record of the key, for `<selector>._domainkey.<domain>`.
@@ -149,13 +163,62 @@ impl DkimKey {
     }
 }
 
-/// The DKIM selector: `mail-delivery/dkim@selector`, default `moqui`.
+/// The DKIM selector: the one the key carries (a key rolled in by [`roll_dkim_key`]), else
+/// `mail-delivery/dkim@selector`, default `moqui`. Read from the key's text, so no key is made for it.
 #[must_use]
 pub fn selector() -> String {
+    moqui_core::context::conf_env::secret_set(DKIM_KEY)
+        .and_then(|text| split_selector(&text).0)
+        .unwrap_or_else(conf_selector)
+}
+
+/// `mail-delivery/dkim@selector`, default `moqui`.
+fn conf_selector() -> String {
     match moqui_core::context::conf_env::setting(DKIM_SELECTOR).as_str() {
         "" => "moqui".to_string(),
         selector => selector.to_ascii_lowercase(),
     }
+}
+
+/// A key's text split into the selector its first line names (`selector=NAME`), if any, and the key itself.
+fn split_selector(text: &str) -> (Option<String>, &str) {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix(SELECTOR_LINE) else {
+        return (None, text);
+    };
+    let (name, key) = rest.split_once('\n').unwrap_or((rest, ""));
+    let name = name.trim().to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.');
+    (valid.then_some(name), key)
+}
+
+/// The selector of a key rolled in on `date` (`YYYYMMDD`) after `current`: the conf's selector and the date, never the
+/// current one again (a second roll that day takes a letter).
+fn rolled_selector(base: &str, current: &str, date: &str) -> String {
+    let dated = format!("{base}{date}");
+    if dated != current {
+        return dated;
+    }
+    ('b'..='z')
+        .map(|letter| format!("{dated}{letter}"))
+        .find(|candidate| candidate != current)
+        .unwrap_or_else(|| format!("{dated}x"))
+}
+
+/// Whether `<selector>._domainkey.<domain>` answers a DKIM record with the public key `public` (its `p=`).
+fn published(selector: &str, domain: &str, public: &str) -> Result<bool, String> {
+    let records = crate::dns::txt(&format!("{selector}._domainkey.{domain}"))?;
+    Ok(records.iter().any(|record| {
+        record.split(';').any(|tag| {
+            tag.trim()
+                .strip_prefix("p=")
+                .is_some_and(|value| value.split_whitespace().collect::<String>() == public)
+        })
+    }))
 }
 
 /// The domains named in `mail-delivery/dkim@domains`, in lower case; empty for "the hosted accounts' domains".
@@ -401,6 +464,210 @@ fn domains_of(addresses: &[String]) -> std::collections::BTreeSet<String> {
         .map(|(_, domain)| domain.trim_end_matches('.').to_ascii_lowercase())
         .filter(|domain| !domain.is_empty())
         .collect()
+}
+
+/// The domains the node signs for: `mail-delivery/dkim@domains`, else its hosted and shared accounts' domains.
+fn signing_domains(facade: &moqui_core::entity::EntityFacade) -> Result<Vec<String>, moqui_lib::error::Error> {
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| moqui_lib::error::Error::new("the DKIM domains need an execution context"))?;
+    let mut domains = configured_domains();
+    if domains.is_empty() {
+        domains = hosted_domains(facade, moqui_core::edge::settings(&factory).role)?
+            .into_iter()
+            .collect();
+    }
+    Ok(domains)
+}
+
+/// `roll#DkimKey` (plans/Sealed-Secrets.md §3.11): a DKIM key is rolled under a second selector, published in DNS
+/// before it signs. `action` `next` makes the coming key (`mail-delivery/dkim@key-next`, carrying its selector: the
+/// conf's selector and today's date) or keeps the one made before; `switch` makes it the key once every signing domain
+/// answers its record at `<selector>._domainkey.<domain>` (or with `force`), and the previous selector's record stays
+/// published for mail already sent until the operator removes it; `status`, the default, answers both keys' selectors
+/// and records and, for the coming key, each domain and whether DNS answers it. The keys are kept as the key is
+/// ([`keep_new_key`]); no key is returned.
+///
+/// `next` and `switch` need the sealed KEY_ROTATE and a recent sign-in, as `rotate#Key` does (`reasonCode`
+/// `reauthRequired` when the sign-in is not recent), and each one, done or refused, writes an audit row with no key.
+pub(super) fn roll_dkim_key(
+    parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    facade: &moqui_core::entity::EntityFacade,
+) -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, moqui_lib::error::Error> {
+    use moqui_lib::object::{to_plain_string, Value};
+    let action = parameters.get("action").map(to_plain_string).unwrap_or_default();
+    let action = action.trim().to_string();
+    if !matches!(action.as_str(), "next" | "switch") {
+        return roll_dkim_key_as_allowed(parameters, facade);
+    }
+    let audit = |summary: String| moqui_core::service::keys::audit_rotation(facade, DKIM_PURPOSE, &summary);
+    match moqui_core::service::keys::rotation_allowed() {
+        Err(err) => {
+            audit(format!("{action} refused: {err}"));
+            return Err(err);
+        }
+        Ok(false) => {
+            audit(format!("{action} refused: a recent sign-in is needed"));
+            return Ok(std::collections::BTreeMap::from([(
+                "reasonCode".to_string(),
+                Value::string("reauthRequired"),
+            )]));
+        }
+        Ok(true) => {}
+    }
+    let result = roll_dkim_key_as_allowed(parameters, facade);
+    match &result {
+        Ok(out) if action == "switch" => audit(format!(
+            "switch: signs under {} from now, after {}",
+            out.get("selector").map(to_plain_string).unwrap_or_default(),
+            out.get("previousSelector").map(to_plain_string).unwrap_or_default()
+        )),
+        Ok(out) => audit(format!(
+            "next: the coming key signs under {}",
+            out.get("nextSelector").map(to_plain_string).unwrap_or_default()
+        )),
+        Err(err) => audit(format!("{action} refused: {err}")),
+    }
+    result
+}
+
+/// What the Keys screen and the audit rows call a DKIM roll.
+const DKIM_PURPOSE: &str = "dkim";
+
+/// Why a switch to the coming key under `selector` is refused, if it is: a key that names no selector of its own (it
+/// would sign under the conf's selector, whose record holds the old key), no domain to check in DNS, or a domain whose
+/// DNS does not answer the new record yet. `force` passes the two DNS answers, never a key with no selector.
+fn switch_refusal(selector: &str, domains: &[String], unpublished: &[&String], force: bool) -> Option<String> {
+    if selector.is_empty() {
+        return Some(
+            "the coming DKIM key names no selector (its first line is not selector=NAME): clear \
+             mail-delivery/dkim@key-next and make it again with action next"
+                .to_string(),
+        );
+    }
+    if force {
+        return None;
+    }
+    if domains.is_empty() {
+        return Some(format!(
+            "no domain signs with DKIM here (none in mail-delivery/dkim@domains and none hosted), so DNS cannot be \
+             checked for {selector}: switch with force once its record is published"
+        ));
+    }
+    (!unpublished.is_empty()).then(|| {
+        format!(
+            "DNS does not answer the record of {selector} for {}: publish it, then switch",
+            unpublished
+                .iter()
+                .map(|domain| domain.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+/// [`roll_dkim_key`] once its guard passed (or for `status`, which needs none).
+fn roll_dkim_key_as_allowed(
+    parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    facade: &moqui_core::entity::EntityFacade,
+) -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, moqui_lib::error::Error> {
+    use moqui_lib::error::Error;
+    use moqui_lib::object::{to_plain_string, Value};
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| Error::new("roll#DkimKey needs an execution context"))?;
+    let action = parameters.get("action").map(to_plain_string).unwrap_or_default();
+    let force = parameters
+        .get("force")
+        .map(to_plain_string)
+        .is_some_and(|text| text == "true");
+    let current = key().map_err(Error::new)?;
+    let current_selector = selector();
+    let read_next = || -> Result<Option<DkimKey>, Error> {
+        moqui_core::context::conf_env::secret_set(DKIM_KEY_NEXT)
+            .map(|text| DkimKey::parse(&text).map_err(Error::new))
+            .transpose()
+    };
+    let mut next = read_next()?;
+    let domains = signing_domains(facade)?;
+    match action.trim() {
+        "" | "status" => {}
+        "next" => {
+            if next.as_ref().is_some_and(|coming| coming.own_selector().is_none()) {
+                return Err(Error::new(
+                    "the coming DKIM key names no selector (its first line is not selector=NAME): clear \
+                     mail-delivery/dkim@key-next and make it again with action next",
+                ));
+            }
+            if next.is_none() {
+                let date = jiff::Zoned::now().strftime("%Y%m%d").to_string();
+                let rolled = rolled_selector(&conf_selector(), &current_selector, &date);
+                let text = format!("{SELECTOR_LINE}{rolled}\n{}", DkimKey::generate().map_err(Error::new)?);
+                factory
+                    .set_conf_value(DKIM_KEY_NEXT, Some(&text), true)
+                    .map_err(|err| Error::new(format!("the coming DKIM key was not kept: {err}")))?;
+                tracing::warn!("A new DKIM key was made under the selector {rolled}, to publish before the switch");
+                next = read_next()?;
+            }
+        }
+        "switch" => {
+            let coming = next
+                .as_ref()
+                .ok_or_else(|| Error::new("no DKIM key waits: make one with action next"))?;
+            let coming_selector = coming.own_selector().unwrap_or_default().to_string();
+            let unpublished: Vec<&String> = domains
+                .iter()
+                .filter(|domain| !published(&coming_selector, domain, &coming.public).unwrap_or(false))
+                .collect();
+            if let Some(refusal) = switch_refusal(&coming_selector, &domains, &unpublished, force) {
+                return Err(Error::new(refusal));
+            }
+            let text = coming.text.clone();
+            factory
+                .set_conf_value(DKIM_KEY, Some(&text), true)
+                .map_err(|err| Error::new(format!("the DKIM key was not switched: {err}")))?;
+            factory
+                .set_conf_value(DKIM_KEY_NEXT, None, true)
+                .map_err(|err| Error::new(format!("the coming DKIM key was not cleared: {err}")))?;
+            tracing::warn!(
+                "The DKIM key was switched to the selector {coming_selector}; keep {current_selector}'s record \
+                 published until the mail signed under it has been read"
+            );
+            return Ok(std::collections::BTreeMap::from([
+                ("selector".to_string(), Value::string(coming_selector)),
+                ("previousSelector".to_string(), Value::string(current_selector)),
+            ]));
+        }
+        other => {
+            return Err(Error::new(format!(
+                "roll#DkimKey takes status, next or switch, not {other}"
+            )))
+        }
+    }
+    let mut out = std::collections::BTreeMap::from([
+        ("selector".to_string(), Value::string(current_selector)),
+        (
+            "record".to_string(),
+            Value::string(current.map(|key| key.record()).unwrap_or_default()),
+        ),
+    ]);
+    if let Some(coming) = next {
+        let coming_selector = coming.own_selector().unwrap_or_default().to_string();
+        let answered: Vec<Value> = domains
+            .iter()
+            .map(|domain| {
+                let mut entry = moqui_lib::object::ValueMap::default();
+                entry.insert("domain".to_string(), Value::string(domain.as_str()));
+                entry.insert(
+                    "published".to_string(),
+                    Value::Bool(published(&coming_selector, domain, &coming.public).unwrap_or(false)),
+                );
+                Value::Map(entry)
+            })
+            .collect();
+        out.insert("nextSelector".to_string(), Value::string(coming_selector));
+        out.insert("nextRecord".to_string(), Value::string(coming.record()));
+        out.insert("nextDomainList".to_string(), Value::List(answered));
+    }
+    Ok(out)
 }
 
 /// `get#DkimRecord`: the TXT record of the node's key, its selector and the domains it signs for.

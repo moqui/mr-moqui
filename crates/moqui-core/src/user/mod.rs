@@ -26,6 +26,7 @@ pub(crate) mod policy;
 mod preference;
 pub mod session;
 mod setup;
+pub mod signin_core;
 mod system;
 mod totp;
 mod visit;

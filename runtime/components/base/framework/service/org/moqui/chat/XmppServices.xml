@@ -34,7 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="Account" authenticate="false" allow-remote="false">
         <description>Internal: the account of a username (by its canonical form, as every sign-in: NFKC, trimmed, case
             folded; plans/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
-            (ec.user.accountMaySignIn: not disabled for good, not in a lock window, not past its terminateDate); none
+            (ec.user.accountMaySignIn: not disabled for good, not past its terminateDate; a lock window of the account's
+            password does not stop an app password's sign-in, Sealed-Secrets §3.6); none
             when two accounts' usernames give one form (data loaded before the form was kept), which would be one JID.</description>
         <in-parameters><parameter name="username" required="true"/></in-parameters>
         <out-parameters>
@@ -96,8 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
             valid = false
             const account = ec.entity.find('moqui.security.UserAccount').condition('userId', userId).disableAuthz().one()
             if (!account || !appPasswordId) return
-            // locked, disabled for good or past its terminateDate as the sign-in gate reads them: the session ends
-            // (SEC-COM-15, Sealed-Secrets §3.6), as a web session does
+            // disabled for good or past its terminateDate as the sign-in core reads them: the session ends (SEC-COM-15,
+            // Sealed-Secrets §3.6), as a web session does; a lock window of the password does not end it
             if (!ec.user.accountMaySignIn(account.username)) return
             const password = ec.entity.find('moqui.security.UserAppPassword').condition('appPasswordId', appPasswordId).disableAuthz().one()
             valid = !!password && password.userId === userId && !password.revokedDate

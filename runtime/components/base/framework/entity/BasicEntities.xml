@@ -830,11 +830,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="storeAllowPlain" type="text-indicator"><description>Y lets a plain imap or pop3 store sign in without
             TLS when the server offers no STARTTLS or STLS; a loopback host may always</description></field>
         <field name="mailUsername" type="text-medium" enable-audit-log="update"/>
-        <field name="mailPassword" type="text-medium" encrypt="true" enable-audit-log="update"/>
+        <field name="mailPassword" type="text-medium" encrypt="true" enable-audit-log="update" audit="count"/>
         <field name="smtpUsername" type="text-medium" enable-audit-log="update"><description>When set, SMTP signs in as this
             user with smtpPassword (never mailPassword) instead of mailUsername, for a provider whose outgoing server has its
             own sign-in; empty for the same sign-in as the store</description></field>
-        <field name="smtpPassword" type="text-medium" encrypt="true" enable-audit-log="update"><description>The password
+        <field name="smtpPassword" type="text-medium" encrypt="true" enable-audit-log="update" audit="count"><description>The password
             of smtpUsername, encrypted; with smtpUsername and no smtpPassword SMTP signs in with no password. Not used
             without smtpUsername.</description></field>
         <field name="webBaseUrl" type="text-medium" enable-audit-log="update"><description>Full base URL, scheme and host,
@@ -846,7 +846,7 @@ along with this software (see the LICENSE.md file). If not, see
             mailPassword; the default) or EatOAuth2 (XOAUTH2 as mailUsername with an access token from oauthRefreshToken,
             org.moqui.mail.EmailClientServices.start#OAuthSignIn)</description></field>
         <field name="oauthProviderEnumId" type="id"><description>The EmailOAuthProvider an EatOAuth2 server signs in with</description></field>
-        <field name="oauthRefreshToken" type="text-long" encrypt="true"><description>The provider's refresh token, encrypted;
+        <field name="oauthRefreshToken" type="text-long" encrypt="true" audit="count" audit-hmac="true"><description>The provider's refresh token, encrypted;
             never answered by a service. The access token made from it is kept in memory and, for the other servers of a
             cluster, encrypted on EmailServerAccessToken.</description></field>
         <field name="oauthSignInDate" type="date-time"><description>When the user last signed in with the provider</description></field>
@@ -902,7 +902,7 @@ along with this software (see the LICENSE.md file). If not, see
             refreshes it at a time (EmailServer locked for update) and a refresh token the provider rotates is not lost.
             Not on EmailServer, which is cached and exported. Written and deleted by the framework only.</description>
         <field name="emailServerId" type="id" is-pk="true"/>
-        <field name="accessToken" type="text-long" encrypt="true"/>
+        <field name="accessToken" type="text-long" encrypt="true" audit="count" audit-hmac="true"/>
         <field name="expiresDate" type="date-time"/>
         <field name="refreshTokenDigest" type="text-short"><description>The digest of the refresh token the access token
             came from; a row of another refresh token (a new sign-in) is not used</description></field>

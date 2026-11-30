@@ -859,6 +859,10 @@ moqui operator <command> [--socket PATH]
                              once. The version before only decrypts (an encryption key, until the rewrap moves its
                              values) or only verifies for the purpose's lifetime (a signing key); --emergency makes a
                              previous signing key verify nothing from now on
+    ssh-host-key status|next|switch
+                             Roll the SSH host key: next makes the coming key and shows its fingerprint for the
+                             clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
+                             status shows both
     keyring-reset PURPOSE --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
@@ -1259,7 +1263,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M | rotate-root | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] | keyring-reset PURPOSE --accept | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | rotate PURPOSE|all [--emergency] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH]"
         }

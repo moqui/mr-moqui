@@ -464,6 +464,8 @@ pub fn secret(selector: &str) -> Option<zeroize::Zeroizing<String>> {
     if !name.is_empty() {
         let given = env::get_property(&name).or_else(|| std::env::var(&name).ok().filter(|value| !value.is_empty()));
         if let Some(value) = given {
+            // the use log of secret handles (plans/Sealed-Secrets.md §3.10); the factory's reader counts its own
+            crate::secret_log::note_use(selector);
             return Some(zeroize::Zeroizing::new(value.trim().to_string()));
         }
     }

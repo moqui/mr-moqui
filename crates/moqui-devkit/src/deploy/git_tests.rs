@@ -889,3 +889,32 @@ fn a_cluster_message_loads_only_the_commit_the_shared_row_names() {
     assert!(remote_commit_refusal(COMMIT, "89abcdef0123456789abcdef0123456789abcdef").is_some());
     assert!(remote_commit_refusal("", "").is_some(), "no commit named");
 }
+
+/// While the source changes to a new secret, the target takes an attestation under the new secret and under
+/// `attestation-secret-previous`; with that emptied, only the new one (plans/Sealed-Secrets.md §3.11).
+#[test]
+fn an_attestation_under_the_previous_secret_is_taken_while_it_is_set() {
+    use super::{verify_attestation, NOT_ACCEPTED};
+    const NEW: &str = "the-new-secret-of-this-target-0123";
+    let conf = gate_conf().replace(
+        &format!(r#"attestation-secret="{SECRET}""#),
+        &format!(r#"attestation-secret="{NEW}" attestation-secret-previous="{SECRET}""#),
+    );
+    let (context, _entity) = target(&conf);
+    let factory = context.factory();
+    let _entered = context.enter();
+    let now = moqui_core::service::util::now_millis();
+    let (text, signature) = attested(NEW, now - 1_000);
+    assert!(verify_attestation(factory, &text, &signature, now).is_ok());
+    let (text, signature) = attested(SECRET, now - 1_000);
+    assert!(verify_attestation(factory, &text, &signature, now).is_ok());
+
+    let (context, _entity) = target(&gate_conf().replace(SECRET, NEW));
+    let factory = context.factory();
+    let _entered = context.enter();
+    let (text, signature) = attested(SECRET, now - 1_000);
+    assert_eq!(
+        verify_attestation(factory, &text, &signature, now),
+        Err(NOT_ACCEPTED.to_string())
+    );
+}

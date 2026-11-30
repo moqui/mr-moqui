@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The dated history of the authorization rows that have no dates of their own (moqui.security.AuthzHistory,
+    plans/Sealed-Secrets.md §3.10, S13): each write of an artifact group's members, an artifact rule or app gate, its row
+    rules and the filter sets, recorded after it with the row before and after, so the access review and the secret
+    access map show them as of a past date. A record that cannot be written is logged and the write goes on. -->
+<eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <eeca id="AuthzHistoryArtifactGroupMember" entity="moqui.security.ArtifactGroupMember"
+            on-create="true" on-update="true" on-delete="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.ArtifactGroupMember', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="AuthzHistoryArtifactAuthz" entity="moqui.security.ArtifactAuthz"
+            on-create="true" on-update="true" on-delete="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.ArtifactAuthz', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="AuthzHistoryArtifactAuthzFilter" entity="moqui.security.ArtifactAuthzFilter"
+            on-create="true" on-update="true" on-delete="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.ArtifactAuthzFilter', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="AuthzHistoryEntityFilterSet" entity="moqui.security.EntityFilterSet"
+            on-create="true" on-update="true" on-delete="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.EntityFilterSet', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <eeca id="AuthzHistoryEntityFilter" entity="moqui.security.EntityFilter"
+            on-create="true" on-update="true" on-delete="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.EntityFilter', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+</eecas>

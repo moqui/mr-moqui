@@ -409,7 +409,12 @@ pub static CATALOG: &[Unit] = &[
     single(
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
-    ),
+    )
+    // the Keys screen's rotation policy, read at each view; the decrypt log's retention, read at each purge
+    .attrs(&[
+        ("key-rotation-days", Class::Live),
+        ("secret-access-retention-days", Class::Live),
+    ]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
     // the hosts the server's pages may reach through a client app, read at each client config
@@ -579,7 +584,7 @@ pub static CATALOG: &[Unit] = &[
             ("git-enabled", LISTENERS),
             ("shell-enabled", LISTENERS),
         ])
-        .secrets(&[("host-key", Secret::Generated)]),
+        .secrets(&[("host-key", Secret::Generated), ("host-key-next", Secret::Kept)]),
     single("terminal", Class::Live)
         .secrets(&[("token-key", Secret::Generated)])
         .children(&[keyed("host-profile", &["name"], Class::Live)]),
@@ -605,7 +610,7 @@ pub static CATALOG: &[Unit] = &[
     // the MTA's loop starts at boot; the rest is read at each delivery, the DKIM key at each signature
     single("mail-delivery", Class::Live)
         .attrs(&[("mta", LISTENER)])
-        .children(&[single("dkim", Class::Live).secrets(&[("key", Secret::Kept)])]),
+        .children(&[single("dkim", Class::Live).secrets(&[("key", Secret::Kept), ("key-next", Secret::Kept)])]),
     single(
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
@@ -623,7 +628,10 @@ pub static CATALOG: &[Unit] = &[
         "component-deploy",
         Class::Restart("the gate, its secret and its allow entries are read once at start"),
     )
-    .secrets(&[("attestation-secret", Secret::Kept)]),
+    .secrets(&[
+        ("attestation-secret", Secret::Kept),
+        ("attestation-secret-previous", Secret::Kept),
+    ]),
     // vaults (plans/archive/Vault-Instances.md §3): read at each call of the vault services
     single("vault", Class::Live).secrets(&[("lease-key", Secret::Generated)]),
     // the manager link (plans/archive/Vault-Instances.md §4.4): read at start, by the sealed gate's dialer and the listener

@@ -204,6 +204,25 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="blind"/></xs:restriction></xs:simpleType>
             </xs:attribute>
+            <xs:attribute name="audit" default="log">
+                <xs:annotation><xs:documentation>
+                    How a decrypt of an encrypted field is logged in moqui.security.SecretAccessLog (plans/Sealed-Secrets.md
+                    §3.10): log writes one line for each read (who, the service or job, the record, the key version;
+                    never the value); required also fails the read when its line cannot be written; count, for a field
+                    read on a hot path (a second factor at sign-in, a SIP verifier), counts reads per minute and
+                    caller in one line.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="log"/><xs:enumeration value="required"/><xs:enumeration value="count"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="audit-hmac" default="false" type="boolean">
+                <xs:annotation><xs:documentation>
+                    True on an encrypted field of high entropy (a token, a generated key): its decrypt log line carries
+                    an HMAC of the value under the audit key, so a known value can be matched without being stored. Left
+                    off for a value that can be guessed (a PIN, a password), which a holder of the audit key could try.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="ai-opt-out" default="false" type="boolean">
                 <xs:annotation><xs:documentation>
                     True for a field whose text no AI model may read or write, such as a confidential note: the

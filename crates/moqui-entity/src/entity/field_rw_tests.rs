@@ -724,3 +724,25 @@ fn a_cached_value_does_not_open_once_the_keys_are_gone() {
         Some(super::DECRYPT_FAILED)
     );
 }
+
+/// With field encryption off, a whole `v2` envelope given on a write (a backup of a server that encrypts) is refused,
+/// naming the field, not stored as if its ciphertext were the value; plain text is stored as given (batch 4 review).
+#[test]
+fn with_encryption_off_a_whole_envelope_is_refused() {
+    let sealer = secret_facade();
+    let envelope = stored_secret(&sealer, "F1");
+    assert!(crate::entity::crypto::looks_sealed(&envelope), "{envelope}");
+    let facade = crate::testing::open();
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("F1"));
+    foo.create(&facade).unwrap();
+    let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+    held.set("fooId", Value::string("F1"));
+    held.set("secretText", Value::string(envelope));
+    let err = held.create(&facade).unwrap_err();
+    assert!(err.message().contains("secretText"), "{err}");
+    let mut plain = facade.make_value("moqui.test.TestSecret").unwrap();
+    plain.set("fooId", Value::string("F1"));
+    plain.set("secretText", Value::string("v2:only looks like it"));
+    plain.create(&facade).unwrap();
+}

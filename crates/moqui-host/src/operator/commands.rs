@@ -274,6 +274,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
                 .name
@@ -281,18 +282,56 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
-            if purpose.trim() == "all" {
+            let purpose = purpose.trim();
+            // an audit row for each rotation and each failure, with no value, as the Keys screen writes
+            let by = format!(" by moqui operator (uid {uid})");
+            let audit = |name: &str, summary: String| {
+                moqui_core::service::keys::audit_rotation(&facade, name, &format!("{summary}{by}"));
+            };
+            let in_emergency = if emergency { " in an emergency" } else { "" };
+            let mut answer = if purpose == "all" {
                 let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
                 let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
+                let done: Vec<_> = done.into_iter().filter_map(Result::ok).collect();
+                let failed: Vec<_> = failed.into_iter().filter_map(Result::err).collect();
+                for rotated in &done {
+                    audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                }
+                for message in &failed {
+                    audit("all", format!("rotation failed{in_emergency}: {message}"));
+                }
                 // answered whole, so the client names each purpose rotated and each one that failed
-                return Ok(json!({
-                    "ok": true,
-                    "rotated": done.into_iter().filter_map(Result::ok).collect::<Vec<_>>(),
-                    "failed": failed.into_iter().filter_map(Result::err).collect::<Vec<_>>(),
-                }));
+                json!({"ok": true, "rotated": done, "failed": failed})
+            } else {
+                match moqui_core::seal::keyring::rotate(keeper, &facade, purpose, emergency) {
+                    Ok(rotated) => {
+                        audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                        json!({"ok": true, "rotated": [rotated]})
+                    }
+                    Err(err) => {
+                        audit(purpose, format!("rotation failed{in_emergency}: {}", err.message()));
+                        return Err(err);
+                    }
+                }
+            };
+            if emergency {
+                // the operator is told what to change at the providers (§3.11)
+                answer["external"] = json!(moqui_core::service::keys::conf_secrets(
+                    moqui_core::context::conf_schema::Secret::Kept
+                ));
             }
-            let rotated = moqui_core::seal::keyring::rotate(keeper, &facade, purpose.trim(), emergency)?;
-            Ok(json!({"ok": true, "rotated": [rotated]}))
+            if emergency && moqui_core::service::keys::emergency_ends_sessions(purpose) {
+                // every session ends: a session's signature under the refused key verifies nothing now
+                match serving(keeper)
+                    .and_then(|factory| moqui_core::user::session::end_every_session(&factory, &facade))
+                {
+                    Ok((_, sessions)) => answer["sessionsEnded"] = json!(sessions),
+                    Err(err) => {
+                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation")
+                    }
+                }
+            }
+            Ok(answer)
         }
         "keyring-reset" => {
             let purpose = request
@@ -388,6 +427,107 @@ fn confirm_flag(parameter: &str) -> &'static str {
         "confirmPublicHttp" => "--confirm-public-http",
         "confirmDependents" => "--confirm-dependents",
         _ => "",
+    }
+}
+
+/// The SSH host key, and the one being rolled in (§3.11): made by `ssh-host-key next`, shown so clients can trust it
+/// before the switch, and made the host key by `ssh-host-key switch`.
+const SSH_HOST_KEY: &str = "ssh-server@host-key";
+const SSH_HOST_KEY_NEXT: &str = "ssh-server@host-key-next";
+
+/// One `ssh-host-key next` or `switch` at a time, so the fingerprint one operator is shown is the key that is kept.
+static SSH_HOST_KEY_ROLL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The value the conf files or the environment give `selector`, which the SSH listener takes before the seal's store
+/// (`factory.secret`): a roll in the store would not be served while one is there.
+fn conf_given(factory: &ExecutionContextFactory, selector: &str) -> Option<Zeroizing<String>> {
+    factory
+        .conf_value_files(selector)
+        .filter(|found| !secrets::left_to_store(&found.value))
+        .map(|found| Zeroizing::new(found.value))
+}
+
+/// Why a roll of `selector` in the store would not be served: the conf files or the environment give it.
+fn conf_given_refusal(selector: &str) -> Error {
+    let env = format!("moqui_conf__{}", selector.replace(['/', '@'], "__").replace('-', "_"));
+    Error::new(format!(
+        "{selector} is given by the conf files or the environment ({env}), which the SSH listener reads before the \
+         seal's store: remove it there to roll the host key in the store, or roll it there by hand"
+    ))
+}
+
+/// `moqui operator ssh-host-key status|next|switch` (plans/Sealed-Secrets.md §3.11): an SSH server offers one key of an
+/// algorithm, so a new host key is published first and switched to later. `next` makes the coming key (or keeps the
+/// one made before) and gives its fingerprint, for clients' `known_hosts` and the cluster's peers; `switch` makes it the
+/// host key, taken at the SSH listener's next bind (`listener ssh off` and `on`, or a restart); `status` shows both,
+/// each as the listener reads it (the conf files or the environment before the store), and makes no key. `next` and
+/// `switch` are refused while the conf files or the environment give the key, since the store's would not be served.
+fn ssh_host_key(keeper: &Keeper, action: &str) -> Result<Value, Error> {
+    let factory = serving(keeper)?;
+    let facade = database(keeper);
+    let read = |selector: &str| -> Result<(Option<Zeroizing<String>>, &'static str), Error> {
+        match conf_given(&factory, selector) {
+            Some(given) => Ok((Some(given), "conf")),
+            None => Ok((secrets::stored(&factory, selector)?, "store")),
+        }
+    };
+    if action == "status" {
+        let (current, current_from) = read(SSH_HOST_KEY)?;
+        let (next, next_from) = read(SSH_HOST_KEY_NEXT)?;
+        return Ok(json!({
+            "ok": true,
+            "current": current.as_deref().map(|key| ssh_fingerprint(key)).transpose()?,
+            "currentFrom": current.as_ref().map(|_| current_from),
+            "next": next.as_deref().map(|key| ssh_fingerprint(key)).transpose()?,
+            "nextFrom": next.as_ref().map(|_| next_from),
+        }));
+    }
+    if !matches!(action, "next" | "switch") {
+        return Err(Error::new(format!(
+            "ssh-host-key takes status, next or switch, not {action}"
+        )));
+    }
+    let _roll = SSH_HOST_KEY_ROLL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for selector in [SSH_HOST_KEY, SSH_HOST_KEY_NEXT] {
+        if conf_given(&factory, selector).is_some() {
+            return Err(conf_given_refusal(selector));
+        }
+    }
+    let next = secrets::stored(&factory, SSH_HOST_KEY_NEXT)?;
+    if action == "next" {
+        let next = match next {
+            Some(next) => next,
+            None => {
+                let made = secrets::random_secret()?;
+                secrets::operator_put(keeper, facade.as_ref(), SSH_HOST_KEY_NEXT, &made, true)?;
+                tracing::warn!("Operator: a new SSH host key was made, to be switched to later");
+                made
+            }
+        };
+        return Ok(json!({"ok": true, "next": ssh_fingerprint(&next)?}));
+    }
+    let next = next.ok_or_else(|| Error::new("no SSH host key waits: make one with `ssh-host-key next`"))?;
+    let fingerprint = ssh_fingerprint(&next)?;
+    secrets::operator_put(keeper, facade.as_ref(), SSH_HOST_KEY, &next, true)?;
+    secrets::operator_remove(keeper, facade.as_ref(), SSH_HOST_KEY_NEXT)?;
+    tracing::warn!("Operator: the SSH host key was switched to {fingerprint}; the listener takes it at its next bind");
+    Ok(json!({"ok": true, "current": fingerprint}))
+}
+
+/// The SHA-256 fingerprint of an SSH host key as the conf and the store keep it.
+fn ssh_fingerprint(text: &str) -> Result<String, Error> {
+    #[cfg(feature = "ssh")]
+    {
+        crate::ssh::server::host_key(text)
+            .map(|key| key.public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string())
+            .map_err(|err| Error::new(err.message().to_string()))
+    }
+    #[cfg(not(feature = "ssh"))]
+    {
+        let _ = text;
+        Err(Error::new("this server is built without the SSH server"))
     }
 }
 

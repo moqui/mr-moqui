@@ -33,11 +33,14 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// `UserAccount` fields that control authentication and identity: the sign-in name, where a reset is mailed, the
 /// provider link (`externalUserId`, `externalAuthFlowId`) and the key a key sign-in is checked by (`publicKey`), the
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
-/// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89). No generic write takes them,
+/// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
+/// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
+/// §3.6). No generic write takes them,
 /// a Service REST entity resource's included, an ADMIN's too: `update#UserAccount` changes them, with its rules.
 pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "disabled",
     "username",
+    "canonicalUsername",
     "emailAddress",
     "ipAllowed",
     "externalUserId",
@@ -90,6 +93,10 @@ const SECRET_CONFIG_ENTITY_KEYS: &[&str] = &["emailserver", "systemmessageremote
 /// (plans/archive/Location-Sharing.md §1), which no grant reads for anyone but the owner and the share's audience. No
 /// entity-auto service writes them either.
 const AUDIT_ENTITY_KEYS: &[&str] = &[
+    // the decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10): its own service reads it
+    "secretaccesslog",
+    // the dated history of the authorization rows (S13): its rules write it, the access report reads it
+    "authzhistory",
     "databaseaudit",
     // the replay keys of signed requests: a generic delete would let a captured message through again (SEC-DAT-90)
     "signaturereplay",
@@ -716,6 +723,8 @@ mod tests {
         }
         // the database audit: restricted, and no one writes it generically
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
+        assert!(is_audit_entity("moqui.security.SecretAccessLog"));
+        assert!(is_audit_entity("moqui.security.AuthzHistory"));
         assert!(is_restricted_generic_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.database.SqlRunToken"));
         assert!(is_audit_entity("moqui.database.DatabaseConnection"));

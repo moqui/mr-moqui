@@ -2033,6 +2033,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="port" type="port" default="2222"><xs:annotation><xs:documentation>The port to bind when enabled is true; 0 binds a port of the kernel's choosing. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="0.0.0.0"><xs:annotation><xs:documentation>The address to bind: every address by default; 127.0.0.1 keeps it on this machine, as the dev conf does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-key" type="xs:string"><xs:annotation><xs:documentation>The base64 of a 32-byte Ed25519 seed, or an OpenSSH private key.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host-key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the
+                SSH host key being rolled in (plans/Sealed-Secrets.md §3.11), made into the seal's store by `moqui operator
+                ssh-host-key next` and made the host key by `ssh-host-key switch`; empty when none waits. A roll needs
+                host-key and this left to the store: one given by the conf files or the environment is refused there.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-host" type="xs:string"><xs:annotation><xs:documentation>The SSH host git clone URLs show; the webapp host when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-port" type="xs:string"><xs:annotation><xs:documentation>The SSH port git clone URLs show; port when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sftp-root" type="xs:string" default="runtime://sftp"><xs:annotation><xs:documentation>The resource location SFTP serves (runtime, file, component or dbresource).</xs:documentation></xs:annotation></xs:attribute>
@@ -2318,6 +2322,22 @@ along with this software (see the LICENSE.md file). If not, see
                 and jobs stop; work still running then holds what it decrypted, so the process ends with a failure status
                 (75) and its unit's Restart=on-failure starts it again, sealed (plans/Sealed-Secrets.md §3.5). Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zone" default="all-in-one"><xs:annotation><xs:documentation>The node's zone
+                (plans/Sealed-Secrets.md §1): inner (BOSS, the system of record), outer (PASS or an edge node, facing the
+                internet) or all-in-one (both in one process). Recorded in seal.json at init and fixed there: a conf that
+                names another later is ignored and logged. An outer node refuses the recovery bundle of a seal of another
+                zone, so it never holds an inner root key or keyring. Read from the conf files only.</xs:documentation>
+                </xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="inner"/>
+                    <xs:enumeration value="outer"/><xs:enumeration value="all-in-one"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
+                rotation policy of the keyring's keys (plans/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
+                key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
+                long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/Sealed-Secrets.md
+                §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each
+                run of the job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="kms-provider" type="xs:string"><xs:annotation><xs:documentation>The kms method's cloud:
                 aws, gcp or azure. The kms and transit settings say where the root key is sent and whose credential goes
                 with it, so they are read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
@@ -2845,6 +2865,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The node's DKIM signing.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="key" type="xs:string"><xs:annotation><xs:documentation>A secret: the private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env the first time a server needs it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the key
+                being rolled in (plans/Sealed-Secrets.md §3.11), made by org.moqui.mail.EmailServices.roll#DkimKey under a
+                selector of its own, published in DNS before roll#DkimKey's switch makes it the key; a key that carries
+                its selector (a first line selector=NAME) is signed under that selector, else under this element's
+                selector.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="selector" type="xs:string" default="moqui"/>
             <xs:attribute name="domains" type="xs:string"><xs:annotation><xs:documentation>The domains signed for, comma separated; empty for the hosted and shared accounts' domains. A paired node's mail on an edge node is signed only for that node's own domains, among these when set.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
@@ -3468,6 +3493,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="attestation-secret" type="xs:string"><xs:annotation><xs:documentation>The secret this
                 server issued to the source server (its environment's token), at least 32 characters; empty takes no
                 attested deploy. Set it in runtime/.env (moqui_conf__component_deploy__attestation_secret).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="attestation-secret-previous" type="xs:string"><xs:annotation><xs:documentation>The
+                secret before attestation-secret, still taken while the source server changes to the new one
+                (plans/Sealed-Secrets.md §3.11): set the new one here, give it to the source, then empty this. Empty
+                takes only attestation-secret.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-age-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>The
                 oldest attestation taken, by the time the source signed it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-urls" type="xs:string"><xs:annotation><xs:documentation>This server's public

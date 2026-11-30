@@ -653,6 +653,8 @@ impl ExecutionContextFactory {
         self.pools.shutdown();
         // before telemetry stops, so what they log on the way out is kept; before the host stops the database
         self.background.wait(super::background::BACKGROUND_WAIT);
+        // the decrypt log's held lines, written while the database is still open
+        crate::secret_log::flush();
         crate::telemetry::for_factory(self).shutdown();
         self.shutdown_tools();
     }
@@ -1055,6 +1057,8 @@ impl ExecutionContextFactory {
     ///
     /// The server is sealed, or the store cannot be read or written.
     pub fn secret(&self, selector: &str) -> Result<Option<zeroize::Zeroizing<String>>, Error> {
+        // the use log of secret handles: counted per caller, handle and minute (plans/Sealed-Secrets.md §3.10)
+        crate::secret_log::note_use(selector);
         if let Some(found) = self
             .conf_value_files(selector)
             .filter(|found| !crate::seal::secrets::left_to_store(&found.value))

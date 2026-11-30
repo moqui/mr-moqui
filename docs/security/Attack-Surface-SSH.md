@@ -102,7 +102,7 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 
 - `components/report.rs`, `components/code.rs` and `components/artifact_browser.rs` of the TUI were not read whole; what is stated above about them is from the session and encoder side and a search.
 - The memory and time one `apps` frame takes at the largest size an SSH client may set were reasoned from the types, not measured.
-- `finish_login` resets `successiveFailedLogins` when an internal login passes the gate, and every shell line, `apps` request and queued job is an internal login. Whether an account with an open SSH or terminal session therefore never reaches its lockout while its password is guessed was not traced (`failed_or_disabled`, `increment_failed`).
+- Only a sign-in that proved the password resets `successiveFailedLogins` (`finish_login`, `Credential::clears_lock`, Sealed-Secrets §3.6): an internal login (each shell line, `apps` request and queued job) and a key or app password leave the count and the lock, so an open SSH or terminal session does not keep its account from its lockout while its password is guessed.
 - The file sink of the log, and whether any log viewer writes a message to a terminal or a page unescaped, were not read.
 - Whether `UserPreference` values are encrypted at rest, and who else can read another user's `TERMINAL_HISTORY` (command lines, with `service` and `entity` names but no parameters), was not read.
 - `crate::local_peer`, `cluster_edge::member_addresses` and `apply_topic`, and `moqui_git::server::serve_ssh` were not read. Whether git over SSH checks the account again at each request was not read.

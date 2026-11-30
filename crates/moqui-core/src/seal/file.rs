@@ -68,6 +68,10 @@ pub struct SealFile {
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub v2_only: std::collections::BTreeSet<String>,
+    /// The node's zone (S6, plans/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
+    /// seal written before zones, which is all-in-one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
 }
 
 /// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are
@@ -83,12 +87,11 @@ pub struct KeyringSeal {
     /// The newest generation of each purpose's data key, by purpose.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generations: BTreeMap<String, u64>,
-    /// The signing purposes whose key from the conf, from before the keyring, still verifies a value with no key id
-    /// while the purpose's first version does: marked when that first version is made, and dropped at a reset or an
-    /// emergency rotation of the purpose. `None` in a seal written before the mark, where the rule is the first
-    /// version's alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub legacy: Option<std::collections::BTreeSet<String>>,
+    /// The floor of each signing purpose: the lowest generation that may still verify, raised at a rotation (to the
+    /// oldest version still verifying then), an emergency rotation and a reset (to the new version), and never lowered,
+    /// so a version below it that a writer of the database puts back verifies nothing (plans/Sealed-Secrets.md §3.11).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: BTreeMap<String, u64>,
 }
 
 impl std::fmt::Debug for SealFile {
@@ -131,6 +134,12 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The zone the seal was made for: all-in-one for a seal written before zones, or one naming none it knows.
+    #[must_use]
+    pub fn zone(&self) -> super::Zone {
+        super::Zone::parse(self.zone.as_deref().unwrap_or("")).unwrap_or_default()
+    }
+
     /// The method's `kind`, empty when the file has none.
     #[must_use]
     pub fn method_kind(&self) -> &str {

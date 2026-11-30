@@ -24,6 +24,7 @@ use moqui_lib::object::{basic_convert, Value};
 use super::password::{self, hash_password};
 use super::policy::{self, password_acceptable};
 use super::session;
+use super::signin_core::{self, Credential};
 use crate::context::{Error, ExecutionContext};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{EntityFacade, EntityValue};
@@ -47,7 +48,7 @@ fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
-const INVALID_LOGIN: &str = "The username or password is not valid";
+const INVALID_LOGIN: &str = signin_core::REFUSAL;
 const WEEK_MILLIS: i64 = 7 * 24 * 60 * 60 * 1000;
 const HOUR_MILLIS: f64 = 60.0 * 60.0 * 1000.0;
 /// Session attributes of a login that passed the password and is not finished, the names Java uses.
@@ -208,7 +209,7 @@ fn gate_password(
 /// code): [`gate_account`], then a place among the user's checks running now, `None` when the failures the account has
 /// left are all taken.
 fn gate_once(facade: &EntityFacade, account: &EntityValue, now: i64) -> Result<Option<LoginCheck>, Error> {
-    gate_account(facade, account, now, true)?;
+    gate_account(facade, account, now, Credential::Password)?;
     let left = policy::max_failures() + 1 - field_i64(account, "successiveFailedLogins").unwrap_or(0);
     Ok(LoginCheck::enter(&text_field(account, "userId"), left))
 }
@@ -472,7 +473,15 @@ fn authenticate(
     }
     // A request repeating Basic credentials for the user its session already holds keeps its id.
     let same_user = session::current_username()?.as_deref() == Some(username);
-    finish_login(facade, account, Some(password), true, true, Address::Required)?;
+    finish_login(
+        facade,
+        account,
+        Some(password),
+        true,
+        true,
+        Address::Required,
+        Credential::Password,
+    )?;
     note_recent_auth(&user_id);
     Ok(Checked::LoggedIn { rotate: !same_user })
 }
@@ -735,7 +744,12 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
         && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
         && session::session_attribute(PRE_AUTHC_USERNAME).as_deref() == Some(username);
     // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
-    let (user_id, result) = internal_login(username, false, finishes_factor, Address::IfGiven);
+    let credential = if finishes_factor {
+        Credential::FactorFinish
+    } else {
+        Credential::Internal
+    };
+    let (user_id, result) = internal_login(username, false, finishes_factor, Address::IfGiven, credential);
     // the password step of such a sign-in was recorded as not logged in; this is where it logs in (SEC-WEB-85)
     if finishes_factor {
         if let Some(user_id) = &user_id {
@@ -762,7 +776,7 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
 ///
 /// Returns an error when the account is unknown, disabled, terminated, or needs a password change.
 pub fn internal_login_queued_user(username: &str) -> Result<(), Error> {
-    internal_login(username, true, false, Address::IfGiven).1
+    internal_login(username, true, false, Address::IfGiven, Credential::Internal).1
 }
 
 /// The sign-in of a person by an SSH key the host checked to be theirs (an active `UserSshKey`), from `client_ip` (the
@@ -777,11 +791,12 @@ pub fn internal_login_queued_user(username: &str) -> Result<(), Error> {
 /// Returns an error when the account is unknown, disabled, terminated, a display account, needs a password change, or
 /// may not sign in from `client_ip`.
 pub fn login_ssh_key_user(username: &str, client_ip: &str) -> Result<(), Error> {
-    with_client_ip(client_ip, || recorded_login(username, true))
+    with_client_ip(client_ip, || recorded_login(username, true, Credential::SshKey))
 }
 
-/// Whether `username`'s account may sign in now, read only: it is known, not disabled or locked, not terminated, not a
-/// display account, and owes no password change. Unlike [`internal_login_user`] it changes nothing: no session, no
+/// Whether `username`'s account may sign in now, read only: it is known, not disabled for good, not terminated, not a
+/// display account, and owes no password change; a lock window of its password does not stop an open session or a
+/// credential that is not the password (Sealed-Secrets §3.6). Unlike [`internal_login_user`] it changes nothing: no session, no
 /// failed-login count, no visit, so a check at each request of an open connection (SSH, SEC-FIL-11) leaves the counts
 /// a password guess is held to as they are.
 ///
@@ -798,15 +813,17 @@ pub fn account_may_sign_in(username: &str) -> Result<bool, Error> {
         return Ok(false);
     };
     let now = now_millis();
-    Ok(!still_disabled(&account, now)
-        && !terminated(&account, now)
-        && !is_display_account(&account)
-        && text_field(&account, "requirePasswordChange") != "Y"
-        && !password_expired(&account, now))
+    // an open session's own check: a lock window (failed guesses of the password) does not end it (§3.6)
+    Ok(
+        signin_core::admit(&account, Credential::Session, now, policy::disable_minutes()).is_ok()
+            && !is_display_account(&account)
+            && text_field(&account, "requirePasswordChange") != "Y"
+            && !password_expired(&account, now),
+    )
 }
 
-/// Whether `username`'s account is open now, read only: it is known, not disabled for good or in a lock window, and not
-/// past its end date. Narrower than [`account_may_sign_in`]: for a device with a credential of its own (a SIP phone's
+/// Whether `username`'s account is open now, read only: it is known, not disabled for good, and not past its end date;
+/// a lock window of its password does not stop a device with its own credential (Sealed-Secrets §3.6). Narrower than [`account_may_sign_in`]: for a device with a credential of its own (a SIP phone's
 /// digest), which a pending password change, an expired account password or a display account do not concern
 /// (Sealed-Secrets §3.6).
 ///
@@ -822,8 +839,8 @@ pub fn account_open(username: &str) -> Result<bool, Error> {
     let Some(account) = find_username_cached(&facade, username)? else {
         return Ok(false);
     };
-    let now = now_millis();
-    Ok(!still_disabled(&account, now) && !terminated(&account, now))
+    // a device's own digest: the account's lock window, which stops guesses of its password, does not stop it (§3.6)
+    Ok(signin_core::admit(&account, Credential::SipDevice, now_millis(), policy::disable_minutes()).is_ok())
 }
 
 /// Whether the account is a display account (`UserAccount.displayAccount`, shared devices): it stands for no person
@@ -834,7 +851,13 @@ pub(crate) fn is_display_account(account: &EntityValue) -> bool {
 
 /// [`internal_login_user`], with the user id of the account once it passed the gate (None before), for the login history.
 /// `queued` is [`internal_login_queued_user`]'s.
-fn internal_login(username: &str, queued: bool, person: bool, address: Address) -> (Option<String>, Result<(), Error>) {
+fn internal_login(
+    username: &str,
+    queued: bool,
+    person: bool,
+    address: Address,
+    credential: Credential,
+) -> (Option<String>, Result<(), Error>) {
     if username.is_empty() {
         return (None, Err(Error::new("No username specified")));
     }
@@ -857,7 +880,7 @@ fn internal_login(username: &str, queued: bool, person: bool, address: Address) 
     let now = now_millis();
     // as for a password login, an account the gate stops (disabled, terminated) has no history row; no credential of
     // the account was tried here, so nothing is counted
-    if let Err(err) = gate_account(&facade, &account, now, false) {
+    if let Err(err) = gate_account(&facade, &account, now, credential) {
         return (None, Err(err));
     }
     // a display account is never signed in: not by a key, an app password, an SSH key, an identity provider, a second
@@ -868,7 +891,7 @@ fn internal_login(username: &str, queued: bool, person: bool, address: Address) 
     let user_id = Some(text_field(&account, "userId")).filter(|id| !id.is_empty());
     let before = session::current_user_id().ok().flatten();
     let result = post_password(&account, now)
-        .and_then(|()| finish_login(&facade, &account, None, false, person, address))
+        .and_then(|()| finish_login(&facade, &account, None, false, person, address, credential))
         .and_then(|()| {
             // A bound web session that now holds another user moves to a new id, whatever signed the user in (the
             // code of a second factor, a forced password change, a key, an identity provider), so an id planted
@@ -887,9 +910,9 @@ fn internal_login(username: &str, queued: bool, person: bool, address: Address) 
 /// account is known. `person`: an interactive sign-in (an identity provider's), which clears the account's
 /// `hasLoggedOut` as a password does; a key or an app password authenticates a request or a client and never does, so
 /// a request made with one after a sign-out elsewhere does not bring back the sessions it ended (SEC-WEB-06).
-fn recorded_login(username: &str, person: bool) -> Result<(), Error> {
+fn recorded_login(username: &str, person: bool, credential: Credential) -> Result<(), Error> {
     // a key, an app password, an SSH key or an identity provider is a credential: its path gives the client's address
-    let (user_id, result) = internal_login(username, false, person, Address::Required);
+    let (user_id, result) = internal_login(username, false, person, Address::Required, credential);
     if let Some(user_id) = user_id {
         save_history(&user_id, result.is_ok());
     }
@@ -904,7 +927,7 @@ fn recorded_login(username: &str, person: bool) -> Result<(), Error> {
 ///
 /// Returns an error when the account is unknown, disabled, terminated, or not allowed from this address.
 pub fn login_external_user(username: &str, authenticated_at: Option<i64>) -> Result<(), Error> {
-    recorded_login(username, true)?;
+    recorded_login(username, true, Credential::Sso)?;
     if let Some(at) = authenticated_at {
         if let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) {
             note_recent_auth_at(&user_id, at);
@@ -937,7 +960,8 @@ pub fn login_user_key_for(key: &str, scope: &str) -> Result<(), Error> {
 }
 
 /// Recheck a socket's hashed login key without logging in, writing history, or changing its session.
-/// Unknown, expired, revoked keys and disabled or terminated accounts have no user.
+/// Unknown, expired, revoked keys and accounts disabled for good or terminated have no user; a lock window of the
+/// password does not end a socket (Sealed-Secrets §3.6).
 ///
 /// # Errors
 /// Returns a storage error when the credential cannot be checked.
@@ -959,7 +983,9 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Ok(None);
     };
-    Ok((!user_id.is_empty() && !still_disabled(&account, now) && !terminated(&account, now)).then_some(user_id))
+    Ok((!user_id.is_empty()
+        && signin_core::admit(&account, Credential::Session, now, policy::disable_minutes()).is_ok())
+    .then_some(user_id))
 }
 
 /// The user a request's own credentials name, checked before its body is read, without logging in, writing history
@@ -1000,9 +1026,19 @@ pub fn credential_user(
         {
             let user_id = text_field(&row, "userId");
             let owner = find_user_id(&facade, &user_id)?;
-            if owner
-                .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), &username))
-            {
+            // the core's one check, as the sign-in of the same request would make it: no user for an account disabled
+            // for good, past its end date or a display account (Sealed-Secrets §3.6)
+            if owner.is_some_and(|account| {
+                super::canonical::same_username(&text_field(&account, "username"), &username)
+                    && !is_display_account(&account)
+                    && signin_core::admit(
+                        &account,
+                        Credential::AppPassword,
+                        now_millis(),
+                        policy::disable_minutes(),
+                    )
+                    .is_ok()
+            }) {
                 return Ok(Some(user_id));
             }
         }
@@ -1118,7 +1154,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
     // the key's own checks; a login that fails puts the session's identity back
     let held = !key_scope.is_empty() && session_user.is_none() && session::hold_for_scoped_key();
-    if let Err(err) = recorded_login(&text_field(&account, "username"), false) {
+    if let Err(err) = recorded_login(&text_field(&account, "username"), false, Credential::Key) {
         if held {
             session::release_scoped_hold();
         }
@@ -1129,6 +1165,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
+    session::set_narrow_scope(matches!(kind, LoginKeyKind::Token | LoginKeyKind::Scoped).then_some(key_scope.as_str()));
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
@@ -1296,7 +1333,9 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     if !super::canonical::same_username(&account_username, username) {
         return Err(refused_credential());
     }
-    recorded_login(&account_username, false)?;
+    recorded_login(&account_username, false, Credential::AppPassword)?;
+    session::set_app_password_login(true);
+    session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
 }
@@ -1349,9 +1388,8 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;
             if field_millis(&row, "revokedDate").is_some()
                 || !scope_allows(&row, Some(XMPP_SCOPE))
-                || !owner.is_some_and(|account| {
-                    super::canonical::same_username(&text_field(&account, "username"), username)
-                })
+                || !owner
+                    .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), username))
             {
                 return Err(Error::new(INVALID_LOGIN));
             }
@@ -1359,7 +1397,9 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
         }
         None => None,
     };
-    recorded_login(username, false)?;
+    recorded_login(username, false, Credential::AppPassword)?;
+    session::set_app_password_login(true);
+    session::set_narrow_scope(Some(XMPP_SCOPE));
     if let Some(row) = row {
         let _authz = without_authz();
         note_app_password_used(&entity_facade()?, &row);
@@ -1679,7 +1719,7 @@ pub fn issue_device_key(user_id: &str, device: &str) -> Result<String, Error> {
         let Some(account) = find_user_id(&facade, user_id)? else {
             return Err(Error::new(INVALID_LOGIN));
         };
-        let gated = gate_account(&facade, &account, now_millis(), false);
+        let gated = gate_account(&facade, &account, now_millis(), Credential::Sso);
         save_history(user_id, gated.is_ok());
         gated?;
     }
@@ -2072,7 +2112,7 @@ fn reauth_password(user_id: &str, password: &str) -> Result<(), Error> {
             password::burn_verify(password);
             return Err(Error::new(INVALID_LOGIN));
         };
-        if let Err(err) = gate_account(&facade, &account, now, true) {
+        if let Err(err) = gate_account(&facade, &account, now, Credential::Password) {
             password::burn_verify(password);
             return Err(err);
         }
@@ -2208,22 +2248,28 @@ pub fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// Whether the account may sign in now: not in a lock window, not disabled for good, not terminated. `counted`: a
-/// password was tried, so an attempt on a locked account counts as a failed login (the lock window does not restart,
-/// [`write_failed_increment`]). An internal login (a job, a worker, a second factor's finish) and a valid key, app
-/// password or identity provider tried no password of the account, and count nothing (SEC-WEB-03, SEC-COM-12).
-fn gate_account(facade: &EntityFacade, account: &EntityValue, now: i64, counted: bool) -> Result<(), Error> {
-    let user_id = text_field(account, "userId");
-    if still_disabled(account, now) {
-        if counted && !user_id.is_empty() {
-            increment_failed(facade, &user_id)?;
+/// The sign-in core's one check ([`signin_core::admit`]) with the count: the account may sign in now with `credential`.
+/// A refused guess (a password, a code) on an account in a lock window or disabled for good counts as a failed login (the
+/// lock window does not restart, [`write_failed_increment`]; a disable for good never becomes a timed lock). A key, an
+/// app password, an SSH key, an identity provider, a job's login and an open session's check are not stopped by a lock
+/// window and count nothing (Sealed-Secrets §3.6; SEC-WEB-03, SEC-COM-12).
+fn gate_account(facade: &EntityFacade, account: &EntityValue, now: i64, credential: Credential) -> Result<(), Error> {
+    match signin_core::admit(account, credential, now, policy::disable_minutes()) {
+        Ok(()) => Ok(()),
+        Err(refused) => {
+            let user_id = text_field(account, "userId");
+            if credential.guessable()
+                && matches!(
+                    refused,
+                    signin_core::Refused::Locked | signin_core::Refused::DisabledForGood
+                )
+                && !user_id.is_empty()
+            {
+                increment_failed(facade, &user_id)?;
+            }
+            Err(Error::new(INVALID_LOGIN))
         }
-        return Err(Error::new(INVALID_LOGIN));
     }
-    if terminated(account, now) {
-        return Err(Error::new(INVALID_LOGIN));
-    }
-    Ok(())
 }
 
 /// A password that must change fails the login and remembers the user, so the change-password
@@ -2276,6 +2322,7 @@ fn finish_login(
     rehash: bool,
     person: bool,
     address: Address,
+    credential: Credential,
 ) -> Result<(), Error> {
     let user_id = text_field(account, "userId");
     let username = text_field(account, "username");
@@ -2300,7 +2347,9 @@ fn finish_login(
         }
     }
     let logged_out = text_field(account, "hasLoggedOut") == "Y";
-    if failed_or_disabled(account) {
+    // only a sign-in that proved the password ends a lock window and the count; a key or an app password that works
+    // during one leaves it (Sealed-Secrets §3.6)
+    if credential.clears_lock() && failed_or_disabled(account) {
         fields.push(("successiveFailedLogins", Value::I64(0)));
         fields.push(("disabled", Value::string("N")));
         fields.push(("disabledDateTime", Value::Null));
@@ -2451,17 +2500,6 @@ fn needs_reset(account: &EntityValue) -> bool {
     failed_or_disabled(account) || text_field(account, "hasLoggedOut") == "Y"
 }
 
-fn still_disabled(account: &EntityValue, now: i64) -> bool {
-    if text_field(account, "disabled") != "Y" {
-        return false;
-    }
-    let Some(disabled_at) = field_millis(account, "disabledDateTime") else {
-        return true;
-    };
-    let window_ms = policy::disable_minutes().saturating_mul(60_000);
-    disabled_at.saturating_add(window_ms) > now
-}
-
 fn terminated(account: &EntityValue, now: i64) -> bool {
     field_millis(account, "terminateDate").is_some_and(|term| now > term)
 }
@@ -2476,7 +2514,7 @@ pub(crate) fn account_closed(account: &EntityValue, now: i64) -> bool {
 
 /// Disabled with no `disabledDateTime`, as `disable#UserAccount` leaves it: closed until an administrator enables it.
 fn disabled_for_good(account: &EntityValue) -> bool {
-    text_field(account, "disabled") == "Y" && field_millis(account, "disabledDateTime").is_none()
+    signin_core::disabled_for_good(account)
 }
 
 /// [`account_closed`] for the account `user_id`, read now; an unknown account is closed. For the notification socket's

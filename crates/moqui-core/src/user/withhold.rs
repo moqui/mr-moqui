@@ -110,8 +110,47 @@ pub(crate) fn narrow_context(context: &ExecutionContext, withheld: Option<Arc<Wi
         );
     }
     let mut session = context.session();
-    session.authz.withheld = withheld.filter(|held| !held.is_empty());
+    let floor = session.authz.floor.clone();
+    session.authz.withheld = with_floor(withheld, floor.as_deref()).filter(|held| !held.is_empty());
     session.authz.checks = None;
+}
+
+/// `withheld` with the permissions of a narrow credential's `floor` added: no narrowing set later widens past what
+/// the request's own sign-in holds.
+fn with_floor(withheld: Option<Arc<Withheld>>, floor: Option<&Withheld>) -> Option<Arc<Withheld>> {
+    let Some(floor) = floor.filter(|floor| !floor.permissions.is_empty()) else {
+        return withheld;
+    };
+    let mut merged = withheld.as_deref().cloned().unwrap_or_default();
+    if floor.permissions.is_subset(&merged.permissions) {
+        return withheld;
+    }
+    merged.permissions.extend(floor.permissions.iter().cloned());
+    Some(Arc::new(merged))
+}
+
+/// Narrow this context's session after a sign-in by a narrow credential of `scope` (an app password taken for one route,
+/// an access token, a key made for one service; plans/Sealed-Secrets.md §3.6 "Credential scope"): every sealed
+/// permission but the scope's own ([`super::signin_core::NARROW_ALLOWED`]) is withheld, as a floor that later
+/// narrowings keep, so the async, queued and agent work the request starts carries the scope too
+/// ([`crate::context::AgentOrigin::narrowing_only`]). The request's own checks refuse those permissions already
+/// ([`super::signin_core::sealed_permission_allowed`]).
+pub(crate) fn set_credential_floor(scope: &str) {
+    let permissions: BTreeSet<String> = crate::service::sealed_permissions()
+        .into_iter()
+        .filter(|permission| !super::signin_core::narrow_allows(scope, permission))
+        .collect();
+    let floor = Arc::new(Withheld {
+        permissions,
+        ..Withheld::default()
+    });
+    ExecutionContext::with_current(|ec| {
+        let mut session = ec.session();
+        session.authz.floor = Some(Arc::clone(&floor));
+        let withheld = session.authz.withheld.take();
+        session.authz.withheld = with_floor(withheld, Some(&floor)).filter(|held| !held.is_empty());
+        session.authz.checks = None;
+    });
 }
 
 /// The narrowing [`set_withheld`] put on this context's session, if any.

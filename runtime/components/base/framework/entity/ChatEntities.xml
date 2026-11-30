@@ -461,7 +461,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatInviteLinkId" type="id" is-pk="true"/>
         <field name="chatRoomId" type="id"/>
         <field name="tokenHash" type="text-medium"/>
-        <field name="tokenText" type="text-medium" encrypt="true"/>
+        <field name="tokenText" type="text-medium" encrypt="true" audit-hmac="true"/>
         <field name="label" type="text-medium"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>

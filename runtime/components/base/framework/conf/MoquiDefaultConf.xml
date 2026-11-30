@@ -34,7 +34,7 @@
         authorities its HTTPS is checked against, and transit-token, the file (or systemd:NAME) holding its token. The
         kms and transit settings are read from the conf files only, as socket is. -->
     <seal method="" socket="" shares="5" threshold="3" systemd-creds-command="" unseal-max-delay-seconds="300"
-            drain-seconds="30"
+            drain-seconds="30" zone="all-in-one" key-rotation-days="365" secret-access-retention-days="365"
             kms-provider="" kms-key="" kms-region="" kms-endpoint="" kms-token-endpoint="" kms-credentials=""
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
@@ -844,7 +844,7 @@
             to either list with authz child elements, privileged-group and sealed-permission, never by repeating the
             attribute, which would replace these defaults. -->
         <authz privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
-                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
+                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
     </user-facade>
 
     <!-- use-transaction-cache: the transaction cache (services marked transaction="cache" or "force-cache" hold their
@@ -1288,12 +1288,14 @@
         shell-enabled: the terminal client (apps, agent-apps and the login dialog), the sftp subsystem, git over SSH and
         the admin shell, each turned off for everyone when false and checked when a channel asks for it; the SSH_*
         permissions still decide per user.
+        host-key-next: the host key being rolled in, made and switched to by moqui operator ssh-host-key (only with
+        host-key left to the seal's store).
         Every setting here but host-key, public-host, public-port and sftp-root applies while the server runs: the
         switch, port and host start, stop or bind it again (the old socket's sessions end 5 s later), the rest
         applies to the next connection, login or channel. The host key is read again at each bind, sftp-root at
         the first start.
     -->
-    <ssh-server enabled="true" port="2222" host="0.0.0.0" host-key="CHANGEME" public-host=""
+    <ssh-server enabled="true" port="2222" host="0.0.0.0" host-key="CHANGEME" host-key-next="" public-host=""
             public-port="" sftp-root="runtime://sftp" sftp-max-file="268435456" max-sessions="8"
             max-sessions-per-user="4" max-sessions-per-source="4" max-dialog-sessions="4"
             max-dialog-sessions-per-source="2" git-password-auth="false" git-any-account="false" access="open"
@@ -1509,13 +1511,15 @@
         DNS query.
         dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env
         (moqui_conf__mail_delivery__dkim__key) the first time a server needs it; an edge node signs what it delivers with
-        it, and a send by SMTP is signed only when it is set or goes to this node's own listener. selector: its selector
-        (the TXT record to publish at selector._domainkey.domain is org.moqui.mail.EmailServices.get#DkimRecord's).
+        it, and a send by SMTP is signed only when it is set or goes to this node's own listener. key-next: a key being
+        rolled in under a selector of its own (org.moqui.mail.EmailServices.roll#DkimKey: next, then switch once DNS
+        answers it). selector: its selector, unless the key carries its own (the TXT record to publish at
+        selector._domainkey.domain is org.moqui.mail.EmailServices.get#DkimRecord's).
         domains: the domains signed for, comma-separated; empty for the hosted and shared accounts' domains.
     -->
     <mail-delivery mta="" relay-host="127.0.0.1" relay-port="10025" bounce-domain="" retry-seconds="300" days="5"
             mx-require-tls="" mx-override="" dns-offline="false">
-        <dkim key="" selector="moqui" domains=""/>
+        <dkim key="" key-next="" selector="moqui" domains=""/>
     </mail-delivery>
 
     <!-- How work crosses the edge link (plans/archive/Edge-Node.md §5.2), read by both ends. The queue: items delivered or
@@ -1677,7 +1681,7 @@
         attested deploys, at least 32 characters (openssl rand -hex 32), set in runtime/.env; empty takes none. Read at
         start. public-urls: this server's public base URLs an attestation must be addressed to, separated by spaces or
         commas; empty for the webroot webapp's URL when its http-host is set. -->
-    <component-deploy enabled="" require-passed-run="false" attestation-secret=""
+    <component-deploy enabled="" require-passed-run="false" attestation-secret="" attestation-secret-previous=""
             max-age-seconds="300" public-urls=""/>
     <!-- Vaults (plans/archive/Vault-Instances.md §3, docs/security/Vaults.md). key-fetch-max-age: seconds since a strong sign-in
         (a password and a second factor, SSO, or a paired device's key; never an app password or a login, API or scoped

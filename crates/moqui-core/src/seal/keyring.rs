@@ -67,6 +67,13 @@ pub const SERVER_GRANT: &str = "server-grant";
 pub const BOUNCE_TAG: &str = "bounce-tag";
 /// The purpose of the MCP server's `requestState`.
 pub const MCP_STATE: &str = "mcp-state";
+/// The purpose of Git LFS action tokens (`git-server@lfs-token-key` before the keyring).
+pub const LFS_TOKEN: &str = "lfs-token";
+/// The purpose of the addresses a chat bridge's network fetches a message's files at (`channels@media-key` before the
+/// keyring).
+pub const CHANNELS_MEDIA: &str = "channels-media";
+/// The purpose of the XMPP download tokens of chat files (`xmpp-server/upload@secret` before the keyring).
+pub const XMPP_UPLOAD: &str = "xmpp-upload";
 
 /// How a purpose's previous versions retire (plans/Sealed-Secrets.md §3.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +149,30 @@ pub const PURPOSES: &[Purpose] = &[
         },
         protects: "the MCP server's requestState of a write waiting for approval",
     },
+    Purpose {
+        name: LFS_TOKEN,
+        kind: Kind::Signing {
+            // a token of git-lfs-authenticate lives an hour
+            lifetime: std::time::Duration::from_secs(2 * 60 * 60),
+        },
+        protects: "Git LFS action tokens (an hour at most)",
+    },
+    Purpose {
+        name: CHANNELS_MEDIA,
+        kind: Kind::Signing {
+            // channels@media-minutes is at most seven days
+            lifetime: std::time::Duration::from_secs(7 * DAY),
+        },
+        protects: "the addresses a chat bridge's network fetches a message's files at",
+    },
+    Purpose {
+        name: XMPP_UPLOAD,
+        kind: Kind::Signing {
+            // a token names its file by the hash of a row it made, so a rotation changes only the tokens made after it
+            lifetime: std::time::Duration::from_secs(DAY),
+        },
+        protects: "the XMPP download addresses of chat files (each kept as the hash of its row)",
+    },
 ];
 
 /// The purpose named `name`.
@@ -196,7 +227,7 @@ pub(super) fn initial(root: &RootKey) -> KeyringSeal {
         id: id.iter().map(|byte| format!("{byte:02x}")).collect(),
         key: seal_keyring_key(root, 1, &Key32::random(&mut OsRng)),
         generations: BTreeMap::new(),
-        legacy: Some(std::collections::BTreeSet::new()),
+        floors: BTreeMap::new(),
     }
 }
 
@@ -208,7 +239,7 @@ pub(super) fn rewrap(old: &KeyringSeal, old_root: &RootKey, new_root: &RootKey) 
         id: old.id.clone(),
         key: seal_keyring_key(new_root, old.key.generation, &key),
         generations: old.generations.clone(),
-        legacy: old.legacy.clone(),
+        floors: old.floors.clone(),
     })
 }
 
@@ -217,15 +248,8 @@ pub struct OpenKeyring {
     pub id: String,
     pub key: Key32,
     pub generations: BTreeMap<String, u64>,
-    /// [`KeyringSeal::legacy`].
-    pub legacy: Option<std::collections::BTreeSet<String>>,
-}
-
-impl OpenKeyring {
-    /// Whether `purpose`'s key from the conf may still verify a value with no key id (while its first version does).
-    fn legacy_verifies(&self, purpose: &str) -> bool {
-        self.legacy.as_ref().is_none_or(|marked| marked.contains(purpose))
-    }
+    /// [`KeyringSeal::floors`].
+    pub floors: BTreeMap<String, u64>,
 }
 
 impl Keeper {
@@ -250,7 +274,7 @@ impl Keeper {
                 id: keyring.id.clone(),
                 key: open_keyring_key(root, &keyring.key)?,
                 generations: keyring.generations.clone(),
-                legacy: keyring.legacy.clone(),
+                floors: keyring.floors.clone(),
             });
         }
         let keyring = initial(root);
@@ -258,7 +282,7 @@ impl Keeper {
             id: keyring.id.clone(),
             key: open_keyring_key(root, &keyring.key)?,
             generations: BTreeMap::new(),
-            legacy: keyring.legacy.clone(),
+            floors: BTreeMap::new(),
         };
         let mut seal = seal.clone();
         seal.keyring = Some(keyring);
@@ -294,6 +318,8 @@ impl Keeper {
         }
         file::stage(&self.path, &seal)?.commit()?;
         inner.file = Some(seal);
+        // a version cached from before the change (its floor, its generation) is read again
+        changed();
         Ok(())
     }
 
@@ -315,7 +341,8 @@ impl Keeper {
 
     /// Record a reset of `purpose`'s keys (the database lost them, or an operator accepted their loss): `generation`
     /// becomes the newest, above the one recorded, never below it, so key rows a writer of the database puts back are
-    /// older than it; and the key from the conf no longer verifies for the purpose.
+    /// older than it; for a signing purpose it is also the floor ([`Self::note_keyring_floor`]), so they verify nothing,
+    /// nor does the key from the conf.
     ///
     /// # Errors
     ///
@@ -330,44 +357,41 @@ impl Keeper {
                 )));
             }
             keyring.generations.insert(purpose.to_string(), generation);
-            drop_legacy(keyring, purpose);
+            if crate::seal::keyring::purpose(purpose).is_ok_and(|def| def.kind != Kind::Encryption) {
+                raise_floor(keyring, purpose, generation);
+            }
             Ok(true)
         })
     }
 
-    /// Mark `purpose`'s key from the conf as verifying while its first version does (that first version was just made).
-    fn mark_keyring_legacy(&self, purpose: &str) -> Result<(), Error> {
-        self.edit_keyring(|keyring| match keyring.legacy.as_mut() {
-            Some(marked) => Ok(marked.insert(purpose.to_string())),
-            // a seal from before the mark keeps the first version's rule for every purpose
-            None => Ok(false),
-        })
-    }
-
-    /// The key from the conf verifies nothing more for `purpose` (an emergency rotation).
-    fn drop_keyring_legacy(&self, purpose: &str) -> Result<(), Error> {
-        self.edit_keyring(|keyring| {
-            drop_legacy(keyring, purpose);
-            Ok(true)
-        })
+    /// Raise the floor of signing purpose `purpose` to `floor` ([`KeyringSeal::floors`]); never lowered.
+    ///
+    /// # Errors
+    ///
+    /// The server is sealed, has no keyring yet, or the file cannot be written.
+    pub fn note_keyring_floor(&self, purpose: &str, floor: u64) -> Result<(), Error> {
+        self.edit_keyring(|keyring| Ok(raise_floor(keyring, purpose, floor)))
     }
 }
 
-/// Drop `purpose` from the mark of the purposes whose key from the conf still verifies; a seal from before the mark
-/// gets one with every purpose it records but this one, so their rule stays as it was.
-fn drop_legacy(keyring: &mut KeyringSeal, purpose: &str) {
-    let marked = keyring
-        .legacy
-        .get_or_insert_with(|| keyring.generations.keys().cloned().collect());
-    marked.remove(purpose);
+/// Raise `purpose`'s floor in `keyring` to `floor`, never lowering it; whether it moved.
+fn raise_floor(keyring: &mut KeyringSeal, purpose: &str, floor: u64) -> bool {
+    if keyring.floors.get(purpose).is_some_and(|held| *held >= floor) {
+        return false;
+    }
+    keyring.floors.insert(purpose.to_string(), floor);
+    true
 }
 
-/// The times a row binds: for a signing version that only verifies, until when it verifies; for the newest version of
-/// a signing key, until when every version before it verifies. Both epoch milliseconds.
+/// What a row binds besides its id, purpose, state and generation: for a signing version that only verifies, until
+/// when it verifies; for the newest version of a signing key, until when every version before it verifies (epoch
+/// milliseconds) and the floor, the lowest generation that may still verify ([`KeyringSeal::floors`]), so a member of a
+/// cluster that did not make the version learns its floor from the row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Until {
     verify: Option<i64>,
     previous: Option<i64>,
+    floor: Option<u64>,
 }
 
 /// A row's associated data: its id, purpose, state and generation, and the times it binds ([`Until`]), so a writer of
@@ -386,6 +410,10 @@ fn row_ad(key_id: &str, purpose: &str, state: &str, generation: u64, until: Unti
     if let Some(previous) = until.previous {
         ad.push(b"previous-until".to_vec());
         ad.push(previous.to_be_bytes().to_vec());
+    }
+    if let Some(floor) = until.floor {
+        ad.push(b"floor".to_vec());
+        ad.push(floor.to_be_bytes().to_vec());
     }
     ad
 }
@@ -420,6 +448,8 @@ pub struct Version {
     pub verify_until: Option<i64>,
     /// For the newest version of a signing key: until when every version before it verifies.
     pub previous_until: Option<i64>,
+    /// For the newest version of a signing key: the lowest generation that may still verify.
+    pub floor: Option<u64>,
     pub key: Key32,
 }
 
@@ -517,6 +547,7 @@ fn open_row(keyring_key: &Key32, purpose: &str, row: &crate::entity::EntityValue
     let until = Until {
         verify: text(row, "verifyUntilMillis").trim().parse().ok(),
         previous: text(row, "previousUntilMillis").trim().parse().ok(),
+        floor: text(row, "floorGeneration").trim().parse().ok(),
     };
     let ad = row_ad(&key_id, purpose, &state, generation, until);
     let parts: Vec<&[u8]> = ad.iter().map(Vec::as_slice).collect();
@@ -530,12 +561,14 @@ fn open_row(keyring_key: &Key32, purpose: &str, row: &crate::entity::EntityValue
         state,
         verify_until: until.verify,
         previous_until: until.previous,
+        floor: until.floor,
         key,
     })
 }
 
 /// Create the version `generation` of `purpose`, active, in a transaction of its own, binding `previous_until` (for a
-/// signing key, until when every version before it verifies): false when its row is there already and opens (another
+/// signing key, until when every version before it verifies) and `floor` (the lowest generation that may still verify):
+/// false when its row is there already and opens (another
 /// member or thread made it at the same time; the caller reads it). A row of that id that does not open is a writer's
 /// (or left from another seal) and is replaced, only when `replace_unopened` (the keyring has made versions of the
 /// purpose before, so the id is its own), logged. Never in a simulation, whose rows go when it ends while `seal.json`
@@ -546,6 +579,7 @@ fn create_version(
     purpose: &str,
     generation: u64,
     previous_until: Option<i64>,
+    floor: Option<u64>,
     replace_unopened: bool,
 ) -> Result<bool, Error> {
     if facade.sim_active() {
@@ -586,6 +620,7 @@ fn create_version(
             let until = Until {
                 verify: None,
                 previous: previous_until,
+                floor,
             };
             row.set("keyId", Value::string(id.as_str()));
             row.set("purpose", Value::string(purpose));
@@ -593,6 +628,12 @@ fn create_version(
             row.set("state", Value::string(ACTIVE));
             row.set("verifyUntilMillis", Value::Null);
             row.set("previousUntilMillis", previous_until.map_or(Value::Null, Value::I64));
+            row.set(
+                "floorGeneration",
+                floor
+                    .and_then(|floor| i64::try_from(floor).ok())
+                    .map_or(Value::Null, Value::I64),
+            );
             row.set(
                 "wrappedKey",
                 Value::string(wrap_row(keyring_key, &id, purpose, ACTIVE, generation, until, &key)),
@@ -692,7 +733,11 @@ fn refused(message: String) -> Error {
 ///
 /// A version below the newest verifies no longer than the newest one says ([`Version::previous_until`], bound in its
 /// wrap), and one still marked active there (put back by a writer of the database, or left by a rotation that failed
-/// part way) only decrypts, or for a signing key verifies until then.
+/// part way) only decrypts, or for a signing key verifies until then. A signing version below the purpose's floor (the
+/// higher of `seal.json`'s and the newest row's, [`KeyringSeal::floors`]) verifies nothing: a version an emergency
+/// rotation or a reset refused, or one whose window had ended at the last rotation, put back by a writer of the
+/// database. The key from the conf verifies a value with no key id while the floor is at most 1 and the first version
+/// still verifies: the same answer on every member of a cluster, whichever made that version.
 ///
 /// # Errors
 ///
@@ -712,17 +757,10 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                     read.rows
                 )));
             }
-            let made = create_version(&keyring.key, facade, name, 1, None, false)?;
-            if made && def.kind != Kind::Encryption {
-                keeper.mark_keyring_legacy(name)?;
-            }
+            create_version(&keyring.key, facade, name, 1, None, None, false)?;
             read = read_versions(&keyring.key, facade, name)?;
             if read.opened.is_empty() {
                 return Err(Error::new(format!("the {name} key was not made; try again")));
-            }
-            if made {
-                // read again with the mark
-                return versions_of(keeper, facade, name);
             }
         } else {
             if holds_values(facade, name) {
@@ -739,8 +777,10 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                  while seal.json names generation {recorded}: a new or cleaned database under a kept seal; the {name} \
                  key is made again as generation {generation}, and no key before it verifies"
             );
-            let previous_until = (def.kind != Kind::Encryption).then(now_millis);
-            if !create_version(&keyring.key, facade, name, generation, previous_until, true)? {
+            let signing = def.kind != Kind::Encryption;
+            let previous_until = signing.then(now_millis);
+            let floor = signing.then_some(generation);
+            if !create_version(&keyring.key, facade, name, generation, previous_until, floor, true)? {
                 return Err(Error::new(format!("the {name} key was not made again; try again")));
             }
             keeper.record_keyring_reset(name, generation)?;
@@ -780,6 +820,25 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
     let now = now_millis();
     let previous_until = first.previous_until;
     let newest_id = first.key_id.clone();
+    let seal_floor = keyring.floors.get(name).copied().unwrap_or(0);
+    let row_floor = first.floor.unwrap_or(0);
+    let floor = seal_floor.max(row_floor);
+    if def.kind != Kind::Encryption {
+        if row_floor > seal_floor {
+            // made on another member: its floor holds here too, from now on whatever the rows say
+            keeper.note_keyring_floor(name, row_floor)?;
+        }
+        opened.retain(|version| {
+            let kept = version.generation >= floor;
+            if !kept {
+                tracing::error!(
+                    "Alert: the keyring's {name} key {} is below the floor, generation {floor} (put back by a writer                      of the database): it verifies nothing",
+                    version.key_id
+                );
+            }
+            kept
+        });
+    }
     for version in opened.iter_mut().skip(1) {
         if version.state == ACTIVE {
             tracing::error!(
@@ -803,9 +862,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
         }
     }
     let usable: Vec<Version> = opened.into_iter().filter(|version| version.is_usable(now)).collect();
-    let legacy = def.kind != Kind::Encryption
-        && keyring.legacy_verifies(name)
-        && usable.iter().any(|version| version.generation == 1);
+    let legacy = def.kind != Kind::Encryption && floor <= 1 && usable.iter().any(|version| version.generation == 1);
     Ok((usable, legacy))
 }
 
@@ -828,11 +885,14 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
     let read = read_versions(&keyring.key, facade, name)?;
     // above every generation recorded and every version that opens, so the new key's id names no value written under a
-    // lost one; a row that does not open cannot push it further
-    let generation = read.newest().max(recorded).saturating_add(1);
+    // lost one; a row that does not open cannot push it further. A signing key's is at least 2, so the key from the conf
+    // (which verifies only while the floor is at most 1) verifies nothing after it.
+    let signing = def.kind != Kind::Encryption;
+    let generation = read.newest().max(recorded).max(u64::from(signing)).saturating_add(1);
     let now = now_millis();
-    let previous_until = (def.kind != Kind::Encryption).then_some(now);
-    if !create_version(&keyring.key, facade, name, generation, previous_until, true)? {
+    let previous_until = signing.then_some(now);
+    let floor = signing.then_some(generation);
+    if !create_version(&keyring.key, facade, name, generation, previous_until, floor, true)? {
         return Err(Error::new(format!(
             "the {name} key of generation {generation} was not made; try again"
         )));
@@ -908,7 +968,11 @@ pub struct Rotated {
 pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: bool) -> Result<Rotated, Error> {
     let def = purpose(name)?;
     // the purpose's versions as they are, its first made if it has none; refused as any use is
-    versions(keeper, facade, name)?;
+    let held = versions(keeper, facade, name)?;
+    if name == FIELD {
+        // the writes under the version that stops being active, counted before it does
+        flush_write_counts(keeper, facade);
+    }
     let keyring = keeper.keyring()?;
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
     let read = read_versions(&keyring.key, facade, name)?;
@@ -920,16 +984,27 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
             Some(now_millis().saturating_add(i64::try_from(lifetime.as_millis()).unwrap_or(i64::MAX)))
         }
     };
-    if !create_version(&keyring.key, facade, name, generation, verify_until, true)? {
+    // a signing key's floor: the new version after an emergency; else the oldest version still verifying now, so one
+    // whose window has ended verifies nothing if a writer of the database puts it back after this rotation
+    let floor = match def.kind {
+        Kind::Encryption => None,
+        Kind::Signing { .. } if emergency => Some(generation),
+        Kind::Signing { .. } => Some(
+            held.iter()
+                .map(|version| version.generation)
+                .min()
+                .unwrap_or(generation)
+                .max(keyring.floors.get(name).copied().unwrap_or(0)),
+        ),
+    };
+    if !create_version(&keyring.key, facade, name, generation, verify_until, floor, true)? {
         return Err(Error::new(format!(
             "the {name} key of generation {generation} was not made; try again"
         )));
     }
     keeper.note_keyring_generation(name, generation)?;
-    if emergency && def.kind != Kind::Encryption {
-        if let Err(err) = keeper.drop_keyring_legacy(name) {
-            tracing::error!(error = %err, "the key from the conf was not dropped for {name}");
-        }
+    if let Some(floor) = floor {
+        keeper.note_keyring_floor(name, floor)?;
     }
     let mut previous = Vec::new();
     for version in read.opened.iter().filter(|version| version.generation < generation) {
@@ -957,6 +1032,9 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
         facade.clear_field_keys();
     }
     forget_cached(keeper);
+    if emergency && name == XMPP_UPLOAD {
+        revoke_derived_uploads(facade);
+    }
     let mut rewrap_started = false;
     if def.kind == Kind::Encryption {
         let starter = REWRAP.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -1007,6 +1085,41 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
         previous,
         rewrap_started,
     })
+}
+
+/// After an emergency rotation of `xmpp-upload`: delete the XMPP file rows whose token was derived from the key
+/// (a chat file's, `chatAttachmentId` set), so a token computed with the refused key opens nothing. A row is made again
+/// under the new key the next time its file is sent to an XMPP client; an upload slot's token is random and stays. A row
+/// that cannot be deleted is logged and the others go on.
+fn revoke_derived_uploads(facade: &EntityFacade) {
+    const UPLOAD: &str = "moqui.xmpp.XmppUpload";
+    let rows = unchecked(|| {
+        Ok(facade
+            .find(UPLOAD)?
+            .condition(Condition::IsNotNull("chatAttachmentId".into()))
+            .use_cache(false)
+            .list()?)
+    });
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(error = %err, "the XMPP file addresses of the refused upload key were not revoked");
+            return;
+        }
+    };
+    let mut revoked = 0usize;
+    for row in rows.iter() {
+        let deleted = unchecked(|| Ok(row.clone().delete(facade)?));
+        match deleted {
+            Ok(()) => revoked += 1,
+            Err(err) => tracing::error!(
+                error = %err,
+                "the XMPP file address {} was not revoked",
+                text(row, "xmppUploadId")
+            ),
+        }
+    }
+    tracing::warn!("{revoked} XMPP file addresses made with the refused upload key were revoked");
 }
 
 /// Rotate every purpose the database holds a version of (`rotate all`); one that fails is logged and the others go on.
@@ -1060,6 +1173,7 @@ fn demote_version(
             row.set("state", Value::string(DECRYPT_ONLY));
             row.set("verifyUntilMillis", verify_until.map_or(Value::Null, Value::I64));
             row.set("previousUntilMillis", Value::Null);
+            row.set("floorGeneration", Value::Null);
             row.set(
                 "wrappedKey",
                 Value::string(wrap_row(
@@ -1071,6 +1185,7 @@ fn demote_version(
                     Until {
                         verify: verify_until,
                         previous: None,
+                        floor: None,
                     },
                     &version.key,
                 )),
@@ -1309,13 +1424,79 @@ pub fn sealing_keys(name: &str, label: &str) -> Result<Option<Vec<(String, Key32
     ))
 }
 
-/// The keyring's versions for the Keys screen and `moqui operator`: each row of each purpose, its state, generation
-/// and dates, never a key.
+/// Add the field values sealed since the last time ([`crate::entity::crypto::take_write_counts`]) to their key rows'
+/// `writeCount`, each in a transaction of its own with the row locked, so two flushes at once (two members, a reload
+/// and the Keys screen) both count. A count goes only to the row whose key it was sealed under (its id and
+/// [`crate::entity::crypto::key_tag`]): one of another keyring of the process (or of the crypt pass) is left for that
+/// keyring's flush. A count that cannot be added is logged and kept for the next time (failure tolerance). Run as the
+/// keys are read again ([`RELOAD`]), before a rotation, and for the Keys screen.
+pub fn flush_write_counts(keeper: &Keeper, facade: &EntityFacade) {
+    let counts = crate::entity::crypto::take_write_counts();
+    if counts.is_empty() {
+        return;
+    }
+    // the tags of this keyring's field keys: a count of a key id it holds under another key is not its
+    let tags: BTreeMap<String, [u8; 8]> = match keeper
+        .keyring()
+        .and_then(|keyring| read_versions(&keyring.key, facade, FIELD))
+    {
+        Ok(read) => read
+            .opened
+            .iter()
+            .map(|version| (version.key_id.clone(), crate::entity::crypto::key_tag(&version.key)))
+            .collect(),
+        Err(err) => {
+            tracing::debug!(error = %err, "the write counts are kept: the keyring cannot be read now");
+            crate::entity::crypto::restore_write_counts(counts);
+            return;
+        }
+    };
+    let (ours, mut kept): (Vec<_>, Vec<_>) = counts
+        .into_iter()
+        .partition(|count| tags.get(&count.key_id) == Some(&count.tag));
+    for count in ours {
+        if let Err(err) = add_write_count(facade, &count.key_id, count.count) {
+            tracing::warn!(error = %err, "the write count of the key {} was not added; it is kept for the next time", count.key_id);
+            kept.push(count);
+        }
+    }
+    if !kept.is_empty() {
+        crate::entity::crypto::restore_write_counts(kept);
+    }
+}
+
+/// Add `count` to the key row `key_id`'s `writeCount`, the row locked for the update.
+fn add_write_count(facade: &EntityFacade, key_id: &str, count: u64) -> Result<(), moqui_lib::error::Error> {
+    facade
+        .transactions_for(ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let Some(mut row) = facade
+                .find(ENTITY)?
+                .eq("keyId", Value::string(key_id))
+                .use_cache(false)
+                .for_update(true)
+                .one()?
+            else {
+                return Ok(());
+            };
+            let held: i64 = text(&row, "writeCount").trim().parse().unwrap_or(0);
+            row.set(
+                "writeCount",
+                Value::I64(held.saturating_add(i64::try_from(count).unwrap_or(i64::MAX))),
+            );
+            row.update(facade)
+        })
+}
+
+/// The keyring's versions for the Keys screen and `moqui operator`: each row of each purpose, its state, generation,
+/// dates and write count, never a key.
 ///
 /// # Errors
 ///
 /// The rows cannot be read.
-pub fn inventory(facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error> {
+pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error> {
+    flush_write_counts(keeper, facade);
     let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
     let mut out: Vec<serde_json::Value> = rows
         .iter()
@@ -1326,7 +1507,12 @@ pub fn inventory(facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error>
                 "generation": text(row, "generation").trim().parse::<u64>().unwrap_or(0),
                 "state": text(row, "state"),
                 "createdDate": text(row, "createdDate"),
+                "createdMillis": match row.get("createdDate") {
+                    Some(Value::Timestamp(at)) => Some(at.as_millisecond()),
+                    _ => None,
+                },
                 "verifyUntilMillis": text(row, "verifyUntilMillis").trim().parse::<i64>().ok(),
+                "writeCount": text(row, "writeCount").trim().parse::<u64>().unwrap_or(0),
             })
         })
         .collect();
@@ -1429,6 +1615,7 @@ impl KeyringSource {
         if let Some(message) = self.held_refusal() {
             return Err(Error::new(message));
         }
+        flush_write_counts(&self.keeper, facade);
         let versions = match versions(&self.keeper, facade, FIELD) {
             Ok(versions) => {
                 self.hold_refusal(None);

@@ -40,6 +40,30 @@ pub struct DictionaryType {
     pub default_sql_type: String,
 }
 
+/// How a decrypt of an encrypted field is logged (`audit` on the field, plans/Sealed-Secrets.md §3.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldAudit {
+    /// One line for each read (the default).
+    #[default]
+    Log,
+    /// One line for each read, and the read fails when its line cannot be written.
+    Required,
+    /// Read on a hot path (a second factor at sign-in, a SIP verifier): counted per minute and caller, not a line each.
+    Count,
+}
+
+impl FieldAudit {
+    /// The attribute's value: `log`, `required` or `count`; anything else (or none) is `log`.
+    #[must_use]
+    pub fn parse(text: Option<&str>) -> Self {
+        match text {
+            Some("required") => Self::Required,
+            Some("count") => Self::Count,
+            _ => Self::Log,
+        }
+    }
+}
+
 /// `not_null` is the attribute only. A primary key does not set it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FieldDefinition {
@@ -53,6 +77,12 @@ pub struct FieldDefinition {
     pub encrypt: bool,
     /// `index="blind"` on an encrypted field: it is found by value (plans/Sealed-Secrets.md §3.2, Blind index).
     pub blind_index: bool,
+    /// `audit` on an encrypted field: how a decrypt of it is logged (plans/Sealed-Secrets.md §3.10, A decrypt log).
+    pub audit: FieldAudit,
+    /// `audit-hmac="true"` on an encrypted field of high entropy (a token, a key): its decrypt log line carries an HMAC
+    /// of the value under the audit key, so a known value can be matched. Off by default: a guessable value (a PIN, a
+    /// password) gets none, as a holder of the audit key could guess it.
+    pub audit_hmac: bool,
     /// `ai-opt-out`: the field's text reaches no model tool (Assist's data reads, `propose#AiFieldValue`, an
     /// approval's record; design-people PE-21).
     pub ai_opt_out: bool,
@@ -1073,6 +1103,8 @@ fn parse_fields(
             is_pk: is_true(&child, "is-pk"),
             encrypt: is_true(&child, "encrypt"),
             blind_index: child.attribute_is("index", "blind"),
+            audit: FieldAudit::parse(optional_attr(&child, "audit").as_deref()),
+            audit_hmac: is_true(&child, "audit-hmac"),
             ai_opt_out: is_true(&child, "ai-opt-out"),
             enable_audit_log: optional_attr(&child, "enable-audit-log").or_else(|| entity_audit.map(str::to_string)),
             enable_localization: is_true(&child, "enable-localization"),

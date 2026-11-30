@@ -1,12 +1,14 @@
 # Sealed Secrets
 
-Status 2026-11-30: S0, S1, S2, S3, S4, S5, S9, S10 (the [review packet](../docs/security/Review-Packet.md); the
-review itself is not done), S11, S12 and S15 (the tabletop run is not done) are built, with
-[Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed start](../docs/Run-Deploy.md)); S7 is built to S7b
-(constant time, `ipAllowed` and the lock read one way, canonical usernames) and S8 to S8a (backup and export places
-as names; `GitRepository.localPath` not yet). S8b and S8c go to [Future-Plans](Future-Plans.md). In progress: S6, S13,
-S14, S7c and S3's cluster coordination of `rotate-root` and of a rotation. `SealedStart` (a TPM reboot) is written and
-not run here.
+Status 2026-11-30: S0 to S5, S9, S10 (the [review packet](../docs/security/Review-Packet.md); the review itself is
+not done), S11, S12, S13 and S15 (the tabletop run is not done) are built, with
+[Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed start](../docs/Run-Deploy.md)). Built in part: S6
+(zones and the PASS client secret as a digest; PASS's mTLS with a pinned key is not), S7 (the one check, the lock that
+stops only guesses and credential scope for sealed permissions; the factor table read by the paths, scope beyond sealed
+permissions, machine peers on the core and the `SignInPaths` matrix are not), S8a (`GitRepository.localPath` not yet)
+and S14 (every keyring key, the Keys screen, the SSH host key and DKIM rolls; the edge link keys, the chat store key
+and the cluster certificate are not). S8b and S8c go to [Future-Plans](Future-Plans.md). `SealedStart` (a TPM reboot)
+is written and not run here.
 Before: 2026-11-20, S3, S4 and S11 built. 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
 §2 and §3.11 are corrected, the design changed in §3.1 to §3.8, §3.10 and §3.12 (each change is a row of
 [§6](#6-decisions)), and what is left to decide is in [Open points](#open-points-from-the-security-review). The threat

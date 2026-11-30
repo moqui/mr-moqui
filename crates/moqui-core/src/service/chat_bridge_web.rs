@@ -340,12 +340,21 @@ pub struct MediaFile {
     pub bytes: Vec<u8>,
 }
 
-pub(super) fn media_key() -> Option<zeroize::Zeroizing<String>> {
-    crate::context::conf_env::secret_set(MEDIA_KEY_PROPERTY)
+/// The keys file addresses are signed and checked with: the keyring's `channels-media` purpose, each version a key of
+/// its own, so a rotation leaves the addresses of the version before working for their life (plans/Sealed-Secrets.md
+/// §3.11); with no keyring (no seal) `channels@media-key`, as before. None when neither gives one.
+pub(super) fn media_keys() -> Option<crate::seal::keyring::SigningKeys> {
+    crate::seal::keyring::signing_keys(crate::seal::keyring::CHANNELS_MEDIA, "channels-media", || {
+        crate::context::conf_env::secret_set(MEDIA_KEY_PROPERTY)
+            .map(|key| zeroize::Zeroizing::new(key.as_bytes().to_vec()))
+            .ok_or_else(|| crate::context::Error::new("channels@media-key is not set"))
+    })
+    .map_err(|err| tracing::debug!(error = %err, "no key for the chat bridges' file addresses"))
+    .ok()
 }
 
-fn media_signature(key: &str, bridge_id: &str, attachment_id: &str, expiry: i64) -> Option<Vec<u8>> {
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).ok()?;
+fn media_signature(key: &[u8], bridge_id: &str, attachment_id: &str, expiry: i64) -> Option<Vec<u8>> {
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).ok()?;
     mac.update(format!("{bridge_id}|{attachment_id}|{expiry}").as_bytes());
     Some(mac.finalize().into_bytes().to_vec())
 }
@@ -354,9 +363,9 @@ fn media_signature(key: &str, bridge_id: &str, attachment_id: &str, expiry: i64)
 /// `channels@media-minutes` from `now`; none without `channels@public-url` or `channels@media-key`.
 pub fn media_url(bridge_id: &str, attachment_id: &str, now: i64) -> Option<String> {
     let base = public_base()?;
-    let key = media_key()?;
+    let keys = media_keys()?;
     let expiry = now + media_minutes() * 60_000;
-    let signature = media_signature(&key, bridge_id, attachment_id, expiry)?;
+    let signature = media_signature(keys.signing_key(), bridge_id, attachment_id, expiry)?;
     let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature);
     Some(format!(
         "{base}/channels/{bridge_id}/media/{attachment_id}.{expiry}.{signature}"
@@ -423,11 +432,14 @@ pub fn media_token_valid(bridge_id: &str, token: &str, now: i64) -> Option<Strin
     let given = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(signature)
         .ok()?;
-    let key = media_key()?;
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).ok()?;
-    mac.update(format!("{bridge_id}|{attachment}|{expiry}").as_bytes());
-    mac.verify_slice(&given).ok()?;
-    Some(attachment.to_string())
+    let keys = media_keys()?;
+    let signed = keys.verifying().any(|(_, key)| {
+        hmac::Hmac::<sha2::Sha256>::new_from_slice(key).is_ok_and(|mut mac| {
+            mac.update(format!("{bridge_id}|{attachment}|{expiry}").as_bytes());
+            mac.verify_slice(&given).is_ok()
+        })
+    });
+    signed.then(|| attachment.to_string())
 }
 
 /// The file a token names, in the current context: only a file of a message with a delivery to that bridge, while the
@@ -874,6 +886,36 @@ mod tests {
         assert!(media_token_valid("B1", &token.replacen("100200", "100201", 1), 2_000).is_none());
         assert!(media_token_valid("B1", &format!("{token}x"), 2_000).is_none());
         assert!(media_token_valid("B1", "../x.1.2", 2_000).is_none());
+    }
+
+    /// Under a keyring (plans/Sealed-Secrets.md §3.11) a file address is signed by the `channels-media` purpose: one
+    /// made before a rotation still works for its life, and after an emergency rotation it does not.
+    #[test]
+    fn a_file_address_outlives_a_rotation_and_not_an_emergency() {
+        use crate::seal::keyring::{rotate, with_test_ring, CHANNELS_MEDIA};
+        let dir = std::env::temp_dir().join(format!("moqui-channels-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let keeper = crate::seal::Keeper::open(
+            &crate::seal::file::path_in(&dir),
+            crate::seal::SealConf::with_purpose("dev"),
+        )
+        .unwrap();
+        keeper.start(crate::seal::Mode::Unattended).unwrap();
+        let keeper = std::sync::Arc::new(keeper);
+        let facade = crate::testing::open();
+        moqui_lib::env::set_property("moqui_conf__channels__public_url", "https://example.test/");
+        moqui_lib::env::set_property("moqui_conf__channels__media_minutes", "10");
+        with_test_ring(std::sync::Arc::clone(&keeper), facade.clone(), || {
+            let url = media_url("B1", "300400", 1_000).unwrap();
+            let token = url.rsplit('/').next().unwrap().to_string();
+            assert_eq!(media_token_valid("B1", &token, 2_000).as_deref(), Some("300400"));
+            rotate(&keeper, &facade, CHANNELS_MEDIA, false).unwrap();
+            assert_eq!(media_token_valid("B1", &token, 2_000).as_deref(), Some("300400"));
+            rotate(&keeper, &facade, CHANNELS_MEDIA, true).unwrap();
+            assert!(media_token_valid("B1", &token, 2_000).is_none());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

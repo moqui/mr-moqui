@@ -965,3 +965,146 @@ fn a_bogus_share_relayed_to_an_unseal_leaves_the_shares_entered_before_it() {
     }
     assert!(keeper.is_unsealed());
 }
+
+fn zoned(scratch: &Scratch, zone: Zone) -> Keeper {
+    Keeper::open(
+        &scratch.seal_path(),
+        SealConf {
+            zone,
+            ..SealConf::with_purpose("production")
+        },
+    )
+    .unwrap()
+}
+
+/// S6 (plans/Sealed-Secrets.md §1): init records the node's zone in seal.json, a conf naming another later is ignored,
+/// and an outer node refuses the bundle of an inner or all-in-one seal (and an inner node an outer one), so an edge
+/// node never holds the root key or keyring of the system of record.
+#[test]
+fn the_zone_is_fixed_at_init_and_an_outer_node_refuses_an_inner_seal() {
+    let boss = Scratch::new();
+    let inner = zoned(&boss, Zone::Inner);
+    init(&inner, MethodKind::Shamir, None);
+    assert_eq!(inner.seal_file().unwrap().zone(), Zone::Inner);
+    let inner_bundle = inner.export_bundle().unwrap();
+
+    // the same seal opened under a conf that names outer: the recorded zone wins
+    assert_eq!(zoned(&boss, Zone::Outer).seal_file().unwrap().zone(), Zone::Inner);
+
+    let edge = Scratch::new();
+    let outer = zoned(&edge, Zone::Outer);
+    let refused = outer.restore(&inner_bundle).unwrap_err().to_string();
+    assert!(refused.contains("never share a seal"), "{refused}");
+    assert!(file::load(&edge.seal_path()).unwrap().is_none(), "nothing written");
+    let all_in_one = Scratch::new();
+    let one = zoned(&all_in_one, Zone::AllInOne);
+    init(&one, MethodKind::Shamir, None);
+    assert!(outer.restore(&one.export_bundle().unwrap()).is_err());
+
+    // an outer node's own seal, and its bundle to another outer member, are its zone's
+    init(&outer, MethodKind::Shamir, None);
+    let outer_bundle = outer.export_bundle().unwrap();
+    assert!(zoned(&Scratch::new(), Zone::Inner).restore(&outer_bundle).is_err());
+    zoned(&Scratch::new(), Zone::Outer).restore(&outer_bundle).unwrap();
+    // an inner member restores an inner bundle, as a cluster member does
+    zoned(&Scratch::new(), Zone::Inner).restore(&inner_bundle).unwrap();
+    // a seal from before zones is all-in-one
+    let mut old = inner.seal_file().unwrap();
+    old.zone = None;
+    assert_eq!(old.zone(), Zone::AllInOne);
+}
+
+/// S6 (§4: "an edge database dump and its seal.json decrypt no BOSS row"): each zone's seal makes its own keyring, so a
+/// value of the system of record copied into an edge node's database, read there under the edge's own seal, does not
+/// open.
+#[test]
+fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
+    use moqui_lib::object::{to_plain_string, Value};
+    let open = |scratch: &Scratch, zone: Zone| {
+        let keeper = Keeper::open(
+            &scratch.seal_path(),
+            SealConf {
+                zone,
+                ..SealConf::with_purpose("dev")
+            },
+        )
+        .unwrap();
+        keeper.start(Mode::Unattended).unwrap();
+        let facade = crate::testing::open();
+        keyring::install(&facade, Arc::new(keeper));
+        facade
+    };
+    let put = |facade: &crate::entity::EntityFacade, text: &str| {
+        let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+        held.set("fooId", Value::string("Z1"));
+        held.set("secretText", Value::string(text));
+        held.create(facade).unwrap();
+    };
+    let read = |facade: &crate::entity::EntityFacade| {
+        facade
+            .find("moqui.test.TestSecret")
+            .unwrap()
+            .eq("fooId", Value::string("Z1"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .and_then(|row| row.get("secretText").map(to_plain_string))
+            .unwrap_or_default()
+    };
+    let (boss_dir, edge_dir) = (Scratch::new(), Scratch::new());
+    let boss = open(&boss_dir, Zone::Inner);
+    let edge = open(&edge_dir, Zone::Outer);
+    put(&boss, "a card number of the system of record");
+    put(&edge, "an edge value");
+    let stored = boss
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("Z1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    let stored = stored
+        .sealed_field("secretText")
+        .expect("held sealed")
+        .stored
+        .to_string();
+    assert!(stored.starts_with("v2:"), "{stored}");
+    // the edge's dump with the system of record's value in it, read under the edge's seal
+    crate::entity::exec::execute_tx(
+        &edge.transactions_for("moqui.test.TestSecret").unwrap(),
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string(stored), Value::string("Z1")],
+    )
+    .unwrap();
+    let opened = read(&edge);
+    assert_ne!(opened, "a card number of the system of record");
+    // a secret BOSS replicates (a trunk's authJson) is stored on the edge under the edge's own keyring, bound to the
+    // replica row's own key, never in the system of record's form
+    let mut replica = edge.make_value("moqui.edge.EdgeReplicaValue").unwrap();
+    for (name, value) in [
+        ("pairedNodeId", "N1"),
+        ("setName", "trunks"),
+        ("entityName", "moqui.call.SipTrunk"),
+        ("pkHash", "H1"),
+        ("pkJson", "{\"trunkId\":\"T1\"}"),
+        ("fieldsJson", "{\"authJson\":\"{\\\"password\\\":\\\"p\\\"}\"}"),
+    ] {
+        replica.set(name, Value::string(value));
+    }
+    replica.create(&edge).unwrap();
+    let held = edge
+        .find("moqui.edge.EdgeReplicaValue")
+        .unwrap()
+        .eq("pkHash", Value::string("H1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    let sealed = held.sealed_field("fieldsJson").expect("held sealed");
+    assert!(sealed.stored.starts_with("v2:field."), "{}", sealed.stored);
+    assert!(!sealed.stored.contains("password"));
+    assert!(to_plain_string(held.get("fieldsJson").unwrap()).contains("authJson"));
+    assert_eq!(opened, moqui_entity::entity::field_rw::DECRYPT_FAILED);
+    assert_eq!(read(&boss), "a card number of the system of record");
+}

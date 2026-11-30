@@ -86,6 +86,17 @@ impl Keeper {
         if kind == MethodKind::Dev && self.conf().production() {
             return Err(super::dev_refused());
         }
+        // each zone has its own root and keyring (plans/Sealed-Secrets.md §1, S6): an outer node never takes another
+        // zone's seal, which would give it the keys of every inner row, and an inner node takes no outer one
+        let (here, theirs) = (self.conf().zone, seal.zone());
+        if (here == super::Zone::Outer) != (theirs == super::Zone::Outer) {
+            return Err(Error::new(format!(
+                "this node's zone is {}, and the bundle's seal is of zone {}: an outer node and an inner one never \
+                 share a seal; make this node's own with `moqui operator init`",
+                here.name(),
+                theirs.name()
+            )));
+        }
         if kind != MethodKind::Dev && seal.recovery.is_none() {
             return Err(Error::new(
                 "the bundle's seal has no recovery part, so its shares cannot open it",

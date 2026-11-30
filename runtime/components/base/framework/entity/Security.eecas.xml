@@ -32,11 +32,15 @@ along with this software (see the LICENSE.md file). If not, see
         finds the account by: set on each write of the username, and a name whose form another account has is refused. A
         seed or install load keeps such a name, with no form on any account of it (each then signs in by its exact
         username until an administrator renames all but one, IdentityServices.find#UsernameCollisions). A security
-        check, so it runs in a data load too. -->
+        check, so it runs in a data load too. Only a write that gives the username claims a form: an update of other
+        fields (a failed count, a disable, a sign-out) leaves the form as it is. A write of the form alone (the framework's
+        own, which fills or clears it) must give the username's form or null; no generic write takes the field. -->
     <eeca id="UserAccountCanonicalUsername" entity="moqui.security.UserAccount" on-create="true" on-update="true"
             run-before="true">
-        <actions><script>if (entityValue.username != null)
-            entityValue.canonicalUsername = UserSecurityChecks.assertUsernameFree(entityValue.username, entityValue.userId)</script></actions>
+        <actions><script>if (entityValue.username != null &amp;&amp; entityValue.isFieldGiven('username'))
+            entityValue.canonicalUsername = UserSecurityChecks.assertUsernameFree(entityValue.username, entityValue.userId)
+        else if (entityValue.isFieldGiven('canonicalUsername'))
+            UserSecurityChecks.assertCanonicalForm(entityValue.username, entityValue.canonicalUsername)</script></actions>
     </eeca>
     <!-- an account disabled for good (not a lockout after failed logins, which has a disabledDateTime and ends by itself) or
         terminated gets no more pushes in its browsers: its subscriptions go (SEC-COM-92); one that cannot is logged -->

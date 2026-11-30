@@ -204,11 +204,42 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             for failure in &failed {
                 eprintln!("Not rotated: {failure}");
             }
+            if let Some(ended) = answer["sessionsEnded"].as_u64() {
+                println!("Every session ended: {ended}");
+            }
+            let external: Vec<&str> = answer["external"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !external.is_empty() {
+                println!("Change these credentials at their providers, then here (moqui operator secret put):");
+                for name in external {
+                    println!("  {name}");
+                }
+            }
             if failed.is_empty() {
                 Ok(())
             } else {
                 Err(Error::new("some purposes were not rotated"))
             }
+        }
+        ["ssh-host-key", action] => {
+            let answer = call(&socket, json!({"command": "ssh-host-key", "name": action}))?;
+            for (label, field) in [("Host key", "current"), ("Next host key", "next")] {
+                match answer[field].as_str() {
+                    Some(fingerprint) => println!("{label}: {fingerprint}"),
+                    None if *action == "status" && field == "next" => println!("{label}: none"),
+                    None => {}
+                }
+            }
+            if *action == "next" {
+                println!("Add it to the clients' known_hosts, then switch with `moqui operator ssh-host-key switch`.");
+            } else if *action == "switch" {
+                println!("The SSH listener takes it at its next bind: `moqui operator listener ssh off`, then `on`.");
+            }
+            Ok(())
         }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");

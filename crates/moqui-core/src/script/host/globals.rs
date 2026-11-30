@@ -107,6 +107,7 @@ const GLOBALS_JS: &str = concat!(
         currentDevice: hidden.currentDevice,
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
+        assertCanonicalForm: hidden.assertCanonicalForm,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -129,6 +130,7 @@ const GLOBALS_JS: &str = concat!(
     factory.getConfValue = hidden.getConfValue;
     factory.isConfValueSet = hidden.isConfValueSet;
     factory.isConfSecret = hidden.isConfSecret;
+    factory.flushSecretLog = hidden.flushSecretLog;
     // Java's TransactionFacade (`transaction.rs`)
     // body() in a transaction begun by `begin`: committed when it returns, rolled back (or, joined, marked
     // rollback-only) when it throws, and what it threw is thrown on
@@ -422,6 +424,7 @@ pub(crate) static SHIM: Shim = Shim {
         method!("ec.factory", "getConfValue", [Text], None, leaf, get_conf_value),
         method!("ec.factory", "isConfValueSet", [Text], None, leaf, is_conf_value_set),
         method!("ec.factory", "isConfSecret", [Text], None, leaf, is_conf_secret),
+        method!("ec.factory", "flushSecretLog", [], None, leaf, flush_secret_log),
         method!("ec.transaction", "isTransactionInPlace", [], None, leaf, in_transaction),
         method!(
             "ec.transaction",
@@ -583,6 +586,13 @@ pub(crate) static SHIM: Shim = Shim {
             [OptValue, OptValue],
             None,
             assert_username_free
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertCanonicalForm",
+            [OptValue, OptValue],
+            None,
+            assert_canonical_form
         ),
     ]],
 };
@@ -761,6 +771,15 @@ fn assert_username_free(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let form = crate::user::canonical::claim(&super::entity_facade()?, &id_text(call, 1), &username)
         .map_err(|err| HostError::Message(err.message().to_string()))?;
     Ok(Ret::from(form.map_or(Value::Null, Value::String)))
+}
+
+/// `UserSecurityChecks.assertCanonicalForm(username, canonicalUsername)`, `Security.eecas.xml`'s check of a write that
+/// gives the canonical form without the username: it must be the username's form, or null
+/// (`crate::user::canonical::assert_form_of`). Another throws, so the write fails.
+fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::canonical::assert_form_of(&id_text(call, 0), &id_text(call, 1))
+        .map_err(|err| HostError::Message(err.message().to_string()))?;
+    Ok(Ret::Undefined)
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
@@ -946,10 +965,33 @@ fn property_matches(call: &mut Call<'_>) -> Result<Ret, HostError> {
     // a conf attribute by its selector (a PASS client's secret), else a property
     let value = crate::context::conf_env::setting_or_property(&call.text_or_empty(0));
     let given = call.opt_text(1).unwrap_or_default();
-    if value.trim().is_empty() || value.trim().ends_with("CHANGEME") || given.is_empty() {
-        return Ok(false.into());
+    Ok(stored_matches(&value, &given).into())
+}
+
+/// The prefix of a stored secret kept as its SHA-256 digest (hex), so the server that checks it does not hold it: a PASS
+/// authority's `pass-authority/client[id]@secret` (plans/Sealed-Secrets.md S6). For a random client secret, not a
+/// password a person chose.
+pub(crate) const STORED_DIGEST_PREFIX: &str = "sha256:";
+
+/// Whether `given` is the secret `stored` keeps: the secret itself, or its digest written `sha256:<hex>`; compared in
+/// constant time; false when either is empty or `stored` is the `CHANGEME` placeholder.
+pub(crate) fn stored_matches(stored: &str, given: &str) -> bool {
+    let stored = stored.trim();
+    if stored.is_empty() || stored.ends_with("CHANGEME") || given.is_empty() {
+        return false;
     }
-    Ok(digests_equal(value.as_bytes(), given.as_bytes()).into())
+    match stored.strip_prefix(STORED_DIGEST_PREFIX) {
+        Some(hex) => {
+            use sha2::Digest as _;
+            use subtle::ConstantTimeEq as _;
+            let given = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(given.as_bytes()));
+            given
+                .as_bytes()
+                .ct_eq(hex.trim().to_ascii_lowercase().as_bytes())
+                .into()
+        }
+        None => digests_equal(stored.as_bytes(), given.as_bytes()),
+    }
 }
 
 /// Whether two texts are equal, compared as SHA-256 digests in constant time, so neither the time nor a short-cut on
@@ -984,11 +1026,26 @@ fn secret_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "secretCodeHash does not take {name}"
         ))));
     }
-    let secret = crate::context::conf_env::setting(&name);
-    if secret.is_empty() || secret.ends_with("CHANGEME") {
+    // the keyring's xmpp-upload purpose (plans/Sealed-Secrets.md §3.11), so a rotation changes the tokens made after
+    // it; with no keyring the conf attribute, as before. A token names its file by the hash of a row it made, so the
+    // tokens of the version before keep working.
+    let keys = crate::seal::keyring::signing_keys(crate::seal::keyring::XMPP_UPLOAD, "xmpp-upload-token", || {
+        crate::context::conf_env::secret_set(&name)
+            .map(|secret| zeroize::Zeroizing::new(secret.as_bytes().to_vec()))
+            .ok_or_else(|| crate::context::Error::new(format!("{name} is not set")))
+    });
+    let Ok(keys) = keys else {
         return Ok(None::<String>.into());
-    }
-    let hash = crate::user::single_use_hash(&format!("{secret}{}", call.opt_text(1).unwrap_or_default()))
+    };
+    let secret = match keys.generation() {
+        // the conf's text, as the digest was made before the keyring
+        None => zeroize::Zeroizing::new(String::from_utf8_lossy(keys.signing_key()).into_owned()),
+        Some(_) => zeroize::Zeroizing::new(base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            keys.signing_key(),
+        )),
+    };
+    let hash = crate::user::single_use_hash(&format!("{}{}", secret.as_str(), call.opt_text(1).unwrap_or_default()))
         .map_err(|err| lib(moqui_lib::error::Error::new(err.message())))?;
     Ok(hash.into())
 }
@@ -1282,6 +1339,13 @@ fn paginate_parameters(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let size = call.int(0).unwrap_or(0);
     moqui_lib::collection::paginate_parameters(size, &call.text_or_empty(1), &mut entries).map_err(lib)?;
     Ok(Ret::Value(Value::Map(entries)))
+}
+
+/// `ec.factory.flushSecretLog()`: write the decrypt log's held lines now ([`crate::secret_log::flush`]), so a reader of
+/// `moqui.security.SecretAccessLog` (`AuditServices.find#SecretAccess`) sees the reads made until now.
+fn flush_secret_log(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::secret_log::flush();
+    Ok(Ret::Undefined)
 }
 
 fn moqui_version(_: &mut Call<'_>) -> Result<Ret, HostError> {

@@ -565,7 +565,8 @@ fn a_password_change_keeps_a_permanent_disable_and_ends_a_timed_lock() {
 
 /// SEC-WEB-03, SEC-COM-12: a password tried during a lock window counts but does not restart the window, and an
 /// internal login (an XMPP service call, queued work) or a valid key tried no password and counts nothing, nor is it
-/// noted for the web protection.
+/// noted for the web protection. A key and a job's login are not stopped by the window, count nothing and leave it
+/// (Sealed-Secrets §3.6).
 #[test]
 fn attempts_during_a_lock_window_do_not_restart_it_and_internal_logins_do_not_count() {
     let (ctx, facade) = open_ctx();
@@ -593,13 +594,16 @@ fn attempts_during_a_lock_window_do_not_restart_it_and_internal_logins_do_not_co
     assert_eq!(i64_field(&after_password, "successiveFailedLogins"), 5);
     assert_eq!(field_millis(&after_password, "disabledDateTime"), Some(locked_at));
 
+    // the lock stops the password, not the account (Sealed-Secrets §3.6): its key and its jobs go on, count nothing and
+    // do not end the lock
     for _ in 0..3 {
-        assert_eq!(internal_login_user("ada").unwrap_err().to_string(), INVALID_LOGIN);
-        assert_eq!(
-            internal_login_queued_user("ada").unwrap_err().to_string(),
-            INVALID_LOGIN
-        );
-        assert_eq!(login_user_key(&key).unwrap_err().to_string(), INVALID_LOGIN);
+        internal_login_user("ada").unwrap();
+        logout().unwrap();
+        internal_login_queued_user("ada").unwrap();
+        logout().unwrap();
+        login_user_key(&key).unwrap();
+        assert_eq!(session::current_username().unwrap().as_deref(), Some("ada"));
+        logout().unwrap();
     }
     assert!(
         !crate::web::take_auth_failure(),
@@ -607,8 +611,11 @@ fn attempts_during_a_lock_window_do_not_restart_it_and_internal_logins_do_not_co
     );
     let after = load_user(&facade, "ada");
     assert_eq!(i64_field(&after, "successiveFailedLogins"), 5);
+    assert_eq!(text(&after, "disabled"), "Y");
     assert_eq!(field_millis(&after, "disabledDateTime"), Some(locked_at));
-    assert!(session::current_username().unwrap().is_none());
+    // and the right password is still refused, and counted, until the window ends
+    assert_eq!(login_user("ada", "Secret1!").unwrap_err().to_string(), INVALID_LOGIN);
+    assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 6);
 
     // once the window is over, the next wrong password starts a new one
     update_user(
@@ -1929,4 +1936,118 @@ fn an_account_without_a_password_confirms_by_a_code_to_its_verified_address() {
     assert!(refused.to_string().contains("too many times"), "{refused}");
     logout_local().unwrap();
     session::reset_session();
+}
+
+/// Sealed-Secrets §3.6, §4 S7: guesses of the account password on every path that takes one share one count, so the
+/// password form, a password change's old password and a re-authentication cannot each be guessed up to the limit.
+#[test]
+fn guesses_on_every_password_path_share_one_count() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    assert!(login_user("ada", "wrong").is_err());
+    assert!(!check_old_password("ada", "wrong").unwrap());
+    assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 2);
+    login_user("ada", "Secret1!").unwrap();
+    assert!(reauth_password("ada", "wrong").is_err());
+    assert_eq!(i64_field(&load_user(&facade, "ada"), "successiveFailedLogins"), 1);
+    session::reset_session();
+}
+
+/// Sealed-Secrets §3.6: an account disabled for good stays disabled, whatever is tried: a key and a job's login are
+/// refused as a password is, and failed passwords never turn it into a timed lock.
+#[test]
+fn an_account_disabled_for_good_refuses_every_path() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    internal_login_user("ada").unwrap();
+    let key = get_login_key(None).unwrap();
+    logout().unwrap();
+    update_user(&facade, "ada", &[("disabled", Value::string("Y"))]).unwrap();
+    for _ in 0..6 {
+        assert!(login_user("ada", "wrong").is_err());
+    }
+    assert!(login_user_key(&key).is_err());
+    assert!(internal_login_user("ada").is_err());
+    let after = load_user(&facade, "ada");
+    assert_eq!(text(&after, "disabled"), "Y");
+    assert!(field_millis(&after, "disabledDateTime").is_none());
+    assert!(session::current_username().unwrap().is_none());
+}
+
+/// Sealed-Secrets §3.6 "Credential scope": a request signed in by an app password holds no sealed permission but its
+/// route's own, while the account's password sign-in holds them all.
+#[test]
+fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    let grant = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            value.set(*name, Value::string(*field));
+        }
+        if entity != "moqui.security.UserGroup" {
+            value.set("fromDate", stamp(0));
+        }
+        value.create(&facade).unwrap();
+    };
+    grant("moqui.security.UserGroup", &[("userGroupId", "SCOPE_ADMIN")]);
+    grant(
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "SCOPE_ADMIN"), ("userId", "ada")],
+    );
+    for permission in ["CONF_EDIT", "LlmGatewayUse"] {
+        grant(
+            "moqui.security.UserGroupPermission",
+            &[("userGroupId", "SCOPE_ADMIN"), ("userPermissionId", permission)],
+        );
+    }
+    let app_password = new_app_password().unwrap();
+    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+    row.set("appPasswordId", Value::string("AP1"));
+    row.set("userId", Value::string("ada"));
+    row.set(
+        "passwordHash",
+        Value::string(password::hash_login_key(&app_password_key(&app_password)).unwrap()),
+    );
+    row.create(&facade).unwrap();
+
+    login_user("ada", "Secret1!").unwrap();
+    assert!(crate::user::has_permission("CONF_EDIT").unwrap());
+    logout().unwrap();
+
+    // taken for DAV: neither, the gateway's permission being another route's
+    login_app_password("ada", &app_password, "dav").unwrap();
+    assert!(session::narrow_credential());
+    assert_eq!(session::narrow_scope().as_deref(), Some("dav"));
+    assert!(
+        !crate::user::has_permission("CONF_EDIT").unwrap(),
+        "a sealed permission"
+    );
+    assert!(
+        !crate::user::has_permission("LlmGatewayUse").unwrap(),
+        "another route's own"
+    );
+    // the scope travels with the work the request starts: its narrowing withholds the sealed permissions
+    let carried = crate::user::withhold::withheld().expect("a narrowing the work it starts carries");
+    assert!(carried.permissions.contains("CONF_EDIT"), "{carried:?}");
+    // a later narrowing (an agent run's, or one lifted for a while) keeps it
+    {
+        let _lifted = crate::user::withhold::scoped_withheld(None);
+        assert!(crate::user::withhold::withheld().is_some_and(|held| held.permissions.contains("CONF_EDIT")));
+    }
+    logout().unwrap();
+    assert!(crate::user::withhold::withheld().is_none());
+    // taken for the LLM gateway, A2A and MCP: the gateway's own, and still no other
+    login_app_password("ada", &app_password, "ai").unwrap();
+    assert!(
+        crate::user::has_permission("LlmGatewayUse").unwrap(),
+        "the gateway's own"
+    );
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    logout().unwrap();
+    assert!(!session::narrow_credential());
+    assert_eq!(session::narrow_scope(), None);
 }
