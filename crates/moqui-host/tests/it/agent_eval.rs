@@ -169,7 +169,7 @@ fn replayed(factory: &Arc<ExecutionContextFactory>, out: &std::path::Path) {
     };
     let evaluation = evaluate(factory, &specs, &options(mode, out), &mut |_| {}).unwrap();
     assert!(evaluation.skipped.is_none());
-    assert_eq!(evaluation.results.len(), 24, "21 drawer tasks and 3 headless ones");
+    assert_eq!(evaluation.results.len(), 26, "23 drawer tasks and 3 headless ones");
     for result in &evaluation.results {
         assert_eq!(
             result.outcome,

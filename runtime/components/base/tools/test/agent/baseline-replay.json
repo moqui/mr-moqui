@@ -85,9 +85,17 @@
       "passAt1": 1.0,
       "tokens": 24896
     },
+    "assist/turned-off-in-assist-settings": {
+      "passAt1": 1.0,
+      "tokens": 10604
+    },
     "assist/unknown-tool-recovery": {
       "passAt1": 1.0,
       "tokens": 13539
+    },
+    "assist/what-can-you-do": {
+      "passAt1": 1.0,
+      "tokens": 10179
     },
     "headless/headless-answer-from-data": {
       "passAt1": 1.0,
