@@ -26,6 +26,8 @@ indexmap = { workspace = true }
 inventory = { workspace = true }
 jiff = { workspace = true }
 md-5 = { workspace = true }
+# The v2 field format's AEAD, HKDF and zeroized keys (plans/Sealed-Secrets.md §3.2).
+moqui-vault = { workspace = true, features = ["std"] }
 pbkdf2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -346,3 +346,17 @@ fn a_pq_expression_alias_is_kept_apart_and_default_display_is_kept() {
     assert_eq!(view.pq_alias("label").unwrap().expression, "itemId + ':' + code");
     assert!(view.pq_alias("code").is_none());
 }
+
+/// An encrypted alias of a view knows the aliases that hold its member's primary key, here the field the member is
+/// joined on, as the alias-all of the other member takes the member's own name (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn an_encrypted_view_alias_finds_its_member_key_through_the_join() {
+    let model = framework_model();
+    let view = model.entity("moqui.test.FooAndSecret").unwrap();
+    let alias = view.alias("secretText").unwrap();
+    assert!(alias.encrypt);
+    assert_eq!(alias.member_entity.as_deref(), Some("moqui.test.TestSecret"));
+    assert_eq!(alias.encrypt_key, ["fooId"]);
+    let unencrypted = view.alias("fooText").unwrap();
+    assert!(unencrypted.encrypt_key.is_empty());
+}

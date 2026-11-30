@@ -129,25 +129,25 @@ Crate tests for [Threat model: stored secrets](Attack-Surface-Data.md#threat-mod
 | A pass that is not printable ASCII is refused | `a_pass_phrase_that_is_not_ascii_is_an_error` (`crypto_tests.rs`) |
 | `CryptConfig`'s `Debug` does not show the pass | `debug_leaves_out_the_pass` (`crypto_tests.rs`) |
 | An encrypted field reaches SQL as ciphertext and reads back as plaintext | `try_insert_seals_the_password_before_sql` (`crates/moqui-entity/src/entity/tests.rs`) |
-| Every bound value of an encrypted field in a query is encrypted | `every_bound_value_of_an_encrypted_field_is_sealed` (`crates/moqui-entity/src/entity/field_rw_tests.rs`) |
+| A field found by value is compared with its stored form; a condition that compares another encrypted field with a value is refused, null kept | `a_blind_index_field_is_compared_with_its_stored_form`, `a_condition_comparing_an_encrypted_field_with_a_value_is_refused` (`crates/moqui-entity/src/entity/field_rw_tests.rs`) |
+| Equal plaintexts give different stored values, and values with a shared prefix share no ciphertext | `equal_plaintexts_give_different_stored_values`, `values_with_a_shared_prefix_share_no_ciphertext` (`crypto_tests.rs`) |
+| A changed, cut or moved `v2` value does not open (another row, field, entity or key) | `a_changed_cut_or_moved_value_does_not_open` (`crypto_tests.rs`), `a_ciphertext_swapped_into_another_row_does_not_open` (`field_rw_tests.rs`) |
+| The field key is 256 bits from HKDF, with a key for each field; key ids and refused passes | `the_field_key_is_256_bits_from_hkdf_with_a_key_for_each_field`, `key_ids_and_refused_passes` (`crypto_tests.rs`) |
+| A `decrypt-alt` at the public sentinel is left out, so a value sealed under it does not read as valid | `a_decrypt_alt_at_the_public_sentinel_is_left_out` (`crates/moqui-entity/src/entity/tests.rs`) |
+| With a seal, the field key is a keyring row made once and recorded in `seal.json`; a changed or dropped row is refused; sealed, the keys are gone and the bundle names the keyring | `the_field_key_is_a_keyring_row_made_once_and_recorded_in_the_seal`, `a_changed_or_dropped_keyring_row_is_refused`, `sealed_keys_are_dropped_and_the_bundle_names_the_keyring` (`crates/moqui-core/src/seal/keyring_tests.rs`) |
 | A generated secret is 32 random bytes, different each time; a secret is named by its flag or by `pass`, `pw` or `key` | `generated_secrets_are_32_random_bytes_and_secret_names_are_known` (`crates/moqui-core/src/context/tests.rs`) |
 | A generated secret is made once into its store row and stays the same; where it is kept is [Sealed start](#sealed-start) | `a_generated_secret_is_made_once_into_its_row_and_answers_the_conf_reader` (`crates/moqui-core/src/seal/secrets_tests.rs`) |
 | Passwords are argon2id, login keys SHA-256, and a legacy hash becomes argon2id | `hash_password_is_an_argon2id_phc_string`, `hash_login_key_stays_sha256_hex` (`crates/moqui-core/src/user/password.rs`), `a_legacy_hash_verifies_and_the_stored_value_becomes_an_argon2_string` (`user/login_tests.rs`) |
 | A session cookie with a bad MAC is no session | `a_bad_mac_is_an_unknown_session` (`crates/moqui-core/src/user/session_tests.rs`) |
 | An admin reads only whether a secret is set; its audit row has no value | `AdminConnectionServices` "an endpoint change without the secret clears it …" (framework) |
 | A client device key file is its user's alone | `a_file_key_is_the_owners_alone_and_can_be_forgotten` (`crates/moqui-client/src/keys_tests.rs`) |
-| Gap: equal plaintexts give equal ciphertext | `known_gap_equal_plaintexts_give_equal_ciphertext` (`crypto_tests.rs`) |
-| Gap: a shared 16-byte prefix gives a shared first block | `known_gap_a_shared_16_byte_prefix_gives_a_shared_first_block` (`crypto_tests.rs`) |
-| Gap: a changed ciphertext is not detected; a writer sets the first block | `known_gap_a_changed_ciphertext_is_not_detected` (`crypto_tests.rs`) |
-| Gap: AES-128 from 10 PBKDF2 iterations and a fixed salt | `known_gap_the_key_is_aes_128_from_10_pbkdf2_iterations_and_a_fixed_salt` (`crypto_tests.rs`) |
 | Gap: DES ciphertext still decrypts | `known_gap_des_ciphertext_still_decrypts_through_the_alternates` (`crypto_tests.rs`) |
-| Gap: a value sealed under the public default pass is read as valid | `known_gap_a_value_sealed_under_the_public_default_pass_is_read_as_valid` (`crypto_tests.rs`) |
 | Gap: an empty `crypt-pass` turns field encryption off | `known_gap_an_empty_crypt_pass_turns_field_encryption_off` (`crates/moqui-entity/src/entity/tests.rs`) |
 | Gap: a new `webapp-list/webapp[webroot]/session-config@cookie-key` ends every session; there is no old key | `known_gap_a_new_session_cookie_key_ends_every_session_cookie` (`session_tests.rs`) |
 
 ### Sealed start
 
-Crate tests for [Sealed start](../Run-Deploy.md#sealed-start) and [where secrets live](../Run-Deploy.md#where-secrets-live): `cargo test -p moqui-core seal` (the keeper, the methods, the store), `cargo test -p moqui-host --test it -- sealed_start` (a server on its operator socket), and `cargo test -p <crate> <name>` for the others. None is a `known_gap_` test, and none of the `known_gap_` tests above changed with them: those pin the field format, which still keys from the crypt pass. Files: `seal/tests.rs`, `seal/secrets_tests.rs` and `seal/methods/cloud_tests.rs` are under `crates/moqui-core/src/`; `sealed_start.rs` is `crates/moqui-host/tests/it/sealed_start.rs`.
+Crate tests for [Sealed start](../Run-Deploy.md#sealed-start) and [where secrets live](../Run-Deploy.md#where-secrets-live): `cargo test -p moqui-core seal` (the keeper, the methods, the store), `cargo test -p moqui-host --test it -- sealed_start` (a server on its operator socket), and `cargo test -p <crate> <name>` for the others. None is a `known_gap_` test. With a seal the field data key is a keyring row (Stored secrets above). Files: `seal/tests.rs`, `seal/secrets_tests.rs` and `seal/methods/cloud_tests.rs` are under `crates/moqui-core/src/`; `sealed_start.rs` is `crates/moqui-host/tests/it/sealed_start.rs`.
 
 | Claim | Test |
 | --- | --- |

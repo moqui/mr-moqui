@@ -113,7 +113,7 @@ fn encrypted_fields_are_sealed_in_each_row() {
     )
     .unwrap();
     let stored = stored[0].columns[0].1.as_str().unwrap().to_string();
-    assert!(stored.starts_with(':'), "{stored}");
+    assert!(stored.starts_with("v2:"), "{stored}");
     let read = facade
         .find(entity)
         .unwrap()

@@ -194,6 +194,15 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="is-pk" default="false" type="boolean"/>
             <xs:attribute name="not-null" default="false" type="boolean"/>
             <xs:attribute name="encrypt" default="false" type="boolean"/>
+            <xs:attribute name="index">
+                <xs:annotation><xs:documentation>
+                    blind: an encrypted field that is found by value (equals or in). Until the blind index is built it is
+                    written in Moqui Java's deterministic format so a find by value works; any other encrypted field is
+                    written with a random nonce, and a find that compares it with a value is refused
+                    (plans/Sealed-Secrets.md §3.2).
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="blind"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="ai-opt-out" default="false" type="boolean">
                 <xs:annotation><xs:documentation>
                     True for a field whose text no AI model may read or write, such as a confidential note: the

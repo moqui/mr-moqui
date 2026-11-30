@@ -12,10 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Field encryption. `EntityJavaUtil.enDeCrypt`. No database.
+//! Field encryption, no database. New values are written in the `v2` format: AES-256-GCM under a field key with the
+//! entity, field and primary key as associated data (plans/Sealed-Secrets.md §3.2, [`seal_v2`]). The formats of Java's
+//! `EntityJavaUtil.enDeCrypt` (AES-128-CBC with a constant IV, and DES) are read for data written by Moqui Java.
 
 use aes::Aes128;
-use base64::engine::general_purpose::URL_SAFE;
+use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
@@ -23,6 +25,10 @@ use cbc::{Decryptor, Encryptor};
 use des::Des;
 use md5::{Digest, Md5};
 use moqui_lib::error::Error;
+use moqui_vault::aead;
+use moqui_vault::kdf::hkdf_sha256;
+use moqui_vault::keys::Key32;
+use moqui_vault::rng::OsRng;
 use sha2::Sha256;
 
 const CONSTANT_IV: &str = "WeNeedAtLeast32CharactersFor256BitBlockSizeToHaveAConstantIVForQueryByEncryptedValue";
@@ -280,6 +286,189 @@ fn des_decrypt(
     Decryptor::<Des>::new(&key.into(), &iv.into())
         .decrypt_padded_vec::<Pkcs7>(ciphertext)
         .map_err(|err| crypt_error(algorithm).with_source(err))
+}
+
+/// The prefix of a value in the `v2` field format (plans/Sealed-Secrets.md §3.2).
+pub const V2_PREFIX: &str = "v2:";
+const V2_DOMAIN: &[u8] = b"moqui-field v2";
+const PASS_KEY_SALT: &[u8] = b"moqui-entity field-key";
+
+/// The field data keys in memory: the version new values are written under, and the versions that only decrypt
+/// (plans/Sealed-Secrets.md §3.1). A key id names its version in each stored value; it is never a secret. `Debug` shows
+/// the ids only.
+#[derive(Clone)]
+pub struct FieldKeys {
+    active: (String, Key32),
+    others: Vec<(String, Key32)>,
+}
+
+impl std::fmt::Debug for FieldKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FieldKeys")
+            .field("active", &self.active.0)
+            .field("others", &self.others.iter().map(|(id, _)| id).collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl FieldKeys {
+    /// The keys with `id` as the version new values are written under.
+    ///
+    /// # Errors
+    ///
+    /// An id that is empty or holds a colon, which the stored form could not carry.
+    pub fn new(id: impl Into<String>, key: Key32) -> Result<Self, Error> {
+        let id = id.into();
+        check_key_id(&id)?;
+        Ok(Self {
+            active: (id, key),
+            others: Vec::new(),
+        })
+    }
+
+    /// Add a version that only decrypts; one whose id is already held is left out.
+    ///
+    /// # Errors
+    ///
+    /// An id that is empty or holds a colon.
+    pub fn add_decrypt_only(&mut self, id: impl Into<String>, key: Key32) -> Result<(), Error> {
+        let id = id.into();
+        check_key_id(&id)?;
+        if self.find(&id).is_none() {
+            self.others.push((id, key));
+        }
+        Ok(())
+    }
+
+    /// The id of the version new values are written under.
+    #[must_use]
+    pub fn active_id(&self) -> &str {
+        &self.active.0
+    }
+
+    /// The ids of every version held, the active one first.
+    #[must_use]
+    pub fn ids(&self) -> Vec<&str> {
+        std::iter::once(self.active.0.as_str())
+            .chain(self.others.iter().map(|(id, _)| id.as_str()))
+            .collect()
+    }
+
+    fn find(&self, id: &str) -> Option<&Key32> {
+        std::iter::once(&self.active)
+            .chain(self.others.iter())
+            .find(|(held, _)| held == id)
+            .map(|(_, key)| key)
+    }
+}
+
+fn check_key_id(id: &str) -> Result<(), Error> {
+    if id.is_empty() || id.contains(':') {
+        return Err(Error::new(format!("{id:?} is not a field key id")));
+    }
+    Ok(())
+}
+
+/// The field data key a crypt pass gives where there is no keyring (a boot with no seal, a test): HKDF-SHA256 of the
+/// pass, with an id that names it without giving it, so a value written under one pass is told from another's. A pass
+/// the framework refused ([`REFUSED_PASS_PREFIX`]) is an error with its reason; an empty one is
+/// [`MISSING_PASS`]'s.
+///
+/// # Errors
+///
+/// A refused or empty pass.
+pub fn pass_field_key(pass: &str) -> Result<(String, Key32), Error> {
+    if let Some(why) = pass.strip_prefix(REFUSED_PASS_PREFIX) {
+        return Err(Error::new(why.to_string()));
+    }
+    if pass.is_empty() {
+        return Err(Error::new(MISSING_PASS));
+    }
+    let key = hkdf_sha256(pass.as_bytes(), PASS_KEY_SALT, b"field");
+    let tag = hkdf_sha256(key.as_bytes(), PASS_KEY_SALT, b"key-id");
+    let id: String = tag.as_bytes()[..6].iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok((format!("p{id}"), key))
+}
+
+/// What a `v2` value is bound to: its entity, its field and its row's primary key, in definition order
+/// (plans/Sealed-Secrets.md §3.2). A value copied into another row, field or entity does not open.
+pub struct FieldAd<'a> {
+    pub entity: &'a str,
+    pub field: &'a str,
+    pub pk: &'a [String],
+}
+
+impl FieldAd<'_> {
+    fn parts<'b>(&'b self, key_id: &'b str) -> Vec<&'b [u8]> {
+        let mut parts: Vec<&[u8]> = vec![
+            V2_DOMAIN,
+            key_id.as_bytes(),
+            self.entity.as_bytes(),
+            self.field.as_bytes(),
+        ];
+        parts.extend(self.pk.iter().map(String::as_bytes));
+        parts
+    }
+}
+
+/// The key of one field under a data key: HKDF with the label `field:<entity>.<field>`, so a value of one field is
+/// never under the key of another.
+fn field_subkey(data_key: &Key32, ad: &FieldAd<'_>) -> Key32 {
+    let label = format!("field:{}.{}", ad.entity, ad.field);
+    hkdf_sha256(data_key.as_bytes(), V2_DOMAIN, label.as_bytes())
+}
+
+/// Whether `stored` is in the `v2` format.
+#[must_use]
+pub fn is_v2(stored: &str) -> bool {
+    stored.starts_with(V2_PREFIX)
+}
+
+/// `plain` sealed as `v2:<keyId>:<nonce>:<ciphertext and tag>` under the active key: AES-256-GCM with a random 96-bit
+/// nonce and `ad` as associated data.
+#[must_use]
+pub fn seal_v2(keys: &FieldKeys, ad: &FieldAd<'_>, plain: &str) -> String {
+    let (id, data_key) = (&keys.active.0, &keys.active.1);
+    let sealed = aead::seal(&field_subkey(data_key, ad), &ad.parts(id), plain.as_bytes(), &mut OsRng);
+    let (nonce, body) = sealed.split_at(aead::NONCE_LEN);
+    format!(
+        "{V2_PREFIX}{id}:{}:{}",
+        URL_SAFE_NO_PAD.encode(nonce),
+        URL_SAFE_NO_PAD.encode(body)
+    )
+}
+
+/// The text a `v2` value holds, opened under the key version its id names with `ad`.
+///
+/// # Errors
+///
+/// A value that is not `v2`, names a key version not held, or fails authentication (changed, moved to another row,
+/// field or entity, or of another key).
+pub fn open_v2(keys: &FieldKeys, ad: &FieldAd<'_>, stored: &str) -> Result<String, Error> {
+    let refused = || {
+        Error::new(format!(
+            "the v2 value of field {} of entity {} does not open",
+            ad.field, ad.entity
+        ))
+    };
+    let rest = stored.strip_prefix(V2_PREFIX).ok_or_else(refused)?;
+    let mut parts = rest.splitn(3, ':');
+    let (Some(id), Some(nonce), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(refused());
+    };
+    let Some(data_key) = keys.find(id) else {
+        return Err(Error::new(format!(
+            "field {} of entity {} is under key {id}, which this server does not hold",
+            ad.field, ad.entity
+        )));
+    };
+    let mut sealed = URL_SAFE_NO_PAD.decode(nonce).map_err(|_| refused())?;
+    if sealed.len() != aead::NONCE_LEN {
+        return Err(refused());
+    }
+    sealed.extend(URL_SAFE_NO_PAD.decode(body).map_err(|_| refused())?);
+    let plain = aead::open(&field_subkey(data_key, ad), &ad.parts(id), &sealed).map_err(|_| refused())?;
+    String::from_utf8(plain.to_vec()).map_err(|_| refused())
 }
 
 #[cfg(test)]

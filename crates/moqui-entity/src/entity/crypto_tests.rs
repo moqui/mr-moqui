@@ -13,17 +13,16 @@
  */
 
 //! Field encryption. The `known_gap_` tests pin weaknesses the threat model names
-//! (docs/security/Attack-Surface-Data.md, "Threat model: stored secrets").
+//! (docs/security/Attack-Surface-Data.md, "Threat model: stored secrets"); the gaps S1 closed are control tests now. The
+//! Java formats are read for data written by Moqui Java, and still checked here.
 
-use aes::Aes128;
-use base64::engine::general_purpose::URL_SAFE;
+use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use cbc::cipher::block_padding::Pkcs7;
-use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
-use cbc::Encryptor;
-use sha2::Sha256;
 
-use super::{decrypt, decrypt_with_alts, encrypt, CryptConfig, CONSTANT_IV};
+use super::{
+    decrypt, decrypt_with_alts, encrypt, open_v2, pass_field_key, seal_v2, CryptConfig, FieldAd, FieldKeys,
+    REFUSED_PASS_PREFIX,
+};
 
 const PASS: &str = "MoquiDefaultPassword:CHANGEME";
 const PLAIN: &str = "TestEntityFieldValue";
@@ -172,70 +171,153 @@ fn only_the_same_pass_salt_and_iterations_decrypt() {
     }
 }
 
-/// Encryption is deterministic: equal plaintexts give equal stored values, in any row and any field, so a reader of
-/// the database sees which secrets are equal and can confirm a guess with the pass. Lookup by value
-/// (`CalendarShare.publishToken`) needs this.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
-#[test]
-fn known_gap_equal_plaintexts_give_equal_ciphertext() {
-    let first = encrypt("hunter2-hunter2", &aes_config()).unwrap();
-    let second = encrypt("hunter2-hunter2", &aes_config()).unwrap();
-    assert_eq!(first, second);
-    assert_ne!(first, encrypt("hunter2-hunter3", &aes_config()).unwrap());
+fn field_keys() -> FieldKeys {
+    let (id, key) = pass_field_key("q3J0b2tlbi1nZW5lcmF0ZWQtYnktc3RhcnR1cC0zMmI=").unwrap();
+    FieldKeys::new(id, key).unwrap()
 }
 
-/// The IV is a constant (`CONSTANT_IV`), so two values that share their first 16 bytes share their first ciphertext
-/// block: a reader of the database learns that two secrets share a prefix.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
-#[test]
-fn known_gap_a_shared_16_byte_prefix_gives_a_shared_first_block() {
-    let a = ciphertext(&encrypt("https://api.example/a-token-1", &aes_config()).unwrap());
-    let b = ciphertext(&encrypt("https://api.example/b-token-2", &aes_config()).unwrap());
-    assert_eq!(a[..16], b[..16]);
-    assert_ne!(a[16..], b[16..]);
+fn ad<'a>(entity: &'a str, field: &'a str, pk: &'a [String]) -> FieldAd<'a> {
+    FieldAd { entity, field, pk }
 }
 
-/// There is no MAC: a value changed in the database decrypts without an error to other text. CBC lets a writer who
-/// knows the plaintext of the first block set it to text of their choice by storing an IV of their own
-/// (`<iv>:<ct>`, a form decrypt accepts), and dropping the first block turns a value into its tail.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
-#[test]
-fn known_gap_a_changed_ciphertext_is_not_detected() {
-    let plain = "role=user;limit=00000100;note=kept";
-    let stored = encrypt(plain, &aes_config()).unwrap();
-    let body = stored.strip_prefix(':').unwrap();
+/// The body of a `v2` value: its nonce and its ciphertext with the tag.
+fn v2_parts(stored: &str) -> (Vec<u8>, Vec<u8>) {
+    let parts: Vec<&str> = stored.splitn(4, ':').collect();
+    (
+        URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
+        URL_SAFE_NO_PAD.decode(parts[3]).unwrap(),
+    )
+}
 
-    // chosen change of block one, no key: IV' = IV xor old xor new
-    let mut iv = CONSTANT_IV.as_bytes()[..16].to_vec();
-    for (index, (old, new)) in "role=user;limit=".bytes().zip("role=root;limit=".bytes()).enumerate() {
-        iv[index] ^= old ^ new;
-    }
-    let forged = format!("{}:{body}", URL_SAFE.encode(iv));
+/// A value is written with a random nonce: equal plaintexts in one row and field give different stored values, so a
+/// reader of the database does not see which secrets are equal (was `known_gap_equal_plaintexts_give_equal_ciphertext`;
+/// plans/Sealed-Secrets.md S1).
+#[test]
+fn equal_plaintexts_give_different_stored_values() {
+    let keys = field_keys();
+    let pk = ["H1".to_string()];
+    let ad = ad("moqui.test.Entity", "secret", &pk);
+    let first = seal_v2(&keys, &ad, "hunter2-hunter2");
+    let second = seal_v2(&keys, &ad, "hunter2-hunter2");
+    assert!(first.starts_with(&format!("v2:{}:", keys.active_id())), "{first}");
+    assert_ne!(first, second);
+    assert_eq!(open_v2(&keys, &ad, &first).unwrap(), "hunter2-hunter2");
+    assert_eq!(open_v2(&keys, &ad, &second).unwrap(), "hunter2-hunter2");
+}
+
+/// Two values that share their first 16 bytes share no part of their stored form: the nonce differs, and with it every
+/// byte of the ciphertext (was `known_gap_a_shared_16_byte_prefix_gives_a_shared_first_block`).
+#[test]
+fn values_with_a_shared_prefix_share_no_ciphertext() {
+    let keys = field_keys();
+    let pk = ["H1".to_string()];
+    let ad = ad("moqui.test.Entity", "secret", &pk);
+    let (nonce_a, body_a) = v2_parts(&seal_v2(&keys, &ad, "https://api.example/a-token-1"));
+    let (nonce_b, body_b) = v2_parts(&seal_v2(&keys, &ad, "https://api.example/b-token-2"));
+    assert_ne!(nonce_a, nonce_b);
+    assert_ne!(body_a[..16], body_b[..16]);
+}
+
+/// A value is authenticated with its entity, field and primary key: a changed byte, a cut value, or a value moved to
+/// another row, field or entity does not open, and neither does one under a key the server does not hold (was
+/// `known_gap_a_changed_ciphertext_is_not_detected`; §4 S1, a swapped ciphertext fails).
+#[test]
+fn a_changed_cut_or_moved_value_does_not_open() {
+    let keys = field_keys();
+    let pk = ["H1".to_string()];
+    let other_pk = ["H2".to_string()];
+    let here = ad("moqui.test.Entity", "secret", &pk);
+    let stored = seal_v2(&keys, &here, "role=user;limit=00000100;note=kept");
     assert_eq!(
-        decrypt(&forged, &aes_config()).unwrap(),
-        "role=root;limit=00000100;note=kept"
+        open_v2(&keys, &here, &stored).unwrap(),
+        "role=user;limit=00000100;note=kept"
     );
 
-    // the first block as the IV of the rest
-    let bytes = ciphertext(&stored);
-    let tail = format!("{}:{}", URL_SAFE.encode(&bytes[..16]), URL_SAFE.encode(&bytes[16..]));
-    assert_eq!(decrypt(&tail, &aes_config()).unwrap(), "00000100;note=kept");
+    let (nonce, mut body) = v2_parts(&stored);
+    body[0] ^= 0x01;
+    let changed = format!(
+        "v2:{}:{}:{}",
+        keys.active_id(),
+        URL_SAFE_NO_PAD.encode(&nonce),
+        URL_SAFE_NO_PAD.encode(&body)
+    );
+    let cut = format!(
+        "v2:{}:{}:{}",
+        keys.active_id(),
+        URL_SAFE_NO_PAD.encode(&nonce),
+        URL_SAFE_NO_PAD.encode(&body[16..])
+    );
+    for refused in [
+        changed.as_str(),
+        cut.as_str(),
+        "v2:",
+        "v2:x:y",
+        ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=",
+    ] {
+        assert!(open_v2(&keys, &here, refused).is_err(), "{refused}");
+    }
+    // the same value put in another row, field or entity
+    for moved in [
+        ad("moqui.test.Entity", "secret", &other_pk),
+        ad("moqui.test.Entity", "otherSecret", &pk),
+        ad("moqui.test.Other", "secret", &pk),
+    ] {
+        assert!(open_v2(&keys, &moved, &stored).is_err());
+    }
+    // under another install's key, which names another key id
+    let (id, key) = pass_field_key("AnotherInstallsGeneratedPass==").unwrap();
+    let other = FieldKeys::new(id, key).unwrap();
+    let err = open_v2(&other, &here, &stored).unwrap_err();
+    assert!(err.message().contains("which this server does not hold"), "{err}");
 }
 
-/// The key is AES-128 from PBKDF2-HMAC-SHA256 of the pass with the conf's salt (`20201202`) and 10 iterations, and
-/// the IV is the first 16 bytes of `CONSTANT_IV`. Whoever has the pass has every field's key; one guess of the pass
-/// costs 10 HMACs.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
+/// The field key is 256 bits, from HKDF-SHA256 (of the crypt pass where there is no keyring, plans/Sealed-Secrets.md
+/// §3.1), and each field has its own key from it by the label `field:<entity>.<field>`; the value is AES-256-GCM (was
+/// `known_gap_the_key_is_aes_128_from_10_pbkdf2_iterations_and_a_fixed_salt`).
 #[test]
-fn known_gap_the_key_is_aes_128_from_10_pbkdf2_iterations_and_a_fixed_salt() {
-    let key = pbkdf2::pbkdf2_hmac_array::<Sha256, 16>(PASS.as_bytes(), b"20201202", 10);
-    let iv: [u8; 16] = CONSTANT_IV.as_bytes()[..16].try_into().unwrap();
-    let expected = Encryptor::<Aes128>::new(&key.into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(PLAIN.as_bytes());
-    assert_eq!(ciphertext(&encrypt(PLAIN, &aes_config()).unwrap()), expected);
+fn the_field_key_is_256_bits_from_hkdf_with_a_key_for_each_field() {
+    let pass = "q3J0b2tlbi1nZW5lcmF0ZWQtYnktc3RhcnR1cC0zMmI=";
+    let keys = field_keys();
+    let pk = ["H1".to_string()];
+    let ad = ad("moqui.test.Entity", "secret", &pk);
+    let stored = seal_v2(&keys, &ad, PLAIN);
+    let data_key = moqui_vault::kdf::hkdf_sha256(pass.as_bytes(), b"moqui-entity field-key", b"field");
+    let subkey = moqui_vault::kdf::hkdf_sha256(
+        data_key.as_bytes(),
+        b"moqui-field v2",
+        b"field:moqui.test.Entity.secret",
+    );
+    assert_eq!(subkey.as_bytes().len(), 32);
+    let (nonce, body) = v2_parts(&stored);
+    let sealed: Vec<u8> = nonce.into_iter().chain(body).collect();
+    let id = keys.active_id().to_string();
+    let parts: [&[u8]; 5] = [b"moqui-field v2", id.as_bytes(), b"moqui.test.Entity", b"secret", b"H1"];
+    let opened = moqui_vault::aead::open(&subkey, &parts, &sealed).unwrap();
+    assert_eq!(&opened[..], PLAIN.as_bytes());
+    // the data key itself, or another field's key, does not open it
+    assert!(moqui_vault::aead::open(&data_key, &parts, &sealed).is_err());
+    let other = moqui_vault::kdf::hkdf_sha256(data_key.as_bytes(), b"moqui-field v2", b"field:moqui.test.Entity.other");
+    assert!(moqui_vault::aead::open(&other, &parts, &sealed).is_err());
+}
+
+/// A key id names its version in the stored form, so it is never empty and holds no colon; a refused pass is an error
+/// with its reason, and an empty one names the missing setting.
+#[test]
+fn key_ids_and_refused_passes() {
+    assert!(FieldKeys::new("", moqui_vault::keys::Key32::from_bytes([1; 32])).is_err());
+    assert!(FieldKeys::new("a:b", moqui_vault::keys::Key32::from_bytes([1; 32])).is_err());
+    let refused = format!("{REFUSED_PASS_PREFIX}no seal yet");
+    assert_eq!(pass_field_key(&refused).unwrap_err().message(), "no seal yet");
+    assert_eq!(
+        pass_field_key("").unwrap_err().message(),
+        "No entity-facade.@crypt-pass setting found, NOT doing encryption"
+    );
+    let (one, _) = pass_field_key("one").unwrap();
+    let (two, _) = pass_field_key("two").unwrap();
+    assert_ne!(one, two);
+    let keys = field_keys();
+    let shown = format!("{keys:?}");
+    assert!(shown.contains(keys.active_id()) && !shown.contains("Key32"), "{shown}");
 }
 
 /// PBEWithMD5AndDES (56-bit DES, MD5 key derivation) still decrypts through the alternates, so a value written as DES
@@ -249,21 +331,4 @@ fn known_gap_des_ciphertext_still_decrypts_through_the_alternates() {
         PLAIN
     );
     assert_eq!(encrypt(PLAIN, &des_config()).unwrap(), DES_STORED);
-}
-
-/// The default conf keeps `entity-facade@crypt-pass-old` at its public sentinel and decrypts with it as an alternate
-/// (`MoquiDefaultConf.xml`, the `decrypt-alt` entries marked old). A writer to the database with no key stores a value sealed under the
-/// public pass, and a read with the generated pass takes it as valid.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
-#[test]
-fn known_gap_a_value_sealed_under_the_public_default_pass_is_read_as_valid() {
-    let mut generated = aes_config();
-    generated.pass = "q3J0b2tlbi1nZW5lcmF0ZWQtYnktc3RhcnR1cC0zMmI=".to_string();
-    let public_old = aes_config();
-    let planted = encrypt("attacker-chosen-smtp-host-password", &public_old).unwrap();
-    assert_eq!(
-        decrypt_with_alts(&planted, &generated, &[des_config(), public_old]).unwrap(),
-        "attacker-chosen-smtp-host-password"
-    );
 }

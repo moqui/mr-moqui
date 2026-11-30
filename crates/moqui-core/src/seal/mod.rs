@@ -44,6 +44,7 @@ use crate::context::Error;
 mod bootstrap;
 pub mod export;
 pub mod file;
+pub mod keyring;
 pub mod methods;
 mod recovery;
 pub mod rotate;
@@ -975,6 +976,8 @@ impl Keeper {
                 1,
                 &moqui_vault::keys::Key32::random(&mut moqui_vault::rng::OsRng),
             )),
+            // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
+            keyring: Some(keyring::initial(&root)),
         };
         if !file::stage(&self.path, &seal)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one
