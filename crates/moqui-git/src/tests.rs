@@ -1508,3 +1508,42 @@ fn a_local_path_is_a_name_under_runtime_git_or_under_a_listed_root() {
     let err = provider.definition("elsewhere").unwrap_err();
     assert!(err.message().contains("repository-roots"), "{err}");
 }
+
+/// A relative `localPath` written before S8a meant a place under the runtime directory; it is now a name under
+/// `runtime/git` (plans/Sealed-Secrets.md S8a). A repository whose old place holds its directory and whose new place
+/// holds nothing is not opened as a new, empty one: its definition is refused naming both places, until an administrator
+/// moves the directory (then it opens) or gives `git/<name>`; a db repository's refused `localPath` still reads, its
+/// export under `runtime/git/<id>`.
+#[test]
+fn a_repository_left_at_its_old_relative_place_is_refused_naming_both_places() {
+    let fixture = fixture("local-path-moved");
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    // the test runtime directory is shared between runs and tests: a name of this process's own, cleared before and
+    // after
+    let runtime = fixture.context.factory().runtime_dir();
+    let name = format!("repos-before-{}/kept.git", std::process::id());
+    let old = runtime.join(&name);
+    let new = runtime.join("git").join(&name);
+    let clear = || {
+        let _ = std::fs::remove_dir_all(old.parent().unwrap());
+        let _ = std::fs::remove_dir_all(new.parent().unwrap());
+    };
+    clear();
+    std::fs::create_dir_all(&old).unwrap();
+    define(&fixture.entity, "kept", "local", Some(Path::new(&name)), None);
+    let err = provider.definition("kept").unwrap_err();
+    let message = err.message();
+    assert!(message.contains(&old.display().to_string()), "{message}");
+    assert!(message.contains(&new.display().to_string()), "{message}");
+    // moved by the administrator: it opens at its new place
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let opened = provider.definition("kept").map(|definition| definition.path);
+    clear();
+    assert_eq!(opened.unwrap(), new);
+    // a db repository's refused localPath falls back to runtime/git/<id>
+    define(&fixture.entity, "dbkept", "db", Some(Path::new("/etc/moqui.git")), None);
+    assert_eq!(provider.definition("dbkept").unwrap().path, runtime.join("git/dbkept"));
+}

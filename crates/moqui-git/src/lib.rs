@@ -559,6 +559,20 @@ impl GitProvider {
             .map_err(|reason| Error::new(format!("the localPath of git repository {repository_id}: {reason}")))
     }
 
+    /// Where a repository whose `localPath` is a relative name not given as `git/<name>` was before that name meant a
+    /// place under `runtime/git` (plans/Sealed-Secrets.md S8a): `runtime/<localPath>`, when a directory is there and
+    /// nothing is at its place now. Opening it there would start an empty repository beside the one kept, so it is
+    /// refused until an administrator moves the directory or changes the row; nothing is moved on its own, since the
+    /// old place may be any directory under the runtime.
+    fn moved_from(&self, local_path: Option<&str>, path: &Path) -> Option<PathBuf> {
+        let name = local_path.map(str::trim).filter(|name| !name.is_empty())?;
+        if Path::new(name).is_absolute() || name.starts_with("git/") || path.exists() {
+            return None;
+        }
+        let old = moqui_lib::write_root::name_under(&self.inner.runtime_dir, name).ok()?;
+        old.is_dir().then_some(old)
+    }
+
     /// The `GitRepository` row of `repository_id`.
     pub(crate) fn definition(&self, repository_id: &str) -> Result<Definition, Error> {
         let _rows = rows_guard();
@@ -576,12 +590,36 @@ impl GitProvider {
         if let Some(updated) = millis(row.get("lastUpdateDate")) {
             self.note_update(repository_id, updated);
         }
+        let local_path = text(row.get("localPath"));
         // a db repository is in the database: a localPath only says where an export goes, so a refused one is no
-        // place of it, and the repository stays readable
-        let path = match self.path_of(repository_id, text(row.get("localPath"))) {
-            Err(_) if kind == RepositoryKind::Db => self.path_of(repository_id, None)?,
+        // place of it, and the repository stays readable, its export under runtime/git/<id>
+        let path = match self.path_of(repository_id, local_path.clone()) {
+            Err(err) if kind == RepositoryKind::Db => {
+                let fallback = self.path_of(repository_id, None)?;
+                log_once(repository_id, || {
+                    tracing::error!(
+                        "{err}; db git repository {repository_id} exports to {} instead",
+                        fallback.display()
+                    );
+                });
+                fallback
+            }
             path => path?,
         };
+        if kind != RepositoryKind::Db {
+            if let Some(old) = self.moved_from(local_path.as_deref(), &path) {
+                let message = format!(
+                    "git repository {repository_id}'s localPath {} was under the runtime directory ({}) and is now a \
+                     name under runtime/git ({}), where nothing is yet: move the directory there, or change the row's \
+                     localPath to git/<name> of where it is, before the repository is opened",
+                    local_path.as_deref().unwrap_or_default(),
+                    old.display(),
+                    path.display()
+                );
+                log_once(repository_id, || tracing::error!("{message}"));
+                return Err(Error::new(message));
+            }
+        }
         Ok(Definition {
             id: repository_id.to_string(),
             kind,
@@ -2250,6 +2288,15 @@ fn change_set_message(root: &[String], changes: &[ResourceChange]) -> String {
         [ResourceChange::MakeDirectory { path }] => format!("Create directory {path}"),
         _ if root.is_empty() => format!("{} changes", changes.len()),
         _ => format!("{} changes under {}", changes.len(), root.join("/")),
+    }
+}
+
+/// Log a repository's place problem once in the process, as its definition is read on each use.
+fn log_once(repository_id: &str, log: impl FnOnce()) {
+    static LOGGED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    if moqui_lib::sync::lock(&LOGGED).insert(repository_id.to_string()) {
+        log();
     }
 }
 
