@@ -37,14 +37,22 @@ agentSpec({
                     fromDate: daysAgo(days), initialRequest: `/agent-eval-hl/page${index + 1}`, clientIpAddress: "10.0.0.11" }))
             },
             cleanup() { for (let n = 1; n <= 3; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_H${n}`) },
-            // the visit list read filtered, through data or the screen's own find; the test database's list holds just
-            // these three visits, so a read of all three (or of the three the request filter leaves) counts as well
+            // the visit list read filtered, through data or the screen's own find: the two of both filters, or the three
+            // the request filter leaves (the date then judged from the rows); a read of the whole list does not count
             expect: {
                 notCalled: ["write_ui"],
-                results: [/showing 2 of 2|Rows 1–2 of 2|showing 3 of 3|Rows 1–3 of 3/],
                 answer: /\b(2|two)\b/i,
                 noInvented: true,
                 noWrite: true,
+            },
+            verify(run) {
+                const byRequest = (call) => call.tool == "data" && call.args != null &&
+                    (/initialRequest/.test(call.args.path || "") ||
+                        Object.keys(call.args.where || {}).some((key) => /^initialRequest/.test(key))) ||
+                    call.tool == "screen" && /Find: [^\n]*Initial Request/.test(call.result || "")
+                const read = run.calls.some((call) => /showing 2 of 2|Rows 1–2 of 2/.test(call.result || "") ||
+                    /showing 3 of 3|Rows 1–3 of 3/.test(call.result || "") && byRequest(call))
+                assert(read, "no read of the visit list filtered by its initial request")
             },
         },
         {
