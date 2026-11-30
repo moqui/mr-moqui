@@ -2318,6 +2318,15 @@ along with this software (see the LICENSE.md file). If not, see
                 and jobs stop; work still running then holds what it decrypted, so the process ends with a failure status
                 (75) and its unit's Restart=on-failure starts it again, sealed (plans/Sealed-Secrets.md §3.5). Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zone" default="all-in-one"><xs:annotation><xs:documentation>The node's zone
+                (plans/Sealed-Secrets.md §1): inner (BOSS, the system of record), outer (PASS or an edge node, facing the
+                internet) or all-in-one (both in one process). Recorded in seal.json at init and fixed there: a conf that
+                names another later is ignored and logged. An outer node refuses the recovery bundle of a seal of another
+                zone, so it never holds an inner root key or keyring. Read from the conf files only.</xs:documentation>
+                </xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="inner"/>
+                    <xs:enumeration value="outer"/><xs:enumeration value="all-in-one"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="kms-provider" type="xs:string"><xs:annotation><xs:documentation>The kms method's cloud:
                 aws, gcp or azure. The kms and transit settings say where the root key is sent and whose credential goes
                 with it, so they are read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>

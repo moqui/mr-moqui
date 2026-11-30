@@ -1607,6 +1607,14 @@ settings are read from the conf files only: an environment name or `runtime/.env
 error logged. The `tpm` program is never taken
 from `seal.json`, so a restored bundle cannot name a program to run.
 
+**Zones** (`seal@zone`, plans/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
+an edge node, `all-in-one` (the default) for both in one process. The zone is recorded in `seal.json` at init and fixed
+there, as the method is: a conf that names another later is ignored and logged, and a node moves to another zone only
+with a seal of its own. Each node's seal makes its own keyring, so a value of one node's database does not open on
+another, and an outer node refuses a recovery bundle (`init --from`) of an inner or all-in-one seal, as an inner node
+refuses an outer one: an outer node never holds the root key or keyring of the system of record. `seal@zone` is read
+from the conf files only.
+
 **The first start with no `seal.json`.** A dev or test instance makes the `dev` seal by itself, so `./moq run` and the
 tests start as before. A production instance waits sealed for `moqui operator init`, unless `seal@method` names an
 automatic method (`tpm`, `kms`, `transit`): then it makes its seal and starts, and holds the recovery shares in memory, logging an error
@@ -2423,7 +2431,9 @@ edge node as the PASS server, the local node's Edge Node wizard writes the clien
    [cluster](#cluster). Use Maximal or Enterprise: forum thumbnails need `image`, and sign-in providers need `sso`.
    The site readiness check reports what is missing. The PASS jobs are in Mantle's data (`15-seed-initial/Communications.xml`) and run
    here. Add mr-pass only if this server also serves sites itself.
-2. Register each PASS deployment: in the conf its sites and exact SSO callback (`pass-authority/client[<id>]@sites`, `@callback`), in `.env` its secret (`pass-authority/client[<id>]@secret`). The conf turns on gRPC for PASS
+2. Register each PASS deployment: in the conf its sites and exact SSO callback (`pass-authority/client[<id>]@sites`, `@callback`), its secret with `moqui operator secret put pass-authority/client[<id>]@secret`, best as its digest,
+   `sha256:<hex>` (`printf %s "$SECRET" | sha256sum`), so the authority does not hold the secret it checks (S6); the PASS
+   node keeps the secret itself (`pass@client-secret`). The conf turns on gRPC for PASS
    clients (`pass-authority@grpc-enabled`); the HTTPS listener takes the same calls over [HTTP/2](#http2), so no other
    port needs to be open.
 3. Create the sites and bind their hosts and mounts with `mantle.public.SiteServices.create#Site` and `store#Mounts`

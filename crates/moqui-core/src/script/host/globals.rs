@@ -946,10 +946,33 @@ fn property_matches(call: &mut Call<'_>) -> Result<Ret, HostError> {
     // a conf attribute by its selector (a PASS client's secret), else a property
     let value = crate::context::conf_env::setting_or_property(&call.text_or_empty(0));
     let given = call.opt_text(1).unwrap_or_default();
-    if value.trim().is_empty() || value.trim().ends_with("CHANGEME") || given.is_empty() {
-        return Ok(false.into());
+    Ok(stored_matches(&value, &given).into())
+}
+
+/// The prefix of a stored secret kept as its SHA-256 digest (hex), so the server that checks it does not hold it: a PASS
+/// authority's `pass-authority/client[id]@secret` (plans/Sealed-Secrets.md S6). For a random client secret, not a
+/// password a person chose.
+pub(crate) const STORED_DIGEST_PREFIX: &str = "sha256:";
+
+/// Whether `given` is the secret `stored` keeps: the secret itself, or its digest written `sha256:<hex>`; compared in
+/// constant time; false when either is empty or `stored` is the `CHANGEME` placeholder.
+pub(crate) fn stored_matches(stored: &str, given: &str) -> bool {
+    let stored = stored.trim();
+    if stored.is_empty() || stored.ends_with("CHANGEME") || given.is_empty() {
+        return false;
     }
-    Ok(digests_equal(value.as_bytes(), given.as_bytes()).into())
+    match stored.strip_prefix(STORED_DIGEST_PREFIX) {
+        Some(hex) => {
+            use sha2::Digest as _;
+            use subtle::ConstantTimeEq as _;
+            let given = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(given.as_bytes()));
+            given
+                .as_bytes()
+                .ct_eq(hex.trim().to_ascii_lowercase().as_bytes())
+                .into()
+        }
+        None => digests_equal(stored.as_bytes(), given.as_bytes()),
+    }
 }
 
 /// Whether two texts are equal, compared as SHA-256 digests in constant time, so neither the time nor a short-cut on
