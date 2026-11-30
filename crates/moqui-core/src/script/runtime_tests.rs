@@ -661,6 +661,20 @@ fn a_script_compares_a_secret_with_secret_equals() -> Result<(), Error> {
     Ok(())
 }
 
+/// S15: a script records only the security events that are its own (`revoke_all_access`, `privileged_member`); the
+/// server's own kinds (a seal, a rotation) are refused, so a script cannot make their alerts.
+#[test]
+fn a_script_records_only_its_own_security_events() -> Result<(), Error> {
+    clear_context_stack();
+    let seen = eval_value(
+        "let refused = ''; \
+         try { UserSecurityChecks.noteSecurityEvent('seal', 'x') } catch (err) { refused = String(err.message || err) } \
+         UserSecurityChecks.noteSecurityEvent('revoke_all_access', 'spec'); refused",
+    );
+    assert!(moqui_lib::object::to_plain_string(&seen?).contains("is not a security event a script records"));
+    Ok(())
+}
+
 /// S4: a name the seal's store keeps (a SecretValue an operator put) is a secret to `System.getProperty`, even when a
 /// process property of that name is set.
 #[test]

@@ -2635,6 +2635,8 @@ fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     let user_id = user_id.to_string();
     tx.with_reserve(|conn| apply_failed_increment(conn, &statements, &user_id))?;
+    // failed sign-ins of one account, across every path that counts one, for an alert outside the server (§3.12)
+    crate::security_events::note_signin_failure(&user_id);
     Ok(())
 }
 

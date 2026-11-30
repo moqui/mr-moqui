@@ -106,7 +106,8 @@ const GLOBALS_JS: &str = concat!(
         displayAccountRefusal: hidden.displayAccountRefusal,
         currentDevice: hidden.currentDevice,
         seedLoadRunning: hidden.seedLoadRunning,
-        assertUsernameFree: hidden.assertUsernameFree
+        assertUsernameFree: hidden.assertUsernameFree,
+        noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
     collection.getMapArrayListValues = hidden.getMapArrayListValues;
@@ -571,6 +572,13 @@ pub(crate) static SHIM: Shim = Shim {
         method!("UserSecurityChecks", "currentDevice", [], None, current_device),
         method!(
             "UserSecurityChecks",
+            "noteSecurityEvent",
+            [OptValue, OptValue],
+            None,
+            note_security_event
+        ),
+        method!(
+            "UserSecurityChecks",
             "assertUsernameFree",
             [OptValue, OptValue],
             None,
@@ -753,6 +761,25 @@ fn assert_username_free(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let form = crate::user::canonical::claim(&super::entity_facade()?, &id_text(call, 1), &username)
         .map_err(|err| HostError::Message(err.message().to_string()))?;
     Ok(Ret::from(form.map_or(Value::Null, Value::String)))
+}
+
+/// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
+/// (`crate::security_events`, plans/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
+/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let event = id_text(call, 0);
+    if ![
+        crate::security_events::REVOKE_ALL,
+        crate::security_events::PRIVILEGED_MEMBER,
+    ]
+    .contains(&event.as_str())
+    {
+        return Err(HostError::Message(format!(
+            "{event} is not a security event a script records"
+        )));
+    }
+    crate::security_events::note(&event, &id_text(call, 1));
+    Ok(Ret::Undefined)
 }
 
 /// `UserSecurityChecks.currentDevice()`: `{deviceId, routeGroupId}` when the request under way is a shared device's,

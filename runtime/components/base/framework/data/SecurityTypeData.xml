@@ -142,6 +142,10 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.admin.IdentityServices.find#UsernameCollisions"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.fill#CanonicalUsernames"/>
+    <!-- Containment in an incident (plans/Sealed-Secrets.md S15): every credential of every account ended, with
+        ADMIN_IDENTITY_MANAGE, the sealed ADMIN_IDENTITY_GLOBAL and a recent sign-in, checked by the service -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.IdentityServices.revoke#AllAccess"/>
     <!-- Admin P9: AccessServices' read projections (the capability matrix, the row rules and the access review), each checking
         ADMIN_ACCESS_VIEW itself; a member row of its own, so an installed database gets it beside the row above -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"

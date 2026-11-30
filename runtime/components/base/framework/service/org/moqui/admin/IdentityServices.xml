@@ -155,6 +155,31 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedCount" type="Integer"/>
         </out-parameters>
     </service>
+    <service verb="revoke" noun="AllAccess" allow-remote="false">
+        <description>Containment in an incident (plans/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
+            credential of every account ended at once, and the jobs and agent triggers paused. Kinds (kindList narrows
+            them): sessions (every server, each account's hasLoggedOut set; the caller's own other visits too, the one
+            asking kept), loginKeys, appPasswords, sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared
+            devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
+            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
+            trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
+            resume after). Each kind on its own: one that fails is named in failedKinds and the others still end, and a
+            row that cannot be written is logged. One audit row with the counts, never a credential, and a security event
+            for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
+            caller's sign-in in the last five minutes (require#RecentAuth: reasonCode reauthRequired). The account
+            passwords and second factors stay: rotate the keys and the external credentials after it (the runbook).</description>
+        <in-parameters>
+            <parameter name="kindList" type="List"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="revokedCounts" type="Map"/>
+            <parameter name="failedKinds" type="List"/>
+            <parameter name="pausedJobNames" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
+    </service>
     <service verb="revoke" noun="OwnAccess" allow-remote="false">
         <description>The account Security page's "sign out everywhere and end my keys and app passwords" (SEC-WEB-06): the
             caller's own sessions on every server end, the current one included (the account's hasLoggedOut is set, so it
