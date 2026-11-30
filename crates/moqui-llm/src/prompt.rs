@@ -68,6 +68,8 @@ pub mod caps {
     /// A form in the tail, its fields, and how many forms.
     pub const TAIL_FORMS: usize = 3;
     pub const TAIL_FORM_FIELDS: usize = 8;
+    /// The items turned off for agents the tail names; past them it counts.
+    pub const TAIL_OFF: usize = 6;
     /// One value from the browser in the tail (a title, a label, an id).
     pub const TAIL_VALUE: usize = 80;
     /// A placeholder's value.
@@ -656,6 +658,31 @@ pub fn freeze(
     constitution_key: Option<&str>,
     build: impl FnOnce() -> Prefix,
 ) -> Result<FrozenPrefix, Error> {
+    freeze_with(
+        facade,
+        conversation_id,
+        tools,
+        &std::collections::BTreeSet::new(),
+        constitution_key,
+        build,
+    )
+}
+
+/// [`freeze`], keeping `tools_withheld` (the tools the user turned off for agents, left out of `tools`) as the
+/// conversation's `toolsWithheld` when the prefix is built, so its later runs leave out the same ones
+/// ([`frozen_tools_withheld`]) and its tool list never changes.
+///
+/// # Errors
+///
+/// As [`freeze`].
+pub fn freeze_with(
+    facade: &EntityFacade,
+    conversation_id: &str,
+    tools: &[ToolSpec],
+    tools_withheld: &std::collections::BTreeSet<String>,
+    constitution_key: Option<&str>,
+    build: impl FnOnce() -> Prefix,
+) -> Result<FrozenPrefix, Error> {
     facade
         .transactions_for(CONVERSATION)?
         .run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
@@ -708,12 +735,48 @@ pub fn freeze(
             let json = if prefix.tool_mode == ToolMode::Json { "+json" } else { "" };
             row.set("promptVariant", Value::string(format!("{}{json}", variant_str(prefix.variant))));
             row.set("skillCatalog", Value::string(prefix.catalog.join(", ")));
+            row.set(
+                "toolsWithheld",
+                Value::string(tools_withheld.iter().cloned().collect::<Vec<_>>().join(",")),
+            );
             if let Some(key) = constitution_key {
                 row.set("constitutionKey", Value::string(key));
             }
             row.update(facade)?;
             Ok(FrozenPrefix::from(prefix))
         })
+}
+
+/// The tools a conversation's list leaves out, as its prefix was frozen with them ([`freeze_with`]); none when its prefix
+/// is not frozen yet (a new conversation takes the user's set as it is now).
+///
+/// # Errors
+///
+/// Returns an error when the conversation's row cannot be read.
+pub fn frozen_tools_withheld(
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Result<Option<std::collections::BTreeSet<String>>, Error> {
+    let Some(row) = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    if super::text_of(&row, "systemText").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(
+        super::text_of(&row, "toolsWithheld")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+    ))
 }
 
 /// A record the user is on.
@@ -788,6 +851,9 @@ pub struct TailSpec {
     pub skills: Vec<String>,
     /// No page beside the conversation: only the time and the skills.
     pub headless: bool,
+    /// What the user turned off for agents in Assist settings (a drawer or terminal turn), as `kind name` items such as
+    /// `tool remember` or `permission ORDER_APPROVE`; none is no line.
+    pub off: Vec<String>,
 }
 
 /// The `<context>` block of a user message: one line per part that is there, capped at [`caps::TAIL`] characters by
@@ -911,6 +977,19 @@ pub fn build_tail(spec: &TailSpec) -> String {
             }
             lines.push((line, 6));
         }
+    }
+    if !spec.off.is_empty() {
+        let shown: Vec<String> = spec.off.iter().take(caps::TAIL_OFF).map(|item| value(item)).collect();
+        let more = spec.off.len().saturating_sub(shown.len());
+        let more = if more > 0 {
+            format!(" (+{more} more)")
+        } else {
+            String::new()
+        };
+        lines.push((
+            format!("off for agents in Assist settings: {}{more}", shown.join(", ")),
+            7,
+        ));
     }
     if !spec.skills.is_empty() {
         let skills: Vec<String> = spec.skills.iter().take(5).map(|skill| value(skill)).collect();

@@ -123,6 +123,21 @@ fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) {
     }
 }
 
+/// What `user_id` turned off for agents, for the tail's `off` line: tools, then permissions, then authorizations. A
+/// failed read is logged and gives none; the run itself loads the narrowing again and fails closed.
+pub(crate) fn off_items(user_id: &str) -> Vec<String> {
+    match moqui_core::user::withhold::load_withheld(user_id) {
+        Ok(withheld) => (withheld.tools.iter().map(|name| format!("tool {name}")))
+            .chain(withheld.permissions.iter().map(|id| format!("permission {id}")))
+            .chain(withheld.artifact_groups.iter().map(|id| format!("authorization {id}")))
+            .collect(),
+        Err(error) => {
+            tracing::error!("what user {user_id} turned off for agents did not read for the tail: {error}");
+            Vec::new()
+        }
+    }
+}
+
 /// The tail of a message sent from `state`'s page now, with the skills that may fit it when the conversation's frozen
 /// catalog does not list them (plan 7.5, answered question 7).
 pub(crate) fn tail_of(
@@ -153,6 +168,9 @@ pub(crate) fn tail_of(
         },
     );
     spec.skills = skills::tail_skills(&caller.facade, &index, conversation_id, text);
+    if crate::run::narrow::narrows(surface) {
+        spec.off = off_items(&caller.user_id);
+    }
     build_tail(&spec)
 }
 

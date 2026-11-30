@@ -155,18 +155,7 @@ pub fn exposures(facade: &EntityFacade) -> Result<Vec<Exposure>, moqui_lib::erro
 ///
 /// The authorization error, naming the user, the artifact and the action.
 pub(crate) fn user_permitted(service: &ToolService) -> Result<(), moqui_core::context::Error> {
-    if service.needs_authz() {
-        moqui_core::user::authorize("AT_SERVICE", service.name(), service.authz_action())?;
-    }
-    if let Some(entity) = service.entity_noun() {
-        let action = match service.verb() {
-            "create" => "create",
-            "delete" => "delete",
-            _ => "update",
-        };
-        moqui_core::user::authorize("AT_ENTITY", &entity, action)?;
-    }
-    Ok(())
+    user_check(service, moqui_core::user::authorize)
 }
 
 /// The class of a service as a tool: READ when it is declared `read-only`, else by its authorization action (view is
@@ -180,6 +169,18 @@ pub(crate) fn service_classification(service: &ToolService) -> Classification {
         "delete" => Classification::Destructive,
         _ => Classification::Write,
     }
+}
+
+/// The refusal of an entry the user turned off for agents in Assist settings ([`Catalog::withhold`]).
+pub const TURNED_OFF: &str = "the user turned it off for agents in Assist settings";
+
+/// Why an entry may not run ([`Entry::refusal_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The user turned it off for agents in Assist settings ([`TURNED_OFF`]): they may turn it back on there.
+    TurnedOff,
+    /// The agent's tool policy or role group refuses it, or that could not be checked.
+    Agent,
 }
 
 /// What an entry runs.
@@ -286,12 +287,25 @@ impl Entry {
         }
     }
 
-    /// Whether the user may run it ([`user_permitted`]); an add-on tool checks its own when it runs.
+    /// Why it may not run, when it may not: turned off by the user, or refused for the agent.
+    pub fn refusal_kind(&self) -> Option<RefusalKind> {
+        if self.allowed {
+            return None;
+        }
+        Some(if self.refusal.as_deref() == Some(TURNED_OFF) {
+            RefusalKind::TurnedOff
+        } else {
+            RefusalKind::Agent
+        })
+    }
+
+    /// Whether the user may run it ([`user_may_permitted`], asked and not used); an add-on tool checks its own when it
+    /// runs.
     pub fn user_may_run(&self) -> bool {
         let Some(name) = self.service_name() else {
             return true;
         };
-        ToolService::of(name).is_ok_and(|service| user_permitted(&service).is_ok())
+        ToolService::of(name).is_ok_and(|service| user_may_permitted(&service).is_ok())
     }
 }
 
@@ -410,7 +424,25 @@ impl Catalog {
             });
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
-        Self { entries }
+        let mut catalog = Self { entries };
+        catalog.withhold();
+        catalog
+    }
+
+    /// Mark the entries the session's user turned off for agents in Assist settings (on a drawer or terminal run's
+    /// narrowed session, `moqui_core::user::withhold::withheld`) as not allowed, refused with [`TURNED_OFF`]. The
+    /// catalog is not in the frozen prefix, so this holds from the next run's step on. An entry refused for the
+    /// agent keeps that refusal.
+    fn withhold(&mut self) {
+        let Some(withheld) = moqui_core::user::withhold::withheld() else {
+            return;
+        };
+        for entry in &mut self.entries {
+            if entry.allowed && withheld.tools.contains(&entry.name) {
+                entry.allowed = false;
+                entry.refusal = Some(TURNED_OFF.to_string());
+            }
+        }
     }
 
     /// This catalog with the remote tools of a run of `agent_id` for `user_id`: the A2A delegates and the MCP client
@@ -423,6 +455,7 @@ impl Catalog {
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
         self.entries.sort_by(|left, right| left.name.cmp(&right.name));
+        self.withhold();
         self
     }
 
@@ -713,4 +746,34 @@ impl EntityRecord {
     pub fn snapshot(&self) -> Json {
         json!({"entity": self.entity, "pk": self.key, "record": self.fields, "lastUpdatedStamp": self.stamp})
     }
+}
+
+/// [`user_permitted`], asked and not used: a refusal records no `ArtifactAuthzFailure`. What listing the catalog and
+/// discovery ask ([`Entry::user_may_run`], `discover`), so that looking at a tool is not a refused use of it; the run of
+/// a tool and an approval's resume ask [`user_permitted`].
+///
+/// # Errors
+///
+/// The authorization error, naming the user, the artifact and the action.
+pub(crate) fn user_may_permitted(service: &ToolService) -> Result<(), moqui_core::context::Error> {
+    user_check(service, moqui_core::user::authorize_unrecorded)
+}
+
+/// The checks of [`user_permitted`] with `ask` deciding each artifact.
+fn user_check(
+    service: &ToolService,
+    ask: fn(&str, &str, &str) -> Result<(), moqui_core::context::Error>,
+) -> Result<(), moqui_core::context::Error> {
+    if service.needs_authz() {
+        ask("AT_SERVICE", service.name(), service.authz_action())?;
+    }
+    if let Some(entity) = service.entity_noun() {
+        let action = match service.verb() {
+            "create" => "create",
+            "delete" => "delete",
+            _ => "update",
+        };
+        ask("AT_ENTITY", &entity, action)?;
+    }
+    Ok(())
 }

@@ -24,6 +24,7 @@ use crate::link::LinkError;
 
 #[cfg(feature = "ui")]
 pub(crate) mod draw;
+pub mod settings;
 pub mod state;
 
 pub use state::{Follow, Thread};
@@ -56,6 +57,8 @@ pub enum Act {
     Tasks,
     Agent,
     Follow,
+    /// Assist settings: what the user turns off for agents ([`settings`]).
+    Settings,
     /// Open a conversation of the user's.
     Open(String),
     /// Start a new conversation with this agent.

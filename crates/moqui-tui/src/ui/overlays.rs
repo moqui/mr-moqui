@@ -92,6 +92,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             }
             Overlay::Editor(editor) => editor_box(paint, session, editor, canvas),
             Overlay::Columns(columns) => columns_box(paint, columns, canvas),
+            Overlay::AssistSettings(settings) => settings_box(paint, settings, canvas),
             Overlay::Prompt(prompt) => {
                 let mut lines = match prompt.then {
                     PromptThen::AssistText => {
@@ -737,6 +738,84 @@ fn editor_box(paint: &mut Painter, session: &Session, editor: &Editor, canvas: R
     lines.push(String::new());
     lines.push("Enter=Save  Esc=Cancel".to_string());
     small_box(paint, canvas, &title, &lines);
+}
+
+/// Assist settings: the tabs, the tab's filter and count, and its rows, each on (`[x]`) or off, a locked one marked;
+/// the row at has `>`.
+fn settings_box(paint: &mut Painter, settings: &crate::assist::settings::Settings, canvas: Rect) {
+    let room = usize::from(canvas.width.saturating_sub(8)).clamp(40, 100);
+    let tabs: Vec<String> = crate::assist::settings::TABS
+        .iter()
+        .enumerate()
+        .map(|(at, tab)| {
+            let off = settings.lists[at].iter().filter(|row| !row.on).count();
+            let title = if off > 0 && at > 0 {
+                format!("{} ({off} off)", tab.title)
+            } else {
+                tab.title.to_string()
+            };
+            if at == settings.tab {
+                format!("[{title}]")
+            } else {
+                format!(" {title} ")
+            }
+        })
+        .collect();
+    let mut lines = vec![tabs.join(" ")];
+    let tab = settings.tab();
+    if settings.loading {
+        lines.push("Loading…".to_string());
+    } else {
+        let (on, off) = settings.counts();
+        if !tab.kind.is_empty() {
+            lines.push(format!("Filter: {}_   {on} on · {off} off", settings.filter()));
+        }
+        lines.push(String::new());
+        let shown = settings.shown();
+        if shown.is_empty() {
+            lines.push("  Nothing here".to_string());
+        }
+        for (at, row) in shown.iter().enumerate() {
+            let mark = if at == settings.at { ">" } else { " " };
+            let state = match (row.locked, row.on) {
+                (true, true) => "[=]",
+                (true, false) => "[-]",
+                (false, true) => "[x]",
+                (false, false) => "[ ]",
+            };
+            lines.push(truncate_width(&format!("{mark} {state} {}", row.label), room));
+            let detail = if row.why.is_empty() {
+                row.detail.clone()
+            } else {
+                format!("{} · {}", row.detail, row.why)
+            };
+            if !detail.trim().is_empty() {
+                lines.push(truncate_width(
+                    &format!("      {}", detail.trim_start_matches(" · ")),
+                    room,
+                ));
+            }
+        }
+    }
+    lines.push(String::new());
+    lines.push(truncate_width(
+        "Applies to Assist in the browser and the terminal from the next message.",
+        room,
+    ));
+    lines.push("Space=On/off  Tab=Next list  type to filter  Esc=Close".to_string());
+    let rows = usize::from(canvas.height.saturating_sub(2));
+    if lines.len() > rows {
+        // keep the tabs and the filter on top and the hints below; the rows scroll to the one at
+        let head = if tab.kind.is_empty() { 2 } else { 3 };
+        let hint = lines.split_off(lines.len() - 3);
+        let body = lines.split_off(head);
+        let room = rows.saturating_sub(head + 3);
+        let at_line = body.iter().position(|line| line.starts_with('>')).unwrap_or(0);
+        let start = at_line.saturating_sub(room.saturating_sub(2));
+        lines.extend(body.into_iter().skip(start).take(room));
+        lines.extend(hint);
+    }
+    small_box(paint, canvas, "Assist settings", &lines);
 }
 
 /// The columns of a list: each field shown in its column or not, the highlighted one reversed.

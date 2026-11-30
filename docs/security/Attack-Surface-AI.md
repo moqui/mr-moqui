@@ -40,7 +40,7 @@ From `docs/ai/Gateway.md`, with the login in `crates/moqui-llm/src/gateway.rs` a
 
 ### Assist
 
-The drawer is screen transitions on `assist.xml` (`require-authentication="false"`), not host routes. Thirty-two of its 34 transitions call `AssistServices.call#Drawer` with authorization disabled. `constitution` and `constitutionReference` call the Constitution readers for any signed-in user, with no `AgentUse` ([Constitution services](#constitution-services)). `mentions` with `kind=records` calls `sri.getShellSearch` after its own `AgentUse` check. GET reads: `bootstrap`, `constitution`, `constitutionReference`, `conversations`, `conversation`, `tasks`, `prompts`, `mentions`, `attachment`, `memories`, `skills`, `events`, `read`. POST: `turn`, `cancel`, `archive` (the user's own conversation archived or restored; refused while its run is active), `retry`, `follow`, `context`, `submitted`, `decide`, `preview`, `answer`, `feedback`, `queued`, `attachments`, `transcribe`, `textAction`, `memory`, `skill`, `canvasState`, `canvasAction`, `canvasAdjust`, `canvasProblems`.
+The drawer is screen transitions on `assist.xml` (`require-authentication="false"`), not host routes. Thirty-five of its 37 transitions call `AssistServices.call#Drawer` with authorization disabled. `constitution` and `constitutionReference` call the Constitution readers for any signed-in user, with no `AgentUse` ([Constitution services](#constitution-services)). `mentions` with `kind=records` calls `sri.getShellSearch` after its own `AgentUse` check. GET reads: `bootstrap`, `constitution`, `constitutionReference`, `conversations`, `conversation`, `tasks`, `prompts`, `mentions`, `attachment`, `memories`, `skills`, `events`, `read`, `settings`. POST: `turn`, `cancel`, `summarize`, `settings`, `archive` (the user's own conversation archived or restored; refused while its run is active), `retry`, `follow`, `context`, `submitted`, `decide`, `preview`, `answer`, `feedback`, `queued`, `attachments`, `transcribe`, `textAction`, `memory`, `skill`, `canvasState`, `canvasAction`, `canvasAdjust`, `canvasProblems`.
 
 `docs/ai/Assist.md` is the contract for those calls. The browser session cookie is the login. Every call acts for the current user and needs `AgentUse`. Another user's conversation, run, approval, question, hand-off, or message is 404. A call from inside a run is 403. POST requires `X-CSRF-Token` or `moquiSessionToken`, and a missing token is 401 `Session token is missing or is not valid` before the call. The qapps shell always loads the drawer's script (`qapps.xml` `footer_scripts.add('/js/WebrootAssist.js')`). The script does nothing until `assist.start`, which returns unless the page setting `assist` is true; the server sets that only for a signed-in user with the llm feature enabled and `AgentUse` (`includes/QvtConfig.js`). Each drawer call checks again on the server.
 
@@ -88,6 +88,30 @@ When a step returns an error of its own (a database error, a row that cannot be 
 **Spilled results.** A tool result over the model's result cap is written whole to `dbresource://agent/<runId>/<toolCallId>` (`tools/spill.rs`; `toolCallId` is a sequenced key the server makes) and kept as a database resource, unencrypted.
 
 **Screen sessions.** In a screen session (`crates/moqui-host/src/llm/screens.rs`) the agent, as the user, opens any screen the user may open, sets fields and presses elements; a transition is held and becomes an approval. A session is found and used only by its owner; its id is 16 random characters. Every link gets the agent's render origin, the gate and the write fence before its first request, and never logs in. A drop-down's options, a dialog body and a JSON or raw lookup of a rendered screen run through a second link whose gate is open, under the read fence, as the user. An agent render is not interactive, so the session cannot decide an approval. An approved write runs only for the write's owner, with the approval id and the arguments' hash, and a second hold is a refusal.
+
+### Turning things off for agents
+
+A user may turn off, for agents, tools, permissions they hold and artifact groups they are authorized through
+(`moqui.agent.AgentUserWithhold`, written only by `POST /assist/settings` for the caller's own rows;
+[Assist](../ai/Assist.md#turning-things-off-for-agents)). It only ever narrows: `moqui_core::user::withhold` drops the
+allow and always-allow records of a withheld group (a deny stays; an authorization service's answer counts only when it is
+a deny) and decides each check a second time as if nothing were withheld, permitting, inheriting and filtering rows only
+as both decisions allow, so a withheld filtered grant cannot let an unfiltered one show more rows and a withheld
+non-inheriting record cannot let a parent's grant through. A permission withheld reads as not held; `EXTERNAL_USER` is
+never withheld and `AgentUse` cannot be. The narrowing applies to drawer and terminal runs (`run::narrow`): the step,
+its parallel reads, sims and previews, the screen session's renders and the page synced into it, the canvas reads and
+writes (each on a context of its own, logged in as the user with authorization on), async and queued service calls (the
+`AgentOrigin` carries it; a stored call whose `agentWithheld` does not read is refused and its job paused), and runs
+started or messages queued from such a run for the same user (`AgentRun.narrowUserId`). MCP, A2A, chat and job runs of
+their own are not narrowed, by design. What drops a session's narrowing (a login as another user, a logout, a device
+sign-in) is not reached from an agent step. A tool turned off is left out of a new conversation's list and refused when
+called, including a waiting call the user then approves.
+
+`discover` lists artifact names, paths and the artifact groups that would grant them, to the signed-in user's agent,
+including ones the user may not use (screens behind a `SubscreensItem` user group the user is not in are left out). It
+reads no record data. Its checks are asked and not used (`authorize_unrecorded`, the isolated screen and REST
+decisions): no `ArtifactAuthzFailure` row, tarpit hit or artifact hit; an authorization service attached to a record
+still runs, as it does for a menu.
 
 ### Approvals
 

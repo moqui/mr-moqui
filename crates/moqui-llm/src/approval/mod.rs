@@ -464,7 +464,7 @@ fn new_id() -> Result<String, Error> {
 /// A background agent: its run is a job, and every surface it serves is (plan 4.8: policy approves only for them). A
 /// job run whose starter lowered `approval.policy` away (an eval experiment's, whose text may be another user's) is not:
 /// its writes need a person, so with nobody to ask they are refused.
-fn is_background(ctx: &TurnContext<'_>) -> bool {
+pub(crate) fn is_background(ctx: &TurnContext<'_>) -> bool {
     ctx.surface == Surface::Job
         && ctx.caps.has(crate::tools::caps::APPROVAL_POLICY)
         && !ctx.agent.surfaces.is_empty()
@@ -875,7 +875,14 @@ pub fn begin(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> Resul
     let matches = view.user_id == ctx.user.user_id
         && view.tool_call_id == ctx.call.tool_call_id
         && constant_time_eq(hash.as_bytes(), view.args_hash.as_bytes());
-    let (to, fields) = if matches {
+    // the user turned the tool off for agents since the call paused: the approval fails and nothing runs
+    let off = ctx.approvals.turned_off;
+    let (to, fields) = if off {
+        (
+            ApprovalStatus::Failed,
+            vec![("resultJson", Value::string(json!({"error": "tool_off"}).to_string()))],
+        )
+    } else if matches {
         (ApprovalStatus::Executing, Vec::new())
     } else {
         tracing::warn!(
@@ -903,6 +910,12 @@ pub fn begin(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> Resul
         })
     };
     match moved {
+        Ok(Some(_)) if off => Err(crate::tools::format::ToolError::new(
+            "tool_off",
+            "The user turned this tool off for agents in Assist settings, so nothing ran. Do not work around it; tell \
+             the user, who can turn it back on there.",
+        )
+        .to_text()),
         Ok(Some(_)) if matches => Ok(Grant {
             approval_id: approval_id.to_string(),
             args_hash: hash,

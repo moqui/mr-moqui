@@ -163,6 +163,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="constitutionKey" type="text-medium"><description>The run Constitution key (source, organization,
             hash, locale) the frozen systemText was built for; a run with another key rebuilds it first</description></field>
         <field name="toolsHash" type="text-medium"/>
+        <field name="toolsWithheld" type="text-long"><description>The tools its user had turned off for agents in Assist
+            settings when its prefix was frozen, comma separated: they stay out of its tool list, so the list never
+            changes; one turned off later is refused when called</description></field>
         <field name="promptVariant" type="text-short"/>
         <field name="skillCatalog" type="text-long"/>
         <field name="modelId" type="id"/>
@@ -206,6 +209,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="agentId" type="id"/>
         <field name="userId" type="id"/>
         <field name="runAsUserId" type="id"/>
+        <field name="narrowUserId" type="id"><description>The user whose Assist settings (AgentUserWithhold) narrow this
+            run whatever its surface: set when the run was started from a narrowed session (a drawer or terminal run's
+            tool, script or trigger), so a run it starts never widens what it may do</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
         <field name="triggerId" type="id"/>
@@ -653,6 +659,19 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="AGENT_MEMORY_USER"><index-field name="userId"/><index-field name="statusId"/></index>
+    </entity>
+
+    <entity entity-name="AgentUserWithhold" package="moqui.agent" use="configuration" cache="true">
+        <description>What a user turned off for agents in Assist settings: a permission (AWT_PERMISSION, a
+            userPermissionId), an artifact group (AWT_ARTIFACT_GROUP, an artifactGroupId: its allow and always-allow
+            records stop counting, a deny still does) or a tool (AWT_TOOL, a tool name). It narrows the runs on the
+            drawer and terminal only (crates/moqui-core/src/user/withhold.rs).</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="withholdTypeEnumId" type="id" is-pk="true"/>
+        <field name="withholdId" type="id-long" is-pk="true"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="AgentWithholdType" related="moqui.basic.Enumeration" short-alias="type">
+            <key-map field-name="withholdTypeEnumId"/></relationship>
     </entity>
 
     <entity entity-name="AgentSuggestedPrompt" package="moqui.agent" use="configuration" cache="true">

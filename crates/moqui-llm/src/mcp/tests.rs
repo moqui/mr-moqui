@@ -578,6 +578,7 @@ fn discover_is_public_and_tools_list_is_the_callers_sorted_with_its_ttl() {
         names,
         [
             "data",
+            "discover",
             "enum_find",
             "enum_sneaky",
             "enum_type",
@@ -630,7 +631,15 @@ fn discover_is_public_and_tools_list_is_the_callers_sorted_with_its_ttl() {
         .collect();
     assert_eq!(
         names,
-        ["data", "describe_tools", "find_tools", "run_tool", "search", "skill"]
+        [
+            "data",
+            "describe_tools",
+            "discover",
+            "find_tools",
+            "run_tool",
+            "search",
+            "skill"
+        ]
     );
 }
 

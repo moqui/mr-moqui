@@ -336,3 +336,138 @@ test("issue 206: with Assist shut a page dialog is modal as before", async () =>
     assert.equal(assist.beside(), null);
     await openDialog(false);
 });
+
+test("Settings: opened from the menu, its tabs, a toggle posted and put back on an error, the filter, bulk and a locked row", async () => {
+    const fixture = () => ({ agentId: "assist", surfaces: ["drawer", "tui"],
+        general: { memory: { preference: true }, canvasExternal: false, surfaces: ["drawer", "tui"] },
+        tools: [{ name: "data", kind: "builtin", classification: "read", description: "Reads data", on: true },
+            { name: "screen", kind: "builtin", classification: "write", description: "Works screens", on: true }],
+        permissions: [{ id: "AgentUse", description: "Use agents", groups: [], on: true, locked: true, why: "Assist needs it" },
+            { id: "ORDER_VIEW", description: "View orders", groups: [{ userGroupId: "SALES", description: "Sales" }], on: true },
+            { id: "ORDER_EDIT", description: "Edit orders", groups: [{ userGroupId: "SALES", description: "Sales" }], on: true }],
+        authorizations: [{ artifactGroupId: "ORDERS", description: "Orders app", groups: [], typesActions: [], on: true,
+            members: [{ artifactType: "AT_XML_SCREEN", artifactName: "component://orders/screen/Orders.xml", pattern: false, inherit: true }] },
+            { artifactGroupId: "SECRET", description: "Secret app", groups: [], typesActions: [], members: [], on: true, deny: true, why: "only denied" }],
+        off: { tools: 0, permissions: 0, authorizations: 0 } });
+    let server = fixture();
+    const posted = [];
+    let refuse = false;
+    const call = assist.call;
+    assist.call = (name, params, method) => {
+        if (name !== "settings") return call(name, params, method);
+        if (method !== "POST") return Promise.resolve(JSON.parse(JSON.stringify(server)));
+        posted.push(params);
+        if (refuse) return Promise.reject({ status: 400, errors: "ORDER_VIEW is not a permission you hold" });
+        const ids = params.ids || [params.id];
+        const list = { tool: "tools", permission: "permissions", authz: "authorizations" }[params.kind];
+        server[list].forEach((row) => { const id = row.name || row.id || row.artifactGroupId; if (ids.indexOf(id) >= 0) row.on = params.on === "true"; });
+        return Promise.resolve(JSON.parse(JSON.stringify(server)));
+    };
+    try {
+        assist.openDrawer();
+        await settle();
+        $("#m-assist-menu").click();
+        await waitFor(() => $("#m-assist-settings-item"), "the menu");
+        $("#m-assist-settings-item").click();
+        await waitFor(() => $("#m-assist-settings [data-assist-setting=data]"), "the dialog with its tools");
+        assert.equal($("#m-assist-settings-note").textContent.indexOf("MCP, A2A and chat agents keep your full access") > 0, true);
+        assert.deepEqual(["general", "tools", "permissions", "authorizations"].map((tab) => !!$("#m-assist-settings-tab-" + tab)), [true, true, true, true]);
+        assert.equal($("#m-assist-settings-count").textContent.trim(), "2 on · 0 off");
+        // a toggle posts at once
+        $("[data-assist-setting=screen] .q-toggle").click();
+        await settle();
+        assert.deepEqual(posted.pop(), { kind: "tool", on: "false", id: "screen", agentId: "assist" });
+        assert.equal($("[data-assist-setting=screen]").getAttribute("data-on"), "false");
+        assert.equal($("#m-assist-settings-tab-tools .q-badge").textContent.trim(), "1");
+        // permissions: the locked row is locked; a refused change goes back with the reason
+        $("#m-assist-settings-tab-permissions").click();
+        await waitFor(() => $("[data-assist-setting=AgentUse]"), "the permissions");
+        const locked = $("[data-assist-setting=AgentUse]");
+        assert.equal(locked.getAttribute("data-locked"), "true");
+        assert.equal(locked.querySelector(".q-toggle").getAttribute("aria-disabled"), "true");
+        assert.equal(locked.querySelector("[data-assist-setting-why]").textContent.indexOf("Assist needs it") >= 0, true);
+        locked.querySelector(".q-toggle").click();
+        await settle();
+        assert.equal(posted.length, 0, "a locked row posts nothing");
+        refuse = true;
+        $("[data-assist-setting=ORDER_VIEW] .q-toggle").click();
+        await settle();
+        assert.equal(posted.length, 1);
+        assert.equal($("[data-assist-setting=ORDER_VIEW]").getAttribute("data-on"), "true", "put back");
+        assert.equal($("#m-assist-settings-error").textContent.indexOf("not a permission you hold") > 0, true);
+        refuse = false;
+        posted.length = 0;
+        // the filter, then Turn all off for what it shows: the locked row stays
+        const filter = $("#m-assist-settings-filter");
+        filter.value = "order";
+        filter.dispatchEvent(new Event("input"));
+        await settle();
+        assert.deepEqual([...document.querySelectorAll("#m-assist-settings-list [data-assist-setting]")].map((el) => el.getAttribute("data-assist-setting")), ["ORDER_VIEW", "ORDER_EDIT"]);
+        $("#m-assist-settings-all-off").click();
+        await settle();
+        assert.deepEqual(posted.pop(), { kind: "permission", on: "false", ids: ["ORDER_VIEW", "ORDER_EDIT"], agentId: "assist" });
+        assert.equal($("#m-assist-settings-count").textContent.trim(), "0 on · 2 off");
+        assert.equal(server.permissions[0].on, true, "AgentUse stays on");
+        // authorizations: a deny is read-only, a group shows its members
+        $("#m-assist-settings-tab-authorizations").click();
+        await waitFor(() => $("[data-assist-setting=SECRET]"), "the authorizations");
+        assert.equal($("[data-assist-setting=SECRET]").getAttribute("data-deny"), "true");
+        assert.equal($("[data-assist-setting=SECRET] .q-toggle").getAttribute("aria-disabled"), "true");
+        $("[data-assist-setting=ORDERS] [data-assist-action=settings-members]").click();
+        await settle();
+        assert.equal($("[data-assist-setting-members=ORDERS]").textContent.indexOf("component://orders/screen/Orders.xml") >= 0, true);
+        $("#m-assist-settings-close").click();
+        await waitFor(() => !$("#m-assist-settings"), "the dialog closed");
+        assert.equal(s.settings.open, false);
+    } finally {
+        assist.call = call;
+        s.settings.open = false;
+        await settle();
+    }
+});
+
+test("Settings: two changes answered out of order, then the lists read again; a 404 keeps the item, a 501 takes it away", async () => {
+    const lists = (dataOn, screenOn) => ({ agentId: "assist", general: { surfaces: ["drawer", "tui"] }, permissions: [], authorizations: [],
+        tools: [{ name: "data", kind: "builtin", on: dataOn }, { name: "screen", kind: "builtin", on: screenOn }], off: {} });
+    const posts = [];
+    let reads = 0;
+    let server = lists(true, true);
+    const call = assist.call;
+    assist.call = (name, params, method) => {
+        if (name !== "settings") return call(name, params, method);
+        if (method !== "POST") { reads++; return Promise.resolve(JSON.parse(JSON.stringify(server))); }
+        return new Promise((resolve) => posts.push({ params, resolve }));
+    };
+    try {
+        s.settings.tab = "tools";
+        await assist.openSettings();
+        await settle();
+        assist.setSettings("tools", ["data"], false);
+        assist.setSettings("tools", ["screen"], false);
+        assert.deepEqual(posts.map((post) => post.params.id), ["data", "screen"], "both posted at once");
+        // the second answers first, with only its own change; then the first, with only its own
+        posts[1].resolve(lists(true, false));
+        await settle();
+        assert.deepEqual(s.settings.data.tools.map((row) => row.on), [false, false], "no answer shown while another is in flight");
+        server = lists(false, false);
+        const before = reads;
+        posts[0].resolve(lists(false, true));
+        await settle();
+        assert.equal(reads, before + 1, "read again after the last answer");
+        assert.deepEqual(s.settings.data.tools.map((row) => row.on), [false, false]);
+        // a 404 is shown, not taken as a server without the call; a 501 takes the item away
+        assist.call = () => Promise.reject({ status: 404, json: { code: "not_found" }, errors: "there is no agent x" });
+        await assist.loadSettings();
+        assert.equal(s.off.settings, undefined);
+        assert.equal(s.settings.error, "there is no agent x");
+        assist.call = () => Promise.reject({ status: 501, json: { code: "not_available" }, errors: "no" });
+        await assist.loadSettings();
+        assert.equal(s.off.settings, true);
+    } finally {
+        assist.call = call;
+        s.off = Object.assign({}, s.off, { settings: false });
+        s.settings.open = false;
+        s.settings.error = "";
+        await settle();
+    }
+});

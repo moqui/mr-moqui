@@ -1368,7 +1368,15 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
         shell_providers_prefix(user::session::visit_id()?.as_deref()),
         l10n::locale()
     );
-    let all = match state.facade.cached_shell_providers(&state.factory, &key) {
+    // a narrowed session (an agent's, Assist settings) sees fewer apps than the user's own: it neither reads nor keeps
+    // the visit's entry
+    let narrowed = crate::user::withhold::withheld().is_some();
+    let cached = if narrowed {
+        None
+    } else {
+        state.facade.cached_shell_providers(&state.factory, &key)
+    };
+    let all = match cached {
         Some(found) => found,
         None => {
             let shell = Shell::new(state)?;
@@ -1399,7 +1407,11 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
             let mut out = Item::default();
             out.insert("apps".to_string(), Value::List(apps));
             let value = Value::Map(out);
-            state.facade.put_shell_providers(key, value.clone(), defs);
+            // read with authorization disabled, every app counts as permitted: never kept for the user's shell
+            let unchecked = crate::context::ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false);
+            if !unchecked && !narrowed {
+                state.facade.put_shell_providers(key, value.clone(), defs);
+            }
             value
         }
     };

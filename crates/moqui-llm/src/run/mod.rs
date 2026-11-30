@@ -31,6 +31,7 @@ pub mod events;
 pub mod external;
 pub mod hub;
 pub mod lease;
+pub mod narrow;
 pub mod observe;
 pub mod pool;
 pub mod state;
@@ -339,6 +340,9 @@ pub struct RunRow {
     pub agent_id: String,
     pub user_id: String,
     pub run_as_user_id: Option<String>,
+    /// The user whose Assist settings narrow this run whatever its surface: it was started from a narrowed session
+    /// ([`narrow`]).
+    pub narrow_user_id: Option<String>,
     pub surface: Surface,
     pub caps: ClientCaps,
     pub state: RunState,
@@ -378,6 +382,7 @@ impl RunRow {
             agent_id: text_of(row, "agentId").unwrap_or_default(),
             user_id: text_of(row, "userId").unwrap_or_default(),
             run_as_user_id: text_of(row, "runAsUserId"),
+            narrow_user_id: text_of(row, "narrowUserId"),
             surface: text_of(row, "surfaceEnumId")
                 .and_then(|surface| Surface::parse(&surface))
                 .unwrap_or_default(),
@@ -789,6 +794,10 @@ fn begin_run(
                             request.tail.as_deref(),
                             request.client_message_id.as_deref(),
                         )?;
+                        // a narrowed context drives the run it queued into no wider than one it starts
+                        if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
+                            narrow::mark_queued(facade, &active, &user_id)?;
+                        }
                         return Ok(Begun::Queued {
                             run_id: active,
                             conversation_id: conversation_id.clone(),
@@ -881,6 +890,10 @@ fn begin_run(
     }
     if let Some(client_request_id) = &request.client_request_id {
         run.set("clientRequestId", Value::string(client_request_id));
+    }
+    // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
+    if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
+        run.set("narrowUserId", Value::string(user_id));
     }
     // the client's tier, unless the agent names its own
     if let Some(tier) = request.tier.filter(|_| agent.tier.is_none()) {
@@ -1182,7 +1195,12 @@ pub fn submit_input(
             }
         }
         in_tx(&facade, || {
-            add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)
+            add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)?;
+            // input from a narrowed context drives the run no wider than a run it starts
+            if let Some(narrowed) = narrow::started_narrowed(&facade, user_id) {
+                narrow::mark_queued(&facade, run_id, &narrowed)?;
+            }
+            Ok(())
         })?;
         // a run waiting for an approval or a hand-off goes on only with its decision or the user's save; a message
         // meanwhile waits for the step after it

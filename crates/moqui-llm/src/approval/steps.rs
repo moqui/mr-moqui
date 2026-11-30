@@ -84,9 +84,11 @@ pub struct StepsRequest<'a> {
 /// Run `request`'s steps in one sim run on a thread of its own, logged in as its user, or as the system (no user,
 /// authorization disabled) with none.
 pub fn run(factory: &Arc<ExecutionContextFactory>, request: &StepsRequest<'_>) -> StepsRun {
+    // the sim of a narrowed context (a drawer or terminal run's tool) is as narrowed
+    let withheld = moqui_core::user::withhold::withheld();
     std::thread::scope(|scope| {
         scope
-            .spawn(framework_thread(|| in_sim(factory, request)))
+            .spawn(framework_thread(|| in_sim(factory, request, withheld)))
             .join()
             .unwrap_or_else(|_| {
                 tracing::error!("the sim run of {} failed unexpectedly", request.label);
@@ -119,7 +121,11 @@ struct Pending {
 
 type RowKey = (String, Vec<(String, String)>);
 
-fn in_sim(factory: &Arc<ExecutionContextFactory>, request: &StepsRequest<'_>) -> StepsRun {
+fn in_sim(
+    factory: &Arc<ExecutionContextFactory>,
+    request: &StepsRequest<'_>,
+    withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+) -> StepsRun {
     let facade = match run::facade_of(factory) {
         Ok(facade) => facade,
         Err(error) => {
@@ -138,6 +144,9 @@ fn in_sim(factory: &Arc<ExecutionContextFactory>, request: &StepsRequest<'_>) ->
             if let Err(error) = moqui_core::user::internal_login_user(username) {
                 tracing::warn!("the sim run of {} could not log in: {error}", request.label);
                 return StepsRun::default();
+            }
+            if withheld.is_some() {
+                moqui_core::user::withhold::set_withheld(withheld);
             }
             None
         }

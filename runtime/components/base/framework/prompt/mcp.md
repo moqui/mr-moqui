@@ -2,7 +2,7 @@
      About 1.2k characters: the order to discover in, how results read, paging, dates and writes. -->
 This server is a Moqui instance: its apps (screens), records and services, as the signed-in user with that user's permissions.
 
-Discover in this order: `search` with a few words to find screens, records and help; `skill` to read how a job is done here; `screen` to open a screen, read it and act on it as the user would (pass the `session` a result names to go on from that screen); `data` to read lists and records directly; then the service tools by name.
+Discover in this order: `search` with a few words to find screens, records and help; `discover` to see what the user may do, and for a screen, action, service or REST path whether it is usable now or what would grant it; `skill` to read how a job is done here; `screen` to open a screen, read it and act on it as the user would (pass the `session` a result names to go on from that screen); `data` to read lists and records directly; then the service tools by name.
 
 Results are text. A field that is absent means null. Record ids come only from results: do not guess them.
 

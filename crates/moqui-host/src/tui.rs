@@ -252,6 +252,9 @@ pub struct InProcess {
     /// for a web sign-in ([`moqui_core::web::take_auth_failure`]): the SSH dialog counts it toward web protection's ban
     /// (plans/archive/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
     invalid_login: Arc<std::sync::atomic::AtomicBool>,
+    /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
+    /// a drawer or terminal run ([`HostLink::set_withheld`]). None for a person's own terminal.
+    withheld: Arc<Mutex<Option<Arc<moqui_core::user::withhold::Withheld>>>>,
 }
 
 impl<T: Transport> Link<T> {
@@ -401,7 +404,14 @@ impl HostLink {
             attributes: Arc::new(Mutex::new(BTreeMap::new())),
             listener: crate::term::Origin::default(),
             invalid_login: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            withheld: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Narrow the next calls by what the user turned off for agents (an agent's screen session of a drawer or terminal
+    /// run; `None` lifts it). Its siblings share it.
+    pub fn set_withheld(&self, withheld: Option<Arc<moqui_core::user::withhold::Withheld>>) {
+        *lock(&self.transport.withheld) = withheld;
     }
 
     /// Whether the last login or code request was refused for credentials that were not valid; taken once.
@@ -527,11 +537,16 @@ impl InProcess {
         let factory = self.factory()?;
         let user_id = Arc::clone(&self.user_id);
         let listener = self.listener.get();
+        let withheld = lock(&self.withheld).clone();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
                 moqui_core::user::internal_login_user(&username)?;
+                // after the login and before the render's frames
+                if withheld.is_some() {
+                    moqui_core::user::withhold::set_withheld(withheld);
+                }
                 let id = moqui_core::user::current_user_id()?;
                 *lock(&user_id) = id;
                 work()

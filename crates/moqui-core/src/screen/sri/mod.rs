@@ -56,7 +56,7 @@ pub use forms::{
 pub(super) use forms::{form_list_row_frame, form_list_sub_row_frame, single_form_map_frame};
 pub use layout::form_list_column_char_widths;
 pub use menu_items::menu_items;
-pub(super) use menu_items::screen_permitted;
+pub(super) use menu_items::{screen_check, screen_permitted};
 pub use options::{field_transition_value, get_field_options};
 pub use sections::{
     append_to_after_screen_writer, append_to_script_writer, check_widget_condition, render_active_screen,

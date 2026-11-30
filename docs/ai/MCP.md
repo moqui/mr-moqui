@@ -1,7 +1,7 @@
 # MCP: the tool server
 
 Moqui serves its tools to AI agents and coding assistants over the Model Context Protocol, version 2026-07-28: the
-read tools `screen`, `search`, `data` and `skill`, and the services an admin exposes, each as the signed-in user with
+read tools `screen`, `search`, `data`, `skill` and `discover`, and the services an admin exposes, each as the signed-in user with
 that user's permissions. A read runs at once under the read fence; every write waits for its human owner, who approves
 or rejects it in Moqui through a link the MCP client shows (a URL elicitation in a multi round-trip request, MRTR),
 and the client's retry runs it once. The MCP client can never approve. The design is
@@ -92,7 +92,7 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
 
 `tools/list` is the caller's, in one page, sorted by name, with `ttlMs` (`tools-ttl-ms`) and `cacheScope: "private"`:
 
-- the read tools `data`, `screen` (when the host has screen sessions), `search` and `skill`, as the registry has them
+- the read tools `data`, `discover`, `screen` (when the host has screen sessions), `search` and `skill`, as the registry has them
   for the `mcp` surface, whose one capability is `approval.link` (no `screen.follow`, no `write_ui`, no `ask`);
 - on a dev instance with the dev-aide loaded, for a caller with a Dev AIDE permission (`DEV_AIDE_VIEW`,
   `DEV_AIDE_EXTEND` or `DEV_AIDE`), the dev tools a component registers for MCP (`ToolSpec.mcp`, the `dev.aide`

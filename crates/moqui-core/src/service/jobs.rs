@@ -628,8 +628,12 @@ fn dispatch(
     }
     let queued = job_name.starts_with(QUEUE_PREFIX);
     let stored_call = field_text(job, "queuedCall");
+    // a stored call that does not read never will: the job is paused below, not tried again on every pass
+    let mut unreadable = false;
     let submitted = if queued && !stored_call.is_empty() {
-        QueuedCall::parse(&stored_call).map(|call| (call.parameters, call.user_name, call.origin, call.rules))
+        QueuedCall::parse(&stored_call)
+            .inspect_err(|_| unreadable = true)
+            .map(|call| (call.parameters, call.user_name, call.origin, call.rules))
     } else {
         job_parameters(facade, &job_name).map(|mut parameters| {
             let (user_name, origin) = if queued {
@@ -683,6 +687,9 @@ fn dispatch(
                 ("endTime", now_stamp.clone()),
             ],
         );
+        if unreadable {
+            pause_unreadable(facade, &job_name);
+        }
         return Ok(true);
     }
     tracing::info!(job = %job_name, run = %run_id, "submitted job");
@@ -745,9 +752,15 @@ fn call_json(
         root.insert("userName".into(), user_name.into());
     }
     if let Some(origin) = origin {
-        root.insert("agentId".into(), origin.agent_id.clone().into());
+        // an origin that carries only a narrowing keeps no agent
+        if !origin.is_narrowing_only() {
+            root.insert("agentId".into(), origin.agent_id.clone().into());
+        }
         if let Some(run_id) = &origin.run_id {
             root.insert("agentRunId".into(), run_id.clone().into());
+        }
+        if let Some(withheld) = &origin.withheld {
+            root.insert("agentWithheld".into(), withheld_json(withheld));
         }
     }
     if let Some(rules) = rules {
@@ -758,6 +771,43 @@ fn call_json(
         root.insert("authz".into(), rules.authz.to_json());
     }
     serde_json::Value::Object(root).to_string()
+}
+
+/// The agent run's narrowing as a queued call keeps it (`agentWithheld`), read back by [`withheld_from_json`].
+fn withheld_json(withheld: &crate::user::withhold::Withheld) -> serde_json::Value {
+    serde_json::json!({
+        "permissions": withheld.permissions,
+        "artifactGroups": withheld.artifact_groups,
+        "tools": withheld.tools,
+    })
+}
+
+/// The narrowing [`withheld_json`] wrote: none when `agentWithheld` is missing. One that is there but malformed (not an
+/// object, a list that is not a list of ids) is an error, so the call is refused rather than run with more authority
+/// than its caller had.
+fn withheld_from_json(json: Option<&serde_json::Value>) -> Result<Option<Arc<crate::user::withhold::Withheld>>, Error> {
+    let Some(json) = json else {
+        return Ok(None);
+    };
+    let malformed = || Error::new(format!("queued call has a malformed agentWithheld: {json}"));
+    if !json.is_object() {
+        return Err(malformed());
+    }
+    let ids = |name: &str| -> Result<std::collections::BTreeSet<String>, Error> {
+        let Some(list) = json.get(name) else {
+            return Ok(std::collections::BTreeSet::new());
+        };
+        let list = list.as_array().ok_or_else(malformed)?;
+        list.iter()
+            .map(|id| id.as_str().map(str::to_string).ok_or_else(malformed))
+            .collect()
+    };
+    let withheld = crate::user::withhold::Withheld {
+        permissions: ids("permissions")?,
+        artifact_groups: ids("artifactGroups")?,
+        tools: ids("tools")?,
+    };
+    Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
 /// The tx rules `rules` of a call by `user_name` in the agent run `origin`, as a queued call's JSON, which
@@ -790,14 +840,23 @@ impl QueuedCall {
         let json: serde_json::Value =
             serde_json::from_str(text).map_err(|err| Error::new(format!("queued call is not JSON: {err}")))?;
         let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
+        let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
+            tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
+        })?;
+        let origin = match (field("agentId"), withheld) {
+            (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
+                agent_id,
+                run_id: field("agentRunId"),
+                withheld,
+            }),
+            (None, Some(withheld)) => Some(crate::context::AgentOrigin::narrowing_only(withheld)),
+            (None, None) => None,
+        };
         Ok(Self {
             service: String::new(),
             parameters: map_json(json.get("parameters")).unwrap_or_default(),
             user_name: field("userName"),
-            origin: field("agentId").map(|agent_id| crate::context::AgentOrigin {
-                agent_id,
-                run_id: field("agentRunId"),
-            }),
+            origin,
             rules: field("when").map(|when| QueuedRules {
                 when,
                 results: map_json(json.get("results")),
@@ -1414,6 +1473,22 @@ fn finish_records(
     Ok(())
 }
 
+/// Pause a queued job whose stored call does not read, as a job past its repeat count is paused: kept to look at, and
+/// not submitted again.
+fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
+    let outcome = (|| -> Result<(), Error> {
+        let mut paused = facade.make_value(SERVICE_JOB)?;
+        paused.set("jobName", Value::string(job_name));
+        paused.set("paused", Value::string("Y"));
+        paused.update(facade)?;
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => tracing::error!(job = job_name, "a queued call that does not read is paused"),
+        Err(err) => tracing::error!(job = job_name, error = %err, "could not pause a queued call that does not read"),
+    }
+}
+
 fn delete_queued(facade: &EntityFacade, job_name: &str) {
     let outcome = (|| -> Result<(), Error> {
         let tx = facade.transactions_for(SERVICE_JOB)?;
@@ -1524,7 +1599,11 @@ fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Opt
     let user_name = take(QUEUED_USERNAME);
     let agent_id = take(QUEUED_AGENT_ID);
     let run_id = take(QUEUED_RUN_ID);
-    let origin = agent_id.map(|agent_id| crate::context::AgentOrigin { agent_id, run_id });
+    let origin = agent_id.map(|agent_id| crate::context::AgentOrigin {
+        agent_id,
+        run_id,
+        withheld: None,
+    });
     (user_name, origin)
 }
 

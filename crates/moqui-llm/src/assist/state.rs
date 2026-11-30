@@ -337,6 +337,7 @@ impl DrawerState {
             editor: self.editor.clone(),
             skills: Vec::new(),
             headless: false,
+            off: Vec::new(),
         }
     }
 }

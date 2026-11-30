@@ -28,7 +28,8 @@
 //! cancel, retry, follow, context, submitted, decide, preview, answer and feedback; `canvas` the canvas calls
 //! (canvasState, canvasAction, canvasAdjust, canvasProblems) and the read proxy (`read`); `extras` the calls of phase
 //! 13.14 (queued, transcribe, textAction, memories, memory, skills, skill, events) and [`files`] the composer's files
-//! (attachments, attachment). [`state`] reads the page
+//! (attachments, attachment); `settings` what the user turned off for agents in Assist settings (settings, a GET reads
+//! and a POST changes). [`state`] reads the page
 //! state a turn carries; [`prompts`] is the suggested prompts' registration point; [`audit`] has the admin services of
 //! System › LLM › Conversations, Runs and Approvals.
 
@@ -38,6 +39,7 @@ mod extras;
 pub mod files;
 pub mod prompts;
 mod read;
+mod settings;
 pub mod state;
 pub(crate) mod write;
 
@@ -97,6 +99,8 @@ pub const CALLS: &[&str] = &[
     "skills",
     "skill",
     "events",
+    "settings",
+    "summarize",
     "canvasState",
     "canvasAction",
     "canvasAdjust",
@@ -154,7 +158,7 @@ impl DrawerError {
     }
 
     /// The error of a failed operation: a tarpit is 429 with its seconds, an unavailable database or pool 503, an
-    /// authorization failure 403, anything else 500.
+    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, anything else 500.
     pub fn of(error: &Error) -> Self {
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => Self {
@@ -163,6 +167,7 @@ impl DrawerError {
             },
             ErrorKind::Unavailable => Self::new(503, "unavailable", error.message()),
             ErrorKind::Unauthorized => Self::new(403, "refused", error.message()),
+            ErrorKind::AuthenticationRequired => Self::new(401, "unauthorized", error.message()),
             _ => Self::new(500, "failed", error.message()),
         }
     }
@@ -190,6 +195,12 @@ fn retry_after_of(error: &Error) -> Option<u64> {
 impl From<Error> for DrawerError {
     fn from(error: Error) -> Self {
         Self::of(&error)
+    }
+}
+
+impl From<moqui_core::context::Error> for DrawerError {
+    fn from(error: moqui_core::context::Error) -> Self {
+        Self::of(&Error::from(error))
     }
 }
 
@@ -405,6 +416,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "skills" => extras::skills(&caller, params),
         "skill" => extras::skill(&caller, params),
         "events" => extras::events(&caller, params),
+        "settings" => settings::settings(&caller, params),
         "canvasState" => canvas::canvas_state(&caller, params),
         "canvasAction" => canvas::canvas_action(&caller, params),
         "canvasAdjust" => canvas::canvas_adjust(&caller, params),

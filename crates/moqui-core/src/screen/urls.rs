@@ -247,42 +247,78 @@ impl UrlInstance {
     /// that is not read-only, and the transition with its action. The frames are a check on a fresh stack, not artifact
     /// hits ([`super::render::Frames::check`]).
     fn permitted(&self) -> bool {
+        self.decision() == PathDecision::Permitted
+    }
+
+    /// [`Self::permitted`], with the first frame that refuses.
+    fn decision(&self) -> PathDecision {
         let path_defs = self.path_defs();
         let Some(last) = path_defs.len().checked_sub(1) else {
-            return true;
+            return PathDecision::Permitted;
+        };
+        let screen_refused = |def: &ScreenDef, error: &crate::context::Error| {
+            PathDecision::Refused(PathRefusal {
+                artifact_type: "AT_XML_SCREEN".to_string(),
+                name: def.location.clone(),
+                action: "view".to_string(),
+                denied_by_record: crate::user::denied_by_record(error),
+            })
         };
         let transition = self.transition();
         let mut frames = super::render::Frames::check();
         for (index, def) in path_defs.iter().enumerate() {
             if index == last && transition.is_none() {
-                return sri::screen_permitted(def);
+                return match sri::screen_check(def) {
+                    Ok(()) => PathDecision::Permitted,
+                    Err(error) => screen_refused(def, &error),
+                };
             }
-            if frames.push_screen(def, false).is_err() {
-                return false;
+            if let Err(error) = frames.push_screen(def, false) {
+                return screen_refused(def, &error);
             }
         }
         let Some(transition) = transition else {
-            return true;
+            return PathDecision::Permitted;
         };
         let target = &path_defs[last];
         let required = target.authentication == super::definition::Authentication::Required;
+        let name = format!("{}/{}", target.location, transition.name);
+        let action = super::render::transition_authz_action(transition);
         if required && crate::user::current_username().ok().flatten().is_none() {
-            return false;
+            return PathDecision::Refused(PathRefusal {
+                artifact_type: "AT_XML_SCREEN_TRANS".to_string(),
+                name,
+                action,
+                denied_by_record: false,
+            });
         }
         if let Some(service) = transition.single_service.as_deref().filter(|name| !name.is_empty()) {
-            if !transition.read_only && !service_permitted(target, service) {
-                return false;
+            if !transition.read_only {
+                if let Err(error) = service_check(target, service) {
+                    return PathDecision::Refused(PathRefusal {
+                        artifact_type: "AT_SERVICE".to_string(),
+                        name: service.to_string(),
+                        action: crate::service::call::service_authz_action(service),
+                        denied_by_record: crate::user::denied_by_record(&error),
+                    });
+                }
             }
         }
-        frames
-            .push(
-                "AT_XML_SCREEN_TRANS",
-                &format!("{}/{}", target.location, transition.name),
-                &super::render::transition_authz_action(transition),
-                Authz::required_if(required),
-                Tarpit::Skip,
-            )
-            .is_ok()
+        match frames.push(
+            "AT_XML_SCREEN_TRANS",
+            &name,
+            &action,
+            Authz::required_if(required),
+            Tarpit::Skip,
+        ) {
+            Ok(()) => PathDecision::Permitted,
+            Err(error) => PathDecision::Refused(PathRefusal {
+                artifact_type: "AT_XML_SCREEN_TRANS".to_string(),
+                name,
+                action,
+                denied_by_record: crate::user::denied_by_record(&error),
+            }),
+        }
     }
 
     pub fn add_parameter(&mut self, name: &str, value: &Value) {
@@ -320,23 +356,49 @@ impl UrlInstance {
     }
 }
 
+/// The artifact frame that refused a screen path ([`path_decision`]): its type (`AT_XML_SCREEN`,
+/// `AT_XML_SCREEN_TRANS` or `AT_SERVICE`, a transition's single service), its name (a screen's location, a
+/// transition's `location/name`, a service name) and the action it was checked for. A screen or transition that needs
+/// a login and has no user refuses on its own frame too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathRefusal {
+    pub artifact_type: String,
+    pub name: String,
+    pub action: String,
+    /// A deny record matched the frame: a group that would allow it does not help.
+    pub denied_by_record: bool,
+}
+
+/// Whether the current user may use a screen path, and if not, the first frame that refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathDecision {
+    Permitted,
+    Refused(PathRefusal),
+}
+
 /// Whether the current user may use the screen or transition `info` resolves to, as its link would be enabled
 /// ([`UrlInstance::disable_link`] without the condition): the screens of its path with their parents on the artifact
 /// stack, the single service of a transition that is not read-only, and the transition with its action.
 pub(crate) fn path_permitted(info: Arc<ScreenUrlInfo>) -> bool {
+    path_decision(info) == PathDecision::Permitted
+}
+
+/// [`path_permitted`], naming the first frame that refuses, so discovery can say what grants it
+/// ([`crate::user::withhold::granting_groups`]).
+pub(crate) fn path_decision(info: Arc<ScreenUrlInfo>) -> PathDecision {
     UrlInstance {
         exists: true,
         info: Some(info),
         ..UrlInstance::default()
     }
-    .permitted()
+    .decision()
 }
 
-/// Whether the user may call a transition's single service, as `ScreenUrlInfo.isPermitted` checks it: with the service's
-/// authorization action, inheriting from the last screen, and with no allow record needed when that screen or the
+/// Whether the user may call a transition's single service, and the refusal when not, as `ScreenUrlInfo.isPermitted`
+/// checks it: with the service's authorization action, inheriting from the last screen, and with no allow record needed when that screen or the
 /// service is anonymous for the action. The frame is popped before the transition's own is pushed, as Java does not
 /// stack the transition.
-fn service_permitted(target: &ScreenDef, service: &str) -> bool {
+fn service_check(target: &ScreenDef, service: &str) -> Result<(), crate::context::Error> {
     use super::definition::Authentication;
     use crate::service::define::Authenticate;
     let action = crate::service::call::service_authz_action(service);
@@ -355,15 +417,13 @@ fn service_permitted(target: &ScreenDef, service: &str) -> bool {
         _ => false,
     };
     let mut frames = super::render::Frames::untracked();
-    frames
-        .push(
-            "AT_SERVICE",
-            service,
-            &action,
-            Authz::required_if(!allowed),
-            Tarpit::Skip,
-        )
-        .is_ok()
+    frames.push(
+        "AT_SERVICE",
+        service,
+        &action,
+        Authz::required_if(!allowed),
+        Tarpit::Skip,
+    )
 }
 
 fn join_query(mut base: String, query: &str) -> String {

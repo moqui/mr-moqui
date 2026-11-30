@@ -299,7 +299,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title"]))
             }
         } },
-        "m-assist-body": { hash: "96b58234", make: function (Vue) {
+        "m-assist-body": { hash: "c94b0928", make: function (Vue) {
             const { openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createBlock: _createBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDirective: _resolveDirective, withDirectives: _withDirectives, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -328,6 +328,7 @@
               const _component_m_assist_card = _resolveComponent("m-assist-card")
               const _component_m_assist_composer = _resolveComponent("m-assist-composer")
               const _component_m_reference_dialog = _resolveComponent("m-reference-dialog")
+              const _component_m_assist_settings = _resolveComponent("m-assist-settings")
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -691,6 +692,26 @@
                                   }, 8, ["active", "onClick"])), [
                                     [_directive_close_popup]
                                   ])
+                                : _createCommentVNode("", true),
+                              (!_ctx.s.off.settings)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 4,
+                                    clickable: "",
+                                    id: "m-assist-settings-item",
+                                    onClick: _ctx.openSettings
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.labels.settings), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
                                 : _createCommentVNode("", true)
                             ]),
                             _: 1
@@ -923,6 +944,9 @@
                       key: 11,
                       dialog: _ctx.constitutionDialog
                     }, null, 8, ["dialog"]))
+                  : _createCommentVNode("", true),
+                (_ctx.s.settings.open)
+                  ? (_openBlock(), _createBlock(_component_m_assist_settings, { key: 12 }))
                   : _createCommentVNode("", true),
                 _createElementVNode("div", {
                   class: "m-assist-announce",
@@ -2386,6 +2410,394 @@
                   _: 1
                 })
               ]))
+            }
+        } },
+        "m-assist-settings": { hash: "f14c499d", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_space = _resolveComponent("q-space")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_separator = _resolveComponent("q-separator")
+              const _component_q_tab = _resolveComponent("q-tab")
+              const _component_q_badge = _resolveComponent("q-badge")
+              const _component_q_tabs = _resolveComponent("q-tabs")
+              const _component_q_spinner_dots = _resolveComponent("q-spinner-dots")
+              const _component_q_toggle = _resolveComponent("q-toggle")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
+              const _component_q_item_label = _resolveComponent("q-item-label")
+              const _component_q_list = _resolveComponent("q-list")
+              const _component_q_card = _resolveComponent("q-card")
+              const _component_q_dialog = _resolveComponent("q-dialog")
+
+              return (_openBlock(), _createBlock(_component_q_dialog, {
+                "model-value": _ctx.st.open,
+                "onUpdate:modelValue": _ctx.setOpen,
+                maximized: _ctx.narrow,
+                id: "m-assist-settings",
+                "data-assist-self": "assist"
+              }, {
+                default: _withCtx(() => [
+                  _createVNode(_component_q_card, {
+                    class: "m-assist-settings column no-wrap",
+                    style: _normalizeStyle(_ctx.narrow ? '' : 'width:960px;max-width:96vw;height:85vh;')
+                  }, {
+                    default: _withCtx(() => [
+                      _createElementVNode("div", { class: "row items-center no-wrap q-px-md q-py-sm" }, [
+                        _createElementVNode("div", { class: "text-h6" }, _toDisplayString(_ctx.labels.settingsTitle), 1),
+                        _createVNode(_component_q_space),
+                        _createVNode(_component_q_btn, {
+                          flat: "",
+                          round: "",
+                          dense: "",
+                          icon: "sym_o_close",
+                          id: "m-assist-settings-close",
+                          "aria-label": _ctx.labels.close,
+                          onClick: _ctx.close
+                        }, null, 8, ["aria-label", "onClick"])
+                      ]),
+                      _createElementVNode("div", {
+                        class: "q-px-md q-pb-xs text-caption m-muted",
+                        id: "m-assist-settings-note"
+                      }, _toDisplayString(_ctx.labels.settingsNote), 1),
+                      (_ctx.st.error)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 0,
+                            class: "q-px-md q-pb-xs text-caption text-negative m-assist-pre",
+                            id: "m-assist-settings-error"
+                          }, _toDisplayString(_ctx.st.error), 1))
+                        : _createCommentVNode("", true),
+                      _createVNode(_component_q_separator),
+                      _createElementVNode("div", {
+                        class: _normalizeClass(["col no-wrap", _ctx.narrow ? 'column' : 'row']),
+                        style: {"min-height":"0"}
+                      }, [
+                        _createVNode(_component_q_tabs, {
+                          modelValue: _ctx.tab,
+                          "onUpdate:modelValue": $event => ((_ctx.tab) = $event),
+                          vertical: !_ctx.narrow,
+                          dense: "",
+                          "no-caps": "",
+                          align: "left",
+                          "active-color": "primary",
+                          "indicator-color": "primary",
+                          id: "m-assist-settings-tabs",
+                          class: _normalizeClass(_ctx.narrow ? '' : 'm-assist-settings-tabs'),
+                          style: _normalizeStyle(_ctx.narrow ? '' : 'min-width:180px;')
+                        }, {
+                          default: _withCtx(() => [
+                            _createVNode(_component_q_tab, {
+                              name: "general",
+                              id: "m-assist-settings-tab-general",
+                              label: _ctx.labels.settingsGeneral
+                            }, null, 8, ["label"]),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.lists, (list) => {
+                              return (_openBlock(), _createBlock(_component_q_tab, {
+                                key: list.name,
+                                name: list.name,
+                                id: 'm-assist-settings-tab-' + list.name,
+                                label: list.label
+                              }, {
+                                default: _withCtx(() => [
+                                  (_ctx.offCount(list.name))
+                                    ? (_openBlock(), _createBlock(_component_q_badge, {
+                                        key: 0,
+                                        color: "warning",
+                                        "text-color": "dark",
+                                        floating: ""
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.offCount(list.name)), 1)
+                                        ]),
+                                        _: 2
+                                      }, 1024))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                _: 2
+                              }, 1032, ["name", "id", "label"]))
+                            }), 128))
+                          ]),
+                          _: 1
+                        }, 8, ["modelValue", "onUpdate:modelValue", "vertical", "class", "style"]),
+                        _createVNode(_component_q_separator, {
+                          vertical: !_ctx.narrow
+                        }, null, 8, ["vertical"]),
+                        _createElementVNode("div", {
+                          class: "col column no-wrap q-pa-sm",
+                          style: {"min-height":"0","min-width":"0"}
+                        }, [
+                          (_ctx.st.loading && !_ctx.st.data)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "q-pa-md m-muted row items-center"
+                              }, [
+                                _createVNode(_component_q_spinner_dots, {
+                                  size: "18px",
+                                  class: "q-mr-xs"
+                                }),
+                                _createTextVNode(_toDisplayString(_ctx.labels.loading), 1)
+                              ]))
+                            : (!_ctx.isList)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
+                                  class: "q-pa-sm",
+                                  id: "m-assist-settings-general"
+                                }, [
+                                  (_ctx.memoryOn)
+                                    ? (_openBlock(), _createElementBlock("div", { key: 0 }, [
+                                        _createVNode(_component_q_toggle, {
+                                          "model-value": _ctx.memory.preference,
+                                          label: _ctx.labels.remember,
+                                          id: "m-assist-settings-memory",
+                                          "onUpdate:modelValue": _ctx.setMemory
+                                        }, null, 8, ["model-value", "label", "onUpdate:modelValue"])
+                                      ]))
+                                    : _createCommentVNode("", true),
+                                  _createElementVNode("div", { class: "text-caption m-muted q-ml-xl q-mb-sm" }, _toDisplayString(_ctx.labels.memoryNote), 1),
+                                  (_ctx.canvasOn)
+                                    ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
+                                        _createVNode(_component_q_toggle, {
+                                          "model-value": _ctx.canvasExternal,
+                                          label: _ctx.labels.settingsCanvasExternal,
+                                          id: "m-assist-settings-canvas-external",
+                                          "onUpdate:modelValue": _ctx.setCanvasExternal
+                                        }, null, 8, ["model-value", "label", "onUpdate:modelValue"])
+                                      ]))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.surfaces)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 2,
+                                        class: "text-caption q-mt-md",
+                                        id: "m-assist-settings-surfaces"
+                                      }, _toDisplayString(_ctx.labels.settingsAppliesTo) + ": " + _toDisplayString(_ctx.surfaces), 1))
+                                    : _createCommentVNode("", true)
+                                ]))
+                              : (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                                  _createElementVNode("div", { class: "row items-center no-wrap q-gutter-x-sm q-mb-xs" }, [
+                                    _createVNode(_component_q_input, {
+                                      "model-value": _ctx.st.filter[_ctx.tab],
+                                      "onUpdate:modelValue": _ctx.setFilter,
+                                      dense: "",
+                                      outlined: "",
+                                      clearable: "",
+                                      class: "col",
+                                      placeholder: _ctx.labels.settingsFilter,
+                                      "aria-label": _ctx.labels.settingsFilter,
+                                      for: "m-assist-settings-filter"
+                                    }, {
+                                      prepend: _withCtx(() => [
+                                        _createVNode(_component_q_icon, {
+                                          name: "sym_o_filter_list",
+                                          size: "xs"
+                                        })
+                                      ]),
+                                      _: 1
+                                    }, 8, ["model-value", "onUpdate:modelValue", "placeholder", "aria-label"]),
+                                    _createElementVNode("div", {
+                                      class: "text-caption m-muted",
+                                      id: "m-assist-settings-count",
+                                      "data-on": _ctx.counts.on,
+                                      "data-off": _ctx.counts.off
+                                    }, _toDisplayString(_ctx.countText), 9, ["data-on", "data-off"])
+                                  ]),
+                                  _createElementVNode("div", { class: "row q-gutter-x-xs q-mb-xs" }, [
+                                    _createVNode(_component_q_btn, {
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      size: "sm",
+                                      color: "primary",
+                                      id: "m-assist-settings-all-on",
+                                      label: _ctx.labels.settingsAllOn,
+                                      disable: _ctx.busy || !_ctx.rows.length,
+                                      onClick: $event => (_ctx.all(true))
+                                    }, null, 8, ["label", "disable", "onClick"]),
+                                    _createVNode(_component_q_btn, {
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      size: "sm",
+                                      color: "primary",
+                                      id: "m-assist-settings-all-off",
+                                      label: _ctx.labels.settingsAllOff,
+                                      disable: _ctx.busy || !_ctx.rows.length,
+                                      onClick: $event => (_ctx.all(false))
+                                    }, null, 8, ["label", "disable", "onClick"])
+                                  ]),
+                                  _createVNode(_component_q_list, {
+                                    dense: "",
+                                    separator: "",
+                                    bordered: "",
+                                    class: "col scroll",
+                                    id: "m-assist-settings-list",
+                                    "data-list": _ctx.tab
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (!_ctx.rows.length)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 0 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "m-muted" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.labels.settingsEmpty), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rows, (row) => {
+                                        return (_openBlock(), _createElementBlock(_Fragment, {
+                                          key: _ctx.id(row)
+                                        }, [
+                                          _createVNode(_component_q_item, {
+                                            "data-assist-setting": _ctx.id(row),
+                                            "data-on": row.on !== false ? 'true' : 'false',
+                                            "data-locked": row.locked ? 'true' : undefined,
+                                            "data-deny": row.deny ? 'true' : undefined
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { side: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_toggle, {
+                                                    dense: "",
+                                                    "model-value": row.on !== false,
+                                                    disable: !_ctx.editable(row),
+                                                    "aria-label": _ctx.title(row),
+                                                    "onUpdate:modelValue": $event => (_ctx.toggle(row, $event))
+                                                  }, null, 8, ["model-value", "disable", "aria-label", "onUpdate:modelValue"])
+                                                ]),
+                                                _: 2
+                                              }, 1024),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { lines: "1" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.title(row)), 1)
+                                                    ]),
+                                                    _: 2
+                                                  }, 1024),
+                                                  (_ctx.caption(row))
+                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                        key: 0,
+                                                        caption: "",
+                                                        lines: "2"
+                                                      }, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.caption(row)), 1)
+                                                        ]),
+                                                        _: 2
+                                                      }, 1024))
+                                                    : _createCommentVNode("", true),
+                                                  (row.why)
+                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                        key: 1,
+                                                        caption: "",
+                                                        class: "text-italic",
+                                                        "data-assist-setting-why": ""
+                                                      }, {
+                                                        default: _withCtx(() => [
+                                                          (row.locked)
+                                                            ? (_openBlock(), _createBlock(_component_q_icon, {
+                                                                key: 0,
+                                                                name: "sym_o_lock",
+                                                                size: "xs",
+                                                                class: "q-mr-xs",
+                                                                "aria-label": _ctx.labels.settingsLocked
+                                                              }, null, 8, ["aria-label"]))
+                                                            : (row.deny)
+                                                              ? (_openBlock(), _createBlock(_component_q_icon, {
+                                                                  key: 1,
+                                                                  name: "sym_o_block",
+                                                                  size: "xs",
+                                                                  class: "q-mr-xs",
+                                                                  "aria-label": _ctx.labels.settingsDeny
+                                                                }, null, 8, ["aria-label"]))
+                                                              : _createCommentVNode("", true),
+                                                          _createTextVNode(_toDisplayString(row.why), 1)
+                                                        ]),
+                                                        _: 2
+                                                      }, 1024))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 2
+                                              }, 1024),
+                                              (_ctx.tab === 'authorizations' && (row.members || []).length)
+                                                ? (_openBlock(), _createBlock(_component_q_item_section, {
+                                                    key: 0,
+                                                    side: ""
+                                                  }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_btn, {
+                                                        flat: "",
+                                                        round: "",
+                                                        dense: "",
+                                                        size: "sm",
+                                                        icon: _ctx.expanded[_ctx.id(row)] ? 'sym_o_expand_less' : 'sym_o_expand_more',
+                                                        "aria-label": _ctx.labels.settingsMembers,
+                                                        "aria-expanded": _ctx.expanded[_ctx.id(row)] ? 'true' : 'false',
+                                                        "data-assist-action": "settings-members",
+                                                        onClick: $event => (_ctx.expand(row))
+                                                      }, null, 8, ["icon", "aria-label", "aria-expanded", "onClick"])
+                                                    ]),
+                                                    _: 2
+                                                  }, 1024))
+                                                : _createCommentVNode("", true)
+                                            ]),
+                                            _: 2
+                                          }, 1032, ["data-assist-setting", "data-on", "data-locked", "data-deny"]),
+                                          (_ctx.expanded[_ctx.id(row)])
+                                            ? (_openBlock(), _createBlock(_component_q_item, {
+                                                key: 0,
+                                                dense: "",
+                                                class: "q-pl-xl",
+                                                "data-assist-setting-members": _ctx.id(row)
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_item_label, { caption: "" }, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.labels.settingsMembers), 1)
+                                                        ]),
+                                                        _: 1
+                                                      }),
+                                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(row.members, (member, at) => {
+                                                        return (_openBlock(), _createBlock(_component_q_item_label, {
+                                                          key: at,
+                                                          caption: "",
+                                                          class: "m-assist-pre"
+                                                        }, {
+                                                          default: _withCtx(() => [
+                                                            _createTextVNode(_toDisplayString(member.artifactType) + " " + _toDisplayString(member.artifactName) + _toDisplayString(member.pattern ? ' (' + _ctx.labels.settingsPattern + ')' : ''), 1)
+                                                          ]),
+                                                          _: 2
+                                                        }, 1024))
+                                                      }), 128))
+                                                    ]),
+                                                    _: 2
+                                                  }, 1024)
+                                                ]),
+                                                _: 2
+                                              }, 1032, ["data-assist-setting-members"]))
+                                            : _createCommentVNode("", true)
+                                        ], 64))
+                                      }), 128))
+                                    ]),
+                                    _: 1
+                                  }, 8, ["data-list"])
+                                ], 64))
+                        ])
+                      ], 2)
+                    ]),
+                    _: 1
+                  }, 8, ["style"])
+                ]),
+                _: 1
+              }, 8, ["model-value", "onUpdate:modelValue", "maximized"]))
             }
         } },
         "m-assist-skill-editor": { hash: "30559212", make: function (Vue) {

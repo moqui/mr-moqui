@@ -72,7 +72,7 @@ impl Default for Data {
         schema["properties"]["fields"]["items"] = serde_json::json!({"type": "string"});
         Self(ToolSpec::new(
             "data",
-            "Read rows of a screen's list without opening it, a basic table, or an earlier large result. Answers a table (showing R of C).",
+            "Rows of a screen's list without opening it, a basic table or an earlier large result, as a table (showing R of C).",
             schema,
             Classification::Read,
         ))
@@ -1057,11 +1057,28 @@ fn link_template(url: &str, id: &str) -> Option<String> {
     found.then(|| format!("{path}?{}", pairs.join("&")))
 }
 
+/// The user may not view `screen`: what they turned off in Assist settings, or what would grant it
+/// ([`super::discover::refusal_note`]).
 fn not_permitted(screen: &str) -> ToolError {
-    ToolError::new(
-        "not_permitted",
-        format!("The user may not view {screen}. That is the answer about permission; tell the user."),
-    )
+    let note = apps::factory()
+        .ok()
+        .and_then(|factory| super::discover::refusal_note(&factory, screen));
+    not_permitted_text(screen, note.as_ref())
+}
+
+fn not_permitted_text(screen: &str, note: Option<&super::discover::Access>) -> ToolError {
+    use super::discover::Access;
+    let instruction = match note {
+        Some(Access::Off(what)) => format!(
+            "The user turned off {what} for agents in Assist settings, so {screen} is closed to you. Tell the user they \
+             can turn it back on there; do not work around it."
+        ),
+        Some(Access::Needs(grants)) if !grants.is_empty() => format!(
+            "The user may not view {screen}; {grants} would grant it. That is the answer about permission; tell the user."
+        ),
+        _ => format!("The user may not view {screen}. That is the answer about permission; tell the user."),
+    };
+    ToolError::new("not_permitted", instruction)
 }
 
 /// A path that is not a screen: the nearest screens of the user's menus.
@@ -1211,5 +1228,36 @@ mod tests {
         let (picked, missing) = pick_columns(&columns, &rows, &["emailAddress".to_string(), "bogus".to_string()]);
         assert_eq!(picked, [1]);
         assert_eq!(missing, ["bogus"]);
+    }
+
+    /// A screen the user may not view says what they turned off in Assist settings, or what would grant it.
+    #[test]
+    fn not_permitted_names_what_was_turned_off_or_what_grants_it() {
+        use super::super::discover::Access;
+        let off = not_permitted_text(
+            "/apps/sales",
+            Some(&Access::Off("the authorization \"Sales\"".to_string())),
+        );
+        assert!(
+            off.instruction.starts_with(
+                "The user turned off the authorization \"Sales\" for agents in Assist settings, so /apps/sales is \
+                 closed to you. Tell the user they can turn it back on there"
+            ),
+            "{}",
+            off.instruction
+        );
+        let needs = not_permitted_text("/apps/sales", Some(&Access::Needs("\"Sales\" (via SALES)".to_string())));
+        assert!(
+            needs
+                .instruction
+                .starts_with("The user may not view /apps/sales; \"Sales\" (via SALES) would grant it."),
+            "{}",
+            needs.instruction
+        );
+        let plain = not_permitted_text("/apps/sales", None);
+        assert!(plain
+            .instruction
+            .starts_with("The user may not view /apps/sales. That is"));
+        assert_eq!(plain.code, "not_permitted");
     }
 }

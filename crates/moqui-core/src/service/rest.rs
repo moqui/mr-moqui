@@ -170,6 +170,238 @@ pub fn key_scopes(names: &[String]) -> Arc<[String]> {
     Arc::clone(&node.key_scopes)
 }
 
+/// One REST operation ([`rest_operations`]): its path below `/rest/s1` as the `AT_REST_PATH` artifact names it (an id
+/// as `{name}`), its method in lower case, what it runs, the description of its resource (else the display name) and
+/// its `require-authentication` (`true`, `false`, `anonymous-view`, `anonymous-all`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestOp {
+    pub path: String,
+    pub method: String,
+    pub runs: RestRuns,
+    pub description: String,
+    pub require_authentication: String,
+}
+
+/// What a REST operation runs: a service, or an entity operation (`one`, `list`, `count`, `create`, `update`,
+/// `store`, `delete`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestRuns {
+    Service(String),
+    Entity { entity: String, operation: String },
+}
+
+impl RestRuns {
+    /// The service or entity name.
+    pub fn name(&self) -> &str {
+        match self {
+            RestRuns::Service(name) => name,
+            RestRuns::Entity { entity, .. } => entity,
+        }
+    }
+
+    /// The service a call runs: the service, or for an entity write its entity-auto service (`update#<entity>`).
+    pub fn service_name(&self) -> Option<String> {
+        match self {
+            RestRuns::Service(name) => Some(name.clone()),
+            RestRuns::Entity { entity, operation } => {
+                matches!(operation.as_str(), "create" | "update" | "store" | "delete")
+                    .then(|| format!("{operation}#{entity}"))
+            }
+        }
+    }
+}
+
+/// Every operation of the entered context's REST resources, in path and method order: what discovery lists
+/// (plans: assist agent security granularity, phase 4). Nothing is run or authorized.
+///
+/// # Errors
+///
+/// Returns an error when no context is entered.
+pub fn rest_operations() -> Result<Vec<RestOp>, Error> {
+    fn collect(node: &Node, out: &mut Vec<RestOp>) {
+        let description = node
+            .description
+            .clone()
+            .or_else(|| node.display_name.clone())
+            .unwrap_or_default();
+        for (method, operation) in &node.methods {
+            let (runs, require_authentication) = match operation {
+                Operation::Service {
+                    name,
+                    require_authentication,
+                } => (RestRuns::Service(name.clone()), require_authentication),
+                Operation::Entity {
+                    name,
+                    operation,
+                    require_authentication,
+                    ..
+                } => (
+                    RestRuns::Entity {
+                        entity: name.clone(),
+                        operation: operation.clone(),
+                    },
+                    require_authentication,
+                ),
+            };
+            out.push(RestOp {
+                path: node.full_path.clone(),
+                method: method.to_ascii_lowercase(),
+                runs,
+                description: description.clone(),
+                require_authentication: require_authentication.clone(),
+            });
+        }
+        for child in node.resources.values() {
+            collect(child, out);
+        }
+        if let Some(id) = &node.id {
+            collect(id, out);
+        }
+    }
+    let roots = current_roots()?;
+    let mut out = Vec::new();
+    for root in roots.resources.values() {
+        collect(root, &mut out);
+    }
+    Ok(out)
+}
+
+/// Whether the current user may call `method` at `path` (below `/rest/s1`, its ids as values or as `{name}`), judged
+/// by the `AT_REST_PATH` frames a call pushes ([`PathFrame::push`]): each resource of the path with the method's
+/// action, authorization required of the last when it requires authentication, an `anonymous-*` resource granting
+/// what is under it, and a login asked for by the method. The frames are a check on a fresh stack, asked and not used:
+/// not artifact hits, not counted against the tarpits. The service or entity the operation runs checks its own when it
+/// runs, and is not asked here. Being isolated, the check does not see what a request's frames below `/rest` would add:
+/// an inheritable grant or a deny on the webroot screens a call comes through.
+///
+/// # Errors
+///
+/// Returns `ErrorKind::NotFound` when no resource serves `path`, `ErrorKind::MethodNotAllowed` when it has no such
+/// method, and an error when no context is entered.
+pub fn operation_permitted(path: &str, method: &str) -> Result<bool, Error> {
+    Ok(operation_decision(path, method)? == crate::screen::PathDecision::Permitted)
+}
+
+/// [`operation_permitted`], with the frame that refuses: `AT_REST_PATH`, the resource's path and the action.
+///
+/// # Errors
+///
+/// As [`operation_permitted`].
+pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::PathDecision, Error> {
+    use crate::screen::{PathDecision, PathRefusal};
+    let method = method.trim().to_ascii_lowercase();
+    let roots = current_roots()?;
+    let parts: Vec<&str> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let not_found = || Error::of_kind(ErrorKind::NotFound, format!("No REST resource at {path}"));
+    let (root, below) = parts.split_first().ok_or_else(not_found)?;
+    let mut node = roots.resources.get(*root).ok_or_else(not_found)?;
+    let mut chain: Vec<&Node> = vec![node];
+    for part in below {
+        if node.is_id && node.allow_extra_path {
+            break;
+        }
+        node = node.resources.get(*part).or(node.id.as_deref()).ok_or_else(not_found)?;
+        chain.push(node);
+    }
+    // the frames from here on are pushed with no path left below them, so each requires authorization as a call's
+    // last frame does (`Node::finish`)
+    let last_from = chain.len() - 1;
+    // as the dispatcher: a resource with no such method is served by its id that takes the extra path
+    if !node.methods.contains_key(&method) {
+        if let Some(id) = node.id.as_deref().filter(|id| id.allow_extra_path) {
+            node = id;
+            chain.push(node);
+        }
+    }
+    let Some(operation) = node.methods.get(&method) else {
+        return Err(Error::of_kind(
+            ErrorKind::MethodNotAllowed,
+            format!("Method {method} not supported at {path}"),
+        ));
+    };
+    let action = action_from_method(&method);
+    let refusal = |node: &Node, denied_by_record: bool| {
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_REST_PATH".to_string(),
+            name: node.full_path.clone(),
+            action: action.to_string(),
+            denied_by_record,
+        })
+    };
+    let mut check = CheckFrames::begin();
+    for (index, step) in chain.iter().enumerate() {
+        let last = index >= last_from;
+        let pushed = ExecutionContext::with_current(|ec| {
+            let pushed = ec.push_checked(
+                "AT_REST_PATH",
+                &step.full_path,
+                action,
+                Authz::required_if(last && auth_required(&step.require_authentication)),
+                Tarpit::Skip,
+                None,
+            );
+            if pushed.is_ok() {
+                ec.untrack_hit();
+                if let Some(access) = AnonymousAccess::from_mode(&step.require_authentication) {
+                    ec.grant_anonymous(access, None);
+                }
+            }
+            pushed
+        });
+        match pushed {
+            Some(Ok(())) => check.pushed += 1,
+            Some(Err(error)) => return Ok(refusal(step, crate::user::denied_by_record(&error))),
+            None => return Err(Error::new("no execution context is entered")),
+        }
+    }
+    let operation_auth = match operation {
+        Operation::Service {
+            require_authentication, ..
+        }
+        | Operation::Entity {
+            require_authentication, ..
+        } => require_authentication,
+    };
+    // as `require_user`: any mode but false and the anonymous ones wants a login
+    if require_user(operation_auth, "call it").is_err() {
+        return Ok(refusal(node, false));
+    }
+    Ok(PathDecision::Permitted)
+}
+
+/// The frames of an [`operation_decision`] check, on a stack of their own: popped, and the stack the check set aside
+/// put back, when it drops.
+struct CheckFrames {
+    pushed: usize,
+    base: Option<usize>,
+}
+
+impl CheckFrames {
+    fn begin() -> Self {
+        Self {
+            pushed: 0,
+            base: ExecutionContext::with_current(ExecutionContext::begin_isolated_check),
+        }
+    }
+}
+
+impl Drop for CheckFrames {
+    fn drop(&mut self) {
+        ExecutionContext::with_current(|ec| {
+            for _ in 0..self.pushed {
+                let _ = ec.pop();
+            }
+            if let Some(base) = self.base {
+                ec.end_isolated_check(base);
+            }
+        });
+    }
+}
+
 fn resource_info(node: &Node, with_children: bool) -> Value {
     let text = |value: &Option<String>| value.as_deref().map_or(Value::Null, Value::string);
     let mut map = IndexMap::default();

@@ -79,6 +79,14 @@ fn surface_code(row: &EntityValue) -> Json {
 
 /// The agents the user may use in the drawer: not disabled, serving the drawer surface, in id order.
 pub(super) fn drawer_agents(facade: &EntityFacade) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
+    surface_agents(facade, Surface::Drawer)
+}
+
+/// The agents the user may use on `surface`: not disabled, serving it, in id order.
+pub(super) fn surface_agents(
+    facade: &EntityFacade,
+    surface: Surface,
+) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
     let rows = quietly(|| {
         facade
             .find(AGENT)?
@@ -91,7 +99,7 @@ pub(super) fn drawer_agents(facade: &EntityFacade) -> Result<Vec<(AgentDef, Enti
         .values()
         .iter()
         .map(|row| (AgentDef::of(row), row.clone()))
-        .filter(|(agent, _)| !agent.disabled && agent.serves(Surface::Drawer))
+        .filter(|(agent, _)| !agent.disabled && agent.serves(surface))
         .collect())
 }
 

@@ -219,6 +219,8 @@ pub enum Overlay {
     Columns(Columns),
     /// A line to type, as a new saved find's name.
     Prompt(Prompt),
+    /// Assist settings: what the user turns off for agents (F10 › Settings in the pane).
+    AssistSettings(Box<crate::assist::settings::Settings>),
 }
 
 /// Something the session does at a time rather than on a key (section 3.5): the loop asks [`Session::next_deadline`]
@@ -1399,6 +1401,10 @@ impl Session {
             }
             Some(Overlay::Columns(columns)) => {
                 self.columns_key(columns, press);
+                true
+            }
+            Some(Overlay::AssistSettings(settings)) => {
+                self.assist_settings_key(*settings, press);
                 true
             }
             Some(Overlay::Prompt(prompt)) => {

@@ -154,6 +154,150 @@ fn menu_data_lists_what_the_user_may_view_and_runs_the_pre_actions_for_titles() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `path_decision` names the first frame that refuses a path, which `granting_groups` turns into what would grant it,
+/// and an artifact group the user turned off for agents refuses the screen it grants (user/withhold.rs).
+#[test]
+fn a_path_decision_names_the_frame_that_refuses() {
+    use crate::screen::{path_decision, PathDecision, PathRefusal};
+    let (dir, root) = tree("decision");
+    let world = World::open(screen_authz_conf());
+    world.user("plain", None);
+    let location = |name: &str| dir.join(format!("Root/App/{name}.xml")).to_string_lossy().into_owned();
+    allow(&world, "OPEN_VIEW", "ALL_USERS", &location("Open"));
+    allow(&world, "SECRET_VIEW", "ADMIN", &location("Secret"));
+    world.grant_screen("NEEDS_DENY", "ALL_USERS", &location("Needs"), "AUTHZT_DENY");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    crate::user::session::set_user("plain", "plain");
+    // a deny record that matched the refusing frame says so; no record allowing it does not
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Needs").unwrap(),
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_XML_SCREEN".to_string(),
+            name: location("Needs"),
+            action: "view".to_string(),
+            denied_by_record: true,
+        })
+    );
+
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Open").unwrap(),
+        PathDecision::Permitted
+    );
+    let refused = PathDecision::Refused(PathRefusal {
+        artifact_type: "AT_XML_SCREEN".to_string(),
+        name: location("Secret"),
+        action: "view".to_string(),
+        denied_by_record: false,
+    });
+    assert_eq!(path_decision(&world.factory, &root, "/App/Secret").unwrap(), refused);
+    assert!(!crate::screen::path_permitted(&world.factory, &root, "/App/Secret").unwrap());
+    let granting = crate::user::withhold::granting_groups("AT_XML_SCREEN", &location("Secret"), "view").unwrap();
+    assert_eq!(granting.len(), 1, "{granting:?}");
+    assert_eq!(granting[0].artifact_group_id, "SECRET_VIEW");
+    assert_eq!(granting[0].user_groups, ["ADMIN"]);
+
+    crate::user::withhold::set_withheld(Some(Arc::new(crate::user::withhold::Withheld {
+        artifact_groups: ["OPEN_VIEW".to_string()].into(),
+        ..Default::default()
+    })));
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Open").unwrap(),
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_XML_SCREEN".to_string(),
+            name: location("Open"),
+            action: "view".to_string(),
+            denied_by_record: false,
+        })
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `path_decision` of a transition: the transition's single service refuses on its own frame, and once the service is
+/// granted, the transition refuses on the transition frame, the screen's view grant not covering its action.
+#[test]
+fn a_path_decision_names_a_refusing_transition_or_single_service() {
+    use crate::screen::{path_decision, PathDecision, PathRefusal};
+    let dir = std::env::temp_dir().join(format!("moqui-menu-decision-acts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false"><subscreens default-item="Acts">
+                <subscreens-item name="Acts" location="{base}/Root/Acts.xml"/></subscreens>
+                <widgets><subscreens-active/></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Acts.xml"),
+        r#"<screen require-authentication="true">
+            <transition name="save"><service-call name="update#test.Acts"/><default-response url="."/></transition>
+            <transition name="go" authz-action="update"><default-response url="."/></transition>
+            <widgets><label text="acts"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let acts = dir.join("Root/Acts.xml").to_string_lossy().into_owned();
+    let world = World::open(
+        "<moqui-conf><artifact-execution-facade>\
+            <artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
+            <artifact-execution type=\"AT_XML_SCREEN_TRANS\" authz-enabled=\"true\"/>\
+            <artifact-execution type=\"AT_SERVICE\" authz-enabled=\"true\"/>\
+        </artifact-execution-facade></moqui-conf>",
+    );
+    world.user("plain", None);
+    allow(&world, "ACTS_VIEW", "ALL_USERS", &acts);
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    crate::user::session::set_user("plain", "plain");
+    let refused = |artifact_type: &str, name: &str, action: &str| {
+        PathDecision::Refused(PathRefusal {
+            artifact_type: artifact_type.to_string(),
+            name: name.to_string(),
+            action: action.to_string(),
+            denied_by_record: false,
+        })
+    };
+
+    assert_eq!(
+        path_decision(&world.factory, &root, "/Acts").unwrap(),
+        PathDecision::Permitted
+    );
+    assert_eq!(
+        path_decision(&world.factory, &root, "/Acts/save").unwrap(),
+        refused("AT_SERVICE", "update#test.Acts", "update")
+    );
+    assert_eq!(
+        path_decision(&world.factory, &root, "/Acts/go").unwrap(),
+        refused("AT_XML_SCREEN_TRANS", &format!("{acts}/go"), "update")
+    );
+    {
+        let _authz = context.disable_authz();
+        let mut member = world.facade.make_value("moqui.security.ArtifactGroupMember").unwrap();
+        member.set("artifactGroupId", moqui_lib::object::Value::string("ACTS_SAVE"));
+        member.set("artifactName", moqui_lib::object::Value::string("update#test.Acts"));
+        member.set("artifactTypeEnumId", moqui_lib::object::Value::string("AT_SERVICE"));
+        member.create(&world.facade).unwrap();
+        let mut authz = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        authz.set("artifactAuthzId", moqui_lib::object::Value::string("ACTS_SAVE"));
+        authz.set("userGroupId", moqui_lib::object::Value::string("ALL_USERS"));
+        authz.set("artifactGroupId", moqui_lib::object::Value::string("ACTS_SAVE"));
+        authz.set("authzTypeEnumId", moqui_lib::object::Value::string("AUTHZT_ALLOW"));
+        authz.set("authzActionEnumId", moqui_lib::object::Value::string("AUTHZA_ALL"));
+        authz.create(&world.facade).unwrap();
+    }
+    crate::user::session::set_user("other", "other");
+    crate::user::session::set_user("plain", "plain");
+    assert_eq!(
+        path_decision(&world.factory, &root, "/Acts/save").unwrap(),
+        refused("AT_XML_SCREEN_TRANS", &format!("{acts}/save"), "update")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The titles of the subscreens (the qapps tabs and drawer) are in the user's locale, as those of the screens on the path.
 #[test]
 fn menu_data_titles_are_in_the_users_locale() {

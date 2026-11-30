@@ -196,6 +196,12 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgikDecision" enumTypeId="AgentInputKind" enumCode="decision" sequenceNum="3" description="Decision"/>
     <moqui.basic.Enumeration enumId="AgikRemote" enumTypeId="AgentInputKind" enumCode="remote" sequenceNum="4" description="Remote Reply"/>
 
+    <!-- What a user turned off for agents in Assist settings (AgentUserWithhold) -->
+    <moqui.basic.EnumerationType enumTypeId="AgentWithholdType" description="Agent Withhold Type"/>
+    <moqui.basic.Enumeration enumId="AWT_PERMISSION" enumTypeId="AgentWithholdType" enumCode="permission" sequenceNum="1" description="Permission"/>
+    <moqui.basic.Enumeration enumId="AWT_ARTIFACT_GROUP" enumTypeId="AgentWithholdType" enumCode="authz" sequenceNum="2" description="Authorization"/>
+    <moqui.basic.Enumeration enumId="AWT_TOOL" enumTypeId="AgentWithholdType" enumCode="tool" sequenceNum="3" description="Tool"/>
+
     <!-- ========== Notification topics ========== -->
     <!-- The low-rate run signals to the owner's sockets (state changes, a pause); the drawer streams the rest over SSE -->
     <moqui.security.user.NotificationTopic topic="AgentRun" description="Agent Run" typeString="info" showAlert="N"

@@ -129,13 +129,17 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS9 | CORS for `/a2a` | mr-moqui | built Nov 28 |
 | AS10 | Summarize earlier messages, on the next run | mr-moqui | built Nov 28 |
 | AS11 | Agent cards in rooms, and form questions answered there | mr-moqui, mr-l10n | built Nov 28 |
+| AS12 | Agent security granularity: the Settings dialog and terminal overlay turn tools, permissions and authorizations off for agents (drawer and terminal runs narrowed); `discover`; prompts and refusals that say what is off or what would grant it | mr-moqui | built Nov 30 |
 
 As built, where it differs from the phase text below: AS4's run-as and chat users other than the caller need
 `ADMIN_LOGIN_AS` and an account holding nothing the caller lacks (a trigger may run as any agent's service user), and
 `instructionsLocation` is a component's Markdown file only; AS7's key for another account follows the same rule
 (`moqui_core::user::get_scoped_key_for`) and needs a recent sign-in; AS9's preflight from an unlisted origin is 403;
 AS10's summary keeps the last three user turns and does nothing for a shorter conversation; AS11 found the chat card
-shadowed by the drawer's `m-assist-card` and renamed it `m-chat-assist-card`. Not checked in a browser: the new
+shadowed by the drawer's `m-assist-card` and renamed it `m-chat-assist-card`. AS10's `summarize` call was not in `CALLS`
+nor `assist.xml` until AS12 (it was unreachable). AS12 also found and fixed two older holes: the canvas read proxy and
+mutations, and the drawer's app prompts, ran inside the authorization-disabled `call#Drawer` without checking the
+user's authorization; its Settings labels are English constants like the rest of the drawer's. Not checked in a browser: the new
 screens, the drawer's Summarize, the room card and its form (Testing-Needed).
 
 **AS1 Reading views.** The reading service (`reading_view`, `constitution/services.rs`) returns the groups and each

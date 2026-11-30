@@ -35,10 +35,11 @@ use super::{load_for_owner, DecideError, TargetKind, APPROVAL};
 use crate::run::{self, in_tx, quietly};
 use crate::screen::PendingWrite;
 use moqui_core::context::framework_thread;
-use moqui_core::context::ExecutionContextFactory;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::cache::{self, SimChange};
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::screen::{RenderOrigin, TransitionGate};
+use moqui_core::user::withhold::Withheld;
 
 /// The most changed rows a preview lists.
 pub(super) const MAX_ROWS: usize = 50;
@@ -63,21 +64,46 @@ pub(crate) struct PreviewTarget<'a> {
 /// before, after}]}], more}`, or `{ok: false, error}` when it failed in the preview. Never an error: a preview that
 /// cannot run says why.
 pub(crate) fn run_target(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>) -> Json {
-    let outcome = std::thread::scope(|scope| {
-        scope
-            .spawn(framework_thread(|| in_sim(factory, target)))
-            .join()
-            .unwrap_or_else(|_| Err(Error::new("the preview failed unexpectedly")))
-    });
+    // a drawer or terminal run's write is previewed as narrowed as it would run, also when the user asks for the
+    // preview in their own request
+    let narrowing = || match target.run_id {
+        Some(run_id) => run::facade_of(factory).and_then(|facade| run::narrow::of_run(&facade, run_id)),
+        None => Ok(moqui_core::user::withhold::withheld()),
+    };
+    // a caller with no context of its own (an admin service's thread) reads it in one made for the read
+    let withheld = if ExecutionContext::with_current(|_| ()).is_some() {
+        narrowing()
+    } else {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        narrowing()
+    };
+    let outcome = match withheld {
+        Ok(withheld) => std::thread::scope(|scope| {
+            scope
+                .spawn(framework_thread(|| in_sim(factory, target, withheld)))
+                .join()
+                .unwrap_or_else(|_| Err(Error::new("the preview failed unexpectedly")))
+        }),
+        Err(error) => Err(Error::new(format!(
+            "the user's Assist settings could not be read: {error}"
+        ))),
+    };
     match outcome {
         Ok(preview) => preview,
         Err(error) => json!({"ok": false, "error": format!("failed in preview: {error}")}),
     }
 }
 
-fn in_sim(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>) -> Result<Json, Error> {
+fn in_sim(
+    factory: &Arc<ExecutionContextFactory>,
+    target: &PreviewTarget<'_>,
+    withheld: Option<Arc<Withheld>>,
+) -> Result<Json, Error> {
     let label = format!("the preview of approval {}", target.approval_id);
-    let run = sim_body(factory, target.username, &label, None, || run_write(factory, target))?;
+    let run = sim_body(factory, target.username, &label, None, withheld, || {
+        run_write(factory, target)
+    })?;
     Ok(json!({"ok": true, "rows": run.rows, "more": run.more}))
 }
 
@@ -121,9 +147,13 @@ pub fn run_in_sim_within<T: Send>(
     within: Option<&str>,
     body: impl FnOnce() -> Result<T, Error> + Send,
 ) -> Result<SimRun<T>, Error> {
+    // the sim of a narrowed context (a drawer or terminal run's tool) is as narrowed
+    let withheld = moqui_core::user::withhold::withheld();
     std::thread::scope(|scope| {
         scope
-            .spawn(framework_thread(|| sim_body(factory, username, label, within, body)))
+            .spawn(framework_thread(|| {
+                sim_body(factory, username, label, within, withheld, body)
+            }))
             .join()
             .unwrap_or_else(|_| Err(Error::new("the sim run failed unexpectedly")))
     })
@@ -159,6 +189,7 @@ fn sim_body<T>(
     username: &str,
     label: &str,
     within: Option<&str>,
+    withheld: Option<Arc<Withheld>>,
     body: impl FnOnce() -> Result<T, Error>,
 ) -> Result<SimRun<T>, Error> {
     let context = factory.new_context();
@@ -166,6 +197,10 @@ fn sim_body<T>(
     {
         let _authz = context.disable_authz();
         moqui_core::user::internal_login_user(username).map_err(|error| Error::new(error.to_string()))?;
+    }
+    // after the login and before any frame, as a step sets it
+    if withheld.is_some() {
+        moqui_core::user::withhold::set_withheld(withheld);
     }
     let _within = match within {
         Some(service) => {

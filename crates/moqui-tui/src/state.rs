@@ -149,6 +149,13 @@ impl Lanes {
         self.lanes.get(purpose).is_some_and(|lane| lane.inflight.is_some())
     }
 
+    /// Whether a call of a purpose `which` picks is in flight or waits behind one.
+    pub fn any_waiting(&self, which: impl Fn(&Purpose) -> bool) -> bool {
+        self.lanes
+            .iter()
+            .any(|(purpose, lane)| (lane.inflight.is_some() || lane.pending.is_some()) && which(purpose))
+    }
+
     /// A level, a transition, a login, a fragment or an export runs: the title line shows the spinner. The background
     /// calls (counters, suggestions) do not.
     pub fn any_busy(&self) -> bool {

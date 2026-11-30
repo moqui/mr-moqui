@@ -15,8 +15,8 @@
 //! `tools/list` and `tools/call` of the MCP server (plans/archive/LLM-A2A-Assist.md 4.16, 4.6, 4.8).
 //!
 //! The tools are the registry's, as the MCP agent is offered them on the `mcp` surface (whose one capability is
-//! `approval.link`, plus `screen` when the host has screen sessions): the read tools `screen`, `search`, `data` and
-//! `skill`, then the services an exposure opts in with `exposeMcp` that the agent's policy and role group and the
+//! `approval.link`, plus `screen` when the host has screen sessions): the read tools `screen`, `search`, `data`,
+//! `discover` and `skill`, then the services an exposure opts in with `exposeMcp` that the agent's policy and role group and the
 //! caller's own permissions let run, each by its tool name made safe for MCP (`[A-Za-z0-9_.-]`, at most 128), with
 //! the exposure's title and description (an admin renames them for local terms) and `lockVersion`; past
 //! `max-direct-tools` services, `find_tools`, `describe_tools` and `run_tool` stand for them. Sorted by name.
@@ -52,7 +52,7 @@ use moqui_core::context::{AgentOrigin, Authz, ErrorKind, ExecutionContext, Execu
 use moqui_core::entity::EntityFacade;
 
 /// The registry's tools the server lists by their own names.
-const READ_TOOLS: [&str; 4] = ["data", "screen", "search", "skill"];
+const READ_TOOLS: [&str; 5] = ["data", "discover", "screen", "search", "skill"];
 /// The lazy trio, listed instead of the services past `max-direct-tools`.
 const LAZY_TOOLS: [&str; 3] = ["describe_tools", "find_tools", "run_tool"];
 const RUN_TOOL: &str = "run_tool";
@@ -493,6 +493,7 @@ pub fn call(
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: ctx.agent.agent_id.clone(),
             run_id: None,
+            withheld: None,
         }));
         before
     })
@@ -854,6 +855,7 @@ impl CallRun {
             ec.set_agent_origin(Some(AgentOrigin {
                 agent_id: ctx.agent.agent_id.clone(),
                 run_id: Some(self.run.run_id.clone()),
+                withheld: None,
             }));
         });
         let turn = TurnContext {

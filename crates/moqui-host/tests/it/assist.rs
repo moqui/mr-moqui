@@ -31,7 +31,9 @@ use moqui_llm::provider::fake::{self, Step};
 use moqui_llm::run::state::RunState;
 use serde_json::{json, Value as Json};
 
-use crate::common::{basic, exchange, http_request, merge_cookies, session_token, sign_in, start_with_data};
+use crate::common::{
+    basic, exchange, http_request, merge_cookies, session_token, sign_in, start_with_conf_files, start_with_data,
+};
 
 const ENDPOINT: &str = "assist-fake";
 const WAIT: Duration = Duration::from_secs(60);
@@ -1949,4 +1951,242 @@ fn transcription_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
         }
     });
     (port, heard)
+}
+
+/// What ann holds to turn off in Assist settings besides `AgentUse`: a permission, an authorization through an
+/// artifact group, and a group her groups are only denied; and a drawer conversation of hers.
+const SETTINGS_DATA: &str = r#"
+    <moqui.security.UserPermission userPermissionId="AST_SET_PERM" description="Settings test permission"/>
+    <moqui.security.UserGroupPermission userGroupId="AST_AGENT_USERS" userPermissionId="AST_SET_PERM" fromDate="1265184000000"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_SET_VIEW" description="Settings test view"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://tools/screen/System.xml"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="N"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://tools/screen/System/Access.xml"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_SET_ALLOW" userGroupId="AST_AGENT_USERS" artifactGroupId="AST_SET_VIEW"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_SET_DENY" description="Settings test deny"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_SET_DENIED" userGroupId="AST_AGENT_USERS" artifactGroupId="AST_SET_DENY"
+        authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
+    <moqui.agent.AgentConversation conversationId="AST_SET_CONV" userId="AST_ANN" agentId="assist" surfaceEnumId="AgsfDrawer"
+        statusId="AgcActive"/>
+    <moqui.agent.AgentDefinition agentId="tui-only" agentName="Terminal" featureId="assist" surfaces="tui"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_APP" description="Assist test app"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_APP" artifactName="component://astapp/.*" nameIsPattern="Y"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_APP_ADMIN" userGroupId="ADMIN" artifactGroupId="AST_APP"
+        authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+</entity-facade-xml>"#;
+
+/// An app with a suggested prompt of the drawer, which only ADMIN may open.
+const AST_APP: &str = r#"<screen require-authentication="true" default-menu-title="Assist Test App">
+    <shell-providers>
+        <assist-prompt label="Assist test prompt" text="Do the assist test thing."/>
+    </shell-providers>
+    <widgets><label text="the test app"/></widgets>
+</screen>"#;
+
+const AST_APP_CONF: &str = r#"<screen-facade>
+    <screen location="component://webroot/screen/webroot/apps.xml">
+        <subscreens-item name="astapp" menu-title="Assist Test App" location="component://astapp/screen/AstApp.xml"/>
+    </screen>
+</screen-facade>"#;
+
+fn find<'a>(list: &'a Json, key: &str, id: &str) -> &'a Json {
+    list.as_array()
+        .and_then(|rows| rows.iter().find(|row| row[key] == id))
+        .unwrap_or_else(|| panic!("no {id} in {list}"))
+}
+
+fn withheld_rows(factory: &Arc<ExecutionContextFactory>, user_id: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = rows(factory, "moqui.agent.AgentUserWithhold", "userId", user_id)
+        .iter()
+        .map(|row| (field(row, "withholdTypeEnumId"), field(row, "withholdId")))
+        .collect();
+    out.sort();
+    out
+}
+
+/// `GET settings` and `POST settings`: what ann holds, each turned off and back on as her own rows only; `AgentUse`
+/// locked, a deny read-only, an id she does not hold refused; and `summarize`, reachable over its transition.
+#[test]
+fn the_drawer_settings_over_http_on_postgres() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let data = DATA.replace("</entity-facade-xml>", SETTINGS_DATA);
+    let files = [
+        ("components/addon/astapp/component.xml", r#"<component name="astapp"/>"#),
+        ("components/addon/astapp/screen/AstApp.xml", AST_APP),
+    ];
+    let gate = start_with_conf_files("assist-settings", Some(&data), AST_APP_CONF, &[], &files);
+    let factory = Arc::clone(gate.server.factory());
+    let address = gate.server.address();
+    let ann = Client::sign_in(address, "ann.assist");
+    let john = Client::sign_in(address, "john.doe");
+
+    let (status, settings) = ann.get("settings", "");
+    assert_eq!(status, 200, "{settings}");
+    assert_eq!(settings["agentId"], "assist", "{settings}");
+    assert_eq!(settings["general"]["surfaces"], json!(["drawer", "tui"]), "{settings}");
+    assert_eq!(settings["general"]["memory"]["preference"], true, "{settings}");
+    let agent_use = find(&settings["permissions"], "id", "AgentUse");
+    assert_eq!(
+        (agent_use["on"].as_bool(), agent_use["locked"].as_bool()),
+        (Some(true), Some(true)),
+        "{agent_use}"
+    );
+    let perm = find(&settings["permissions"], "id", "AST_SET_PERM");
+    assert_eq!(perm["on"], true, "{perm}");
+    assert_eq!(perm["groups"][0]["userGroupId"], "AST_AGENT_USERS", "{perm}");
+    assert!(
+        !settings["permissions"].to_string().contains("EXTERNAL_USER"),
+        "a restriction is never listed: {settings}"
+    );
+    let view = find(&settings["authorizations"], "artifactGroupId", "AST_SET_VIEW");
+    assert_eq!(
+        (view["on"].as_bool(), view["deny"].as_bool()),
+        (Some(true), None),
+        "{view}"
+    );
+    assert_eq!(view["members"][0]["artifactType"], "AT_XML_SCREEN", "{view}");
+    let deny = find(&settings["authorizations"], "artifactGroupId", "AST_SET_DENY");
+    assert_eq!(deny["deny"], true, "{deny}");
+    let tools = settings["tools"].as_array().unwrap();
+    assert!(
+        tools.iter().any(|tool| tool["kind"] == "builtin") && tools.iter().all(|tool| tool["on"] == true),
+        "{settings}"
+    );
+    let tool = str_of(&tools[0]["name"]);
+    assert_eq!(
+        settings["off"],
+        json!({"tools": 0, "permissions": 0, "authorizations": 0})
+    );
+
+    // the canvas read proxy, from the user's own request with nothing turned off, checks the user's authorization
+    // inside the drawer call: a screen ann is authorized for reads, one she is not is refused
+    let groups = "path=/apps/system/Access/Groups";
+    let (status, read) = ann.get("read", groups);
+    assert_eq!(status, 200, "{read}");
+    let (status, refused) = ann.get("read", "path=/apps/system/Cache/CacheList");
+    assert_eq!(status, 403, "{refused}");
+
+    // each turned off, as ann's own rows
+    let (status, changed) = ann.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": false}),
+    );
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        find(&changed["permissions"], "id", "AST_SET_PERM")["on"],
+        false,
+        "{changed}"
+    );
+    let ids = json!(["AST_SET_VIEW"]).to_string();
+    let (status, changed) = ann.post_form("settings", &[("kind", "authz"), ("ids", &ids), ("on", "false")]);
+    assert_eq!(status, 200, "{changed}");
+    let (status, changed) = ann.post("settings", &json!({"kind": "tool", "ids": [tool], "on": false}));
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        changed["off"],
+        json!({"tools": 1, "permissions": 1, "authorizations": 1}),
+        "{changed}"
+    );
+    assert_eq!(
+        withheld_rows(&factory, "AST_ANN"),
+        [
+            ("AWT_ARTIFACT_GROUP".to_string(), "AST_SET_VIEW".to_string()),
+            ("AWT_PERMISSION".to_string(), "AST_SET_PERM".to_string()),
+            ("AWT_TOOL".to_string(), tool.clone()),
+        ]
+    );
+
+    // the apps' suggested prompts are read as the user inside the drawer call: none of an app ann may not open, the
+    // first time or from the shell's providers kept for her visit after it
+    let (status, his) = john.get("prompts", "path=/qapps/astapp");
+    assert_eq!(status, 200, "{his}");
+    assert!(his.to_string().contains("Assist test prompt"), "{his}");
+    for _ in 0..2 {
+        let (status, hers) = ann.get("prompts", "path=/qapps/astapp");
+        assert_eq!(status, 200, "{hers}");
+        assert!(!hers.to_string().contains("Assist test prompt"), "{hers}");
+    }
+
+    // a drawer read is narrowed now: the authorization ann turned off no longer reads
+    let (status, refused) = ann.get("read", groups);
+    assert_eq!(status, 403, "{refused}");
+
+    // refused: AgentUse is locked, a deny is read-only, and what ann does not hold cannot be turned off
+    for (kind, id) in [
+        ("permission", "AgentUse"),
+        ("authz", "AST_SET_DENY"),
+        ("permission", "AgentAdmin"),
+        ("permission", "EXTERNAL_USER"),
+        ("authz", "ASSIST_TEST"),
+        ("tool", "no_such_tool"),
+    ] {
+        let (status, refused) = ann.post("settings", &json!({"kind": kind, "id": id, "on": false}));
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{kind} {id}: {refused}"
+        );
+    }
+    let (status, refused) = ann.post("settings", &json!({"kind": "group", "id": "x", "on": false}));
+    assert_eq!(status, 400, "{refused}");
+
+    // john's settings are his own: his changes leave ann's rows as they are
+    let (status, his) = john.get("settings", "");
+    assert_eq!(status, 200, "{his}");
+    assert_eq!(his["off"]["permissions"], 0, "{his}");
+    let (status, his) = john.post("settings", &json!({"kind": "tool", "id": tool, "on": false}));
+    assert_eq!(status, 200, "{his}");
+    let (status, _) = john.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": true}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        withheld_rows(&factory, "AST_ANN").len(),
+        3,
+        "john's calls never touch ann's rows"
+    );
+    assert_eq!(
+        withheld_rows(&factory, "EX_JOHN_DOE"),
+        [("AWT_TOOL".to_string(), tool.clone())]
+    );
+
+    // a terminal-only agent's tools are listed for the terminal
+    let (status, tui) = ann.get("settings", "surface=tui&agentId=tui-only");
+    assert_eq!(status, 200, "{tui}");
+    assert_eq!(
+        (tui["agentId"].as_str(), tui["surface"].as_str()),
+        (Some("tui-only"), Some("tui")),
+        "{tui}"
+    );
+    assert!(!tui["tools"].as_array().unwrap().is_empty(), "{tui}");
+    let (status, _) = ann.get("settings", "agentId=tui-only");
+    assert_eq!(status, 404, "not a drawer agent");
+
+    // back on: ann's row goes
+    let (status, changed) = ann.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": true}),
+    );
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        find(&changed["permissions"], "id", "AST_SET_PERM")["on"],
+        true,
+        "{changed}"
+    );
+    assert_eq!(withheld_rows(&factory, "AST_ANN").len(), 2);
+    let (status, _) = ann.get("settings", "agentId=no_such_agent");
+    assert_eq!(status, 404);
+
+    // summarize answers over its transition
+    let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!(status, 200, "{summarize}");
+    assert_eq!(summarize["summarizeNext"], true, "{summarize}");
+    let (status, _) = john.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!(status, 404, "another user's conversation is not found");
 }

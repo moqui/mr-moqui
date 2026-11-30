@@ -146,8 +146,11 @@ pub struct ShellAssist {
 }
 
 /// [`ShellAssist`] of the render in progress (the drawer's calls run in one); empty outside a render or when the
-/// providers cannot be read (logged).
+/// providers cannot be read (logged). Read with authorization on, as the user: the drawer's call runs with it
+/// disabled, under which every app would count as one the user may open, and what is read here is kept for the
+/// shell's own providers.
 pub fn shell_providers() -> ShellAssist {
+    let _checked = moqui_core::context::ExecutionContext::with_current(|ec| ec.require_authz());
     let read = moqui_core::screen::with_current_render(|state| moqui_core::screen::shell::shell_providers(state, None));
     let value = match read {
         Some(Ok(value)) => moqui_lib::json::to_json(&value),

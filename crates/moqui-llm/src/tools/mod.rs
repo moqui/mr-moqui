@@ -36,6 +36,7 @@ pub mod catalog;
 pub mod data;
 pub mod dates;
 pub mod delegate;
+pub mod discover;
 pub mod format;
 pub mod lazy;
 pub mod mcp_client;
@@ -713,6 +714,30 @@ pub fn offered(
     out.sort_by(|left, right| left.tool.spec().name.cmp(&right.tool.spec().name));
     out.dedup_by(|later, earlier| later.tool.spec().name == earlier.tool.spec().name);
     out
+}
+
+/// `offered` without the tools the user turned off for agents (`off`, a conversation's snapshot of them,
+/// `AgentConversation.toolsWithheld`), so the list a conversation started with stays its list.
+pub fn without(offered: Vec<Offered>, off: &BTreeSet<String>) -> Vec<Offered> {
+    if off.is_empty() {
+        return offered;
+    }
+    offered
+        .into_iter()
+        .filter(|offered| !off.contains(&offered.tool.spec().name))
+        .collect()
+}
+
+/// The refusal of a call of a tool the user turned off for agents in Assist settings (`tool_off`), as `remember`
+/// answers `memory_off`.
+pub fn tool_off(name: &str) -> format::ToolError {
+    format::ToolError::new(
+        "tool_off",
+        format!(
+            "The user turned the tool {name} off for agents in Assist settings, so it did not run. Do not work around it; \
+             tell the user, who can turn it back on there."
+        ),
+    )
 }
 
 /// The provider specs of the tools a surface and variant offer with no agent policy: what the prompt budget tests and
