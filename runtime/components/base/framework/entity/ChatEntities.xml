@@ -186,6 +186,22 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <entity entity-name="ChatRoomMenuLink" package="moqui.chat" use="transactional" cache="never">
+        <description>The links an app adds to one member's room menu (docs/tools/Comms.md "Room menu links"): up to 3
+            {label, path} that an app sets (ChatMenuLinkServices.set#RoomMenuLinks), for example the app's own settings
+            page. In the single-room mode the room menu is the member's only menu, so these are the way to the app's other
+            pages. A path is on the same server (it starts with one /). One row per member of a room; no row or an empty
+            list: no links.</description>
+        <field name="chatRoomId" type="id" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="linksJson" type="text-long"><description>[{label, path}]: label 1 to 40 characters, path a same-server
+            path of at most 500 characters</description></field>
+        <field name="setByUserId" type="id"/>
+        <field name="setDate" type="date-time"/>
+        <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+
     <entity entity-name="ChatEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event of a room's timeline, numbered per room (eventSeq: 1, 2, ... in the order they happened).
             A message (CetMessage) has its content in contentJson: {body (safe HTML), mentions [userId], attachments
