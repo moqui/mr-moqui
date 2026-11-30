@@ -1133,6 +1133,11 @@ function buildPackage(p) {
     if (text(ec.user.userId) !== text(row.ownerUserId)) {
         if (ec.web?.request) return {name: text(row.name), statusId: null, reason: L("The offline map is not available")}
         const account = one("moqui.security.UserAccount", {userId: row.ownerUserId})
+        // locked for a few minutes after failed logins: the build waits its turn again, as the scheduler passes it by.
+        // Asked before the sign-in, since a lock window stops only a password or a code, not this run's internal login
+        // (plans/Sealed-Secrets.md §3.6)
+        if (account && !accountClosed(account) && account.requirePasswordChange !== "Y" && accountLocked(account))
+            return waitBuild(packageId, buildKey)
         let signedIn = false
         try {
             signedIn = !!account && !!quietly(() => ec.user.internalLoginUser(text(account.username)))
@@ -1141,9 +1146,6 @@ function buildPackage(p) {
         }
         ec.message.clearErrors()
         if (!signedIn || text(ec.user.userId) !== text(row.ownerUserId)) {
-            // locked for a few minutes after failed logins (someone else's, it may be): the build waits its turn again
-            if (!accountClosed(account) && account.requirePasswordChange !== "Y" && accountLocked(account))
-                return waitBuild(packageId, buildKey)
             ec.logger.error("Map package " + packageId + ": its owner could not be signed in for its build")
             return failBuild(packageId, buildKey, L("The offline map's owner could not be signed in for its build"))
         }
