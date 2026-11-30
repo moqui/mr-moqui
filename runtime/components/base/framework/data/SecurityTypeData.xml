@@ -136,6 +136,12 @@ along with this software (see the LICENSE.md file). If not, see
         only, with its sign-in in the last five minutes checked by the service; a member row of its own -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
+    <!-- Usernames held by more than one account in another case or form (plans/Sealed-Secrets.md S7b), listed with
+        ADMIN_IDENTITY_VIEW and filled with ADMIN_IDENTITY_MANAGE, checked by the service -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.IdentityServices.find#UsernameCollisions"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.IdentityServices.fill#CanonicalUsernames"/>
     <!-- Admin P9: AccessServices' read projections (the capability matrix, the row rules and the access review), each checking
         ADMIN_ACCESS_VIEW itself; a member row of its own, so an installed database gets it beside the row above -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
