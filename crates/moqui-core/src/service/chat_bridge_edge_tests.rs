@@ -89,6 +89,14 @@ fn a_malformed_queued_webhook_is_refused() {
 }
 
 #[test]
+fn a_files_item_is_new_after_the_media_key_rotates() {
+    let before = media_item_key("SMS1", "d1", "a1", 7, Some(1));
+    assert_eq!(media_item_key("SMS1", "d1", "a1", 7, Some(1)), before);
+    assert_ne!(media_item_key("SMS1", "d1", "a1", 7, Some(2)), before);
+    assert_ne!(media_item_key("SMS1", "d1", "a1", 7, None), before);
+}
+
+#[test]
 fn a_file_token_is_the_same_for_one_send_and_no_other() {
     let one = media_token(b"key-1", "chatMedia:SMS1:d1:a1:7").unwrap();
     assert_eq!(media_token(b"key-1", "chatMedia:SMS1:d1:a1:7").unwrap(), one);

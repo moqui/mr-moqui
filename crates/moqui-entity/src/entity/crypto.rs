@@ -307,6 +307,8 @@ const PASS_KEY_SALT: &[u8] = b"moqui-entity field-key";
 #[derive(Clone)]
 pub struct FieldKeys {
     active: (String, Key32),
+    /// [`key_tag`] of the active key, which its writes are counted under.
+    active_tag: [u8; 8],
     others: Vec<(String, Key32)>,
 }
 
@@ -328,8 +330,10 @@ impl FieldKeys {
     pub fn new(id: impl Into<String>, key: Key32) -> Result<Self, Error> {
         let id = id.into();
         check_key_id(&id)?;
+        let active_tag = key_tag(&key);
         Ok(Self {
             active: (id, key),
+            active_tag,
             others: Vec::new(),
         })
     }
@@ -514,36 +518,60 @@ pub fn looks_sealed(text: &str) -> bool {
         && URL_SAFE_NO_PAD.decode(body).is_ok_and(|body| body.len() >= 16)
 }
 
-/// The values sealed under each key version since the counts were last taken ([`take_write_counts`]), by key id: the
-/// keyring adds them to its rows, so the Keys screen warns well before a version nears the nonce limit of a random
-/// 96-bit nonce (about 2^32 values, plans/Sealed-Secrets.md §6). Each field has a subkey of its own, so the count of a
-/// version is an upper bound of any one key's.
-static WRITES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
-    std::sync::LazyLock::new(Default::default);
+/// A short tag of `key` that names it among keys of one id: a write count is kept under its key id and this tag, so the
+/// keyring adds it only to the row whose key it is, not to a row of the same id in another keyring (two facades of a
+/// process, a restore). A truncated SHA-256 of a fixed label and the key: it gives nothing of the key.
+#[must_use]
+pub fn key_tag(key: &Key32) -> [u8; 8] {
+    let mut hash = <Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut hash, b"moqui write count tag v1");
+    sha2::Digest::update(&mut hash, key.as_bytes());
+    let digest = sha2::Digest::finalize(hash);
+    let mut tag = [0u8; 8];
+    tag.copy_from_slice(&digest[..8]);
+    tag
+}
 
-fn note_write(id: &str) {
+/// Values sealed under one key version since the counts were last taken ([`take_write_counts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteCount {
+    pub key_id: String,
+    /// [`key_tag`] of the key the values were sealed under.
+    pub tag: [u8; 8],
+    pub count: u64,
+}
+
+/// The values sealed under each key version since the counts were last taken ([`take_write_counts`]), by key id and
+/// [`key_tag`]: the keyring adds them to its rows, so the Keys screen warns well before a version nears the nonce limit
+/// of a random 96-bit nonce (about 2^32 values, plans/Sealed-Secrets.md §6). Each field has a subkey of its own, so the
+/// count of a version is an upper bound of any one key's.
+type Writes = std::collections::HashMap<(String, [u8; 8]), u64>;
+static WRITES: std::sync::LazyLock<std::sync::Mutex<Writes>> = std::sync::LazyLock::new(Default::default);
+
+fn note_write(id: &str, tag: [u8; 8]) {
     let mut writes = WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match writes.get_mut(id) {
+    match writes.get_mut(&(id.to_string(), tag)) {
         Some(count) => *count = count.saturating_add(1),
         None => {
-            writes.insert(id.to_string(), 1);
+            writes.insert((id.to_string(), tag), 1);
         }
     }
 }
 
-/// The write counts noted since they were last taken, by key id, and none noted from now.
+/// The write counts noted since they were last taken, and none noted from now.
 #[must_use]
-pub fn take_write_counts() -> Vec<(String, u64)> {
+pub fn take_write_counts() -> Vec<WriteCount> {
     std::mem::take(&mut *WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
         .into_iter()
+        .map(|((key_id, tag), count)| WriteCount { key_id, tag, count })
         .collect()
 }
 
 /// Put back counts [`take_write_counts`] gave that could not be kept, so they are added the next time.
-pub fn restore_write_counts(counts: Vec<(String, u64)>) {
+pub fn restore_write_counts(counts: Vec<WriteCount>) {
     let mut writes = WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (id, count) in counts {
-        let held = writes.entry(id).or_insert(0);
+    for WriteCount { key_id, tag, count } in counts {
+        let held = writes.entry((key_id, tag)).or_insert(0);
         *held = held.saturating_add(count);
     }
 }
@@ -553,7 +581,7 @@ pub fn restore_write_counts(counts: Vec<(String, u64)>) {
 #[must_use]
 pub fn seal_v2(keys: &FieldKeys, ad: &FieldAd<'_>, plain: &str) -> String {
     let (id, data_key) = (&keys.active.0, &keys.active.1);
-    note_write(id);
+    note_write(id, keys.active_tag);
     let sealed = aead::seal(&field_subkey(data_key, ad), &ad.parts(id), plain.as_bytes(), &mut OsRng);
     let (nonce, body) = sealed.split_at(aead::NONCE_LEN);
     format!(

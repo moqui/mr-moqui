@@ -844,7 +844,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@relay-host`, `mail-delivery@relay-port` | `127.0.0.1`, `10025` | On an edge node with `moqui_conf__mail_delivery__mta=postfix`, the MTA beside it that mail the local node sends is relayed to (Postfix's relay port) |
 | `mail-delivery@bounce-domain` | empty | On an edge node, the domain of the envelope sender of mail it sends out, `bounce+<item>.<tag>@` it, whose bounces the listener takes back to the message; empty sends from the message's own sender |
 | `smtp-server@internet`, `smtp-server@rspamd-url` | empty | `true` runs the SMTP listener in internet mode (port 25; `true` in `conf/edge/MoquiEdgeConf.xml`), with Rspamd's HTTP API for its spam verdict when the URL is set; its hourly limits per client address and per sender are `smtp-server` `internet-messages-per-hour` and `internet-bytes-per-hour` (1000, 1 GiB) ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-in)) |
-| `mail-delivery/dkim@key`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into the seal's store the first time a server needs it), its selector, and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
+| `mail-delivery/dkim@key`, `mail-delivery/dkim@key-next`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, empty, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into the seal's store the first time a server needs it), the key being rolled in (`roll#DkimKey`), the selector (a rolled key carries its own), and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
 | `smtp-server@arc-trusted-sealers` | empty | Domains whose passing ARC seal overrides a DMARC reject or quarantine on port 25, when the sealer recorded `dmarc=pass` for the From domain; empty for no ARC exception |
 | `mail-delivery@retry-seconds`, `mail-delivery@days` | `300`, `5` | On an edge node with the MTA in moqui, the first wait before a delivery is tried again (doubled each time, to 4 hours), and when a message not delivered goes back as a bounce |
 | `mail-delivery@mx-require-tls` | empty | On an edge node with the MTA in moqui, the recipient domains (comma-separated, `*` for every one) whose MX gets mail only over STARTTLS with a certificate valid for the host, as under an MTA-STS `enforce` policy whatever the domain publishes: an MX with no STARTTLS or a failed handshake or certificate is tried again later and the message bounces after `mail-delivery@days`, never sent in clear text. Empty: STARTTLS when offered, with any certificate, else clear text ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-out)) |
@@ -1686,13 +1686,21 @@ fetches files at) and `xmpp-upload` (the XMPP download addresses of chat files),
 operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a version, active at once: the one before
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
 next use) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
-key), and `--emergency` makes it verify nothing from then on, ends every session and lists the credentials to change
-at their providers. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
+key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
+an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
+addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
+each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
 later rotations: `seal.json` keeps each signing purpose's floor. Every member of a cluster reads a new version within
 30 seconds. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
 `entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
 `xmpp-server/upload@secret`), and with a keyring those still verify or decrypt what was signed or written under them
 before it, while the purpose's first version does.
+
+The SSH host key is rolled in two steps, since an SSH server offers one key of an algorithm: `moqui operator
+ssh-host-key next` makes the coming key and shows its fingerprint, to add to the clients' `known_hosts` first; `moqui
+operator ssh-host-key switch` then makes it the host key, which the SSH listener takes at its next bind (`moqui
+operator listener ssh off`, then `on`, or a restart); `ssh-host-key status` shows both. A cluster member's peers read
+its fingerprint from its member row, which it writes again at its bind.
 
 System › Security › Keys shows the inventory: each purpose's versions, the age of the active one (warned of past
 `seal@key-rotation-days`, 365 by default), the values sealed under each version of an encryption key (warned of at a
@@ -1700,8 +1708,12 @@ quarter of the nonce limit), the conf's other generated keys, which are replaced
 elsewhere. Rotate and Emergency there need the sealed `KEY_ROTATE` (seeded on `ADMIN_ADV`) and a recent sign-in, and
 write an audit row with no value. `component-deploy@attestation-secret-previous` takes attestations under the secret
 before while the source changes to the new one; empty it once the source has. The keys the keyring does not hold yet
-(the TURN secret, the chat store key, the DKIM key, the SSH host key, the edge link keys, the cluster's TLS pair) are
-rotated by hand as the key inventory in docs/security/Attack-Surface-Data.md says.
+(the TURN secret, the chat store key, the edge link keys, the cluster's TLS pair) are rotated by hand as the key
+inventory in docs/security/Attack-Surface-Data.md says. The DKIM key is rolled under a second selector:
+`org.moqui.mail.EmailServices.roll#DkimKey` with `action` `next` makes the coming key under the conf's selector and the
+day (`moqui20261201`) and answers its record, to publish at `<nextSelector>._domainkey.<domain>` for each domain it
+signs for; `status` says which domains DNS answers it for, and `switch` makes it the key once every one does (`force`
+switches anyway). Keep the previous selector's record published for a week or so, for mail signed before the switch.
 
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,

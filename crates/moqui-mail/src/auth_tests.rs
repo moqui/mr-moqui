@@ -504,3 +504,42 @@ fn a_listener_port_is_own_while_a_bind_of_it_is_noted() {
     forget_own_listener(port);
     assert!(!is_own_listener(port));
 }
+
+/// A rolled key carries its selector (plans/Sealed-Secrets.md §3.11): its text's first line names it, the key and its
+/// record are those of the key alone, and a key with no such line signs under the conf's selector.
+#[test]
+fn a_rolled_key_carries_its_selector() {
+    let plain = test_key();
+    assert_eq!(plain.own_selector(), None);
+    let rolled = DkimKey::parse(&format!("selector=Moqui20261201\n{}", plain.text)).unwrap();
+    assert_eq!(rolled.own_selector(), Some("moqui20261201"));
+    assert_eq!(rolled.record(), plain.record());
+    assert_eq!(split_selector("selector=bad name\nkey").0, None);
+    assert_eq!(split_selector(&plain.text).1, plain.text);
+}
+
+/// A roll takes the conf's selector and the day, never the current selector again.
+#[test]
+fn a_rolled_selector_is_the_days_and_not_the_current_one() {
+    assert_eq!(rolled_selector("moqui", "moqui", "20261201"), "moqui20261201");
+    assert_eq!(rolled_selector("moqui", "moqui20261201", "20261201"), "moqui20261201b");
+}
+
+/// The switch waits for DNS: a domain answers the coming key's record only once its `p=` is the key's.
+#[test]
+fn a_coming_key_is_published_only_when_dns_answers_its_key() {
+    let key = test_key();
+    let selector = "rollcheck20261201";
+    assert!(!published(selector, "roll-check.example.com", &key.public).unwrap());
+    crate::dns::records()
+        .fix_txt(&format!("{selector}._domainkey.roll-check.example.com"), &key.record())
+        .unwrap();
+    assert!(published(selector, "roll-check.example.com", &key.public).unwrap());
+    crate::dns::records()
+        .fix_txt(
+            &format!("{selector}._domainkey.other-check.example.com"),
+            "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwrong",
+        )
+        .ok();
+    assert!(!published(selector, "other-check.example.com", &key.public).unwrap());
+}

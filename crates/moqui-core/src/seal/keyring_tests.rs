@@ -557,7 +557,7 @@ fn rotate_all_rotates_each_purpose_held_and_an_unknown_one_is_refused() {
         .map(|done| done.unwrap().key_id)
         .collect();
     assert_eq!(rotated, vec!["field.2".to_string(), "session.2".to_string()]);
-    let inventory = inventory(&facade).unwrap();
+    let inventory = inventory(&keeper, &facade).unwrap();
     assert_eq!(inventory.len(), 4);
     assert!(inventory.iter().all(|row| row.get("wrappedKey").is_none()));
 }
@@ -822,18 +822,82 @@ fn a_backup_made_before_a_rotation_restores_and_reads() {
 }
 
 /// The values sealed under a version are added to its row's write count, which the inventory shows (the Keys screen's
-/// warning before the nonce limit, plans/Sealed-Secrets.md §6); a count for a key id with no row is dropped.
+/// warning before the nonce limit, plans/Sealed-Secrets.md §6): only the counts of this keyring's own key, not those of a
+/// key of the same id in another keyring of the process, which stay for that keyring's flush.
 #[test]
-fn write_counts_are_added_to_their_key_rows() {
+fn write_counts_are_added_to_their_own_key_rows_only() {
+    use crate::entity::crypto::{key_tag, restore_write_counts, WriteCount};
     let scratch = Scratch::new();
     let keeper = opened(&scratch);
     let facade = crate::testing::open();
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "W1", "one");
-    let kept = add_write_counts(&facade, vec![("field.1".to_string(), 5), ("pass.0".to_string(), 2)]);
-    assert!(kept.is_empty());
-    add_write_counts(&facade, vec![("field.1".to_string(), 3)]);
-    let rows = inventory(&facade).unwrap();
-    let field = rows.iter().find(|row| row["keyId"] == "field.1").unwrap();
-    assert!(field["writeCount"].as_u64().unwrap() >= 8, "{field}");
+    let field = purpose_versions(&keeper, &facade, FIELD).unwrap();
+    let own = key_tag(&field[0].key);
+    let foreign = [7u8; 8];
+    assert_ne!(own, foreign);
+    restore_write_counts(vec![
+        WriteCount {
+            key_id: "field.1".to_string(),
+            tag: own,
+            count: 5,
+        },
+        WriteCount {
+            key_id: "field.1".to_string(),
+            tag: foreign,
+            count: 1_000_000,
+        },
+    ]);
+    flush_write_counts(&keeper, &facade);
+    // a second flush at once adds too: each add locks the row
+    restore_write_counts(vec![WriteCount {
+        key_id: "field.1".to_string(),
+        tag: own,
+        count: 3,
+    }]);
+    flush_write_counts(&keeper, &facade);
+    let rows = inventory(&keeper, &facade).unwrap();
+    let row = rows.iter().find(|row| row["keyId"] == "field.1").unwrap();
+    let written = row["writeCount"].as_u64().unwrap();
+    assert!((8..1_000_000).contains(&written), "{row}");
+}
+
+/// An emergency rotation of `xmpp-upload` revokes the chat file addresses derived from the refused key (a holder of that
+/// key could compute them); a normal rotation keeps them, and an upload slot's random token stays either way.
+#[test]
+fn an_emergency_of_the_upload_key_revokes_the_file_addresses_derived_from_it() {
+    const UPLOAD: &str = "moqui.xmpp.XmppUpload";
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let upload = |id: &str, attachment: Option<&str>| {
+        let mut row = facade.make_value(UPLOAD).unwrap();
+        row.set("xmppUploadId", Value::string(id));
+        row.set("tokenHash", Value::string(format!("hash-{id}")));
+        if let Some(attachment) = attachment {
+            row.set("chatAttachmentId", Value::string(attachment));
+        }
+        row.create(&facade).unwrap();
+    };
+    upload("XU_FILE", Some("CA1"));
+    upload("XU_SLOT", None);
+    let held = || -> Vec<String> {
+        let mut ids: Vec<String> = facade
+            .find(UPLOAD)
+            .unwrap()
+            .use_cache(false)
+            .list()
+            .unwrap()
+            .iter()
+            .map(|row| text(row, "xmppUploadId"))
+            .filter(|id| id.starts_with("XU_"))
+            .collect();
+        ids.sort();
+        ids
+    };
+    rotate(&keeper, &facade, XMPP_UPLOAD, false).unwrap();
+    assert_eq!(held(), vec!["XU_FILE".to_string(), "XU_SLOT".to_string()]);
+    rotate(&keeper, &facade, XMPP_UPLOAD, true).unwrap();
+    assert_eq!(held(), vec!["XU_SLOT".to_string()]);
 }

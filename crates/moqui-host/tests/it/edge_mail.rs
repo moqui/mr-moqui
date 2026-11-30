@@ -961,5 +961,50 @@ fn the_moqui_mta_takes_port_25_and_delivers_to_the_mx() {
         "{headers}"
     );
     assert_eq!(mx.taken.lock().unwrap().len(), 3, "nothing to the MX");
+
+    // the edge node's DKIM key is rolled under a second selector (plans/Sealed-Secrets.md §3.11): made, published in
+    // DNS, then switched to; the switch waits for DNS to answer the new record for each domain it signs for
+    const ROLL: &str = "org.moqui.mail.EmailServices.roll#DkimKey";
+    let made = call(&edge, ROLL, &[("action", Value::string("next"))]);
+    let coming = to_plain_string(&made["nextSelector"]);
+    assert!(coming.starts_with("moqui") && coming != "moqui", "{made:?}");
+    assert_eq!(to_plain_string(&made["selector"]), "moqui");
+    let next_record = to_plain_string(&made["nextRecord"]);
+    assert_ne!(next_record, to_plain_string(&made["record"]));
+    let domains: Vec<String> = match &made["nextDomainList"] {
+        Value::List(list) => list
+            .iter()
+            .filter_map(|entry| match entry {
+                Value::Map(entry) => entry.get("domain").map(to_plain_string),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("{other:?}"),
+    };
+    assert!(domains.contains(&"example.com".to_string()), "{domains:?}");
+    let refused = {
+        let factory = edge.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let _authz = context.disable_authz();
+        let parameters = BTreeMap::from([("action".to_string(), Value::string("switch"))]);
+        let out = moqui_core::service::sync(ROLL, &parameters);
+        let errors = moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec())
+            .unwrap_or_default();
+        format!("{out:?} {errors:?}")
+    };
+    assert!(refused.contains("publish it"), "the switch waits for DNS: {refused}");
+    for domain in &domains {
+        moqui_mail::dns::records()
+            .fix_txt(&format!("{coming}._domainkey.{domain}"), &next_record)
+            .unwrap();
+    }
+    let switched = call(&edge, ROLL, &[("action", Value::string("switch"))]);
+    assert_eq!(to_plain_string(&switched["selector"]), coming);
+    assert_eq!(to_plain_string(&switched["previousSelector"]), "moqui");
+    let now = call(&edge, "org.moqui.mail.EmailServices.get#DkimRecord", &[]);
+    assert_eq!(to_plain_string(&now["selector"]), coming);
+    assert_eq!(to_plain_string(&now["record"]), next_record);
     dialer.stop();
 }

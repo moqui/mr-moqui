@@ -124,6 +124,7 @@ fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), Strin
     {
         rust_service!(map, deliver_edge_mail)?;
         rust_service!(map, get_dkim_record)?;
+        rust_service!(map, roll_dkim_key)?;
         rust_service!(map, poll_server)?;
         rust_service!(map, sync_account)?;
         rust_service!(map, sync_due_accounts)?;
@@ -214,6 +215,8 @@ mail_service!(fail_edge_mail, edge_mail::fail_edge_mail);
 mail_service!(deliver_edge_mail, edge_mail::deliver_edge_mail);
 #[cfg(feature = "imap")]
 mail_service!(get_dkim_record, auth::get_dkim_record);
+#[cfg(feature = "imap")]
+mail_service!(roll_dkim_key, auth::roll_dkim_key);
 #[cfg(feature = "imap")]
 mail_service!(check_edge_dns, edge_dns::check_edge_dns);
 

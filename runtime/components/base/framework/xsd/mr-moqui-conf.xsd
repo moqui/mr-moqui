@@ -2857,6 +2857,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The node's DKIM signing.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="key" type="xs:string"><xs:annotation><xs:documentation>A secret: the private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env the first time a server needs it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="key-next" type="xs:string" default=""><xs:annotation><xs:documentation>A secret: the key
+                being rolled in (plans/Sealed-Secrets.md §3.11), made by org.moqui.mail.EmailServices.roll#DkimKey under a
+                selector of its own, published in DNS before roll#DkimKey's switch makes it the key; a key that carries
+                its selector (a first line selector=NAME) is signed under that selector, else under this element's
+                selector.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="selector" type="xs:string" default="moqui"/>
             <xs:attribute name="domains" type="xs:string"><xs:annotation><xs:documentation>The domains signed for, comma separated; empty for the hosted and shared accounts' domains. A paired node's mail on an edge node is signed only for that node's own domains, among these when set.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>

@@ -166,7 +166,7 @@ fn get_keys(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Res
     require_any(&VIEW_PERMISSIONS)?;
     let ring = keyring::ring();
     let rows = match &ring {
-        Some(ring) => keyring::inventory(&ring.facade).map_err(|err| LibError::new(err.message()))?,
+        Some(ring) => keyring::inventory(&ring.keeper, &ring.facade).map_err(|err| LibError::new(err.message()))?,
         None => {
             let _ = facade;
             Vec::new()
@@ -187,9 +187,16 @@ fn get_keys(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Res
     Ok(into_out(&out))
 }
 
-/// An audit row of a rotation, with no value: who rotated which purpose to which version, and whether in an
-/// emergency. Logged, not failed, when it cannot be written.
-fn audit(facade: &EntityFacade, purpose: &str, summary: &str) {
+/// Whether an emergency rotation of `purpose` ends every session: of every key (`all`), or of the session key. An
+/// emergency of another key alone (a bounce tag's, a field key's) leaves the sessions, which it does not sign.
+#[must_use]
+pub fn emergency_ends_sessions(purpose: &str) -> bool {
+    purpose == "all" || purpose == keyring::SESSION
+}
+
+/// An audit row of a rotation, with no value: who rotated which purpose to which version, whether in an emergency, or
+/// that it failed. Logged, not failed, when it cannot be written.
+pub fn audit_rotation(facade: &EntityFacade, purpose: &str, summary: &str) {
     const AUDIT_LOG: &str = "moqui.entity.EntityAuditLog";
     let written = facade.transactions_for(AUDIT_LOG).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
@@ -254,7 +261,7 @@ fn rotate_key(
     for result in results {
         match result {
             Ok(done) => {
-                audit(
+                audit_rotation(
                     facade,
                     &done.purpose,
                     &format!(
@@ -266,12 +273,24 @@ fn rotate_key(
                 rotated.push(json!({"purpose": done.purpose, "keyId": done.key_id,
                     "previous": done.previous, "rewrapStarted": done.rewrap_started}));
             }
-            Err(message) => failed.push(message),
+            Err(message) => {
+                audit_rotation(
+                    facade,
+                    purpose,
+                    &format!(
+                        "rotation failed{}: {message}",
+                        if emergency { " in an emergency" } else { "" }
+                    ),
+                );
+                failed.push(message);
+            }
         }
     }
     let mut out = json!({"rotatedList": rotated, "failedList": failed});
     if emergency {
         out["externalList"] = json!(conf_secrets(Secret::Kept));
+    }
+    if emergency && emergency_ends_sessions(purpose) {
         if let Some(factory) = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory())) {
             match crate::user::session::end_every_session(&factory, &ring.facade) {
                 Ok((accounts, sessions)) => {
