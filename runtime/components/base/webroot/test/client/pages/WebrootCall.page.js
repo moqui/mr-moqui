@@ -492,6 +492,24 @@ test("another's snapshot asks the presenter first, and the one taken over is tol
     }
 });
 
+test("a stage change moves the call's revision with no new view: the call's actions send the revision it moved to", async () => {
+    reset();
+    try {
+        Object.assign(state, {current: "SR", legId: "ME", stageRevision: -1, shareMode: "CsmAnyone", sharing: false});
+        state.calls.SR = {callSessionId: "SR", revision: 30, participants: []};
+        call.stageFrame({rtc: "stage", callSessionId: "SR", revision: 32, shareModeEnumId: "CsmAnyone",
+            stage: {kind: "screen", callLegId: "BOB", requests: []}});
+        assert.equal(state.calls.SR.revision, 32, "Add person, transfer, hold and merge are not refused as stale");
+        call.stageFrame({rtc: "stage", callSessionId: "SR", revision: 31, shareModeEnumId: "CsmAnyone",
+            stage: {kind: "screen", callLegId: "BOB", requests: []}});
+        assert.equal(state.calls.SR.revision, 32, "an older stage frame does not move it back");
+    } finally {
+        delete state.calls.SR;
+        Object.assign(state, {stage: {kind: null, callLegId: null, requests: []}, stageRevision: -1});
+        reset();
+    }
+});
+
 test("in the macOS app the share asks for the source picked in the app's list by its desktop media id", async () => {
     const host = window.moquiDesktop, quasar = window.Quasar;
     const chosen = [], asked = [];
