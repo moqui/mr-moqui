@@ -852,6 +852,10 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
         "Alert: an operator accepted a reset of the keyring's {name} key: generation {generation} was made, and \
          values written under the earlier keys that do not open stay unreadable"
     );
+    crate::security_events::note(
+        crate::security_events::KEYRING_RESET,
+        &format!("{name} to generation {generation}, accepted by an operator"),
+    );
     changed();
     forget_cached(keeper);
     if name == FIELD {
@@ -988,6 +992,14 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
             Kind::Signing { .. } if emergency => "verify nothing",
             Kind::Signing { .. } => "verify for its lifetime",
         }
+    );
+    crate::security_events::note(
+        crate::security_events::ROTATION,
+        &format!(
+            "{name} to {}{}",
+            key_id(name, generation),
+            if emergency { " (emergency)" } else { "" }
+        ),
     );
     Ok(Rotated {
         purpose: name.to_string(),

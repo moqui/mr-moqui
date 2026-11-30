@@ -22,10 +22,9 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
    - `security-signin-failures`: failed sign-ins of one account, by any path that counts one, above ten in five
      minutes (`moqui.security.signin_failures`).
 
-   The events counted now are a membership written in a privileged group, a component deploy or update, a
-   `revoke#AllAccess`, and failed sign-ins. A seal, an unseal, a key rotation and an accepted keyring reset write their
-   own warning lines (`Alert:` in the log) and are to be counted the same way; a decrypt-log rate above normal waits
-   for the decrypt log ([Sealed-Secrets](../../plans/Sealed-Secrets.md) S13). The counters need telemetry on; without
+   The events counted are a membership written in a privileged group, a component deploy or update, a
+   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, and failed sign-ins; a
+   decrypt-log rate above normal waits for the decrypt log ([Sealed-Secrets](../../plans/Sealed-Secrets.md) S13). The counters need telemetry on; without
    it each event is still a warning on the `moqui::security::event` log target.
 
 ## During an incident

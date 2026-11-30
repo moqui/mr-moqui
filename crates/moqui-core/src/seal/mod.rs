@@ -1086,6 +1086,7 @@ impl Keeper {
         }
         self.unsealed.store(true, Ordering::SeqCst);
         self.changed.notify_all();
+        crate::security_events::note(crate::security_events::UNSEAL, "the root key is open");
     }
 
     /// One unseal step: an automatic method's unseal, a passphrase, or a share.
@@ -1268,6 +1269,10 @@ impl Keeper {
             inner.entering = None;
             inner.operator_sealed = true;
             was_ephemeral = inner.ephemeral;
+            crate::security_events::note(
+                crate::security_events::SEAL,
+                "the root key and the opened secrets are dropped",
+            );
             inner.ephemeral = false;
             if inner.held_shares.take().is_some() {
                 tracing::error!(
