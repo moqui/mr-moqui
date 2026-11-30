@@ -1199,6 +1199,7 @@ pub(super) fn load_by_pks(
             params: statement.params,
             columns: entity_columns(entity, model).into(),
             tx: tx.clone(),
+            checks: Vec::new(),
         })
     })?;
     let db_rows = query_tx(&plan.tx, &plan.sql, &plan.params)?;

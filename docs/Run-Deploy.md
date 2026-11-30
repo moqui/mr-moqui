@@ -736,7 +736,7 @@ production members an explicit `true` or `false` is named on one kind of member 
 every member made from a dev member writes `dev`, which stays off on a production member.
 
 **The ways back** to a server with no way in over the network. First the operator socket, on the server itself, which
-needs no listener: `moqui operator listeners` lists them (`surface` is the same) with the services carried on each,
+needs no listener: `moqui operator listeners` lists them with the services carried on each,
 on or off (`service mcp off (off while llm-facade@enabled is off)`, `(not in this build)`), and `moqui operator listener
 <name> on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key] [--no-persist]` switches one as
 `set#Listener` does, for root and the socket's group, with no lockout guard (the socket is itself a way back) and the
@@ -844,7 +844,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@relay-host`, `mail-delivery@relay-port` | `127.0.0.1`, `10025` | On an edge node with `moqui_conf__mail_delivery__mta=postfix`, the MTA beside it that mail the local node sends is relayed to (Postfix's relay port) |
 | `mail-delivery@bounce-domain` | empty | On an edge node, the domain of the envelope sender of mail it sends out, `bounce+<item>.<tag>@` it, whose bounces the listener takes back to the message; empty sends from the message's own sender |
 | `smtp-server@internet`, `smtp-server@rspamd-url` | empty | `true` runs the SMTP listener in internet mode (port 25; `true` in `conf/edge/MoquiEdgeConf.xml`), with Rspamd's HTTP API for its spam verdict when the URL is set; its hourly limits per client address and per sender are `smtp-server` `internet-messages-per-hour` and `internet-bytes-per-hour` (1000, 1 GiB) ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-in)) |
-| `mail-delivery/dkim@key`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into `runtime/.env` the first time a server needs it), its selector, and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
+| `mail-delivery/dkim@key`, `mail-delivery/dkim@selector`, `mail-delivery/dkim@domains` | generated, `moqui`, empty | The node's DKIM key (base64 PKCS#8, or PEM; RSA-2048 made into the seal's store the first time a server needs it), its selector, and the domains signed for (empty: the hosted accounts' domains). `get#DkimRecord` gives the TXT record. A send by SMTP is signed only when the key is set or the send goes to this node's own listener |
 | `smtp-server@arc-trusted-sealers` | empty | Domains whose passing ARC seal overrides a DMARC reject or quarantine on port 25, when the sealer recorded `dmarc=pass` for the From domain; empty for no ARC exception |
 | `mail-delivery@retry-seconds`, `mail-delivery@days` | `300`, `5` | On an edge node with the MTA in moqui, the first wait before a delivery is tried again (doubled each time, to 4 hours), and when a message not delivered goes back as a bounce |
 | `mail-delivery@mx-require-tls` | empty | On an edge node with the MTA in moqui, the recipient domains (comma-separated, `*` for every one) whose MX gets mail only over STARTTLS with a certificate valid for the host, as under an MTA-STS `enforce` policy whatever the domain publishes: an MX with no STARTTLS or a failed handshake or certificate is tried again later and the message bounces after `mail-delivery@days`, never sent in clear text. Empty: STARTTLS when offered, with any certificate, else clear text ([Mail-Inbound](interfaces/Mail-Inbound.md#mail-out)) |
@@ -1548,9 +1548,17 @@ moqui operator secret put NAME           # keep a secret (echo off, stdin, or --
 moqui operator secret list               # the kept secrets' names, kinds and generations
 moqui operator secret rm NAME
 moqui operator listeners                 # each listener: state, address, since when and why, connections
+moqui operator surface                   # the role report: build, listeners, integrations, key files, privileged accounts
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
 ```
+
+**The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and
+features and what it leaves out, each listener as `listeners` prints it, each integration and its state, each key file
+on disk (a TLS private key in `runtime/cert`, `db/edge_member_key`, a QZ Tray `qz-private-key.pem`: a usable key
+on disk, whose secret belongs in the seal's store), the names of secrets `runtime/.env` still sets (never a value),
+and the accounts in privileged groups. Compare it with what the node's role needs; a manager reads the same report
+over its link (`surface-report`).
 
 **Methods** (`seal@method`, or `init --method`):
 
@@ -1637,6 +1645,7 @@ No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../pla
 |---|---|---|
 | Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded password and the edge key; an operator puts the others |
 | Every other secret: the generated keys (`session-config@cookie-key`, `ssh-server@host-key`, `git-server@lfs-token-key`, the cluster TLS pair, `edge@link-key`, `acme@account-key`, `push/web@vapid-key`, the DKIM key, ...), what pairing and the edge setup write, and what an operator puts | the `moqui.security.SecretValue` table, AES-256-GCM under the SecretValue data key with the name and generation as associated data | Made on first use; shared by every member of a cluster through the database |
+| The keyring's data keys (the encrypted entity fields' key first) | `moqui.security.SecretKeyring` rows, each wrapped under the keyring key, which `seal.json` keeps under the root key, with the newest generation of each purpose | Made on first use; a row dropped or put back is refused (below) |
 | ACME certificates' keys | their `AcmeCertificate` row, encrypted | Served from memory; only `fullchain.pem` is written |
 | An operator's own TLS key | the secret `tls-key/<name>` beside `runtime/cert/<name>.crt` | `moqui operator secret put tls-key/<name> --file <key>`; a key file still serves, and is named in a warning |
 
@@ -1650,7 +1659,28 @@ datasource password. Putting a secret removes a line an earlier build kept for i
 echo off, from standard input (a whole PEM piped in), or with `--file`, and is never printed: `secret list` gives names,
 kinds and generations only. A script's `System.getProperty` answers no name the store keeps. Admin's write-only fields
 (connections, OAuth providers) keep their own encrypted rows. Code reads a secret by its handle
-(`ExecutionContextFactory::secret`, `conf_env::secret`), a value cleared when dropped.
+(`ExecutionContextFactory::secret`, `conf_env::secret`), a value cleared when dropped: the chat store and channels
+media keys, the VAPID key, the DKIM key, the ACME seed, the edge link key, the cluster TLS pair, the TURN secret, the
+FCM service account, the terminal token key and `component-deploy@attestation-secret` (so one an operator puts is
+what attested deploys check) among them. A new DKIM key is made only by a running server and kept in its store, never
+in `runtime/.env`.
+
+The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
+vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
+`bounce-tag` and `mcp-state`, each made at its first use. `moqui operator rotate PURPOSE` (or `all`, each purpose the
+database holds) adds a version, active at once: the one before only decrypts (an encryption key, until the rewrap job
+moves its values; machine access seals an item again at its next use) or only verifies for the purpose's lifetime (a
+signing key: 30 days for a session, a year for an email's view key), and `--emergency` makes it verify nothing from
+then on. Every member of a cluster reads a new version within 30 seconds. With no seal, these keys come from the conf
+as before (`session-config@cookie-key`, `entity-facade@crypt-pass`), and with a keyring those still verify or decrypt
+what was signed or written under them before it, while the purpose's first version does.
+
+`seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
+to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,
+which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is
+refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
+operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
+the values under the lost key read as `_DECRYPT_FAILED_`.
 
 The embedded Postgres password is handed to the cluster's tools in their environment (`PGPASSWORD`) only while they run
 (`moqui save-db` and `load-save` read it from the runtime's seal too), and initdb reads it from a new owner-only file
@@ -2752,7 +2782,7 @@ every package; the manager's end needs `instances` too). The instance opens no p
   restart, drain and undrain, put-secret (`moqui operator secret put`'s rules), deploy-component (Component-Deploy's
   deploy: with no signature the manager's own, the pinned link standing for the permission, so the instance needs no
   attestation secret; M3's deploys and rollbacks send it), export-seal (the recovery
-  bundle, wrapped values only) and surface-report (Sealed-Secrets S12: "not built"). On the manager each is checked
+  bundle, wrapped values only) and surface-report (the role report of `moqui operator surface`, as JSON). On the manager each is checked
   against the instance's environment and the caller: INSTANCE_ADMIN, and a member of the environment's approver group
   when it names one. On the instance they run as the link's one identity, which runs only these commands: a command it
   does not know is refused, and nothing on the link runs an arbitrary service.

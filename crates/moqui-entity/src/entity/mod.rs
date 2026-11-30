@@ -38,6 +38,7 @@ mod meta;
 mod meta_compare;
 mod params;
 mod relink;
+pub mod rewrap;
 mod schema;
 mod search_form;
 mod sequence;
@@ -55,7 +56,7 @@ pub use derived::{generation as definition_generation, ByDefinition};
 pub use etl::{EtlLoader, EtlTransactions, EtlWriter};
 // for the tests in moqui-core that run these with a context entered
 pub use exec::statement_stats;
-pub use facade::{EntityFacade, EntityFlags, EntityGroup, SimStarter, WriteSwitchScope, WriteSwitches};
+pub use facade::{EntityFacade, EntityFlags, EntityGroup, FieldKeySource, SimStarter, WriteSwitchScope, WriteSwitches};
 pub use find::{
     EntityFind, EntityListIterator, Purged, BULK_CHUNK, TYPE_FORWARD_ONLY, TYPE_SCROLL_INSENSITIVE,
     TYPE_SCROLL_SENSITIVE,

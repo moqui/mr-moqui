@@ -149,14 +149,9 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, host: &str) -> Resul
         .map_err(|err| Error::new(format!("could not start the order: {err}")))
 }
 
-fn seed() -> Result<String, Error> {
-    let seed = moqui_core::context::conf_env::setting("acme@account-key");
-    if seed.trim().is_empty() || seed.ends_with("CHANGEME") {
-        return Err(Error::new(
-            "acme@account-key is not set; it is generated into runtime/.env at start",
-        ));
-    }
-    Ok(seed)
+fn seed() -> Result<zeroize::Zeroizing<String>, Error> {
+    moqui_core::context::conf_env::secret_set("acme@account-key")
+        .ok_or_else(|| Error::new("acme@account-key is not set; it is generated into the seal's store at first use"))
 }
 
 /// `acme@directory-ca`: the root (a PEM file, absolute or under the runtime) an authority's HTTPS is checked against

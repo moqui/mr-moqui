@@ -431,6 +431,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     made.set_bootstrap_secret("transactional-password", b"pg-secret")
         .unwrap();
     let data_key = made.secret_value_key().unwrap();
+    let keyring_key = made.keyring().unwrap().key;
     let root_id = made.status().root_id;
     // a lost passphrase: three recovery shares open the seal
     let keeper = keeper(&scratch, "test");
@@ -476,6 +477,8 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
         b"pg-secret"
     );
     assert_eq!(reopened.secret_value_key().unwrap(), data_key);
+    // the keyring key too, so the keyring rows in the database still open (S1)
+    assert_eq!(reopened.keyring().unwrap().key, keyring_key);
     // too few or wrong recovery shares do not rekey
     assert!(reopened
         .rekey(rotate::Rekey {
@@ -504,6 +507,7 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
     let issued = init(&keeper, MethodKind::Shamir, None);
     keeper.set_bootstrap_secret("crypt-pass", b"field-key-pass").unwrap();
     let data_key = keeper.secret_value_key().unwrap();
+    let keyring_key = keeper.keyring().unwrap().key;
     let old_root = keeper.status().root_id;
     let old_text = std::fs::read_to_string(scratch.seal_path()).unwrap();
 
@@ -556,6 +560,8 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
         b"field-key-pass"
     );
     assert_eq!(next.secret_value_key().unwrap(), data_key);
+    // the keyring key too, so the keyring rows in the database still open (S1)
+    assert_eq!(next.keyring().unwrap().key, keyring_key);
     // the old method shares no longer open it
     let old_shares = reopen(&scratch, "production");
     old_shares.set_base_delay(Duration::from_millis(1));
@@ -655,7 +661,10 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let bundle = made.export_bundle().unwrap();
     let parsed: Value = serde_json::from_str(&bundle).unwrap();
     assert_eq!(parsed["format"], export::BUNDLE_FORMAT);
-    assert!(parsed["keyring_id"].is_null());
+    // the keyring made with the seal, named by the bundle and carried in its seal (S1)
+    let keyring_id = made.seal_file().unwrap().keyring.unwrap().id;
+    assert_eq!(parsed["keyring_id"], Value::String(keyring_id.clone()));
+    assert_eq!(parsed["seal"]["keyring"]["id"], Value::String(keyring_id));
     assert!(!bundle.contains("pw\""), "the bundle holds wrapped values only");
 
     let elsewhere = Scratch::new();

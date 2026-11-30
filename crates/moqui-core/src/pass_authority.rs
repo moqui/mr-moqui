@@ -384,26 +384,32 @@ pub fn check_client(id: &str, secret: &str) -> Result<String, Refused> {
 /// good only for those.
 const CLIENT_ATTRIBUTE: &str = "passClientId";
 const SITE_ATTRIBUTE: &str = "passSiteId";
-/// The label of the key a handle is signed with, derived from `webapp-list/webapp[webroot]/session-config@cookie-key`, so a handle's MAC is never a
-/// session cookie's, as the MCP requestState's is not.
+/// The label of the key a handle is signed with under a keyring `pass-handle` version (or, with no keyring, derived
+/// from `webapp-list/webapp[webroot]/session-config@cookie-key`), so a handle's MAC is never a session cookie's.
 const HANDLE_LABEL: &str = "moqui pass authority session handle v1";
 /// The prefix of a handle, which makes it no `moqui.session` cookie value even in form.
 const HANDLE_PREFIX: &str = "p1.";
 
-fn handle_mac(id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
+fn handle_mac(key: &[u8], id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
     use hmac::{KeyInit as _, Mac as _};
-    let key = crate::user::session::derived_cookie_key(HANDLE_LABEL).map_err(|err| Error::new(err.message()))?;
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key)
-        .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key)
+        .map_err(|_| Error::new("the PASS handle key cannot be used as an HMAC key"))?;
     mac.update(id.as_bytes());
     Ok(mac)
+}
+
+/// The handle keys: the keyring's `pass-handle` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// session cookie key.
+fn handle_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
+    crate::user::purpose_keys(crate::seal::keyring::PASS_HANDLE, HANDLE_LABEL).map_err(|err| Error::new(err.message()))
 }
 
 /// The handle of the authority session `id`: `p1.{id}.{mac}` under the derived key.
 pub fn sign_handle(id: &str) -> Result<String, Error> {
     use base64::Engine as _;
     use hmac::Mac as _;
-    let tag = handle_mac(id)?.finalize().into_bytes();
+    let keys = handle_keys()?;
+    let tag = handle_mac(keys.signing_key(), id)?.finalize().into_bytes();
     Ok(format!(
         "{HANDLE_PREFIX}{id}.{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag)
@@ -416,8 +422,12 @@ pub fn verify_handle(handle: &str) -> Option<String> {
     use hmac::Mac as _;
     let (id, tag) = handle.strip_prefix(HANDLE_PREFIX)?.split_once('.')?;
     let tag = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(tag).ok()?;
-    handle_mac(id).ok()?.verify_slice(&tag).ok()?;
-    Some(id.to_string())
+    // each version that still verifies: a handle names none, and they are few
+    let keys = handle_keys().ok()?;
+    let verified = keys
+        .verifying()
+        .any(|(_, key)| handle_mac(key, id).is_ok_and(|mac| mac.verify_slice(&tag).is_ok()));
+    verified.then(|| id.to_string())
 }
 
 /// Bind the authority session of an account action: the handle's, when it is this server's and was made for this

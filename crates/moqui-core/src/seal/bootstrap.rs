@@ -33,7 +33,7 @@ fn bootstrap_key(root: &RootKey) -> Key32 {
 }
 
 /// The root key as a vault key, to wrap the `SecretValue` data key.
-fn root_as_key(root: &RootKey) -> Key32 {
+pub(super) fn root_as_key(root: &RootKey) -> Key32 {
     Key32::from_bytes(*root.expose())
 }
 
@@ -112,6 +112,9 @@ pub(crate) fn rewrap(old: &SealFile, old_root: &RootKey, new: &mut SealFile, new
     if let Some(sealed) = &old.secret_value_key {
         let key = open_secret_value_key(old_root, sealed)?;
         new.secret_value_key = Some(seal_secret_value_key(new_root, sealed.generation, &key));
+    }
+    if let Some(keyring) = &old.keyring {
+        new.keyring = Some(super::keyring::rewrap(keyring, old_root, new_root)?);
     }
     Ok(())
 }

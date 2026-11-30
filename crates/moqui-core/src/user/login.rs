@@ -158,7 +158,7 @@ fn check_password_login(username: &str, password: &str) -> Result<bool, Error> {
     }
     // an address outside the account's or its groups' ipAllowed is refused before the password is compared, with the
     // invalid login error, so a client there cannot tell a right password from a wrong one (SEC-WEB-90)
-    if let Err(err) = check_ip_allowed(&account, &client_ip()) {
+    if let Err(err) = check_ip_allowed(&account, &client_ip(), Address::Required) {
         password::burn_verify(password);
         save_history(&text_field(&account, "userId"), false);
         return Err(err);
@@ -472,7 +472,7 @@ fn authenticate(
     }
     // A request repeating Basic credentials for the user its session already holds keeps its id.
     let same_user = session::current_username()?.as_deref() == Some(username);
-    finish_login(facade, account, Some(password), true, true)?;
+    finish_login(facade, account, Some(password), true, true, Address::Required)?;
     note_recent_auth(&user_id);
     Ok(Checked::LoggedIn { rotate: !same_user })
 }
@@ -734,7 +734,8 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
     let finishes_factor = !username.is_empty()
         && session::session_attribute_flag(AUTHC_FACTOR_REQUIRED)
         && session::session_attribute(PRE_AUTHC_USERNAME).as_deref() == Some(username);
-    let (user_id, result) = internal_login(username, false, finishes_factor);
+    // the password step of a sign-in this finishes checked the address; a job's or a run-as login has none
+    let (user_id, result) = internal_login(username, false, finishes_factor, Address::IfGiven);
     // the password step of such a sign-in was recorded as not logged in; this is where it logs in (SEC-WEB-85)
     if finishes_factor {
         if let Some(user_id) = &user_id {
@@ -761,7 +762,7 @@ pub fn internal_login_user_verified(username: &str, second_factor_verified: bool
 ///
 /// Returns an error when the account is unknown, disabled, terminated, or needs a password change.
 pub fn internal_login_queued_user(username: &str) -> Result<(), Error> {
-    internal_login(username, true, false).1
+    internal_login(username, true, false, Address::IfGiven).1
 }
 
 /// The sign-in of a person by an SSH key the host checked to be theirs (an active `UserSshKey`), from `client_ip` (the
@@ -804,6 +805,27 @@ pub fn account_may_sign_in(username: &str) -> Result<bool, Error> {
         && !password_expired(&account, now))
 }
 
+/// Whether `username`'s account is open now, read only: it is known, not disabled for good or in a lock window, and not
+/// past its end date. Narrower than [`account_may_sign_in`]: for a device with a credential of its own (a SIP phone's
+/// digest), which a pending password change, an expired account password or a display account do not concern
+/// (Sealed-Secrets §3.6).
+///
+/// # Errors
+///
+/// Returns the entity facade's error.
+pub fn account_open(username: &str) -> Result<bool, Error> {
+    if username.is_empty() {
+        return Ok(false);
+    }
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(account) = find_username_cached(&facade, username)? else {
+        return Ok(false);
+    };
+    let now = now_millis();
+    Ok(!still_disabled(&account, now) && !terminated(&account, now))
+}
+
 /// Whether the account is a display account (`UserAccount.displayAccount`, shared devices): it stands for no person
 /// and nothing signs it in. Only a device credential runs as it, for one request at a time (`user/device.rs`).
 pub(crate) fn is_display_account(account: &EntityValue) -> bool {
@@ -812,7 +834,7 @@ pub(crate) fn is_display_account(account: &EntityValue) -> bool {
 
 /// [`internal_login_user`], with the user id of the account once it passed the gate (None before), for the login history.
 /// `queued` is [`internal_login_queued_user`]'s.
-fn internal_login(username: &str, queued: bool, person: bool) -> (Option<String>, Result<(), Error>) {
+fn internal_login(username: &str, queued: bool, person: bool, address: Address) -> (Option<String>, Result<(), Error>) {
     if username.is_empty() {
         return (None, Err(Error::new("No username specified")));
     }
@@ -846,7 +868,7 @@ fn internal_login(username: &str, queued: bool, person: bool) -> (Option<String>
     let user_id = Some(text_field(&account, "userId")).filter(|id| !id.is_empty());
     let before = session::current_user_id().ok().flatten();
     let result = post_password(&account, now)
-        .and_then(|()| finish_login(&facade, &account, None, false, person))
+        .and_then(|()| finish_login(&facade, &account, None, false, person, address))
         .and_then(|()| {
             // A bound web session that now holds another user moves to a new id, whatever signed the user in (the
             // code of a second factor, a forced password change, a key, an identity provider), so an id planted
@@ -866,7 +888,8 @@ fn internal_login(username: &str, queued: bool, person: bool) -> (Option<String>
 /// `hasLoggedOut` as a password does; a key or an app password authenticates a request or a client and never does, so
 /// a request made with one after a sign-out elsewhere does not bring back the sessions it ended (SEC-WEB-06).
 fn recorded_login(username: &str, person: bool) -> Result<(), Error> {
-    let (user_id, result) = internal_login(username, false, person);
+    // a key, an app password, an SSH key or an identity provider is a credential: its path gives the client's address
+    let (user_id, result) = internal_login(username, false, person, Address::Required);
     if let Some(user_id) = user_id {
         save_history(&user_id, result.is_ok());
     }
@@ -977,7 +1000,9 @@ pub fn credential_user(
         {
             let user_id = text_field(&row, "userId");
             let owner = find_user_id(&facade, &user_id)?;
-            if owner.is_some_and(|account| text_field(&account, "username").eq_ignore_ascii_case(username.trim())) {
+            if owner
+                .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), &username))
+            {
                 return Ok(Some(user_id));
             }
         }
@@ -1268,7 +1293,7 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     };
     let account_username = text_field(&account, "username");
     // another user's app password: not a login of this row's user, so nothing is recorded
-    if !account_username.eq_ignore_ascii_case(username.trim()) {
+    if !super::canonical::same_username(&account_username, username) {
         return Err(refused_credential());
     }
     recorded_login(&account_username, false)?;
@@ -1324,7 +1349,9 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;
             if field_millis(&row, "revokedDate").is_some()
                 || !scope_allows(&row, Some(XMPP_SCOPE))
-                || !owner.is_some_and(|account| text_field(&account, "username").eq_ignore_ascii_case(username.trim()))
+                || !owner.is_some_and(|account| {
+                    super::canonical::same_username(&text_field(&account, "username"), username)
+                })
             {
                 return Err(Error::new(INVALID_LOGIN));
             }
@@ -2248,6 +2275,7 @@ fn finish_login(
     plain: Option<&str>,
     rehash: bool,
     person: bool,
+    address: Address,
 ) -> Result<(), Error> {
     let user_id = text_field(account, "userId");
     let username = text_field(account, "username");
@@ -2260,7 +2288,7 @@ fn finish_login(
     }
     // After the second-factor check, as Java `loginPostPassword`: a code login reaches here through
     // `internal_login_user`, which checks the address too.
-    check_ip_allowed(account, &client_ip())?;
+    check_ip_allowed(account, &client_ip(), address)?;
     let mut fields = Vec::new();
     if rehash && legacy_hash(account) {
         if let Some(plain) = plain {
@@ -2338,12 +2366,24 @@ pub(super) fn client_ip() -> String {
     LOGIN_CLIENT_IP.with(|slot| slot.borrow().clone()).unwrap_or_default()
 }
 
+/// Whether a login must give the client's address for `ipAllowed` ([`check_ip_allowed`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Address {
+    /// A credential's sign-in (a password, a key, an app password, an SSH key, an identity provider): with no address
+    /// an identity held to `ipAllowed` is refused, so a path that binds none fails closed (Sealed-Secrets §3.6).
+    Required,
+    /// A login with no credential and no client (a job, a worker, a run-as, the finish of a second factor whose password
+    /// step checked the address): checked only when an address is given.
+    IfGiven,
+}
+
 /// `ipAllowed` of the account and of every group it is in, `ALL_USERS` included: when any is set, the client address
-/// must match one of them. With no address, as for a login outside a request, nothing is checked. A refusal is the
-/// invalid login error, and the address and the account only in the server's log, so the answer tells the client
-/// neither that its credential was right nor which address the server took for it (SEC-WEB-90).
-fn check_ip_allowed(account: &EntityValue, client_ip: &str) -> Result<(), Error> {
-    if client_ip.is_empty() {
+/// must match one of them. With no address, a credential's sign-in ([`Address::Required`]) is refused when any is set,
+/// and a login with no credential ([`Address::IfGiven`]) is not checked. A refusal is the invalid login error, and the
+/// address and the account only in the server's log, so the answer tells the client neither that its credential was
+/// right nor which address the server took for it (SEC-WEB-90).
+fn check_ip_allowed(account: &EntityValue, client_ip: &str, address: Address) -> Result<(), Error> {
+    if client_ip.is_empty() && address == Address::IfGiven {
         return Ok(());
     }
     let mut allowed = Vec::new();
@@ -2360,7 +2400,17 @@ fn check_ip_allowed(account: &EntityValue, client_ip: &str) -> Result<(), Error>
             allowed.push(pattern);
         }
     }
-    if allowed.is_empty() || allowed.iter().any(|pattern| crate::web::ip_matches(pattern, client_ip)) {
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    if client_ip.is_empty() {
+        tracing::warn!(
+            "Authenticate failed for user {} because it is held to an allowed IP list and the sign-in gave no client IP.",
+            text_field(account, "username")
+        );
+        return Err(Error::new(INVALID_LOGIN));
+    }
+    if allowed.iter().any(|pattern| crate::web::ip_matches(pattern, client_ip)) {
         return Ok(());
     }
     tracing::warn!(
@@ -2528,20 +2578,15 @@ fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The account of a username a client gave, by its canonical form (plans/Sealed-Secrets.md §3.6, S7b): the lookup of
+/// every sign-in, before the lockout count, so `Bob` and `bob` are one account and one count.
 fn find_username(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
-    Ok(facade
-        .find(USER_ACCOUNT)?
-        .eq("username", Value::string(username))
-        .one()?)
+    super::canonical::find_account(facade, username, false)
 }
 
 /// [`find_username`] through the entity cache.
 fn find_username_cached(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
-    Ok(facade
-        .find(USER_ACCOUNT)?
-        .eq("username", Value::string(username))
-        .use_cache(true)
-        .one()?)
+    super::canonical::find_account(facade, username, true)
 }
 
 fn find_user_id(facade: &EntityFacade, user_id: &str) -> Result<Option<EntityValue>, Error> {
@@ -2590,6 +2635,8 @@ fn increment_failed(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     let user_id = user_id.to_string();
     tx.with_reserve(|conn| apply_failed_increment(conn, &statements, &user_id))?;
+    // failed sign-ins of one account, across every path that counts one, for an alert outside the server (§3.12)
+    crate::security_events::note_signin_failure(&user_id);
     Ok(())
 }
 

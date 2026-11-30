@@ -82,6 +82,9 @@ pub(super) static USER: HostClass = HostClass {
             check_counted_code
         ),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
+        method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
+        method!("ec.user", "accountOpen", [Text], None, account_open),
+        method!("ec.user", "canonicalUsername", [Text], None, leaf, canonical_username),
         method!("ec.user", "takeFactorCode", [Text, OptValue], None, take_factor_code),
         method!(
             "ec.user",
@@ -616,6 +619,33 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
 /// ([`crate::user::count_failed_login`]).
+/// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in gate reads it (not
+/// disabled for good, not in a lock window, not past its end date, not a display account, no password change owed),
+/// changing nothing ([`crate::user::account_may_sign_in`]); for a protocol that checks its own credential (XMPP, SIP)
+/// and must read the lock and the end date the core's way (Sealed-Secrets §3.6).
+fn account_may_sign_in(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::account_may_sign_in(call.text_or_empty(0).trim())
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.accountOpen(username)`: whether the account is open now (not disabled for good, not in a lock window, not
+/// past its end date), changing nothing ([`crate::user::account_open`]); for a device that signs in with its own
+/// credential (a SIP phone), which a pending password change or a display account do not stop.
+fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::account_open(call.text_or_empty(0).trim())
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.canonicalUsername(username)`: the username's canonical form, which every sign-in finds the account by
+/// (`crate::user::canonical`, plans/Sealed-Secrets.md §3.6).
+fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(Ret::from(crate::user::canonical::canonical_username(
+        &call.text_or_empty(0),
+    )))
+}
+
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::count_failed_login(&call.text_or_empty(0))
         .map(|()| Ret::Undefined)
@@ -685,40 +715,57 @@ fn random_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
-/// What a server grant's key is derived under (`user::derived_cookie_key`), the purpose after it: a key of its own for
-/// each purpose, which is no session tag and no other derived key, and which no script reads (SEC-PSS-25).
+/// What a server grant's key is derived under, the purpose after it: a key of its own for each purpose, which is no
+/// session tag and no other derived key, and which no script reads (SEC-PSS-25).
 const SERVER_GRANT_LABEL: &str = "moqui.script.serverGrant\n";
 
-/// The key of a server grant for `purpose`, as hex: the HMAC key `files::make_grant` and `check_grant` take.
-fn server_grant_key(purpose: &str) -> Result<String, Error> {
+/// The keys of a server grant for `purpose`, as hex, the signing one first: HKDF of the keyring's `server-grant`
+/// versions for the purpose (plans/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
+/// keys `files::make_grant` and `check_grant` take.
+fn server_grant_keys(purpose: &str) -> Result<Vec<String>, Error> {
     if purpose.trim().is_empty() {
         return Err(Error::new("a server grant needs a purpose"));
     }
-    let key = crate::user::derived_cookie_key(&format!("{SERVER_GRANT_LABEL}{purpose}"))?;
-    Ok(moqui_lib::codec::hex_encode(&key))
+    let keys = crate::user::purpose_keys(
+        crate::seal::keyring::SERVER_GRANT,
+        &format!("{SERVER_GRANT_LABEL}{purpose}"),
+    )?;
+    let signing = moqui_lib::codec::hex_encode(keys.signing_key());
+    let verifying: Vec<String> = keys
+        .verifying()
+        .map(|(_, key)| moqui_lib::codec::hex_encode(key))
+        .filter(|key| *key != signing)
+        .collect();
+    Ok(std::iter::once(signing).chain(verifying).collect())
 }
 
 /// `ec.user.serverGrant(purpose, subject, ttlSeconds)`: a token that [`check_server_grant`] accepts for the same purpose
 /// and subject until `ttlSeconds` (3600; 1 second to 7 days) have passed, `<expiry millis>.<HMAC-SHA256 hex>`, keyed by
-/// the server's own secret (`webapp-list/webapp[webroot]/session-config@cookie-key`, through a key derived for the purpose), so a script can sign a value
-/// it hands a client (a page's nonce) with no key of its own. An error with no purpose or no `webapp-list/webapp[webroot]/session-config@cookie-key`.
+/// the server's own key for the purpose (the keyring's `server-grant` key, or with no keyring one derived from
+/// `webapp-list/webapp[webroot]/session-config@cookie-key`), so a script can sign a value it hands a client (a page's
+/// nonce) with no key of its own. An error with no purpose or no key.
 fn server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let key = server_grant_key(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
+    let keys = server_grant_keys(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
     let ttl_seconds = call.number(2).filter(|seconds| seconds.is_finite()).unwrap_or(3600.0);
     #[allow(clippy::cast_possible_truncation)]
     let ttl = ttl_seconds as i64;
-    super::files::make_grant(&key, &call.text_or_empty(1), ttl)
+    super::files::make_grant(&keys[0], &call.text_or_empty(1), ttl)
         .map(Ret::from)
         .ok_or_else(|| HostError::message("the server grant key is empty"))
 }
 
 /// `ec.user.checkServerGrant(purpose, subject, token)`: whether `token` is a [`server_grant`] of this purpose and
-/// subject that has not expired, compared in constant time; false for a null token, no purpose or no key.
+/// subject that has not expired, under a key version that still verifies, compared in constant time; false for a null
+/// token, no purpose or no key.
 fn check_server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let (Ok(key), Some(token)) = (server_grant_key(&call.text_or_empty(0)), call.opt_text(2)) else {
+    let (Ok(keys), Some(token)) = (server_grant_keys(&call.text_or_empty(0)), call.opt_text(2)) else {
         return Ok(false.into());
     };
-    Ok(super::files::check_grant(&key, &call.text_or_empty(1), &token).into())
+    let subject = call.text_or_empty(1);
+    Ok(keys
+        .iter()
+        .any(|key| super::files::check_grant(key, &subject, &token))
+        .into())
 }
 
 fn totp_secret(_: &mut Call<'_>) -> Result<Ret, HostError> {

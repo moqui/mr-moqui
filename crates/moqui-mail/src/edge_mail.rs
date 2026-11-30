@@ -104,16 +104,38 @@ pub fn bounce_domain() -> String {
 ///
 /// Returns an error when the session cookie key is not set or not usable.
 pub fn bounce_tag(item: &str, scope: &str) -> Result<String, LibError> {
-    let key =
-        moqui_core::user::session::derived_cookie_key(BOUNCE_TAG_LABEL).map_err(|err| LibError::new(err.message()))?;
+    let keys = bounce_keys()?;
+    Ok(tag_under(keys.signing_key(), item, scope))
+}
+
+/// The bounce tag keys: the keyring's `bounce-tag` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// session cookie key.
+fn bounce_keys() -> Result<moqui_core::seal::keyring::SigningKeys, LibError> {
+    moqui_core::user::purpose_keys(moqui_core::seal::keyring::BOUNCE_TAG, BOUNCE_TAG_LABEL)
+        .map_err(|err| LibError::new(err.message()))
+}
+
+fn tag_under(key: &[u8], item: &str, scope: &str) -> String {
     let mac = moqui_lib::sigv4::hmac(
-        &key,
+        key,
         &format!("{}\n{}", item.to_ascii_lowercase(), scope.trim().to_ascii_lowercase()),
     );
-    Ok(mac[..BOUNCE_TAG_BYTES]
+    mac[..BOUNCE_TAG_BYTES]
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect()
+}
+
+/// Whether `tag` is `item`'s tag for `scope` under a bounce key version that still verifies (a bounce of mail sent
+/// before a rotation), compared in constant time.
+pub fn bounce_tag_matches(item: &str, scope: &str, tag: &str) -> bool {
+    let Ok(keys) = bounce_keys() else {
+        return false;
+    };
+    let matched = keys
+        .verifying()
+        .any(|(_, key)| moqui_lib::codec::constant_time_eq(tag_under(key, item, scope).as_bytes(), tag.as_bytes()));
+    matched
 }
 
 /// The VERP envelope sender of `mailOut` item `item` for recipient domain `scope` (empty for every recipient):
@@ -178,10 +200,8 @@ pub struct BounceScope {
 /// Returns an error when the delivery rows cannot be read.
 #[cfg(feature = "imap")]
 pub fn bounce_scope(facade: &EntityFacade, address: &BounceAddress) -> Result<Option<BounceScope>, LibError> {
-    let matches = |scope: &str| {
-        bounce_tag(&address.item, scope)
-            .is_ok_and(|tag| moqui_lib::codec::constant_time_eq(tag.as_bytes(), address.tag.as_bytes()))
-    };
+    // under each bounce key version that still verifies: mail sent before a rotation bounces later
+    let matches = |scope: &str| bounce_tag_matches(&address.item, scope, &address.tag);
     let rows = facade
         .find(super::mx::DELIVERY)?
         .eq("queueItemId", Value::string(&address.item))

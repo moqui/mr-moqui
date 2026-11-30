@@ -14,8 +14,9 @@
 
 //! The machine-access seal (plans/archive/Vault-Instances.md §3.8): an item key an environment may use unattended, sealed by
 //! the crate's AEAD under the server's machine key with the environment, vault and item ids as associated data, so a
-//! row copied to another environment or item does not open. Until Sealed-Secrets S1 the machine key is derived by
-//! HKDF from the field pass (`entity-facade@crypt-pass`) with the label `vault-machine`.
+//! row copied to another environment or item does not open. The server's machine key is its keyring's `vault-machine`
+//! key (Sealed-Secrets S1); with no keyring it is derived by HKDF from the field pass (`entity-facade@crypt-pass`)
+//! with the label `vault-machine`.
 
 use crate::aead;
 use crate::kdf;
@@ -24,7 +25,7 @@ use crate::names::{refs, Names, Purpose};
 use crate::rng::Rng;
 use crate::Error;
 
-/// The machine key from today's field pass, until the keyring's `vault-machine` purpose key (Sealed-Secrets S1).
+/// The machine key from the field pass: a server with no keyring, and rows sealed before it had one.
 pub fn machine_key_from_crypt_pass(crypt_pass: &[u8]) -> Key32 {
     kdf::hkdf_sha256(crypt_pass, b"", b"vault-machine")
 }

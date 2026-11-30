@@ -346,3 +346,85 @@ fn a_pq_expression_alias_is_kept_apart_and_default_display_is_kept() {
     assert_eq!(view.pq_alias("label").unwrap().expression, "itemId + ':' + code");
     assert!(view.pq_alias("code").is_none());
 }
+
+/// An encrypted alias of a view knows the aliases that hold its member's primary key, here the field the member is
+/// joined on, as the alias-all of the other member takes the member's own name (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn an_encrypted_view_alias_finds_its_member_key_through_the_join() {
+    let model = framework_model();
+    let view = model.entity("moqui.test.FooAndSecret").unwrap();
+    let alias = view.alias("secretText").unwrap();
+    assert!(alias.encrypt);
+    assert_eq!(alias.member_entity.as_deref(), Some("moqui.test.TestSecret"));
+    assert_eq!(alias.encrypt_key, ["fooId"]);
+    let unencrypted = view.alias("fooText").unwrap();
+    assert!(unencrypted.encrypt_key.is_empty());
+}
+
+/// A field found by value (`index="blind"`) has a column of its own for its blind index, `<field>Bidx`, and an index on
+/// the field is on that column; a view's alias of the field is given an alias of the column; `index="blind"` on a field
+/// that is not encrypted is refused (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_field_found_by_value_has_a_blind_index_column_and_alias() {
+    let document = MNode::parse_text(
+        "share.xml",
+        r#"<entities>
+            <entity entity-name="Share" package="t" no-update-stamp="true">
+                <field name="shareId" type="id" is-pk="true"/>
+                <field name="token" type="id" encrypt="true" index="blind"/>
+                <index name="SHARE_TOKEN" unique="true"><index-field name="token"/></index>
+            </entity>
+            <view-entity entity-name="ShareView" package="t">
+                <member-entity entity-alias="S" entity-name="t.Share"/>
+                <alias name="shareId" entity-alias="S"/>
+                <alias name="shareToken" entity-alias="S" field="token"/>
+            </view-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&text_conf(), &[document]).unwrap();
+    let share = model.entity("t.Share").unwrap();
+    let index = share.field("tokenBidx").expect("the blind index column");
+    assert!(!index.encrypt && !index.is_pk);
+    assert!(super::is_blind_index_of(share, "tokenBidx"));
+    assert_eq!(share.indexes[0].fields, ["tokenBidx"]);
+    let view = model.entity("t.ShareView").unwrap();
+    let alias = view.alias("shareToken").unwrap();
+    assert!(alias.encrypt && alias.blind_index);
+    assert_eq!(alias.blind_index_alias.as_deref(), Some("shareTokenBidx"));
+    let index_alias = view.alias("shareTokenBidx").unwrap();
+    assert!(index_alias.is_blind_index);
+    assert_eq!(index_alias.field_name(), "tokenBidx");
+
+    let plain = MNode::parse_text(
+        "bad.xml",
+        r#"<entities><entity entity-name="Bad" package="t" no-update-stamp="true">
+            <field name="badId" type="id" is-pk="true"/><field name="code" type="id" index="blind"/>
+        </entity></entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&text_conf(), &[plain]).unwrap();
+    assert!(
+        model.entity("t.Bad").is_err(),
+        "index=blind on a field that is not encrypted is refused"
+    );
+    assert!(
+        model
+            .problems()
+            .join("\n")
+            .contains("has index=\"blind\" but is not encrypt=\"true\""),
+        "{:?}",
+        model.problems()
+    );
+}
+
+fn text_conf() -> MNode {
+    MNode::parse_text(
+        "conf.xml",
+        r#"<database-list>
+            <dictionary-type type="id" java-type="String" default-sql-type="VARCHAR(40)"/>
+            <dictionary-type type="text-medium" java-type="String" default-sql-type="VARCHAR(255)"/>
+        </database-list>"#,
+    )
+    .unwrap()
+}

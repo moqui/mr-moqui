@@ -597,12 +597,7 @@ fn url_token_matches(query: &[(String, String)], name: &str, secret: &str) -> bo
 
 /// Compare without stopping at the first difference, so the time does not show how much of a signature matched.
 fn same_text(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .bytes()
-            .zip(right.bytes())
-            .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
+    moqui_lib::codec::constant_time_eq(left.as_bytes(), right.as_bytes())
 }
 
 /// True the first time `key` is seen on any cluster member within twice the timestamp window: a timestamp up to

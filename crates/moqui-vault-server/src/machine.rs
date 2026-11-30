@@ -20,11 +20,11 @@
 //!   member with the approve role approves in their client as any lease. Once it opens on the member that asked
 //!   ([`complete_grant`]), each item key is sealed under the machine key into a `VaultMachineAccess` row, with a
 //!   `VeMachineGiven` event, and the lease ends.
-//! - The machine key is HKDF of `entity-facade@crypt-pass` with the label `vault-machine` until Sealed-Secrets S1
-//!   ([`machine_key`]); the pass is read through the factory's secret handle, as the entity facade's cipher is made
-//!   (since S4 from `seal.json` when the conf leaves it at `CHANGEME`). Whoever holds that pass and the database opens
-//!   these items, so they are as strong as the server's own keys. After `operator rotate` of the pass, a row sealed
-//!   under the pass before it (now `entity-facade@crypt-pass-old`) still opens and is sealed again under the new one.
+//! - The machine key is the keyring's `vault-machine` key (Sealed-Secrets S1, HKDF of its active version with the
+//!   label `vault-machine`, [`machine_key`]), under the root key like every keyring version. With no keyring (no seal)
+//!   it is HKDF of `entity-facade@crypt-pass` with that label, read through the factory's secret handle. A row sealed
+//!   under an earlier key (a version before a rotation of `vault-machine`, or the field pass before the keyring or
+//!   before its rotation) still opens, and is sealed again under the active key at its next use.
 //!   The column is not an entity `encrypt="true"` field, so no find, cache, export or sync decrypts it; only this code
 //!   opens it.
 //! - An operation of the environment uses it as a lease approved by "machine" ([`machine_lease`]). The environment is
@@ -70,20 +70,51 @@ const GRANT: &str = "machine-access";
 const CRYPT_PASS: &str = "entity-facade@crypt-pass";
 const CRYPT_PASS_OLD: &str = "entity-facade@crypt-pass-old";
 
-/// The server's machine key: HKDF of the field pass, read through the factory's secret handle as the entity facade's
-/// cipher is made from it, until the keyring's `vault-machine` purpose key (Sealed-Secrets S1).
+/// The label of the machine key under a `vault-machine` version of the keyring, and of the key from the field pass
+/// before the keyring.
+const MACHINE_LABEL: &str = "vault-machine";
+
+/// The server's machine key, to seal under: the keyring's active `vault-machine` version (plans/Sealed-Secrets.md S1),
+/// else, with no keyring (no seal), HKDF of the field pass, read through the factory's secret handle as the entity
+/// facade's cipher is made from it.
 pub(crate) fn machine_key() -> Result<Key32, LibError> {
+    if let Some(keys) = moqui_core::seal::keyring::sealing_keys(moqui_core::seal::keyring::VAULT_MACHINE, MACHINE_LABEL)
+        .map_err(|err| {
+            fail(format!(
+                "Machine access: the keyring's vault-machine key: {}",
+                err.message()
+            ))
+        })?
+    {
+        return keys
+            .into_iter()
+            .next()
+            .map(|(_, key)| key)
+            .ok_or_else(|| fail("Machine access: the keyring gave no vault-machine key"));
+    }
     let pass = crate::common::server_secret(CRYPT_PASS)?.ok_or_else(|| {
         fail("Machine access needs entity-facade@crypt-pass, which the first start generates into the seal's store")
     })?;
     Ok(moqui_vault::machine::machine_key_from_crypt_pass(pass.as_bytes()))
 }
 
-/// The machine key of the field pass before the last rotation, when there is one.
-fn old_machine_key() -> Option<Key32> {
-    let pass = crate::common::server_secret(CRYPT_PASS_OLD).ok().flatten()?;
-    // the shipped default of crypt-pass-old is the public default pass, which never sealed a row
-    Some(moqui_vault::machine::machine_key_from_crypt_pass(pass.as_bytes()))
+/// The machine keys a row sealed before may be under, newest first: the keyring's versions that still decrypt after
+/// the active one, then the keys of the field pass and of the pass before its rotation (rows sealed before the
+/// keyring, or before a rotation of the pass).
+fn earlier_machine_keys() -> Vec<Key32> {
+    let mut out = Vec::new();
+    match moqui_core::seal::keyring::sealing_keys(moqui_core::seal::keyring::VAULT_MACHINE, MACHINE_LABEL) {
+        Ok(Some(keys)) => out.extend(keys.into_iter().skip(1).map(|(_, key)| key)),
+        Ok(None) => {}
+        Err(err) => tracing::error!("Machine access: the keyring's earlier vault-machine keys: {err}"),
+    }
+    for selector in [CRYPT_PASS, CRYPT_PASS_OLD] {
+        // the shipped default of crypt-pass-old is the public default pass, which never sealed a row
+        if let Ok(Some(pass)) = crate::common::server_secret(selector) {
+            out.push(moqui_vault::machine::machine_key_from_crypt_pass(pass.as_bytes()));
+        }
+    }
+    out
 }
 
 /// Asks for a grant's lease: the items an environment's operations need, by binding, approved as any lease. Its
@@ -233,12 +264,13 @@ pub fn machine_lease(
         match moqui_vault::machine::open(&machine_key, environment_id, vault_id, &item.item_id, &sealed) {
             Ok(key) => Ok(key),
             Err(err) => {
-                // sealed under the field pass before its rotation: opened with it and sealed again under the new one
-                let Some(old) = old_machine_key() else {
+                // sealed under an earlier key (a keyring version before the rotation, or the field pass before the
+                // keyring or its rotation): opened with it and sealed again under the active one
+                let Some(key) = earlier_machine_keys().iter().find_map(|old| {
+                    moqui_vault::machine::open(old, environment_id, vault_id, &item.item_id, &sealed).ok()
+                }) else {
                     return Err(refused(err));
                 };
-                let key = moqui_vault::machine::open(&old, environment_id, vault_id, &item.item_id, &sealed)
-                    .map_err(|_| refused(err))?;
                 let resealed =
                     moqui_vault::machine::seal(&machine_key, environment_id, vault_id, &item.item_id, &key, &mut OsRng);
                 let mut row = row.clone();

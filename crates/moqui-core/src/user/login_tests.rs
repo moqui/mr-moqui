@@ -1451,6 +1451,39 @@ fn ip_allowed_on_the_account_or_a_group_refuses_another_client_ip() {
     session::reset_session();
 }
 
+/// Sealed-Secrets §3.6 "fails closed": a credential's sign-in that gives no client address (a password, a login key, an
+/// SSH key) is refused for an account held to `ipAllowed`, where it was taken unchecked before; a job's or a run-as login,
+/// which has no client, is not; an account with no `ipAllowed` signs in with no address as before.
+#[test]
+fn a_credential_sign_in_with_no_address_is_refused_for_an_account_held_to_ip_allowed() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "held", "Secret1!", |value| {
+        value.set("ipAllowed", Value::string("10.1.*.*"));
+    });
+    create_user(&facade, "free", "Secret1!", |_| {});
+    assert_eq!(login_user("held", "Secret1!").unwrap_err().to_string(), INVALID_LOGIN);
+    assert!(session::current_username().unwrap().is_none());
+    assert!(login_ssh_key_user("held", "").is_err());
+    assert!(session::current_username().unwrap().is_none());
+    // a job's login as the user has no client: not checked
+    internal_login_user("held").unwrap();
+    let key = get_login_key(None).unwrap();
+    logout_local().unwrap();
+    assert!(
+        login_user_key(&key).is_err(),
+        "a key with no address is refused for the held account"
+    );
+    assert!(session::current_username().unwrap().is_none());
+    with_client_ip("10.1.2.3", || login_user_key(&key)).unwrap();
+    assert_eq!(session::current_username().unwrap().as_deref(), Some("held"));
+    logout_local().unwrap();
+    login_user("free", "Secret1!").unwrap();
+    assert_eq!(session::current_username().unwrap().as_deref(), Some("free"));
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn an_api_key_logs_in_until_it_is_revoked_or_expires() {
     let (ctx, facade) = open_ctx();

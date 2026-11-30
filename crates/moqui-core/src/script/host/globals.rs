@@ -79,7 +79,8 @@ const GLOBALS_JS: &str = concat!(
         hidden.__moquiTrace(op, path, names, values === undefined ? undefined : values.map(traceBound));
     };
     global.System = { getProperty: hidden.getProperty, isPropertySet: hidden.isPropertySet,
-        propertyMatches: hidden.propertyMatches, secretCodeHash: hidden.secretCodeHash };
+        propertyMatches: hidden.propertyMatches, secretEquals: hidden.secretEquals,
+        secretCodeHash: hidden.secretCodeHash };
     const web = helpers.WebUtilities, string = helpers.StringUtilities, collection = helpers.CollectionUtilities;
     for (const name of ["encodeHtml", "encodeHtmlJsSafe", "fieldValuesEncodeHtmlJsSafe", "ipMatches",
         "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem"]) web[name] = hidden[name];
@@ -104,7 +105,9 @@ const GLOBALS_JS: &str = concat!(
         redeemDeviceCode: hidden.redeemDeviceCode,
         displayAccountRefusal: hidden.displayAccountRefusal,
         currentDevice: hidden.currentDevice,
-        seedLoadRunning: hidden.seedLoadRunning
+        seedLoadRunning: hidden.seedLoadRunning,
+        assertUsernameFree: hidden.assertUsernameFree,
+        noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
     collection.getMapArrayListValues = hidden.getMapArrayListValues;
@@ -236,6 +239,14 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             leaf,
             property_matches
+        ),
+        method!(
+            "System",
+            "secretEquals",
+            [OptNullableText, OptNullableText],
+            None,
+            leaf,
+            secret_equals
         ),
         method!(
             "System",
@@ -559,6 +570,20 @@ pub(crate) static SHIM: Shim = Shim {
             display_account_refusal
         ),
         method!("UserSecurityChecks", "currentDevice", [], None, current_device),
+        method!(
+            "UserSecurityChecks",
+            "noteSecurityEvent",
+            [OptValue, OptValue],
+            None,
+            note_security_event
+        ),
+        method!(
+            "UserSecurityChecks",
+            "assertUsernameFree",
+            [OptValue, OptValue],
+            None,
+            assert_username_free
+        ),
     ]],
 };
 
@@ -728,6 +753,35 @@ fn display_account_refusal(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(refusal.map_or(Value::Null, Value::String)))
 }
 
+/// `UserSecurityChecks.assertUsernameFree(username, userId)`, `Security.eecas.xml`'s check before a write of an
+/// account's username: the username's canonical form to store, or null for a name that collides during a seed or
+/// install load (`crate::user::canonical::claim`). A name whose form another account has throws, so the write fails.
+fn assert_username_free(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let username = id_text(call, 0);
+    let form = crate::user::canonical::claim(&super::entity_facade()?, &id_text(call, 1), &username)
+        .map_err(|err| HostError::Message(err.message().to_string()))?;
+    Ok(Ret::from(form.map_or(Value::Null, Value::String)))
+}
+
+/// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
+/// (`crate::security_events`, plans/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
+/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let event = id_text(call, 0);
+    if ![
+        crate::security_events::REVOKE_ALL,
+        crate::security_events::PRIVILEGED_MEMBER,
+    ]
+    .contains(&event.as_str())
+    {
+        return Err(HostError::Message(format!(
+            "{event} is not a security event a script records"
+        )));
+    }
+    crate::security_events::note(&event, &id_text(call, 1));
+    Ok(Ret::Undefined)
+}
+
 /// `UserSecurityChecks.currentDevice()`: `{deviceId, routeGroupId}` when the request under way is a shared device's,
 /// else null.
 fn current_device(_call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -889,14 +943,32 @@ fn is_property_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// when the value is the `CHANGEME` placeholder or ends with it, which is unset as `isConfValueSet` reads it
 /// (SEC-PSA-81: a PASS client left with the conf's placeholder is no client). The value is not returned.
 fn property_matches(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    use sha2::Digest as _;
     // a conf attribute by its selector (a PASS client's secret), else a property
     let value = crate::context::conf_env::setting_or_property(&call.text_or_empty(0));
     let given = call.opt_text(1).unwrap_or_default();
     if value.trim().is_empty() || value.trim().ends_with("CHANGEME") || given.is_empty() {
         return Ok(false.into());
     }
-    Ok((sha2::Sha256::digest(value.as_bytes()) == sha2::Sha256::digest(given.as_bytes())).into())
+    Ok(digests_equal(value.as_bytes(), given.as_bytes()).into())
+}
+
+/// Whether two texts are equal, compared as SHA-256 digests in constant time, so neither the time nor a short-cut on
+/// the first different byte tells a caller how much of a secret matched (Sealed-Secrets §3.6).
+fn digests_equal(left: &[u8], right: &[u8]) -> bool {
+    use sha2::Digest as _;
+    use subtle::ConstantTimeEq as _;
+    sha2::Sha256::digest(left).ct_eq(&sha2::Sha256::digest(right)).into()
+}
+
+/// `System.secretEquals(given, expected)`: whether two texts are equal, compared in constant time by digest; false when
+/// either is null or empty. For a script that checks a secret, a digest or a MAC it holds itself (a SIP digest
+/// response, a token's hash), since a `===` on one stops at the first byte that differs (Sealed-Secrets §3.6).
+fn secret_equals(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (given, expected) = (call.text_or_empty(0), call.text_or_empty(1));
+    if given.is_empty() || expected.is_empty() {
+        return Ok(false.into());
+    }
+    Ok(digests_equal(given.as_bytes(), expected.as_bytes()).into())
 }
 
 /// The secret properties [`secret_code_hash`] keys a digest with: the XMPP upload secret, which `get#AttachmentUrls`

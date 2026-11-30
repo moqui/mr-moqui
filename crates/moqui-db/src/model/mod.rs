@@ -51,6 +51,8 @@ pub struct FieldDefinition {
     pub java_type: String,
     pub is_pk: bool,
     pub encrypt: bool,
+    /// `index="blind"` on an encrypted field: it is found by value (plans/Sealed-Secrets.md §3.2, Blind index).
+    pub blind_index: bool,
     /// `ai-opt-out`: the field's text reaches no model tool (Assist's data reads, `propose#AiFieldValue`, an
     /// approval's record; design-people PE-21).
     pub ai_opt_out: bool,
@@ -247,6 +249,8 @@ impl EntityDefinition {
                 field_type: alias.field_type.clone(),
                 is_pk: alias.is_pk,
                 encrypt: alias.encrypt,
+                blind_index: alias.blind_index,
+                is_blind_index: alias.is_blind_index,
                 ai_opt_out: alias.ai_opt_out,
                 enable_localization: alias.enable_localization,
             })
@@ -255,6 +259,8 @@ impl EntityDefinition {
                 field_type: Some(field.field_type.clone()),
                 is_pk: field.is_pk,
                 encrypt: field.encrypt,
+                blind_index: field.blind_index,
+                is_blind_index: is_blind_index_of(self, name),
                 ai_opt_out: field.ai_opt_out,
                 enable_localization: field.enable_localization,
             })
@@ -873,6 +879,7 @@ fn parse_entity(
             ..FieldDefinition::default()
         });
     }
+    add_blind_index_columns(&mut fields, &full_name, &dictionary_names, legacy_names, node)?;
     for field in &mut fields {
         field.java_type = java_of(&field.field_type);
     }
@@ -881,11 +888,19 @@ fn parse_entity(
         .iter()
         .map(parse_relationship)
         .collect::<Result<Vec<_>, _>>()?;
-    let indexes = node
+    let mut indexes = node
         .children_named("index")
         .iter()
         .map(parse_index)
         .collect::<Result<Vec<_>, _>>()?;
+    // an index on a field found by value is on its blind index column: its own values are random (§3.2)
+    for index in &mut indexes {
+        for name in &mut index.fields {
+            if fields.iter().any(|field| field.blind_index && field.name == *name) {
+                *name = blind_index_name(name);
+            }
+        }
+    }
     let masters = node
         .children_named("master")
         .iter()
@@ -958,6 +973,81 @@ fn parse_entity(
     })
 }
 
+/// The name of the column that holds the blind index of the field `field` (plans/Sealed-Secrets.md §3.2, Blind index):
+/// `<field>Bidx`.
+#[must_use]
+pub fn blind_index_name(field: &str) -> String {
+    format!("{field}{BLIND_INDEX_SUFFIX}")
+}
+
+/// The suffix of a blind index column's name ([`blind_index_name`]).
+pub const BLIND_INDEX_SUFFIX: &str = "Bidx";
+
+/// The dictionary type of a blind index column: `<keyId>:` and a base64url HMAC-SHA256, under 64 characters.
+const BLIND_INDEX_TYPE: &str = "text-medium";
+
+/// For each encrypted field marked `index="blind"`, a column of its own, `<field>Bidx`, that holds the blind index a
+/// find by value compares (plans/Sealed-Secrets.md §3.2). The entity facade fills it on each write and leaves it out of
+/// every value it reads. `index="blind"` on a field that is not encrypted is an error, as nothing would be found by it.
+fn add_blind_index_columns(
+    fields: &mut Vec<FieldDefinition>,
+    full_name: &str,
+    dictionary_names: &HashSet<&str>,
+    legacy_names: bool,
+    node: &MNode,
+) -> Result<(), Error> {
+    let blind: Vec<String> = fields
+        .iter()
+        .filter(|field| field.blind_index)
+        .map(|field| field.name.clone())
+        .collect();
+    for name in blind {
+        let field = fields
+            .iter()
+            .find(|field| field.name == name)
+            .cloned()
+            .unwrap_or_default();
+        if !field.encrypt {
+            return Err(located(
+                node,
+                format!("field {name} of entity {full_name} has index=\"blind\" but is not encrypt=\"true\""),
+            ));
+        }
+        if !dictionary_names.contains(BLIND_INDEX_TYPE) {
+            return Err(located(
+                node,
+                format!("entity {full_name} needs dictionary type {BLIND_INDEX_TYPE} for the blind index of {name}"),
+            ));
+        }
+        let index_name = blind_index_name(&name);
+        if fields.iter().any(|field| field.name == index_name) {
+            return Err(located(
+                node,
+                format!("entity {full_name} has a field {index_name}, the name of the blind index of {name}"),
+            ));
+        }
+        fields.push(FieldDefinition {
+            column_name: default_sql_name(&index_name, legacy_names),
+            name: index_name,
+            field_type: BLIND_INDEX_TYPE.to_string(),
+            create_only: field.create_only,
+            ..FieldDefinition::default()
+        });
+    }
+    Ok(())
+}
+
+/// Whether `name` is the blind index column of a field of `entity` ([`blind_index_name`]).
+#[must_use]
+pub fn is_blind_index_of(entity: &EntityDefinition, name: &str) -> bool {
+    name.strip_suffix(BLIND_INDEX_SUFFIX).is_some_and(|field| {
+        entity
+            .fields
+            .iter()
+            .any(|candidate| candidate.blind_index && candidate.name == field)
+    })
+}
+
 fn parse_fields(
     node: &MNode,
     entity_create_only: bool,
@@ -982,6 +1072,7 @@ fn parse_fields(
             java_type: String::new(),
             is_pk: is_true(&child, "is-pk"),
             encrypt: is_true(&child, "encrypt"),
+            blind_index: child.attribute_is("index", "blind"),
             ai_opt_out: is_true(&child, "ai-opt-out"),
             enable_audit_log: optional_attr(&child, "enable-audit-log").or_else(|| entity_audit.map(str::to_string)),
             enable_localization: is_true(&child, "enable-localization"),

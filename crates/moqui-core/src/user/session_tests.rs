@@ -242,25 +242,87 @@ fn a_bad_mac_is_an_unknown_session() {
 /// with a key derived from it (`derived_cookie_key`). A derived key differs by label and is never the session MAC.
 ///
 /// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
+/// With no keyring (no seal), the conf's cookie key signs: a cookie is `{id}.{mac}` and a derived key is HMAC of its
+/// label under the cookie key, so it is no session tag.
 #[test]
-fn known_gap_a_new_session_cookie_key_ends_every_session_cookie() {
+fn with_no_keyring_the_conf_cookie_key_signs_and_derives() {
     let _lock = cookie_tests_lock();
     let _key = KeyGuard::install();
     let id = "cd".repeat(SESSION_ID_BYTES);
     let header = format_session_cookie(&id, false).unwrap();
     let value = cookie_value(&header).to_string();
+    assert_eq!(value.matches('.').count(), 1, "no key id with no keyring: {value}");
     assert_eq!(verify_session_cookie(&value).unwrap().as_deref(), Some(id.as_str()));
     let handle = derived_cookie_key("handle").unwrap();
     assert_ne!(handle, derived_cookie_key("mcp").unwrap());
     let (_, tag) = value.split_once('.').unwrap();
     assert_ne!(URL_SAFE_NO_PAD.decode(tag).unwrap(), handle);
+}
 
-    moqui_lib::env::set_property(
-        "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
-        STANDARD.encode([7_u8; 32]),
-    );
-    assert!(verify_session_cookie(&value).unwrap().is_none());
-    assert_ne!(derived_cookie_key("handle").unwrap(), handle);
+/// A scratch runtime's keeper, unsealed under the dev seal, and an in-memory database: a keyring for a test.
+fn test_ring(label: &str) -> (Arc<crate::seal::Keeper>, EntityFacade, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("moqui-session-ring-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = crate::seal::Keeper::open(
+        &crate::seal::file::path_in(&dir),
+        crate::seal::SealConf::with_purpose("dev"),
+    )
+    .unwrap();
+    keeper.start(crate::seal::Mode::Unattended).unwrap();
+    (Arc::new(keeper), crate::testing::open(), dir)
+}
+
+/// A rotation of the session key (plans/Sealed-Secrets.md S2) keeps every session: a cookie names the generation of
+/// the key that signed it, one signed by the previous version is accepted until that version's lifetime ends, also
+/// after two rotations in a row, and an emergency rotation refuses it at once. Before S2 a new cookie key ended every
+/// session (the gap this test pinned).
+#[test]
+fn a_rotated_session_key_keeps_every_session_cookie_until_an_emergency() {
+    let _lock = cookie_tests_lock();
+    let _key = KeyGuard::install();
+    let (keeper, facade, dir) = test_ring("rotate");
+    let id = "ce".repeat(SESSION_ID_BYTES);
+    crate::seal::keyring::with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+        let first = cookie_value(&format_session_cookie(&id, false).unwrap()).to_string();
+        assert!(first.contains(".1."), "{first}");
+        assert_eq!(verify_session_cookie(&first).unwrap().as_deref(), Some(id.as_str()));
+
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::SESSION, false).unwrap();
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::SESSION, false).unwrap();
+        let third = cookie_value(&format_session_cookie(&id, false).unwrap()).to_string();
+        assert!(third.contains(".3."), "{third}");
+        assert_eq!(verify_session_cookie(&first).unwrap().as_deref(), Some(id.as_str()));
+        assert_eq!(verify_session_cookie(&third).unwrap().as_deref(), Some(id.as_str()));
+        // a cookie that names another generation than the one that signed it is no session
+        assert!(verify_session_cookie(&first.replace(".1.", ".3.")).unwrap().is_none());
+
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::SESSION, true).unwrap();
+        assert!(verify_session_cookie(&first).unwrap().is_none());
+        assert!(verify_session_cookie(&third).unwrap().is_none());
+        let fourth = cookie_value(&format_session_cookie(&id, false).unwrap()).to_string();
+        assert_eq!(verify_session_cookie(&fourth).unwrap().as_deref(), Some(id.as_str()));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A cookie from before the keyring has no key id: it is checked under the conf's cookie key while the keyring's first
+/// `session` version verifies, and not after an emergency rotation.
+#[test]
+fn a_session_cookie_with_no_key_id_is_read_under_the_conf_key() {
+    let _lock = cookie_tests_lock();
+    let _key = KeyGuard::install();
+    let id = "cf".repeat(SESSION_ID_BYTES);
+    let before = cookie_value(&format_session_cookie(&id, false).unwrap()).to_string();
+    let (keeper, facade, dir) = test_ring("legacy");
+    crate::seal::keyring::with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+        assert_eq!(verify_session_cookie(&before).unwrap().as_deref(), Some(id.as_str()));
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::SESSION, false).unwrap();
+        assert_eq!(verify_session_cookie(&before).unwrap().as_deref(), Some(id.as_str()));
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::SESSION, true).unwrap();
+        assert!(verify_session_cookie(&before).unwrap().is_none());
+    });
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A visit records the request that starts it, as Java's; a user ends another session of theirs by its visit (its

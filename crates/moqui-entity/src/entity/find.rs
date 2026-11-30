@@ -695,6 +695,9 @@ impl EntityFind {
             return count_of(&rows);
         }
         let condition = self.combined();
+        if self.blind_checked(condition.as_ref())? {
+            return self.count_checked();
+        }
         let lookup = self.lookup(condition.as_ref());
         let bypass = self.bypasses_cache();
         // A distinct or having count of rows the frame holds goes to the database once they are written there; any other
@@ -728,6 +731,37 @@ impl EntityFind {
             }
         }
         Ok(count)
+    }
+
+    /// Whether `condition` compares a field found by value through its blind index in a way every row must meet, so
+    /// a row's decrypted value is checked against it ([`field_rw::BlindCheck`]).
+    fn blind_checked(&self, condition: Option<&Condition>) -> Result<bool, Error> {
+        if condition.is_none() {
+            return Ok(false);
+        }
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            if !field_rw::has_encrypted_name(entity) {
+                return Ok(false);
+            }
+            let (_, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.cloned())?;
+            Ok(!checks.is_empty())
+        })
+    }
+
+    /// A count by a blind index's value counts the rows a list answers, so a row whose decrypted value is not the one
+    /// asked for (an index a writer of the database copied from another row) is not counted, as the list leaves it
+    /// out (plans/Sealed-Secrets.md §3.2). Such a count reads the rows; a lookup by value finds few. A distinct count
+    /// of selected fields is refused, as a distinct find that reads an encrypted field is.
+    fn count_checked(&self) -> Result<i64, Error> {
+        let mut rows = self.clone();
+        rows.limit = None;
+        rows.offset = None;
+        rows.order.clear();
+        if !rows.distinct {
+            rows.select_fields.clear();
+        }
+        let count = rows.list()?.len();
+        Ok(i64::try_from(count).unwrap_or(i64::MAX))
     }
 
     /// A view the sim changed is read from the sim schema, once this copies the member rows the read needs there; see
@@ -823,6 +857,7 @@ impl EntityFind {
             self.facade,
             self.entity_name,
             plan.columns,
+            (plan.hidden, plan.checks),
             StreamTx {
                 tx: plan.tx,
                 token,
@@ -919,7 +954,16 @@ impl EntityFind {
         let shadows = cache::read_shadows(&self.facade, &self.entity_name, condition.as_ref(), aggregate)?;
         self.facade
             .with_read_group(&self.entity_name, use_clone, |entity, dialect, model, tx| {
-                let condition = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
+                let (condition, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
+                // an encrypted field has a random nonce, so an order or a group by it means nothing (§3.2)
+                if let Some(entry) = self.order.iter().find(|entry| {
+                    entry.field.entity_alias.is_none() && field_rw::is_encrypted_name(entity, &entry.field.name)
+                }) {
+                    return Err(Error::new(format!(
+                        "field {} of {} is encrypted, and a find cannot order by it (plans/Sealed-Secrets.md §3.2)",
+                        entry.field.name, entity.full_name
+                    )));
+                }
                 // Java's `selectField` skips a name that is not a field of the entity.
                 let select_fields: Vec<String> = self
                     .select_fields
@@ -933,6 +977,38 @@ impl EntityFind {
                     })
                     .cloned()
                     .collect();
+                // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
+                // drops again after the decrypt (plans/Sealed-Secrets.md §3.2). A distinct or aggregate find would
+                // count rows apart by that key, so it cannot read an encrypted field.
+                // A field a blind check compares on the row is read too, when the find selects fields without it.
+                let mut checked: Vec<String> = Vec::new();
+                if !count_only && !select_fields.is_empty() {
+                    for check in &checks {
+                        if !select_fields.contains(&check.name) && !checked.contains(&check.name) {
+                            checked.push(check.name.clone());
+                        }
+                    }
+                }
+                let hidden = if count_only {
+                    Vec::new()
+                } else {
+                    let with_checked: Vec<String> = select_fields.iter().chain(checked.iter()).cloned().collect();
+                    checked
+                        .iter()
+                        .cloned()
+                        .chain(field_rw::key_names_for(entity, &with_checked))
+                        .collect::<Vec<_>>()
+                };
+                let reads_encrypted = !hidden.is_empty()
+                    || (select_fields.is_empty() && field_rw::has_encrypted_name(entity));
+                if reads_encrypted && (self.distinct || having.is_some() || has_aggregate(entity)) {
+                    return Err(Error::new(format!(
+                        "a distinct or aggregate find of {} cannot read an encrypted field (plans/Sealed-Secrets.md §3.2): \
+                         select the fields it groups by",
+                        entity.full_name
+                    )));
+                }
+                let select_fields: Vec<String> = select_fields.into_iter().chain(hidden.iter().cloned()).collect();
                 let options = SelectOptions {
                     distinct: self.distinct,
                     lock: self.lock,
@@ -999,6 +1075,8 @@ impl EntityFind {
                         sql: statement.sql,
                         params: statement.params,
                         columns: Arc::clone(&shape.columns),
+                        hidden: Vec::new(),
+                        checks,
                         tx: tx.clone(),
                     });
                 } else {
@@ -1020,6 +1098,8 @@ impl EntityFind {
                     sql: statement.sql,
                     params: statement.params,
                     columns: columns.into(),
+                    hidden,
+                    checks,
                     tx: tx.clone(),
                 })
             })
@@ -1032,8 +1112,17 @@ impl EntityFind {
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
-                let adjusted = field_rw::decrypt_stored(&facade, entity, mapped)?;
-                values.push(EntityValue::from_fields(Arc::clone(&name), adjusted));
+                // a `v2` value stays as stored until its field is read (plans/Sealed-Secrets.md §3.5)
+                let (stored, sealed) = field_rw::seal_read(&facade, entity, mapped)?;
+                if !plan
+                    .checks
+                    .iter()
+                    .all(|check| check.holds_sealed(&facade, &entity.full_name, &stored, &sealed))
+                {
+                    blind_mismatch(entity);
+                    continue;
+                }
+                values.push(sealed_value(&facade, &name, stored, sealed, &plan.hidden));
             }
             Ok(values)
         })
@@ -1205,7 +1294,46 @@ struct ReadPlan {
     params: Vec<Value>,
     /// Field name and Java type of each column, shared by the finds of an entity that read every field.
     columns: Arc<[(Arc<str>, String)]>,
+    /// Columns read only to decrypt an encrypted field selected (its primary key), dropped from each row after.
+    hidden: Vec<String>,
+    /// The values a row found by a blind index must hold ([`field_rw::BlindCheck`]).
+    checks: Vec<field_rw::BlindCheck>,
     tx: TransactionManager,
+}
+
+/// A row a blind index found whose decrypted value is not the one asked for: a database writer copied an index from
+/// another row, or two values share an HMAC. The find leaves it out.
+fn blind_mismatch(entity: &moqui_db::model::EntityDefinition) {
+    tracing::error!(
+        "a row of {} found by a blind index does not hold the value asked for; left out (plans/Sealed-Secrets.md §3.2)",
+        entity.full_name
+    );
+}
+
+/// A row a find read as the value it answers: without the columns it read only to decrypt or check, each `v2` value
+/// left as stored ([`field_rw::seal_read`]) and opened when its field is read.
+fn sealed_value(
+    facade: &EntityFacade,
+    name: &Arc<str>,
+    stored: super::value::FieldMap,
+    mut sealed: Vec<field_rw::SealedRead>,
+    hidden: &[String],
+) -> EntityValue {
+    sealed.retain(|read| !hidden.iter().any(|column| *column == *read.name));
+    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden)).with_sealed(facade, sealed)
+}
+
+/// `values` without the columns a find read only to decrypt ([`ReadPlan::hidden`]).
+fn drop_hidden(mut values: super::value::FieldMap, hidden: &[String]) -> super::value::FieldMap {
+    for name in hidden {
+        values.remove(name.as_str());
+    }
+    values
+}
+
+/// Whether a view has an aggregate alias, whose find groups by every other column it reads.
+fn has_aggregate(entity: &moqui_db::model::EntityDefinition) -> bool {
+    entity.is_view && entity.aliases.iter().any(moqui_db::model::FieldAlias::aggregates)
 }
 
 /// Java's `EntityListIterator`: a cursor over a find's rows, read from the database as it moves. `next_value` moves
@@ -1223,6 +1351,10 @@ pub struct EntityListIterator {
     facade: EntityFacade,
     entity_name: String,
     columns: Arc<[(Arc<str>, String)]>,
+    /// See [`ReadPlan::hidden`].
+    hidden: Vec<String>,
+    /// See [`ReadPlan::checks`].
+    checks: Vec<field_rw::BlindCheck>,
     tx: Option<StreamTx>,
     open: bool,
     /// In memory: every row.
@@ -1246,6 +1378,7 @@ impl EntityListIterator {
         facade: EntityFacade,
         entity_name: String,
         columns: Arc<[(Arc<str>, String)]>,
+        (hidden, checks): (Vec<String>, Vec<field_rw::BlindCheck>),
         tx: StreamTx,
         scrollable: bool,
     ) -> Self {
@@ -1254,6 +1387,8 @@ impl EntityListIterator {
             facade,
             entity_name,
             columns,
+            hidden,
+            checks,
             tx: Some(tx),
             open: true,
             memory: None,
@@ -1279,6 +1414,8 @@ impl EntityListIterator {
             facade,
             entity_name,
             columns: Arc::new([]),
+            hidden: Vec::new(),
+            checks: Vec::new(),
             tx: None,
             open: false,
             memory: Some(list.into_values()),
@@ -1538,25 +1675,35 @@ impl EntityListIterator {
                 self.entity_name
             )));
         }
-        let row = tx.with_connection(|conn| conn.next_row())?;
-        match row {
-            Some(row) => {
-                self.consumed += 1;
-                let mapped = map_row(&self.columns, row);
-                let facade = self.facade.clone();
-                let hook = facade.clone();
-                let adjusted = facade.with_entity(&self.entity_name, |entity, _, _| {
-                    field_rw::after_read(&hook, entity, mapped)
-                })?;
-                Ok(Some(EntityValue::from_fields(
-                    Arc::from(self.entity_name.as_str()),
-                    adjusted,
-                )))
-            }
-            None => {
+        loop {
+            let row = tx.with_connection(|conn| conn.next_row())?;
+            let Some(row) = row else {
                 self.close()?;
-                Ok(None)
-            }
+                return Ok(None);
+            };
+            let mapped = map_row(&self.columns, row);
+            let facade = self.facade.clone();
+            let hook = facade.clone();
+            let checks = &self.checks;
+            let read = facade.with_entity(&self.entity_name, |entity, _, _| {
+                let (stored, sealed) = field_rw::seal_read(&hook, entity, mapped)?;
+                if checks
+                    .iter()
+                    .all(|check| check.holds_sealed(&hook, &entity.full_name, &stored, &sealed))
+                {
+                    Ok(Some((stored, sealed)))
+                } else {
+                    blind_mismatch(entity);
+                    Ok(None)
+                }
+            })?;
+            // a row left out is not counted: the iterator's index is of the rows it answers
+            let Some((stored, sealed)) = read else {
+                continue;
+            };
+            self.consumed += 1;
+            let name: Arc<str> = Arc::from(self.entity_name.as_str());
+            return Ok(Some(sealed_value(&self.facade, &name, stored, sealed, &self.hidden)));
         }
     }
 

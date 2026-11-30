@@ -30,7 +30,7 @@ use crate::entity::{EntityFacade, EntityValue};
 
 const DEFAULT_PRIVILEGED_GROUPS: &str = "ADMIN,ADMIN_ADV,SYSMSG_RECEIVE";
 const DEFAULT_SEALED_PERMISSIONS: &str =
-    "GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin";
+    "GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin";
 
 /// How many times `UserSecurityChecks` ran on this thread, for a load report to show the ECAs fired.
 pub fn security_checks_run() -> u64 {
@@ -67,13 +67,18 @@ pub(crate) fn assert_privileged_group_membership(facade: &EntityFacade, user_gro
     if user_group_id.is_empty() {
         return Ok(());
     }
-    if authz_disabled() {
-        return Ok(());
-    }
     if !privileged_groups().contains(user_group_id) {
         return Ok(());
     }
-    if without_authz(|| user_in_group(facade, user_group_id))? {
+    if authz_disabled() || without_authz(|| user_in_group(facade, user_group_id))? {
+        // a member of a privileged group added, changed or ended: an alert outside the server (Sealed-Secrets §3.12),
+        // not for a seed or install load's own rows
+        if !crate::entity::load_feed::seed_load_running() {
+            crate::security_events::note(
+                crate::security_events::PRIVILEGED_MEMBER,
+                &format!("a membership of the privileged group {user_group_id} is written"),
+            );
+        }
         return Ok(());
     }
     Err(crate::context::Error::of_kind(
@@ -301,6 +306,70 @@ fn require_document_script(facade: &EntityFacade, what: &str) -> Result<(), Erro
 /// mark a group and to answer a refusal with its reason before the EECA refuses the write.
 pub(crate) fn privileged_groups() -> BTreeSet<String> {
     conf_ids("privileged-groups", "privileged-group", DEFAULT_PRIVILEGED_GROUPS)
+}
+
+/// The effective privileged groups of `factory`'s conf, as [`privileged_groups`] reads the current context's: for code
+/// with a factory and no context entered (the operator socket's surface report).
+pub(crate) fn privileged_groups_of(factory: &crate::context::ExecutionContextFactory) -> BTreeSet<String> {
+    join_ids(
+        factory.user_facade_attr("authz", "privileged-groups").as_deref(),
+        DEFAULT_PRIVILEGED_GROUPS,
+        &factory.authz_names("privileged-group"),
+    )
+}
+
+/// The open memberships of the privileged groups ([`privileged_groups_of`]): each `(userGroupId, userId, username)`,
+/// by group and then user, the username empty when the account row is gone. The role report lists them
+/// (plans/Sealed-Secrets.md §3.9).
+///
+/// A group or an account that cannot be read is logged and left out, and the rest are still listed.
+///
+/// # Errors
+///
+/// The factory has no database.
+pub fn privileged_members(
+    factory: &crate::context::ExecutionContextFactory,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let facade = factory
+        .entity()
+        .ok_or_else(|| Error::new("the server has no database open"))?;
+    let now = now_stamp();
+    let mut found = Vec::new();
+    // A group or account that cannot be read is logged and left out; the other groups and members are still listed.
+    for group_id in privileged_groups_of(factory) {
+        let members = match facade
+            .find("moqui.security.UserGroupMember")
+            .and_then(|find| find.eq("userGroupId", Value::string(&group_id)).list())
+        {
+            Ok(members) => members,
+            Err(err) => {
+                tracing::error!(error = %err, "the members of privileged group {group_id} could not be read");
+                continue;
+            }
+        };
+        for member in members.values() {
+            if !membership_open(member.get("fromDate"), member.get("thruDate"), &now) {
+                continue;
+            }
+            let user_id = row_text(member, "userId");
+            let username = match facade
+                .find("moqui.security.UserAccount")
+                .and_then(|find| find.eq("userId", Value::string(&user_id)).one())
+            {
+                Ok(account) => account
+                    .map(|account| row_text(&account, "username"))
+                    .unwrap_or_default(),
+                Err(err) => {
+                    tracing::error!(error = %err, "the account of {user_id} in privileged group {group_id} could not be read");
+                    String::new()
+                }
+            };
+            found.push((group_id.clone(), user_id, username));
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
 }
 
 /// The effective sealed permissions, as [`privileged_groups`]: only a holder of one grants it.

@@ -592,7 +592,10 @@ fn current_user() -> Option<String> {
 
 /// Log the user of an HTTP request in. False when it carries no credentials.
 fn authenticate(request: &GitHttpRequest) -> Result<bool, Refusal> {
-    authenticate_with(request.authorization.as_deref(), request.api_key.as_deref())
+    // the request's address is the one a login checks `ipAllowed` against (Sealed-Secrets §3.6)
+    moqui_core::user::with_client_ip(&request.client_ip, || {
+        authenticate_with(request.authorization.as_deref(), request.api_key.as_deref())
+    })
 }
 
 /// Log a user in by an `Authorization` header (Basic, with a password or an access token, or Bearer) or an `api_key`.

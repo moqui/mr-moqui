@@ -8,7 +8,7 @@ table, and what a status claims, is in the [index](README.md).
 
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
-| v5.0.0-11.1.1 | 2 | Written key management policy and key lifecycle | Gap | no lifecycle policy; rotation is by hand and planned only (`plans/Sealed-Secrets.md` §3.11); `session-config@cookie-key` has no previous key (`known_gap_a_new_session_cookie_key_ends_every_session_cookie`) | - |
+| v5.0.0-11.1.1 | 2 | Written key management policy and key lifecycle | Gap | no written lifecycle policy; the keyring's purposes are versioned and `moqui operator rotate` adds a version, a signing key's previous one verifying for its purpose's lifetime (`plans/Sealed-Secrets.md` §3.11, S2; `a_rotated_session_key_keeps_every_session_cookie_until_an_emergency`); keys outside the keyring are rotated by hand | - |
 | v5.0.0-11.1.2 | 2 | Maintained inventory of keys, algorithms and certificates | Gap | partial: keys listed in `docs/security/Attack-Surface-Data.md` Assets and `plans/Sealed-Secrets.md` §3.11 (a plan); no kept inventory of algorithms, certificates or permitted uses; the System Keys screen is not built | - |
 
 ## V11.2 Secure Cryptography Implementation
@@ -16,7 +16,7 @@ table, and what a status claims, is in the [index](README.md).
 | Requirement | L | Topic | Status | Evidence | Proof |
 | --- | --- | --- | --- | --- | --- |
 | v5.0.0-11.2.1 | 2 | Crypto from validated libraries, no home-made primitives | Framework | rustls, rcgen, DKIM and edge keys on `aws-lc-rs` (`moqui-host/src/tls.rs` `server_config`); RustCrypto `aes`, `cbc`, `pbkdf2`, `sha2`, `hmac`; `argon2`; `getrandom` (workspace `Cargo.toml`); no own primitive seen; aws-lc-rs without its FIPS feature; `rsa` 0.10, constant time on `crypto-bigint` (RUSTSEC-2023-0071 fixed there), signs with blinding (`moqui-lib/src/signer.rs`) | `tls_tests.rs` `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (in-process) |
-| v5.0.0-11.2.2 | 2 | Algorithms and keys swappable, data re-encryptable | Gap | stored field has no algorithm or key id (`moqui-entity/src/entity/crypto.rs` `encrypt`; `known_gap_equal_plaintexts_give_equal_ciphertext`); only AES-128-CBC PBE or DES selectable (`scheme_for`); rekey needs `entity-facade@crypt-pass-old` and a rewrite of every row; cookie key has no previous (`known_gap_a_new_session_cookie_key_ends_every_session_cookie`); argon2 parameters fixed in code (`user/password.rs`); legacy password hashes do move to argon2id | - |
+| v5.0.0-11.2.2 | 2 | Algorithms and keys swappable, data re-encryptable | Gap | stored field has no algorithm or key id (`moqui-entity/src/entity/crypto.rs` `encrypt`; `known_gap_equal_plaintexts_give_equal_ciphertext`); only AES-128-CBC PBE or DES selectable (`scheme_for`); rekey needs `entity-facade@crypt-pass-old` and a rewrite of every row; the session key and the other signing keys have versions with a key id in a session cookie (`a_rotated_session_key_keeps_every_session_cookie_until_an_emergency`); argon2 parameters fixed in code (`user/password.rs`); legacy password hashes do move to argon2id | - |
 | v5.0.0-11.2.3 | 2 | Every primitive gives at least 128-bit security | Gap | DES (56-bit) still decrypts through `decrypt-alt` (`known_gap_des_ciphertext_still_decrypts_through_the_alternates`); DKIM key made RSA-2048, about 112-bit (`moqui-mail/src/auth.rs` `generate`; seen, not in register); TLS suites, AES-128, P-256 and Ed25519 elsewhere | - |
 
 ## V11.3 Encryption Algorithms

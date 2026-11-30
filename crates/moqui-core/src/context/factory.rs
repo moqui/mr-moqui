@@ -402,6 +402,8 @@ impl ExecutionContextFactory {
                 check_session_cookie_key(&cookie_key)?;
             }
             log_instance_purpose(&conf_node, &overrides, &discovered_purpose);
+            // the unsafe settings a production start refuses (plans/Sealed-Secrets.md §3.8)
+            super::start_refusals::check(&conf_node, &overrides, dotenv_ignored)?;
         }
         if let Some(before_init) = &options.before_init {
             before_init(&conf_node)?;

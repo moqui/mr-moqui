@@ -247,6 +247,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id" is-pk="true"/>
         <field name="username" type="text-medium" enable-audit-log="true">
             <description>The username used along with the password to login</description></field>
+        <field name="canonicalUsername" type="text-medium"><description>The username in its canonical form (Unicode NFKC,
+            trimmed, case folded; plans/Sealed-Secrets.md §3.6), set by the UserAccountCanonicalUsername rule on every
+            write of the username: a sign-in finds the account by it, and no two accounts have one form. Empty on an
+            account whose name gives the form of another's (data loaded before the rule): such accounts are found by
+            their exact username until an administrator renames one (IdentityServices.find#UsernameCollisions).</description></field>
         <field name="userFullName" type="text-medium" enable-audit-log="update">
             <description>User's first, middle, last, etc name</description></field>
         <field name="currentPassword" type="text-medium">
@@ -307,6 +312,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <!-- NOTE: both username and emailAddress must be unique -->
         <index name="USERACCT_USERNAME" unique="true"><index-field name="username"/></index>
+        <index name="USERACCT_CANONICAL" unique="true"><index-field name="canonicalUsername"/></index>
         <index name="USERACCT_EMAILADDR" unique="true"><index-field name="emailAddress"/></index>
         <seed-data>
             <moqui.security.UserAccount userId="_NA_" username="_NA_" userFullName="Not Applicable" currentPassword="" disabled="Y"/>
@@ -1129,6 +1135,27 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secretName" type="text-medium" is-pk="true"/>
         <field name="generation" type="number-integer"/>
         <field name="sealedValue" type="text-very-long"/>
+    </entity>
+
+    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never">
+        <description>A data key of this server's keyring (plans/Sealed-Secrets.md §3.1, S1): one version of one
+            purpose's key, such as "field" for the encrypted entity fields. The key is wrapped with AES-256-GCM under the
+            keyring key, which seal.json keeps wrapped by the root key, with the key id, purpose, state and generation as
+            associated data: a row whose state or purpose a writer of the database changes does not open, and seal.json
+            names the newest generation of each purpose, so a row dropped or put back is seen. A state is active (new
+            values are written under it), decrypt-only (until the rewrap moves every value off it; for a signing key, until
+            verifyUntilMillis), pending (made, not yet used) or retired. Opened only
+            by the server's own code (moqui_core::seal::keyring); a find gives ciphertext.</description>
+        <field name="keyId" type="id" is-pk="true"/>
+        <field name="purpose" type="id"/>
+        <field name="generation" type="number-integer"/>
+        <field name="state" type="id"/>
+        <field name="wrappedKey" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="retiredDate" type="date-time"/>
+        <field name="verifyUntilMillis" type="number-integer">
+            <description>For a signing key a rotation left verifying only (decrypt-only): until when, in epoch
+                milliseconds (the purpose's lifetime, or now in an emergency). Part of the wrap's associated data.</description></field>
     </entity>
 
 </entities>

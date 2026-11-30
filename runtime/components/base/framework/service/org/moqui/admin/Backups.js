@@ -213,12 +213,17 @@ const sizeText = bytes =>
           : bytes >= 1048576
             ? (bytes / 1048576).toFixed(1) + " MiB"
             : Math.max(Math.ceil(bytes / 1024), 0) + " KiB"
-// The archive directory, resolved from the job's stored parameter, the instance's property or the default
-// (crates/moqui-drivers/src/backup.rs): never from a request
-const backupDirectory = () =>
-    text(jobParameters().backupDir) ||
-    text(ec.factory.getConfValue(DIR_PROPERTY)) ||
-    String(ec.factory.getRuntimePath()) + "/db/backup"
+// The archive directory, resolved from the job's stored parameter (a name under db/backup, never a path of its own:
+// plans/Sealed-Secrets.md §3.7), the conf's database-backup@dir (relative to the runtime directory unless absolute) or
+// the default (crates/moqui-core/src/service/backup.rs, crates/moqui-drivers/src/backup.rs): never from a request
+const backupDirectory = () => {
+    const runtime = String(ec.factory.getRuntimePath())
+    const name = text(jobParameters().backupDir)
+    if (name) return runtime + "/db/backup/" + name
+    const conf = text(ec.factory.getConfValue(DIR_PROPERTY))
+    if (conf) return conf.startsWith("/") ? conf : runtime + "/" + conf
+    return runtime + "/db/backup"
+}
 // For other modules (MapSources.js, the room archives need): the directory the backup job writes its local archives to while
 // it runs on a schedule (scheduled: a cron expression, not paused, within its dates), else null. No caller check: it answers no archive and no state.
 function scheduledDirectory() {

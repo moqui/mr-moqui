@@ -156,11 +156,10 @@ fn cut_chars(text: &str, max: usize) -> String {
 
 /// The key of the collapse keys: the server's VAPID key (`push/web@vapid-key`, generated and shared by the cluster),
 /// else one made for this process (no VAPID key: a test, or a server that pushes to no browser).
-fn collapse_secret() -> Vec<u8> {
+fn collapse_secret() -> zeroize::Zeroizing<Vec<u8>> {
     static PROCESS: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    let seed = crate::context::conf_env::setting("push/web@vapid-key");
-    if !seed.trim().is_empty() && !seed.ends_with("CHANGEME") {
-        return seed.into_bytes();
+    if let Some(seed) = crate::context::conf_env::secret_set("push/web@vapid-key") {
+        return zeroize::Zeroizing::new(seed.as_bytes().to_vec());
     }
     PROCESS
         .get_or_init(|| {
@@ -171,6 +170,7 @@ fn collapse_secret() -> Vec<u8> {
             key
         })
         .to_vec()
+        .into()
 }
 
 /// The collapse key (FCM) and Topic (Web Push) of a device's pushes of a room, a message's or a clear's (so a clear

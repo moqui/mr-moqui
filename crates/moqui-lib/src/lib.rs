@@ -62,6 +62,7 @@ pub mod source_guard;
 pub mod string;
 pub mod sync;
 pub mod vfs;
+pub mod write_root;
 pub mod xml_edit;
 
 /// Marker so a downstream crate links this one.

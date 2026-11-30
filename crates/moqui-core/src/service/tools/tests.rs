@@ -666,10 +666,11 @@ fn crypt(pass: &str) -> crate::entity::crypto::CryptConfig {
     }
 }
 
-/// Pages of three over seven records with a two field key: each record is rewritten once, under the new key, and a
-/// record that does not decrypt is skipped.
+/// The rewrap (plans/Sealed-Secrets.md S1.5), pages of three over seven records with a two field key: each record is
+/// moved once to the new key, a record that does not open is skipped, and every record reads back under the new key
+/// alone.
 #[test]
-fn encrypted_fields_are_rewritten_in_key_pages() {
+fn encrypted_fields_are_rewrapped_in_key_pages() {
     const ENV: &str = "moqui.agent.AgentMcpUserToken";
     let (facade, context) = setup();
     let _entered = context.enter();
@@ -692,7 +693,7 @@ fn encrypted_fields_are_rewritten_in_key_pages() {
         value.set("tokenJson", Value::string(format!("{image}-{env}")));
         value.create(&facade).unwrap();
     }
-    // Sealed under a key the rewrite does not have.
+    // Sealed under a key the rewrap does not have.
     facade.set_crypt(crypt("Unknown:CHANGEME"), Vec::new());
     let mut lost = facade.make_value(ENV).unwrap();
     lost.set("mcpServerId", Value::string("A"));
@@ -701,8 +702,8 @@ fn encrypted_fields_are_rewritten_in_key_pages() {
     lost.create(&facade).unwrap();
 
     facade.set_crypt(new.clone(), vec![old]);
-    let out = super::rewrite_encrypted_in_pages(ENV, &facade, 3).unwrap();
-    assert_eq!(out.get("recordsUpdated"), Some(&Value::I64(7)));
+    let report = moqui_entity::entity::rewrap::rewrap_entity_in_pages(&facade, ENV, 3).unwrap();
+    assert_eq!((report.rewrapped, report.skipped), (7, 1));
 
     facade.set_crypt(new, Vec::new());
     for (image, env) in &keys {
@@ -711,6 +712,7 @@ fn encrypted_fields_are_rewritten_in_key_pages() {
             .unwrap()
             .eq("mcpServerId", Value::string(*image))
             .eq("userId", Value::string(*env))
+            .use_cache(false)
             .one()
             .unwrap()
             .unwrap();
@@ -722,8 +724,8 @@ fn encrypted_fields_are_rewritten_in_key_pages() {
 }
 
 /// SEC-DAT-10: stored text of an encrypted field that is not ciphertext (a value a writer of the database put there)
-/// reads as the decrypt-failed placeholder, and the rewrite skips it, unless `crypt-read-plain` is on for a migration:
-/// then it reads as it is and the rewrite seals it.
+/// reads as the decrypt-failed placeholder, and the rewrap skips it, unless `crypt-read-plain` is on for a migration:
+/// then it reads as it is and the rewrap seals it.
 #[test]
 fn plain_text_in_an_encrypted_field_is_read_only_for_a_migration() {
     const ENV: &str = "moqui.agent.AgentMcpUserToken";
@@ -744,49 +746,31 @@ fn plain_text_in_an_encrypted_field_is_read_only_for_a_migration() {
             .unwrap()
             .eq("mcpServerId", Value::string("A"))
             .eq("userId", Value::string("PLANTED"))
+            .use_cache(false)
             .one()
             .unwrap()
             .unwrap();
         row.get("tokenJson").map(to_plain_string).unwrap_or_default()
     };
     assert_eq!(read(), crate::entity::field_rw::DECRYPT_FAILED);
-    let out = super::rewrite_encrypted_in_pages(ENV, &facade, 10).unwrap();
-    assert_eq!(out.get("recordsUpdated"), Some(&Value::I64(0)));
+    let report = moqui_entity::entity::rewrap::rewrap_entity_in_pages(&facade, ENV, 10).unwrap();
+    assert_eq!((report.rewrapped, report.skipped), (0, 1));
 
     facade.set_crypt_read_plain(true);
     assert_eq!(read(), "attacker-chosen");
-    let out = super::rewrite_encrypted_in_pages(ENV, &facade, 10).unwrap();
-    assert_eq!(out.get("recordsUpdated"), Some(&Value::I64(1)));
+    let report = moqui_entity::entity::rewrap::rewrap_entity_in_pages(&facade, ENV, 10).unwrap();
+    assert_eq!(report.rewrapped, 1);
     facade.set_crypt_read_plain(false);
     assert_eq!(read(), "attacker-chosen", "sealed by the migration");
 }
 
+/// The rewrap service needs the sealed `ENCRYPTION_REWRAP` permission (plans/Sealed-Secrets.md S1.5).
 #[test]
-fn key_after_orders_by_each_key_field_in_turn() {
-    use crate::entity::Condition;
-    let names: Vec<String> = ["a", "b", "c"].iter().map(|name| name.to_string()).collect();
-    let mut last = indexmap::IndexMap::default();
-    for name in &names {
-        last.insert(name.clone(), Value::string(format!("{name}1")));
-    }
-    let one = super::key_after(&names[..1], &last);
-    assert_eq!(one, Condition::greater("a", Value::string("a1")));
-    let three = super::key_after(&names, &last);
-    assert_eq!(
-        three,
-        Condition::or(vec![
-            Condition::greater("a", Value::string("a1")),
-            Condition::and(vec![
-                Condition::equals("a", Value::string("a1")),
-                Condition::greater("b", Value::string("b1")),
-            ]),
-            Condition::and(vec![
-                Condition::equals("a", Value::string("a1")),
-                Condition::equals("b", Value::string("b1")),
-                Condition::greater("c", Value::string("c1")),
-            ]),
-        ])
-    );
+fn the_rewrap_service_needs_its_sealed_permission() {
+    let (facade, context) = setup();
+    let _entered = context.enter();
+    let err = super::rewrap_encrypted_fields(&BTreeMap::new(), &facade).unwrap_err();
+    assert!(err.message().contains("ENCRYPTION_REWRAP"), "{err}");
 }
 
 /// As Java's `findAllFieldsNestedMap`: the values in the document, its nested maps and the maps in its lists, not in a

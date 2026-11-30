@@ -1775,6 +1775,48 @@ fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
+/// The roots under `runtime` that a script's data and document writers may write to: exports, and the entity
+/// snapshots `export#EntityDataSnapshot` makes.
+const SCRIPT_WRITE_ROOTS: [&str; 2] = ["export", "db/snapshot"];
+
+/// Where a script's data or document writer writes `path` (plans/Sealed-Secrets.md §3.7): a name is joined under
+/// `runtime/export`, its parent directories made; an absolute path is taken only when it is under one of
+/// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen and the snapshot service give it. Anything else, a
+/// form's or a row's path of its own, is refused, so no script writes where the next load or the web root reads.
+pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Result<std::path::PathBuf, HostError> {
+    use moqui_lib::write_root::name_under;
+    let refused = |why: String| {
+        HostError::message(format!(
+            "A data export is written to a name under runtime/export: {why}"
+        ))
+    };
+    let text = path.trim();
+    if !text.starts_with('/') && !std::path::Path::new(text).is_absolute() {
+        let place = name_under(&runtime.join("export"), text).map_err(refused)?;
+        if let Some(parent) = place.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| refused(format!("{}: {err}", parent.display())))?;
+        }
+        return Ok(place);
+    }
+    let absolute = |dir: std::path::PathBuf| {
+        if dir.is_absolute() {
+            dir
+        } else {
+            std::env::current_dir().map(|cwd| cwd.join(&dir)).unwrap_or(dir)
+        }
+    };
+    let given = std::path::Path::new(text);
+    for root in SCRIPT_WRITE_ROOTS {
+        for base in [runtime.join(root), absolute(runtime.join(root))] {
+            if let Ok(rest) = given.strip_prefix(&base) {
+                let rest = rest.to_string_lossy();
+                return name_under(&base, &rest).map_err(refused);
+            }
+        }
+    }
+    Err(refused(format!("{text} is a path of its own")))
+}
+
 /// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text}`.
 fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ops = call.value_or_null(0);
@@ -1844,11 +1886,14 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let second = text_of(second.as_ref());
     let mut out = indexmap::IndexMap::default();
     let lib = |result: Result<u64, moqui_lib::error::Error>| result.map_err(HostError::Lib);
+    let runtime = factory()?.runtime_dir().to_path_buf();
+    let place = |path: &str| script_write_place(&runtime, path).map(|place| place.display().to_string());
     let count = match mode.as_str() {
-        "file" => lib(writer.file(&first))?,
-        "directory" => lib(writer.directory(&first))?,
-        "zipFile" => lib(writer.zip_file(&first, &second))?,
-        "zipDirectory" => lib(writer.zip_directory(&first, &second))?,
+        "file" => lib(writer.file(&place(&first)?))?,
+        "directory" => lib(writer.directory(&place(&first)?))?,
+        // the name or directory inside the zip is not a place on the server; the zip's own name is
+        "zipFile" => lib(writer.zip_file(&first, &place(&second)?))?,
+        "zipDirectory" => lib(writer.zip_directory(&first, &place(&second)?))?,
         _ => {
             let (text, count) = writer.text().map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
@@ -3411,6 +3456,13 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let stamp = |value: Option<&Value>| value.filter(|value| !value.is_null()).and_then(timestamp_at);
     let (from, thru) = (stamp(call.value(4)), stamp(call.value(5)));
     let mut out = indexmap::IndexMap::default();
+    let path = if matches!(mode.as_str(), "file" | "dir") {
+        script_write_place(factory()?.runtime_dir(), &path)?
+            .display()
+            .to_string()
+    } else {
+        path
+    };
     let count = match mode.as_str() {
         "text" => {
             let (text, count) = crate::entity::document::documents_json(&facade, &ids, condition, from, thru, pretty)
@@ -3450,3 +3502,7 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn timestamp_at(value: &Value) -> Option<jiff::Timestamp> {
     crate::search::postgres::compile::parse_date_bound(value)
 }
+
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+mod tests;

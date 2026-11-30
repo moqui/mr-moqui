@@ -29,7 +29,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use crate::context::ExecutionContext;
-use crate::entity::{Condition, EntityFacade};
+use crate::entity::EntityFacade;
 use crate::print::{JobAction, PrintDocument, PrintServer, PrinterInfo};
 use crate::service::call::{sync_with, CallOptions};
 
@@ -54,7 +54,8 @@ pub(in crate::service) fn register(
     rust_service!(map, release_print_job)?;
     rust_service!(map, cancel_print_job)?;
     rust_service!(map, send_document_notifications)?;
-    rust_service!(map, rewrite_encrypted_fields)?;
+    rust_service!(map, rewrap_encrypted_fields)?;
+    rust_service!(map, get_encrypted_field_status)?;
     Ok(())
 }
 
@@ -826,143 +827,103 @@ fn send_document_notifications(
     Ok(BTreeMap::new())
 }
 
-/// Rows read per page by [`rewrite_encrypted_fields`].
-const REWRITE_PAGE: i64 = 500;
+/// The sealed permission the rewrap of encrypted fields needs (plans/Sealed-Secrets.md S1.5).
+pub const REWRAP_PERMISSION: &str = "ENCRYPTION_REWRAP";
 
-/// `rewrite#EntityEncryptedFields`: read each record with an encrypted field set and write it back, so it is stored
-/// with the current key and algorithm. As in Java, a record with a field that does not decrypt is logged and skipped.
-fn rewrite_encrypted_fields(
+/// `rewrap#EncryptedFields`: move every value of an encrypted field, and each audit copy of one, to `v2` under the
+/// active field key version (plans/Sealed-Secrets.md §3.2, §3.11), entity by entity; an entity left with no value in a
+/// format of Moqui Java is marked "v2 only". Needs a signed-in user with the sealed `ENCRYPTION_REWRAP` permission.
+fn rewrap_encrypted_fields(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    rewrite_encrypted_in_pages(&param_text(parameters, "entityName"), facade, REWRITE_PAGE)
+    if !crate::user::has_permission(REWRAP_PERMISSION).unwrap_or(false) {
+        return Err(LibError::new(format!(
+            "The rewrap of encrypted fields needs the {REWRAP_PERMISSION} permission"
+        )));
+    }
+    let reports = moqui_entity::entity::rewrap::rewrap_all(facade, &param_text(parameters, "entityNameRegex"));
+    Ok(rewrap_out(&reports))
 }
 
-/// Java updates each record while its iterator is open. A stream holds the MySQL connection, so this reads pages in
-/// primary key order instead, each starting after the last key of the one before, all in the caller's transaction. The
-/// rewrite changes neither a key nor which encrypted fields are null, so the pages hold still under the updates.
-fn rewrite_encrypted_in_pages(
-    entity_name: &str,
-    facade: &EntityFacade,
-    page_size: i64,
-) -> Result<BTreeMap<String, Value>, LibError> {
-    let (full_name, pk_names, encrypt_names) = facade.with_entity(entity_name, |entity, _, _| {
-        Ok((
-            entity.full_name.clone(),
-            entity
-                .pk_field_names()
-                .iter()
-                .map(|name| (*name).to_string())
-                .collect::<Vec<_>>(),
-            entity
-                .fields
-                .iter()
-                .filter(|field| field.encrypt)
-                .map(|field| field.name.clone())
-                .collect::<Vec<_>>(),
-        ))
-    })?;
+/// The output of a rewrap: the entities, rows rewrapped and skipped, and values still in a Java format, in all and by
+/// entity.
+fn rewrap_out(reports: &[moqui_entity::entity::rewrap::RewrapReport]) -> BTreeMap<String, Value> {
+    let total = |pick: fn(&moqui_entity::entity::rewrap::RewrapReport) -> u64| {
+        Value::I64(i64::try_from(reports.iter().map(pick).sum::<u64>()).unwrap_or(i64::MAX))
+    };
     let mut out = BTreeMap::new();
-    if encrypt_names.is_empty() {
-        tracing::warn!("Not rewriting encrypted fields for entity {entity_name}, has no encrypted fields");
-        return Ok(out);
-    }
-    let not_null: Vec<Condition> = encrypt_names
-        .iter()
-        .map(|name| Condition::is_not_null(name.as_str()))
-        .collect();
-    let mut updated = 0_i64;
-    let mut last: Option<moqui_lib::object::ValueMap> = None;
-    loop {
-        let mut find = facade
-            .find(&full_name)?
-            .disable_authz()
-            .use_cache(false)
-            .condition(Condition::or(not_null.clone()))
-            .limit(page_size);
-        if let Some(last) = &last {
-            find = find.condition(key_after(&pk_names, last));
-        }
-        for name in &pk_names {
-            find = find.order_by(name, false);
-        }
-        for name in pk_names.iter().chain(encrypt_names.iter()) {
-            find = find.select_field(name);
-        }
-        let page = find.list()?;
-        let read = page.len();
-        for value in page.values() {
-            let mut row: moqui_lib::object::ValueMap = IndexMap::default();
-            for name in pk_names.iter().chain(encrypt_names.iter()) {
-                row.insert(name.clone(), value.get(name).cloned().unwrap_or(Value::Null));
-            }
-            last = Some(row.clone());
-            if encrypt_names
+    out.insert(
+        "entitiesDone".to_string(),
+        Value::I64(i64::try_from(reports.len()).unwrap_or(i64::MAX)),
+    );
+    out.insert("recordsRewrapped".to_string(), total(|report| report.rewrapped));
+    out.insert("recordsSkipped".to_string(), total(|report| report.skipped));
+    out.insert("oldFormatLeft".to_string(), total(|report| report.old_format_left));
+    out.insert(
+        "entityList".to_string(),
+        Value::List(
+            reports
                 .iter()
-                .all(|name| row.get(name).is_none_or(Value::is_null))
-            {
-                continue;
-            }
-            let pk_text = || {
-                pk_names
-                    .iter()
-                    .map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
-                    .collect::<Vec<_>>()
-                    .join("::")
-            };
-            if let Some(failed) = encrypt_names
-                .iter()
-                .find(|name| row.get(*name).and_then(Value::as_str) == Some(crate::entity::field_rw::DECRYPT_FAILED))
-            {
-                tracing::error!(
-                    "rewrite#EntityEncryptedFields decrypt failed for {entity_name} pk {} field {failed}, skipping record",
-                    pk_text()
-                );
-                continue;
-            }
-            let mut rewrite = facade.make_value(&full_name)?;
-            for (name, field_value) in &row {
-                rewrite.set(name.clone(), field_value.clone());
-            }
-            // One record that will not write is logged, and the rest are still rewritten.
-            match rewrite.update(facade) {
-                Ok(()) => updated += 1,
-                Err(err) => tracing::error!(
-                    error = %err,
-                    "rewrite#EntityEncryptedFields could not update {entity_name} pk {}, skipping record",
-                    pk_text()
-                ),
-            }
-        }
-        if i64::try_from(read).unwrap_or(i64::MAX) < page_size {
-            break;
-        }
-    }
-    out.insert("recordsUpdated".to_string(), Value::I64(updated));
-    Ok(out)
+                .map(|report| {
+                    let mut row = moqui_lib::object::ValueMap::default();
+                    row.insert("entityName".to_string(), Value::string(&report.entity_name));
+                    row.insert(
+                        "recordsRewrapped".to_string(),
+                        Value::I64(i64::try_from(report.rewrapped).unwrap_or(i64::MAX)),
+                    );
+                    row.insert(
+                        "recordsSkipped".to_string(),
+                        Value::I64(i64::try_from(report.skipped).unwrap_or(i64::MAX)),
+                    );
+                    row.insert(
+                        "oldFormatLeft".to_string(),
+                        Value::I64(i64::try_from(report.old_format_left).unwrap_or(i64::MAX)),
+                    );
+                    Value::Map(row)
+                })
+                .collect(),
+        ),
+    );
+    out
 }
 
-/// The rows whose primary key sorts after `last`'s: `p1 > v1 OR (p1 = v1 AND p2 > v2) OR ...`.
-fn key_after(pk_names: &[String], last: &moqui_lib::object::ValueMap) -> Condition {
-    let value = |name: &String| last.get(name).cloned().unwrap_or(Value::Null);
-    let mut options = Vec::with_capacity(pk_names.len());
-    for (index, name) in pk_names.iter().enumerate() {
-        let mut parts: Vec<Condition> = pk_names[..index]
-            .iter()
-            .map(|before| Condition::equals(before.as_str(), value(before)))
-            .collect();
-        parts.push(Condition::greater(name.as_str(), value(name)));
-        options.push(if parts.len() == 1 {
-            parts.remove(0)
-        } else {
-            Condition::and(parts)
-        });
+/// `get#EncryptedFieldStatus`: for each entity with an encrypted field, the values still in a format of Moqui Java and
+/// whether it is marked "v2 only" (plans/Sealed-Secrets.md §3.2), for System. An entity whose count cannot be read is
+/// logged and shown with none.
+fn get_encrypted_field_status(
+    _parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let mut rows = Vec::new();
+    let mut left = 0_u64;
+    for name in moqui_entity::entity::rewrap::encrypted_entity_names(facade) {
+        let count = match moqui_entity::entity::rewrap::old_format_count(facade, &name) {
+            Ok(count) => Some(count),
+            Err(err) => {
+                tracing::error!(error = %err, "could not count the old-format values of {name}");
+                None
+            }
+        };
+        left += count.unwrap_or(0);
+        let mut row = moqui_lib::object::ValueMap::default();
+        row.insert("entityName".to_string(), Value::string(&name));
+        row.insert(
+            "oldFormatCount".to_string(),
+            count.map_or(Value::Null, |count| {
+                Value::I64(i64::try_from(count).unwrap_or(i64::MAX))
+            }),
+        );
+        row.insert("v2Only".to_string(), Value::Bool(facade.is_v2_only(&name)));
+        rows.push(Value::Map(row));
     }
-    if options.len() == 1 {
-        options.remove(0)
-    } else {
-        Condition::or(options)
-    }
+    let mut out = BTreeMap::new();
+    out.insert(
+        "oldFormatTotal".to_string(),
+        Value::I64(i64::try_from(left).unwrap_or(i64::MAX)),
+    );
+    out.insert("entityList".to_string(), Value::List(rows));
+    Ok(out)
 }
 
 #[cfg(test)]

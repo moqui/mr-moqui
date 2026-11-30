@@ -165,13 +165,27 @@ feature("a session ends when its account passes its terminate date", {
         const after = as(null, "check#Credential", check)
         const account = as(null, "get#Account", {username: username(C)})
         terminate(null)
-        return {appPasswordId, before, after, account}
+        // Sealed-Secrets §3.6: a lock window is read as the sign-in gate reads it (disabledDateTime plus disable-minutes),
+        // not as over the moment disabledDateTime passed
+        const lock = (fields) => sys(() => {
+            const row = ec.entity.find("moqui.security.UserAccount").condition("userId", C).one()
+            row.setFields(fields, true, null, null)
+            row.update()
+        })
+        lock({disabled: "Y", disabledDateTime: new Date(Date.now() - 1000)})
+        const locked = as(null, "get#Account", {username: username(C)})
+        const lockedCheck = as(null, "check#Credential", check)
+        lock({disabled: "N", disabledDateTime: null})
+        return {appPasswordId, before, after, account, locked, lockedCheck, open: as(null, "get#Account", {username: username(C)})}
     },
-    then({appPasswordId, before, after, account}) {
+    then({appPasswordId, before, after, account, locked, lockedCheck, open}) {
         !!appPasswordId
         before.valid == true
         after.valid == false
         account.canLogin == false
+        locked.canLogin == false
+        lockedCheck.valid == false
+        open.canLogin == true
     }
 })
 
@@ -437,7 +451,7 @@ feature("TURN for XMPP apps is off by default; on, an external user and a user p
     }
 })
 
-feature("two accounts whose usernames differ only by case are one JID: neither is the account of that name", {
+feature("a username is found by its canonical form, and a second account of one form is refused (Sealed-Secrets S7b)", {
     when() {
         const make = (userId, name) => sys(() => {
             if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count() === 0) {
@@ -448,14 +462,27 @@ feature("two accounts whose usernames differ only by case are one JID: neither i
         })
         make("XMPP_SPEC_CASE_1", "xmpp.case.twin")
         const alone = as(null, "get#Account", {username: "Xmpp.Case.Twin"})
-        make("XMPP_SPEC_CASE_2", "Xmpp.Case.Twin")
-        const both = as(null, "get#Account", {username: "xmpp.case.twin"})
+        const wide = as(null, "get#Account", {username: " ＸＭＰＰ.case.twin "})
+        let refused = ""
+        try {
+            make("XMPP_SPEC_CASE_2", "Xmpp.Case.Twin")
+        } catch (err) {
+            refused = String(err.message || err)
+        }
+        if (ec.message.hasError()) {
+            refused += ec.message.errorsString
+            ec.message.clearErrors()
+        }
+        const twin = sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", "XMPP_SPEC_CASE_2").count())
+        const form = sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", "XMPP_SPEC_CASE_1").one()?.canonicalUsername)
         sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", "in", ["XMPP_SPEC_CASE_1", "XMPP_SPEC_CASE_2"]).deleteAll())
-        return {alone, both}
+        return {alone, wide, refused, twin, form}
     },
-    then({alone, both}) {
+    then({alone, wide, refused, twin, form}) {
         alone.userId == "XMPP_SPEC_CASE_1"
-        both.userId == null
-        both.canLogin == false
+        wide.userId == "XMPP_SPEC_CASE_1"
+        refused.includes("taken")
+        twin == 0
+        form == "xmpp.case.twin"
     }
 })

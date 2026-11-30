@@ -189,10 +189,11 @@ pub(crate) async fn upgrade(
     };
     let factory = Arc::clone(&state.factory);
     let lookup = credential.clone();
+    let client = site.client_text();
     // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
     let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<String>, bool), CoreError> {
         match (key, lookup) {
-            (Some(key), _) => crate::notws::key_user(factory, key),
+            (Some(key), _) => crate::notws::key_user(factory, key, client),
             (None, Credential::Session(id)) => Ok((session_user(factory, id)?, false)),
             (None, Credential::KeyHash(_)) => Ok((None, false)),
         }

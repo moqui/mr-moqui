@@ -4780,6 +4780,7 @@ dependencies = [
  "subtle",
  "tar",
  "tracing",
+ "unicode-normalization",
  "zeroize",
  "zip",
 ]
@@ -4828,6 +4829,7 @@ dependencies = [
  "sha2 0.11.1",
  "tracing",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -4876,12 +4878,14 @@ dependencies = [
  "des",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
+ "hmac 0.13.0",
  "indexmap",
  "inventory",
  "jiff",
  "md-5",
  "moqui-db",
  "moqui-lib",
+ "moqui-vault",
  "pbkdf2 0.13.0",
  "serde",
  "serde_json",

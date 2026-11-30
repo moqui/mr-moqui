@@ -19,12 +19,12 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use moqui_db::model::{EntityDefinition, EntityModel, PqAlias};
+use moqui_db::model::{blind_index_name, is_blind_index_of, EntityDefinition, EntityModel, PqAlias};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::{decimal_compare, to_plain_string, Value};
 
-use super::crypto::{decrypt_with_alts, encrypt};
+use super::crypto::{blind_index, blind_indexes, decrypt_with_alts, is_v2, open_v2, seal_v2, FieldAd, FieldKeys};
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 
@@ -134,27 +134,88 @@ pub fn after_read(facade: &EntityFacade, entity: &EntityDefinition, values: Fiel
     decrypt_fields(facade, entity, values)
 }
 
-/// Decrypt a row for the find cache.
-pub(crate) fn decrypt_stored(
+/// A `v2` value a read left as it is stored: the name the row holds it by and the primary key its value is bound to,
+/// taken when the row was read (plans/Sealed-Secrets.md §3.2: a value keeps the entity and key it was read under).
+#[derive(Debug, Clone)]
+pub(crate) struct SealedRead {
+    pub name: Arc<str>,
+    pub pk: Arc<[String]>,
+}
+
+/// A row as a find reads it, with each `v2` value left as it is stored, to be opened when its field is read
+/// ([`open_sealed`], plans/Sealed-Secrets.md §3.5): so the entity cache holds ciphertext and a find that never reads an
+/// encrypted field decrypts nothing. A value in a format of Moqui Java is decrypted here, as [`after_read`] does.
+pub(crate) fn seal_read(
     facade: &EntityFacade,
     entity: &EntityDefinition,
     values: FieldMap,
-) -> Result<FieldMap, Error> {
-    decrypt_fields(facade, entity, values)
+) -> Result<(FieldMap, Vec<SealedRead>), Error> {
+    open_read(facade, entity, values, true)
+}
+
+/// The text of `stored`, the `v2` value of `name` in a row of `entity_name` read under the primary key `pk`
+/// ([`seal_read`]); [`DECRYPT_FAILED`] when it does not open, logged, as a read that decrypts gives it.
+pub(crate) fn open_sealed(facade: &EntityFacade, entity_name: &str, name: &str, stored: &str, pk: &[String]) -> Value {
+    let opened = facade.with_entity(entity_name, |entity, _, _| {
+        let fields = encrypted_fields(entity);
+        let Some(field) = fields.iter().find(|field| field.name == name) else {
+            return Err(Error::new(format!("{name} is not an encrypted field of {entity_name}")));
+        };
+        let Some(keys) = facade.field_keys()? else {
+            return Err(Error::new("field encryption is off (no entity-facade@crypt-pass)"));
+        };
+        counted_open(
+            &keys,
+            &FieldAd {
+                entity: field.entity,
+                field: field.field,
+                pk,
+            },
+            stored,
+        )
+    });
+    match opened {
+        Ok(plain) => Value::string(plain),
+        Err(err) => {
+            tracing::error!(error = %err, "Error decrypting field {name} of entity {entity_name}");
+            Value::string(DECRYPT_FAILED)
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many `v2` values this thread opened, for the tests of when a read decrypts.
+    pub(crate) static OPENED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// [`open_v2`], counted in tests.
+fn counted_open(keys: &FieldKeys, ad: &FieldAd<'_>, stored: &str) -> Result<String, Error> {
+    #[cfg(test)]
+    OPENED.with(|opened| opened.set(opened.get() + 1));
+    open_v2(keys, ad, stored)
 }
 
 fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: FieldMap) -> Result<FieldMap, Error> {
     if !has_encrypted(entity) {
         return Ok(values);
     }
-    let Some((primary, _)) = facade.crypt() else {
+    // a blind index is the facade's alone to write: one a caller gives is dropped (plans/Sealed-Secrets.md §3.2)
+    for field in entity.fields.iter().filter(|field| field.blind_index) {
+        values.remove(blind_index_name(&field.name).as_str());
+    }
+    let Some(keys) = facade.field_keys()? else {
         return Ok(values);
     };
+    let pk = pk_texts(&entity.pk_field_names(), &values);
     for field in &entity.fields {
         if !field.encrypt {
             continue;
         }
         let Some(plain) = take_string(entity, &field.name, &values)? else {
+            if field.blind_index && values.contains_key(field.name.as_str()) {
+                values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::Null);
+            }
             continue;
         };
         if plain == DECRYPT_FAILED {
@@ -163,28 +224,162 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
                 field.name, entity.full_name
             )));
         }
-        let stored = encrypt(&plain, &primary)?;
+        let Some(pk) = pk.as_deref() else {
+            return Err(Error::new(format!(
+                "field {} of entity {} is encrypted under its row's primary key, which this write does not carry",
+                field.name, entity.full_name
+            )));
+        };
+        let ad = FieldAd {
+            entity: &entity.full_name,
+            field: &field.name,
+            pk,
+        };
+        // A value as a read left it ([`seal_read`]), written back to the row it was read from: it opens here, so it
+        // is kept as it is stored (plans/Sealed-Secrets.md §3.5); a copy into another row does not open, and is sealed
+        // again as text, which the value's own reads never hand to a write.
+        let kept = is_v2(&plain).then(|| counted_open(&keys, &ad, &plain).ok()).flatten();
+        if field.blind_index {
+            let index = blind_index(&keys, &entity.full_name, &field.name, kept.as_deref().unwrap_or(&plain));
+            values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::string(index));
+        }
+        if kept.is_some() {
+            continue;
+        }
+        let stored = seal_v2(&keys, &ad, &plain);
         values.insert(Arc::from(field.name.as_str()), Value::string(stored));
     }
     Ok(values)
 }
 
+/// The names in a row of `entity` that hold a blind index: an entity's `<field>Bidx` columns, or a view's aliases of
+/// them. A read leaves them out of the value it answers: only a find compares them.
+fn blind_index_columns(entity: &EntityDefinition) -> Vec<&str> {
+    if entity.is_view {
+        entity
+            .aliases
+            .iter()
+            .filter(|alias| alias.is_blind_index)
+            .map(|alias| alias.name.as_str())
+            .collect()
+    } else {
+        entity
+            .fields
+            .iter()
+            .filter(|field| is_blind_index_of(entity, &field.name))
+            .map(|field| field.name.as_str())
+            .collect()
+    }
+}
+
 /// The value of an encrypted field that could not be decrypted, as Java's `FieldInfo.decryptFailedMagicString`.
 pub const DECRYPT_FAILED: &str = "_DECRYPT_FAILED_";
 
-fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: FieldMap) -> Result<FieldMap, Error> {
-    let names = encrypted_names(entity);
+/// The text of each of `names` in `values`, in order, as the associated data of a `v2` value holds them; `None` when
+/// one is missing or null.
+fn pk_texts<S: AsRef<str>>(names: &[S], values: &FieldMap) -> Option<Vec<String>> {
     if names.is_empty() {
-        return Ok(values);
+        return None;
     }
-    let Some((primary, alts)) = facade.crypt() else {
-        return Ok(values);
-    };
-    for name in names {
+    names
+        .iter()
+        .map(|name| present(values.get(name.as_ref())).map(audit_value_text))
+        .collect()
+}
+
+fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, values: FieldMap) -> Result<FieldMap, Error> {
+    open_read(facade, entity, values, false).map(|(values, _)| values)
+}
+
+/// A row as read: each encrypted value decrypted, or with `lazy` each `v2` value left as stored and named in the list
+/// returned, with the key it is bound to ([`seal_read`]).
+fn open_read(
+    facade: &EntityFacade,
+    entity: &EntityDefinition,
+    mut values: FieldMap,
+    lazy: bool,
+) -> Result<(FieldMap, Vec<SealedRead>), Error> {
+    let mut sealed = Vec::new();
+    let fields = encrypted_fields(entity);
+    if fields.is_empty() {
+        return Ok((values, sealed));
+    }
+    for name in blind_index_columns(entity) {
+        values.remove(name);
+    }
+    let crypt = facade.crypt();
+    // loaded only for a v2 value, so a read of Java's formats alone never needs the keyring
+    let mut keys: Option<Result<Option<Arc<FieldKeys>>, Error>> = None;
+    for field in fields {
+        let name = field.name;
         let Some(stored) = take_string(entity, name, &values)? else {
             continue;
         };
-        match decrypt_with_alts(&stored, &primary, &alts) {
+        if is_v2(&stored) && lazy {
+            match pk_texts(&field.pk_names, &values) {
+                Some(pk) => sealed.push(SealedRead {
+                    name: Arc::from(name),
+                    pk: pk.into(),
+                }),
+                None => {
+                    tracing::error!(
+                        "Error decrypting field {name} of entity {}: read without the primary key of {} its value is \
+                         bound to",
+                        entity.full_name,
+                        field.entity
+                    );
+                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                }
+            }
+            continue;
+        }
+        if is_v2(&stored) {
+            let held = keys.get_or_insert_with(|| facade.field_keys());
+            let opened = match held {
+                Ok(Some(keys)) => match pk_texts(&field.pk_names, &values) {
+                    Some(pk) => counted_open(
+                        keys,
+                        &FieldAd {
+                            entity: field.entity,
+                            field: field.field,
+                            pk: &pk,
+                        },
+                        &stored,
+                    ),
+                    None => Err(Error::new(format!(
+                        "field {name} of {} is read without the primary key of {} its value is bound to",
+                        entity.full_name, field.entity
+                    ))),
+                },
+                Ok(None) => Err(Error::new("field encryption is off (no entity-facade@crypt-pass)")),
+                Err(err) => Err(Error::new(err.message().to_string())),
+            };
+            match opened {
+                Ok(plain) => {
+                    values.insert(Arc::from(name), Value::string(plain));
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "Error decrypting field {name} of entity {}", entity.full_name);
+                    values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+                }
+            }
+            continue;
+        }
+        // An entity marked "v2 only" holds no value in a format of Moqui Java: one there now was put by a writer of
+        // the database, and is neither Java's ciphertext nor plaintext (plans/Sealed-Secrets.md §3.2, No fallback).
+        if facade.is_v2_only(field.entity) {
+            tracing::error!(
+                "Field {name} of entity {} holds a value that is not v2, and {} is marked v2 only: not read",
+                entity.full_name,
+                field.entity
+            );
+            values.insert(Arc::from(name), Value::string(DECRYPT_FAILED));
+            continue;
+        }
+        let Some((primary, alts)) = crypt.as_ref() else {
+            continue;
+        };
+        match decrypt_with_alts(&stored, primary, alts) {
             Ok(plain) => {
                 values.insert(Arc::from(name), Value::string(plain));
             }
@@ -210,85 +405,385 @@ fn decrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
             }
         }
     }
-    Ok(values)
+    Ok((values, sealed))
 }
 
-/// A find condition on an encrypted field compares with the stored form of the value, as Java binds it: the encryption is
-/// deterministic (a constant IV) so that a query by value finds the row. As Java's `FieldInfo` every bound value of the
-/// field is encrypted, whatever the operator, and a view's alias of an encrypted field is one too. A condition that names
-/// another entity's field is left as it is.
+/// A find condition on an encrypted field (plans/Sealed-Secrets.md §3.2, Conditions). A `v2` value has a random nonce,
+/// so nothing compares it in the database: a field found by value (`index="blind"`) is compared through its blind index,
+/// by `equals` and `in` only, under every key version held; a comparison with null (`is null`, `is not null`) is kept;
+/// any other comparison of an encrypted field is refused, naming the field. A condition that names another entity's
+/// field is left as it is.
+///
+/// The blind index finds a row by an HMAC of its value, which a writer of the database could copy from one row to
+/// another: each `equals` or `in` of a blind field that every row answered must meet (the condition itself, or a part of
+/// its top `and`) is returned too, and the find drops a row whose decrypted value is not one of those
+/// ([`BlindCheck`]).
 pub(super) fn encrypt_condition(
     facade: &EntityFacade,
     entity: &EntityDefinition,
     condition: Option<Condition>,
-) -> Result<Option<Condition>, Error> {
+) -> Result<(Option<Condition>, Vec<BlindCheck>), Error> {
     let Some(condition) = condition else {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     };
-    let names = encrypted_names(entity);
-    if names.is_empty() {
-        return Ok(Some(condition));
+    let fields = encrypted_fields(entity);
+    if fields.is_empty() {
+        return Ok((Some(condition), Vec::new()));
     }
-    let Some((primary, _)) = facade.crypt() else {
-        return Ok(Some(condition));
+    // encryption off: no crypt pass and no keyring, so the stored values are the plain ones
+    if facade.crypt().is_none() && !facade.has_field_key_source() {
+        return Ok((Some(condition), Vec::new()));
+    }
+    let context = ConditionSeal {
+        facade,
+        entity: &entity.full_name,
+        fields: &fields,
+        keys: std::cell::OnceCell::new(),
+        checks: std::cell::RefCell::new(Vec::new()),
     };
-    Ok(Some(encrypt_in(&names, &primary, condition)?))
+    let condition = context.apply(condition, true)?;
+    Ok((Some(condition), context.checks.into_inner()))
 }
 
-fn encrypt_in(names: &[&str], config: &super::crypto::CryptConfig, condition: Condition) -> Result<Condition, Error> {
-    let encrypted = |field: &FieldRef| field.entity_alias.is_none() && names.contains(&field.name.as_str());
-    let seal = |value: Value| -> Result<Value, Error> {
-        match value.as_str() {
-            Some(plain) => Ok(Value::string(encrypt(plain, config)?)),
-            None => Ok(value),
-        }
-    };
-    let seal_all = |values: Vec<Value>| values.into_iter().map(seal).collect::<Result<Vec<_>, _>>();
-    let recurse = |list: Vec<Condition>| {
-        list.into_iter()
-            .map(|inner| encrypt_in(names, config, inner))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok(match condition {
-        Condition::Equals(field, value) if encrypted(&field) => Condition::Equals(field, seal(value)?),
-        Condition::NotEquals(field, value) if encrypted(&field) => Condition::NotEquals(field, seal(value)?),
-        Condition::Less(field, value) if encrypted(&field) => Condition::Less(field, seal(value)?),
-        Condition::Greater(field, value) if encrypted(&field) => Condition::Greater(field, seal(value)?),
-        Condition::LessEqual(field, value) if encrypted(&field) => Condition::LessEqual(field, seal(value)?),
-        Condition::GreaterEqual(field, value) if encrypted(&field) => Condition::GreaterEqual(field, seal(value)?),
-        Condition::Like(field, value) if encrypted(&field) => Condition::Like(field, seal(value)?),
-        Condition::NotLike(field, value) if encrypted(&field) => Condition::NotLike(field, seal(value)?),
-        Condition::Between(field, low, high) if encrypted(&field) => Condition::Between(field, seal(low)?, seal(high)?),
-        Condition::NotBetween(field, low, high) if encrypted(&field) => {
-            Condition::NotBetween(field, seal(low)?, seal(high)?)
-        }
-        Condition::In(field, values) if encrypted(&field) => Condition::In(field, seal_all(values)?),
-        Condition::NotIn(field, values) if encrypted(&field) => Condition::NotIn(field, seal_all(values)?),
-        Condition::And(list) => Condition::And(recurse(list)?),
-        Condition::Or(list) => Condition::Or(recurse(list)?),
-        Condition::Not(inner) => Condition::Not(Box::new(encrypt_in(names, config, *inner)?)),
-        Condition::IgnoreCase(inner) => Condition::IgnoreCase(Box::new(encrypt_in(names, config, *inner)?)),
-        other => other,
-    })
+/// An `equals` or `in` of a field found by value that every row a find answers must meet: the row's decrypted value of
+/// `name` is one of `values` ([`encrypt_condition`]).
+#[derive(Debug, Clone)]
+pub(super) struct BlindCheck {
+    pub name: String,
+    pub values: Vec<String>,
 }
 
-/// The encrypted fields: an entity's `encrypt` fields, or a view's aliases of one (Java copies `encrypt` to the alias).
-fn encrypted_names(entity: &EntityDefinition) -> Vec<&str> {
+impl BlindCheck {
+    /// Whether a decrypted row meets the check.
+    pub(super) fn holds(&self, row: &FieldMap) -> bool {
+        row.get(self.name.as_str())
+            .and_then(Value::as_str)
+            .is_some_and(|value| self.values.iter().any(|wanted| wanted == value))
+    }
+
+    /// [`Self::holds`] for a row a find read with its `v2` values left stored ([`seal_read`]): the field checked is
+    /// opened for the check, and not kept open.
+    pub(super) fn holds_sealed(
+        &self,
+        facade: &EntityFacade,
+        entity_name: &str,
+        row: &FieldMap,
+        sealed: &[SealedRead],
+    ) -> bool {
+        let Some(read) = sealed.iter().find(|read| *read.name == *self.name) else {
+            return self.holds(row);
+        };
+        let Some(stored) = row.get(self.name.as_str()).and_then(Value::as_str) else {
+            return false;
+        };
+        let opened = open_sealed(facade, entity_name, &self.name, stored, &read.pk);
+        opened
+            .as_str()
+            .is_some_and(|value| value != DECRYPT_FAILED && self.values.iter().any(|wanted| wanted == value))
+    }
+}
+
+struct ConditionSeal<'a> {
+    facade: &'a EntityFacade,
+    entity: &'a str,
+    fields: &'a [EncryptedField<'a>],
+    keys: std::cell::OnceCell<Option<Arc<FieldKeys>>>,
+    checks: std::cell::RefCell<Vec<BlindCheck>>,
+}
+
+impl ConditionSeal<'_> {
+    fn field(&self, field: &FieldRef) -> Option<&EncryptedField<'_>> {
+        if field.entity_alias.is_some() {
+            return None;
+        }
+        self.fields.iter().find(|encrypted| encrypted.name == field.name)
+    }
+
+    fn refused(&self, field: &EncryptedField<'_>, what: &str) -> Error {
+        let how = if field.blind_index {
+            "only equals and in through its blind index"
+        } else {
+            "only is null and is not null"
+        };
+        Error::new(format!(
+            "field {} of entity {} is encrypted: a find cannot {what} it, {how} (plans/Sealed-Secrets.md §3.2)",
+            field.name, self.entity
+        ))
+    }
+
+    fn keys(&self) -> Result<Option<Arc<FieldKeys>>, Error> {
+        if let Some(keys) = self.keys.get() {
+            return Ok(keys.clone());
+        }
+        let keys = self.facade.field_keys()?;
+        Ok(self.keys.get_or_init(|| keys).clone())
+    }
+
+    /// `field` equal to one of `values` (strings) through its blind index, or `None` when field encryption is off and
+    /// the stored value is the plain one.
+    fn index_condition(
+        &self,
+        field: &EncryptedField<'_>,
+        values: &[String],
+        top: bool,
+    ) -> Result<Option<Condition>, Error> {
+        let Some(keys) = self.keys()? else {
+            return Ok(None);
+        };
+        let Some(index_name) = field.index_name.as_deref() else {
+            return Err(self.refused(field, "compare (its view has no alias of its blind index)"));
+        };
+        let indexes: Vec<Value> = values
+            .iter()
+            .flat_map(|plain| blind_indexes(&keys, field.entity, field.field, plain))
+            .map(Value::string)
+            .collect();
+        if top {
+            self.checks.borrow_mut().push(BlindCheck {
+                name: field.name.to_string(),
+                values: values.to_vec(),
+            });
+        }
+        Ok(Some(Condition::In(FieldRef::new(index_name), indexes)))
+    }
+
+    fn equals(&self, field: FieldRef, value: Value, top: bool) -> Result<Condition, Error> {
+        let Some(found) = self.field(&field) else {
+            return Ok(Condition::Equals(field, value));
+        };
+        if value.is_null() {
+            return Ok(Condition::Equals(field, value));
+        }
+        let Some(plain) = value.as_str() else {
+            return Err(self.refused(found, "compare a value that is not text with"));
+        };
+        if !found.blind_index {
+            return Err(self.refused(found, "compare a value with"));
+        }
+        Ok(self
+            .index_condition(found, &[plain.to_string()], top)?
+            .unwrap_or(Condition::Equals(field, value)))
+    }
+
+    fn within(&self, field: FieldRef, values: Vec<Value>, top: bool) -> Result<Condition, Error> {
+        let Some(found) = self.field(&field) else {
+            return Ok(Condition::In(field, values));
+        };
+        if !found.blind_index {
+            return Err(self.refused(found, "compare a list of values with"));
+        }
+        let mut plains = Vec::with_capacity(values.len());
+        let mut has_null = false;
+        for value in &values {
+            match value.as_str() {
+                Some(plain) => plains.push(plain.to_string()),
+                None if value.is_null() => has_null = true,
+                None => return Err(self.refused(found, "compare a value that is not text with")),
+            }
+        }
+        // a null in the list cannot be checked on the row, so the check is left to the database alone
+        let Some(index) = self.index_condition(found, &plains, top && !has_null)? else {
+            return Ok(Condition::In(field, values));
+        };
+        Ok(if has_null {
+            Condition::Or(vec![index, Condition::IsNull(field)])
+        } else {
+            index
+        })
+    }
+
+    /// A comparison of `field` that only a null value may make on an encrypted field.
+    fn compare(&self, field: &FieldRef, value: &Value, what: &str) -> Result<(), Error> {
+        match self.field(field) {
+            Some(found) if !value.is_null() => Err(self.refused(found, what)),
+            _ => Ok(()),
+        }
+    }
+
+    /// A condition that names `field` in a way no encrypted field takes.
+    fn never(&self, field: &FieldRef, what: &str) -> Result<(), Error> {
+        match self.field(field) {
+            Some(found) => Err(self.refused(found, what)),
+            None => Ok(()),
+        }
+    }
+
+    fn apply(&self, condition: Condition, top: bool) -> Result<Condition, Error> {
+        Ok(match condition {
+            Condition::Equals(field, value) => self.equals(field, value, top)?,
+            Condition::In(field, values) => self.within(field, values, top)?,
+            Condition::NotEquals(field, value) => {
+                self.compare(&field, &value, "compare a value with (not equals)")?;
+                Condition::NotEquals(field, value)
+            }
+            Condition::Less(field, value) => {
+                self.compare(&field, &value, "order")?;
+                Condition::Less(field, value)
+            }
+            Condition::Greater(field, value) => {
+                self.compare(&field, &value, "order")?;
+                Condition::Greater(field, value)
+            }
+            Condition::LessEqual(field, value) => {
+                self.compare(&field, &value, "order")?;
+                Condition::LessEqual(field, value)
+            }
+            Condition::GreaterEqual(field, value) => {
+                self.compare(&field, &value, "order")?;
+                Condition::GreaterEqual(field, value)
+            }
+            Condition::Like(field, value) => {
+                self.never(&field, "match a pattern (like) on")?;
+                Condition::Like(field, value)
+            }
+            Condition::NotLike(field, value) => {
+                self.never(&field, "match a pattern (not like) on")?;
+                Condition::NotLike(field, value)
+            }
+            Condition::Between(field, low, high) => {
+                self.never(&field, "take a range (between) of")?;
+                Condition::Between(field, low, high)
+            }
+            Condition::NotBetween(field, low, high) => {
+                self.never(&field, "take a range (not between) of")?;
+                Condition::NotBetween(field, low, high)
+            }
+            Condition::NotIn(field, values) => {
+                self.never(&field, "compare a list of values with (not in)")?;
+                Condition::NotIn(field, values)
+            }
+            Condition::Matches(field, value) => {
+                self.never(&field, "search the text of")?;
+                Condition::Matches(field, value)
+            }
+            Condition::CompareFields(left, op, right) => {
+                self.never(&left, "compare another field with")?;
+                self.never(&right, "compare another field with")?;
+                Condition::CompareFields(left, op, right)
+            }
+            Condition::Bound(field, op) => {
+                self.never(&field, "bind a value later to")?;
+                Condition::Bound(field, op)
+            }
+            Condition::IgnoreCase(inner) => {
+                if let Some(field) = compared_field(&inner) {
+                    self.never(field, "compare ignoring case")?;
+                }
+                Condition::IgnoreCase(inner)
+            }
+            Condition::And(list) => Condition::And(
+                list.into_iter()
+                    .map(|inner| self.apply(inner, top))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Condition::Or(list) => Condition::Or(
+                list.into_iter()
+                    .map(|inner| self.apply(inner, false))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Condition::Not(inner) => Condition::Not(Box::new(self.apply(*inner, false)?)),
+            other => other,
+        })
+    }
+}
+
+/// The field an `ignore-case` comparison is made on.
+fn compared_field(condition: &Condition) -> Option<&FieldRef> {
+    match condition {
+        Condition::Equals(field, _)
+        | Condition::NotEquals(field, _)
+        | Condition::Less(field, _)
+        | Condition::Greater(field, _)
+        | Condition::LessEqual(field, _)
+        | Condition::GreaterEqual(field, _)
+        | Condition::In(field, _)
+        | Condition::NotIn(field, _)
+        | Condition::Between(field, _, _)
+        | Condition::NotBetween(field, _, _)
+        | Condition::Like(field, _)
+        | Condition::NotLike(field, _)
+        | Condition::CompareFields(field, _, _) => Some(field),
+        _ => None,
+    }
+}
+
+/// The encrypted field `name` of `entity` names, when it is one: a find refuses to order or group by it
+/// (plans/Sealed-Secrets.md §3.2).
+pub(super) fn is_encrypted_name(entity: &EntityDefinition, name: &str) -> bool {
+    encrypted_fields(entity).iter().any(|field| field.name == name)
+}
+
+/// Whether `entity` has an encrypted field, or a view an alias of one.
+pub(super) fn has_encrypted_name(entity: &EntityDefinition) -> bool {
+    !encrypted_fields(entity).is_empty()
+}
+
+/// An encrypted field of an entity, or a view's alias of one: the name a row holds it by, the entity and field its
+/// `v2` value is bound to, and the names in the row that hold that entity's primary key, in its definition order.
+struct EncryptedField<'a> {
+    name: &'a str,
+    entity: &'a str,
+    field: &'a str,
+    pk_names: Vec<&'a str>,
+    blind_index: bool,
+    /// For a field found by value, the name in the row that holds its blind index.
+    index_name: Option<String>,
+}
+
+/// The encrypted fields: an entity's `encrypt` fields, or a view's aliases of one (Java copies `encrypt` to the alias;
+/// [`moqui_db::model::FieldAlias::encrypt_key`] names the aliases that hold the member's key).
+fn encrypted_fields(entity: &EntityDefinition) -> Vec<EncryptedField<'_>> {
     if entity.is_view {
         entity
             .aliases
             .iter()
             .filter(|alias| alias.encrypt && alias.function.is_none())
-            .map(|alias| alias.name.as_str())
+            .map(|alias| EncryptedField {
+                name: alias.name.as_str(),
+                entity: alias.member_entity.as_deref().unwrap_or(""),
+                field: alias.field_name(),
+                pk_names: alias.encrypt_key.iter().map(String::as_str).collect(),
+                blind_index: alias.blind_index,
+                index_name: alias.blind_index_alias.clone(),
+            })
             .collect()
     } else {
+        let pk_names = entity.pk_field_names();
         entity
             .fields
             .iter()
             .filter(|field| field.encrypt)
-            .map(|field| field.name.as_str())
+            .map(|field| EncryptedField {
+                name: field.name.as_str(),
+                entity: entity.full_name.as_str(),
+                field: field.name.as_str(),
+                pk_names: pk_names.clone(),
+                blind_index: field.blind_index,
+                index_name: field.blind_index.then(|| blind_index_name(&field.name)),
+            })
             .collect()
     }
+}
+
+/// The names a find of `entity` must read beside `selected` so each encrypted field selected can be decrypted: the
+/// primary key its `v2` value is bound to (plans/Sealed-Secrets.md §3.2). Empty when `selected` is empty (every field)
+/// or names no encrypted field.
+pub(super) fn key_names_for(entity: &EntityDefinition, selected: &[String]) -> Vec<String> {
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for field in encrypted_fields(entity) {
+        if !selected.iter().any(|name| name == field.name) {
+            continue;
+        }
+        for name in field.pk_names {
+            if !selected.iter().any(|held| held == name) && !out.iter().any(|held| held == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
 }
 
 fn has_encrypted(entity: &EntityDefinition) -> bool {
@@ -366,9 +861,21 @@ fn audit_log(
         if operation == "update" && same_stored(old_value, new_value) {
             continue;
         }
-        let new_text = audit_text(facade, field.encrypt, new_value)?;
-        let old_text = audit_text(facade, field.encrypt, old_value)?;
-        insert_audit(facade, entity, &field.name, values, new_text, old_text)?;
+        // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
+        // (plans/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
+        let audit_id = if field.encrypt {
+            Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
+        } else {
+            None
+        };
+        let bound = audit_id.as_deref().map(|audit_id| AuditBound {
+            entity: &entity.full_name,
+            field: &field.name,
+            audit_id,
+        });
+        let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
+        let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
+        insert_audit(facade, entity, &field.name, values, audit_id, new_text, old_text)?;
     }
     Ok(())
 }
@@ -407,23 +914,128 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|item| !item.is_null())
 }
 
-fn audit_text(facade: &EntityFacade, encrypt_field: bool, value: Option<&Value>) -> Result<Option<String>, Error> {
+/// What an audit copy of an encrypted field is bound to: its entity and field, and the audit row it is written in.
+struct AuditBound<'a> {
+    entity: &'a str,
+    field: &'a str,
+    audit_id: &'a str,
+}
+
+/// Which of an audit row's two values a copy is: a copy of the old value moved into the new one's column does not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditSide {
+    Old,
+    New,
+}
+
+impl AuditSide {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Old => "old",
+            Self::New => "new",
+        }
+    }
+
+    /// The column of the audit row that holds this side.
+    #[must_use]
+    pub fn column(self) -> &'static str {
+        match self {
+            Self::Old => "oldValueText",
+            Self::New => "newValueText",
+        }
+    }
+}
+
+/// The marker an audit row holds in place of a sealed copy longer than its column takes, with the copy's length: a
+/// ciphertext is never clipped, since a clipped one opens to nothing (plans/Sealed-Secrets.md §3.2).
+pub const AUDIT_TOO_LONG: &str = "_ENCRYPTED_VALUE_NOT_KEPT_:";
+
+/// The entity a copy of a field of `entity` in the audit log is bound to: `audit:<entity>`, apart from the live row's.
+fn audit_domain(entity: &str) -> String {
+    format!("audit:{entity}")
+}
+
+/// The associated data of an audit copy: `audit:<entity>`, the field, and the audit row's key with the side.
+fn audit_ad<'a>(domain: &'a str, field: &'a str, pk: &'a [String]) -> FieldAd<'a> {
+    FieldAd {
+        entity: domain,
+        field,
+        pk,
+    }
+}
+
+fn audit_text(
+    facade: &EntityFacade,
+    encrypt_field: Option<&AuditBound<'_>>,
+    side: AuditSide,
+    value: Option<&Value>,
+) -> Result<Option<String>, Error> {
     let Some(value) = present(value) else {
         return Ok(None);
     };
     // A decimal read back from the database carries the column scale (10.000000); the audit text is the plain value (10).
     // A computed decimal keeps its scale (-3.40); one read from the database has none left (see params::map_row).
     let plain = audit_value_text(value);
-    let text = if encrypt_field {
-        if let Some((primary, _)) = facade.crypt() {
-            encrypt(&plain, &primary)?
-        } else {
-            plain
-        }
-    } else {
-        plain
+    let Some(bound) = encrypt_field else {
+        return Ok(Some(clip_text(&plain)));
     };
-    Ok(Some(clip_text(&text)))
+    let Some(keys) = facade.field_keys()? else {
+        return Ok(Some(clip_text(&plain)));
+    };
+    let domain = audit_domain(bound.entity);
+    let pk = [bound.audit_id.to_string(), side.label().to_string()];
+    let sealed = seal_v2(&keys, &audit_ad(&domain, bound.field, &pk), &plain);
+    if sealed.chars().nth(TEXT_LIMIT).is_some() {
+        return Ok(Some(format!("{AUDIT_TOO_LONG}{}", sealed.chars().count())));
+    }
+    Ok(Some(sealed))
+}
+
+/// The text of a sealed audit copy (`v2`) of `field` of `entity`, held in the audit row `audit_id` as `side`; also a
+/// copy written before the audit row's key was its associated data, bound to the live row's key (`live_pk`).
+///
+/// # Errors
+///
+/// No field key, or a copy that does not open under either.
+pub fn open_audit_copy(
+    facade: &EntityFacade,
+    entity: &str,
+    field: &str,
+    audit_id: &str,
+    side: AuditSide,
+    live_pk: &[String],
+    stored: &str,
+) -> Result<String, Error> {
+    let Some(keys) = facade.field_keys()? else {
+        return Err(Error::new("field encryption is off (no entity-facade@crypt-pass)"));
+    };
+    let domain = audit_domain(entity);
+    let pk = [audit_id.to_string(), side.label().to_string()];
+    open_v2(&keys, &audit_ad(&domain, field, &pk), stored)
+        .or_else(|_| open_v2(&keys, &audit_ad(&domain, field, live_pk), stored))
+}
+
+/// Seal `plain` as the audit copy `side` of `field` of `entity` in the audit row `audit_id`, for a rewrap; the marker
+/// when it is longer than the column takes.
+///
+/// # Errors
+///
+/// No field key.
+pub fn seal_audit_copy(
+    facade: &EntityFacade,
+    entity: &str,
+    field: &str,
+    audit_id: &str,
+    side: AuditSide,
+    plain: &str,
+) -> Result<String, Error> {
+    let bound = AuditBound {
+        entity,
+        field,
+        audit_id,
+    };
+    audit_text(facade, Some(&bound), side, Some(&Value::string(plain)))?
+        .ok_or_else(|| Error::new("field encryption is off (no entity-facade@crypt-pass)"))
 }
 
 /// A value as the audit log keeps it. Java writes `toString()`, so a date is text, not a number: a timestamp is ISO 8601
@@ -456,10 +1068,14 @@ fn insert_audit(
     entity: &EntityDefinition,
     field_name: &str,
     values: &FieldMap,
+    audit_id: Option<String>,
     new_text: Option<String>,
     old_text: Option<String>,
 ) -> Result<(), Error> {
     let mut row = BTreeMap::new();
+    if let Some(audit_id) = &audit_id {
+        row.insert("auditHistorySeqId".to_string(), Value::string(audit_id));
+    }
     row.insert(
         "changedEntityName".to_string(),
         Value::string(entity.full_name.as_str()),
@@ -497,7 +1113,9 @@ fn insert_audit(
         return Ok(());
     }
     let mut value = facade.make_value(AUDIT_ENTITY)?;
-    value.set_sequenced_id_primary(facade)?;
+    if audit_id.is_none() {
+        value.set_sequenced_id_primary(facade)?;
+    }
     for (name, field_value) in row {
         value.set(name, field_value);
     }

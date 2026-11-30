@@ -28,7 +28,10 @@ along with this software (see the LICENSE.md file). If not, see
             while running (HTTPS and HTTP off or on loopback with no proxy on this machine believed, and SSH off or on
             loopback; a server that started so is not listed), each linked to Conf › Services and ports (the last two
             from org.moqui.admin.ListenerServices.get#Listeners, whose reachable and plainPublic are the listener
-            guards' rules, for a user who may call it, while listeners run in this process), the self-signed
+            guards' rules, for a user who may call it, while listeners run in this process), encrypted values still in a format of Moqui Java
+            (org.moqui.impl.EntityServices.get#EncryptedFieldStatus, for a holder of ENCRYPTION_REWRAP), usernames held by
+            more than one account in another case or form (org.moqui.admin.IdentityServices.find#UsernameCollisions, for
+            a holder of ADMIN_IDENTITY_VIEW), the self-signed
             certificate HTTPS serves while runtime/cert has none of its own (plans/archive/Runtime-Config.md §3.3: from
             org.moqui.admin.CertificateServices.get#SelfSignedCertificate, for a user who may call it, while listeners
             run in this process; linked to Certificates), a draining instance, saturated workers or database pool, the
@@ -58,6 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
             const READINESS = 'org.moqui.admin.ReadinessServices.get#Readiness'
             const LISTENERS = 'org.moqui.admin.ListenerServices.get#Listeners'
             const SELF_SIGNED = 'org.moqui.admin.CertificateServices.get#SelfSignedCertificate'
+            const ENCRYPTED_STATUS = 'org.moqui.impl.EntityServices.get#EncryptedFieldStatus'
+            const USERNAME_COLLISIONS = 'org.moqui.admin.IdentityServices.find#UsernameCollisions'
             // where a listener is switched and its settings shown
             const SERVICES_PORTS = '/apps/system/Conf/ServicesPorts'
             const READINESS_SHOWN = 10
@@ -223,6 +228,22 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!Array.from(report.listeners || []).length || !mayCall(SELF_SIGNED, 'view')) return
                 if (call(SELF_SIGNED).inUse === true) item(others, {key: 'selfSignedCertificate', severity: 'warning', link: '/apps/system/Certificates',
                     text: say('HTTPS serves the self-signed certificate this server made, which browsers warn of: put a certificate in runtime/cert, or set a name up with ACME')})
+            })
+            // encrypted values still in a format of Moqui Java (loaded from a Java database), which have no MAC: the rewrap
+            // moves them to v2 and marks their entities v2 only (plans/Sealed-Secrets.md S1.5); for the one who may run it
+            check('oldFormatFields', () => {
+                if (!ec.user.hasPermission('ENCRYPTION_REWRAP') || !mayCall(ENCRYPTED_STATUS, 'view')) return
+                const left = Number(call(ENCRYPTED_STATUS).oldFormatTotal || 0)
+                if (left > 0) item(others, {key: 'oldFormatFields', severity: 'warning', count: Math.min(left, LIMIT),
+                    text: say('${left} encrypted values are still in a format of Moqui Java, with no integrity check: run org.moqui.impl.EntityServices.rewrap#EncryptedFields', {left})})
+            })
+            // accounts whose usernames give one canonical form (data loaded before the form was kept): each signs in by its
+            // exact username until all but one are renamed (plans/Sealed-Secrets.md §3.6, S7b); for the one who may see them
+            check('usernameCollisions', () => {
+                if (!ec.user.hasPermission('ADMIN_IDENTITY_VIEW') || !mayCall(USERNAME_COLLISIONS, 'view')) return
+                const groups = Number(call(USERNAME_COLLISIONS).collisionCount || 0)
+                if (groups > 0) item(others, {key: 'usernameCollisions', severity: 'warning', count: Math.min(groups, LIMIT),
+                    text: say('${groups} usernames are each held by more than one account in another case or form: those accounts sign in only by their exact username until all but one are renamed (org.moqui.admin.IdentityServices.find#UsernameCollisions)', {groups})})
             })
             check('draining', () => {
                 if (status.Draining === true) item(others, {key: 'draining', severity: 'warning', link: '/apps/system/Monitor/Recovery',

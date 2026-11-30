@@ -44,10 +44,13 @@ pub mod script;
 /// The sealed start: the root key, seal.json and its unseal methods (plans/Sealed-Secrets.md §3.3).
 pub mod seal;
 pub mod search;
+/// Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12).
+pub mod security_events;
 pub mod service;
 pub mod sftp;
 pub mod sso;
 pub mod startup;
+pub mod surface;
 pub mod telemetry;
 pub mod terminal;
 // the in-memory entity facade of the tests, here and in moqui-llm's (the test-support feature)

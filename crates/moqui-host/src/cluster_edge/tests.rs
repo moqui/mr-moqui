@@ -71,7 +71,7 @@ mod on_the_port {
         let digest: [u8; 32] = Sha256::digest(&cert).into();
         Material {
             cert,
-            key: key.serialized_der().to_vec(),
+            key: zeroize::Zeroizing::new(key.serialized_der().to_vec()),
             digest,
         }
     }

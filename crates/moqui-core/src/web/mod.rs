@@ -1451,13 +1451,19 @@ const EMAIL_VIEW_LABEL: &str = "moqui email view key v1";
 /// Bytes of the HMAC kept in a view key: 128 bits, 22 characters of base64url.
 const EMAIL_VIEW_TAG_BYTES: usize = 16;
 
-fn email_view_mac(id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
+fn email_view_mac(key: &[u8], id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
     use hmac::{KeyInit as _, Mac as _};
-    let key = crate::user::session::derived_cookie_key(EMAIL_VIEW_LABEL).map_err(|err| Error::new(err.message()))?;
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key)
-        .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key)
+        .map_err(|_| Error::new("the email view key cannot be used as an HMAC key"))?;
     mac.update(id.as_bytes());
     Ok(mac)
+}
+
+/// The view keys: the keyring's `email-view` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// session cookie key.
+fn email_view_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
+    crate::user::purpose_keys(crate::seal::keyring::EMAIL_VIEW, EMAIL_VIEW_LABEL)
+        .map_err(|err| Error::new(err.message()))
 }
 
 /// The view key of `EmailMessage` `id` for its tracking image, `/email/{key}.png`: `{id}.{tag}`, the tag a keyed MAC of
@@ -1470,7 +1476,9 @@ fn email_view_mac(id: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
 pub fn email_view_key(id: &str) -> Result<String, Error> {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use hmac::Mac as _;
-    let tag = email_view_mac(id)?.finalize().into_bytes();
+    let tag = email_view_mac(email_view_keys()?.signing_key(), id)?
+        .finalize()
+        .into_bytes();
     Ok(format!("{id}.{}", URL_SAFE_NO_PAD.encode(&tag[..EMAIL_VIEW_TAG_BYTES])))
 }
 
@@ -1485,8 +1493,12 @@ fn verified_email_view_id(raw: &str) -> Option<String> {
     if tag.len() != EMAIL_VIEW_TAG_BYTES {
         return None;
     }
-    email_view_mac(id).ok()?.verify_truncated_left(&tag).ok()?;
-    Some(id.to_string())
+    // each version that still verifies: a view key names none, and they are few
+    let keys = email_view_keys().ok()?;
+    let verified = keys
+        .verifying()
+        .any(|(_, key)| email_view_mac(key, id).is_ok_and(|mac| mac.verify_truncated_left(&tag).is_ok()));
+    verified.then(|| id.to_string())
 }
 
 /// Java's `markEmailMessageViewed`, with the view key in place of the bare id (SEC-RTE-01): a missing id returns, and an

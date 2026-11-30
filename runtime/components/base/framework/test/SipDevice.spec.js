@@ -164,6 +164,32 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
     }
 })
 
+feature("a phone of an account past its end date or in a lock window gets no verifiers, as the sign-in gate reads it; a password change owed does not stop it", {
+    when() {
+        const auth = () => internal("get#SipDeviceAuth", {username: first.username, realm: "moqui"})
+        const setAccount = (fields) => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", A).one()
+            account.setFields(fields, true, null, null)
+            account.update()
+        })
+        setAccount({terminateDate: new Date(Date.now() - 60000)})
+        const ended = auth()
+        setAccount({terminateDate: null, disabled: "Y", disabledDateTime: new Date()})
+        const locked = auth()
+        setAccount({disabled: "N", disabledDateTime: null, requirePasswordChange: "Y"})
+        // the phone has its own digest credential: a password change the account owes does not stop it
+        const owesChange = auth()
+        setAccount({requirePasswordChange: "N"})
+        return {ended, locked, owesChange, open: auth()}
+    },
+    then({ended, locked, owesChange, open}) {
+        ended.sipDeviceId == null
+        locked.sipDeviceId == null
+        owesChange.sipDeviceId == first.sipDeviceId
+        open.sipDeviceId == first.sipDeviceId
+    }
+})
+
 feature("another user is refused with the same parameters; a voice admin is not", {
     when() {
         const params = {sipDeviceId: first.sipDeviceId}

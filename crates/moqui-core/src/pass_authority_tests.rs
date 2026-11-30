@@ -153,3 +153,32 @@ fn a_download_cache_control_is_an_exact_value() {
         assert_eq!(download_cache_control(image, other), None, "{other}");
     }
 }
+
+/// A PASS handle is signed under the keyring's `pass-handle` key (plans/Sealed-Secrets.md S2): one signed before a
+/// rotation still verifies for the purpose's lifetime, and after an emergency rotation it does not.
+#[test]
+fn a_handle_signed_before_a_rotation_verifies_until_an_emergency() {
+    let _lock = crate::user::session::cookie_property_lock();
+    let dir = std::env::temp_dir().join(format!("moqui-pass-handle-ring-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = crate::seal::Keeper::open(
+        &crate::seal::file::path_in(&dir),
+        crate::seal::SealConf::with_purpose("dev"),
+    )
+    .unwrap();
+    keeper.start(crate::seal::Mode::Unattended).unwrap();
+    let keeper = std::sync::Arc::new(keeper);
+    let facade = crate::testing::open();
+    crate::seal::keyring::with_test_ring(std::sync::Arc::clone(&keeper), facade.clone(), || {
+        let id = "ab".repeat(16);
+        let handle = sign_handle(&id).unwrap();
+        assert_eq!(verify_handle(&handle).as_deref(), Some(id.as_str()));
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::PASS_HANDLE, false).unwrap();
+        assert_ne!(sign_handle(&id).unwrap(), handle);
+        assert_eq!(verify_handle(&handle).as_deref(), Some(id.as_str()));
+        crate::seal::keyring::rotate(&keeper, &facade, crate::seal::keyring::PASS_HANDLE, true).unwrap();
+        assert_eq!(verify_handle(&handle), None);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

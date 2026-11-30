@@ -644,6 +644,37 @@ fn a_script_reads_no_secret_property() -> Result<(), Error> {
     Ok(())
 }
 
+/// Sealed-Secrets §3.6: `System.secretEquals` compares two texts in constant time; false when either is null or empty,
+/// so a script that checks a secret it holds (a SIP digest response) needs no `===` on it.
+#[test]
+fn a_script_compares_a_secret_with_secret_equals() -> Result<(), Error> {
+    clear_context_stack();
+    let seen = eval_value(
+        "[System.secretEquals('abc123', 'abc123'), !System.secretEquals('abc123', 'abc124'), \
+         !System.secretEquals('abc', 'abc123'), !System.secretEquals('', ''), !System.secretEquals(null, 'x'), \
+         !System.secretEquals('x', undefined)].map(String).join()",
+    );
+    assert_eq!(
+        moqui_lib::object::to_plain_string(&seen?),
+        "true,true,true,true,true,true"
+    );
+    Ok(())
+}
+
+/// S15: a script records only the security events that are its own (`revoke_all_access`, `privileged_member`); the
+/// server's own kinds (a seal, a rotation) are refused, so a script cannot make their alerts.
+#[test]
+fn a_script_records_only_its_own_security_events() -> Result<(), Error> {
+    clear_context_stack();
+    let seen = eval_value(
+        "let refused = ''; \
+         try { UserSecurityChecks.noteSecurityEvent('seal', 'x') } catch (err) { refused = String(err.message || err) } \
+         UserSecurityChecks.noteSecurityEvent('revoke_all_access', 'spec'); refused",
+    );
+    assert!(moqui_lib::object::to_plain_string(&seen?).contains("is not a security event a script records"));
+    Ok(())
+}
+
 /// S4: a name the seal's store keeps (a SecretValue an operator put) is a secret to `System.getProperty`, even when a
 /// process property of that name is set.
 #[test]

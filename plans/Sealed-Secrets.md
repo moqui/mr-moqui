@@ -1,8 +1,11 @@
 # Sealed Secrets
 
-Status 2026-11-20: S3, S4 and S11 are built, with [Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed
-start](../docs/Run-Deploy.md)); the rest is a plan. `SealedStart` (a TPM reboot) is written and not run here.
-Before: 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
+Status 2026-11-30: S0, S3, S4, S9, S10 (the [review packet](../docs/security/Review-Packet.md); the review itself is
+not done), S11 and S12 are built, with [Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed
+start](../docs/Run-Deploy.md)); S1 is built to S1.2 (the `v2` format, the keyring, reads with the key), S7a (constant
+time, `ipAllowed` and the lock read one way) and S8a (backup and export places as names; `GitRepository.localPath`
+not yet). S8b and S8c go to [Future-Plans](Future-Plans.md). `SealedStart` (a TPM reboot) is written and not run here.
+Before: 2026-11-20, S3, S4 and S11 built. 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
 §2 and §3.11 are corrected, the design changed in §3.1 to §3.8, §3.10 and §3.12 (each change is a row of
 [§6](#6-decisions)), and what is left to decide is in [Open points](#open-points-from-the-security-review). The threat
 model this plan answers is in
@@ -118,29 +121,32 @@ The paths by class. S7's `SignInPaths` matrix is built from this list.
 | SIP digest | A phone's requests | `SipDevice.username`, which is not an account name | No: per source address, never per account (`crates/moqui-sip/src/lib.rs`, about line 26) | None |
 | Devices and tokens | The shared-device cookie; PASS delegations and the authority's session handle; Git LFS tokens; call guests on `/callws`; token routes; Monitor ingest keys; CI job, runner and pool tokens | None | No | Skipped or none |
 | Machine peers | The PASS client secret (`x-pass-client-secret`); `/rest/sm` by login, HMAC, URL token or none; the edge link (`_edge_`, pinned keys); cluster TLS | A client or remote id | No | – |
-| No credential | The first administrator (`create#InitialAdminAccount`, `anonymous-all`, guarded only by "no account yet"); anonymous login; internal run-as from a service or a script | As given | – | – |
+| No credential | The first administrator (`create#InitialAdminAccount`, `anonymous-all`, off unless `login@initial-admin-enabled`, and then only for a loopback caller or one with the setup secret while no account exists, under a row lock); anonymous login; internal run-as from a service or a script | As given | – | – |
 
-What the paths do differently today:
+What the paths do differently today (checked against the code 2026-11-30; S7a closed the items marked so):
 
 - **The lock.** With `max-failures="3"` and `disable-minutes="5"`, the fourth wrong password locks the account for five
-  minutes. Each attempt during the lock starts the five minutes again, and only a sign-in that passes resets the count
-  (`user/login.rs`: `gate_account` about line 1303, `still_disabled` about line 1512, the failed-login update about
-  line 1736). An attempt during a lock counts on every path that reaches `gate_account`, with a valid key as with a
-  wrong password.
-- **Disabled for good is not kept.** An account with `disabled` set and no `disabledDateTime` is disabled for good.
-  Failed attempts on it still count, and past the limit they set `disabledDateTime`. Five minutes later it signs in
-  again.
-- **The lock is read three ways.** The core adds `disable-minutes` to `disabledDateTime`. XMPP compares
-  `disabledDateTime` itself with now, so a locked account may sign in (`chat/XmppServices.xml`, about line 51). SIP and
-  a PASS delegation refuse any account with `disabled` set (`call/SipDevices.js`, about line 276;
-  `public/Account.js`, about line 341).
-- **The end date** is not checked by XMPP or SIP.
-- **`ipAllowed`** is checked only where a client address is bound (`login.rs`, `check_ip_allowed` about line 1454). An
-  SSH public key binds none (`moqui-host/src/ssh/server.rs`, about line 969), and other paths with no address skip it
-  the same way.
-- **Comparisons that are not constant time:** the SIP digest response (`SipDevices.js`, about line 323), the PASS
-  client secret, compared as two digests (`Account.js`, about line 35), and the app SSO code challenge
-  (`service/sso_app.rs`, about line 511).
+  minutes. An attempt during the lock counts but does not start the five minutes again, and only a sign-in that passes
+  resets the count (`user/login.rs`: `gate_account` about line 2188, `still_disabled` about line 2404,
+  `write_failed_increment` about line 2620). Only an attempt that tried a password counts; a valid key, app password or
+  identity provider refused by the lock counts nothing.
+- **Disabled for good is kept.** An account with `disabled` set and no `disabledDateTime` is disabled for good. Failed
+  attempts on it still count, but never set `disabledDateTime`, so it does not turn into a timed lock.
+- **The lock is read three ways.** The core adds `disable-minutes` to `disabledDateTime`. XMPP compared
+  `disabledDateTime` itself with now, so a locked account could sign in, and SIP refused any account with `disabled`
+  set; both now ask `ec.user.accountMaySignIn`, the core's reading (S7a). A PASS delegation reads its own `closed()`
+  (`public/Account.js`, about line 13): gone, disabled for good or past its end date, and on purpose not a timed lock,
+  then signs in through `internalLoginUser`, which reaches the gate.
+- **The end date** was not checked by XMPP or SIP; it is now, through the same host member (S7a).
+- **`ipAllowed`** was checked only where a client address is bound (`login.rs`, `check_ip_allowed` about line 2365).
+  An SSH public key now passes the peer address (`moqui-host/src/ssh/server.rs`, about line 1237). Since S7a a
+  credential's sign-in that gives no address is refused for an identity held to `ipAllowed`, and the socket logins by
+  key and Git over HTTP pass their client's address; a login with no credential (a job, queued work, a run-as) is
+  checked only when an address is given.
+- **Comparisons that were not constant time:** the SIP digest response (`SipDevices.js`, about line 323), the PASS
+  client secret, compared as two SHA-256 digests with `==` in `System.propertyMatches` (`script/host/globals.rs`, about
+  line 891, which base `public/Account.js` calls), and the app SSO code challenge (`service/sso_app.rs`, about line
+  511). S7a compares each in constant time, adds `System.secretEquals` for scripts and a source scan for Rust.
 - **`/rest/sm`** with `SmatNone` signs a caller in as anonymous with no credential
   (`service/system_sync/message.rs`, about line 394).
 
@@ -161,7 +167,8 @@ Keyring: versioned data keys, one per purpose, stored wrapped in the database
 Purpose keys: "field", "field-index", "session", "lfs-token", "mcp-state", "pass-handle", ...
 ```
 
-- **On disk:** `seal.json`, in the data directory (§3.7), holds the wrapped root key and the unseal method's public
+- **On disk:** `seal.json`, in the data directory (§3.7; `runtime/db/seal.json` until a data directory apart from the
+  code exists), holds the wrapped root key and the unseal method's public
   metadata: TPM policy, KMS key ARN, share threshold. It also holds the **bootstrap secrets**, wrapped by the root
   key: the secrets needed before the database is open (`entity-facade/datasource[transactional]@password`, `entity-facade/datasource[content]@password`,
   `entity-facade/datasource[transactional#clone1]@password` and the embedded Postgres password, which today is a plaintext `pgpass` file,
@@ -246,7 +253,7 @@ States: **sealed → unsealing → unsealed**, and back to sealed on `moqui oper
 | While sealed | While unsealed |
 |---|---|
 | No HTTP, SSH, SIP, XMPP, TURN or gRPC listener. No jobs. | All as configured |
-| The operator socket only: `/run/moqui/moqui.sock`, mode 0660, owned by the service user and the operator group | Same socket, plus the SSH admin shell and the System screens |
+| The operator socket only: `/run/moqui-operator/moqui.sock` (the `moqui-operator.socket` unit), mode 0660, owned by the service user and the operator group | Same socket, plus the SSH admin shell and the System screens |
 | systemd `READY=1` and `STATUS=sealed` once the socket is open (`passphrase`, `shamir`). An automatic method sends `READY=1` after its unseal | `STATUS=unsealed` |
 
 Unseal methods (`seal` element in the conf):
@@ -300,8 +307,8 @@ moqui operator export-seal   # write the recovery bundle (§3.3, Backup of the s
 moqui operator secret put|list|rm <name>   # external credentials; values are never printed
 ```
 
-**Who may use the socket.** The socket is in `/run/moqui` (the unit's `RuntimeDirectory=`), outside the code and data
-directories. It checks its peer's credentials (`SO_PEERCRED`). The service user, and so every child and job of the
+**Who may use the socket.** The socket is `/run/moqui-operator/moqui.sock`, made by the `moqui-operator.socket` unit
+and passed to the server, outside the code and data directories. It checks its peer's credentials (`SO_PEERCRED`). The service user, and so every child and job of the
 server, may run only `status`. Every other command needs root or a member of the operator group. While sealed an
 operator reaches it at the console, or through the host's own sshd running `moqui operator`. The SSH admin shell is
 part of the server and answers only once it is unsealed.
@@ -401,7 +408,7 @@ path verifies its credential ─► canonical identity ─► one check:
   `db/instance_id`, and `seal.json`). The binary, `components/base`, components and conf are read-only at runtime.
 - The unit sets `ReadWritePaths=/var/lib/moqui` in place of `/opt/moqui`, and adds `CapabilityBoundingSet=`,
   `LockPersonality=yes`, `RestrictSUIDSGID=yes`, `SystemCallFilter=@system-service`, `LimitCORE=0` and
-  `RuntimeDirectory=moqui` (the operator socket, §3.3). Check headless
+  `RuntimeDirectory=moqui`. Check headless
   Chromium (the `pdf` feature) under each setting before you add it.
 - Component deploy writes to a deploy directory under the data directory. It loads a component from there only after a
   second administrator approves it, and records the approval and the component's digest. An attested deploy (§2) has
@@ -429,8 +436,9 @@ On every instance, start refuses an empty `crypt-pass` while an entity has `encr
   (Runtime-Config §3.3, §3.9), so this is plain HTTP turned on at a public address with no proxy believed, which
   System Home lists under Needs attention today.
 
-On a production instance `create#InitialAdminAccount` answers only a loopback caller. That is a check in the service,
-not at start: today it is `anonymous-all`, guarded only by "no account yet".
+`create#InitialAdminAccount` is a check in the service, not at start, and is built: it is `anonymous-all`, off unless
+`login@initial-admin-enabled`, and then answers only a loopback caller or one with the setup secret from the startup
+log while no account exists, under a row lock (`impl/UserServices.xml`, `ec.user.initialAdminAllowed`).
 
 ### 3.9 Less attack surface
 
