@@ -620,7 +620,7 @@ fn after_write(context: &Context, root: &Root, resolved: &confine::Resolved, tex
                 "{} is upstream: an edit here is a fork every upgrade has to merge; an extension in {} is not",
                 root.component_of(&resolved.relative)
                     .map_or(root.label.as_str(), |component| component.name.as_str()),
-                context.settings.default_site().unwrap_or("a site component")
+                crate::agent::loaded_site(context).unwrap_or_else(|| "a site component".to_string())
             ),
             skill: Some(format!("{}#Extending", moqui_devkit::check::SKILL_FILE)),
         });

@@ -182,6 +182,14 @@ pub(crate) fn location_of(context: &Context, path: &Path) -> Option<String> {
     })
 }
 
+/// The site component an extension goes in by default: the first of Settings that is loaded.
+pub(crate) fn loaded_site(context: &Context) -> Option<String> {
+    split_sites(&context.settings.site_components, &loaded_names(context))
+        .0
+        .into_iter()
+        .next()
+}
+
 /// The names of the loaded components.
 pub(crate) fn loaded_names(context: &Context) -> Vec<String> {
     context

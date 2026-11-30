@@ -17,6 +17,7 @@
 //! with no file, the problems of the last reloads. The words are the editor's Problems panel's, so a person and a model
 //! fix them the same way.
 
+use moqui_core::script::untrusted;
 use moqui_devkit::{check, recent_reports, Problem, Severity};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -138,15 +139,40 @@ const SPEC_SKILL: &str = "dev-aide/skill/moqui-specs.md#Specs";
 
 /// A JavaScript file's first syntax error, at its line and column. A spec is read as the test harness reads it, each
 /// condition line of a `then` or `expect` a statement of its own (`end_condition_lines`, which adds no line), so a line
-/// that starts with a regex or a bracket is not joined to the one before. A file past `MAX_CHECKED` is not checked.
+/// that starts with a regex or a bracket is not joined to the one before, and parsed as the harness parses it (a
+/// script, no top-level `return`). The text is untrusted: a file past `MAX_CHECKED`, or one whose check could not
+/// run, is a warning that it was not checked.
 fn js_problems(path: &std::path::Path, text: &str) -> Vec<Problem> {
     let spec = path.to_str().is_some_and(|name| name.ends_with(".spec.js"));
-    let parsed = if spec {
-        moqui_devkit::testkit::end_condition_lines(text)
-    } else {
-        std::borrow::Cow::Borrowed(text)
+    let unchecked = |why: String| Problem {
+        path: path.display().to_string(),
+        line: 0,
+        column: 0,
+        severity: Severity::Warning,
+        rule: JS_RULE.to_string(),
+        message: format!("The syntax was {why}"),
+        skill: None,
     };
-    let Some((offset, message)) = moqui_core::script::syntax_error(&parsed) else {
+    if text.len() > untrusted::MAX_CHECKED {
+        let too_large: untrusted::Bounded<()> = untrusted::Bounded::TooLarge {
+            len: text.len(),
+            cap: untrusted::MAX_CHECKED,
+        };
+        return too_large.unchecked().map(unchecked).into_iter().collect();
+    }
+    let (parsed, kind) = if spec {
+        (
+            moqui_devkit::testkit::end_condition_lines(text),
+            untrusted::JsFile::Spec,
+        )
+    } else {
+        (std::borrow::Cow::Borrowed(text), untrusted::JsFile::Script)
+    };
+    let checked = untrusted::syntax_error(&parsed, kind);
+    if let Some(why) = checked.unchecked() {
+        return vec![unchecked(why)];
+    }
+    let Some((offset, message)) = checked.done().flatten() else {
         return Vec::new();
     };
     let before = parsed.get(..offset.min(parsed.len())).unwrap_or(&parsed);
@@ -176,10 +202,7 @@ pub(crate) fn upstream_problem(
     let component = root
         .component_of(relative)
         .map_or_else(|| root.label.clone(), |component| component.name.clone());
-    let site = context
-        .settings
-        .default_site()
-        .map_or_else(|| "a site component".to_string(), str::to_string);
+    let site = super::loaded_site(context).unwrap_or_else(|| "a site component".to_string());
     let extension = match relative.split('/').find(|part| !part.is_empty() && *part != component) {
         Some("entity") => "an extend-entity in the site component's entity file",
         Some("screen") => "a screen-extend file in the site component's screen-extend directory",
@@ -216,8 +239,29 @@ mod tests {
         // a condition line that starts with a regex is a statement of its own, as the harness runs it
         let regex_line = "feature(\"a\", {\n    expect() {\n        const text = \"ab\"\n        /a/.test(text)\n        [1].length == 1\n    },\n})\n";
         assert!(
-            moqui_core::script::syntax_error(regex_line).is_some(),
+            untrusted::syntax_error(regex_line, untrusted::JsFile::Spec)
+                .done()
+                .flatten()
+                .is_some(),
             "joined raw, the lines do not parse"
+        );
+        // as the harness parses a spec: a top-level return is an error there, which a script may have
+        let returned = js_problems(path, "spec({})\nreturn 1\n");
+        assert_eq!(
+            returned.first().map(|problem| (problem.line, problem.severity)),
+            Some((2, Severity::Error))
+        );
+        assert!(js_problems(
+            std::path::Path::new("/w/example/service/Run.js"),
+            "spec({})\nreturn 1\n"
+        )
+        .is_empty());
+        // too large to check is said, as a warning
+        let huge = js_problems(path, &" ".repeat(untrusted::MAX_CHECKED + 1));
+        assert_eq!(
+            huge.first().map(|problem| problem.severity),
+            Some(Severity::Warning),
+            "{huge:?}"
         );
         assert!(
             js_problems(path, regex_line).is_empty(),
@@ -238,43 +282,60 @@ mod tests {
         assert!(skill.contains(&format!("\n## {section}\n")));
     }
 
-    /// No committed JavaScript file of the components is a `js.syntax` problem: each spec as the harness reads it, and
-    /// each script and browser file (the vendored and built trees left out), so propose_edit never refuses a change set
-    /// that touches one. The add-ons are read where they are (linked or cloned).
+    /// The JavaScript files git tracks in `dir`, a repository or a directory of one, by path; none without git. git
+    /// runs isolated from the desktop's settings and never prompts.
+    fn tracked_js(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let listed = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "credential.helper=", "ls-files", "-z", "--", "*.js"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ASKPASS", "false")
+            .output();
+        match listed {
+            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+                .split('\0')
+                .filter(|name| !name.is_empty())
+                .map(|name| dir.join(name))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// No committed JavaScript file of the components is a `js.syntax` error: each spec as the harness reads it, each
+    /// script and browser file, so propose_edit never refuses a change set that touches one. The files are the ones git
+    /// tracks: this repository's components, and each add-on's own repository (linked or cloned).
     #[test]
     fn no_committed_javascript_file_is_a_syntax_problem() {
         let components = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut dirs = vec![components];
-        let (mut files, mut problems) = (0, Vec::new());
-        while let Some(dir) = dirs.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if path.is_dir() {
-                    if !(name.starts_with('.')
-                        || matches!(name.as_str(), "node_modules" | "target" | "libs" | "build" | "dist"))
-                    {
-                        dirs.push(path);
-                    }
-                } else if name.ends_with(".js") {
-                    let Ok(text) = std::fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    files += 1;
-                    problems.extend(
-                        js_problems(&path, &text)
-                            .into_iter()
-                            .map(|p| format!("{}:{}: {}", p.path, p.line, p.message)),
-                    );
+        let mut files = tracked_js(&components);
+        if let Ok(addons) = std::fs::read_dir(components.join("addon")) {
+            for addon in addons.flatten() {
+                if addon.path().join(".git").exists() {
+                    files.extend(tracked_js(&addon.path()));
                 }
             }
         }
-        assert!(files > 100, "{files} files read");
+        let mut problems = Vec::new();
+        for path in &files {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            problems.extend(
+                js_problems(path, &text)
+                    .into_iter()
+                    .filter(|problem| problem.severity == Severity::Error)
+                    .map(|problem| format!("{}:{}: {}", problem.path, problem.line, problem.message)),
+            );
+        }
+        assert!(files.len() > 100, "{} files read", files.len());
         assert!(
             problems.is_empty(),
-            "{} of {files}:\n{}",
+            "{} of {}:\n{}",
             problems.len(),
+            files.len(),
             problems.join("\n")
         );
     }

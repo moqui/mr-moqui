@@ -33,9 +33,14 @@ use crate::refs::{self, RefKind};
 use crate::schema::{self, Digest, ElementSpec};
 use crate::{Problem, Severity};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::script::untrusted;
 
 /// The skill whose sections hold the rules the checks quote.
 pub const SKILL_FILE: &str = "framework/skill/moqui-coding-agent.md";
+
+/// The rule of an expression, script or file too long to check, or whose check could not run: a warning, with no
+/// sentence of its own (the detail says why).
+pub const UNCHECKED_RULE: &str = "expression.unchecked";
 
 /// Each rule, the skill section that explains it, and the sentence of that section the problems quote.
 pub const RULES: &[(&str, &str, &str)] = &[
@@ -158,7 +163,7 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
         check_schema(&digest, &root, None, &display, &lines, &mut problems);
     }
     check_references(factory, &root, &display, &lines, &mut problems);
-    check_expressions(path, text, &root, &display, &mut problems);
+    check_expressions(factory, path, text, &root, &display, &mut problems);
     problems.sort_by_key(|problem| (problem.line, problem.column));
     problems.dedup();
     problems
@@ -374,10 +379,59 @@ fn check_references(
     }
 }
 
-fn check_expressions(path: &Path, text: &str, root: &MNode, display: &str, problems: &mut Vec<Problem>) {
+/// The expressions of a screen, form or services file: each attribute, script body and actions block parsed. The text
+/// is untrusted (a file being saved, a model's proposal), and a parse of text nested deep would overflow the stack it
+/// runs on, so they are read through `untrusted::run`: on a stack sized to the text, none past `MAX_CHECKED`, which
+/// is a warning that they were not checked.
+fn check_expressions(
+    factory: &Arc<ExecutionContextFactory>,
+    path: &Path,
+    text: &str,
+    root: &MNode,
+    display: &str,
+    problems: &mut Vec<Problem>,
+) {
+    let services = root.has_name("services");
+    if !services && !crate::screen_lint::lints_root(&root.name()) {
+        return;
+    }
+    let checked = untrusted::run(text.len(), untrusted::MAX_CHECKED, || {
+        let entered_here = ExecutionContext::with_current(|_| ())
+            .is_none()
+            .then(|| factory.new_context());
+        let _entered = entered_here.as_ref().map(ExecutionContext::enter);
+        let _authz = entered_here.as_ref().map(ExecutionContext::disable_authz);
+        let mut found = Vec::new();
+        expression_problems(path, text, services, display, &mut found);
+        found
+    });
+    match checked.unchecked() {
+        Some(why) => problems.push(problem(
+            display,
+            0,
+            0,
+            Severity::Warning,
+            UNCHECKED_RULE,
+            &format!("The expressions were {why}"),
+        )),
+        None => problems.extend(checked.done().unwrap_or_default()),
+    }
+}
+
+fn expression_problems(path: &Path, text: &str, services: bool, display: &str, problems: &mut Vec<Problem>) {
     // Screens, forms and widget templates: the screen lint reads the text.
     if let Ok(Some(report)) = crate::screen_lint::lint_screen_text(path, text) {
         for site in &report.sites {
+            if let Some(why) = &site.unchecked {
+                problems.push(problem(
+                    display,
+                    site.line,
+                    0,
+                    Severity::Warning,
+                    UNCHECKED_RULE,
+                    &format!("{}@{}: {why}", site.element, site.attribute),
+                ));
+            }
             if let Some(error) = &site.error {
                 problems.push(problem(
                     display,
@@ -392,10 +446,13 @@ fn check_expressions(path: &Path, text: &str, root: &MNode, display: &str, probl
         for (line, error) in report.generated_errors.iter().chain(&report.template_errors) {
             problems.push(problem(display, *line, 0, Severity::Error, "expression", error));
         }
+        for (line, why) in &report.unchecked {
+            problems.push(problem(display, *line, 0, Severity::Warning, UNCHECKED_RULE, why));
+        }
         return;
     }
     // A service file: the service check, which reads the file on disk, when the text is what is on disk.
-    if root.has_name("services") && std::fs::read_to_string(path).is_ok_and(|disk| disk == text) {
+    if services && std::fs::read_to_string(path).is_ok_and(|disk| disk == text) {
         if let Ok(failures) = moqui_core::service::check(&[path.to_path_buf()]) {
             for failure in failures {
                 let rule =
@@ -708,6 +765,71 @@ mod tests {
         assert_eq!(lines.attribute(2, 3, "entity-name"), (2, 16));
         assert_eq!(lines.attribute(2, 3, "list"), (3, 7));
         assert_eq!(lines.attribute(2, 3, "none"), (2, 3));
+    }
+
+    /// A screen's script body and a services file's script nested deep are checked through `check_text` from a worker's
+    /// 2 MiB stack without overflowing it: each is a problem, not the end of the process. A file past MAX_CHECKED is a
+    /// warning that its expressions were not checked.
+    #[test]
+    fn deep_untrusted_text_is_checked_without_overflow() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let factory = ctx.factory().clone();
+        // deep enough to overflow a 2 MiB stack many times over, in a release build as in a debug one
+        let deep = "[".repeat(20_000);
+        let screen = format!("<screen>\n<actions><script>{deep}</script></actions>\n</screen>\n");
+        let services = format!(
+            "<services>\n<service verb=\"run\" noun=\"Deep\"><actions><script>{deep}</script></actions></service>\n</services>\n"
+        );
+        let dir = std::env::temp_dir().join(format!("moqui-deep-check-{}", std::process::id()));
+        let service_file = dir.join("service/deep/DeepServices.xml");
+        std::fs::create_dir_all(service_file.parent().unwrap()).unwrap();
+        std::fs::write(&service_file, &services).unwrap();
+        let huge = format!(
+            "<screen>\n<widgets><label text=\"{}\"/></widgets>\n</screen>\n",
+            "x".repeat(untrusted::MAX_CHECKED)
+        );
+        let checked = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rules = |path: &Path, text: &str| -> Vec<(String, Severity)> {
+                    check_text(&factory, path, text)
+                        .into_iter()
+                        .map(|problem| (problem.rule, problem.severity))
+                        .collect()
+                };
+                (
+                    rules(Path::new("/tmp/screen/Deep.xml"), &screen),
+                    rules(&service_file, &services),
+                    rules(Path::new("/tmp/screen/Huge.xml"), &huge),
+                )
+            })
+            .unwrap()
+            .join()
+            .expect("checked in a 2 MiB stack");
+        let _ = std::fs::remove_dir_all(&dir);
+        let expression = |found: &[(String, Severity)], severity: Severity| {
+            found.iter().any(|(rule, at)| rule == "expression" && *at == severity)
+        };
+        assert!(expression(&checked.0, Severity::Error), "the screen: {:?}", checked.0);
+        assert!(
+            expression(&checked.1, Severity::Error),
+            "the services file: {:?}",
+            checked.1
+        );
+        assert!(
+            checked
+                .2
+                .iter()
+                .any(|(rule, at)| rule == UNCHECKED_RULE && *at == Severity::Warning),
+            "the huge screen: {:?}",
+            checked.2
+        );
     }
 
     #[test]

@@ -146,6 +146,7 @@ fn valid_javascript_idioms_are_not_flagged_by_default() {
         kind: SiteKind::Script,
         text: text.into(),
         error: None,
+        unchecked: None,
         idioms: classify(text),
     };
     assert!(!site("const s = new Set(); s.add(1); a?.b; try { f() } catch (e) {}").flagged(false));

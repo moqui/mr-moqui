@@ -100,6 +100,10 @@ struct Lexer<'s> {
     tokens: Vec<Tok>,
     frames: Vec<Frame>,
     inserts: Vec<usize>,
+    /// The states of [`Self::regex_end`] scans that found no end, by position: bit 1 outside a class, bit 2 inside. A
+    /// later scan that comes to one of them would read the rest of the line as that one did and find no end either, so
+    /// each position is read at most twice in all, not once for each `/` before it on the line.
+    unclosed: Vec<u8>,
 }
 
 impl<'s> Lexer<'s> {
@@ -111,6 +115,7 @@ impl<'s> Lexer<'s> {
             tokens: Vec::new(),
             frames: Vec::new(),
             inserts: Vec::new(),
+            unclosed: Vec::new(),
         }
     }
 
@@ -303,16 +308,22 @@ impl<'s> Lexer<'s> {
     }
 
     /// The end of a regular expression literal at `start` (its flags included), when one closes on this line.
-    fn regex_end(&self, start: usize) -> Option<usize> {
+    fn regex_end(&mut self, start: usize) -> Option<usize> {
         if matches!(self.bytes.get(start + 1), Some(b'/' | b'*')) {
             return None;
         }
         let mut end = start + 1;
         let mut class = false;
+        let mut read = Vec::new();
         while end < self.bytes.len() {
+            let state = if class { 2 } else { 1 };
+            if self.unclosed.get(end).is_some_and(|seen| seen & state != 0) {
+                break;
+            }
+            read.push((end, state));
             match self.bytes[end] {
                 b'\\' => end += 2,
-                b'\n' => return None,
+                b'\n' => break,
                 b'[' => {
                     class = true;
                     end += 1;
@@ -330,6 +341,12 @@ impl<'s> Lexer<'s> {
                 }
                 _ => end += 1,
             }
+        }
+        if self.unclosed.len() < self.bytes.len() {
+            self.unclosed.resize(self.bytes.len(), 0);
+        }
+        for (at, state) in read {
+            self.unclosed[at] |= state;
         }
         None
     }
@@ -488,6 +505,23 @@ mod tests {
             let source = format!("feature('f', {{ {opening}\n  a\n  /b/.test(c)\n}} }})");
             assert!(ended(&source).contains("  a;\n"), "{opening}");
         }
+    }
+
+    /// A line of many unclosed regex starts is read once, not again for each: 256 KiB of `=/[` in well under a second.
+    #[test]
+    fn a_line_of_unclosed_regexes_is_read_in_linear_time() {
+        let source = format!(
+            "feature('f', {{\n  then() {{\n    a\n    {}\n  }},\n}})\n",
+            "=/[".repeat(256 * 1024 / 3)
+        );
+        let started = std::time::Instant::now();
+        let ended = ended(&source);
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(ended.len() >= source.len());
     }
 
     #[test]

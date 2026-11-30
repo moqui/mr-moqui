@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use moqui_lib::node::MNode;
 
 use moqui_core::context::Error;
+use moqui_core::script::untrusted;
 
 /// Elements that hold XML actions. The generated script of each must parse.
 const ACTION_CONTAINERS: &[&str] = &["actions", "always-actions", "pre-actions", "row-actions"];
@@ -39,6 +40,11 @@ const LOOSE_ACTIONS: &[&str] = &[
 /// Screens that stay Groovy for now, by path suffix and reason. They are listed in the report and not scanned. None
 /// are left: the speed test and the SQL runners became JavaScript in phase 11.
 pub const KNOWN_EXCLUSIONS: &[(&str, &str)] = &[];
+
+/// Whether a file of this root element is a screen or form file the lint reads.
+pub(crate) fn lints_root(name: &str) -> bool {
+    ROOTS.contains(&name)
+}
 
 /// Root elements of screen and form XML files.
 const ROOTS: &[&str] = &[
@@ -231,6 +237,8 @@ pub struct Site {
     pub kind: SiteKind,
     pub text: String,
     pub error: Option<String>,
+    /// Why the text was not parsed (too large, or its check could not run): a warning, not a pass.
+    pub unchecked: Option<String>,
     pub idioms: Vec<(Idiom, String)>,
 }
 
@@ -253,6 +261,8 @@ pub struct FileReport {
     pub path: PathBuf,
     pub sites: Vec<Site>,
     pub generated_errors: Vec<(u32, String)>,
+    /// Actions and conditions whose generated script was not checked (too large, or the check could not run).
+    pub unchecked: Vec<(u32, String)>,
     /// `.ftl` locations. They are listed and not compiled.
     pub ftl: Vec<FtlRef>,
     /// Inline template bodies that compile in the fancy dialect.
@@ -974,8 +984,8 @@ fn scan_widgets(node: &MNode, names: &HashSet<String>, opaque: &HashSet<String>,
 }
 
 fn check_generated(node: &MNode, file: &mut FileReport) {
-    if let Err(err) = generated_ok(node) {
-        let mut worst = (node.clone(), err.to_string());
+    if let Some(why) = untrusted_actions(node, &actions_xml(node), file) {
+        let mut worst = (node.clone(), why);
         narrow(node, &mut worst);
         file.generated_errors
             .push((worst.0.line(), format!("{} {}", worst.0.name(), worst.1)));
@@ -993,10 +1003,26 @@ fn narrow(node: &MNode, worst: &mut (MNode, String)) {
     }
 }
 
+/// The generated script of `xml` (of `node`) checked as untrusted text: its error, if any. One too large to check, or
+/// whose check could not run, is noted as unchecked on the file, not an error.
+fn untrusted_actions(node: &MNode, xml: &str, file: &mut FileReport) -> Option<String> {
+    let checked = untrusted::check_actions(xml);
+    if let Some(why) = checked.unchecked() {
+        file.unchecked.push((node.line(), format!("{} {why}", node.name())));
+        return None;
+    }
+    checked.done().and_then(Result::err).map(|err| err.to_string())
+}
+
 fn generated_ok(node: &MNode) -> Result<(), Error> {
+    untrusted::check_actions(&actions_xml(node)).into_result()?
+}
+
+/// The `actions` XML of an action block or a loose action, as the generator reads it.
+fn actions_xml(node: &MNode) -> String {
     let name = node.name();
     let copy = node.deep_copy();
-    let xml = if ACTION_CONTAINERS.contains(&name.as_str()) {
+    if ACTION_CONTAINERS.contains(&name.as_str()) {
         copy.set_name("actions");
         copy.write_string()
     } else {
@@ -1005,13 +1031,12 @@ fn generated_ok(node: &MNode) -> Result<(), Error> {
             copy.set_attribute("list", "_formList");
         }
         format!("<actions>{}</actions>", copy.write_string())
-    };
-    moqui_core::script::check_actions(&xml)
+    }
 }
 
 fn check_condition(node: &MNode, file: &mut FileReport) {
     let xml = format!("<actions><if>{}</if></actions>", node.deep_copy().write_string());
-    if let Err(err) = moqui_core::script::check_actions(&xml) {
+    if let Some(err) = untrusted_actions(node, &xml, file) {
         file.generated_errors.push((node.line(), format!("condition {err}")));
     }
 }
@@ -1118,8 +1143,16 @@ fn scan_text(node: &MNode, line: u32, file: &mut FileReport) {
 }
 
 fn site(line: u32, element: &str, attr: &str, kind: SiteKind, text: &str, whole: bool) -> Site {
-    // untrusted text (a file being checked, a model's proposal): parsed on a stack sized to it, a long one unchecked
-    let error = moqui_core::script::untrusted_js_error(text).map(|err| err.to_string());
+    // untrusted text (a file being checked, a model's proposal): an attribute read up to a template expression's
+    // length, a script body up to a file's, each on a stack sized to it
+    let cap = if kind == SiteKind::Script {
+        untrusted::MAX_CHECKED
+    } else {
+        untrusted::MAX_ATTRIBUTE
+    };
+    let checked = untrusted::js_error(text, cap);
+    let unchecked = checked.unchecked();
+    let error = checked.done().flatten().map(|err| err.to_string());
     let mut idioms = classify(text);
     if whole && kind == SiteKind::Expression {
         if let Some(sample) = truthiness_candidate(attr, text) {
@@ -1133,6 +1166,7 @@ fn site(line: u32, element: &str, attr: &str, kind: SiteKind, text: &str, whole:
         kind,
         text: text.to_string(),
         error,
+        unchecked,
         idioms,
     }
 }
