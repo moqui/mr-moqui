@@ -185,6 +185,21 @@ Guide [Build-Test, Offline source release](../docs/Build-Test.md#offline-source-
 |---|---|
 | The opt-in acceptance scenarios the high-level review proposed and nobody wrote: sustained load; prolonged delivery failures; one of two members killed mid-job, timing how long until the job runs elsewhere; TURN and SIP connection floods; downloads, requests and agents saturating together; endpoint slots on two nodes; transitions calling AI tasks under load; a purge of millions of `ServiceJobRun` rows; 25 messages of 20 MiB through mail sync | [High-Level-Review, Verification follow-ups](archive/High-Level-Review.md#verification-follow-ups) |
 
+### Stored secrets
+
+Plan [Sealed-Secrets](Sealed-Secrets.md); threat model
+[Attack-Surface-Data](../docs/security/Attack-Surface-Data.md#threat-model-stored-secrets). The TPM reboot
+`SealedStart` is under [Vaults and managed instances](#vaults-and-managed-instances).
+
+| Area | Item | Source |
+|---|---|---|
+| Memory on Linux | `PR_SET_DUMPABLE=0` and the root key's `mlock` are compiled by CI and never run here (macOS): on a Linux host, check `/proc/<pid>/status` (`VmLck`), that another process of the user cannot `ptrace` or read `/proc/<pid>/mem`, and that a crash leaves no core | `seal/memory.rs`, S5 |
+| Cluster rotation | A keyring rotation on two live members: the version stays pending until both have loaded it, an emergency stops the old version verifying on the other member at once (the `keyring-reload` notice), and `rotate-root` is refused while the other member is live. The tests simulate the second member in one process | `seal/keyring.rs`, S3 |
+| DKIM roll | `roll#DkimKey` next, the TXT record published at a real DNS provider, switch, and a receiving provider (Gmail, Outlook) passing DKIM under the new selector | `moqui-mail/src/auth.rs`, S14 |
+| SSH host key roll | `moqui operator ssh-host-key next`, the fingerprint added to an OpenSSH client's `known_hosts`, switch and rebind: the client connects with no warning | `operator/commands.rs`, S14 |
+| Incident runbook | A tabletop run of [Incident-Response](../docs/security/Incident-Response.md) on a scratch server: seal, `revoke#AllAccess`, the access report for a window, `rotate all --emergency`, the alerts reaching an outside channel | S15 |
+| Outside review | A reviewer outside the project reads what the [review packet](../docs/security/Review-Packet.md) lists; the result is published in `docs/security/` | S10 |
+
 ### Vaults and managed instances
 
 Plan [Vault-Instances](archive/Vault-Instances.md) (archived 2026-11-25); guides [Vaults](../docs/security/Vaults.md),

@@ -190,6 +190,39 @@ day partitions, gRPC, business operations, regressions and incidents, recovery) 
 - **Public and anonymous dashboard links**, if they are wanted: deferred because ERP data on a self-hosted server
   should not get a bearer URL by default ([Sharing](archive/Monitoring.md#scheduled-reports-and-sharing)).
 
+## Stored secrets
+
+From [Sealed-Secrets](Sealed-Secrets.md), built 2026-11-30 but for these, each larger than its phase was sized; the
+design of each is in the plan's section named.
+- **Data directory apart from code** (S8b, §3.7): the server writes only under `/var/lib/moqui`; the binary, components
+  and conf read-only; the unit's `ReadWritePaths=/var/lib/moqui`, `CapabilityBoundingSet=`, `SystemCallFilter=` and the
+  other settings, each checked with headless Chromium. Beside [Debian-Packaging](Debian-Packaging.md)'s layout. With it,
+  System › Conf's editor on a read-only conf (the review's open point: refused where the conf directory is read-only,
+  or an overlay in the data directory that cannot name a path, the seal or the purpose).
+- **Two-person component deploy** (S8c, §3.7): a deploy loads from the data directory's deploy directory only after a
+  second administrator approves it, with the approval and the component's digest recorded; an attested deploy counts
+  the source environment's gate as the approval (the review's open point).
+- **PASS client by mutual TLS with a pinned key** (S6, §1 rule 3): a direct `grpcs://` PASS client presents a key the
+  authority pins. The gRPC port is shared with HTTPS today, where asking for a client certificate would make browsers
+  prompt, so it needs its own listener or ALPN routing; the edge link's calls already are mutual TLS. Until then the
+  client secret, kept as its digest.
+- **The rest of the special rotations** (S14b, §3.11): the edge link key and node keys announced over the link before a
+  change (a link protocol change on both ends); the chat store key's version in the derived passphrase, with each
+  device re-encrypting its store (webroot's chat code and the desktop and mobile clients); the cluster TLS certificate
+  rolled in two phases, the next one trusted by every member before any switches, with the TLS config reloaded at
+  runtime. Each rotates by hand today, as Run-Deploy says.
+- **`rotate-root` across cluster members** (S3, §3.3): the new root carried over the cluster's authenticated channel,
+  each member rewrapping under its own method, then one switch. A passphrase or Shamir member cannot rewrap unattended,
+  so an operator takes part. Today `rotate-root` is refused on a member of a live cluster; the procedure is one member,
+  then the others restored from its bundle and rekeyed.
+- **Sign-in core, the rest** (S7, §3.6): credential scope beyond the sealed permissions (privileged artifact groups
+  and admin screens), the edge link's and cluster's peers on `admit_peer`, and the `SignInPaths` matrix's replay,
+  other-organization and protocol-client cells (SIP, XMPP, SSH, which `tests/it` covers path by path).
+- **Memory, the rest** (S5, §3.5): the transaction cache's rows as ciphertext (they hold plaintext for a transaction's
+  life), a dynamic view's rows opened at field read, the keyring's data keys `mlock`ed beside the root key.
+- **The audit HMAC key as a keyring purpose** (S13, §3.10): it is derived from the field key's active version today, so
+  a field-key rotation changes the HMAC of a value.
+
 ## Vaults and managed instances
 
 From [Vault-Instances](archive/Vault-Instances.md), archived 2026-11-25. V0–V5 and M1–M6 are built; guides
