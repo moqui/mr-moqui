@@ -409,8 +409,81 @@ pub enum RecordGuard {
     /// left out, so the file still loads (SEC-TLS-05).
     File,
     /// A replica for a sync partner: a restricted related entity and the password fields are left out; the encrypted
-    /// fields stay, as the partner's copy of the records needs them (plans/archive/Security-Review-Low.md SEC-DAT-08).
+    /// fields stay, as the partner's copy of the records needs them (plans/archive/Security-Review-Low.md SEC-DAT-08),
+    /// carried as their stored ciphertext, which only the same keyring opens (plans/Sealed-Secrets.md §3.10).
     Replica,
+    /// A full backup (a holder of `ADMIN_BACKUP_DOWNLOAD`): every record and field, as [`Self::Full`], but each
+    /// encrypted field as its stored ciphertext, never its plaintext (plans/Sealed-Secrets.md §3.10).
+    Backup,
+}
+
+impl RecordGuard {
+    /// Whether an encrypted field goes out as its stored ciphertext ([`ciphertext_fields`]) rather than opened.
+    #[must_use]
+    pub fn carries_ciphertext(self) -> bool {
+        matches!(self, Self::Replica | Self::Backup | Self::File)
+    }
+}
+
+/// `value`'s fields as a bulk path carries them (an export, a snapshot, a backup, a sync partner's replica;
+/// plans/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
+/// and only for this row, or left out when the value holds it opened (a value in a format of Moqui Java, which a
+/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it.
+#[must_use]
+pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
+    unopened_fields(facade, value, false)
+}
+
+/// `value`'s fields for an answer that says only whether each encrypted field is set ([`RecordGuard::Answer`]): as
+/// [`ciphertext_fields`], with a value the read left opened (a format of Moqui Java) kept for the answer to replace by
+/// `<field>IsSet`. Nothing is decrypted to build it.
+#[must_use]
+pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
+    unopened_fields(facade, value, true)
+}
+
+fn unopened_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    keep_opened: bool,
+) -> crate::entity::FieldMap {
+    let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
+    if encrypted.is_empty() {
+        return value.fields().clone();
+    }
+    let names: Vec<String> = match load_snap(facade, value.entity_name()) {
+        Ok(snap) => snap.fields.clone(),
+        Err(err) => {
+            tracing::error!(error = %err, "{} is left out of a bulk copy: its definition is not read", value.entity_name());
+            return crate::entity::FieldMap::new();
+        }
+    };
+    let mut out = crate::entity::FieldMap::new();
+    for name in &names {
+        if !encrypted.iter().any(|field| field == name) {
+            // a field that is not encrypted is read as it is stored; only a sealed field opens on a read
+            if let Some(held) = value.get(name) {
+                out.insert(std::sync::Arc::from(name.as_str()), held.clone());
+            }
+            continue;
+        }
+        if let Some(sealed) = value.sealed_field(name) {
+            out.insert(std::sync::Arc::from(name.as_str()), Value::string(sealed.stored));
+            continue;
+        }
+        match value.get(name) {
+            None => {}
+            Some(held) if held.is_null() || keep_opened => {
+                out.insert(std::sync::Arc::from(name.as_str()), held.clone());
+            }
+            Some(_) => tracing::warn!(
+                "{}.{name} is left out of a bulk copy: its value is not in the v2 format (a rewrap moves it), and it is \
+                 never carried in clear",
+                value.entity_name()
+            ),
+        }
+    }
+    out
 }
 
 /// The guard of one render, with the [`sensitive::GenericAccess`] of each entity met.
@@ -440,7 +513,7 @@ impl GuardCache {
 
     fn fields(&self, access: &sensitive::GenericAccess, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
         match self.kind {
-            RecordGuard::Full => fields,
+            RecordGuard::Full | RecordGuard::Backup => fields,
             RecordGuard::Answer => access.conceal(fields),
             RecordGuard::File => access.drop_hidden(fields),
             RecordGuard::Replica => fields.into_iter().filter(|(name, _)| !access.is_secret(name)).collect(),
@@ -591,10 +664,11 @@ fn find_rest(facade: &EntityFacade, target: &Resolved, parameters: &BTreeMap<Str
                 ),
             )
         })?;
+        // an answer says whether an encrypted field is set: none is decrypted for it (plans/Sealed-Secrets.md §3.10)
         let node = render_record(
             facade,
             found.entity_name(),
-            found.fields(),
+            &answer_fields(facade, &found),
             target.levels,
             target.master.as_deref(),
             guard.as_ref(),
@@ -613,7 +687,7 @@ fn find_rest(facade: &EntityFacade, target: &Resolved, parameters: &BTreeMap<Str
         let node = render_record(
             facade,
             row.entity_name(),
-            row.fields(),
+            &answer_fields(facade, row),
             target.levels,
             target.master.as_deref(),
             guard.as_ref(),
@@ -1027,7 +1101,7 @@ fn push_related(
     // a related entity generic access does not read (`UserLoginKey` below `UserAccount`) is not read here either
     if ctx
         .guard
-        .is_some_and(|guard| !guard.access(facade, &relationship.related).read)
+        .is_some_and(|guard| guard.kind != RecordGuard::Backup && !guard.access(facade, &relationship.related).read)
     {
         return Ok(());
     }
@@ -1042,7 +1116,11 @@ fn push_related(
     let mut records = Vec::new();
     for row in rows {
         let child_name = row.entity_name().to_string();
-        let child_fields = row.fields().clone();
+        let child_fields = match ctx.guard.map(|guard| guard.kind) {
+            Some(kind) if kind.carries_ciphertext() => ciphertext_fields(facade, &row),
+            Some(RecordGuard::Answer) => answer_fields(facade, &row),
+            _ => row.fields().clone(),
+        };
         let depth = ctx.depth + 1;
         let mut child_ctx = RenderCtx {
             expand: match &expand {

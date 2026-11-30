@@ -1525,8 +1525,10 @@ fn generic_reads_leave_out_restricted_related_rows_and_answer_encrypted_fields_a
         !text.contains("key-hash") && !text.contains("currentPassword") && !text.contains("sync-secret"),
         "{text}"
     );
+    // a full backup holds every record and field, but an encrypted field only as its stored v2 text, never its
+    // plaintext (plans/Sealed-Secrets.md §3.10): with no field key here, it is left out
     let text = export(&["moqui.security.UserLoginKey", "moqui.entity.sync.EntitySync"], true);
-    assert!(text.contains("key-hash") && text.contains("sync-secret"), "{text}");
+    assert!(text.contains("key-hash") && !text.contains("sync-secret"), "{text}");
 }
 
 /// As Java's `getPlainValueMap`, a REST find of a view-entity gives its alias values, and the primary key aliases

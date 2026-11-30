@@ -248,3 +248,96 @@ fn an_export_file_and_its_new_directories_are_this_user_s_alone() {
     assert_eq!(mode(&dir.join("made")), 0o700);
     assert_eq!(mode(&dir.join("made/below")), 0o700);
 }
+
+fn crypt(pass: &str) -> crate::entity::crypto::CryptConfig {
+    crate::entity::crypto::CryptConfig {
+        pass: pass.to_string(),
+        salt: "20201202".to_string(),
+        iterations: 10,
+        algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
+    }
+}
+
+/// A database holding one encrypted field, under `pass`.
+fn secret_held(pass: &str) -> EntityFacade {
+    let facade = crate::testing::open();
+    facade.set_crypt(crypt(pass), Vec::new());
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("S1"));
+    foo.create(&facade).unwrap();
+    let mut secret = facade.make_value("moqui.test.TestSecret").unwrap();
+    secret.set("fooId", Value::string("S1"));
+    secret.set("secretText", Value::string("the plain secret"));
+    secret.create(&facade).unwrap();
+    facade
+}
+
+/// An export and a snapshot hold no plaintext of an encrypted field (§4 S5, plans/Sealed-Secrets.md §3.10): a file
+/// leaves it out; a full backup carries the `v2` text it is stored as, which loads back into the same keyring and row,
+/// and is refused, naming the field, by another keyring.
+#[test]
+fn an_export_and_a_backup_hold_no_plaintext_of_an_encrypted_field() {
+    let facade = secret_held("pass-one");
+    let mut writer = EntityDataWriter::new(&facade);
+    writer.entity_name("moqui.test.TestSecret");
+    let (file, _) = writer.text().unwrap();
+    assert!(!file.contains("the plain secret") && !file.contains("v2:"), "{file}");
+    writer.full(true);
+    let (backup, _) = writer.text().unwrap();
+    assert!(!backup.contains("the plain secret"), "{backup}");
+    assert!(backup.contains("v2:"), "{backup}");
+
+    // the load takes the carried text only where it opens: this keyring, this record
+    let start = backup.find("v2:").unwrap();
+    let end = start + backup[start..].find('"').unwrap();
+    let carried = &backup[start..end];
+    let record = |id: &str| {
+        let mut fields = crate::entity::FieldMap::new();
+        fields.insert(std::sync::Arc::from("fooId"), Value::string(id));
+        fields.insert(std::sync::Arc::from("secretText"), Value::string(carried));
+        fields
+    };
+    let check = crate::entity::load_feed::check_carried_ciphertext;
+    check(&facade, "moqui.test.TestSecret", &record("S1")).unwrap();
+    let moved = check(&facade, "moqui.test.TestSecret", &record("S2")).unwrap_err();
+    assert!(moved.to_string().contains("secretText"), "{moved}");
+    let other = secret_held("pass-two");
+    let foreign = check(&other, "moqui.test.TestSecret", &record("S1")).unwrap_err();
+    assert!(foreign.to_string().contains("secretText"), "{foreign}");
+}
+
+/// A sync partner's replica and an entity REST answer hold no plaintext of an encrypted field, and neither decrypts
+/// one (§4 S5): the replica carries the stored `v2` text, the answer says only whether the field is set.
+#[test]
+fn a_replica_carries_the_ciphertext_and_an_answer_only_whether_the_field_is_set() {
+    use crate::entity::query_rest::{answer_fields, ciphertext_fields, guarded_xml_element, RecordGuard};
+    let facade = secret_held("pass-one");
+    let found = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("S1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    let opened_before = crate::entity::field_rw::OPENED.with(std::cell::Cell::get);
+    let replica = guarded_xml_element(
+        &facade,
+        "moqui.test.TestSecret",
+        &ciphertext_fields(&facade, &found),
+        0,
+        RecordGuard::Replica,
+    )
+    .unwrap();
+    assert!(
+        replica.contains("v2:") && !replica.contains("the plain secret"),
+        "{replica}"
+    );
+    let answer = answer_fields(&facade, &found);
+    assert_eq!(answer.get("fooId").and_then(Value::as_str), Some("S1"));
+    assert_eq!(
+        crate::entity::field_rw::OPENED.with(std::cell::Cell::get),
+        opened_before,
+        "nothing was opened"
+    );
+}

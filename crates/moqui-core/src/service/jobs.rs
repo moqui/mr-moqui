@@ -807,11 +807,43 @@ impl QueuedCall {
     }
 }
 
+/// The last words of a parameter name that holds a secret, as a call names it (`newPassword`, `clientSecret`,
+/// `privateKey`, `apiKey`, `passphrase`): a queued or scheduled call's parameters are stored in the database, in clear,
+/// so such a one is refused (plans/Sealed-Secrets.md §3.10).
+const SECRET_PARAMETER_ENDINGS: &[&str] = &["password", "secret", "privatekey", "apikey", "passphrase", "cryptpass"];
+
+/// Whether `name` is the name of a parameter that holds a secret ([`SECRET_PARAMETER_ENDINGS`]).
+pub(crate) fn secret_parameter_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase().replace(['_', '-'], "");
+    SECRET_PARAMETER_ENDINGS.iter().any(|ending| name.ends_with(ending))
+}
+
+/// Refuse a stored call whose parameters give a value under a secret's name ([`secret_parameter_name`]): it would be
+/// kept in the database in clear, in `ServiceJobRun.parameters` or a queued job's parameter rows. An empty one is let
+/// through.
+fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Result<(), Error> {
+    for (name, value) in parameters {
+        let empty = match value {
+            Value::Null => true,
+            Value::String(text) => text.is_empty(),
+            _ => false,
+        };
+        if !empty && secret_parameter_name(name) {
+            return Err(Error::new(format!(
+                "{what}: the parameter {name} holds a secret, which is never stored in a queued or scheduled call \
+                 (plans/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Store a call the pool queue had no room for, or did not run before it stopped, as a queued job with its caller.
 /// The pass will submit it.
 pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &QueuedCall) -> Result<(), Error> {
     let what = format!("queued call of {}", call.service);
     crate::vault_hooks::refuse_leased(&what, &call.parameters).map_err(Error::from)?;
+    refuse_secret_named(&what, &call.parameters)?;
     if let Some(results) = call.rules.as_ref().and_then(|rules| rules.results.as_ref()) {
         crate::vault_hooks::refuse_leased(&what, results).map_err(Error::from)?;
     }
@@ -869,6 +901,7 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
     parameters.extend(extra.clone());
     // a value leased from a vault is never a job's stored parameter (Vault-Instances §3.7)
     crate::vault_hooks::refuse_leased(&format!("job {job_name}"), &parameters).map_err(Error::from)?;
+    refuse_secret_named(&format!("job {job_name}"), &parameters)?;
     let history_on_error = error_history_only(&job);
     let run_id = create_run(
         &facade,

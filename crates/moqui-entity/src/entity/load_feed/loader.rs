@@ -813,11 +813,63 @@ fn write_upsert(facade: &EntityFacade, entity_name: &str, fields: FieldMap) -> R
 }
 
 fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
+    check_carried_ciphertext(facade, entity_name, fields)?;
     let mut value = EntityValue::make(facade, entity_name)?;
     for (name, field) in fields {
         value.set(name, field.clone());
     }
     Ok(value)
+}
+
+/// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
+/// ciphertext, plans/Sealed-Secrets.md §3.10) is loaded only when it opens under this keyring for this row: then the
+/// write keeps it as stored. One that does not (another server's keyring, or a value moved to another row) is refused,
+/// naming the field, never sealed again as if its text were the value.
+pub(crate) fn check_carried_ciphertext(
+    facade: &EntityFacade,
+    entity_name: &str,
+    fields: &FieldMap,
+) -> Result<(), Error> {
+    use crate::entity::crypto::{is_v2, open_v2, FieldAd};
+    let (full_name, carried, pk) = facade.with_entity(entity_name, |entity, _, _| {
+        let carried: Vec<(String, String)> = entity
+            .fields
+            .iter()
+            .filter(|field| field.encrypt)
+            .filter_map(|field| {
+                let text = fields.get(field.name.as_str())?.as_str()?;
+                is_v2(text).then(|| (field.name.clone(), text.to_string()))
+            })
+            .collect();
+        let pk = crate::entity::field_rw::pk_texts(&entity.pk_field_names(), fields);
+        Ok((entity.full_name.clone(), carried, pk))
+    })?;
+    if carried.is_empty() {
+        return Ok(());
+    }
+    let keys = facade.field_keys()?;
+    for (name, text) in carried {
+        let opens = match (&keys, &pk) {
+            (Some(keys), Some(pk)) => open_v2(
+                keys,
+                &FieldAd {
+                    entity: &full_name,
+                    field: &name,
+                    pk,
+                },
+                &text,
+            )
+            .is_ok(),
+            _ => false,
+        };
+        if !opens {
+            return Err(Error::new(format!(
+                "{full_name}.{name} is given as ciphertext that does not open under this server's keyring for this \
+                 record (a backup or replica of another keyring, or a value moved to another record): it is not loaded"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn call_data_file_service(
