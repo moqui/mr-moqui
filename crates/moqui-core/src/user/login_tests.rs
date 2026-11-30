@@ -2051,3 +2051,66 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     assert!(!session::narrow_credential());
     assert_eq!(session::narrow_scope(), None);
 }
+
+/// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password: the
+/// password it gives back.
+fn narrow_bed(facade: &EntityFacade) -> String {
+    create_user(facade, "ada", "Secret1!", |_| {});
+    let grant = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            value.set(*name, Value::string(*field));
+        }
+        if entity != "moqui.security.UserGroup" {
+            value.set("fromDate", stamp(0));
+        }
+        value.create(facade).unwrap();
+    };
+    grant("moqui.security.UserGroup", &[("userGroupId", "SCOPE_ADMIN")]);
+    grant(
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "SCOPE_ADMIN"), ("userId", "ada")],
+    );
+    for permission in ["CONF_EDIT", "LlmGatewayUse"] {
+        grant(
+            "moqui.security.UserGroupPermission",
+            &[("userGroupId", "SCOPE_ADMIN"), ("userPermissionId", permission)],
+        );
+    }
+    let app_password = new_app_password().unwrap();
+    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+    row.set("appPasswordId", Value::string("AP1"));
+    row.set("userId", Value::string("ada"));
+    row.set(
+        "passwordHash",
+        Value::string(password::hash_login_key(&app_password_key(&app_password)).unwrap()),
+    );
+    row.create(facade).unwrap();
+    app_password
+}
+
+/// A local sign-in in the middle of a narrow credential's request (an owner's or a service's own login, put back when
+/// its guard drops) leaves the request as it signed in: its scope and its scope's own sealed permission
+/// (plans/Sealed-Secrets.md §3.6).
+#[test]
+fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let app_password = narrow_bed(&facade);
+    create_user(&facade, "owner", "Secret2!", |_| {});
+    login_app_password("ada", &app_password, "ai").unwrap();
+    assert!(crate::user::has_permission("LlmGatewayUse").unwrap());
+    {
+        let _local = login_user_local("owner", "Secret2!").unwrap();
+        assert_eq!(session::narrow_scope(), None, "the local user signed in by password");
+    }
+    assert_eq!(session::narrow_scope().as_deref(), Some("ai"));
+    assert!(session::narrow_credential());
+    assert!(
+        crate::user::has_permission("LlmGatewayUse").unwrap(),
+        "the scope's own permission after the round trip"
+    );
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    logout().unwrap();
+}
+

@@ -1959,6 +1959,10 @@ pub struct Identity {
     login_key_id: Option<String>,
     device_key: Option<String>,
     scoped_key: Option<String>,
+    /// How the session's user signed in, as a local login round trip must not change it: an app password, and a narrow
+    /// credential's scope ([`narrow_scope`]), whose sealed permissions the request keeps.
+    app_password: bool,
+    narrow_scope: Option<String>,
 }
 
 pub fn identity() -> Identity {
@@ -1979,6 +1983,8 @@ pub fn identity() -> Identity {
         login_key_id: session.login_key_id.clone(),
         device_key: session.device_key.clone(),
         scoped_key: session.scoped_key.clone(),
+        app_password: session.app_password,
+        narrow_scope: session.narrow_scope.clone(),
     })
 }
 
@@ -1996,6 +2002,8 @@ pub fn restore_identity(identity: &Identity) {
         session.login_key_id.clone_from(&identity.login_key_id);
         session.device_key.clone_from(&identity.device_key);
         session.scoped_key.clone_from(&identity.scoped_key);
+        session.app_password = identity.app_password;
+        session.narrow_scope.clone_from(&identity.narrow_scope);
         mark_column(session, Column::UserId);
         mark_column(session, Column::Locale);
         mark_column(session, Column::TimeZone);
