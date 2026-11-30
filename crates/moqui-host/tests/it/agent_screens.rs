@@ -903,7 +903,7 @@ fn an_edit_in_screen_is_the_users_own_save(factory: &Arc<ExecutionContextFactory
     let result = screen_result(factory, &run_id);
     assert!(
         result.contains("saved this write themselves")
-            && result.contains("Description: Saved by the user (you proposed Proposed)"),
+            && result.contains("Description: \"Saved by the user\" (you proposed \"Proposed\")"),
         "{result}"
     );
 }

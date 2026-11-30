@@ -164,6 +164,7 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
     }
     let changes = approval.changes();
     let mut values: Vec<String> = Vec::new();
+    let mut edited = false;
     if let Some(saved) = outcome.get("values").and_then(Json::as_object) {
         for (field, value) in saved {
             let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
@@ -175,11 +176,13 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
                     &change.label
                 }
             });
+            // quoted: a value may hold a comma, which would read as the next field
             match change {
                 Some(change) if change.proposed != value => {
-                    values.push(format!("{label}: {value} (you proposed {})", change.proposed));
+                    edited = true;
+                    values.push(format!("{label}: \"{value}\" (you proposed \"{}\")", change.proposed));
                 }
-                Some(_) => values.push(format!("{label}: {value}")),
+                Some(_) => values.push(format!("{label}: \"{value}\"")),
                 // a field the agent did not change is named only when the user did
                 None => {}
             }
@@ -190,6 +193,9 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
         text.push_str(&format!(": {}", values.join(", ")));
     }
     text.push('.');
+    if edited {
+        text.push_str(" Tell the user the values they saved, not the ones you proposed.");
+    }
     let messages: Vec<&str> = outcome
         .get("messages")
         .and_then(Json::as_array)

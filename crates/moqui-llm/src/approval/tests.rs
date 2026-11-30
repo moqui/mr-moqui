@@ -597,7 +597,10 @@ fn a_hand_off_watches_for_the_users_own_save() {
     assert_eq!(view(&bed, &approval_id).status, ApprovalStatus::Executed);
     let text = result_text(&bed);
     assert!(
-        text.contains("saved this write themselves") && text.contains("Value: handoff-edited (you proposed handoff-1)"),
+        text.contains("saved this write themselves")
+            && text.contains(
+                "Value: \"handoff-edited\" (you proposed \"handoff-1\"). Tell the user the values they saved"
+            ),
         "{text}"
     );
     assert!(events(&bed, &run_id).contains(&"handoff.done".to_string()));
