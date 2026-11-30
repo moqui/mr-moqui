@@ -13,13 +13,13 @@
  */
 
 //! Per-user shared runtime selection. Reading the location never creates it.
+//!
+//! The default is `~/.mr-moqui`. On Windows that is `%USERPROFILE%\.mr-moqui`: a Git Bash `HOME` of
+//! `/c/Users/...` is not an absolute path to the Windows binary.
 use std::io;
 use std::path::PathBuf;
 
 pub fn directory() -> io::Result<Option<PathBuf>> {
-    if !cfg!(any(target_os = "macos", target_os = "linux")) {
-        return Ok(None);
-    }
     if crate::env::get_property("MOQUI_SHARED_RUNTIME").as_deref() == Some("off") {
         return Ok(None);
     }
@@ -33,9 +33,21 @@ pub fn directory() -> io::Result<Option<PathBuf>> {
                 Err(io::Error::other("MOQUI_SHARED_RUNTIME needs an absolute path or off"))
             }
         }
-        None => Ok(std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(".mr-moqui"))),
+        None => Ok(default_directory()),
     }
+}
+
+fn default_directory() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute());
+    let base = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .or(home)
+    } else {
+        home
+    };
+    base.map(|dir| dir.join(".mr-moqui"))
 }

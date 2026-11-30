@@ -1227,9 +1227,10 @@ pub(crate) fn ensure_dev_cert_with(dir: &Path, shared: Option<PathBuf>) -> Resul
             tracing::warn!(
                 "Unmanaged TLS identities {} in {} (an older self-signed development certificate): they are served as \
                  they are. Run moqui dev-cert --replace to move them aside and issue a managed development certificate \
-                 that ./moq trust-dev-cert can trust",
+                 that {} can trust",
                 names.join(", "),
-                dir.display()
+                dir.display(),
+                crate::TRUST_DEV_CERT
             );
             return Ok(());
         }
@@ -1263,7 +1264,7 @@ fn check_daily(dir: &Path, what: &'static str, check: impl Fn(&Path) -> Result<(
 /// `moqui install` uses when `establish`, which makes it from this checkout's when there is none).
 pub(crate) fn prepare_dev_cert(dir: &Path, options: DevCertOptions) -> Result<(), Error> {
     let shared_dir = if options.establish {
-        Some(crate::install::destination()?)
+        Some(crate::install::shared_dir()?)
     } else {
         moqui_lib::shared_runtime::directory().map_err(|e| Error::new(e.to_string()))?
     };

@@ -884,6 +884,13 @@ pub(crate) fn local_peer(peer: std::net::IpAddr, via: moqui_core::web::RequestVi
     via != moqui_core::web::RequestVia::Edge && peer.to_canonical().is_loopback()
 }
 
+/// The shell task that trusts the development root. The binary only points at it.
+pub(crate) const TRUST_DEV_CERT: &str = if cfg!(windows) {
+    "moq.cmd trust-dev-cert"
+} else {
+    "./moq trust-dev-cert"
+};
+
 /// No arguments start the HTTP server. `serve` starts that server in the background and writes no console log.
 /// With no command, `--port`, `--conf`, `--no-run-es`, and `-D name=value`
 /// set the listen port, the runtime conf, and other properties for that run. `help`, `--help`, `-h`, and `-?`
@@ -991,14 +998,9 @@ where
             dispatch_types(rest)?;
             Ok(None)
         }
-        [command, ..] if command == "trust-dev-cert" => {
-            let message = if cfg!(any(target_os = "macos", target_os = "linux")) {
-                "run ./moq trust-dev-cert to configure per-user certificate trust"
-            } else {
-                "per-user development certificate trust is supported on macOS and Linux"
-            };
-            Err(moqui_lib::error::Error::new(message))
-        }
+        [command, ..] if command == "trust-dev-cert" => Err(moqui_lib::error::Error::new(format!(
+            "run {TRUST_DEV_CERT} to configure per-user certificate trust"
+        ))),
         [command, rest @ ..] if command == "dev-cert" => {
             let (mut shared, mut replace, mut rotate) = (false, false, false);
             for flag in rest {
@@ -1016,7 +1018,7 @@ where
             #[cfg(any(feature = "axum", feature = "inbound-smtp"))]
             {
                 if shared {
-                    install::destination()?;
+                    install::shared_dir()?;
                 }
                 let options = tls::DevCertOptions {
                     establish: shared,
@@ -1026,7 +1028,7 @@ where
                 tls::prepare_dev_cert(&runtime_framework_dirs().0.join("cert"), options)?;
                 if rotate {
                     println!(
-                        "Made a new development root and issuer. Run ./moq trust-dev-cert to trust the new root (it \
+                        "Made a new development root and issuer. Run {TRUST_DEV_CERT} to trust the new root (it \
                          removes the old one), and restart the dev servers that use it."
                     );
                 }

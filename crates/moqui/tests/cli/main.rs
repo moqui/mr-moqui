@@ -77,24 +77,50 @@ fn installed_dispatch_resolves_the_runtime_before_a_command_from_an_empty_direct
 
 #[cfg(windows)]
 #[test]
-fn per_user_commands_report_the_platform_limit_before_creating_a_runtime() {
+fn per_user_install_reports_the_platform_limit_before_creating_a_runtime() {
     let empty = std::env::temp_dir().join(format!("moqui-user-platform-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty);
     std::fs::create_dir_all(&empty).unwrap();
-    for args in [
-        &["install"][..],
-        &["--installed"],
-        &["trust-dev-cert"],
-        &["dev-cert", "--shared"],
-    ] {
+    for args in [&["install"][..], &["--installed"], &["trust-dev-cert"]] {
         let output = Command::new(env!("CARGO_BIN_EXE_moqui"))
             .args(args)
             .current_dir(&empty)
             .env("MOQUI_SHARED_RUNTIME", empty.join("shared"))
             .output()
             .unwrap();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("macOS and Linux"));
+        assert!(!output.status.success(), "{args:?} succeeded");
+        let err = String::from_utf8_lossy(&output.stderr);
+        if args[0] == "trust-dev-cert" {
+            assert!(err.contains("moq.cmd trust-dev-cert"), "{err}");
+        } else {
+            assert!(err.contains("macOS and Linux"), "{args:?}: {err}");
+        }
     }
     assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
     std::fs::remove_dir(empty).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn dev_cert_shared_writes_the_ca_under_the_shared_runtime() {
+    let empty = std::env::temp_dir().join(format!("moqui-dev-cert-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty);
+    std::fs::create_dir_all(&empty).unwrap();
+    let shared = empty.join("shared");
+    let runtime = empty.join("runtime");
+    let output = Command::new(env!("CARGO_BIN_EXE_moqui"))
+        .args(["dev-cert", "--shared"])
+        .current_dir(&empty)
+        .env("MOQUI_RUNTIME", &runtime)
+        .env("MOQUI_SHARED_RUNTIME", &shared)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "{err}\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(shared.join("cert/dev-ca/ca.crt").is_file(), "{err}");
+    std::fs::remove_dir_all(empty).unwrap();
 }

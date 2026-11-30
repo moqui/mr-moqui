@@ -37,7 +37,7 @@ cd mr-moqui
 ./moq component-get apps   # Optional: the applications (Marble ERP, IronStone BOSS and PASS, with Mantle)
 ./moq build                # Every feature and the dev tools; --lite for a smaller, quicker build
 ./moq load                 # Load all data, including demo; the first run on an empty database loads it too
-./moq trust-dev-cert       # Trust the localhost development CA for this user (macOS and Linux)
+./moq trust-dev-cert       # Trust the localhost development CA for this user (macOS, Linux and Windows; moq.cmd on Windows)
 ./moq run                  # Start moqui on HTTPS 8443; ctrl-c to stop
 ```
 
