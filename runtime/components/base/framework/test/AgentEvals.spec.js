@@ -110,7 +110,12 @@ feature("an agent experiment's runs have no policy approval unless the starter a
   const caps=(policyWrites)=>{const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',agentId:'EVAL_T_AGENT',trials:1,policyWrites})
    const runs=list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId}).map(r=>r.runId).filter(Boolean)
    call(S+'cancel#Experiment',{experimentId:started.experimentId})
-   return runs.map(runId=>String(ec.entity.find('moqui.agent.AgentRun').condition({runId}).disableAuthz().one()?.capsText??''))}
+   const capsTexts=runs.map(runId=>String(ec.entity.find('moqui.agent.AgentRun').condition({runId}).disableAuthz().one()?.capsText??''))
+   // the runs end before the next three start: a user's waiting or working runs count toward limits@user-open-runs (4),
+   // and in a loaded run these are still open then, so a start of the next batch was refused
+   for(const runId of runs)call('org.moqui.agent.AgentServices.cancel#AgentRun',{runId})
+   for(let i=0;i<100&&runs.some(runId=>['AgrSubmitted','AgrWorking'].includes(one('moqui.agent.AgentRun',{runId})?.statusId));i++)sleep(100)
+   return capsTexts}
   const saved=list('moqui.agent.AgentDatasetItem',{datasetId:'EVAL_T_DS'}).find(i=>i.sourceRunId)
   return{held:caps('N'),allowed:caps('Y'),saved}},
  then({held,allowed,saved}){held.length==3;held.every(c=>!c.includes('approval.policy'));allowed.length==3;allowed.every(c=>c.includes('approval.policy'))
