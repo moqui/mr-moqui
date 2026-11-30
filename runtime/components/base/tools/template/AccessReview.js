@@ -46,10 +46,10 @@ function view(found, memberIds, outsideNote) {
                 privileged: !!group.privileged,
                 memberCount: group.memberCount,
                 outsideCount,
-                sealedOmitted: group.sealedOmitted || 0,
+                sealedGrants: group.sealedGrants || 0,
                 noteText: [
                     group.privileged ? ec.l10n.localize("Privileged group") : "",
-                    group.sealedOmitted ? group.sealedOmitted + " sealed grant(s) not listed" : "",
+                    group.sealedGrants ? group.sealedGrants + " sealed grant(s)" : "",
                     outsideCount ? outsideCount + (outsideNote || " member(s) not listed") : ""
                 ]
                     .filter(Boolean)

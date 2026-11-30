@@ -114,6 +114,18 @@ pub fn all_entities_info(
                 );
                 row.insert("fullEntityName".to_string(), text(&entity.full_name));
                 row.insert("tableName".to_string(), text(&entity.table_name));
+                // the encrypted fields, for the secret access map (plans/Sealed-Secrets.md §3.10)
+                row.insert(
+                    "encryptedFields".to_string(),
+                    Value::List(
+                        entity
+                            .fields
+                            .iter()
+                            .filter(|field| field.encrypt)
+                            .map(|field| text(&field.name))
+                            .collect(),
+                    ),
+                );
                 row
             })
             .collect()

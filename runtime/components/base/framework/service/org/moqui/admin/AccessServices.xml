@@ -352,9 +352,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="GrantReview" allow-remote="false">
         <description>The access and grant review of up to 60 groups (those named, or an app's registered bundles) as of a date and
             time (now when empty), one projection for print and CSV: each group's permission grants open then (kind, dates,
-            the scope its services still check), its app gates (as they are now: an artifact binding has no dates) with their
-            filter sets, and its members then. Sealed permissions are left out and counted (sealedOmitted per group); allowed
-            IPs, preference values and filter expressions are never in it. The framework knows no organization: a caller
+            the scope its services still check), sealed ones listed and marked (sealed; sealedGrants per group), its app
+            gates as they were then with their filter sets, from the authorization history (moqui.security.AuthzHistory:
+            fromDate the date the history knows it was made, undated for one there since before the history began), and
+            its members then. Allowed IPs, preference values and filter expressions are never in it. The framework knows no organization: a caller
             that scopes members filters memberList. Needs ADMIN_ACCESS_VIEW.</description>
         <in-parameters>
             <parameter name="userGroupIdList" type="List"/>
@@ -366,9 +367,31 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="groupList" type="List"/>
             <parameter name="entryList" type="List"/>
             <parameter name="memberList" type="List"/>
+            <parameter name="sealedCount" type="Integer"/>
             <parameter name="sealedOmittedCount" type="Integer"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessCapabilities.js').execute('getGrantReview', context))</script></actions>
+    </service>
+    <service verb="get" noun="SecretAccessMap" allow-remote="false">
+        <description>The secret access map (plans/Sealed-Secrets.md §3.10, S13): for each secret (an encrypted entity field,
+            or a key of the keyring), who could read it as of a date and time (now when empty). Each row names the secret,
+            how it is reached (viaKind: an entity rule, with its artifact group and app gate; a service's own code; the
+            server; a rotation right), the group and the user or machine identity (identityKind user, agent, job, edge,
+            pass, server or service), the membership's dates, and whether the map reconstructs it (reconstructed false for
+            what a service decides in code) or the rule was there before the authorization history began (undated). Narrowed
+            by secret (a part of entity.field or key:purpose), userId and identityKind. Never a value. Needs
+            ADMIN_ACCESS_VIEW.</description>
+        <in-parameters>
+            <parameter name="asOfDate" type="Timestamp"/>
+            <parameter name="secret"/>
+            <parameter name="userId"/>
+            <parameter name="identityKind"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="asOfDate"/>
+            <parameter name="accessList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessCapabilities.js').execute('getSecretAccessMap', context))</script></actions>
     </service>
 
     <!-- The capability matrix as a screen shows and changes it (AccessMatrix.js; plans/archive/Admin-Screens-Down.md A3: first IronStone

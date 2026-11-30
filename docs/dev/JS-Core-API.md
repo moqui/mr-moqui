@@ -835,7 +835,7 @@ These serve the Tools screens and generic services.
 | `getEntityDefinition(entityName)` | The definition (below), or null |
 | `getAllEntityNames(filterRegexp)` | The entity names |
 | `getAllEntityNamesWithMaster()` | The entities that have a master definition, sorted |
-| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity |
+| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity: `entityName`, `package`, `isView`, `fullEntityName`, `tableName` and `encryptedFields` (the names of its `encrypt="true"` fields) |
 | `getAllEntityInfo(levels, excludeViewEntities)` | A row for each package down a number of name levels (2) |
 | `getAllEntityRelatedFields(entityName, orderByField, dbViewEntityName)` | The fields of an entity and of each related entity, with whether a data view has them |
 | `getDatasourceGroupNames()` | The entity group names |
