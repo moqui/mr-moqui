@@ -101,12 +101,12 @@
             replace: "Replace", insertBelow: "Insert below", discard: "Discard", proposing: "Assist is writing", textEmpty: "No text to work on",
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
-            settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. MCP, A2A and chat agents keep your full access.",
+            settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
             settingsLocked: "Locked", settingsDeny: "Denied: read-only", settingsMembers: "Members", settingsPattern: "pattern",
             settingsFrom: "From", settingsEmpty: "Nothing here", settingsFailed: "The change was not saved",
-            settingsCanvasExternal: "Canvases may show other sites' content", settingsAppliesTo: "Applies to" },
+            settingsCanvasExternal: "Canvases may show other sites' content", settingsAppliesTo: "Applies to", settingsSurfaceDrawer: "the browser drawer", settingsSurfaceTui: "the terminal" },
 
         // ---- ids and names (test/client/WebrootAssist.spec.js) ----
 
@@ -3947,7 +3947,8 @@
             memory() { return assist.memoryGate(); },
             canvasOn() { return assist.featureOn("canvas"); },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
-            surfaces() { return ((this.data.general && this.data.general.surfaces) || []).join(", "); }
+            surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
+                return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
         },
         methods: {
             setOpen(open) { this.st.open = !!open; },
