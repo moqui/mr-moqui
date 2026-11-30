@@ -4,6 +4,22 @@ This walk checks that Chromium receives a native Android screen share. It checks
 in portrait and landscape, cleanup after Stop and leave, and a screen share in an SFrame call.
 Run it separately from the regression suite.
 
+## Run it with the script
+
+`scripts/android-screen-share.sh` does all the steps below. It starts the server, installs the APK,
+starts a Chromium, signs in both users, and runs the walk twice. It runs on an emulator only.
+
+```bash
+./moq android emulator
+./moq android build --target x86_64 --apk
+./moq build
+scripts/android-screen-share.sh
+```
+
+The script header lists the variables that change ports, the media host, the APK, the browser and
+the number of passes. Output goes to `target/screen-share-walk/`. Use the manual steps below to
+debug one step.
+
 ## Set up the fixture
 
 Use a reserved Pixel 8 emulator and a debug APK from the same revision as the RTC-enabled server.

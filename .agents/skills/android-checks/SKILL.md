@@ -44,7 +44,7 @@ The helpers, all in `scripts/` ([Mobile-Client, Tests](../../../docs/ui/Mobile-C
 | `check-android.sh` | Clippy for both Android targets; run after a Rust change |
 | `android-location-share.sh` (+ `.py`) | Live location walk: server half, sign-in, share, notification, Stop |
 | `android-maps-offline.sh` (+ `.py`) | Offline package walk: download, cut network, browse, save, flush |
-| `android-screen-share.py` (+ `.md`) | Native screen share walk: frames in both orientations, Stop, leave, SFrame |
+| `android-screen-share.sh` (+ `.py`, `.md`) | Native screen share walk: server, Chromium, sign-in, frames in both orientations, Stop, leave, SFrame |
 | `android-frames.py` | DevTools socket checks: IPC in the page, none in a foreign frame |
 
 `MOQUI_DEVTOOLS_PORT` (and `MOQUI_SMOKE_SERVER_PORT` for the smoke's `adb reverse`) move the scripts off ports another
