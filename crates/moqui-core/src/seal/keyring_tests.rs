@@ -319,7 +319,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
         Some(&3)
     );
     let keyring = keeper.keyring().unwrap();
-    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, true).is_err());
+    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, None, true).is_err());
 }
 
 /// A rotation says the rewrap started only when the registered starter started one: the vault's machine access has no
@@ -604,4 +604,117 @@ fn a_seal_drops_the_field_keys_at_once() {
     assert!(held.upgrade().is_some(), "the facade holds its keys while unsealed");
     keeper.seal();
     assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
+}
+
+/// A key refused in an emergency stays refused after the next normal rotation: the floor the emergency set (the new
+/// version) is carried forward, so the refused version's row put back as it was while active verifies nothing, though
+/// the newest version's window for the ones before it is open again (plans/Sealed-Secrets.md §3.11).
+#[test]
+fn a_key_refused_in_an_emergency_stays_refused_after_the_next_rotation() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, SERVER_GRANT, "label", legacy).unwrap();
+    rotate(&keeper, &facade, SERVER_GRANT, false).unwrap();
+    let compromised = snapshot(&facade, "server-grant.2");
+    rotate(&keeper, &facade, SERVER_GRANT, true).unwrap();
+    rotate(&keeper, &facade, SERVER_GRANT, false).unwrap();
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().floors.get(SERVER_GRANT),
+        Some(&3)
+    );
+
+    compromised.create_or_update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, SERVER_GRANT, "label", legacy).unwrap();
+    assert_eq!(keys.generation(), Some(4));
+    assert!(
+        keys.verifying_key(Some(3)).is_some(),
+        "the version before still verifies"
+    );
+    assert!(
+        keys.verifying_key(Some(2)).is_none(),
+        "the refused version stays refused"
+    );
+    assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// A version whose window had ended at a rotation verifies nothing when put back afterwards: the rotation's floor is
+/// the oldest version still verifying then.
+#[test]
+fn a_version_whose_window_ended_verifies_nothing_when_put_back() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, BOUNCE_TAG, "label", legacy).unwrap();
+    let active_one = snapshot(&facade, "bounce-tag.1");
+    rotate(&keeper, &facade, BOUNCE_TAG, false).unwrap();
+    // generation 1's window ends (as it would after the purpose's lifetime)
+    let keyring = keeper.keyring().unwrap();
+    let one = read_versions(&keyring.key, &facade, BOUNCE_TAG)
+        .unwrap()
+        .opened
+        .into_iter()
+        .find(|version| version.generation == 1)
+        .unwrap();
+    demote_version(&keyring.key, &facade, BOUNCE_TAG, &one, Some(now_millis() - 1)).unwrap();
+    changed();
+    rotate(&keeper, &facade, BOUNCE_TAG, false).unwrap();
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().floors.get(BOUNCE_TAG),
+        Some(&2)
+    );
+
+    active_one.create_or_update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, BOUNCE_TAG, "label", legacy).unwrap();
+    assert_eq!(keys.generation(), Some(3));
+    assert!(keys.verifying_key(Some(2)).is_some());
+    assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// Two members of a cluster, each with its own seal.json of the same keyring: the one that did not make a signing
+/// purpose's first version lets the key from the conf verify as the maker does, and takes the floor of an emergency
+/// rotation the other made from the newest row, so a refused version put back verifies nothing there either.
+#[test]
+fn a_member_that_did_not_make_a_version_follows_its_floor_and_the_conf_key_rule() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    // the keyring made, then the other member's seal.json as a copy of it (a cluster member started from the bundle)
+    keeper.keyring().unwrap();
+    let other_dir = Scratch::new();
+    let target = file::path_in(&other_dir.0);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(file::path_in(&scratch.0), &target).unwrap();
+    let other = opened(&other_dir);
+    let facade = crate::testing::open();
+    let legacy = || Ok(zeroize::Zeroizing::new(vec![9_u8; 32]));
+
+    let made = signing_keys_of(&keeper, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert!(made.verifying_key(None).is_some());
+    let read = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert_eq!(read.generation(), Some(1));
+    assert!(
+        read.verifying_key(None).is_some(),
+        "the conf key verifies on the member that did not make the version"
+    );
+
+    let refused = snapshot(&facade, "email-view.1");
+    rotate(&keeper, &facade, EMAIL_VIEW, true).unwrap();
+    changed();
+    let after = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert_eq!(after.generation(), Some(2));
+    assert!(after.verifying_key(Some(1)).is_none());
+    assert!(after.verifying_key(None).is_none());
+    assert_eq!(
+        other.seal_file().unwrap().keyring.unwrap().floors.get(EMAIL_VIEW),
+        Some(&2),
+        "the floor read from the newest row is kept in this member's seal.json"
+    );
+    refused.create_or_update(&facade).unwrap();
+    changed();
+    let put_back = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert!(put_back.verifying_key(Some(1)).is_none());
 }

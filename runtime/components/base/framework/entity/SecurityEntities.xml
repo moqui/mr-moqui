@@ -1160,6 +1160,11 @@ along with this software (see the LICENSE.md file). If not, see
             <description>For the newest version of a signing key: until when, in epoch milliseconds, every version
                 before it verifies (now after an emergency rotation or a reset). Part of the wrap's associated data, so a
                 version before it that a writer of the database puts back verifies no longer than this.</description></field>
+        <field name="floorGeneration" type="number-integer">
+            <description>For the newest version of a signing key: the lowest generation that may still verify (the new
+                version after an emergency rotation or a reset, else the oldest still verifying at the rotation). Part of
+                the wrap's associated data; seal.json keeps it too, never lowered, so a version below it that a writer of
+                the database puts back verifies nothing.</description></field>
     </entity>
 
 </entities>
