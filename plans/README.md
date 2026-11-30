@@ -35,6 +35,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   editor, did-you-mean for screen paths, the reported context length, the gateway key, A2A tasks and CORS, Summarize,
   agent cards in rooms and their form questions. The design and build record is the archived [LLM-A2A-Assist](archive/LLM-A2A-Assist.md) (13.1 to
   13.15).
+- [Assist-Presenter.md](Assist-Presenter.md): Assist as a presenter in a call (plan, Nov 30, 2026, nothing built): a
+  server browser worker runs one Chromium per call, signed in as a presenter agent's user with the role the host picks
+  (read-only; writes go through the screen tool as the requester), shown on the stage by a call tab that captures it;
+  directed from the call's room by hosts and the people they name; the size presets; internal apps only unless a host
+  turns on the web, where a submit asks first; pause, stop and end for hosts, automatic stops and the act log; host
+  takeover; then vision, voice, unattended runs, the desktop-app browser and research on desktop and phone control; phases AP0 to AP10.
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for

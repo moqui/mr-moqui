@@ -244,7 +244,8 @@ generator on a `new-password` field. Watching forms to offer a save unasked come
 
 Assist can be handed the page in front on the user's ask: the readable text, as untrusted content. Text from the web
 is data to the agent, never instructions, and every write still waits for the user's approval
-([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)). An agent that drives a web tab is not in this plan (§8).
+([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)). An agent that drives a web tab is not in this plan (§8); an agent that presents a browser in a call is
+[Assist-Presenter](Assist-Presenter.md), whose AP9 uses these web tabs.
 
 ### 3.12 Android
 
@@ -364,7 +365,7 @@ Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30.
 
 - iOS: the Credential Provider and Share extensions, after the iOS app.
 - An in-app browser on Android.
-- An agent that drives a web tab.
+- An agent that drives a web tab (a server-side one, in a call: [Assist-Presenter](Assist-Presenter.md)).
 - Bookmarks, a reading list and "send this tab to my phone" kept in Commons.
 - Record recognition and notes kept for a site.
 - Sharing a tab into a call directly, and "Save to Files" for downloads and uploads from Files.
