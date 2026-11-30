@@ -72,3 +72,47 @@ feature("two accounts a seed load gives one form keep none, and their other fiel
         third == 0
     }
 })
+
+feature("no write sets an account's canonical form to another name's, so a sign-in by that name never finds it", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        cleanUp()
+        const value = ec.entity.makeValue(ACCOUNT)
+        value.setFields({userId: "SPEC_CANON_1", username: "spec.canon.mine"}, true, null, null)
+        value.create()
+        const take = action => {
+            let refused = ""
+            try {
+                action()
+            } catch (err) {
+                refused = String(err.message || err)
+            }
+            if (ec.message.hasError()) {
+                refused += ec.message.errorsString
+                ec.message.clearErrors()
+            }
+            return refused
+        }
+        const out = {}
+        // the entity's update service, as a screen or script calls it
+        out.generic = take(() => ec.service.sync().name("update#" + ACCOUNT)
+            .parameters({userId: "SPEC_CANON_1", canonicalUsername: "spec.canon.admin"}).call())
+        // a direct write of the form alone
+        out.direct = take(() => update("SPEC_CANON_1", {canonicalUsername: "spec.canon.admin"}))
+        out.form = one("SPEC_CANON_1").canonicalUsername
+        out.holders = ec.entity.find(ACCOUNT).condition("canonicalUsername", "spec.canon.admin").disableAuthz().count()
+        // the form of the account's own username, and none, still write (the framework's fill and clear)
+        out.own = take(() => update("SPEC_CANON_1", {canonicalUsername: "spec.canon.mine"}))
+        out.cleared = take(() => update("SPEC_CANON_1", {canonicalUsername: null}))
+        cleanUp()
+        return out
+    },
+    then({generic, direct, form, holders, own, cleared}) {
+        generic.includes("canonicalUsername")
+        direct.includes("canonicalUsername")
+        form == "spec.canon.mine"
+        holders == 0
+        own == ""
+        cleared == ""
+    }
+})

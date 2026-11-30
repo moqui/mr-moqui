@@ -107,6 +107,7 @@ const GLOBALS_JS: &str = concat!(
         currentDevice: hidden.currentDevice,
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
+        assertCanonicalForm: hidden.assertCanonicalForm,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -586,6 +587,13 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_username_free
         ),
+        method!(
+            "UserSecurityChecks",
+            "assertCanonicalForm",
+            [OptValue, OptValue],
+            None,
+            assert_canonical_form
+        ),
     ]],
 };
 
@@ -763,6 +771,15 @@ fn assert_username_free(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let form = crate::user::canonical::claim(&super::entity_facade()?, &id_text(call, 1), &username)
         .map_err(|err| HostError::Message(err.message().to_string()))?;
     Ok(Ret::from(form.map_or(Value::Null, Value::String)))
+}
+
+/// `UserSecurityChecks.assertCanonicalForm(username, canonicalUsername)`, `Security.eecas.xml`'s check of a write that
+/// gives the canonical form without the username: it must be the username's form, or null
+/// (`crate::user::canonical::assert_form_of`). Another throws, so the write fails.
+fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::canonical::assert_form_of(&id_text(call, 0), &id_text(call, 1))
+        .map_err(|err| HostError::Message(err.message().to_string()))?;
+    Ok(Ret::Undefined)
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server

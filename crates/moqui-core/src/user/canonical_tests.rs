@@ -151,3 +151,12 @@ fn a_fenced_sign_in_finds_the_account_and_gives_it_no_form() {
     assert_eq!(found(&facade, "Fay").as_deref(), Some("U_FAY"));
     assert_eq!(form_of(&facade, "U_FAY"), "fay");
 }
+
+/// A write of the form alone takes only the username's own form or none, so no account is found by another's name.
+#[test]
+fn a_form_given_alone_must_be_the_usernames() {
+    assert!(assert_form_of("Ada", "ada").is_ok());
+    assert!(assert_form_of("Ada", "").is_ok());
+    let refused = assert_form_of("mallory", "admin").unwrap_err();
+    assert!(refused.message().contains("canonicalUsername"), "{refused}");
+}

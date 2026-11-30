@@ -392,6 +392,7 @@ fn an_admins_entity_write_of_an_account_takes_no_identity_field() {
         ("userFullName".to_string(), Value::string("Target Renamed")),
         ("emailAddress".to_string(), Value::string("taker@example.net")),
         ("username".to_string(), Value::string("taken")),
+        ("canonicalUsername".to_string(), Value::string("idadmin")),
         ("externalUserId".to_string(), Value::string("taker-subject")),
         ("disabled".to_string(), Value::string("Y")),
         ("terminateDate".to_string(), Value::string("")),
@@ -411,6 +412,8 @@ fn an_admins_entity_write_of_an_account_takes_no_identity_field() {
     assert_eq!(text("userFullName").as_deref(), Some("Target Renamed"));
     assert_eq!(text("emailAddress").as_deref(), Some("target@example.com"));
     assert_eq!(text("username").as_deref(), Some("idtarget"));
+    // the form a sign-in finds the account by: never another's name (Sealed-Secrets §3.6)
+    assert_ne!(text("canonicalUsername").as_deref(), Some("idadmin"));
     assert_eq!(text("externalUserId"), None);
     assert_eq!(text("disabled").as_deref(), Some("N"));
     assert!(

@@ -332,6 +332,20 @@ pub fn collisions(facade: &EntityFacade) -> Result<BTreeMap<String, Vec<(String,
     Ok(groups)
 }
 
+/// The rule's check of a write that gives `canonicalUsername` without the username: the form given must be the
+/// computed form of the account's username, or null (an account of a colliding name keeps none). Only the framework
+/// writes the form so; a form that is not its username's would let the account be found by another's name.
+///
+/// # Errors
+///
+/// The form given is not the username's.
+pub fn assert_form_of(username: &str, given: &str) -> Result<(), Error> {
+    if given.is_empty() || given == canonical_username(username) {
+        return Ok(());
+    }
+    Err(Error::new("canonicalUsername is set only from the account's username"))
+}
+
 fn set_form(facade: &EntityFacade, user_id: &str, canonical: Option<&str>) -> Result<(), Error> {
     let mut value = facade.make_value(USER_ACCOUNT)?;
     value.set("userId", Value::string(user_id));
