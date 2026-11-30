@@ -33,9 +33,14 @@ use crate::refs::{self, RefKind};
 use crate::schema::{self, Digest, ElementSpec};
 use crate::{Problem, Severity};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::script::untrusted;
 
 /// The skill whose sections hold the rules the checks quote.
 pub const SKILL_FILE: &str = "framework/skill/moqui-coding-agent.md";
+
+/// The rule of an expression, script or file too long to check, or whose check could not run: a warning, with no
+/// sentence of its own (the detail says why).
+pub const UNCHECKED_RULE: &str = "expression.unchecked";
 
 /// Each rule, the skill section that explains it, and the sentence of that section the problems quote.
 pub const RULES: &[(&str, &str, &str)] = &[
@@ -158,7 +163,7 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
         check_schema(&digest, &root, None, &display, &lines, &mut problems);
     }
     check_references(factory, &root, &display, &lines, &mut problems);
-    check_expressions(path, text, &root, &display, &mut problems);
+    check_expressions(factory, path, text, &root, &display, &mut problems);
     problems.sort_by_key(|problem| (problem.line, problem.column));
     problems.dedup();
     problems
@@ -374,39 +379,231 @@ fn check_references(
     }
 }
 
-fn check_expressions(path: &Path, text: &str, root: &MNode, display: &str, problems: &mut Vec<Problem>) {
-    // Screens, forms and widget templates: the screen lint reads the text.
-    if let Ok(Some(report)) = crate::screen_lint::lint_screen_text(path, text) {
-        for site in &report.sites {
-            if let Some(error) = &site.error {
-                problems.push(problem(
-                    display,
-                    site.line,
-                    0,
-                    Severity::Error,
-                    "expression",
-                    &format!("{}@{}: {error}", site.element, site.attribute),
-                ));
-            }
-        }
-        for (line, error) in report.generated_errors.iter().chain(&report.template_errors) {
-            problems.push(problem(display, *line, 0, Severity::Error, "expression", error));
-        }
+/// The expressions of a screen, form or services file: each attribute, script body and actions block parsed. The text
+/// is untrusted (a file being saved, a model's proposal), and a parse of text nested deep would overflow the stack it
+/// runs on: the screen lint reads each unit through `untrusted` (on a stack sized to it, up to its cap), and the service
+/// check runs in one `untrusted::run` sized to the largest unit of the file. A file past `MAX_FILE`, or a unit past
+/// its cap, is a warning that it was not checked.
+fn check_expressions(
+    factory: &Arc<ExecutionContextFactory>,
+    path: &Path,
+    text: &str,
+    root: &MNode,
+    display: &str,
+    problems: &mut Vec<Problem>,
+) {
+    let services = root.has_name("services");
+    if !services && !crate::screen_lint::lints_root(&root.name()) {
         return;
     }
-    // A service file: the service check, which reads the file on disk, when the text is what is on disk.
-    if root.has_name("services") && std::fs::read_to_string(path).is_ok_and(|disk| disk == text) {
-        if let Ok(failures) = moqui_core::service::check(&[path.to_path_buf()]) {
-            for failure in failures {
-                let rule =
-                    if failure.contains("parse") || failure.contains("JavaScript") || failure.contains("expression") {
-                        "expression"
-                    } else {
-                        "service.definition"
-                    };
-                problems.push(problem(display, 0, 0, Severity::Error, rule, &failure));
+    let unchecked = |why: String| {
+        problem(
+            display,
+            0,
+            0,
+            Severity::Warning,
+            UNCHECKED_RULE,
+            &format!("The expressions were {why}"),
+        )
+    };
+    // a screen's actions blocks cost more to generate than a service's, and no screen this long is written by hand
+    let cap = if services {
+        untrusted::MAX_FILE
+    } else {
+        untrusted::MAX_SCREEN_FILE
+    };
+    if text.len() > cap {
+        let too_large: untrusted::Bounded<()> = untrusted::Bounded::TooLarge { len: text.len(), cap };
+        problems.extend(too_large.unchecked().map(unchecked));
+        return;
+    }
+    // Screens, forms and widget templates: the screen lint reads the text, each unit through `untrusted`.
+    if let Ok(Some(report)) = crate::screen_lint::lint_screen_text(path, text) {
+        lint_problems(&report, display, problems);
+        return;
+    }
+    if !services {
+        return;
+    }
+    // A service file: each unit the loader parses, as given (a proposal is not on disk yet), through `untrusted`: an
+    // error, a depth the loader cannot take, or a warning that it was not checked.
+    service_unit_problems(root, display, problems);
+    // The service check, which reads the file on disk, when the text is what is on disk. Its parses are
+    // the service loader's, inline: they run on a check's thread sized to the largest unit of what was read and
+    // compared (a write between that read and the check's own is the writer's file, as any file on disk is).
+    let Ok(disk) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if disk != text {
+        return;
+    }
+    let largest = largest_unit(root);
+    let checked = untrusted::run(largest, untrusted::MAX_CHECKED, || {
+        let entered_here = ExecutionContext::with_current(|_| ())
+            .is_none()
+            .then(|| factory.new_context());
+        let _entered = entered_here.as_ref().map(ExecutionContext::enter);
+        let _authz = entered_here.as_ref().map(ExecutionContext::disable_authz);
+        moqui_core::service::check(&[path.to_path_buf()])
+    });
+    if let Some(why) = checked.unchecked() {
+        problems.push(unchecked(why));
+        return;
+    }
+    if let Some(Ok(failures)) = checked.done() {
+        for failure in failures {
+            let rule = if failure.contains("parse") || failure.contains("JavaScript") || failure.contains("expression")
+            {
+                "expression"
+            } else {
+                "service.definition"
+            };
+            problems.push(problem(display, 0, 0, Severity::Error, rule, &failure));
+        }
+    }
+}
+
+/// The problems of each unit of a services file the service loader parses: each `actions` block (the script it
+/// generates), each `script` body and expression attribute outside one, checked through `untrusted` as the loader would
+/// parse them, within the file's time ([`untrusted::FILE_BUDGET`]).
+fn service_unit_problems(root: &MNode, display: &str, problems: &mut Vec<Problem>) {
+    let until = std::time::Instant::now() + untrusted::FILE_BUDGET;
+    let mut nodes = vec![root.clone()];
+    while let Some(node) = nodes.pop() {
+        if std::time::Instant::now() >= until {
+            problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Warning,
+                UNCHECKED_RULE,
+                &format!(
+                    "{} and what follows were not checked: over the {} s a file's checks may take",
+                    node.name(),
+                    untrusted::FILE_BUDGET.as_secs()
+                ),
+            ));
+            return;
+        }
+        let mut found = |checked: untrusted::Bounded<Option<String>>, what: String| match checked {
+            untrusted::Bounded::Done(None) => {}
+            untrusted::Bounded::Done(Some(error)) => problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Error,
+                "expression",
+                &format!("{what}: {error}"),
+            )),
+            other => problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Warning,
+                UNCHECKED_RULE,
+                &format!("{what}: {}", other.unchecked().unwrap_or_default()),
+            )),
+        };
+        if node.has_name("actions") {
+            // its scripts, attributes and their depth are in the script it generates
+            let checked = match untrusted::check_actions(&node.write_string()) {
+                untrusted::Bounded::Done(result) => untrusted::Bounded::Done(result.err().map(|err| err.to_string())),
+                untrusted::Bounded::TooLarge { len, cap } => untrusted::Bounded::TooLarge { len, cap },
+                untrusted::Bounded::NotRun(why) => untrusted::Bounded::NotRun(why),
+            };
+            found(checked, "actions".to_string());
+            continue;
+        }
+        if node.has_name("script") {
+            if let Some(body) = node.text() {
+                let checked = untrusted::js_error(&body, untrusted::MAX_CHECKED);
+                found(map_error(checked), "script".to_string());
             }
         }
+        for (key, value) in node.attributes() {
+            if matches!(key.as_str(), "from" | "condition" | "default" | "in-map") {
+                // the loader parses an attribute of any length: read up to a body's cap, not an attribute's
+                let checked = untrusted::js_error(&value, untrusted::MAX_CHECKED);
+                found(map_error(checked), format!("{}@{key}", node.name()));
+            }
+        }
+        nodes.extend(node.child_iter());
+    }
+}
+
+/// A check's error as its text.
+fn map_error(checked: untrusted::Bounded<Option<moqui_core::context::Error>>) -> untrusted::Bounded<Option<String>> {
+    match checked {
+        untrusted::Bounded::Done(error) => untrusted::Bounded::Done(error.map(|err| err.to_string())),
+        untrusted::Bounded::TooLarge { len, cap } => untrusted::Bounded::TooLarge { len, cap },
+        untrusted::Bounded::NotRun(why) => untrusted::Bounded::NotRun(why),
+    }
+}
+
+/// The length of the largest unit of a file the service loader parses on its own: an `actions` block (the script it
+/// generates), an attribute (an expression), or an element's text (a script body). Walked without recursion.
+fn largest_unit(root: &MNode) -> usize {
+    let mut largest = 0;
+    let mut nodes = vec![root.clone()];
+    while let Some(node) = nodes.pop() {
+        if node.has_name("actions") {
+            largest = largest.max(node.write_string().len());
+        }
+        for (_, value) in node.attributes() {
+            largest = largest.max(value.len());
+        }
+        largest = largest.max(node.text().map_or(0, |text| text.len()));
+        nodes.extend(node.child_iter());
+    }
+    largest
+}
+
+/// The problems of the screen lint's report of a file.
+fn lint_problems(report: &crate::screen_lint::FileReport, display: &str, problems: &mut Vec<Problem>) {
+    for site in &report.sites {
+        if let Some(why) = &site.unchecked {
+            problems.push(problem(
+                display,
+                site.line,
+                0,
+                Severity::Warning,
+                UNCHECKED_RULE,
+                &format!("{}@{}: {why}", site.element, site.attribute),
+            ));
+        }
+        if let Some(error) = &site.error {
+            problems.push(problem(
+                display,
+                site.line,
+                0,
+                Severity::Error,
+                "expression",
+                &format!("{}@{}: {error}", site.element, site.attribute),
+            ));
+        }
+    }
+    for (line, error) in report.generated_errors.iter().chain(&report.template_errors) {
+        problems.push(problem(display, *line, 0, Severity::Error, "expression", error));
+    }
+    for (line, why) in &report.unchecked {
+        problems.push(problem(display, *line, 0, Severity::Warning, UNCHECKED_RULE, why));
+    }
+}
+
+/// The problems of each file at `paths` as it is on disk ([`check_file`]), read on one check's thread sized for the
+/// largest unit a check reads: each file's checks run there, inline, and share its parser and the actions generator's
+/// engine, as `moqui check` reads many files. When that thread is busy or does not start, each file is checked alone.
+#[must_use]
+pub fn check_files(factory: &Arc<ExecutionContextFactory>, paths: &[std::path::PathBuf]) -> Vec<Problem> {
+    let all = || {
+        paths
+            .iter()
+            .flat_map(|path| check_file(factory, path))
+            .collect::<Vec<_>>()
+    };
+    match untrusted::run(untrusted::MAX_CHECKED, untrusted::MAX_CHECKED, all) {
+        untrusted::Bounded::Done(found) => found,
+        _ => all(),
     }
 }
 
@@ -708,6 +905,152 @@ mod tests {
         assert_eq!(lines.attribute(2, 3, "entity-name"), (2, 16));
         assert_eq!(lines.attribute(2, 3, "list"), (3, 7));
         assert_eq!(lines.attribute(2, 3, "none"), (2, 3));
+    }
+
+    /// A screen's script body and a services file's script nested deep are checked through `check_text` from a worker's
+    /// 2 MiB stack without overflowing it: each is a problem, not the end of the process. A file past MAX_FILE, or an
+    /// expression attribute past MAX_ATTRIBUTE, is a warning that it was not checked.
+    #[test]
+    fn deep_untrusted_text_is_checked_without_overflow() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let factory = ctx.factory().clone();
+        // deep enough to overflow a 2 MiB stack many times over, in a release build as in a debug one
+        let deep = "[".repeat(20_000);
+        let screen = format!("<screen>\n<actions><script>{deep}</script></actions>\n</screen>\n");
+        let services = format!(
+            "<services>\n<service verb=\"run\" noun=\"Deep\"><actions><script>{deep}</script></actions></service>\n</services>\n"
+        );
+        let dir = std::env::temp_dir().join(format!("moqui-deep-check-{}", std::process::id()));
+        let service_file = dir.join("service/deep/DeepServices.xml");
+        std::fs::create_dir_all(service_file.parent().unwrap()).unwrap();
+        std::fs::write(&service_file, &services).unwrap();
+        let huge = format!(
+            "<screen>\n<widgets><label text=\"{}\"/></widgets>\n</screen>\n",
+            "x".repeat(untrusted::MAX_FILE)
+        );
+        // an expression attribute past MAX_ATTRIBUTE in a file of any size: that unit is not parsed, and said
+        let long = format!(
+            "<screen>\n<actions><set field=\"a\" from=\"{}1\"/></actions>\n</screen>\n",
+            "1+".repeat(untrusted::MAX_ATTRIBUTE)
+        );
+        let checked = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rules = |path: &Path, text: &str| -> Vec<(String, Severity)> {
+                    check_text(&factory, path, text)
+                        .into_iter()
+                        .map(|problem| (problem.rule, problem.severity))
+                        .collect()
+                };
+                (
+                    rules(Path::new("/tmp/screen/Deep.xml"), &screen),
+                    rules(&service_file, &services),
+                    rules(Path::new("/tmp/screen/Huge.xml"), &huge),
+                    rules(Path::new("/tmp/screen/Long.xml"), &long),
+                )
+            })
+            .unwrap()
+            .join()
+            .expect("checked in a 2 MiB stack");
+        let _ = std::fs::remove_dir_all(&dir);
+        let expression = |found: &[(String, Severity)], severity: Severity| {
+            found.iter().any(|(rule, at)| rule == "expression" && *at == severity)
+        };
+        assert!(expression(&checked.0, Severity::Error), "the screen: {:?}", checked.0);
+        assert!(
+            expression(&checked.1, Severity::Error),
+            "the services file: {:?}",
+            checked.1
+        );
+        assert!(
+            checked
+                .2
+                .iter()
+                .any(|(rule, at)| rule == UNCHECKED_RULE && *at == Severity::Warning),
+            "the huge screen: {:?}",
+            checked.2
+        );
+        assert!(
+            checked
+                .3
+                .iter()
+                .any(|(rule, at)| rule == UNCHECKED_RULE && *at == Severity::Warning),
+            "the long expression: {:?}",
+            checked.3
+        );
+    }
+
+    /// A services file larger than MAX_CHECKED whose units are small still has its service check: the check runs on a
+    /// stack sized to its largest unit, and finds the one service with a broken expression.
+    #[test]
+    fn a_large_services_file_of_small_units_is_checked() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let _entered = ctx.enter();
+        let services: String = (0..3_000)
+            .map(|at| format!("<service verb=\"run\" noun=\"Small{at}\"><actions><set field=\"a\" value=\"{at}\"/></actions></service>\n"))
+            .collect();
+        let text = format!(
+            "<services>\n{services}<service verb=\"run\" noun=\"Broken\"><actions><set field=\"a\" from=\"1 +\"/></actions></service>\n</services>\n"
+        );
+        assert!(text.len() > untrusted::MAX_CHECKED, "{}", text.len());
+        let dir = std::env::temp_dir().join(format!("moqui-large-services-{}", std::process::id()));
+        let file = dir.join("service/large/LargeServices.xml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &text).unwrap();
+        let problems = check_text(ctx.factory(), &file, &text);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.severity == Severity::Error && problem.message.contains("Broken")),
+            "{problems:?}"
+        );
+        assert!(
+            !problems.iter().any(|problem| problem.rule == UNCHECKED_RULE),
+            "{problems:?}"
+        );
+    }
+
+    /// A services file whose script nests deeper than the loader can parse is an error through check_text, whether or
+    /// not it is on disk (a proposal is not): the loader would overflow its stack on it once it is saved.
+    #[test]
+    fn a_services_file_nested_too_deep_is_an_error() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let factory = ctx.factory().clone();
+        let script = format!("const x={}1{}", "[".repeat(120_000), "]".repeat(120_000));
+        let text = format!(
+            "<services>\n<service verb=\"run\" noun=\"Deep\"><actions><script>{script}</script></actions></service>\n</services>\n"
+        );
+        let problems = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || check_text(&factory, Path::new("/tmp/service/deep/DeepServices.xml"), &text))
+            .unwrap()
+            .join()
+            .expect("checked in a 2 MiB stack");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.severity == Severity::Error && problem.message.contains("nested")),
+            "{problems:?}"
+        );
     }
 
     #[test]

@@ -465,6 +465,56 @@ fn off_what(held: &Withheld, refusal: &PathRefusal, above: &[Candidate]) -> Stri
         .join(" and ")
 }
 
+/// The words of a ready line whose screen an authorization turned off covers while another of the user's grants opens it.
+const OPENS_VIA: &str = "off; opens via";
+
+/// For a screen path the user may use: the authorizations the user turned off that also cover a screen of the path, and
+/// those of the user's that open it, as `"System App" off; opens via "IronStone Admin App"`, or `None`; the listing's
+/// key says what it means.
+fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<String> {
+    let held = withhold::withheld().filter(|held| !held.artifact_groups.is_empty())?;
+    let info = moqui_core::screen::ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
+    let mine = moqui_core::user::current_user_groups().ok();
+    let name_of = |group: &ArtifactGroupRef| {
+        let description = group.description.trim();
+        format!(
+            "\"{}\"",
+            if description.is_empty() {
+                &group.artifact_group_id
+            } else {
+                description
+            }
+        )
+    };
+    let (mut covered, mut opening): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for def in &info.path_defs {
+        for group in withhold::granting_groups("AT_XML_SCREEN", &def.location, "view").unwrap_or_default() {
+            let name = name_of(&group);
+            if held.artifact_groups.contains(&group.artifact_group_id) {
+                if !covered.contains(&name) {
+                    covered.push(name);
+                }
+            } else if group.inherits
+                && mine
+                    .as_ref()
+                    .is_some_and(|mine| group.user_groups.iter().any(|user_group| mine.contains(user_group)))
+                && !opening.contains(&name)
+            {
+                opening.push(name);
+            }
+        }
+    }
+    if covered.is_empty() {
+        return None;
+    }
+    let off = format!("{} {OPENS_VIA}", covered.join(" and "));
+    Some(if opening.is_empty() {
+        format!("{off} another grant")
+    } else {
+        format!("{off} {}", opening.join(" and "))
+    })
+}
+
 /// The clause a refusal of the screen or transition at `path` adds for the model: what the user turned off, or what
 /// would grant it; `None` when the path is permitted, unknown or nothing names a grant.
 pub fn refusal_note(factory: &ExecutionContextFactory, path: &str) -> Option<Access> {
@@ -615,6 +665,13 @@ fn listing(header: &str, found: Vec<Found>, total: usize, limit: usize, next: &s
             _ => format!("{}: {}", status.word(), status.meaning()),
         })
         .collect();
+    let mut key = key;
+    if ranked.iter().any(|(_, found)| found.why.contains(OPENS_VIA)) {
+        key.push(format!(
+            "\"A\" {OPENS_VIA} \"B\": the user turned authorization A off in Assist settings, which is that one grant; \
+             their grant B still opens it, so it is usable (turning B off too keeps the agent out)"
+        ));
+    }
     if !key.is_empty() {
         lines.push(format!("Key: {}.", key.join("; ")));
     }
@@ -653,6 +710,38 @@ pub(crate) fn name_words(text: &str) -> Vec<String> {
 const STOP_WORDS: [&str; 12] = [
     "the", "and", "for", "with", "from", "into", "that", "this", "tool", "tools", "service", "services",
 ];
+
+/// Words a person uses for a change, by the verb transitions and services are named with (`updateUserGroup`,
+/// `create#Note`, `delete#Party`).
+const VERBS: [(&str, &str); 13] = [
+    ("edit", "update"),
+    ("change", "update"),
+    ("modify", "update"),
+    ("rename", "update"),
+    ("set", "update"),
+    ("save", "update"),
+    ("add", "create"),
+    ("new", "create"),
+    ("make", "create"),
+    ("remove", "delete"),
+    ("drop", "delete"),
+    ("erase", "delete"),
+    ("cancel", "delete"),
+];
+
+/// `text` with the verb transitions and services are named by in place of a person's word for it.
+fn with_verbs(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| {
+            let lower = word.to_lowercase();
+            VERBS
+                .iter()
+                .find(|(said, _)| lower == *said || lower.strip_suffix('s') == Some(*said))
+                .map_or(word, |(_, named)| *named)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// The query's words and their forms, as `find_tools` matches them: three letters or more, no stop words.
 fn query_of(text: &str) -> Vec<Vec<String>> {
@@ -797,6 +886,9 @@ fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
 /// services no exposure offers that match the words.
 pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, limit: usize) -> String {
+    // a person's word for a change matches the verb services are named by (edit is update); find_tools and its
+    // count of what more matched keep the words as given
+    let text = &with_verbs(text);
     let matched = matching_entries(catalog, text);
     let mut total = matched.len();
     let mut found: Vec<Found> = matched
@@ -1058,9 +1150,15 @@ fn screens_text(
         entries.iter().map(|entry| entry.path.clone()).collect()
     } else {
         let aliases = SkillIndex::with_aliases(factory);
-        let mut hits = super::search::rank(&entries, text, &aliases);
+        // an action is named by its transition's verb: "edit the description" finds updateUserGroup
+        let text = if kind == Kind::Actions {
+            with_verbs(text)
+        } else {
+            text.to_string()
+        };
+        let mut hits = super::search::rank(&entries, &text, &aliases);
         if hits.is_empty() {
-            hits = super::search::closest(&entries, text, &aliases);
+            hits = super::search::closest(&entries, &text, &aliases);
         }
         hits.into_iter().map(|hit| hit.path).collect()
     };
@@ -1105,6 +1203,16 @@ fn screens_text(
                     continue;
                 }
             }
+        };
+        // usable through another grant while one the user turned off covers it too: an authorization turned off is that
+        // one grant, so say which, lest the model take the screen to be off
+        let why = match (status <= Status::Approval)
+            .then(|| also_off(factory, place.root, &path))
+            .flatten()
+        {
+            Some(note) if why.is_empty() => note,
+            Some(note) => format!("{why}; {note}"),
+            None => why,
         };
         let title = match transition {
             Some(transition) => format!("{} on {}", humanized(&transition.name), screen.title),
@@ -1166,8 +1274,12 @@ pub struct SummaryParts {
     pub usable_services: usize,
     /// What the user turned off for agents, by name.
     pub off: Vec<String>,
+    /// The user's groups that grant permissions, by description (`Administrators (full access)`), `ALL_USERS` left out.
+    pub groups: Vec<String>,
     /// The user's capability bundles, with their kinds (`Sales (view, edit)`).
     pub bundles: Vec<String>,
+    /// Whether an authorization is among what is turned off: what another of the user's grants opens stays usable.
+    pub authz_off: bool,
 }
 
 /// The parts of the run's summary: the shell's apps, the offered tools without those turned off, the catalog's usable
@@ -1235,8 +1347,27 @@ fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) ->
         writes,
         usable_services,
         off,
+        groups: groups_of(&permissions),
         bundles: bundles_of(&permissions),
+        authz_off: held.as_ref().is_some_and(|held| !held.artifact_groups.is_empty()),
     }
+}
+
+/// The groups that grant the user's permissions, each once by its description (else its id), `ALL_USERS` left out.
+fn groups_of(permissions: &[withhold::HeldPermission]) -> Vec<String> {
+    let mut groups = BTreeSet::new();
+    for group in permissions.iter().flat_map(|permission| &permission.groups) {
+        if group.user_group_id == "ALL_USERS" {
+            continue;
+        }
+        let description = group.description.trim();
+        groups.insert(if description.is_empty() {
+            group.user_group_id.clone()
+        } else {
+            description.to_string()
+        });
+    }
+    groups.into_iter().collect()
 }
 
 /// The capability bundles of the user's permissions, each once with its kinds: `Sales (view, edit)`.
@@ -1295,9 +1426,9 @@ pub fn summary_text(parts: &SummaryParts) -> String {
     lines.push(if parts.apps.is_empty() {
         "Apps: none the user may open was found.".to_string()
     } else {
-        format!("Apps the user may open: {}.", capped_list(&parts.apps, 340))
+        format!("Apps the user may open: {}.", capped_list(&parts.apps, 300))
     });
-    lines.push(format!("Tools on: {}.", capped_list(&parts.tools, 240)));
+    lines.push(format!("Tools on: {}.", capped_list(&parts.tools, 200)));
     lines.push(format!(
         "Service tools usable: {} (find_tools by words; discover services shows the rest).",
         parts.usable_services
@@ -1317,13 +1448,23 @@ pub fn summary_text(parts: &SummaryParts) -> String {
     } else {
         lines.push(format!(
             "Turned off for agents in Assist settings (the user can turn them back on there): {}.",
-            capped_list(&parts.off, 240)
+            capped_list(&parts.off, 220)
         ));
+        if parts.authz_off {
+            lines.push(
+                "An authorization turned off is that one grant: what another of the user's grants opens stays usable \
+                 (discover says ready)."
+                    .to_string(),
+            );
+        }
+    }
+    if !parts.groups.is_empty() {
+        lines.push(format!("The user's groups: {}.", capped_list(&parts.groups, 160)));
     }
     if !parts.bundles.is_empty() {
         lines.push(format!(
-            "The user's capabilities: {}.",
-            capped_list(&parts.bundles, 200)
+            "Capability bundles held (a part of what the groups grant): {}.",
+            capped_list(&parts.bundles, 160)
         ));
     }
     lines.push("Find more: discover what=screens|actions|services|rest with text.".to_string());

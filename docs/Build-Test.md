@@ -1100,8 +1100,8 @@ specs. A live profile is a model of the conf, such as the commented `local-qwen`
 in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or set the default endpoint's
 `llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku` (Claude Haiku
 5.5 on the Claude API), live once `llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-haiku`. The
-tests boot on a scratch runtime with no `.env`; a live run takes the `llm_*` entries of the real one (an endpoint's key)
-and nothing else of it.
+tests boot on a scratch runtime with no `.env`; a live run takes the `moqui_conf__llm_facade__*` entries of the real one (an endpoint's key, the
+default model) and nothing else of it.
 
 #### A task file
 
@@ -1127,11 +1127,11 @@ the replay directory.
 A committed `test/agent/baseline-<profile>.json` holds each task's pass@1 and tokens a run, and the suite's wrong-call
 share, invented references and cache-hit ratio. A run with lower success, or more than 20% more tokens, than the baseline
 prints a `REGRESSION` line and fails; so does a task of the baseline that did not run, unless `--feature` or `--spec`
-picked some. The tools component has `baseline-replay.json` (24 tasks) and `baseline-replay-small.json` (9, JSON tool
+picked some. The tools component has `baseline-replay.json` (26 tasks) and `baseline-replay-small.json` (9, JSON tool
 mode); the baselines of a live model (`baseline-local-qwen.json`, an 8B model's in JSON mode) are written by a live run
 with `--write-baseline`.
 
-The tools component's suite (`test/agent/`): `assist.agent.js` (21 tasks in the drawer) and `headless.agent.js` (3 on
+The tools component's suite (`test/agent/`): `assist.agent.js` (23 tasks in the drawer) and `headless.agent.js` (3 on
 the `a2a` surface, run through the run engine; the spec lets the assist agent serve that surface while it runs). The
 surface of a spec is `drawer`, `chat`, `tui`, `job`, `a2a` or `mcp`; a headless one sends only the time in the tail.
 

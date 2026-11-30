@@ -322,6 +322,11 @@ pub fn generated_source_with(xml: &str, debug: bool, trace: bool) -> Result<Stri
     }
 }
 
+/// The script generated for `xml`, as text (cached as [`check_actions`] leaves it).
+pub(crate) fn generated_text(xml: &str) -> Result<String, Error> {
+    Ok(generated(xml)?.script.text().to_string())
+}
+
 fn generated(xml: &str) -> Result<Prepared, Error> {
     let scripts = generated_scripts();
     let cached = lock(scripts).get(xml);

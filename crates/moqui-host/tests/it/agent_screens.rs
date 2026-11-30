@@ -258,6 +258,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     an_edit_in_screen_is_the_users_own_save(&factory, address);
     an_edit_in_screen_left_is_abandoned(&factory, address);
     no_approval_for_what_the_user_may_not_do(&factory);
+    an_unchanged_press_is_said_back_once(&factory);
     a_held_write_previews_in_the_sim(&factory);
     a_destructive_service_previews_before_its_card(&factory);
     a_header_login_session_never_decides(&factory, address);
@@ -903,7 +904,7 @@ fn an_edit_in_screen_is_the_users_own_save(factory: &Arc<ExecutionContextFactory
     let result = screen_result(factory, &run_id);
     assert!(
         result.contains("saved this write themselves")
-            && result.contains("Description: Saved by the user (you proposed Proposed)"),
+            && result.contains("Description: \"Saved by the user\" (you proposed \"Proposed\")"),
         "{result}"
     );
 }
@@ -963,6 +964,85 @@ fn no_approval_for_what_the_user_may_not_do(factory: &Arc<ExecutionContextFactor
     let result = screen_result(factory, &run_id);
     assert!(result.contains("not allowed to run updateEnumType"), "{result}");
     assert!(row_of(factory, "moqui.agent.AgentApproval", "runId", &run_id).is_none());
+}
+
+/// A press of the edit form that shows no change is said back once with its filled fields and proposes nothing; the
+/// same press again goes on to its approval (the mark kept with the conversation's screen state).
+fn an_unchanged_press_is_said_back_once(factory: &Arc<ExecutionContextFactory>) {
+    set_description(factory, "Before");
+    let press = |id: &str| {
+        fake::Reply::steps(vec![
+            Step::Tool {
+                id: id.to_string(),
+                name: "screen".to_string(),
+                arguments: json!({"go": format!("{PATH}/Edit"), "do": "Save"}).to_string(),
+                pieces: 1,
+            },
+            Step::Finish("tool_calls".to_string()),
+        ])
+    };
+    fake::clear(ENDPOINT);
+    fake::script(ENDPOINT, vec![press("u1"), press("u2"), fake::Reply::text("Done.")]);
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let started = moqui_llm::run::start_run(
+        factory,
+        &moqui_llm::run::StartRequest {
+            user_id: OWNER.to_string(),
+            text: "Save the form".to_string(),
+            surface: moqui_llm::prompt::Surface::Drawer,
+            ..moqui_llm::run::StartRequest::default()
+        },
+    )
+    .unwrap();
+    let run_id = started.run_id;
+    assert_eq!(
+        moqui_llm::run::wait_for(factory, &run_id, WAIT).unwrap(),
+        RunState::InputRequired,
+        "the second press waits for its approval"
+    );
+    let results: BTreeMap<String, String> = {
+        let _authz = context.disable_authz();
+        factory
+            .entity()
+            .unwrap()
+            .find("moqui.agent.AgentToolCall")
+            .unwrap()
+            .eq("runId", Value::string(&run_id))
+            .list()
+            .unwrap()
+            .values()
+            .iter()
+            .map(|row| {
+                (
+                    row.get("providerCallId").map(to_plain_string).unwrap_or_default(),
+                    row.get("resultSummary").map(to_plain_string).unwrap_or_default(),
+                )
+            })
+            .collect()
+    };
+    let first = &results["u1"];
+    assert!(
+        first.contains("show no change from what it came with (Description)")
+            && first.contains("updateEnumType was not proposed"),
+        "{first}"
+    );
+    let (kind, approval_id) = pause_of(factory, &run_id);
+    assert!(!approval_id.is_empty(), "the second press is an approval: {kind}");
+    let reject = ScriptedApproval {
+        kind: "reject".to_string(),
+        feedback: "Leave it.".to_string(),
+        ..ScriptedApproval::default()
+    };
+    assert_eq!(
+        answer_approval(factory, &run_id, OWNER, &reject),
+        ApprovalApplied::Applied
+    );
+    assert_eq!(
+        moqui_llm::run::wait_for(factory, &run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    assert_eq!(description(factory), "Before");
 }
 
 /// The card's Preview effects runs the held write in the sim: the row it would change, against production, and

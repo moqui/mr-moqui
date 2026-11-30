@@ -4,7 +4,7 @@ title: Add a related list to this page
 description: Use when the user wants the related records of this record shown on its detail page, from the site component.
 kind: procedure
 screens: [/apps]
-requires: [site-customizing]
+requires: [site-customizing, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [related list, section, tab, related records]

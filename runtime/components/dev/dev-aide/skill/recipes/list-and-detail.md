@@ -4,7 +4,7 @@ title: Make a list and a detail for an entity
 description: Use when the user wants new screens to find, list, view and edit the records of an entity.
 kind: procedure
 screens: [/apps/dev]
-requires: [screen-xml]
+requires: [screen-xml, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [new screen, crud, list screen, detail screen]

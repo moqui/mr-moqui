@@ -342,6 +342,24 @@ fn retrieval_scores_names_aliases_stems_and_pages_and_strong_needs_more_than_a_s
     );
 }
 
+/// A component's phrase alias widens no query word by its words one by one: the tools component's "user group" (an
+/// alias of group) does not make "user" in a request about a group a second name hit of create-user-account.
+#[test]
+fn a_phrase_alias_is_no_word_alias_in_retrieval() {
+    let index = shipped();
+    assert!(
+        index.alias_words("group").contains(&"user group".to_string()),
+        "the shipped alias"
+    );
+    let skill = index.get("create-user-account").unwrap();
+    let mixed = retrieval::score(&index, skill, "add the user john to the AGENT group", None);
+    assert!(!mixed.strong, "{mixed:?}");
+    assert!(
+        !mixed.why.iter().any(|why| why.starts_with("component-alias:")),
+        "{mixed:?}"
+    );
+}
+
 fn retrieval_stop_words() -> Vec<&'static str> {
     retrieval::STOP_WORDS.to_vec()
 }
