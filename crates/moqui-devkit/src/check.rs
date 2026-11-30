@@ -406,11 +406,14 @@ fn check_expressions(
             &format!("The expressions were {why}"),
         )
     };
-    if text.len() > untrusted::MAX_FILE {
-        let too_large: untrusted::Bounded<()> = untrusted::Bounded::TooLarge {
-            len: text.len(),
-            cap: untrusted::MAX_FILE,
-        };
+    // a screen's actions blocks cost more to generate than a service's, and no screen this long is written by hand
+    let cap = if services {
+        untrusted::MAX_FILE
+    } else {
+        untrusted::MAX_SCREEN_FILE
+    };
+    if text.len() > cap {
+        let too_large: untrusted::Bounded<()> = untrusted::Bounded::TooLarge { len: text.len(), cap };
         problems.extend(too_large.unchecked().map(unchecked));
         return;
     }
@@ -422,7 +425,10 @@ fn check_expressions(
     if !services {
         return;
     }
-    // A service file: the service check, which reads the file on disk, when the text is what is on disk. Its parses are
+    // A service file: each unit the loader parses, as given (a proposal is not on disk yet), through `untrusted`: an
+    // error, a depth the loader cannot take, or a warning that it was not checked.
+    service_unit_problems(root, display, problems);
+    // The service check, which reads the file on disk, when the text is what is on disk. Its parses are
     // the service loader's, inline: they run on a check's thread sized to the largest unit of what was read and
     // compared (a write between that read and the check's own is the writer's file, as any file on disk is).
     let Ok(disk) = std::fs::read_to_string(path) else {
@@ -454,6 +460,83 @@ fn check_expressions(
             };
             problems.push(problem(display, 0, 0, Severity::Error, rule, &failure));
         }
+    }
+}
+
+/// The problems of each unit of a services file the service loader parses: each `actions` block (the script it
+/// generates), each `script` body and expression attribute outside one, checked through `untrusted` as the loader would
+/// parse them, within the file's time ([`untrusted::FILE_BUDGET`]).
+fn service_unit_problems(root: &MNode, display: &str, problems: &mut Vec<Problem>) {
+    let until = std::time::Instant::now() + untrusted::FILE_BUDGET;
+    let mut nodes = vec![root.clone()];
+    while let Some(node) = nodes.pop() {
+        if std::time::Instant::now() >= until {
+            problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Warning,
+                UNCHECKED_RULE,
+                &format!(
+                    "{} and what follows were not checked: over the {} s a file's checks may take",
+                    node.name(),
+                    untrusted::FILE_BUDGET.as_secs()
+                ),
+            ));
+            return;
+        }
+        let mut found = |checked: untrusted::Bounded<Option<String>>, what: String| match checked {
+            untrusted::Bounded::Done(None) => {}
+            untrusted::Bounded::Done(Some(error)) => problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Error,
+                "expression",
+                &format!("{what}: {error}"),
+            )),
+            other => problems.push(problem(
+                display,
+                node.line(),
+                0,
+                Severity::Warning,
+                UNCHECKED_RULE,
+                &format!("{what}: {}", other.unchecked().unwrap_or_default()),
+            )),
+        };
+        if node.has_name("actions") {
+            // its scripts, attributes and their depth are in the script it generates
+            let checked = match untrusted::check_actions(&node.write_string()) {
+                untrusted::Bounded::Done(result) => untrusted::Bounded::Done(result.err().map(|err| err.to_string())),
+                untrusted::Bounded::TooLarge { len, cap } => untrusted::Bounded::TooLarge { len, cap },
+                untrusted::Bounded::NotRun(why) => untrusted::Bounded::NotRun(why),
+            };
+            found(checked, "actions".to_string());
+            continue;
+        }
+        if node.has_name("script") {
+            if let Some(body) = node.text() {
+                let checked = untrusted::js_error(&body, untrusted::MAX_CHECKED);
+                found(map_error(checked), "script".to_string());
+            }
+        }
+        for (key, value) in node.attributes() {
+            if matches!(key.as_str(), "from" | "condition" | "default" | "in-map") {
+                // the loader parses an attribute of any length: read up to a body's cap, not an attribute's
+                let checked = untrusted::js_error(&value, untrusted::MAX_CHECKED);
+                found(map_error(checked), format!("{}@{key}", node.name()));
+            }
+        }
+        nodes.extend(node.child_iter());
+    }
+}
+
+/// A check's error as its text.
+fn map_error(checked: untrusted::Bounded<Option<moqui_core::context::Error>>) -> untrusted::Bounded<Option<String>> {
+    match checked {
+        untrusted::Bounded::Done(error) => untrusted::Bounded::Done(error.map(|err| err.to_string())),
+        untrusted::Bounded::TooLarge { len, cap } => untrusted::Bounded::TooLarge { len, cap },
+        untrusted::Bounded::NotRun(why) => untrusted::Bounded::NotRun(why),
     }
 }
 
@@ -936,6 +1019,36 @@ mod tests {
         );
         assert!(
             !problems.iter().any(|problem| problem.rule == UNCHECKED_RULE),
+            "{problems:?}"
+        );
+    }
+
+    /// A services file whose script nests deeper than the loader can parse is an error through check_text, whether or
+    /// not it is on disk (a proposal is not): the loader would overflow its stack on it once it is saved.
+    #[test]
+    fn a_services_file_nested_too_deep_is_an_error() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let factory = ctx.factory().clone();
+        let script = format!("const x={}1{}", "[".repeat(120_000), "]".repeat(120_000));
+        let text = format!(
+            "<services>\n<service verb=\"run\" noun=\"Deep\"><actions><script>{script}</script></actions></service>\n</services>\n"
+        );
+        let problems = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || check_text(&factory, Path::new("/tmp/service/deep/DeepServices.xml"), &text))
+            .unwrap()
+            .join()
+            .expect("checked in a 2 MiB stack");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.severity == Severity::Error && problem.message.contains("nested")),
             "{problems:?}"
         );
     }

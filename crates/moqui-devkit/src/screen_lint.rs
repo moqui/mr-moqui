@@ -289,6 +289,49 @@ pub struct FileReport {
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
+    /// What the file's checks may still spend: the narrowing re-checks and bytes left, and when its time is up.
+    pub(crate) budget: CheckBudget,
+}
+
+/// The checks one file may still spend ([`FileReport::budget`]): re-checks of descendants to name a failing element,
+/// their XML in all, and the time for all its generated scripts ([`untrusted::FILE_BUDGET`]).
+#[derive(Clone, Debug)]
+pub(crate) struct CheckBudget {
+    narrow_checks: usize,
+    narrow_bytes: usize,
+    until: std::time::Instant,
+    /// The time ran out and that was said.
+    spent: bool,
+}
+
+impl Default for CheckBudget {
+    fn default() -> Self {
+        Self {
+            narrow_checks: NARROW_CHECKS,
+            narrow_bytes: NARROW_BYTES,
+            until: std::time::Instant::now() + untrusted::FILE_BUDGET,
+            spent: false,
+        }
+    }
+}
+
+/// Whether the file's time for its checks is up; the first time it is, that is noted at `node`.
+fn out_of_time(node: &MNode, file: &mut FileReport) -> bool {
+    if std::time::Instant::now() < file.budget.until {
+        return false;
+    }
+    if !file.budget.spent {
+        file.budget.spent = true;
+        file.unchecked.push((
+            node.line(),
+            format!(
+                "{} and what follows not checked: over the {} s a file's checks may take",
+                node.name(),
+                untrusted::FILE_BUDGET.as_secs()
+            ),
+        ));
+    }
+    true
 }
 
 #[derive(Clone, Debug, Default)]
@@ -995,46 +1038,54 @@ fn scan_widgets(node: &MNode, names: &HashSet<String>, opaque: &HashSet<String>,
 }
 
 fn check_generated(node: &MNode, file: &mut FileReport) {
+    if out_of_time(node, file) {
+        return;
+    }
     let xml = actions_xml(node);
     if let Some(why) = untrusted_actions(node, &xml, file) {
         let mut worst = (node.clone(), why);
         // a large block is named whole: each narrowing check generates and parses its subtree again
-        let mut budget = if xml.len() > NARROW_MAX_BYTES {
-            0
-        } else {
-            NARROW_CHECKS.min(NARROW_BYTES / xml.len().max(1))
-        };
-        narrow(node, &mut worst, &mut budget);
+        if xml.len() <= NARROW_MAX_BYTES {
+            narrow(node, &mut worst, file);
+        }
         file.generated_errors
             .push((worst.0.line(), format!("{} {}", worst.0.name(), worst.1)));
     }
 }
 
-/// How many descendants [`narrow`] checks at most: each check generates and parses its subtree again, so a block nested
-/// deep around a large script would otherwise be read once for each level.
+/// How many descendants [`narrow`] checks at most in a file: each check generates and parses its subtree again, so a
+/// block nested deep around a large script would otherwise be read once for each level, and a file of many blocks once
+/// for each block.
 const NARROW_CHECKS: usize = 32;
 
 /// The largest block [`narrow`] looks into; a larger one is named whole.
 const NARROW_MAX_BYTES: usize = 64 * 1024;
 
-/// About how much of a block's XML [`narrow`] checks again in all: fewer checks for a larger block.
+/// About how much XML [`narrow`] checks again in all in a file.
 const NARROW_BYTES: usize = 256 * 1024;
 
-/// The deepest descendant that fails by itself, so the report names an element and not a whole block; at most `budget`
-/// descendants are checked, and the deepest found by then is named.
-fn narrow(node: &MNode, worst: &mut (MNode, String), budget: &mut usize) {
+/// The deepest descendant that fails by itself, so the report names an element and not a whole block; within the
+/// file's narrowing budget, and only while each check runs: one not run (too large, busy) ends it, the deepest found by
+/// then named.
+fn narrow(node: &MNode, worst: &mut (MNode, String), file: &mut FileReport) {
     let mut current = node.clone();
     'down: loop {
         let children: Vec<MNode> = current.child_iter().collect();
         for child in children {
-            if *budget == 0 {
+            if file.budget.narrow_checks == 0 || file.budget.narrow_bytes == 0 || out_of_time(&child, file) {
                 return;
             }
-            *budget -= 1;
-            if let Err(err) = generated_ok(&child) {
-                *worst = (child.clone(), err.to_string());
-                current = child;
-                continue 'down;
+            let xml = actions_xml(&child);
+            file.budget.narrow_checks -= 1;
+            file.budget.narrow_bytes = file.budget.narrow_bytes.saturating_sub(xml.len());
+            match untrusted::check_actions(&xml) {
+                untrusted::Bounded::Done(Err(err)) => {
+                    *worst = (child.clone(), err.to_string());
+                    current = child;
+                    continue 'down;
+                }
+                untrusted::Bounded::Done(Ok(())) => {}
+                _ => return,
             }
         }
         return;
@@ -1050,10 +1101,6 @@ fn untrusted_actions(node: &MNode, xml: &str, file: &mut FileReport) -> Option<S
         return None;
     }
     checked.done().and_then(Result::err).map(|err| err.to_string())
-}
-
-fn generated_ok(node: &MNode) -> Result<(), Error> {
-    untrusted::check_actions(&actions_xml(node)).into_result()?
 }
 
 /// The `actions` XML of an action block or a loose action, as the generator reads it.
@@ -1073,6 +1120,9 @@ fn actions_xml(node: &MNode) -> String {
 }
 
 fn check_condition(node: &MNode, file: &mut FileReport) {
+    if out_of_time(node, file) {
+        return;
+    }
     let xml = format!("<actions><if>{}</if></actions>", node.deep_copy().write_string());
     if let Some(err) = untrusted_actions(node, &xml, file) {
         file.generated_errors.push((node.line(), format!("condition {err}")));

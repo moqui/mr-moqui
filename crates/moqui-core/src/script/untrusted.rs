@@ -34,17 +34,26 @@ use crate::context::Error;
 /// The longest whole text (a script, a script body, an actions block, a unit of a file) a check reads.
 pub const MAX_CHECKED: usize = 256 * 1024;
 
-/// The longest file a check reads as a whole: each unit of it (an attribute, a body, an actions block) is read up to
-/// its own cap.
+/// The longest services file a check reads as a whole: each unit of it (an attribute, a body, an actions block) is read
+/// up to its own cap.
 pub const MAX_FILE: usize = 4 * 1024 * 1024;
+
+/// The longest screen, form or widget template file a check reads as a whole: generating each actions block of one
+/// costs more than a service's, and a screen this long is not written by hand.
+pub const MAX_SCREEN_FILE: usize = 1024 * 1024;
+
+/// How long the checks of one file may take in all (generating and parsing its actions blocks); what is left past it
+/// is a warning that it was not checked.
+pub const FILE_BUDGET: Duration = Duration::from_secs(10);
 
 /// The longest attribute or expression a check reads, as a template's expression (SEC-SCR-82).
 pub const MAX_ATTRIBUTE: usize = MAX_EXPRESSION;
 
 /// The deepest a checked text may nest, as the depth of its syntax tree (its ESTree JSON's objects and arrays): the
-/// loader, a reload and the engine parse it again inline on a worker's stack (2 MiB), at most about 670 bytes of a
-/// release build's stack a level.
-pub const MAX_DEPTH: usize = 2000;
+/// loader, a reload and the engine parse it again inline, on a service worker's stack (2 MiB) or a main thread's (1 MiB
+/// on Windows). oxc takes up to about 890 bytes of an optimized build's stack a level (`(class extends(`, `()=>`), so
+/// 1,000 levels need under 0.9 MiB.
+pub const MAX_DEPTH: usize = 1000;
 
 /// The stack reserved for each byte of a text past [`PARSE_STACK`]: oxc recurses once a level of its deepest chain,
 /// about 670 bytes a level as this workspace builds it (oxc at opt-level 3 in every profile, `.cargo/config.toml`;
@@ -148,10 +157,8 @@ pub fn run<R: Send>(len: usize, cap: usize, body: impl FnOnce() -> R + Send) -> 
     };
     let holding = holds || turn.is_some();
     if current >= stack {
-        let before = HOLDS_TURN.with(|own| own.replace(holding));
-        let out = Bounded::Done(body());
-        HOLDS_TURN.with(|own| own.set(before));
-        return out;
+        let _held = Held::set(holding);
+        return Bounded::Done(body());
     }
     let out = std::thread::scope(|scope| {
         let spawned = std::thread::Builder::new()
@@ -172,6 +179,21 @@ pub fn run<R: Send>(len: usize, cap: usize, body: impl FnOnce() -> R + Send) -> 
     });
     drop(turn);
     out
+}
+
+/// This thread's [`HOLDS_TURN`] for an inline check, put back as it was when the check ends, a panic too.
+struct Held(bool);
+
+impl Held {
+    fn set(holding: bool) -> Self {
+        Self(HOLDS_TURN.with(|own| own.replace(holding)))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        HOLDS_TURN.with(|own| own.set(self.0));
+    }
 }
 
 /// The large checks running now.
@@ -492,6 +514,88 @@ mod tests {
         let xml = format!("<actions><script>{body}</script></actions>");
         let checked = small_stack(move || check_actions(&xml));
         assert!(matches!(checked, Bounded::Done(Err(_))), "{checked:?}");
+    }
+
+    /// The depth of a program text, as the check measures it.
+    fn depth_of(text: &str) -> usize {
+        with_arena(|allocator| {
+            let parsed = Parser::new(allocator, text, SourceType::unambiguous()).parse();
+            assert!(!parsed.diagnostics.has_errors(), "{text:.80}");
+            tree_depth(&parsed.program)
+        })
+    }
+
+    /// `open` repeated `n` times around `inner`, closed by `close` repeated as often.
+    fn nested(open: &str, inner: &str, close: &str, n: usize) -> String {
+        format!("{}{inner}{}", open.repeat(n), close.repeat(n))
+    }
+
+    /// The most times a construct nests and still passes the check: its text's depth at most MAX_DEPTH.
+    fn deepest_passing(open: &str, inner: &str, close: &str) -> String {
+        let (mut low, mut high) = (1, MAX_DEPTH);
+        while low < high {
+            let mid = (low + high).div_ceil(2);
+            if depth_of(&nested(open, inner, close, mid)) <= MAX_DEPTH {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        nested(open, inner, close, low)
+    }
+
+    /// Every construct nested as deep as the check lets through parses inline, as the loader parses it, on a thread of
+    /// 1 MiB (a Windows main thread's; a service worker has 2 MiB).
+    #[test]
+    fn the_deepest_text_that_passes_parses_on_a_small_stack() {
+        for (open, inner, close) in [
+            ("(class extends(", "Object", "){})"),
+            ("()=>", "1", ""),
+            ("async()=>", "1", ""),
+            ("`${", "1", "}`"),
+            ("(", "1", ")"),
+            ("a[", "1", "]"),
+            ("[", "1", "]"),
+            ("!", "1", ""),
+        ] {
+            let text = deepest_passing(open, inner, close);
+            assert_eq!(syntax_error(&text, JsFile::Script), Bounded::Done(None), "{open}");
+            let parsed = std::thread::Builder::new()
+                .stack_size(1024 * 1024)
+                .spawn(move || super::super::parse_js(&text).is_ok())
+                .unwrap()
+                .join()
+                .expect("parsed in 1 MiB");
+            assert!(parsed, "{open}");
+        }
+    }
+
+    /// A text one level under MAX_DEPTH passes, one level over it is an error.
+    #[test]
+    fn the_depth_limit_is_exact() {
+        let at = |levels: usize| {
+            let base = depth_of(&nested("(", "1", ")", 1)) - 1;
+            nested("(", "1", ")", levels - base)
+        };
+        let under = at(MAX_DEPTH - 1);
+        let over = at(MAX_DEPTH + 1);
+        assert_eq!(depth_of(&under), MAX_DEPTH - 1);
+        assert_eq!(depth_of(&over), MAX_DEPTH + 1);
+        assert_eq!(syntax_error(&under, JsFile::Script), Bounded::Done(None));
+        assert!(syntax_error(&over, JsFile::Script)
+            .done()
+            .flatten()
+            .is_some_and(|(_, why)| why.contains("nested")));
+    }
+
+    /// A check that panics inline puts back whether its thread holds a turn.
+    #[test]
+    fn an_inline_check_that_panics_puts_its_turn_flag_back() {
+        let _ = std::panic::catch_unwind(|| {
+            let _held = Held::set(true);
+            panic!("a check that fails");
+        });
+        assert!(!HOLDS_TURN.with(Cell::get));
     }
 
     /// A short text is checked on the caller's own thread.
