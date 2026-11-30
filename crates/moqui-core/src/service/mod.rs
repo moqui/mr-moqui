@@ -133,6 +133,8 @@ pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
+pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};
+pub use rest::{rest_operations, RestOp, RestRuns};
 pub use seca::run_seca_rules;
 pub use security_checks::security_checks_run;
 pub(crate) use security_checks::{

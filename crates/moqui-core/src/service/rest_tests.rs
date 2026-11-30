@@ -714,6 +714,152 @@ fn rest_path_authz_gates_and_inherits() {
     crate::user::logout().unwrap();
 }
 
+/// Discovery's walk: every operation with its path, method and what it runs; and whether the user may call one,
+/// decided by the same path frames a call pushes, naming the frame that refuses, with no call run.
+#[test]
+fn rest_operations_list_every_method_and_operation_permitted_asks_the_path_frames() {
+    use crate::screen::{PathDecision, PathRefusal};
+    let dir = std::env::temp_dir().join(format!("moqui-rest-ops-{}", std::process::id()));
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(dir.join("service")).unwrap();
+    std::fs::write(
+        dir.join("service/moqui.rest.xml"),
+        r#"<resource name="moqui"><resource name="basic" description="Basic things">
+                <resource name="echo"><method type="post"><service name="gate.ping#Rest"/></method></resource>
+                <resource name="enumTypes" require-authentication="anonymous-view">
+                    <method type="get"><entity name="moqui.basic.EnumerationType" operation="list"/></method>
+                    <id name="enumTypeId">
+                        <method type="put"><entity name="moqui.basic.EnumerationType" operation="update"/></method>
+                    </id>
+                </resource>
+            </resource></resource>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><artifact-execution-facade>
+                <artifact-execution type="AT_REST_PATH" authz-enabled="true"/>
+            </artifact-execution-facade></moqui-conf>"#,
+    );
+    install(ctx.factory(), &[dir.join("service/moqui.rest.xml")]);
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    {
+        let _authz = ctx.disable_authz();
+        for (user, group) in [("opsadmin", Some("ADMIN")), ("opsplain", None)] {
+            create(
+                &facade,
+                "moqui.security.UserAccount",
+                &[("userId", user), ("username", user)],
+            );
+            if let Some(group) = group {
+                let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+                member.set("userId", Value::string(user));
+                member.set("userGroupId", Value::string(group));
+                member.set(
+                    "fromDate",
+                    moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+                );
+                member.create(&facade).unwrap();
+            }
+        }
+        create(
+            &facade,
+            "moqui.security.ArtifactGroup",
+            &[("artifactGroupId", "OPS_API")],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactGroupMember",
+            &[
+                ("artifactGroupId", "OPS_API"),
+                ("artifactName", "/moqui"),
+                ("artifactTypeEnumId", "AT_REST_PATH"),
+                ("nameIsPattern", "N"),
+                ("inheritAuthz", "Y"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "OPS_API_ADMIN"),
+                ("userGroupId", "ADMIN"),
+                ("artifactGroupId", "OPS_API"),
+                ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+    }
+    let operations = super::rest_operations().unwrap();
+    let listed: Vec<(&str, &str, &str)> = operations
+        .iter()
+        .map(|op| (op.path.as_str(), op.method.as_str(), op.runs.name()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("/moqui/basic/echo", "post", "gate.ping#Rest"),
+            ("/moqui/basic/enumTypes", "get", "moqui.basic.EnumerationType"),
+            (
+                "/moqui/basic/enumTypes/{enumTypeId}",
+                "put",
+                "moqui.basic.EnumerationType"
+            ),
+        ]
+    );
+    assert_eq!(operations[1].description, "", "a resource's own description");
+    assert_eq!(operations[0].runs.service_name().as_deref(), Some("gate.ping#Rest"));
+    assert_eq!(
+        operations[1].runs.service_name(),
+        None,
+        "an entity read runs no service"
+    );
+    assert_eq!(
+        operations[2].runs.service_name().as_deref(),
+        Some("update#moqui.basic.EnumerationType")
+    );
+    assert_eq!(operations[1].require_authentication, "anonymous-view");
+
+    let refused = |path: &str, action: &str| {
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_REST_PATH".to_string(),
+            name: path.to_string(),
+            action: action.to_string(),
+        })
+    };
+    // nobody signed in: the path wants a login
+    assert_eq!(
+        super::operation_decision("/moqui/basic/echo", "post").unwrap(),
+        refused("/moqui/basic/echo", "create")
+    );
+    crate::user::internal_login_user("opsadmin").unwrap();
+    assert!(super::operation_permitted("/moqui/basic/echo", "POST").unwrap());
+    assert!(super::operation_permitted("/moqui/basic/enumTypes/{enumTypeId}", "put").unwrap());
+    assert!(
+        super::operation_permitted("/moqui/basic/enumTypes/AnyType", "put").unwrap(),
+        "an id's value"
+    );
+    crate::user::logout().unwrap();
+    crate::user::internal_login_user("opsplain").unwrap();
+    assert_eq!(
+        super::operation_decision("/moqui/basic/echo", "post").unwrap(),
+        refused("/moqui/basic/echo", "create")
+    );
+    let kind = |err: crate::context::Error| crate::context::ErrorKind::of(&err);
+    assert_eq!(
+        kind(super::operation_decision("/moqui/basic/echo", "get").unwrap_err()),
+        crate::context::ErrorKind::MethodNotAllowed
+    );
+    assert_eq!(
+        kind(super::operation_decision("/moqui/nothing", "get").unwrap_err()),
+        crate::context::ErrorKind::NotFound
+    );
+    let stack = crate::context::ExecutionContext::with_current(|ec| ec.artifact_stack_frames().len());
+    assert_eq!(stack, Some(0), "the check's frames are popped");
+    crate::user::logout().unwrap();
+}
+
 /// As Java's `RestResult` and `nestedRemoveNullsFromResultMap`: a service's out-parameters lose the `UserAccount`
 /// password fields at any depth, the null out-parameters, and the null fields one map down.
 #[test]

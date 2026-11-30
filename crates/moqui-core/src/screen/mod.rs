@@ -31,6 +31,7 @@ mod frame;
 pub mod gate;
 pub mod generate;
 pub(crate) mod html_text;
+pub mod index;
 pub mod info;
 pub(crate) mod menu;
 pub mod overlay;
