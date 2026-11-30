@@ -672,8 +672,11 @@ impl Peer {
                 });
             }
         }
-        // Keep probing for startup capacity while the cameras are off. An audio-only demand can cap probes too low
-        // to send the first screen keyframe promptly. The measured estimate still controls pacing and layer selection.
+        // Probe for at least the startup rate, cameras off too: an audio-only demand caps the probes too low to send a
+        // first screen keyframe promptly (issue #256). The cost is probe bursts toward that rate in an audio-only
+        // call; the measured estimate still sets pacing and layers. No sustained padding beyond str0m's own floor
+        // (the ZERO minimum): padding kept up toward a layer that does not fit holds the estimate up on a link that
+        // cannot carry it.
         let probe_target = desired.max(config.layer_kbps[0]).max(config.initial_kbps);
         self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::kbps(probe_target));
     }
