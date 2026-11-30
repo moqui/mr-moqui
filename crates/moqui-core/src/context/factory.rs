@@ -1268,10 +1268,34 @@ impl ExecutionContextFactory {
 }
 
 /// The agent and run an execution context works for ([`ExecutionContext::agent_origin`]).
+///
+/// An origin whose `agent_id` is empty ([`AgentOrigin::narrowing_only`]) carries only a narrowing: the async or queued
+/// work of a narrowed context that works for no agent run. [`ExecutionContext::set_agent_origin`] applies its
+/// narrowing and keeps no origin, so nothing reads it as an agent's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentOrigin {
     pub agent_id: String,
     pub run_id: Option<String>,
+    /// What the run's user turned off for agents ([`crate::user::withhold`]). [`ExecutionContext::set_agent_origin`]
+    /// sets it on the context's session, after the login, and the context's async and queued work carries it: it is
+    /// filled from the session when the work is submitted and set again on the worker's context after its login.
+    pub withheld: Option<std::sync::Arc<crate::user::withhold::Withheld>>,
+}
+
+impl AgentOrigin {
+    /// An origin that carries only `withheld`, for work of a narrowed context with no agent origin.
+    pub fn narrowing_only(withheld: std::sync::Arc<crate::user::withhold::Withheld>) -> Self {
+        Self {
+            agent_id: String::new(),
+            run_id: None,
+            withheld: Some(withheld),
+        }
+    }
+
+    /// Whether this origin carries only a narrowing ([`Self::narrowing_only`]).
+    pub fn is_narrowing_only(&self) -> bool {
+        self.agent_id.is_empty()
+    }
 }
 
 /// One thread's execution context. It is not `Send`: it stays on the thread that made it.
@@ -1346,8 +1370,19 @@ impl ExecutionContext {
         self.state.agent_origin.borrow().clone()
     }
 
+    /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
+    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (a
+    /// login as another user drops it) and with nothing on the artifact stack (a frame already there keeps the
+    /// authorization it was decided with; it is set anyway and an error logged). An origin without a narrowing, one
+    /// whose narrowing is empty (a user who turned nothing off), and `None` leave the session's narrowing as it is
+    /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing
+    /// ([`AgentOrigin::narrowing_only`]) is not kept as an origin.
     pub fn set_agent_origin(&self, origin: Option<AgentOrigin>) {
-        *self.state.agent_origin.borrow_mut() = origin;
+        let withheld = origin.as_ref().and_then(|origin| origin.withheld.clone());
+        if let Some(withheld) = withheld.filter(|held| !held.is_empty()) {
+            crate::user::withhold::narrow_context(self, Some(withheld));
+        }
+        *self.state.agent_origin.borrow_mut() = origin.filter(|origin| !origin.is_narrowing_only());
     }
 
     /// The listener this context's work came over, as its host set it ([`Self::set_listener_origin`]); a served
@@ -1430,20 +1465,15 @@ impl ExecutionContext {
         // A frame of an isolated check asks whether the user may (a menu item, a link), it is not a use: Java's isAccess.
         let is_access = !self.state.artifacts.borrow().in_isolated_check();
         // The decision reads entities, which push their own frames, so no borrow is held here.
-        let (permitted, info) = crate::user::is_permitted(
-            artifact_type,
-            name,
-            action,
-            &crate::user::Permit {
-                requires_authz: authz == Authz::Required,
-                authz_disabled,
-                count_tarpit: tarpit == Tarpit::Count && !self.tarpit_disabled(),
-                is_access,
-                parameters,
-            },
-            last.as_ref(),
-            ancestor_deny,
-        )?;
+        let permit = crate::user::Permit {
+            requires_authz: authz == Authz::Required,
+            authz_disabled,
+            count_tarpit: tarpit == Tarpit::Count && !self.tarpit_disabled(),
+            is_access,
+            parameters,
+        };
+        let (permitted, info) =
+            crate::user::is_permitted(artifact_type, name, action, &permit, last.as_ref(), ancestor_deny)?;
         if !permitted {
             if is_access {
                 tracing::warn!(stack = %self.state.artifacts.borrow().names(), "artifact authorization failed");
@@ -1786,7 +1816,7 @@ impl ExecutionContext {
     }
 
     /// Another handle to this context's state, for the thread-local slot.
-    fn handle(&self) -> ExecutionContext {
+    pub(crate) fn handle(&self) -> ExecutionContext {
         ExecutionContext {
             state: Rc::clone(&self.state),
         }

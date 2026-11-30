@@ -78,6 +78,14 @@ const SERVICES: &str = r#"<services>
         <out-parameters><parameter name="seen"/></out-parameters>
         <actions><set field="seen" from="extra"/></actions>
     </service>
+    <service verb="inline" noun="Probe" authenticate="false">
+        <in-parameters><parameter name="id"/></in-parameters>
+        <actions>
+            <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+            <script>made.set("testId", id); made.set("testMedium", ec.user.hasPermission("PROBE_PERM") ? "Y" : "N");</script>
+            <entity-create value-field="made"/>
+        </actions>
+    </service>
     <service verb="inline" noun="NoCache" authenticate="false" no-tx-cache="true">
         <in-parameters><parameter name="id"/></in-parameters>
         <out-parameters><parameter name="found"/></out-parameters>
@@ -677,6 +685,132 @@ fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
     super::call_future("authz#Whoami", &whoami("OK2")).unwrap();
     let _authz = ctx.disable_authz();
     assert_eq!(medium(&facade, "OK2").as_deref(), Some("asyncok/asyncok"));
+}
+
+/// An agent run's narrowing (user/withhold.rs) goes with its async work: a call queued, and a future run at once, see
+/// the permission the user turned off as not held, as the run does; the caller's own call before the narrowing sees it.
+#[test]
+fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("prober").unwrap();
+    super::call_future("inline#Probe", &probe("PR0")).unwrap();
+    // narrowed with no agent origin: the narrowing goes in an origin of its own
+    crate::user::withhold::set_withheld(Some(probe_withheld()));
+    super::async_call("inline#Probe", &probe("PR1")).unwrap();
+    super::call_future("inline#Probe", &probe("PR2")).unwrap();
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("PROBE_RUN".to_string()),
+        withheld: None,
+    }));
+    super::async_call("inline#Probe", &probe("PR3")).unwrap();
+    super::call_future("inline#Probe", &probe("PR4")).unwrap();
+    crate::user::logout().unwrap();
+    ctx.set_agent_origin(None);
+    assert_eq!(ctx.factory().run_pending(), 2);
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "PR0").as_deref(), Some("Y"));
+    for (id, what) in [
+        ("PR1", "a queued call with no agent origin"),
+        ("PR2", "a future with no agent origin"),
+        ("PR3", "a queued call of the run"),
+        ("PR4", "a future of the run"),
+    ] {
+        assert_eq!(medium(&facade, id).as_deref(), Some("N"), "{what} is narrowed");
+    }
+}
+
+/// The tx-commit rules of a narrowed run's call run narrowed too, on the rules worker.
+#[test]
+fn tx_commit_rules_of_a_narrowed_run_keep_the_narrowing() {
+    let (facade, ctx) = prober_context();
+    super::eca_rules::install(
+        ctx.factory(),
+        super::eca_rules::from_xml(
+            r#"<secas>
+                <seca service="inline#Record" when="tx-commit">
+                    <actions><service-call name="inline#Probe" in-map="{id: 'RULE-' + id}"/></actions>
+                </seca>
+            </secas>"#,
+            "",
+        ),
+    );
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("prober").unwrap();
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("PROBE_RUN".to_string()),
+        withheld: Some(probe_withheld()),
+    }));
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    assert!(tx.begin(None).unwrap());
+    let mut params = probe("TX1");
+    params.insert("medium".into(), Value::string("row"));
+    super::sync("inline#Record", &params).unwrap();
+    tx.commit().unwrap();
+    crate::user::logout().unwrap();
+    ctx.set_agent_origin(None);
+    ctx.factory().run_pending();
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "TX1").as_deref(), Some("row"));
+    assert_eq!(
+        medium(&facade, "RULE-TX1").as_deref(),
+        Some("N"),
+        "the rule is narrowed"
+    );
+}
+
+/// [`inline_context`] with the user `prober`, who holds `PROBE_PERM`, which `inline#Probe` records as Y or N.
+fn prober_context() -> (EntityFacade, ExecutionContext) {
+    let (facade, ctx) = inline_context();
+    {
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        let create = |entity: &str, pairs: &[(&str, &str)]| {
+            let mut row = facade.make_value(entity).unwrap();
+            for (name, value) in pairs {
+                row.set(*name, Value::string(*value));
+            }
+            if pairs.iter().any(|(name, _)| *name == "fromDate") {
+                row.set(
+                    "fromDate",
+                    moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+                );
+            }
+            row.create(&facade).unwrap();
+        };
+        create(
+            "moqui.security.UserAccount",
+            &[("userId", "prober"), ("username", "prober")],
+        );
+        create(
+            "moqui.security.UserGroupMember",
+            &[("userId", "prober"), ("userGroupId", "PROBERS"), ("fromDate", "")],
+        );
+        create(
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "PROBERS"),
+                ("userPermissionId", "PROBE_PERM"),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    (facade, ctx)
+}
+
+fn probe(id: &str) -> BTreeMap<String, Value> {
+    let mut params = BTreeMap::new();
+    params.insert("id".into(), Value::string(id));
+    params
+}
+
+fn probe_withheld() -> std::sync::Arc<crate::user::withhold::Withheld> {
+    std::sync::Arc::new(crate::user::withhold::Withheld {
+        permissions: ["PROBE_PERM".to_string()].into(),
+        ..Default::default()
+    })
 }
 
 /// As Java's `callSingle` rethrows `ArtifactAuthorizationException`, an authorization failure in a service's body is an

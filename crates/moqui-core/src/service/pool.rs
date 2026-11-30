@@ -364,8 +364,18 @@ pub(crate) struct CallJob {
 }
 
 /// The agent run the current context works for, carried with async work so its writes keep their origin.
+///
+/// The context's narrowing (user/withhold.rs) goes with it, so the work is narrowed as the context is: in the origin,
+/// or in an origin of its own ([`crate::context::AgentOrigin::narrowing_only`]) when the context works for no agent run.
 pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
-    ExecutionContext::with_current(|ec| ec.agent_origin()).flatten()
+    let withheld = crate::user::withhold::withheld();
+    match ExecutionContext::with_current(|ec| ec.agent_origin()).flatten() {
+        Some(origin) => Some(crate::context::AgentOrigin {
+            withheld: withheld.or(origin.withheld.clone()),
+            ..origin
+        }),
+        None => withheld.map(crate::context::AgentOrigin::narrowing_only),
+    }
 }
 
 /// A fire-and-forget call already checked as its caller (`call::prepare_async`), with the caller it runs as.

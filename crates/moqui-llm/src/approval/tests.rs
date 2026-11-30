@@ -286,6 +286,7 @@ fn only_an_interactive_request_of_the_user_decides() {
     bed.ctx.set_agent_origin(Some(AgentOrigin {
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
+        withheld: None,
     }));
     assert!(
         from(RenderOrigin::Browser, false, true).is_err(),

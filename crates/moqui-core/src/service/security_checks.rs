@@ -101,7 +101,10 @@ pub(crate) fn assert_sealed_permission_grant(facade: &EntityFacade, user_permiss
     }
     Err(crate::context::Error::of_kind(
         crate::context::ErrorKind::Unauthorized,
-        format!("User is not authorized to grant permission {user_permission_id}"),
+        format!(
+            "User is not authorized to grant permission {user_permission_id}{}",
+            crate::user::withhold::permission_note(user_permission_id)
+        ),
     )
     .into())
 }
@@ -150,7 +153,8 @@ pub(crate) fn assert_sealed_group_membership(
         Some(permission_id) => Err(crate::context::Error::of_kind(
             crate::context::ErrorKind::Unauthorized,
             format!(
-                "User is not authorized to change membership of group {user_group_id}, which grants the sealed permission {permission_id}"
+                "User is not authorized to change membership of group {user_group_id}, which grants the sealed permission {permission_id}{}",
+                crate::user::withhold::permission_note(&permission_id)
             ),
         )
         .into()),
@@ -284,7 +288,10 @@ fn require_document_script(facade: &EntityFacade, what: &str) -> Result<(), Erro
     }
     Err(crate::context::Error::of_kind(
         crate::context::ErrorKind::Unauthorized,
-        format!("{what} needs the {DOCUMENT_EXPRESSION_PERMISSION} permission"),
+        format!(
+            "{what} needs the {DOCUMENT_EXPRESSION_PERMISSION} permission{}",
+            crate::user::withhold::permission_note(DOCUMENT_EXPRESSION_PERMISSION)
+        ),
     )
     .into())
 }
@@ -365,6 +372,10 @@ pub(super) fn user_has_permission(facade: &EntityFacade, permission_id: &str) ->
     let Some(user_id) = current_account_id(facade)? else {
         return Ok(false);
     };
+    // turned off for agents by the session's user (user/withhold.rs): not held for this login
+    if crate::user::withhold::permission_withheld(&user_id, permission_id) {
+        return Ok(false);
+    }
     let now = now_stamp();
     let members = facade
         .find("moqui.security.UserGroupMember")?

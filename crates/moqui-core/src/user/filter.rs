@@ -145,20 +145,28 @@ pub fn find_filters_for_user(entity_name: &str) -> Result<Vec<EntityValue>, Erro
 fn applicable_filters() -> Result<Vec<(bool, EntityValue)>, Error> {
     // The filters come from the record that authorized this find, the frame on top of the stack.
     // A find that was not authorized by a record, or was inherited from no record, has none.
-    let Some(authz_id) = ExecutionContext::with_current(|ec| ec.top_authz_info())
-        .flatten()
-        .and_then(|info| info.aacv)
-        .map(|check| check.artifact_authz_id.clone())
-    else {
+    // In a session narrowed by what the user turned off for agents, the record that authorized the frame without the
+    // narrowing gives its filters too (user/withhold.rs): the filters are all applied, so the narrowing only adds to
+    // them, and a withheld filtered record never leaves the find to an unfiltered one.
+    let Some(info) = ExecutionContext::with_current(|ec| ec.top_authz_info()).flatten() else {
         return Ok(Vec::new());
     };
-    let mut applicable = Vec::new();
-    for set in filter_sets(&authz_id)?.iter() {
-        if !condition_passes(&set.authz_apply_cond)? || !condition_passes(&set.set_apply_cond)? {
-            continue;
+    let shadow = info.unnarrowed.as_deref().and_then(|shadow| shadow.aacv.as_ref());
+    let mut authz_ids: Vec<&str> = Vec::with_capacity(2);
+    for check in info.aacv.iter().chain(shadow) {
+        if !authz_ids.contains(&check.artifact_authz_id.as_str()) {
+            authz_ids.push(&check.artifact_authz_id);
         }
-        for filter in &set.filters {
-            applicable.push((set.allow_missing, filter.clone()));
+    }
+    let mut applicable = Vec::new();
+    for authz_id in authz_ids {
+        for set in filter_sets(authz_id)?.iter() {
+            if !condition_passes(&set.authz_apply_cond)? || !condition_passes(&set.set_apply_cond)? {
+                continue;
+            }
+            for filter in &set.filters {
+                applicable.push((set.allow_missing, filter.clone()));
+            }
         }
     }
     Ok(applicable)

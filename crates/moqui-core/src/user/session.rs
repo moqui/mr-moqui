@@ -39,6 +39,7 @@ use sha2::Sha256;
 
 use super::authz::AuthzCheck;
 use super::login::now_millis;
+use super::withhold::Withheld;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{cache, EntityFacade, EntityValue};
@@ -50,6 +51,12 @@ pub(crate) struct AuthzCache {
     pub(crate) groups: Option<Arc<std::collections::HashSet<String>>>,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
+    /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
+    /// the logged-in user, so a login or logout drops it with the rest of this cache.
+    pub(crate) withheld: Option<Arc<Withheld>>,
+    /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
+    /// it ([`super::authz`] `refused`).
+    pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
 /// One tarpit rule for an artifact type, for the user's groups.
@@ -1584,11 +1591,21 @@ pub fn remove_screen_last_parameters(to_saved: bool) {
 /// A new login starts a new session view: the CSRF token and cached authorization data are dropped.
 pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
+        // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
+        // would widen an agent run that logs its user in again
+        let withheld = if session.user_id.as_deref() == Some(user_id) {
+            session.authz.withheld.take()
+        } else {
+            None
+        };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
         session.csrf_token = None;
-        session.authz = AuthzCache::default();
+        session.authz = AuthzCache {
+            withheld,
+            ..AuthzCache::default()
+        };
         session.login_key_kind = None;
         session.login_key_id = None;
         session.device_key = None;

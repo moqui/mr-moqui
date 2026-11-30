@@ -104,6 +104,7 @@ pub use render::{
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
 pub use url::{parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
+pub use urls::{PathDecision, PathRefusal};
 
 /// The default root screen, `webroot.xml`.
 pub const ROOT_SCREEN: &str = "component://webroot/screen/webroot.xml";
@@ -1242,6 +1243,18 @@ pub fn locate(factory: &ExecutionContextFactory, root: &str, path: &str) -> Resu
 pub fn path_permitted(factory: &ExecutionContextFactory, root: &str, path: &str) -> Result<bool, Error> {
     let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
     Ok(urls::path_permitted(info))
+}
+
+/// [`path_permitted`], with the first artifact frame that refuses: the screen, the transition's single service or the
+/// transition, with the action it was checked for. Discovery names what would grant it from that frame
+/// ([`crate::user::withhold::granting_groups`]).
+///
+/// # Errors
+///
+/// Returns `ErrorKind::NotFound` when the path matches no screen or transition.
+pub fn path_decision(factory: &ExecutionContextFactory, root: &str, path: &str) -> Result<PathDecision, Error> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
+    Ok(urls::path_decision(info))
 }
 
 /// The options of a render an HTTP request asked for: a browser's, with no gate and no fence.

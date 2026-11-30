@@ -493,6 +493,7 @@ pub fn call(
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: ctx.agent.agent_id.clone(),
             run_id: None,
+            withheld: None,
         }));
         before
     })
@@ -854,6 +855,7 @@ impl CallRun {
             ec.set_agent_origin(Some(AgentOrigin {
                 agent_id: ctx.agent.agent_id.clone(),
                 run_id: Some(self.run.run_id.clone()),
+                withheld: None,
             }));
         });
         let turn = TurnContext {

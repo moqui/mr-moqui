@@ -865,6 +865,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
+            withheld: None,
         }));
     });
     let Some(agent) = quietly(|| AgentDef::load(&facade, &run.agent_id))? else {
@@ -2581,6 +2582,7 @@ impl Turn {
                                 context.set_agent_origin(Some(AgentOrigin {
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),
+                                    withheld: None,
                                 }));
                                 let reference = call.reference();
                                 let ctx = TurnContext {
