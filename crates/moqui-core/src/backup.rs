@@ -39,7 +39,7 @@ pub enum BackupMode {
 #[derive(Clone, Debug)]
 pub struct BackupRequest {
     pub mode: BackupMode,
-    /// Empty uses `runtime/db/backup`.
+    /// Empty uses `runtime/db/backup`; a relative directory is under the runtime directory.
     pub backup_dir: Option<PathBuf>,
     pub daily: u32,
     pub weekly: u32,

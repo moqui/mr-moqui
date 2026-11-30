@@ -7,6 +7,10 @@
 const text = value => String(value ?? "").trim()
 const rules = () => ec.service.sync().name("org.moqui.impl.ServerServices.get#BackupDestination").disableAuthz().call()
 const find = (entity, conditions) => ec.entity.find(entity).condition(conditions).disableAuthz()
+// a relative path of plain parts, as moqui_lib::write_root::name_under takes it; empty is the default directory
+const isName = value =>
+    value === "" ||
+    (!value.startsWith("/") && !/[\\\0]/.test(value) && value.split("/").every(part => part !== "" && part !== "." && part !== ".."))
 
 // The rules when the signed-in user may not set a destination, else null.
 function guarded() {
@@ -30,6 +34,13 @@ const changes = (operation, value, original) =>
 
 // ServiceJobParameter: a backup job's directory or mirror parameter, created, changed or removed
 function parameter(operation, jobName, parameterName, parameterValue, original) {
+    // a directory a job parameter names is a name under db/backup, never a path of its own: an absolute directory comes
+    // from the conf's database-backup@dir only (plans/Sealed-Secrets.md §3.7)
+    if (text(parameterName) === "backupDir" && operation !== "delete" && !isName(text(parameterValue))) {
+        const refused = new Error("A backup job's backupDir is a name under db/backup, not a path: " + text(parameterValue))
+        refused.moquiErrorKind = "BadParameter"
+        throw refused
+    }
     const found = guarded()
     if (!found || !Array.from(found.parameterNameList).map(String).includes(text(parameterName))) return
     if (operation === "update" && !changes(operation, parameterValue, original?.get("parameterValue"))) return

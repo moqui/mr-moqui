@@ -105,7 +105,13 @@ pub(super) fn backup_embedded_database(
             "N",
         ));
     };
-    let request = request_from(parameters);
+    let request = match request_from(parameters) {
+        Ok(request) => request,
+        Err(why) => {
+            add_error(why);
+            return Ok(BTreeMap::new());
+        }
+    };
     let mut outcome = runner(&request)?;
     let remote_id = param_text(parameters, "systemMessageRemoteId");
     let mirrored = if remote_id.is_empty() {
@@ -194,7 +200,7 @@ fn destination_refusal(
     )))
 }
 
-fn request_from(parameters: &BTreeMap<String, Value>) -> BackupRequest {
+fn request_from(parameters: &BTreeMap<String, Value>) -> Result<BackupRequest, String> {
     let mode = if param_text(parameters, "backupMode").eq_ignore_ascii_case("incremental") {
         BackupMode::Incremental
     } else {
@@ -203,9 +209,9 @@ fn request_from(parameters: &BTreeMap<String, Value>) -> BackupRequest {
     let dir = backup_dir(
         &param_text(parameters, "backupDir"),
         &crate::context::conf_env::setting(DIR_PROPERTY),
-    );
+    )?;
     let minutes = count_param(parameters, "timeoutMinutes", 120).max(1);
-    BackupRequest {
+    Ok(BackupRequest {
         mode,
         backup_dir: dir,
         daily: count_param(parameters, "dailyCount", 7),
@@ -217,7 +223,7 @@ fn request_from(parameters: &BTreeMap<String, Value>) -> BackupRequest {
         fast_checkpoint: flag_param(parameters, "fastCheckpoint"),
         timeout: Duration::from_secs(u64::from(minutes) * 60),
         recipient: recipient_of(&crate::context::conf_env::setting(RECIPIENT_PROPERTY)),
-    }
+    })
 }
 
 /// The [`RECIPIENT_PROPERTY`] a dump is sealed to, none when it is empty. The host checks that it is an age recipient
@@ -226,13 +232,20 @@ pub(crate) fn recipient_of(property: &str) -> Option<String> {
     Some(property.trim().to_string()).filter(|recipient| !recipient.is_empty())
 }
 
-/// The archive directory: the call's `backupDir`, else the [`DIR_PROPERTY`] property, else none (`runtime/db/backup`).
-pub(crate) fn backup_dir(param: &str, property: &str) -> Option<PathBuf> {
-    [param, property]
-        .into_iter()
-        .map(str::trim)
-        .find(|dir| !dir.is_empty())
-        .map(PathBuf::from)
+/// The archive directory: the call's `backupDir`, a name under `db/backup` of the runtime directory (a job parameter
+/// names no path of its own, plans/Sealed-Secrets.md §3.7); else the conf's [`DIR_PROPERTY`], which may be absolute;
+/// else none (`runtime/db/backup`). A relative result is resolved against the runtime directory by the backup.
+///
+/// # Errors
+///
+/// A `backupDir` that is a path rather than a name (absolute, or with a `..` part).
+pub(crate) fn backup_dir(param: &str, property: &str) -> Result<Option<PathBuf>, String> {
+    if !param.trim().is_empty() {
+        return moqui_lib::write_root::name_under(Path::new("db/backup"), param)
+            .map(Some)
+            .map_err(|why| format!("backupDir: {why}"));
+    }
+    Ok(Some(property.trim()).filter(|dir| !dir.is_empty()).map(PathBuf::from))
 }
 
 /// The `paused` value [`SCHEDULED_PROPERTY`]'s text asks for: `N` for true, `Y` for false, none when unset or neither.

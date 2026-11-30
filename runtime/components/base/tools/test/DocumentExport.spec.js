@@ -1,22 +1,21 @@
 // Data document export (screen/Tools/Data/Export.xml): DocumentExport.json, which report screens of other components
 // transition-include, sends one document to the browser and never writes a file on the server; writing files is
-// exportDocuments, a Tools action only.
+// exportDocuments, a Tools action only, to a name under runtime/export (plans/Sealed-Secrets.md §3.7).
 // Run: ./moq test tools --spec DocumentExport
 const fileName = "DocumentExportSpec.json"
-const location = "runtime://tmp/" + fileName
-const written = () => !!ec.resource.getLocationReference(location)?.getExists()
+const location = "runtime://export/" + fileName
+const outside = "runtime://tmp/" + fileName
+const exists = (where) => !!ec.resource.getLocationReference(where)?.getExists()
+const written = () => exists(location)
 const remove = () => {
-    if (written()) ec.resource.getLocationReference(location).delete()
+    for (const where of [location, outside]) if (exists(where)) ec.resource.getLocationReference(where).delete()
 }
+const exportDocuments = (parameters) =>
+    ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Export/exportDocuments", parameters, "post")
 
 spec({
     setupSpec() {
         login("john.doe")
-        // writeDocumentsToFile makes no directory, and a test worker's runtime may have no tmp/ yet: make it here, so
-        // the spec does not depend on another spec of the same worker having written there first
-        const marker = ec.resource.getLocationReference("runtime://tmp/DocumentExportSpec.dir-marker")
-        marker.putText("")
-        marker.delete()
     },
     cleanup() { remove() },
 })
@@ -24,7 +23,7 @@ spec({
 feature("an included DocumentExport.json does not write to a file; Tools' exportDocuments does", {
     expect() {
         const dataDocumentId = ec.entity.find("moqui.entity.document.DataDocument").disableAuthz().list()[0].dataDocumentId
-        const path = ec.factory.getRuntimePath() + "/tmp/" + fileName
+        const path = fileName
         remove()
         // as a report screen could post it: through Documents' ViewDataDocument, which includes the transition
         const included = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml")
@@ -32,10 +31,25 @@ feature("an included DocumentExport.json does not write to a file; Tools' export
                 "post")
         const includedWrote = written()
         ec.message.clearErrors()
-        ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Export/exportDocuments",
-            { dataDocumentIds: dataDocumentId, output: "file", path }, "post")
+        exportDocuments({ dataDocumentIds: dataDocumentId, output: "file", path })
         included.errorMessages.join(" ").includes("No Data Document specified")
         !includedWrote
         written()
+    },
+})
+
+feature("exportDocuments writes only to a name under runtime/export: an absolute path or one leaving it is refused", {
+    expect() {
+        const dataDocumentId = ec.entity.find("moqui.entity.document.DataDocument").disableAuthz().list()[0].dataDocumentId
+        remove()
+        const absolute = exportDocuments({ dataDocumentIds: dataDocumentId, output: "file",
+            path: ec.factory.getRuntimePath() + "/tmp/" + fileName })
+        ec.message.clearErrors()
+        const up = exportDocuments({ dataDocumentIds: dataDocumentId, output: "file", path: "../tmp/" + fileName })
+        ec.message.clearErrors()
+        absolute.errorMessages.join(" ").includes("a name under runtime/export")
+        up.errorMessages.join(" ").includes("a name under runtime/export")
+        !exists(outside)
+        !written()
     },
 })

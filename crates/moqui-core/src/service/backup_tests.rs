@@ -98,11 +98,18 @@ fn a_destination_reads_the_flags_and_the_transport_as_the_service_does() {
     );
 }
 
+/// Sealed-Secrets §3.7: the call's `backupDir` is a name under `db/backup`, before the conf's directory; a path of its
+/// own (absolute, or leaving with `..`) is refused, and an absolute directory comes from the conf only.
 #[test]
-fn the_call_names_the_directory_before_the_property() {
-    assert_eq!(backup_dir("/call", "/property"), Some(PathBuf::from("/call")));
-    assert_eq!(backup_dir("  ", " /property "), Some(PathBuf::from("/property")));
-    assert_eq!(backup_dir("", ""), None);
+fn the_call_names_a_directory_under_db_backup_before_the_conf() {
+    assert_eq!(
+        backup_dir("weekly", "/property"),
+        Ok(Some(PathBuf::from("db/backup/weekly")))
+    );
+    assert_eq!(backup_dir("  ", " /property "), Ok(Some(PathBuf::from("/property"))));
+    assert_eq!(backup_dir("", ""), Ok(None));
+    assert!(backup_dir("/call", "/property").is_err());
+    assert!(backup_dir("../../etc", "").is_err());
 }
 
 #[test]
