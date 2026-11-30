@@ -1,8 +1,11 @@
 # Sealed Secrets
 
-Status 2026-11-20: S3, S4 and S11 are built, with [Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed
-start](../docs/Run-Deploy.md)); the rest is a plan. `SealedStart` (a TPM reboot) is written and not run here.
-Before: 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
+Status 2026-11-30: S0, S3, S4, S9, S10 (the [review packet](../docs/security/Review-Packet.md); the review itself is
+not done), S11 and S12 are built, with [Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed
+start](../docs/Run-Deploy.md)); S1 is built to S1.2 (the `v2` format, the keyring, reads with the key), S7a (constant
+time, `ipAllowed` and the lock read one way) and S8a (backup and export places as names; `GitRepository.localPath`
+not yet). S8b and S8c go to [Future-Plans](Future-Plans.md). `SealedStart` (a TPM reboot) is written and not run here.
+Before: 2026-11-20, S3, S4 and S11 built. 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
 §2 and §3.11 are corrected, the design changed in §3.1 to §3.8, §3.10 and §3.12 (each change is a row of
 [§6](#6-decisions)), and what is left to decide is in [Open points](#open-points-from-the-security-review). The threat
 model this plan answers is in
