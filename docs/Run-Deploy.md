@@ -1632,6 +1632,14 @@ crash before it leaves the old root in use), and keeps the recovery shares. Run 
 compromise. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
 
+**`rotate-root` on a cluster.** Every member's `seal.json` holds the same root key, each wrapped under its own method,
+so `rotate-root` is refused on a member while the cluster has other live members (it names them). To rotate a
+cluster's root: run `rotate-root` on one member with the others stopped (or `rotate-root --force` on it, which rotates
+its root alone), export its recovery bundle, and on each other member restore that bundle on a clean runtime
+(`init --from`), `unseal --recovery` and `rekey` to that member's own method. A coordinated rotation across live
+members, each rewrapping the new root under its own method and acknowledging before every member switches, is not
+built (plans/Sealed-Secrets.md §3.3).
+
 **Unseal attempts.** One runs at a time. After a wrong passphrase or share the next attempt waits one second, then
 twice as long after each one more, up to `seal@unseal-max-delay-seconds` (300), and an alert is logged. A wrong share
 is refused when it is entered: `seal.json` keeps a salted hash of each.

@@ -224,6 +224,20 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
         }
         "rotate-root" => {
+            // the root key every member's seal.json holds: not rotated on one member alone unless forced (§3.3)
+            if let Some(facade) = database(keeper) {
+                let peers = moqui_core::cluster::live_peer_ids(&facade);
+                if let Some(refused) = moqui_core::seal::rotate::cluster_refusal(&peers, request.force) {
+                    return Err(refused);
+                }
+                if !peers.is_empty() {
+                    tracing::warn!(
+                        "Alert: rotate-root forced on a member of a cluster: this member's root key now differs from \
+                         that of {}",
+                        peers.join(", ")
+                    );
+                }
+            }
             let issued = keeper.rotate_root(RotateRoot {
                 shares: request.shares,
                 passphrase: request.passphrase,

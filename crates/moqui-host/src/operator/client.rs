@@ -109,8 +109,12 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             println!("Export the recovery bundle again: moqui operator export-seal <file>");
             Ok(())
         }
-        ["rotate-root"] => {
-            let mut request = json!({"command": "rotate-root"});
+        ["rotate-root", options @ ..] => {
+            let force = options.contains(&"--force");
+            if options.iter().any(|option| *option != "--force") {
+                return Err(crate::usage::command_usage("operator"));
+            }
+            let mut request = json!({"command": "rotate-root", "force": force});
             let status = call(&socket, json!({"command": "status"}))?;
             if status["status"]["method"] == "passphrase" {
                 request["passphrase"] = Value::String(read_secret("Passphrase: ")?.to_string());

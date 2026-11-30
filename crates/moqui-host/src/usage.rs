@@ -838,8 +838,10 @@ moqui operator <command> [--socket PATH]
     seal                     Drop every key from memory now and close the listeners
     rekey --method M         Wrap the root key under another method (or new input), with the recovery
                              shares; the root key and the recovery shares stay
-    rotate-root              A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
-                             switched in one rename, with the recovery shares
+    rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
+                             switched in one rename, with the recovery shares. Refused on a member of a cluster with
+                             other live members (each member's seal.json holds the same root key); --force rotates
+                             this member's alone, whose root then differs from the others'
     export-seal FILE         Write the recovery bundle (seal.json, the database identity), mode 0600: it goes
                              with the offline backups; a restore needs it and the recovery shares
     init --from FILE         Restore a recovery bundle on a clean runtime; then unseal --recovery, and rekey
@@ -1264,7 +1266,7 @@ pub fn command_usage(command: &str) -> Error {
         "conf" => "moqui conf env [--names] [text]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M | rotate-root | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | rekey --method M | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH]"
