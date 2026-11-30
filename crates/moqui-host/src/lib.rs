@@ -1813,8 +1813,8 @@ impl Drop for ServeProcess {
         self.facade.take();
         self.sim.take();
         self.db.take();
-        // Change 1: Emit lifecycle completion after telemetry and database resources stop.
-        // stderr remains available after the telemetry exporter has shut down.
+        // The last line of a shutdown, after the listeners, telemetry and database have stopped: on stderr, as the
+        // telemetry exporter that carries the log has shut down already.
         eprintln!("Moqui server shutdown complete");
     }
 }
