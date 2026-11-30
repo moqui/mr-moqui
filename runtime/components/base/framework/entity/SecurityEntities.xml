@@ -1150,6 +1150,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="verifyUntilMillis" type="number-integer">
             <description>For a signing key a rotation left verifying only (decrypt-only): until when, in epoch
                 milliseconds (the purpose's lifetime, or now in an emergency). Part of the wrap's associated data.</description></field>
+        <field name="previousUntilMillis" type="number-integer">
+            <description>For the newest version of a signing key: until when, in epoch milliseconds, every version
+                before it verifies (now after an emergency rotation or a reset). Part of the wrap's associated data, so a
+                version before it that a writer of the database puts back verifies no longer than this.</description></field>
     </entity>
 
 </entities>

@@ -60,10 +60,12 @@ mod server {
         GATE.store(true, Ordering::SeqCst);
         moqui_core::seal::keyring::set_rewrap_starter(Arc::new(
             |facade: &moqui_core::entity::EntityFacade, purpose: &str| {
+                // only the field values have a rewrap job; machine access moves at each item's next use
                 if purpose != moqui_core::seal::keyring::FIELD {
-                    return Ok(());
+                    return Ok(false);
                 }
                 moqui_core::seal::v2_only::start_rewrap(facade.clone())
+                    .map(|()| true)
                     .map_err(|e| Error::new(format!("the rewrap did not start: {e}")))
             },
         ));
