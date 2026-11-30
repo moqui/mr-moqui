@@ -1165,6 +1165,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
+    session::set_narrow_scope(matches!(kind, LoginKeyKind::Token | LoginKeyKind::Scoped).then_some(key_scope.as_str()));
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
@@ -1334,6 +1335,7 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     }
     recorded_login(&account_username, false, Credential::AppPassword)?;
     session::set_app_password_login(true);
+    session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
 }
@@ -1397,6 +1399,7 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
     };
     recorded_login(username, false, Credential::AppPassword)?;
     session::set_app_password_login(true);
+    session::set_narrow_scope(Some(XMPP_SCOPE));
     if let Some(row) = row {
         let _authz = without_authz();
         note_app_password_used(&entity_facade()?, &row);

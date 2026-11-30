@@ -2018,16 +2018,36 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     assert!(crate::user::has_permission("CONF_EDIT").unwrap());
     logout().unwrap();
 
+    // taken for DAV: neither, the gateway's permission being another route's
     login_app_password("ada", &app_password, "dav").unwrap();
     assert!(session::narrow_credential());
+    assert_eq!(session::narrow_scope().as_deref(), Some("dav"));
     assert!(
         !crate::user::has_permission("CONF_EDIT").unwrap(),
         "a sealed permission"
     );
     assert!(
+        !crate::user::has_permission("LlmGatewayUse").unwrap(),
+        "another route's own"
+    );
+    // the scope travels with the work the request starts: its narrowing withholds the sealed permissions
+    let carried = crate::user::withhold::withheld().expect("a narrowing the work it starts carries");
+    assert!(carried.permissions.contains("CONF_EDIT"), "{carried:?}");
+    // a later narrowing (an agent run's, or one lifted for a while) keeps it
+    {
+        let _lifted = crate::user::withhold::scoped_withheld(None);
+        assert!(crate::user::withhold::withheld().is_some_and(|held| held.permissions.contains("CONF_EDIT")));
+    }
+    logout().unwrap();
+    assert!(crate::user::withhold::withheld().is_none());
+    // taken for the LLM gateway, A2A and MCP: the gateway's own, and still no other
+    login_app_password("ada", &app_password, "ai").unwrap();
+    assert!(
         crate::user::has_permission("LlmGatewayUse").unwrap(),
         "the gateway's own"
     );
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
     logout().unwrap();
     assert!(!session::narrow_credential());
+    assert_eq!(session::narrow_scope(), None);
 }

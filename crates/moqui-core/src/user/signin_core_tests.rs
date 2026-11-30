@@ -105,3 +105,21 @@ fn the_factor_table_holds_each_paths_answer() {
     }
     assert_eq!(factor_rule("a path not listed"), FactorRule::Ask);
 }
+
+/// A narrow credential holds a sealed permission only when it is its own scope's (§3.6 "Credential scope"): the gateway
+/// key and an app password taken for `ai` the gateway's, a terminal key the command line's and the host's; a git token,
+/// a tasks key or an app password for SSH, DAV or XMPP none of them.
+#[test]
+fn a_narrow_credential_holds_only_its_own_scopes_sealed_permissions() {
+    assert!(narrow_allows("gateway", "LlmGatewayUse"));
+    assert!(narrow_allows("ai", "LlmGatewayUse"));
+    assert!(narrow_allows("terminal", "SSH_SHELL"));
+    assert!(narrow_allows("terminal", "TERMINAL_HOST"));
+    for scope in ["git", "tasks", "ssh", "dav", "xmpp", ""] {
+        for permission in ["LlmGatewayUse", "SSH_SHELL", "TERMINAL_HOST", "CONF_EDIT"] {
+            assert!(!narrow_allows(scope, permission), "{scope} {permission}");
+        }
+    }
+    assert!(!narrow_allows("gateway", "SSH_SHELL"));
+    assert!(!narrow_allows("terminal", "LlmGatewayUse"));
+}

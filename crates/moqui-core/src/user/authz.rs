@@ -1028,6 +1028,7 @@ fn with_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
                 // Login/logout reset it with the rest of the user's state.
                 checks: session.authz.checks.take(),
                 withheld: session.authz.withheld.take(),
+                floor: session.authz.floor.take(),
                 unnarrowed: session.authz.unnarrowed.take(),
                 ..AuthzCache::default()
             };

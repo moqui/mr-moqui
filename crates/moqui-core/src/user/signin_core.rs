@@ -219,25 +219,50 @@ pub const SCOPE_EXCEPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The sealed permissions a narrow credential still holds, each on the route that already took that credential for it
-/// before the core: the route's own permission, checked after its own sign-in (§3.6 "Credential scope").
-pub const NARROW_ALLOWED: &[(&str, &str)] = &[
+/// The sealed permissions a narrow credential still holds, by the credential's own scope: the route an app password was
+/// taken for, or the one service a key was made for (§3.6 "Credential scope"). Each is that route's own permission,
+/// which it gave such a credential before the core; a narrow credential of any other scope holds none.
+pub const NARROW_ALLOWED: &[(&str, &str, &str)] = &[
     (
         "LlmGatewayUse",
-        "the LLM gateway, whose sign-in takes a key made for it or an app password",
+        "gateway",
+        "the LLM gateway, whose sign-in takes a key made for it",
+    ),
+    (
+        "LlmGatewayUse",
+        "ai",
+        "the LLM gateway, A2A and MCP, whose sign-in takes an app password made for them",
     ),
     (
         "SSH_SHELL",
-        "the SSH command shell, whose sign-in takes an app password as the SSH password",
+        "terminal",
+        "the moqui> command line of a terminal client (`moqui term`), whose sign-in takes a key made for it (an SSH \
+         sign-in by app password never gets a shell)",
+    ),
+    (
+        "TERMINAL_HOST",
+        "terminal",
+        "a program on the server's host, opened from a terminal client (`moqui term`) by the key made for it",
     ),
 ];
 
 /// Whether the request's own sign-in may use the sealed permission `permission`: false when it signed in by an app
 /// password, an access token or a key made for one service ([`SCOPE_EXCEPTIONS`] lists the credentials that are not so
-/// narrow), unless the permission is that route's own ([`NARROW_ALLOWED`]).
+/// narrow), unless the permission is that credential's scope's own ([`NARROW_ALLOWED`]).
 #[must_use]
 pub fn sealed_permission_allowed(permission: &str) -> bool {
-    !super::session::narrow_credential() || NARROW_ALLOWED.iter().any(|(allowed, _)| *allowed == permission)
+    if !super::session::narrow_credential() {
+        return true;
+    }
+    narrow_allows(&super::session::narrow_scope().unwrap_or_default(), permission)
+}
+
+/// Whether a narrow credential of `scope` holds the sealed permission `permission` ([`NARROW_ALLOWED`]).
+#[must_use]
+pub fn narrow_allows(scope: &str, permission: &str) -> bool {
+    NARROW_ALLOWED
+        .iter()
+        .any(|(allowed, allowed_scope, _)| *allowed == permission && *allowed_scope == scope)
 }
 
 fn text(row: &EntityValue, name: &str) -> String {

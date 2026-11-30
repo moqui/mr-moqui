@@ -54,6 +54,10 @@ pub(crate) struct AuthzCache {
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
     /// the logged-in user, so a login or logout drops it with the rest of this cache.
     pub(crate) withheld: Option<Arc<Withheld>>,
+    /// What a narrow credential's sign-in withholds (plans/Sealed-Secrets.md §3.6 "Credential scope"): the sealed
+    /// permissions its scope does not hold. Every narrowing set later keeps it ([`super::withhold`]), so the async,
+    /// queued and agent work the request starts carries it; a login or logout drops it with the rest of this cache.
+    pub(crate) floor: Option<Arc<Withheld>>,
     /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
     /// it ([`super::authz`] `refused`).
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
@@ -316,6 +320,10 @@ pub(crate) struct Memory {
     /// This context's user signed in by an app password, for this request only, as `login_key_kind`: a credential the
     /// sealed permissions refuse ([`narrow_credential`], plans/Sealed-Secrets.md §3.6).
     app_password: bool,
+    /// The scope of the narrow credential this context's user signed in with, for this request only: the route an app
+    /// password was taken for (`ai`, `ssh`, ...), or the one service a key was made for (`gateway`, `terminal`, `git`
+    /// for an access token). The sealed permissions it still holds are that scope's own ([`narrow_scope`]).
+    narrow_scope: Option<String>,
 }
 
 /// The identity of the bound web session under a request that runs as someone the session never holds: a shared
@@ -817,6 +825,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.device_key = None;
         session.scoped_key = None;
         session.app_password = false;
+        session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });
@@ -1661,10 +1670,10 @@ pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
         // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
         // would widen an agent run that logs its user in again
-        let withheld = if session.user_id.as_deref() == Some(user_id) {
-            session.authz.withheld.take()
+        let (withheld, floor) = if session.user_id.as_deref() == Some(user_id) {
+            (session.authz.withheld.take(), session.authz.floor.take())
         } else {
-            None
+            (None, None)
         };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
@@ -1672,6 +1681,7 @@ pub fn set_user(user_id: &str, username: &str) {
         session.csrf_token = None;
         session.authz = AuthzCache {
             withheld,
+            floor,
             ..AuthzCache::default()
         };
         session.login_key_kind = None;
@@ -1679,6 +1689,7 @@ pub fn set_user(user_id: &str, username: &str) {
         session.device_key = None;
         session.scoped_key = None;
         session.app_password = false;
+        session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
 }
@@ -1730,6 +1741,24 @@ pub(crate) fn set_app_password_login(app_password: bool) {
     with_session(|session| session.app_password = app_password);
 }
 
+/// Note the scope of the narrow credential this context's user just signed in with ([`narrow_scope`]).
+/// A narrow sign-in also narrows the session by its scope ([`super::withhold::set_credential_floor`]), so the work it
+/// starts carries the scope.
+pub(crate) fn set_narrow_scope(scope: Option<&str>) {
+    let scope = scope.filter(|scope| !scope.is_empty());
+    with_session(|session| session.narrow_scope = scope.map(str::to_string));
+    if let Some(scope) = scope {
+        super::withhold::set_credential_floor(scope);
+    }
+}
+
+/// The scope of the narrow credential this context's user signed in with in this request, if it signed in by one
+/// ([`narrow_credential`]): the route an app password was taken for, or the service a key was made for.
+#[must_use]
+pub fn narrow_scope() -> Option<String> {
+    with_session(|session| session.narrow_scope.clone())
+}
+
 /// Whether this context's user signed in, in this request, by a credential with a narrow scope (plans/Sealed-Secrets.md
 /// §3.6 "Credential scope"): an app password, an access token or a key made for one service. Such a sign-in is refused
 /// the sealed permissions ([`super::signin_core::sealed_permission_allowed`]); a device's key and a login key of a
@@ -1777,6 +1806,7 @@ pub fn clear_login() {
         session.device_key = None;
         session.scoped_key = None;
         session.app_password = false;
+        session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
 }
@@ -1880,6 +1910,7 @@ pub(crate) fn release_scoped_hold() {
             session.login_key_id = None;
             session.scoped_key = None;
             session.app_password = false;
+            session.narrow_scope = None;
             if let Some(kept) = hold.kept {
                 session.csrf_token = kept.csrf_token;
                 session.locale = kept.locale;
@@ -2313,6 +2344,7 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.device_key = None;
         session.scoped_key = None;
         session.app_password = false;
+        session.narrow_scope = None;
         project_known(session);
         session.bound_id = Some(id.to_string());
         session.factory = Some(Arc::clone(factory));
@@ -2787,6 +2819,7 @@ fn clear_bind() {
         session.device_key = None;
         session.scoped_key = None;
         session.app_password = false;
+        session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });
