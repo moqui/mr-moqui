@@ -95,6 +95,8 @@ const SECRET_CONFIG_ENTITY_KEYS: &[&str] = &["emailserver", "systemmessageremote
 const AUDIT_ENTITY_KEYS: &[&str] = &[
     // the decrypt log and the use log of secrets (plans/Sealed-Secrets.md §3.10): its own service reads it
     "secretaccesslog",
+    // the dated history of the authorization rows (S13): its rules write it, the access report reads it
+    "authzhistory",
     "databaseaudit",
     // the replay keys of signed requests: a generic delete would let a captured message through again (SEC-DAT-90)
     "signaturereplay",
@@ -722,6 +724,7 @@ mod tests {
         // the database audit: restricted, and no one writes it generically
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
+        assert!(is_audit_entity("moqui.security.AuthzHistory"));
         assert!(is_restricted_generic_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.database.SqlRunToken"));
         assert!(is_audit_entity("moqui.database.DatabaseConnection"));
