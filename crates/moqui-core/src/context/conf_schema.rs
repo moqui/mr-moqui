@@ -409,7 +409,9 @@ pub static CATALOG: &[Unit] = &[
     single(
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
-    ),
+    )
+    // the Keys screen's rotation policy, read at each view
+    .attrs(&[("key-rotation-days", Class::Live)]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
     // the hosts the server's pages may reach through a client app, read at each client config
@@ -623,7 +625,10 @@ pub static CATALOG: &[Unit] = &[
         "component-deploy",
         Class::Restart("the gate, its secret and its allow entries are read once at start"),
     )
-    .secrets(&[("attestation-secret", Secret::Kept)]),
+    .secrets(&[
+        ("attestation-secret", Secret::Kept),
+        ("attestation-secret-previous", Secret::Kept),
+    ]),
     // vaults (plans/archive/Vault-Instances.md §3): read at each call of the vault services
     single("vault", Class::Live).secrets(&[("lease-key", Secret::Generated)]),
     // the manager link (plans/archive/Vault-Instances.md §4.4): read at start, by the sealed gate's dialer and the listener

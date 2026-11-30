@@ -217,6 +217,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="LISTENER_CONTROL" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="ENCRYPTION_REWRAP" description="System: rewrap the encrypted fields to the current key (plans/Sealed-Secrets.md S1.5)"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ENCRYPTION_REWRAP" fromDate="0"/>
+    <moqui.security.UserPermission userPermissionId="KEY_ROTATE" description="System: rotate a key of the keyring, from System › Security › Keys (plans/Sealed-Secrets.md S14)"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="KEY_ROTATE" fromDate="0"/>
     <!-- The built-in SSH server (ssh-server@enabled, on ssh-server@port): SFTP over ssh-server sftp-root, and the admin command shell, which runs JavaScript. -->
     <moqui.security.UserPermission userPermissionId="SSH_SFTP" description="SSH: SFTP file access"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SSH_SFTP" fromDate="0"/>

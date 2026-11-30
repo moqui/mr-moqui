@@ -319,7 +319,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
         Some(&3)
     );
     let keyring = keeper.keyring().unwrap();
-    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, true).is_err());
+    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, None, true).is_err());
 }
 
 /// A rotation says the rewrap started only when the registered starter started one: the vault's machine access has no
@@ -604,4 +604,236 @@ fn a_seal_drops_the_field_keys_at_once() {
     assert!(held.upgrade().is_some(), "the facade holds its keys while unsealed");
     keeper.seal();
     assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
+}
+
+/// A key refused in an emergency stays refused after the next normal rotation: the floor the emergency set (the new
+/// version) is carried forward, so the refused version's row put back as it was while active verifies nothing, though
+/// the newest version's window for the ones before it is open again (plans/Sealed-Secrets.md §3.11).
+#[test]
+fn a_key_refused_in_an_emergency_stays_refused_after_the_next_rotation() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, SERVER_GRANT, "label", legacy).unwrap();
+    rotate(&keeper, &facade, SERVER_GRANT, false).unwrap();
+    let compromised = snapshot(&facade, "server-grant.2");
+    rotate(&keeper, &facade, SERVER_GRANT, true).unwrap();
+    rotate(&keeper, &facade, SERVER_GRANT, false).unwrap();
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().floors.get(SERVER_GRANT),
+        Some(&3)
+    );
+
+    compromised.create_or_update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, SERVER_GRANT, "label", legacy).unwrap();
+    assert_eq!(keys.generation(), Some(4));
+    assert!(
+        keys.verifying_key(Some(3)).is_some(),
+        "the version before still verifies"
+    );
+    assert!(
+        keys.verifying_key(Some(2)).is_none(),
+        "the refused version stays refused"
+    );
+    assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// A version whose window had ended at a rotation verifies nothing when put back afterwards: the rotation's floor is
+/// the oldest version still verifying then.
+#[test]
+fn a_version_whose_window_ended_verifies_nothing_when_put_back() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, BOUNCE_TAG, "label", legacy).unwrap();
+    let active_one = snapshot(&facade, "bounce-tag.1");
+    rotate(&keeper, &facade, BOUNCE_TAG, false).unwrap();
+    // generation 1's window ends (as it would after the purpose's lifetime)
+    let keyring = keeper.keyring().unwrap();
+    let one = read_versions(&keyring.key, &facade, BOUNCE_TAG)
+        .unwrap()
+        .opened
+        .into_iter()
+        .find(|version| version.generation == 1)
+        .unwrap();
+    demote_version(&keyring.key, &facade, BOUNCE_TAG, &one, Some(now_millis() - 1)).unwrap();
+    changed();
+    rotate(&keeper, &facade, BOUNCE_TAG, false).unwrap();
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().floors.get(BOUNCE_TAG),
+        Some(&2)
+    );
+
+    active_one.create_or_update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, BOUNCE_TAG, "label", legacy).unwrap();
+    assert_eq!(keys.generation(), Some(3));
+    assert!(keys.verifying_key(Some(2)).is_some());
+    assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// Two members of a cluster, each with its own seal.json of the same keyring: the one that did not make a signing
+/// purpose's first version lets the key from the conf verify as the maker does, and takes the floor of an emergency
+/// rotation the other made from the newest row, so a refused version put back verifies nothing there either.
+#[test]
+fn a_member_that_did_not_make_a_version_follows_its_floor_and_the_conf_key_rule() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    // the keyring made, then the other member's seal.json as a copy of it (a cluster member started from the bundle)
+    keeper.keyring().unwrap();
+    let other_dir = Scratch::new();
+    let target = file::path_in(&other_dir.0);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(file::path_in(&scratch.0), &target).unwrap();
+    let other = opened(&other_dir);
+    let facade = crate::testing::open();
+    let legacy = || Ok(zeroize::Zeroizing::new(vec![9_u8; 32]));
+
+    let made = signing_keys_of(&keeper, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert!(made.verifying_key(None).is_some());
+    let read = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert_eq!(read.generation(), Some(1));
+    assert!(
+        read.verifying_key(None).is_some(),
+        "the conf key verifies on the member that did not make the version"
+    );
+
+    let refused = snapshot(&facade, "email-view.1");
+    rotate(&keeper, &facade, EMAIL_VIEW, true).unwrap();
+    changed();
+    let after = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert_eq!(after.generation(), Some(2));
+    assert!(after.verifying_key(Some(1)).is_none());
+    assert!(after.verifying_key(None).is_none());
+    assert_eq!(
+        other.seal_file().unwrap().keyring.unwrap().floors.get(EMAIL_VIEW),
+        Some(&2),
+        "the floor read from the newest row is kept in this member's seal.json"
+    );
+    refused.create_or_update(&facade).unwrap();
+    changed();
+    let put_back = signing_keys_of(&other, &facade, EMAIL_VIEW, "label", legacy).unwrap();
+    assert!(put_back.verifying_key(Some(1)).is_none());
+}
+
+/// Every signing purpose of the keyring (plans/Sealed-Secrets.md §4 S14): a value signed under the version before a
+/// rotation verifies until the purpose's lifetime ends, and after an emergency rotation it verifies nothing.
+#[test]
+fn every_signing_purpose_verifies_its_previous_version_until_an_emergency() {
+    use hmac::{Hmac, KeyInit, Mac};
+    let sign = |key: &[u8]| {
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
+        mac.update(b"a value");
+        mac.finalize().into_bytes().to_vec()
+    };
+    let verifies = |keys: &SigningKeys, signature: &[u8]| {
+        keys.verifying().any(|(_, key)| {
+            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
+            mac.update(b"a value");
+            mac.verify_slice(signature).is_ok()
+        })
+    };
+    let legacy = || Err(Error::new("none"));
+    for def in PURPOSES.iter().filter(|def| def.kind != Kind::Encryption) {
+        let scratch = Scratch::new();
+        let keeper = opened(&scratch);
+        let facade = crate::testing::open();
+        let first = signing_keys_of(&keeper, &facade, def.name, "label", legacy).unwrap();
+        let signed = sign(first.signing_key());
+        rotate(&keeper, &facade, def.name, false).unwrap();
+        let after = signing_keys_of(&keeper, &facade, def.name, "label", legacy).unwrap();
+        assert_eq!(after.generation(), Some(2), "{}", def.name);
+        assert!(verifies(&after, &signed), "{}: the previous version verifies", def.name);
+        rotate(&keeper, &facade, def.name, true).unwrap();
+        let refused = signing_keys_of(&keeper, &facade, def.name, "label", legacy).unwrap();
+        assert!(
+            !verifies(&refused, &signed),
+            "{}: nothing before an emergency verifies",
+            def.name
+        );
+    }
+}
+
+/// An emergency rotation of an encryption purpose leaves every value it sealed readable: the versions before only
+/// decrypt (plans/Sealed-Secrets.md §4 S14).
+#[test]
+fn an_emergency_rotation_of_the_field_key_leaves_every_row_readable() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "E1", "under the first version");
+    rotate(&keeper, &facade, FIELD, true).unwrap();
+    put_secret(&facade, "E2", "under the second version");
+    assert_eq!(read_secret(&facade, "E1").as_deref(), Some("under the first version"));
+    assert_eq!(read_secret(&facade, "E2").as_deref(), Some("under the second version"));
+}
+
+/// A backup made before a rotation, restored with the recovery bundle of its time (its seal.json), reads every value
+/// (plans/Sealed-Secrets.md §4 S14): the key rows are in the backup and the bundle opens them, and the value is
+/// restored as the ciphertext it was stored as.
+#[test]
+fn a_backup_made_before_a_rotation_restores_and_reads() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "B1", "in the backup");
+    // the backup and the bundle of its time
+    let key_rows: Vec<crate::entity::EntityValue> = facade
+        .find(ENTITY)
+        .unwrap()
+        .use_cache(false)
+        .list()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    let stored = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("B1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap()
+        .sealed_field("secretText")
+        .unwrap()
+        .stored
+        .to_string();
+    assert!(stored.starts_with("v2:"), "{stored}");
+    let bundle = Scratch::new();
+    let target = file::path_in(&bundle.0);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(file::path_in(&scratch.0), &target).unwrap();
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    put_secret(&facade, "B2", "after the backup");
+
+    let restored = crate::testing::open();
+    install(&restored, opened(&bundle));
+    for row in &key_rows {
+        row.clone().create(&restored).unwrap();
+    }
+    put_secret(&restored, "B1", &stored);
+    assert_eq!(read_secret(&restored, "B1").as_deref(), Some("in the backup"));
+}
+
+/// The values sealed under a version are added to its row's write count, which the inventory shows (the Keys screen's
+/// warning before the nonce limit, plans/Sealed-Secrets.md §6); a count for a key id with no row is dropped.
+#[test]
+fn write_counts_are_added_to_their_key_rows() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "W1", "one");
+    let kept = add_write_counts(&facade, vec![("field.1".to_string(), 5), ("pass.0".to_string(), 2)]);
+    assert!(kept.is_empty());
+    add_write_counts(&facade, vec![("field.1".to_string(), 3)]);
+    let rows = inventory(&facade).unwrap();
+    let field = rows.iter().find(|row| row["keyId"] == "field.1").unwrap();
+    assert!(field["writeCount"].as_u64().unwrap() >= 8, "{field}");
 }

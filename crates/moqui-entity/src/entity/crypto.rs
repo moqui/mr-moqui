@@ -514,11 +514,46 @@ pub fn looks_sealed(text: &str) -> bool {
         && URL_SAFE_NO_PAD.decode(body).is_ok_and(|body| body.len() >= 16)
 }
 
+/// The values sealed under each key version since the counts were last taken ([`take_write_counts`]), by key id: the
+/// keyring adds them to its rows, so the Keys screen warns well before a version nears the nonce limit of a random
+/// 96-bit nonce (about 2^32 values, plans/Sealed-Secrets.md §6). Each field has a subkey of its own, so the count of a
+/// version is an upper bound of any one key's.
+static WRITES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn note_write(id: &str) {
+    let mut writes = WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match writes.get_mut(id) {
+        Some(count) => *count = count.saturating_add(1),
+        None => {
+            writes.insert(id.to_string(), 1);
+        }
+    }
+}
+
+/// The write counts noted since they were last taken, by key id, and none noted from now.
+#[must_use]
+pub fn take_write_counts() -> Vec<(String, u64)> {
+    std::mem::take(&mut *WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .into_iter()
+        .collect()
+}
+
+/// Put back counts [`take_write_counts`] gave that could not be kept, so they are added the next time.
+pub fn restore_write_counts(counts: Vec<(String, u64)>) {
+    let mut writes = WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (id, count) in counts {
+        let held = writes.entry(id).or_insert(0);
+        *held = held.saturating_add(count);
+    }
+}
+
 /// `plain` sealed as `v2:<keyId>:<nonce>:<ciphertext and tag>` under the active key: AES-256-GCM with a random 96-bit
-/// nonce and `ad` as associated data.
+/// nonce and `ad` as associated data. Counted for the key version ([`take_write_counts`]).
 #[must_use]
 pub fn seal_v2(keys: &FieldKeys, ad: &FieldAd<'_>, plain: &str) -> String {
     let (id, data_key) = (&keys.active.0, &keys.active.1);
+    note_write(id);
     let sealed = aead::seal(&field_subkey(data_key, ad), &ad.parts(id), plain.as_bytes(), &mut OsRng);
     let (nonce, body) = sealed.split_at(aead::NONCE_LEN);
     format!(

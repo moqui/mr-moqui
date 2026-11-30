@@ -1681,13 +1681,27 @@ in `runtime/.env`.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
 vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
-`bounce-tag` and `mcp-state`, each made at its first use. `moqui operator rotate PURPOSE` (or `all`, each purpose the
-database holds) adds a version, active at once: the one before only decrypts (an encryption key, until the rewrap job
-moves its values; machine access seals an item again at its next use) or only verifies for the purpose's lifetime (a
-signing key: 30 days for a session, a year for an email's view key), and `--emergency` makes it verify nothing from
-then on. Every member of a cluster reads a new version within 30 seconds. With no seal, these keys come from the conf
-as before (`session-config@cookie-key`, `entity-facade@crypt-pass`), and with a keyring those still verify or decrypt
-what was signed or written under them before it, while the purpose's first version does.
+`bounce-tag`, `mcp-state`, `lfs-token` (Git LFS tokens), `channels-media` (the addresses a chat bridge's network
+fetches files at) and `xmpp-upload` (the XMPP download addresses of chat files), each made at its first use. `moqui
+operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a version, active at once: the one before
+only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
+next use) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
+key), and `--emergency` makes it verify nothing from then on, ends every session and lists the credentials to change
+at their providers. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
+later rotations: `seal.json` keeps each signing purpose's floor. Every member of a cluster reads a new version within
+30 seconds. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
+`entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
+`xmpp-server/upload@secret`), and with a keyring those still verify or decrypt what was signed or written under them
+before it, while the purpose's first version does.
+
+System › Security › Keys shows the inventory: each purpose's versions, the age of the active one (warned of past
+`seal@key-rotation-days`, 365 by default), the values sealed under each version of an encryption key (warned of at a
+quarter of the nonce limit), the conf's other generated keys, which are replaced by hand, and the credentials issued
+elsewhere. Rotate and Emergency there need the sealed `KEY_ROTATE` (seeded on `ADMIN_ADV`) and a recent sign-in, and
+write an audit row with no value. `component-deploy@attestation-secret-previous` takes attestations under the secret
+before while the source changes to the new one; empty it once the source has. The keys the keyring does not hold yet
+(the TURN secret, the chat store key, the DKIM key, the SSH host key, the edge link keys, the cluster's TLS pair) are
+rotated by hand as the key inventory in docs/security/Attack-Surface-Data.md says.
 
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,

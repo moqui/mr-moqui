@@ -744,4 +744,46 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="address" required="true"/></in-parameters>
         <out-parameters><parameter name="lifted" type="Boolean"/></out-parameters>
     </service>
+
+    <service verb="get" noun="Keys" type="rust" location="moqui_core::service::keys::get_keys"
+            allow-remote="false" transaction="ignore">
+        <description>The key inventory (plans/Sealed-Secrets.md §3.11, S14), never a key: keyring (false on a server with
+            no seal, whose keys come from the conf); purposeList, each purpose of the keyring with what it protects, its
+            kind (encryption or signing), the lifetime a signing version verifies after a rotation, the active version, when
+            it was made and its age, a warning past the rotation policy (policyDays, seal@key-rotation-days) or, for an
+            encryption key, past a quarter of the nonce limit in values sealed under one version, and each version's state,
+            dates and write count; generatedList, the conf's other generated keys, rotated by hand; externalList, the
+            credentials issued elsewhere, changed at their providers; canRotate, whether the caller holds KEY_ROTATE. Needs
+            ADMIN_OPERATION_VIEW.</description>
+        <out-parameters>
+            <parameter name="keyring" type="Boolean"/>
+            <parameter name="policyDays" type="Long"/>
+            <parameter name="purposeList" type="List"/>
+            <parameter name="generatedList" type="List"/>
+            <parameter name="externalList" type="List"/>
+            <parameter name="purposeNames" type="List"/>
+            <parameter name="canRotate" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="rotate" noun="Key" type="rust" location="moqui_core::service::keys::rotate_key"
+            allow-remote="false" transaction="ignore">
+        <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/Sealed-Secrets.md
+            §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
+            moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before
+            verify nothing from now on, every session ends (sessionsEnded) and externalList names the credentials to change
+            at their providers. Needs the sealed KEY_ROTATE and a sign-in in the last five minutes (reasonCode
+            reauthRequired when not); writes an audit row for each purpose rotated, with no value.</description>
+        <in-parameters>
+            <parameter name="purpose" required="true"/>
+            <parameter name="emergency" type="Boolean" default-value="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="rotatedList" type="List"/>
+            <parameter name="failedList" type="List"/>
+            <parameter name="externalList" type="List"/>
+            <parameter name="sessionsEnded" type="Long"/>
+            <parameter name="accountsEnded" type="Long"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
 </services>

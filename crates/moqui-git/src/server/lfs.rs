@@ -210,21 +210,32 @@ fn key(name: &str) -> Option<String> {
         .filter(|key| !key.is_empty() && !key.ends_with("CHANGEME"))
 }
 
-fn tag(key: &str, payload: &str) -> Result<Vec<u8>, Error> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes())
-        .map_err(|err| Error::new(format!("the LFS token key: {err}")))?;
+fn tag(key: &[u8], payload: &str) -> Result<Vec<u8>, Error> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|err| Error::new(format!("the LFS token key: {err}")))?;
     mac.update(payload.as_bytes());
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
+/// The keys tokens are signed and checked with: the keyring's `lfs-token` purpose, its versions each a key of its own
+/// (plans/Sealed-Secrets.md §3.11), so `moqui operator rotate lfs-token` changes the key while tokens of the version
+/// before still read for their life; with no keyring (no seal) `git-server@lfs-token-key`, as before. The conf's key,
+/// and `lfs-token-key-previous`, still read while the keyring lets the key from the conf verify.
+fn token_keys() -> Result<moqui_core::seal::keyring::SigningKeys, Error> {
+    moqui_core::seal::keyring::signing_keys(moqui_core::seal::keyring::LFS_TOKEN, "git-lfs-token", || {
+        key("lfs-token-key")
+            .map(|key| zeroize::Zeroizing::new(key.into_bytes()))
+            .ok_or_else(|| Error::new("git-server@lfs-token-key is not set"))
+    })
+}
+
 /// The `Authorization` header value of a token for `username` to `operation` on `repository`, for `seconds`.
 fn issue(username: &str, repository: &str, operation: Operation, seconds: i64) -> Result<String, Error> {
-    let key = key("lfs-token-key").ok_or_else(|| Error::new("git-server@lfs-token-key is not set"))?;
-    issue_with(&key, username, repository, operation, seconds)
+    let keys = token_keys()?;
+    issue_with(keys.signing_key(), username, repository, operation, seconds)
 }
 
 fn issue_with(
-    key: &str,
+    key: impl AsRef<[u8]>,
     username: &str,
     repository: &str,
     operation: Operation,
@@ -241,21 +252,35 @@ fn issue_with(
     })
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload.as_bytes());
-    let signature = URL_SAFE_NO_PAD.encode(tag(key, &encoded)?);
+    let signature = URL_SAFE_NO_PAD.encode(tag(key.as_ref(), &encoded)?);
     Ok(format!("MoquiLfs v1.{encoded}.{signature}"))
 }
 
 /// The token of a `MoquiLfs` header: `None` for another kind of header, an error for a token that is not good (a
 /// wrong signature, expired).
 fn read_token(header: &str) -> Option<Result<Token, Refusal>> {
-    let keys: Vec<String> = [key("lfs-token-key"), key("lfs-token-key-previous")]
-        .into_iter()
-        .flatten()
-        .collect();
+    let keys: Vec<zeroize::Zeroizing<Vec<u8>>> = match token_keys() {
+        Ok(keys) => {
+            // the conf's previous key reads while the conf's key does (with no keyring, or while the keyring lets it)
+            let conf_reads = keys.generation().is_none() || keys.verifying_key(None).is_some();
+            let mut held: Vec<zeroize::Zeroizing<Vec<u8>>> = keys
+                .verifying()
+                .map(|(_, key)| zeroize::Zeroizing::new(key.to_vec()))
+                .collect();
+            if conf_reads {
+                held.extend(key("lfs-token-key-previous").map(|key| zeroize::Zeroizing::new(key.into_bytes())));
+            }
+            held
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "the LFS token keys could not be read; the token is refused");
+            Vec::new()
+        }
+    };
     read_token_with(&keys, header)
 }
 
-fn read_token_with(keys: &[String], header: &str) -> Option<Result<Token, Refusal>> {
+fn read_token_with<K: AsRef<[u8]>>(keys: &[K], header: &str) -> Option<Result<Token, Refusal>> {
     let token = header.trim().strip_prefix("MoquiLfs ")?.trim();
     let refused = |why: &str| {
         Some(Err(Refusal::Unauthenticated(format!(
@@ -272,7 +297,7 @@ fn read_token_with(keys: &[String], header: &str) -> Option<Result<Token, Refusa
         return refused("the signature is not base64");
     };
     let signed = keys.iter().any(|key| {
-        Hmac::<Sha256>::new_from_slice(key.as_bytes()).is_ok_and(|mut mac| {
+        Hmac::<Sha256>::new_from_slice(key.as_ref()).is_ok_and(|mut mac| {
             mac.update(encoded.as_bytes());
             mac.verify_slice(&signature).is_ok()
         })
@@ -1144,6 +1169,33 @@ mod tests {
         let rotated = ["the new key".to_string(), key];
         assert!(read_token_with(&rotated, &header).unwrap().is_ok());
         assert!(read_token_with(&rotated[..1], &header).unwrap().is_err());
+    }
+
+    /// Under a keyring (plans/Sealed-Secrets.md §3.11) a token is signed by the `lfs-token` purpose: one issued before
+    /// a rotation still reads for its life, and after an emergency rotation it does not.
+    #[test]
+    fn a_token_outlives_a_rotation_and_not_an_emergency() {
+        use moqui_core::seal::keyring::{rotate, with_test_ring, LFS_TOKEN};
+        let dir = std::env::temp_dir().join(format!("moqui-lfs-ring-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let keeper = moqui_core::seal::Keeper::open(
+            &moqui_core::seal::file::path_in(&dir),
+            moqui_core::seal::SealConf::with_purpose("dev"),
+        )
+        .unwrap();
+        keeper.start(moqui_core::seal::Mode::Unattended).unwrap();
+        let keeper = std::sync::Arc::new(keeper);
+        let facade = moqui_core::testing::open();
+        with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+            let header = issue("john.doe", "repo", Operation::Download, 60).unwrap();
+            assert!(read_token(&header).unwrap().is_ok());
+            rotate(&keeper, &facade, LFS_TOKEN, false).unwrap();
+            assert!(read_token(&header).unwrap().is_ok(), "the version before still reads");
+            rotate(&keeper, &facade, LFS_TOKEN, true).unwrap();
+            assert!(read_token(&header).unwrap().is_err(), "not after an emergency");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

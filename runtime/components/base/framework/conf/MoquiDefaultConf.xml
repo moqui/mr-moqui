@@ -34,7 +34,7 @@
         authorities its HTTPS is checked against, and transit-token, the file (or systemd:NAME) holding its token. The
         kms and transit settings are read from the conf files only, as socket is. -->
     <seal method="" socket="" shares="5" threshold="3" systemd-creds-command="" unseal-max-delay-seconds="300"
-            drain-seconds="30" zone="all-in-one"
+            drain-seconds="30" zone="all-in-one" key-rotation-days="365"
             kms-provider="" kms-key="" kms-region="" kms-endpoint="" kms-token-endpoint="" kms-credentials=""
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
@@ -844,7 +844,7 @@
             to either list with authz child elements, privileged-group and sealed-permission, never by repeating the
             attribute, which would replace these defaults. -->
         <authz privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
-                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
+                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
     </user-facade>
 
     <!-- use-transaction-cache: the transaction cache (services marked transaction="cache" or "force-cache" hold their
@@ -1677,7 +1677,7 @@
         attested deploys, at least 32 characters (openssl rand -hex 32), set in runtime/.env; empty takes none. Read at
         start. public-urls: this server's public base URLs an attestation must be addressed to, separated by spaces or
         commas; empty for the webroot webapp's URL when its http-host is set. -->
-    <component-deploy enabled="" require-passed-run="false" attestation-secret=""
+    <component-deploy enabled="" require-passed-run="false" attestation-secret="" attestation-secret-previous=""
             max-age-seconds="300" public-urls=""/>
     <!-- Vaults (plans/archive/Vault-Instances.md §3, docs/security/Vaults.md). key-fetch-max-age: seconds since a strong sign-in
         (a password and a second factor, SSO, or a paired device's key; never an app password or a login, API or scoped

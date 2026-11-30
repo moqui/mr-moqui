@@ -894,6 +894,62 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
     end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)
 }
 
+/// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
+/// plans/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
+/// the accounts and the sessions ended.
+///
+/// # Errors
+///
+/// The session rows and visits cannot be read.
+pub fn end_every_session(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+) -> Result<(usize, usize), Error> {
+    let _authz = without_authz();
+    let mut users = BTreeSet::new();
+    for row in facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .condition(moqui_db::sql::Condition::is_not_null("userId"))
+        .list()
+        .map_err(Error::from)?
+        .iter()
+    {
+        users.extend(row.get("userId").and_then(Value::as_str).map(str::to_string));
+    }
+    for visit in facade
+        .find(VISIT)
+        .map_err(Error::from)?
+        .condition(moqui_db::sql::Condition::is_null("thruDate"))
+        .condition(moqui_db::sql::Condition::is_not_null("userId"))
+        .list()
+        .map_err(Error::from)?
+        .iter()
+    {
+        users.extend(visit.get("userId").and_then(Value::as_str).map(str::to_string));
+    }
+    // and those this node holds live, which an eventual flush may not have written yet
+    users.extend(
+        lock_sessions(factory)
+            .sessions
+            .values()
+            .filter(|live| !live.retired)
+            .filter_map(|live| live.columns.user_id.clone()),
+    );
+    let (mut accounts, mut ended) = (0, 0);
+    for user_id in users.iter().filter(|user_id| !user_id.trim().is_empty()) {
+        match end_sessions_using(factory, facade, user_id, None, delete_session_row) {
+            Ok(count) => {
+                accounts += 1;
+                ended += count;
+            }
+            Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
+        }
+    }
+    Ok((accounts, ended))
+}
+
 fn end_sessions_using(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,

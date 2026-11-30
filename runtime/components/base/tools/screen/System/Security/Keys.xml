@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Keys (plans/Sealed-Secrets.md §3.11, S14): the key inventory from org.moqui.admin.OperationServices.get#Keys
+    (ADMIN_OPERATION_VIEW), never a key. Each purpose of the keyring with its versions, age and (for an encryption key)
+    the values sealed under each version, warned of past the rotation policy or well before the nonce limit; Rotate and
+    Emergency rotate run rotate#Key (the sealed KEY_ROTATE and a recent sign-in, an audit row with no value); and the
+    conf's other generated keys and the credentials issued elsewhere, which change by hand. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Keys" default-menu-index="6" menu-image="sym_o_key" menu-image-type="icon">
+
+    <transition name="rotateKey">
+        <service-call name="org.moqui.admin.OperationServices.rotate#Key" in-map="{purpose:purpose, emergency:emergency === 'true'}"
+                out-map="rotateOut"/>
+        <actions><if condition="!ec.message.hasError() &amp;&amp; !rotateOut?.reasonCode"><then><script><![CDATA[
+            const done = Array.from(rotateOut?.rotatedList || []).map((row) => row.purpose + ' → ' + row.keyId)
+            const failed = Array.from(rotateOut?.failedList || [])
+            if (done.length) ec.message.addMessage(ec.l10n.localize('Rotated') + ': ' + done.join(', '), 'success')
+            if (failed.length) ec.message.addMessage(ec.l10n.localize('Not rotated') + ': ' + failed.join('; '), 'warning')
+            if (rotateOut?.sessionsEnded != null)
+                ec.message.addMessage(ec.l10n.localize('Sessions ended') + ': ' + rotateOut.sessionsEnded, 'warning')
+            if (Array.from(rotateOut?.externalList || []).length)
+                ec.message.addMessage(ec.l10n.localize('Change these at their providers') + ': '
+                    + Array.from(rotateOut.externalList).join(', '), 'warning')
+        ]]></script></then></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions><script><![CDATA[
+        const L = (text) => ec.l10n.localize(text)
+        let out = {}
+        keysError = ''
+        ec.message.pushErrors()
+        try {
+            out = ec.service.sync().name('org.moqui.admin.OperationServices.get#Keys').call() || {}
+            if (ec.message.hasError()) keysError = ec.message.getErrorsString()
+        } finally {
+            ec.message.clearErrors()
+            ec.message.popErrors()
+        }
+        hasKeyring = !!out.keyring
+        canRotate = !!out.canRotate
+        policyDays = Number(out.policyDays || 0)
+        purposeList = Array.from(out.purposeList || []).map((line) => ({
+            purpose: line.purpose,
+            protects: line.protects,
+            kindText: line.kind === 'encryption' ? L('Encryption') : L('Signing'),
+            activeKeyId: line.activeKeyId || (line.made ? '' : L('Made at first use')),
+            ageText: line.ageDays == null ? '' : line.ageDays + ' ' + L('days'),
+            lastRotated: line.lastRotated || '',
+            warning: line.warning || '',
+            versionsText: Array.from(line.versionList || []).map((version) => version.keyId + ' ' + version.state
+                + (version.writeCount != null ? ' (' + version.writeCount + ' ' + L('writes') + ')' : '')).join(', '),
+        }))
+        generatedList = Array.from(out.generatedList || []).map((name) => ({name}))
+        externalList = Array.from(out.externalList || []).map((name) => ({name}))
+    ]]></script></actions>
+    <widgets>
+        <container style="q-mb-sm">
+            <label text="Keys" type="h5"/>
+            <label type="p" style="text-caption m-muted q-mb-none"
+                    text="The keys of this server and what they protect, never a key itself. A rotation makes a new version at once: the one before only decrypts (an encryption key, until the rewrap moves its values) or verifies for the purpose's lifetime (a signing key). An emergency rotation verifies nothing signed before it and ends every session."/>
+        </container>
+        <section name="KeysError" condition="keysError"><widgets>
+            <container-box type="warning"><box-header title="The keys could not be read"/><box-body>
+                <label type="p" text="${keysError}" style="q-mb-none"/>
+            </box-body></container-box>
+        </widgets></section>
+        <section name="NoKeyring" condition="!keysError &amp;&amp; !hasKeyring"><widgets>
+            <container-box type="info"><box-body>
+                <label type="p" style="q-mb-none" text="This server has no seal, so it has no keyring: its keys come from the conf, and they are changed there."/>
+            </box-body></container-box>
+        </widgets></section>
+        <section name="Keyring" condition="hasKeyring"><widgets>
+            <container-box><box-header title="Keyring"/><box-body-nopad>
+                <form-list name="PurposeList" list="purposeList" skip-form="true" paginate="false">
+                    <field name="purpose"><default-field title="Key"><display style="text-weight-medium"/></default-field></field>
+                    <field name="protects"><default-field title="Protects"><display/></default-field></field>
+                    <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+                    <field name="activeKeyId"><default-field title="Active"><display/></default-field></field>
+                    <field name="ageText"><default-field title="Age" tooltip="Days since the active version was made; warned of past the rotation policy"><display/></default-field></field>
+                    <field name="versionsText"><default-field title="Versions"><display/></default-field></field>
+                    <field name="warning"><default-field title=""><display style="text-negative"/></default-field></field>
+                    <field name="tools" align="right"><default-field title="">
+                        <link url="rotateKey" link-type="hidden-form-link" icon="sym_o_autorenew" text="Rotate" style="m-btn-flat"
+                                condition="canRotate" parameter-map="{purpose:purpose, emergency:'false'}"
+                                confirmation="Rotate ${purpose}? A new version is made at once; the one before only decrypts or verifies for its lifetime."/>
+                        <link url="rotateKey" link-type="hidden-form-link" icon="sym_o_emergency" text="Emergency" style="m-btn-flat text-negative"
+                                condition="canRotate" parameter-map="{purpose:purpose, emergency:'true'}"
+                                confirmation="Rotate ${purpose} in an emergency? Nothing signed before it verifies from now on, and every session ends."/>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="purpose"/><field-ref name="activeKeyId"/></column>
+                        <column><field-ref name="ageText"/><field-ref name="warning"/><field-ref name="tools"/></column>
+                    </columns>
+                </form-list>
+                <label type="p" style="q-pa-md m-muted q-mb-none" condition="policyDays" text="Rotation policy: every ${policyDays} days (seal@key-rotation-days)."/>
+            </box-body-nopad></container-box>
+        </widgets></section>
+        <container-box><box-header title="Other generated keys"/><box-body-nopad>
+            <label type="p" style="q-pa-md m-muted q-mb-none" text="Kept by the server, not by the keyring: each is replaced by hand (moqui operator secret put), and what that breaks is in the key inventory (docs/security/Attack-Surface-Data.md)."/>
+            <form-list name="GeneratedList" list="generatedList" skip-form="true" paginate="false">
+                <field name="name"><default-field title="Setting"><display/></default-field></field>
+            </form-list>
+        </box-body-nopad></container-box>
+        <container-box><box-header title="Credentials issued elsewhere"/><box-body-nopad>
+            <label type="p" style="q-pa-md m-muted q-mb-none" text="Changed at the provider that issued each, then here. After a breach, change every one that is set."/>
+            <form-list name="ExternalList" list="externalList" skip-form="true" paginate="false">
+                <field name="name"><default-field title="Setting"><display/></default-field></field>
+            </form-list>
+        </box-body-nopad></container-box>
+    </widgets>
+</screen>
