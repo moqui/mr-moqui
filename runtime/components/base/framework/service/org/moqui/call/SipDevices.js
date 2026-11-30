@@ -275,8 +275,9 @@ function deviceAuth(p) {
   const device = blank(p.username) ? null : one(DEVICE, { username: String(p.username) })
   if (!device || device.statusId !== 'SdsActive') return {}
   const account = one('moqui.security.UserAccount', { userId: device.userId })
-  // the lock, a disable for good and the end date as the sign-in gate reads them (Sealed-Secrets §3.6)
-  if (!account || !ec.user.accountMaySignIn(account.username)) return {}
+  // the lock, a disable for good and the end date as the sign-in gate reads them (Sealed-Secrets §3.6); the phone has its
+  // own digest credential, so a password change the account owes, or a display account, does not stop it
+  if (!account || !ec.user.accountOpen(account.username)) return {}
   const verifierList = []
   for (const v of rows(VERIFIER, { sipDeviceId: device.sipDeviceId, realm: String(p.realm || device.realm || '') })) {
     try {

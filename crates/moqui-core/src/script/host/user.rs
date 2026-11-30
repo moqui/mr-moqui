@@ -83,6 +83,7 @@ pub(super) static USER: HostClass = HostClass {
         ),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
         method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
+        method!("ec.user", "accountOpen", [Text], None, account_open),
         method!("ec.user", "takeFactorCode", [Text, OptValue], None, take_factor_code),
         method!(
             "ec.user",
@@ -623,6 +624,15 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// and must read the lock and the end date the core's way (Sealed-Secrets §3.6).
 fn account_may_sign_in(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::account_may_sign_in(call.text_or_empty(0).trim())
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.accountOpen(username)`: whether the account is open now (not disabled for good, not in a lock window, not
+/// past its end date), changing nothing ([`crate::user::account_open`]); for a device that signs in with its own
+/// credential (a SIP phone), which a pending password change or a display account do not stop.
+fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::account_open(call.text_or_empty(0).trim())
         .map(Ret::from)
         .map_err(|err| user_error(&err))
 }

@@ -937,6 +937,8 @@ interface MoquiUserFacade {
     countFailedLogin(userId: string): void;
     /** Whether the account of username may sign in now, read as the sign-in gate reads it (not disabled for good, not in a lock window, not past its end date, not a display account, no password change owed); changes nothing. For a protocol that checks its own credential. */
     accountMaySignIn(username: string): boolean;
+    /** Whether the account of username is open now: not disabled for good, not in a lock window, not past its end date; changes nothing. For a device with its own credential (a SIP phone), which a pending password change, an expired password or a display account does not stop. */
+    accountOpen(username: string): boolean;
     /** Take a factor's code once: a single-use code (no step) only while it has not ended, an authenticator code only for a step after the last one taken. One conditional update in the caller's transaction, so of two right submissions of one code only one takes it; a caller that rolls back gives the code back. True when this call took it. */
     takeFactorCode(factorId: string, step?: number | string | null): boolean;
     /** The step an authenticator code of the secret is valid for now (one step either side) when it is after afterStep, the last step a code of the factor was taken for: a code works once. Null when the code is not valid now or its step was taken. */
