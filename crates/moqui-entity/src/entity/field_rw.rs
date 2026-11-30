@@ -490,6 +490,27 @@ fn encrypted_fields(entity: &EntityDefinition) -> Vec<EncryptedField<'_>> {
     }
 }
 
+/// The names a find of `entity` must read beside `selected` so each encrypted field selected can be decrypted: the
+/// primary key its `v2` value is bound to (plans/Sealed-Secrets.md §3.2). Empty when `selected` is empty (every field)
+/// or names no encrypted field.
+pub(super) fn key_names_for(entity: &EntityDefinition, selected: &[String]) -> Vec<String> {
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for field in encrypted_fields(entity) {
+        if !selected.iter().any(|name| name == field.name) {
+            continue;
+        }
+        for name in field.pk_names {
+            if !selected.iter().any(|held| held == name) && !out.iter().any(|held| held == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
 fn has_encrypted(entity: &EntityDefinition) -> bool {
     entity.fields.iter().any(|field| field.encrypt)
 }

@@ -266,6 +266,60 @@ fn stored_secret(facade: &EntityFacade, id: &str) -> String {
     rows[0].columns[0].1.as_str().unwrap().to_string()
 }
 
+/// A find that selects only an encrypted field reads the primary key its v2 value is bound to as well, decrypts, and
+/// leaves the key out of the row; so does a view whose member's key is the field it is joined on (§4 S1, a partial
+/// select and a view alias of an encrypted field decrypt).
+#[test]
+fn a_partial_select_and_a_view_alias_of_an_encrypted_field_decrypt() {
+    let facade = secret_facade();
+    assert!(stored_secret(&facade, "F1").starts_with("v2:"));
+    let partial = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .select_field("secretText")
+        .list()
+        .unwrap();
+    let texts: Vec<Option<&str>> = partial
+        .iter()
+        .map(|row| row.get("secretText").and_then(Value::as_str))
+        .collect();
+    assert_eq!(texts.len(), 2);
+    assert!(
+        texts.contains(&Some("secret one")) && texts.contains(&Some("secret two")),
+        "{texts:?}"
+    );
+    assert!(partial.iter().all(|row| row.get("fooId").is_none()));
+
+    let view = facade
+        .find("moqui.test.FooAndSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F2"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(view.get("secretText").and_then(Value::as_str), Some("secret two"));
+    let view_partial = facade
+        .find("moqui.test.FooAndSecret")
+        .unwrap()
+        .eq("fooText", Value::string("text of F1"))
+        .select_field("secretText")
+        .list()
+        .unwrap();
+    assert_eq!(view_partial.len(), 1);
+    let row = view_partial.get(0).unwrap();
+    assert_eq!(row.get("secretText").and_then(Value::as_str), Some("secret one"));
+    assert!(row.get("fooId").is_none());
+
+    let err = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .select_field("secretText")
+        .distinct(true)
+        .list()
+        .unwrap_err();
+    assert!(err.message().contains("cannot read an encrypted field"), "{err}");
+}
+
 /// A v2 value copied by a writer of the database into another row does not open there: the read gives the failed
 /// placeholder, which a write refuses (§4 S1, a swapped ciphertext fails).
 #[test]

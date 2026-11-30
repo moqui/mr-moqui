@@ -156,7 +156,7 @@ Fields that hold a bank or tax identifier or a token and are neither encrypted n
 
 ### Where a decrypted value goes
 
-The entity facade decrypts at each row read and encrypts at each write (`crates/moqui-entity/src/entity/field_rw.rs`). A view reads an encrypted alias with its member's primary key, through an alias of it or of the field it is joined on (`FieldAlias::encrypt_key`). An `EntityValue` in memory holds plaintext.
+The entity facade decrypts at each row read and encrypts at each write (`crates/moqui-entity/src/entity/field_rw.rs`). A find that selects an encrypted field and not its primary key reads the key as well and drops it after the decrypt; a view reads its member's key through an alias of it or of the field it is joined on (`FieldAlias::encrypt_key`), and a distinct or aggregate find of an encrypted field is refused. An `EntityValue` in memory holds plaintext.
 
 | Place | Form |
 | --- | --- |

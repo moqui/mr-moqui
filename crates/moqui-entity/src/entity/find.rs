@@ -823,6 +823,7 @@ impl EntityFind {
             self.facade,
             self.entity_name,
             plan.columns,
+            plan.hidden,
             StreamTx {
                 tx: plan.tx,
                 token,
@@ -933,6 +934,21 @@ impl EntityFind {
                     })
                     .cloned()
                     .collect();
+                // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
+                // drops again after the decrypt (plans/Sealed-Secrets.md §3.2). A distinct or aggregate find would
+                // count rows apart by that key, so it cannot read an encrypted field.
+                let hidden = if count_only {
+                    Vec::new()
+                } else {
+                    field_rw::key_names_for(entity, &select_fields)
+                };
+                if !hidden.is_empty() && (self.distinct || having.is_some() || has_aggregate(entity)) {
+                    return Err(Error::new(format!(
+                        "a distinct or aggregate find of {} cannot read an encrypted field (plans/Sealed-Secrets.md §3.2)",
+                        entity.full_name
+                    )));
+                }
+                let select_fields: Vec<String> = select_fields.into_iter().chain(hidden.iter().cloned()).collect();
                 let options = SelectOptions {
                     distinct: self.distinct,
                     lock: self.lock,
@@ -999,6 +1015,7 @@ impl EntityFind {
                         sql: statement.sql,
                         params: statement.params,
                         columns: Arc::clone(&shape.columns),
+                        hidden: Vec::new(),
                         tx: tx.clone(),
                     });
                 } else {
@@ -1020,6 +1037,7 @@ impl EntityFind {
                     sql: statement.sql,
                     params: statement.params,
                     columns: columns.into(),
+                    hidden,
                     tx: tx.clone(),
                 })
             })
@@ -1032,7 +1050,7 @@ impl EntityFind {
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
-                let adjusted = field_rw::decrypt_stored(&facade, entity, mapped)?;
+                let adjusted = drop_hidden(field_rw::decrypt_stored(&facade, entity, mapped)?, &plan.hidden);
                 values.push(EntityValue::from_fields(Arc::clone(&name), adjusted));
             }
             Ok(values)
@@ -1205,7 +1223,22 @@ struct ReadPlan {
     params: Vec<Value>,
     /// Field name and Java type of each column, shared by the finds of an entity that read every field.
     columns: Arc<[(Arc<str>, String)]>,
+    /// Columns read only to decrypt an encrypted field selected (its primary key), dropped from each row after.
+    hidden: Vec<String>,
     tx: TransactionManager,
+}
+
+/// `values` without the columns a find read only to decrypt ([`ReadPlan::hidden`]).
+fn drop_hidden(mut values: super::value::FieldMap, hidden: &[String]) -> super::value::FieldMap {
+    for name in hidden {
+        values.remove(name.as_str());
+    }
+    values
+}
+
+/// Whether a view has an aggregate alias, whose find groups by every other column it reads.
+fn has_aggregate(entity: &moqui_db::model::EntityDefinition) -> bool {
+    entity.is_view && entity.aliases.iter().any(moqui_db::model::FieldAlias::aggregates)
 }
 
 /// Java's `EntityListIterator`: a cursor over a find's rows, read from the database as it moves. `next_value` moves
@@ -1223,6 +1256,8 @@ pub struct EntityListIterator {
     facade: EntityFacade,
     entity_name: String,
     columns: Arc<[(Arc<str>, String)]>,
+    /// See [`ReadPlan::hidden`].
+    hidden: Vec<String>,
     tx: Option<StreamTx>,
     open: bool,
     /// In memory: every row.
@@ -1246,6 +1281,7 @@ impl EntityListIterator {
         facade: EntityFacade,
         entity_name: String,
         columns: Arc<[(Arc<str>, String)]>,
+        hidden: Vec<String>,
         tx: StreamTx,
         scrollable: bool,
     ) -> Self {
@@ -1254,6 +1290,7 @@ impl EntityListIterator {
             facade,
             entity_name,
             columns,
+            hidden,
             tx: Some(tx),
             open: true,
             memory: None,
@@ -1279,6 +1316,7 @@ impl EntityListIterator {
             facade,
             entity_name,
             columns: Arc::new([]),
+            hidden: Vec::new(),
             tx: None,
             open: false,
             memory: Some(list.into_values()),
@@ -1548,6 +1586,7 @@ impl EntityListIterator {
                 let adjusted = facade.with_entity(&self.entity_name, |entity, _, _| {
                     field_rw::after_read(&hook, entity, mapped)
                 })?;
+                let adjusted = drop_hidden(adjusted, &self.hidden);
                 Ok(Some(EntityValue::from_fields(
                     Arc::from(self.entity_name.as_str()),
                     adjusted,
