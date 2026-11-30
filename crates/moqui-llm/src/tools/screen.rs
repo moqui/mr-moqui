@@ -14,12 +14,14 @@
 
 //! The `screen` tool (plans/archive/LLM-A2A-Assist.md 7.3, 7.4, 7.7): the apps as the user, through the run's screen session
 //! ([`crate::screen`]). One call runs its steps in order, `go`, `set`, `find`, `do` and `key`, and a failed step
-//! stops the rest; with none it looks again. The answer is the screen as text, `--- ok` or `--- error <why>` last, with
-//! a `did you mean:` clause for a name that finds no element.
+//! stops the rest; with none it looks again. A filter in one call (`set` and `do` Find) whose set named a field out of
+//! reach before the list's find was open runs again with the find open. The answer is the screen as text, `--- ok` or
+//! `--- error <why>` last, with a `did you mean:` clause for a name that finds no element.
 //!
 //! Every render of the session is fenced and its writes are held. A press that writes becomes an approval
 //! ([`crate::approval`], plan 4.8): the precheck (the agent's policy lets it write, its role group permits the
-//! transition, the user may run it, since the gate holds a write before the transition's own check), the snapshot
+//! transition, the user may run it, since the gate holds a write before the transition's own check, and a press of an
+//! edit form that changed none of its filled fields is said back once instead of proposed), the snapshot
 //! (the changed fields, current against proposed, titled from the tui labels), the `AgentApproval` row bound to the
 //! held request's canonical hash, and a pause. The call resumes with the decision: approved, the screen is rendered
 //! again and compared with the originals (a change meanwhile is a conflict), and the exact request is sent again
@@ -62,7 +64,7 @@ impl Default for ScreenTool {
                 Property::optional("do", "string", "A button, link, list row or menu to press"),
                 Property::optional("key", "string", "Keys (Enter, F10) when no element fits"),
                 Property::optional("elements", "boolean", "Add the list of elements"),
-                Property::optional("rows", "integer", "Rows, 30 default, 100 max"),
+                Property::optional("rows", "integer", "Screen rows, 30 default, 100 max"),
             ]),
             Classification::Read,
         )
@@ -134,11 +136,70 @@ impl AgentTool for ScreenTool {
             Ok(answer) => answer,
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
+        // a filter in one call (`set` its find fields, `do` Find): the set ran before the list's find was open and
+        // named a field out of reach, so the find opens first and the set and the press run again, the description's
+        // steps (do Find, set its fields, do Find)
+        if refused.is_none() && !answer.ok && filters_before_its_find(&command, &answer.text) {
+            let open = ScreenCommand {
+                agent_id: command.agent_id.clone(),
+                run_id: command.run_id.clone(),
+                press: command.press.clone(),
+                rows: command.rows,
+                ..ScreenCommand::default()
+            };
+            let opened = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &open);
+            if let Some(opened) = opened.ok().filter(|opened| opened.ok && opened.held.is_none()) {
+                let again = ScreenCommand {
+                    go: None,
+                    ..command.clone()
+                };
+                let retried = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &again);
+                let mut events = std::mem::take(&mut answer.follow);
+                events.extend(opened.follow.iter().cloned());
+                // the session now has the find open: an answer that is not the retried one is the opened one, with why
+                answer = match retried {
+                    Ok(mut retried) if retried.held.is_none() => {
+                        events.append(&mut retried.follow);
+                        retried
+                    }
+                    // the find's values set and its press held: the session stands where the retried answer says
+                    Ok(mut retried) => {
+                        events.append(&mut retried.follow);
+                        ScreenAnswer {
+                            ok: false,
+                            text: replace_outcome(
+                                &opened.text,
+                                "--- error the find opened, and pressing Find would write, so nothing ran",
+                            ),
+                            state: retried.state,
+                            ..opened
+                        }
+                    }
+                    // the screen session failed: no answer says where it stands, so the opened one's state is kept
+                    Err(error) => ScreenAnswer {
+                        ok: false,
+                        text: replace_outcome(
+                            &opened.text,
+                            &format!("--- error the find opened, and then the screen session failed: {error}"),
+                        ),
+                        ..opened
+                    },
+                };
+                answer.follow = events;
+            }
+        }
         if let Some(problem) = refused {
             answer.ok = false;
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
         }
         let conversation_id = handle.conversation_id.clone();
+        // the unchanged press said back last, read before this answer's state takes its place; `None` when it could
+        // not be read, and then the press goes on to its approval
+        let said_unchanged = if answer.held.as_ref().is_some_and(unchanged_candidate) {
+            said_unchanged(&factory, &conversation_id)
+        } else {
+            Some(None)
+        };
         keep_state(ctx, &factory, &conversation_id, &answer.state);
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
@@ -148,7 +209,7 @@ impl AgentTool for ScreenTool {
             emit_follow(ctx, &answer.follow, stamp.as_ref());
         }
         match answer.held.take() {
-            Some(write) => held_write(ctx, &factory, &answer, &write),
+            Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged),
             None => ToolOutcome::Done(ToolResult {
                 text: answer.text.clone(),
                 data: Some(json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters})),
@@ -183,13 +244,19 @@ impl AgentTool for ScreenTool {
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a
-/// call with no run only for its own user. A state with no path (a write run with no session) is not kept.
-fn keep_state(ctx: &TurnContext<'_>, factory: &ExecutionContextFactory, conversation_id: &str, state: &ScreenState) {
+/// call with no run only for its own user. A state with no path (a write run with no session) is not kept. Answers
+/// whether it was stored.
+fn keep_state(
+    ctx: &TurnContext<'_>,
+    factory: &ExecutionContextFactory,
+    conversation_id: &str,
+    state: &ScreenState,
+) -> bool {
     if state.path.is_empty() {
-        return;
+        return false;
     }
     let Some(facade) = factory.entity() else {
-        return;
+        return false;
     };
     let writer = match ctx.run {
         Some(run) => StateWriter::Run {
@@ -198,8 +265,12 @@ fn keep_state(ctx: &TurnContext<'_>, factory: &ExecutionContextFactory, conversa
         },
         None => StateWriter::Owner(&ctx.user.user_id),
     };
-    if let Err(error) = screen::store_state(&facade, conversation_id, writer, state) {
-        tracing::error!("the screen state of conversation {conversation_id} was not kept: {error}");
+    match screen::store_state(&facade, conversation_id, writer, state) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!("the screen state of conversation {conversation_id} was not kept: {error}");
+            false
+        }
     }
 }
 
@@ -229,6 +300,7 @@ fn held_write(
     factory: &ExecutionContextFactory,
     answer: &ScreenAnswer,
     write: &PendingWrite,
+    said_unchanged: Option<Option<String>>,
 ) -> ToolOutcome {
     let transition = write.transition().to_string();
     let location = write.held["screenLocation"].as_str().unwrap_or_default().to_string();
@@ -267,6 +339,26 @@ fn held_write(
             )
         }
     }
+    // a press of a record's edit form that shows no change would save the record as it was, and ask the user to
+    // approve nothing: said once, so the agent sets what it means to change; the same press again goes on. The mark is
+    // kept with the conversation's screen state, so another node or a rebuilt session reads it. It fails open: a mark
+    // that could not be read or stored is no say-back, or a save as it is would never reach its approval
+    let caller = ctx
+        .run
+        .map_or_else(|| ctx.user.user_id.clone(), |run| run.run_id.clone());
+    if let Some(key) = said_unchanged.and_then(|earlier| say_back_unchanged(write, &caller, earlier.as_deref())) {
+        let conversation_id = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone());
+        let stored = conversation_id.is_some_and(|conversation_id| {
+            let state = ScreenState {
+                said_unchanged: Some(key),
+                ..answer.state.clone()
+            };
+            keep_state(ctx, factory, &conversation_id, &state)
+        });
+        if stored {
+            return refused(answer, &unchanged(&transition, &write.prefilled));
+        }
+    }
     let request = approval_request(answer, write);
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
@@ -283,6 +375,69 @@ fn held_write(
             }
         }
     }
+}
+
+/// Whether a held write could be an unchanged press of a record's edit form: a form that came filled, an update
+/// transition by its name (`update…`, `store…`, `edit…`; an action such as a test or a send is never one), no change
+/// the session saw, and no password field changed (the session flags one, never shows it).
+fn unchanged_candidate(write: &PendingWrite) -> bool {
+    let transition = write.transition().to_ascii_lowercase();
+    write.changes.is_empty()
+        && !write.hidden_changes
+        && !write.prefilled.is_empty()
+        && ["update", "store", "edit"]
+            .iter()
+            .any(|verb| transition.starts_with(verb))
+}
+
+/// The key of an unchanged press: the caller (a run, else a user), the transition, the form it posted and the screen's
+/// parameters (the record). Not the request's hash, which a time default or a rebuilt session changes.
+fn unchanged_key(caller: &str, write: &PendingWrite) -> String {
+    let location = write.held["screenLocation"].as_str().unwrap_or_default();
+    let parameters: Vec<String> = write
+        .parameters
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    format!(
+        "{caller} {location}#{} {} {}",
+        write.transition(),
+        write.form,
+        parameters.join("&")
+    )
+}
+
+/// The key to say an unchanged press back with, or `None` to go on: not a candidate, or the same press said back
+/// last (`said_unchanged`, the conversation's mark).
+fn say_back_unchanged(write: &PendingWrite, caller: &str, said_unchanged: Option<&str>) -> Option<String> {
+    if !unchanged_candidate(write) {
+        return None;
+    }
+    let key = unchanged_key(caller, write);
+    (said_unchanged != Some(key.as_str())).then_some(key)
+}
+
+/// The unchanged press the screen tool said back last in the conversation, from its kept screen state.
+fn said_unchanged(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<Option<String>> {
+    let facade = factory.entity()?;
+    match screen::load_state(&facade, conversation_id) {
+        Ok(state) => Some(state.and_then(|state| state.said_unchanged)),
+        Err(error) => {
+            tracing::error!("the screen state of conversation {conversation_id} could not be read: {error}");
+            None
+        }
+    }
+}
+
+/// Why a press of an edit form that shows no change proposed nothing, with the fields it could change.
+fn unchanged(transition: &str, prefilled: &[String]) -> String {
+    let shown: Vec<&str> = prefilled.iter().take(4).map(String::as_str).collect();
+    let more = if prefilled.len() > shown.len() { ", …" } else { "" };
+    format!(
+        "the form's fields show no change from what it came with ({}{more}), so {transition} was not proposed: set \
+         the fields to change in the same call as the press. To save the form as it is, press it again",
+        shown.join(", ")
+    )
 }
 
 /// Why a held write the user may not run saved nothing: what they turned off for agents in Assist settings, or what
@@ -485,6 +640,7 @@ fn refresh(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, write: 
         path: write.path.clone(),
         parameters: write.parameters.clone(),
         values: std::collections::BTreeMap::new(),
+        said_unchanged: None,
     }
     .url();
     let command = ScreenCommand {
@@ -539,7 +695,13 @@ fn command_of(args: &Json) -> Result<ScreenCommand, String> {
                 .as_u64()
                 .and_then(|rows| u16::try_from(rows).ok())
                 .filter(|rows| (10..=screen::MAX_ROWS).contains(rows))
-                .ok_or_else(|| format!("rows is a number from 10 to {}", screen::MAX_ROWS))?;
+                .ok_or_else(|| {
+                    format!(
+                        "rows is the screen's height, a number from 10 to {}; to read a list a few rows at a time, \
+                         call data with path, limit and offset",
+                        screen::MAX_ROWS
+                    )
+                })?;
             Some(rows)
         }
     };
@@ -621,6 +783,21 @@ fn open_spec(
     }
 }
 
+/// Whether a call that sets fields and presses Find failed on a field out of reach before the find was open: a find
+/// field of a list whose find is closed, or a field the closed dialog of the same screen also has (a create form's
+/// Username beside the list's).
+fn filters_before_its_find(command: &ScreenCommand, text: &str) -> bool {
+    let presses_find = command
+        .press
+        .as_deref()
+        .is_some_and(|press| press.trim().eq_ignore_ascii_case("find"));
+    let why = text.rsplit_once("\n--- error ").map_or("", |(_, why)| why);
+    presses_find
+        && !command.set.is_empty()
+        && command.key.is_none()
+        && (why.contains(" is a find field of the list ") || why.contains(" is a field of the dialog "))
+}
+
 /// `text` with its last line, the outcome, replaced by `outcome`.
 fn replace_outcome(text: &str, outcome: &str) -> String {
     let kept = match text.rsplit_once("\n--- ") {
@@ -679,6 +856,114 @@ mod tests {
         assert!(command_of(&json!({"rows": 500})).is_err());
         assert!(command_of(&json!({"set": ["Name", "Ann"]})).is_err());
         assert_eq!(command_of(&json!({})).unwrap(), ScreenCommand::default());
+    }
+
+    /// A filter in one call (set and do Find) that failed on a field out of reach is run again with the find open; any
+    /// other failure, or a call that does not press Find, is answered as it is.
+    #[test]
+    fn a_filter_in_one_call_runs_again_with_its_find_open() {
+        let filter = command_of(&json!({"set": {"Username": "john"}, "do": "Find"})).unwrap();
+        let dialog =
+            "path /a\n--- error Username is a field of the dialog \"Create User Account\", which is closed; open \
+                      it first with do \"Create User Account\", then set it";
+        let find = "path /a\n--- error Username is a find field of the list UserList; do Find to open its find, set \
+                    it, then do Find to filter";
+        assert!(filters_before_its_find(&filter, dialog));
+        assert!(filters_before_its_find(&filter, find));
+        assert!(!filters_before_its_find(
+            &filter,
+            "path /a\n--- error no element named \"Username\"; see elements"
+        ));
+        let save = command_of(&json!({"set": {"Username": "john"}, "do": "Save"})).unwrap();
+        assert!(!filters_before_its_find(&save, dialog));
+        let open_only = command_of(&json!({"do": "Find"})).unwrap();
+        assert!(!filters_before_its_find(&open_only, find));
+    }
+
+    /// An unchanged press of a record's edit form is said back once, keyed by caller, transition and form (not the
+    /// request's hash, with the record's parameters), and goes on the second time; a changed password, an action
+    /// transition, a form that came empty or a change the session saw goes on at once.
+    #[test]
+    fn an_unchanged_edit_form_press_is_said_back_once() {
+        let write = PendingWrite {
+            held: json!({"transition": "updateUserGroup", "screenLocation": "component://tools/screen/G.xml"}),
+            args_hash: "h1".to_string(),
+            form: "UserGroupForm".to_string(),
+            prefilled: vec!["Description".to_string()],
+            parameters: std::collections::BTreeMap::from([("userGroupId".to_string(), "G1".to_string())]),
+            ..PendingWrite::default()
+        };
+        let key = say_back_unchanged(&write, "run-1", None).expect("said back the first time");
+        assert_eq!(
+            key,
+            "run-1 component://tools/screen/G.xml#updateUserGroup UserGroupForm userGroupId=G1"
+        );
+        let other_record = PendingWrite {
+            parameters: std::collections::BTreeMap::from([("userGroupId".to_string(), "G2".to_string())]),
+            ..write.clone()
+        };
+        assert!(
+            say_back_unchanged(&other_record, "run-1", Some(&key)).is_some(),
+            "another record's press is its own"
+        );
+        assert_eq!(
+            say_back_unchanged(&write, "run-1", Some(&key)),
+            None,
+            "pressed again: it goes on"
+        );
+        let rehashed = PendingWrite {
+            args_hash: "h2".to_string(),
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&rehashed, "run-1", Some(&key)),
+            None,
+            "a new hash is the same press"
+        );
+        assert!(
+            say_back_unchanged(&write, "run-2", Some(&key)).is_some(),
+            "another run's press is its own"
+        );
+        let secret = PendingWrite {
+            hidden_changes: true,
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&secret, "run-1", None),
+            None,
+            "a changed password goes on"
+        );
+        let action = PendingWrite {
+            held: json!({"transition": "testAccount", "screenLocation": "component://x/A.xml"}),
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&action, "run-1", None),
+            None,
+            "an action is not an edit"
+        );
+        let empty = PendingWrite {
+            prefilled: Vec::new(),
+            ..write.clone()
+        };
+        assert_eq!(say_back_unchanged(&empty, "run-1", None), None);
+        let changed = PendingWrite {
+            changes: vec![crate::screen::FieldChange::default()],
+            ..write.clone()
+        };
+        assert_eq!(say_back_unchanged(&changed, "run-1", None), None);
+        let fields: Vec<String> = ["Description", "IPs allowed", "A", "B", "C"]
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+        let why = unchanged("updateUserGroup", &fields);
+        assert!(
+            why.starts_with(
+                "the form's fields show no change from what it came with (Description, IPs allowed, A, B, …), so \
+                 updateUserGroup was not proposed: set the fields to change in the same call as the press"
+            ),
+            "{why}"
+        );
     }
 
     #[test]

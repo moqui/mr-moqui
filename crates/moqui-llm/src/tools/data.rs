@@ -243,11 +243,13 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
     let mut resolved = BTreeMap::new();
     let week = jiff::civil::Weekday::Monday;
     let mut spans: Vec<(String, String)> = Vec::new();
-    let mut date = |field: &str, text: &str, end: bool| -> String {
+    // `end` the side of the comparison; `by_name` lets an end field's name (thruDate) make a value its end of day as
+    // well, which a range's own bound never does: a from bound on thruDate is the start of its day
+    let mut date = |field: &str, text: &str, end: bool, by_name: bool| -> String {
         if !dates::is_date_name(field) {
             return text.to_string();
         }
-        match dates::resolve(text, now, week, end || dates::is_end_name(field)) {
+        match dates::resolve(text, now, week, end || (by_name && dates::is_end_name(field))) {
             Some(value) => {
                 resolved.insert(field.to_string(), value.clone());
                 value
@@ -256,13 +258,30 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
         }
     };
     for (field, value) in filters {
+        // a find parameter's name as the key (`fromDate_from`, `fromDate_thru`) is a bound of its field's range, not a
+        // field of its own that the list would leave out. Its date phrase is judged and shown by the key, which names a
+        // bound whatever its field is called (`validFrom_from`). A null or empty bound is no bound: as a field of its
+        // own it became `fromDate_from_op=empty`, a parameter no list reads, so it filtered nothing then either
+        if let Some((base, end)) = range_bound_key(field).filter(|_| !matches!(value, Json::Object(_) | Json::Array(_)))
+        {
+            let text = plain(value);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let bound = date(field, text.trim(), end, false);
+            tests.push((
+                base.to_string(),
+                if end { Test::Thru(bound) } else { Test::From(bound) },
+            ));
+            continue;
+        }
         let test = match value {
             Json::Null => Test::Empty,
             Json::Array(items) => Test::In(items.iter().map(plain).collect()),
             Json::Object(range) => {
                 for (key, end) in [("from", false), ("thru", true)] {
                     if let Some(bound) = range.get(key) {
-                        let bound = date(field, &plain(bound), end);
+                        let bound = date(field, &plain(bound), end, false);
                         tests.push((field.clone(), if end { Test::Thru(bound) } else { Test::From(bound) }));
                     }
                 }
@@ -272,15 +291,15 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
                 let text = plain(other);
                 let text = text.trim();
                 if let Some(rest) = text.strip_prefix(">=") {
-                    Test::From(date(field, rest.trim(), false))
+                    Test::From(date(field, rest.trim(), false, true))
                 } else if let Some(rest) = text.strip_prefix("<=") {
-                    Test::Thru(date(field, rest.trim(), true))
+                    Test::Thru(date(field, rest.trim(), true, true))
                 } else if let Some(rest) = text.strip_prefix("!=") {
-                    Test::Not(date(field, rest.trim(), false))
+                    Test::Not(date(field, rest.trim(), false, true))
                 } else if let Some(rest) = text.strip_prefix('>') {
-                    Test::After(date(field, rest.trim(), true))
+                    Test::After(date(field, rest.trim(), true, true))
                 } else if let Some(rest) = text.strip_prefix('<') {
-                    Test::Before(date(field, rest.trim(), false))
+                    Test::Before(date(field, rest.trim(), false, true))
                 } else if text.len() > 1 && text.starts_with('%') && text.ends_with('%') {
                     Test::Contains(text.trim_matches('%').to_string())
                 } else if let Some(begins) = text
@@ -297,7 +316,7 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
                     tests.push((field.clone(), Test::From(from)));
                     Test::Thru(thru)
                 } else {
-                    Test::Equals(date(field, text, false))
+                    Test::Equals(date(field, text, false, true))
                 }
             }
         };
@@ -305,6 +324,17 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
     }
     resolved.extend(spans);
     (tests, resolved)
+}
+
+/// The field and whether it is the end, for a key that is a range bound's find parameter: `fromDate_from` is
+/// (`fromDate`, false), `fromDate_thru` (`fromDate`, true).
+fn range_bound_key(key: &str) -> Option<(&str, bool)> {
+    let (base, end) = if let Some(base) = key.strip_suffix("_from") {
+        (base, false)
+    } else {
+        (key.strip_suffix("_thru")?, true)
+    };
+    (!base.is_empty() && !base.ends_with('_')).then_some((base, end))
 }
 
 fn plain(value: &Json) -> String {
@@ -1169,6 +1199,55 @@ mod tests {
             resolved.get("fromDate").map(String::as_str),
             Some("2026-10-14 14:30 thru 2026-10-21 14:30")
         );
+    }
+
+    /// A key that is a find parameter's name for a range bound (`fromDate_from`, as a screen's URL has it) bounds its
+    /// field, as `{"from": …}` and `{"thru": …}` do.
+    #[test]
+    fn a_range_bound_key_bounds_its_field() {
+        let now: Zoned = "2026-10-21T14:30:00[UTC]".parse().unwrap();
+        let filters = json!({"fromDate_from": "2026-10-14", "fromDate_thru": "2026-10-21",
+            "entryDate_from": "2026-10-01 08:00", "initialRequest": "/x/%"});
+        let (tests, _) = tests_of(filters.as_object().unwrap(), &now);
+        let parameters = find_parameters(&tests);
+        let has = |key: &str, value: &str| parameters.iter().any(|(k, v)| k == key && v == value);
+        assert!(
+            has("fromDate_from", "2026-10-14") && has("fromDate_thru", "2026-10-21"),
+            "{parameters:?}"
+        );
+        assert!(has("entryDate_from", "2026-10-01 08:00"), "{parameters:?}");
+        assert!(
+            !parameters
+                .iter()
+                .any(|(key, _)| key.starts_with("fromDate_from_") || key.starts_with("fromDate_thru_")),
+            "{parameters:?}"
+        );
+        // a phrase on a bound of a field whose name is no date name resolves by the key
+        let phrase = json!({"validFrom_from": "yesterday", "validFrom_thru": null});
+        let (tests, resolved) = tests_of(phrase.as_object().unwrap(), &now);
+        let parameters = find_parameters(&tests);
+        assert_eq!(
+            parameters,
+            [("validFrom_from".to_string(), "2026-10-20 00:00".to_string())]
+        );
+        assert_eq!(
+            resolved.get("validFrom_from").map(String::as_str),
+            Some("2026-10-20 00:00")
+        );
+        // a lower bound on an end field is the start of its day, as a key or in the object form
+        let lower = json!({"thruDate_from": "yesterday", "endDate": {"from": "yesterday", "thru": "yesterday"}});
+        let (tests, _) = tests_of(lower.as_object().unwrap(), &now);
+        let parameters = find_parameters(&tests);
+        let has = |key: &str, value: &str| parameters.iter().any(|(k, v)| k == key && v == value);
+        assert!(has("thruDate_from", "2026-10-20 00:00"), "{parameters:?}");
+        assert!(
+            has("endDate_from", "2026-10-20 00:00") && has("endDate_thru", "2026-10-20 23:59:59"),
+            "{parameters:?}"
+        );
+        assert_eq!(range_bound_key("fromDate_from"), Some(("fromDate", false)));
+        assert_eq!(range_bound_key("fromDate_thru"), Some(("fromDate", true)));
+        assert_eq!(range_bound_key("_from"), None);
+        assert_eq!(range_bound_key("fromDate"), None);
     }
 
     #[test]

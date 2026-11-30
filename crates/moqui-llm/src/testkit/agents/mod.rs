@@ -647,6 +647,7 @@ impl TaskJob<'_> {
                 path,
                 parameters,
                 values: BTreeMap::new(),
+                said_unchanged: None,
             };
             crate::screen::store_state(self.facade, &id, crate::screen::StateWriter::Owner(user_id), &state)?;
         }

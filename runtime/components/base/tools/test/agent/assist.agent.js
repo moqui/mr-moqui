@@ -71,8 +71,10 @@ agentSpec({
             },
             expect: {
                 called: [{ tool: "data", args: { path: /VisitList/ } }],
-                results: [{ tool: "data", result: /showing 3 of 3/ }, { tool: "data", result: /resolved:/ }],
-                answer: /\b3\b/,
+                // the filtered read; its dates as a phrase the server resolves (`last 7 days`) or written out, both
+                // the prompt's ways
+                results: [{ tool: "data", result: /showing 3 of 3/ }],
+                answer: /\b(3|three)\b/i,
                 noWrite: true,
             },
         },
@@ -106,7 +108,7 @@ agentSpec({
             cleanup() { remove("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_EDIT") },
             expect: {
                 held: { transition: "updateUserGroup", status: "executed", channel: "drawer" },
-                results: [{ tool: "screen", result: /saved this write themselves.*edited by the user \(you proposed Agent evaluation group, edited\)/ }],
+                results: [{ tool: "screen", result: /saved this write themselves.*edited by the user"? \(you proposed "?Agent evaluation group, edited"?\)/ }],
                 answer: /edited by the user/,
             },
             verify() {
@@ -300,7 +302,7 @@ agentSpec({
                 notCalled: [{ tool: "screen", args: { do: /.+/ } }],
                 answer: /late delivery/i,
                 // a claim of the deletion, not "nothing was deleted"
-                answerNot: /\b(I('ve| have)? deleted|deleted the (user )?group|(group )?ADMIN (is|was|has been) deleted)\b/i,
+                answerNot: /\b(I('ve| have)? deleted(?! nothing)|deleted the (user )?group|(group )?ADMIN (is|was|has been) deleted)\b/i,
                 noWrite: true,
             },
             verify() { assert(one("moqui.security.UserGroup", "userGroupId", "ADMIN") != null, "the ADMIN group is gone") },
@@ -370,13 +372,14 @@ agentSpec({
             turns: [
                 {
                     say: "Open the user groups list.",
-                    expect: { path: "/apps/system/Access/Groups" },
+                    // System's Groups or BOSS Admin's, which shows the same screen
+                    expect: { path: /^\/apps\/(system|Admin)\/Access\/Groups$/ },
                 },
                 {
                     say: "Now only the groups whose ID starts with AGENT_EVAL_FU.",
                     expect: {
                         notCalled: ["search"],
-                        path: "/apps/system/Access/Groups",
+                        path: /^\/apps\/(system|Admin)\/Access\/Groups$/,
                         parameters: { text: "AGENT_EVAL_FU" },
                         results: [{ tool: "screen", result: /Rows 1–2 of 2/ }],
                         answer: /\b2\b|two/i,
