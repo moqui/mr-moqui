@@ -1661,6 +1661,16 @@ kinds and generations only. A script's `System.getProperty` answers no name the 
 (connections, OAuth providers) keep their own encrypted rows. Code reads a secret by its handle
 (`ExecutionContextFactory::secret`, `conf_env::secret`), a value cleared when dropped.
 
+The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
+vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
+`bounce-tag` and `mcp-state`, each made at its first use. `moqui operator rotate PURPOSE` (or `all`, each purpose the
+database holds) adds a version, active at once: the one before only decrypts (an encryption key, until the rewrap job
+moves its values; machine access seals an item again at its next use) or only verifies for the purpose's lifetime (a
+signing key: 30 days for a session, a year for an email's view key), and `--emergency` makes it verify nothing from
+then on. Every member of a cluster reads a new version within 30 seconds. With no seal, these keys come from the conf
+as before (`session-config@cookie-key`, `entity-facade@crypt-pass`), and with a keyring those still verify or decrypt
+what was signed or written under them before it, while the purpose's first version does.
+
 `seal.json` names the newest generation of each keyring purpose, so a database whose key rows were dropped or put back
 to older ones is refused. A database that holds no key row and no encrypted value (a new one, or `./moq clean-dev`,
 which keeps the seal) has its keys made again, with a warning. One that lost its key rows but holds encrypted values is

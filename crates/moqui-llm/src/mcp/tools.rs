@@ -528,8 +528,8 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     if !meta.url_elicitation() && writes(ctx, listed, arguments) {
         return Err(missing_url_elicitation());
     }
-    let key = match state::key(ctx.factory) {
-        Ok(key) => key,
+    let key = match state::keys(ctx.factory) {
+        Ok(mut keys) => keys.swap_remove(0),
         Err(error) => {
             tracing::error!("an MCP write was refused: {error}");
             return Ok(Called::Now(tool_result(
@@ -1125,7 +1125,7 @@ fn retry(
     digest: &str,
     meta: &Meta,
 ) -> Result<Called, McpError> {
-    let key = state::key(ctx.factory).map_err(|error| {
+    let keys = state::keys(ctx.factory).map_err(|error| {
         tracing::error!("an MCP retry was refused: {error}");
         McpError::invalid_params("the requestState cannot be checked on this server")
     })?;
@@ -1135,7 +1135,7 @@ fn retry(
         digest,
         now: run::now_millis(),
     };
-    let claims = state::open(&key, text, &expect).map_err(|refused| {
+    let claims = state::open_any(&keys, text, &expect).map_err(|refused| {
         tracing::warn!("an MCP requestState of {} was refused: {refused:?}", ctx.user.user_id);
         McpError::invalid_params(refused.message())
     })?;
@@ -1170,7 +1170,7 @@ fn retry(
         }
         return Ok(Called::Wait(waiter(ctx, &claims.cid, &claims.aid, text, true)));
     }
-    resume(ctx, listed, arguments, &claims, text, digest, &key, meta)
+    resume(ctx, listed, arguments, &claims, text, digest, &keys[0], meta)
 }
 
 /// The decided call goes on: this node takes the run, and the tool reads the decision (an approved write runs once).

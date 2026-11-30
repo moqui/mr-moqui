@@ -1068,18 +1068,30 @@ fn ensure_instance_id(factory: &ExecutionContextFactory) -> Result<String, Error
     Ok(id)
 }
 
+/// What every member must share: its session keys and its cluster certificate. With a keyring (a seal), the session
+/// keys are the keyring's `session` versions, which members share when their seals hold one keyring (§3.4), so the
+/// fingerprint is the keyring's id; with none, the conf's `session-config@cookie-key`.
 fn configured_fingerprints() -> Result<Fingerprints, Error> {
-    let session_key = crate::context::conf_env::setting(crate::user::session::COOKIE_KEY);
-    if session_key.is_empty() || session_key.ends_with("CHANGEME") {
-        return Err(Error::new(
-            "the session cookie key (session-config cookie-key) is not configured",
-        ));
-    }
+    let session = match crate::seal::keyring::ring() {
+        Some(ring) => {
+            let keyring = ring.keeper.keyring()?;
+            sha256_hex(format!("moqui keyring {}", keyring.id).as_bytes())
+        }
+        None => {
+            let session_key = crate::context::conf_env::setting(crate::user::session::COOKIE_KEY);
+            if session_key.is_empty() || session_key.ends_with("CHANGEME") {
+                return Err(Error::new(
+                    "the session cookie key (session-config cookie-key) is not configured",
+                ));
+            }
+            sha256_hex(session_key.as_bytes())
+        }
+    };
     let cert_b64 = require_configured("cluster-member@tls-cert")?;
     let _key = require_configured("cluster-member@tls-key")?;
     let der = decode_der("cluster-member@tls-cert", &cert_b64)?;
     Ok(Fingerprints {
-        session: sha256_hex(session_key.as_bytes()),
+        session,
         cert: sha256_hex(&der),
     })
 }
@@ -1174,7 +1186,8 @@ fn reject_peer_mismatch(
         }
         if member.session_fp != fingerprints.session {
             return Err(Error::new(
-                "the session cookie key (session-config cookie-key) does not match a live cluster member",
+                "this member's keyring (seal.json, start it from the cluster's recovery bundle), or with no seal its \
+                 session cookie key (session-config cookie-key), does not match a live cluster member",
             ));
         }
         if member.cert_fp != fingerprints.cert {

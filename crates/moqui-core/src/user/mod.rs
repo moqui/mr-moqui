@@ -79,7 +79,6 @@ pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
     is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,
 };
-pub use session::derived_cookie_key;
 pub(crate) use session::Memory;
 pub use session::{
     bind, csrf_token, current_log_actor, current_user_id, current_username, end_request, end_user_sessions,
@@ -89,6 +88,7 @@ pub use session::{
     time_zone, verify_session_cookie, visit_id, visitor_id, HttpLogIdentity, SessionCookies, SessionGuard,
     SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
+pub use session::{derived_cookie_key, purpose_keys};
 pub use session::{login_key_id, login_key_kind};
 pub use visit::record_visit;
 

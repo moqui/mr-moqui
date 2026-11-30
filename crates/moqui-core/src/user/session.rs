@@ -501,12 +501,18 @@ pub(crate) fn start_deferred_visit() -> Result<(), Error> {
     }
 }
 
-/// `moqui.session={id}.{mac}; HttpOnly; SameSite=Lax; Path=/`, or over `https` `__Host-moqui.session=...` with
-/// `; Secure` ([`session_cookie_name`]); never a `Domain`.
+/// `moqui.session={id}.{generation}.{mac}; HttpOnly; SameSite=Lax; Path=/`, or over `https` `__Host-moqui.session=...`
+/// with `; Secure` ([`session_cookie_name`]); never a `Domain`. The generation names the keyring's `session` version
+/// that signed it (plans/Sealed-Secrets.md S2); with no keyring (no seal) the cookie is `{id}.{mac}` under the conf's
+/// cookie key, as before the keyring.
 pub fn format_session_cookie(session_id: &str, https: bool) -> Result<String, Error> {
-    let mac = sign_session(session_id)?;
+    let (generation, mac) = sign_session(session_id)?;
+    let value = match generation {
+        Some(generation) => format!("{session_id}.{generation}.{mac}"),
+        None => format!("{session_id}.{mac}"),
+    };
     Ok(format!(
-        "{}={session_id}.{mac}{}",
+        "{}={value}{}",
         session_cookie_name(https),
         cookie_flags(https, None)
     ))
@@ -520,15 +526,17 @@ pub fn format_visitor_cookie(visitor_id: &str, https: bool) -> String {
     )
 }
 
-/// Session id when the MAC matches. Malformed values and a bad MAC are `Ok(None)`.
+/// Session id when the MAC matches under the version the cookie names (none: the key from before the keyring, while
+/// the keyring's first `session` version verifies). Malformed values, a version that no longer verifies and a bad MAC
+/// are `Ok(None)`.
 pub fn verify_session_cookie(value: &str) -> Result<Option<String>, Error> {
-    let Some((id, tag_b64)) = split_session_cookie(value) else {
+    let Some((id, generation, tag_b64)) = split_session_cookie(value) else {
         return Ok(None);
     };
     let Ok(tag) = URL_SAFE_NO_PAD.decode(tag_b64) else {
         return Ok(None);
     };
-    if mac_matches(id, &tag)? {
+    if mac_matches(id, generation, &tag)? {
         Ok(Some(id.to_string()))
     } else {
         Ok(None)
@@ -3328,12 +3336,22 @@ fn cookie_flags(https: bool, max_age: Option<u64>) -> String {
     out
 }
 
-fn split_session_cookie(value: &str) -> Option<(&str, &str)> {
-    let (id, tag) = value.split_once('.')?;
-    if tag.contains('.') || !is_session_id(id) {
+/// A cookie's id, the generation of the key that signed it (none in a cookie from before the keyring) and its tag.
+fn split_session_cookie(value: &str) -> Option<(&str, Option<u64>, &str)> {
+    let (id, rest) = value.split_once('.')?;
+    if !is_session_id(id) {
         return None;
     }
-    Some((id, tag))
+    let (generation, tag) = match rest.split_once('.') {
+        Some((generation, tag)) => {
+            if tag.contains('.') || generation.is_empty() || !generation.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            (Some(generation.parse().ok()?), tag)
+        }
+        None => (None, rest),
+    };
+    Some((id, generation, tag))
 }
 
 fn is_session_id(id: &str) -> bool {
@@ -3343,25 +3361,39 @@ fn is_session_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn sign_session(id: &str) -> Result<String, Error> {
-    let key = cookie_key()?;
-    let mut mac = SessionMac::new_from_slice(&key)
-        .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
-    mac.update(id.as_bytes());
-    Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+/// The label of the session cookie's key under a keyring `session` version.
+const SESSION_LABEL: &str = "moqui session cookie v2";
+
+/// The session cookie's keys: the keyring's `session` versions, else the conf's cookie key ([`COOKIE_KEY`]), which
+/// also verifies a cookie from before the keyring.
+fn session_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
+    crate::seal::keyring::signing_keys(crate::seal::keyring::SESSION, SESSION_LABEL, cookie_key)
 }
 
-fn mac_matches(id: &str, tag: &[u8]) -> Result<bool, Error> {
-    let key = cookie_key()?;
-    let mut mac = SessionMac::new_from_slice(&key)
+/// A session id's tag under the signing key, and the generation it names.
+fn sign_session(id: &str) -> Result<(Option<u64>, String), Error> {
+    let keys = session_keys()?;
+    let mut mac = SessionMac::new_from_slice(keys.signing_key())
+        .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
+    mac.update(id.as_bytes());
+    Ok((keys.generation(), URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())))
+}
+
+fn mac_matches(id: &str, generation: Option<u64>, tag: &[u8]) -> Result<bool, Error> {
+    let keys = session_keys()?;
+    let Some(key) = keys.verifying_key(generation) else {
+        return Ok(false);
+    };
+    let mut mac = SessionMac::new_from_slice(key)
         .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
     mac.update(id.as_bytes());
     // verify_slice compares the tag in constant time.
     Ok(mac.verify_slice(tag).is_ok())
 }
 
-/// A key for another signature, derived from the session cookie key ([`COOKIE_KEY`]): HMAC-SHA256 of `label` under it, so a value signed
-/// with it is never a valid session tag (the MCP server's `requestState`, `moqui_llm::mcp::state`).
+/// A key for another signature, derived from the conf's session cookie key ([`COOKIE_KEY`]): HMAC-SHA256 of `label`
+/// under it, so a value signed with it is never a valid session tag. The key of a purpose with no keyring (no seal), and
+/// one that still verifies a value signed before the keyring ([`purpose_keys`]).
 ///
 /// # Errors
 ///
@@ -3372,6 +3404,20 @@ pub fn derived_cookie_key(label: &str) -> Result<Vec<u8>, Error> {
         .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
     mac.update(label.as_bytes());
     Ok(mac.finalize().into_bytes().to_vec())
+}
+
+/// The keys of a signing purpose of the keyring (plans/Sealed-Secrets.md S2: `pass-handle`, `email-view`,
+/// `server-grant`, `bounce-tag`, `mcp-state`) for `label`: signed under the active version, checked under each version
+/// that still verifies. With no keyring (no seal) the one key [`derived_cookie_key`] gives for `label`, which also
+/// verifies a value signed before the keyring while the purpose's first version does.
+///
+/// # Errors
+///
+/// A refused or sealed keyring, or with none a session cookie key that is not set.
+pub fn purpose_keys(purpose: &str, label: &str) -> Result<crate::seal::keyring::SigningKeys, Error> {
+    crate::seal::keyring::signing_keys(purpose, label, || {
+        derived_cookie_key(label).map(zeroize::Zeroizing::new)
+    })
 }
 
 /// The session cookie's HMAC key: the webroot webapp's `session-config` `cookie-key`, generated at the first start

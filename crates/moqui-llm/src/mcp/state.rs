@@ -116,14 +116,15 @@ pub fn nonce() -> Result<String, moqui_lib::error::Error> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// The key states are made with: the conf's `request-state-key` (standard base64, at least 32 bytes), else one
-/// derived from `webapp-list/webapp[webroot]/session-config@cookie-key`, else a random key of this process.
+/// The keys states are made and checked with, the one to make them with first: the conf's `request-state-key`
+/// (standard base64, at least 32 bytes) alone, else the keyring's `mcp-state` versions (plans/Sealed-Secrets.md S2),
+/// else, with no keyring, one derived from `webapp-list/webapp[webroot]/session-config@cookie-key`. There is no key of
+/// the process: with none of them no state is made, and a write is refused.
 ///
 /// # Errors
 ///
-/// Returns an error when the conf's key does not read (no state is made and a write is refused), or there is no
-/// random source.
-pub fn key(factory: &ExecutionContextFactory) -> Result<Vec<u8>, moqui_lib::error::Error> {
+/// Returns an error when the conf's key does not read, or there is no key (no state is made and a write is refused).
+pub fn keys(factory: &ExecutionContextFactory) -> Result<Vec<Vec<u8>>, moqui_lib::error::Error> {
     let configured = crate::facade(factory).conf().mcp.request_state_key.clone();
     if let Some(text) = configured.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
         let key = STANDARD
@@ -134,36 +135,17 @@ pub fn key(factory: &ExecutionContextFactory) -> Result<Vec<u8>, moqui_lib::erro
                 "the mcp request-state-key is shorter than 32 bytes",
             ));
         }
-        return Ok(key);
+        return Ok(vec![key]);
     }
-    if let Ok(key) = moqui_core::user::derived_cookie_key(DERIVED_LABEL) {
-        return Ok(key);
-    }
-    process_key()
-}
-
-/// A random key of this process, when neither key is configured: a single node's states then last until it restarts
-/// (a cluster has `webapp-list/webapp[webroot]/session-config@cookie-key`, so its nodes share the derived key).
-fn process_key() -> Result<Vec<u8>, moqui_lib::error::Error> {
-    static KEY: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| {
-        let mut bytes = vec![0_u8; 32];
-        match getrandom::fill(&mut bytes) {
-            Ok(()) => {
-                tracing::warn!(
-                    "the MCP requestState is signed with a key of this process (no mcp request-state-key or \
-                     the session cookie key), so a write waiting for its approval must be retried before a restart"
-                );
-                Some(bytes)
-            }
-            Err(error) => {
-                tracing::error!("no random key for the MCP requestState: {error}");
-                None
-            }
-        }
-    })
-    .clone()
-    .ok_or_else(|| moqui_lib::error::Error::new("no key for the MCP requestState"))
+    let keys = moqui_core::user::purpose_keys(moqui_core::seal::keyring::MCP_STATE, DERIVED_LABEL)
+        .map_err(|err| moqui_lib::error::Error::new(format!("no key for the MCP requestState: {}", err.message())))?;
+    let signing = keys.signing_key().to_vec();
+    let verifying: Vec<Vec<u8>> = keys
+        .verifying()
+        .map(|(_, key)| key.to_vec())
+        .filter(|key| *key != signing)
+        .collect();
+    Ok(std::iter::once(signing).chain(verifying).collect())
 }
 
 fn mac_of(key: &[u8], payload: &str) -> StateMac {
@@ -178,6 +160,25 @@ pub fn seal(key: &[u8], claims: &Claims) -> String {
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap_or_default());
     let tag = URL_SAFE_NO_PAD.encode(mac_of(key, &payload).finalize().into_bytes());
     format!("{payload}.{tag}")
+}
+
+/// The claims of `state` under the first of `keys` whose MAC it carries ([`open`]): a state made before a rotation of
+/// the `mcp-state` key is checked under the version it was made with. With none, the refusal under the first key.
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn open_any(keys: &[Vec<u8>], state: &str, expect: &Expect<'_>) -> Result<Claims, Refused> {
+    let mut first = None;
+    for key in keys {
+        match open(key, state, expect) {
+            Err(Refused::Tampered) => {
+                first.get_or_insert(Refused::Tampered);
+            }
+            other => return other,
+        }
+    }
+    Err(first.unwrap_or(Refused::Tampered))
 }
 
 /// What a retry must match.

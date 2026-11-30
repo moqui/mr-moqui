@@ -696,40 +696,57 @@ fn random_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
-/// What a server grant's key is derived under (`user::derived_cookie_key`), the purpose after it: a key of its own for
-/// each purpose, which is no session tag and no other derived key, and which no script reads (SEC-PSS-25).
+/// What a server grant's key is derived under, the purpose after it: a key of its own for each purpose, which is no
+/// session tag and no other derived key, and which no script reads (SEC-PSS-25).
 const SERVER_GRANT_LABEL: &str = "moqui.script.serverGrant\n";
 
-/// The key of a server grant for `purpose`, as hex: the HMAC key `files::make_grant` and `check_grant` take.
-fn server_grant_key(purpose: &str) -> Result<String, Error> {
+/// The keys of a server grant for `purpose`, as hex, the signing one first: HKDF of the keyring's `server-grant`
+/// versions for the purpose (plans/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
+/// keys `files::make_grant` and `check_grant` take.
+fn server_grant_keys(purpose: &str) -> Result<Vec<String>, Error> {
     if purpose.trim().is_empty() {
         return Err(Error::new("a server grant needs a purpose"));
     }
-    let key = crate::user::derived_cookie_key(&format!("{SERVER_GRANT_LABEL}{purpose}"))?;
-    Ok(moqui_lib::codec::hex_encode(&key))
+    let keys = crate::user::purpose_keys(
+        crate::seal::keyring::SERVER_GRANT,
+        &format!("{SERVER_GRANT_LABEL}{purpose}"),
+    )?;
+    let signing = moqui_lib::codec::hex_encode(keys.signing_key());
+    let verifying: Vec<String> = keys
+        .verifying()
+        .map(|(_, key)| moqui_lib::codec::hex_encode(key))
+        .filter(|key| *key != signing)
+        .collect();
+    Ok(std::iter::once(signing).chain(verifying).collect())
 }
 
 /// `ec.user.serverGrant(purpose, subject, ttlSeconds)`: a token that [`check_server_grant`] accepts for the same purpose
 /// and subject until `ttlSeconds` (3600; 1 second to 7 days) have passed, `<expiry millis>.<HMAC-SHA256 hex>`, keyed by
-/// the server's own secret (`webapp-list/webapp[webroot]/session-config@cookie-key`, through a key derived for the purpose), so a script can sign a value
-/// it hands a client (a page's nonce) with no key of its own. An error with no purpose or no `webapp-list/webapp[webroot]/session-config@cookie-key`.
+/// the server's own key for the purpose (the keyring's `server-grant` key, or with no keyring one derived from
+/// `webapp-list/webapp[webroot]/session-config@cookie-key`), so a script can sign a value it hands a client (a page's
+/// nonce) with no key of its own. An error with no purpose or no key.
 fn server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let key = server_grant_key(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
+    let keys = server_grant_keys(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
     let ttl_seconds = call.number(2).filter(|seconds| seconds.is_finite()).unwrap_or(3600.0);
     #[allow(clippy::cast_possible_truncation)]
     let ttl = ttl_seconds as i64;
-    super::files::make_grant(&key, &call.text_or_empty(1), ttl)
+    super::files::make_grant(&keys[0], &call.text_or_empty(1), ttl)
         .map(Ret::from)
         .ok_or_else(|| HostError::message("the server grant key is empty"))
 }
 
 /// `ec.user.checkServerGrant(purpose, subject, token)`: whether `token` is a [`server_grant`] of this purpose and
-/// subject that has not expired, compared in constant time; false for a null token, no purpose or no key.
+/// subject that has not expired, under a key version that still verifies, compared in constant time; false for a null
+/// token, no purpose or no key.
 fn check_server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let (Ok(key), Some(token)) = (server_grant_key(&call.text_or_empty(0)), call.opt_text(2)) else {
+    let (Ok(keys), Some(token)) = (server_grant_keys(&call.text_or_empty(0)), call.opt_text(2)) else {
         return Ok(false.into());
     };
-    Ok(super::files::check_grant(&key, &call.text_or_empty(1), &token).into())
+    let subject = call.text_or_empty(1);
+    Ok(keys
+        .iter()
+        .any(|key| super::files::check_grant(key, &subject, &token))
+        .into())
 }
 
 fn totp_secret(_: &mut Call<'_>) -> Result<Ret, HostError> {
