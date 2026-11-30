@@ -330,12 +330,28 @@ impl GitProvider {
             if other_id == repository_id {
                 continue;
             }
-            let other = resolved(&self.path_of(&other_id, text(row.get("localPath"))), &runtime);
+            // a row whose localPath is refused names no directory the server uses
+            let Ok(other) = self.path_of(&other_id, text(row.get("localPath"))) else {
+                continue;
+            };
+            let other = resolved(&other, &runtime);
             if other.starts_with(&target) || target.starts_with(&other) {
                 return kept();
             }
         }
         Ok(Directory::Removed(target))
+    }
+
+    /// The `localPath` of `repository_id`'s row when [`GitProvider::path_of`] refuses it; `None` when the row has
+    /// none, an accepted one, or there is no row.
+    fn refused_local_path(&self, entity: &EntityFacade, repository_id: &str) -> Result<Option<String>, Error> {
+        let row = entity
+            .find(GIT_REPOSITORY)?
+            .eq("repositoryId", Value::string(repository_id))
+            .select_field("localPath")
+            .one()?;
+        let local_path = row.and_then(|row| text(row.get("localPath")));
+        Ok(local_path.filter(|path| self.path_of(repository_id, Some(path.clone())).is_err()))
     }
 
     /// Mark a repository as going, in a transaction of its own that commits now: its `archivedDate` is set, which
@@ -454,8 +470,16 @@ impl GitProvider {
     /// another component's row still refers to.
     pub(crate) fn delete_repository(&self, repository_id: &str) -> Result<Directory, Error> {
         let _rows = rows_guard();
-        let definition = self.definition(repository_id)?;
         let entity = self.entity()?;
+        // a row whose localPath is refused (plans/Sealed-Secrets.md §3.7) is still deleted: its directory is no
+        // place of the server's, so it stays where it is
+        let (definition, refused_path) = match self.definition(repository_id) {
+            Ok(definition) => (Some(definition), None),
+            Err(err) => match self.refused_local_path(&entity, repository_id)? {
+                Some(path) => (None, Some(path)),
+                None => return Err(err),
+            },
+        };
         if entity.table_ready(RESOURCE_DRIVE) {
             let drive = entity
                 .find(RESOURCE_DRIVE)?
@@ -473,11 +497,15 @@ impl GitProvider {
                 )));
             }
         }
-        let directory = match definition.kind {
-            RepositoryKind::Db => Directory::None,
-            RepositoryKind::Local | RepositoryKind::Remote => {
-                self.removable_directory(&entity, repository_id, &definition.path)?
-            }
+        let directory = match (&definition, refused_path) {
+            (_, Some(path)) => Directory::Kept(PathBuf::from(path)),
+            (Some(definition), None) => match definition.kind {
+                RepositoryKind::Db => Directory::None,
+                RepositoryKind::Local | RepositoryKind::Remote => {
+                    self.removable_directory(&entity, repository_id, &definition.path)?
+                }
+            },
+            (None, None) => Directory::None,
         };
         let transactions = entity.transactions_for(GIT_REPOSITORY)?;
         let in_transaction = transactions.in_transaction();
@@ -533,7 +561,10 @@ impl GitProvider {
                     .eq("repositoryId", Value::string(repository_id))
                     .delete_all()?;
             }
-            if definition.kind == RepositoryKind::Db && definition.is_fork() {
+            if let Some(definition) = definition
+                .as_ref()
+                .filter(|d| d.kind == RepositoryKind::Db && d.is_fork())
+            {
                 // its objects are the network's rows: they stay, as nobody's, until a collection lets them go
                 self.disown_objects(definition.objects_id(), repository_id)?;
             }

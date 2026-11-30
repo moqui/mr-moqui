@@ -1396,6 +1396,9 @@
         runtime/git on storage every member mounts, said by shared-storage; without it a cluster
         member refuses a new one and warns of the ones it has. With it a push or write waits at most
         shared-lock-wait-seconds for another member's write to the same repository.
+        repository-roots lists, comma separated, the absolute directories a GitRepository.localPath may be under besides
+        runtime/git (plans/Sealed-Secrets.md §3.7): a row's localPath is a name under runtime/git, or an absolute path
+        under one of these; anything else is refused. None by default. Read from the conf only.
     -->
     <git-server http-enabled="true" public-url="" lfs-token-key="CHANGEME"
             lfs-token-key-previous=""
@@ -1419,7 +1422,7 @@
             merge-request-url="" rest-write-check-service="" offer-service="" agreement-check-service="" review-thread-service=""
             reach-max-commits="1000000" contains-max-commits="200000"
             reserved-status-contexts="" review-ref-retention-days="30" committer-name="" committer-email=""
-            shared-storage="false" shared-lock-wait-seconds="120"/>
+            shared-storage="false" shared-lock-wait-seconds="120" repository-roots=""/>
 
     <!--
         Pipelines: the CI engine over the hosted repositories (docs/interfaces/Pipelines.md). With enabled empty the

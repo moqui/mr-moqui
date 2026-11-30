@@ -94,6 +94,7 @@ pub(crate) fn fixture_with(name: &str, framework: std::path::PathBuf, extra: &st
     let entity = moqui_core::testing::open();
     context.factory().set_entity(entity.clone());
     crate::install(context.factory()).unwrap();
+    crate::tests::allow_temp_roots();
     let dir = std::env::temp_dir().join(format!("moqui-git-server-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

@@ -40,6 +40,15 @@ impl Drop for Fixture {
     }
 }
 
+/// The tests' repositories are at absolute places under the system's temporary directory: the conf lists it as a
+/// root a `localPath` may be under (`git-server@repository-roots`), for this process.
+pub(crate) fn allow_temp_roots() {
+    moqui_lib::env::set_property(
+        "moqui_conf__git_server__repository_roots",
+        std::env::temp_dir().to_string_lossy(),
+    );
+}
+
 fn fixture(name: &str) -> Fixture {
     fixture_conf(name, None)
 }
@@ -57,6 +66,7 @@ fn fixture_conf(name: &str, conf: Option<&str>) -> Fixture {
     let entity = moqui_core::testing::open();
     context.factory().set_entity(entity.clone());
     crate::install(context.factory()).unwrap();
+    allow_temp_roots();
     let dir = std::env::temp_dir().join(format!("moqui-git-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1452,4 +1462,49 @@ fn an_object_is_read_by_its_primary_key() {
         .expect("a read of the object");
     assert!(read.contains(r#""object_id" = ?"#), "{read}");
     assert!(!read.contains(" IN ("), "{read}");
+}
+
+/// A repository's `localPath` names no place the server writes but under `runtime/git` or a root the conf lists
+/// (plans/Sealed-Secrets.md §3.7): a name lands under `runtime/git`, `git/<name>` too; a path that leaves its root and
+/// an absolute one under no listed root are refused.
+#[test]
+fn a_local_path_is_a_name_under_runtime_git_or_under_a_listed_root() {
+    let fixture = fixture("local-path-roots");
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let git = fixture.context.factory().runtime_dir().join("git");
+    assert_eq!(provider.path_of("a", None).unwrap(), git.join("a"));
+    assert_eq!(provider.path_of("a", Some("x.git".into())).unwrap(), git.join("x.git"));
+    assert_eq!(
+        provider.path_of("a", Some("git/team/x.git".into())).unwrap(),
+        git.join("team/x.git")
+    );
+    let listed = fixture.dir.join("listed.git");
+    assert_eq!(
+        provider
+            .path_of("a", Some(listed.to_string_lossy().into_owned()))
+            .unwrap(),
+        listed
+    );
+    for refused in [
+        "../outside.git",
+        "git/../../outside.git",
+        "/etc/moqui.git",
+        "/srv/other.git",
+    ] {
+        assert!(provider.path_of("a", Some(refused.into())).is_err(), "{refused}");
+    }
+    let escape = format!("{}/../../etc/x.git", fixture.dir.display());
+    assert!(provider.path_of("a", Some(escape.clone())).is_err(), "{escape}");
+    // a row's refused localPath fails the repository's definition, naming it
+    define(
+        &fixture.entity,
+        "elsewhere",
+        "local",
+        Some(std::path::Path::new("/etc/moqui.git")),
+        None,
+    );
+    let err = provider.definition("elsewhere").unwrap_err();
+    assert!(err.message().contains("repository-roots"), "{err}");
 }

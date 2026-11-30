@@ -524,14 +524,39 @@ impl GitProvider {
             .ok_or_else(|| Error::new("git resources need the entity facade, which is not installed"))
     }
 
-    /// Where a repository's directory is: its `localPath`, under the runtime directory unless absolute, else
-    /// `runtime/git/<repositoryId>`.
-    pub(crate) fn path_of(&self, repository_id: &str, local_path: Option<String>) -> PathBuf {
-        match local_path {
-            Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
-            Some(path) => self.inner.runtime_dir.join(path),
-            None => self.inner.runtime_dir.join("git").join(repository_id),
+    /// Where a repository's directory is (plans/Sealed-Secrets.md §3.7): `runtime/git/<repositoryId>` with no
+    /// `localPath`; a relative `localPath` is a name under `runtime/git` (given as `git/<name>` or `<name>`); an absolute
+    /// one only under `runtime/git` or a root `git-server@repository-roots` lists, which comes from the conf. A row
+    /// names no other place the server writes: a path that leaves its root, or an absolute one under no listed root,
+    /// is refused.
+    ///
+    /// # Errors
+    ///
+    /// The `localPath` is not a name under `runtime/git` or a path under a listed root.
+    pub(crate) fn path_of(&self, repository_id: &str, local_path: Option<String>) -> Result<PathBuf, Error> {
+        let git = self.inner.runtime_dir.join("git");
+        let Some(path) = local_path
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+        else {
+            return Ok(git.join(repository_id));
+        };
+        let given = Path::new(&path);
+        if given.is_absolute() {
+            let plain = given
+                .components()
+                .all(|part| !matches!(part, std::path::Component::ParentDir | std::path::Component::CurDir));
+            if plain && repository_roots(&git).iter().any(|root| given.starts_with(root)) {
+                return Ok(given.to_path_buf());
+            }
+            return Err(Error::new(format!(
+                "the localPath {path} of git repository {repository_id} is under no root git-server@repository-roots \
+                 lists: give a name under runtime/git, or list its root in the conf"
+            )));
         }
+        let name = path.strip_prefix("git/").unwrap_or(&path);
+        moqui_lib::write_root::name_under(&git, name)
+            .map_err(|reason| Error::new(format!("the localPath of git repository {repository_id}: {reason}")))
     }
 
     /// The `GitRepository` row of `repository_id`.
@@ -551,7 +576,12 @@ impl GitProvider {
         if let Some(updated) = millis(row.get("lastUpdateDate")) {
             self.note_update(repository_id, updated);
         }
-        let path = self.path_of(repository_id, text(row.get("localPath")));
+        // a db repository is in the database: a localPath only says where an export goes, so a refused one is no
+        // place of it, and the repository stays readable
+        let path = match self.path_of(repository_id, text(row.get("localPath"))) {
+            Err(_) if kind == RepositoryKind::Db => self.path_of(repository_id, None)?,
+            path => path?,
+        };
         Ok(Definition {
             id: repository_id.to_string(),
             kind,
@@ -2221,4 +2251,18 @@ fn change_set_message(root: &[String], changes: &[ResourceChange]) -> String {
         _ if root.is_empty() => format!("{} changes", changes.len()),
         _ => format!("{} changes under {}", changes.len(), root.join("/")),
     }
+}
+
+/// The roots an absolute `GitRepository.localPath` may be under (plans/Sealed-Secrets.md §3.7): `runtime/git`, and each
+/// absolute directory `git-server@repository-roots` lists, comma separated, from the conf.
+fn repository_roots(git: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![git.to_path_buf()];
+    roots.extend(
+        moqui_core::context::conf_env::setting("git-server@repository-roots")
+            .split(',')
+            .map(str::trim)
+            .filter(|root| !root.is_empty() && Path::new(root).is_absolute())
+            .map(PathBuf::from),
+    );
+    roots
 }

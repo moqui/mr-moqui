@@ -91,7 +91,8 @@ along with this software (see the LICENSE.md file). If not, see
             source is given.</description></field>
         <field name="branch" type="text-short"><description>The branch locations read and write; main when empty</description></field>
         <field name="localPath" type="text-medium"><description>The bare repository directory for remote and local
-            kinds, relative to the runtime directory unless absolute; runtime/git/repositoryId when empty</description></field>
+            kinds: a name under runtime/git (git/NAME or NAME), or an absolute path under a root git-server@repository-roots
+            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/Sealed-Secrets.md §3.7)</description></field>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"><description>HTTPS password or token for fetch</description></field>
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
