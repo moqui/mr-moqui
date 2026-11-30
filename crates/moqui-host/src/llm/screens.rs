@@ -415,6 +415,7 @@ impl ScreenSessions for ScreenRegistry {
             path: state.path.clone(),
             parameters: state.parameters.clone(),
             values: BTreeMap::new(),
+            said_unchanged: None,
         };
         let session = held.agent.session();
         let elsewhere = session.path() != state.path || session.parameters() != &state.parameters;
@@ -449,6 +450,7 @@ impl ScreenSessions for ScreenRegistry {
             path: write.path.clone(),
             parameters: write.parameters.clone(),
             values: BTreeMap::new(),
+            said_unchanged: None,
         }
         .url();
         let fresh = Agent::open(link, &url, screen::DEFAULT_COLUMNS, screen::DEFAULT_ROWS);
@@ -753,6 +755,7 @@ fn answer_of(held: &Held, answer: &AgentAnswer, before: &moqui_tui::AgentSnapsho
             path: session.path().to_string(),
             parameters: session.parameters().clone(),
             values: agent.unsaved(),
+            said_unchanged: None,
         },
     }
 }
@@ -788,24 +791,30 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         parameters: session.parameters().clone(),
         element: focus["tuiId"].as_str().unwrap_or_default().to_string(),
         prefilled: prefilled(session, &form),
+        hidden_changes: hidden_changes(session, &form),
         form,
         changes,
     }
 }
 
-/// The labels of the form's editable text fields that came with a value: an edit form of a record. An action form
-/// (a button, hidden ids, empty fields to fill) has none.
+/// The labels of the form's editable text fields that came with a value, when the form is a record's edit form: a
+/// single form (no row selection) with one submit and a filled text field, as `form-single` with a `map` renders.
+/// Any other form (an action with hidden ids, several buttons, empty fields to fill) has none.
 fn prefilled(session: &moqui_tui::Session, form: &str) -> Vec<String> {
-    if form.is_empty() {
-        return Vec::new();
-    }
     let index = session.index();
-    let Some(info) = index.forms.values().find(|info| info.dom_id == form) else {
+    let Some(info) = form_of(session, form) else {
         return Vec::new();
     };
-    info.fields
+    let fields: Vec<&moqui_tui::FieldInfo> = info.fields.iter().filter_map(|id| index.fields.get(id)).collect();
+    let submits = fields
         .iter()
-        .filter_map(|id| index.fields.get(id))
+        .filter(|field| matches!(field.widget, Widget::Submit { .. }))
+        .count();
+    if info.selection.is_some() || submits != 1 {
+        return Vec::new();
+    }
+    fields
+        .iter()
         .filter(|field| match &field.widget {
             Widget::TextLine { value, disabled, .. } => !*disabled && !value.trim().is_empty(),
             Widget::TextArea { value, read_only, .. } => !*read_only && !value.trim().is_empty(),
@@ -821,9 +830,64 @@ fn prefilled(session: &moqui_tui::Session, form: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a password or file field of the form was changed: the changed fields leave those out, so this says only
+/// that one was, never what it holds.
+fn hidden_changes(session: &moqui_tui::Session, form: &str) -> bool {
+    let index = session.index();
+    let Some(info) = form_of(session, form) else {
+        return false;
+    };
+    info.fields
+        .iter()
+        .filter_map(|id| index.fields.get(id))
+        .filter(|field| matches!(field.widget, Widget::Password {} | Widget::File { .. }))
+        .flat_map(moqui_tui::field_keys)
+        .any(|key| session.is_dirty(&key))
+}
+
+/// The form a press posted, by its qvt id.
+fn form_of<'a>(session: &'a moqui_tui::Session, form: &str) -> Option<&'a moqui_tui::FormInfo> {
+    if form.is_empty() {
+        return None;
+    }
+    session.index().forms.values().find(|info| info.dom_id == form)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record's edit form (one submit, a filled text field) names its filled fields; a form with two submits or none
+    /// filled names none. A changed password is only a flag.
+    #[test]
+    fn an_edit_form_names_its_filled_fields_and_a_changed_secret_only_as_a_flag() {
+        let model = ScreenModel::from_json(
+            r#"{"v":1,"screen":{"path":"/edit"},"c":[
+              {"t":"form","id":"EditThing","name":"EditThing","domId":"EditThing","writes":true,"transitionUrl":"/edit/update","c":[
+                {"t":"field","id":"EditThing.description","name":"description","title":"Description","w":{"kind":"textLine","value":"Old"}},
+                {"t":"field","id":"EditThing.note","name":"note","title":"Note","w":{"kind":"textLine","value":""}},
+                {"t":"field","id":"EditThing.secret","name":"secret","title":"Secret","w":{"kind":"password"}},
+                {"t":"field","id":"EditThing.save","name":"save","title":"Save","w":{"kind":"submit","text":"Save"}}]},
+              {"t":"form","id":"Mail","name":"Mail","domId":"Mail","writes":true,"transitionUrl":"/edit/send","c":[
+                {"t":"field","id":"Mail.to","name":"to","title":"To","w":{"kind":"textLine","value":"a@b.c"}},
+                {"t":"field","id":"Mail.send","name":"send","title":"Send","w":{"kind":"submit","text":"Send"}},
+                {"t":"field","id":"Mail.receive","name":"receive","title":"Receive","w":{"kind":"submit","text":"Receive"}}]},
+              {"t":"form","id":"Empty","name":"Empty","domId":"Empty","writes":true,"transitionUrl":"/edit/create","c":[
+                {"t":"field","id":"Empty.name","name":"name","title":"Name","w":{"kind":"textLine","value":""}},
+                {"t":"field","id":"Empty.go","name":"go","title":"Create","w":{"kind":"submit","text":"Create"}}]}]}"#,
+        )
+        .unwrap();
+        let mut session = moqui_tui::Session::new(model);
+        assert_eq!(prefilled(&session, "EditThing"), ["Description"]);
+        assert!(prefilled(&session, "Mail").is_empty(), "two submits: an action form");
+        assert!(prefilled(&session, "Empty").is_empty(), "nothing came filled");
+        assert!(prefilled(&session, "").is_empty() && prefilled(&session, "Nope").is_empty());
+        assert!(!hidden_changes(&session, "EditThing"));
+        let secret = moqui_tui::field_keys(&session.index().fields["EditThing.secret"]);
+        session.set_buffer(&secret[0], "new secret".to_string());
+        assert!(hidden_changes(&session, "EditThing"), "a changed password is flagged");
+        assert!(!hidden_changes(&session, "Mail"));
+    }
 
     #[test]
     fn a_new_session_takes_the_place_of_the_least_recently_used_idle_one_and_never_passes_the_limit() {

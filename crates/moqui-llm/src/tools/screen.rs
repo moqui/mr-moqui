@@ -154,13 +154,27 @@ impl AgentTool for ScreenTool {
                     ..command.clone()
                 };
                 let retried = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &again);
-                if let Ok(mut retried) = retried {
-                    let mut events = std::mem::take(&mut answer.follow);
-                    events.extend(opened.follow);
-                    events.append(&mut retried.follow);
-                    retried.follow = events;
-                    answer = retried;
-                }
+                let mut events = std::mem::take(&mut answer.follow);
+                events.extend(opened.follow.iter().cloned());
+                // the session now has the find open: an answer that is not the retried one is the opened one, with why
+                answer = match retried {
+                    Ok(mut retried) if retried.held.is_none() => {
+                        events.append(&mut retried.follow);
+                        retried
+                    }
+                    other => {
+                        let why = match other {
+                            Err(error) => format!("the find opened, and setting it failed: {error}"),
+                            Ok(_) => "the find opened, and pressing Find would write, so nothing ran".to_string(),
+                        };
+                        ScreenAnswer {
+                            ok: false,
+                            text: replace_outcome(&opened.text, &format!("--- error {why}")),
+                            ..opened
+                        }
+                    }
+                };
+                answer.follow = events;
             }
         }
         if let Some(problem) = refused {
@@ -168,6 +182,12 @@ impl AgentTool for ScreenTool {
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
         }
         let conversation_id = handle.conversation_id.clone();
+        // the unchanged press said back last, read before this answer's state takes its place
+        let said_unchanged = answer
+            .held
+            .as_ref()
+            .filter(|write| unchanged_candidate(write))
+            .and_then(|_| said_unchanged(&factory, &conversation_id));
         keep_state(ctx, &factory, &conversation_id, &answer.state);
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
@@ -177,7 +197,7 @@ impl AgentTool for ScreenTool {
             emit_follow(ctx, &answer.follow, stamp.as_ref());
         }
         match answer.held.take() {
-            Some(write) => held_write(ctx, &factory, &answer, &write),
+            Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged.as_deref()),
             None => ToolOutcome::Done(ToolResult {
                 text: answer.text.clone(),
                 data: Some(json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters})),
@@ -258,6 +278,7 @@ fn held_write(
     factory: &ExecutionContextFactory,
     answer: &ScreenAnswer,
     write: &PendingWrite,
+    said_unchanged: Option<&str>,
 ) -> ToolOutcome {
     let transition = write.transition().to_string();
     let location = write.held["screenLocation"].as_str().unwrap_or_default().to_string();
@@ -296,12 +317,20 @@ fn held_write(
             )
         }
     }
-    // a press of an edit form that changed none of its filled fields would save the record as it was, and ask the
-    // user to approve nothing: said once, so the agent sets what it means to change; the same press again goes on
+    // a press of a record's edit form that shows no change would save the record as it was, and ask the user to
+    // approve nothing: said once, so the agent sets what it means to change; the same press again goes on. The mark is
+    // kept with the conversation's screen state, so another node or a rebuilt session reads it
     let caller = ctx
         .run
         .map_or_else(|| ctx.user.user_id.clone(), |run| run.run_id.clone());
-    if write.changes.is_empty() && !write.prefilled.is_empty() && first_unchanged_press(&caller, &write.args_hash) {
+    if let Some(key) = say_back_unchanged(write, &caller, said_unchanged) {
+        if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
+            let state = ScreenState {
+                said_unchanged: Some(key),
+                ..answer.state.clone()
+            };
+            keep_state(ctx, factory, &conversation_id, &state);
+        }
         return refused(answer, &unchanged(&transition, &write.prefilled));
     }
     let request = approval_request(answer, write);
@@ -322,35 +351,55 @@ fn held_write(
     }
 }
 
-/// The unchanged presses refused once, as `caller args_hash`: the next one of the same request goes on to its approval.
-static UNCHANGED: std::sync::Mutex<std::collections::VecDeque<String>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
-/// The unchanged presses remembered, the oldest dropped first.
-const UNCHANGED_KEPT: usize = 256;
-
-/// Whether this is the first press of the unchanged request `args_hash` by `caller` (a run, else a user): the first is
-/// remembered, the second forgets it and goes on.
-fn first_unchanged_press(caller: &str, args_hash: &str) -> bool {
-    let key = format!("{caller} {args_hash}");
-    let mut kept = moqui_lib::sync::lock(&UNCHANGED);
-    if let Some(at) = kept.iter().position(|known| *known == key) {
-        kept.remove(at);
-        return false;
-    }
-    if kept.len() >= UNCHANGED_KEPT {
-        kept.pop_front();
-    }
-    kept.push_back(key);
-    true
+/// Whether a held write could be an unchanged press of a record's edit form: a form that came filled, an update
+/// transition by its name (`update…`, `store…`, `edit…`; an action such as a test or a send is never one), no change
+/// the session saw, and no password or file field changed (those the session does not show, only flags).
+fn unchanged_candidate(write: &PendingWrite) -> bool {
+    let transition = write.transition().to_ascii_lowercase();
+    write.changes.is_empty()
+        && !write.hidden_changes
+        && !write.prefilled.is_empty()
+        && ["update", "store", "edit"]
+            .iter()
+            .any(|verb| transition.starts_with(verb))
 }
 
-/// Why a press that changed nothing in an edit form proposed nothing, with the fields it could change.
+/// The key of an unchanged press: the caller (a run, else a user), the transition and the form it posted. Not the
+/// request's hash, which a time default or a rebuilt session changes.
+fn unchanged_key(caller: &str, write: &PendingWrite) -> String {
+    let location = write.held["screenLocation"].as_str().unwrap_or_default();
+    format!("{caller} {location}#{} {}", write.transition(), write.form)
+}
+
+/// The key to say an unchanged press back with, or `None` to go on: not a candidate, or the same press said back
+/// last (`said_unchanged`, the conversation's mark).
+fn say_back_unchanged(write: &PendingWrite, caller: &str, said_unchanged: Option<&str>) -> Option<String> {
+    if !unchanged_candidate(write) {
+        return None;
+    }
+    let key = unchanged_key(caller, write);
+    (said_unchanged != Some(key.as_str())).then_some(key)
+}
+
+/// The unchanged press the screen tool said back last in the conversation, from its kept screen state.
+fn said_unchanged(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<String> {
+    let facade = factory.entity()?;
+    match screen::load_state(&facade, conversation_id) {
+        Ok(state) => state.and_then(|state| state.said_unchanged),
+        Err(error) => {
+            tracing::error!("the screen state of conversation {conversation_id} could not be read: {error}");
+            None
+        }
+    }
+}
+
+/// Why a press of an edit form that shows no change proposed nothing, with the fields it could change.
 fn unchanged(transition: &str, prefilled: &[String]) -> String {
     let shown: Vec<&str> = prefilled.iter().take(4).map(String::as_str).collect();
     let more = if prefilled.len() > shown.len() { ", …" } else { "" };
     format!(
-        "nothing in the form was changed, so {transition} was not proposed: set the fields to change ({}{more}) in \
-         the same call as the press. To save the form as it is, press it again",
+        "the form's fields show no change from what it came with ({}{more}), so {transition} was not proposed: set \
+         the fields to change in the same call as the press. To save the form as it is, press it again",
         shown.join(", ")
     )
 }
@@ -555,6 +604,7 @@ fn refresh(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, write: 
         path: write.path.clone(),
         parameters: write.parameters.clone(),
         values: std::collections::BTreeMap::new(),
+        said_unchanged: None,
     }
     .url();
     let command = ScreenCommand {
@@ -794,20 +844,69 @@ mod tests {
         assert!(!filters_before_its_find(&open_only, find));
     }
 
-    /// A press of an edit form that changed nothing is refused once with the fields to set; the same press again
-    /// goes on, and another caller's is its own.
+    /// An unchanged press of a record's edit form is said back once, keyed by caller, transition and form (not the
+    /// request's hash), and goes on the second time; a changed password or file, an action transition, a form that
+    /// came empty or a change the session saw goes on at once.
     #[test]
-    fn an_unchanged_press_is_said_back_once() {
-        assert!(first_unchanged_press("run-u1", "hash-u1"));
+    fn an_unchanged_edit_form_press_is_said_back_once() {
+        let write = PendingWrite {
+            held: json!({"transition": "updateUserGroup", "screenLocation": "component://tools/screen/G.xml"}),
+            args_hash: "h1".to_string(),
+            form: "UserGroupForm".to_string(),
+            prefilled: vec!["Description".to_string()],
+            ..PendingWrite::default()
+        };
+        let key = say_back_unchanged(&write, "run-1", None).expect("said back the first time");
+        assert_eq!(
+            key,
+            "run-1 component://tools/screen/G.xml#updateUserGroup UserGroupForm"
+        );
+        assert_eq!(
+            say_back_unchanged(&write, "run-1", Some(&key)),
+            None,
+            "pressed again: it goes on"
+        );
+        let rehashed = PendingWrite {
+            args_hash: "h2".to_string(),
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&rehashed, "run-1", Some(&key)),
+            None,
+            "a new hash is the same press"
+        );
         assert!(
-            first_unchanged_press("run-u2", "hash-u1"),
+            say_back_unchanged(&write, "run-2", Some(&key)).is_some(),
             "another run's press is its own"
         );
-        assert!(!first_unchanged_press("run-u1", "hash-u1"), "pressed again: it goes on");
-        assert!(
-            first_unchanged_press("run-u1", "hash-u1"),
-            "and a third is the first of a new pair"
+        let secret = PendingWrite {
+            hidden_changes: true,
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&secret, "run-1", None),
+            None,
+            "a changed password goes on"
         );
+        let action = PendingWrite {
+            held: json!({"transition": "testAccount", "screenLocation": "component://x/A.xml"}),
+            ..write.clone()
+        };
+        assert_eq!(
+            say_back_unchanged(&action, "run-1", None),
+            None,
+            "an action is not an edit"
+        );
+        let empty = PendingWrite {
+            prefilled: Vec::new(),
+            ..write.clone()
+        };
+        assert_eq!(say_back_unchanged(&empty, "run-1", None), None);
+        let changed = PendingWrite {
+            changes: vec![crate::screen::FieldChange::default()],
+            ..write.clone()
+        };
+        assert_eq!(say_back_unchanged(&changed, "run-1", None), None);
         let fields: Vec<String> = ["Description", "IPs allowed", "A", "B", "C"]
             .iter()
             .map(|f| f.to_string())
@@ -815,8 +914,8 @@ mod tests {
         let why = unchanged("updateUserGroup", &fields);
         assert!(
             why.starts_with(
-                "nothing in the form was changed, so updateUserGroup was not proposed: set the fields to change \
-                 (Description, IPs allowed, A, B, …) in the same call as the press"
+                "the form's fields show no change from what it came with (Description, IPs allowed, A, B, …), so \
+                 updateUserGroup was not proposed: set the fields to change in the same call as the press"
             ),
             "{why}"
         );

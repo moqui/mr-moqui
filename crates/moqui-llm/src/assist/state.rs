@@ -307,6 +307,7 @@ impl DrawerState {
                 .map(|form| (form.dom_id.clone(), form.dirty_values()))
                 .filter(|(_, values)| !values.is_empty())
                 .collect(),
+            said_unchanged: None,
         })
     }
 
@@ -317,6 +318,7 @@ impl DrawerState {
                 path: self.path.clone(),
                 parameters: self.parameters.clone(),
                 values: BTreeMap::new(),
+                said_unchanged: None,
             }
             .url();
             (url, self.title.clone())
