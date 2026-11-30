@@ -211,6 +211,18 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
         values.remove(blind_index_name(&field.name).as_str());
     }
     let Some(keys) = facade.field_keys()? else {
+        // field encryption off: a value is stored as it is given, but a whole `v2` envelope (a backup or replica of a
+        // server that encrypts) is refused, naming the field, never kept as if its ciphertext were the value
+        for field in entity.fields.iter().filter(|field| field.encrypt) {
+            if take_string(entity, &field.name, &values)?.is_some_and(|text| crate::entity::crypto::looks_sealed(&text))
+            {
+                return Err(Error::new(format!(
+                    "{}.{} is given as ciphertext, and field encryption is off here (no entity-facade@crypt-pass): it \
+                     is not written",
+                    entity.full_name, field.name
+                )));
+            }
+        }
         return Ok(values);
     };
     let pk = pk_texts(&entity.pk_field_names(), &values);
