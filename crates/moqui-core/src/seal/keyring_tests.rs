@@ -952,6 +952,58 @@ fn a_cluster_rotation_is_pending_until_every_live_member_loaded_it() {
     assert_eq!(read_secret(&facade, "P2").as_deref(), Some("under field.2"));
 }
 
+/// A signing version promoted after waiting longer than its purpose's lifetime still lets the version before it verify
+/// for a lifetime from the promotion (what that version signed while it was active stays good), and a second promotion
+/// of it does nothing: no reload, no rewrap, no second rotation event.
+#[test]
+fn a_late_promotion_keeps_the_version_before_verifying_and_a_second_one_does_nothing() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("no conf key"));
+    let first = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(first.generation(), Some(1));
+    let signed_first = first.signing_key().to_vec();
+
+    // a rotation begun a day ago, its bound on version 1 long past, still pending
+    let keyring = keeper.keyring().unwrap();
+    let begun = now_millis() - 24 * 3_600_000;
+    assert!(create_version_in(
+        &keyring.key,
+        &facade,
+        PASS_HANDLE,
+        2,
+        Some(begun),
+        Some(1),
+        true,
+        PENDING
+    )
+    .unwrap());
+    keeper.note_keyring_generation(PASS_HANDLE, 2).unwrap();
+    let read = read_versions(&keyring.key, &facade, PASS_HANDLE).unwrap();
+    let pending = read
+        .opened
+        .iter()
+        .find(|version| version.generation == 2)
+        .cloned()
+        .unwrap();
+
+    let promoted = promote(&keeper, &facade, PASS_HANDLE, &pending, &read.opened).unwrap();
+    assert_eq!(promoted, Promoted::Now(vec!["pass-handle.1".to_string()]));
+    changed();
+    forget_cached(&keeper);
+    let now = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(now.generation(), Some(2));
+    assert_eq!(
+        now.verifying_key(Some(1)),
+        Some(signed_first.as_slice()),
+        "version 1 verifies for a lifetime from the promotion"
+    );
+
+    let again = promote(&keeper, &facade, PASS_HANDLE, &pending, &read.opened).unwrap();
+    assert_eq!(again, Promoted::Not);
+}
+
 /// `--force` makes a pending rotation active without the members that have not loaded it; an emergency rotation during
 /// one is active at once and leaves the pending version only decrypting, never made active later.
 #[test]

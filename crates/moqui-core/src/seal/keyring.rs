@@ -1086,17 +1086,28 @@ pub(crate) fn rotate_among(
                 }
             );
             let pending = pending.clone();
-            return promote(keeper, facade, name, &pending, &read.opened).map(|previous| {
-                let rewrap_started = activated(keeper, facade, name, &pending.key_id, false, true);
-                Rotated {
+            return match promote(keeper, facade, name, &pending, &read.opened)? {
+                Promoted::Now(previous) => {
+                    let rewrap_started = activated(keeper, facade, name, &pending.key_id, false, true);
+                    Ok(Rotated {
+                        purpose: name.to_string(),
+                        key_id: pending.key_id.clone(),
+                        previous,
+                        rewrap_started,
+                        pending: false,
+                        waiting_for: Vec::new(),
+                    })
+                }
+                // a heartbeat promoted it meanwhile: active, and what follows was done there
+                Promoted::Not => Ok(Rotated {
                     purpose: name.to_string(),
                     key_id: pending.key_id.clone(),
-                    previous,
-                    rewrap_started,
+                    previous: Vec::new(),
+                    rewrap_started: false,
                     pending: false,
                     waiting_for: Vec::new(),
-                }
-            });
+                }),
+            };
         }
     }
     if name == FIELD {
@@ -1273,18 +1284,43 @@ fn activated(keeper: &Keeper, facade: &EntityFacade, name: &str, id: &str, emerg
     rewrap_started
 }
 
+/// What [`promote`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Promoted {
+    /// The version is active now; the ids of the versions left only decrypting or verifying.
+    Now(Vec<String>),
+    /// Nothing: another member promoted it first, an emergency left it only decrypting, or its row is gone. What
+    /// follows an activation ([`activated`]) is not done again.
+    Not,
+}
+
 /// Make the pending `version` of `name` active, and the versions that were active before it only decrypt or verify
-/// for the purpose's lifetime. The row is read again under a lock in its own transaction: when another member promoted
-/// it first, nothing is done and `Ok(vec![])` with nothing demoted. Returns the ids demoted.
-fn promote(
+/// for the purpose's lifetime from now. The row is read again under a lock in its own transaction: when it is no
+/// longer pending, nothing is done ([`Promoted::Not`]).
+///
+/// A signing version's bound on the versions before it ([`Version::previous_until`]) is written again as now plus the
+/// purpose's lifetime: made when the rotation began, it could have passed while the version waited, and what the
+/// version before signed up to now would stop verifying at once.
+pub(crate) fn promote(
     keeper: &Keeper,
     facade: &EntityFacade,
     name: &str,
     version: &Version,
     opened: &[Version],
-) -> Result<Vec<String>, Error> {
+) -> Result<Promoted, Error> {
     let def = purpose(name)?;
     let keyring = keeper.keyring()?;
+    let verify_until = match def.kind {
+        Kind::Encryption => None,
+        Kind::Signing { lifetime } => {
+            Some(now_millis().saturating_add(i64::try_from(lifetime.as_millis()).unwrap_or(i64::MAX)))
+        }
+    };
+    // never shorter than the bound it was made with
+    let previous_until = match (version.previous_until, verify_until) {
+        (Some(made), Some(now)) => Some(made.max(now)),
+        (made, now) => now.or(made),
+    };
     let promoted = facade
         .transactions_for(ENTITY)?
         .run(TransactionAttribute::ForceNew, None, || {
@@ -1312,25 +1348,20 @@ fn promote(
                     version.generation,
                     Until {
                         verify: None,
-                        previous: version.previous_until,
+                        previous: previous_until,
                         floor: version.floor,
                     },
                     &version.key,
                 )),
             );
+            row.set("previousUntilMillis", previous_until.map_or(Value::Null, Value::I64));
             row.update(facade)?;
             Ok(true)
         })?;
     if !promoted {
-        return Ok(Vec::new());
+        return Ok(Promoted::Not);
     }
-    let verify_until = match def.kind {
-        Kind::Encryption => None,
-        Kind::Signing { lifetime } => {
-            Some(now_millis().saturating_add(i64::try_from(lifetime.as_millis()).unwrap_or(i64::MAX)))
-        }
-    };
-    Ok(demote_before(
+    Ok(Promoted::Now(demote_before(
         keeper,
         facade,
         name,
@@ -1338,7 +1369,7 @@ fn promote(
         false,
         verify_until,
         opened,
-    ))
+    )))
 }
 
 /// This member's instance id in `facade`'s cluster (empty with no cluster).
@@ -1515,7 +1546,9 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
                 }
             };
             match promote(keeper, facade, &name, &version, &opened) {
-                Ok(previous) => {
+                // another member's heartbeat promoted it first, or an emergency overtook it
+                Ok(Promoted::Not) => {}
+                Ok(Promoted::Now(previous)) => {
                     activated(keeper, facade, &name, &id, false, false);
                     tracing::warn!(
                         "The keyring's {name} key {id} is active: every live member loaded it{}",
