@@ -110,3 +110,61 @@ fn a_rotation_needs_the_sealed_permission() {
     let err = rotate_key(&parameters, &facade).unwrap_err();
     assert!(err.message().contains(ROTATE_PERMISSION), "{err}");
 }
+
+/// An emergency ends every session only when it refuses the key sessions are signed under: of all keys, or of the
+/// session key; one of a bounce tag's or a field key alone leaves them.
+#[test]
+fn only_an_emergency_of_the_session_key_or_of_all_ends_every_session() {
+    assert!(emergency_ends_sessions("all"));
+    assert!(emergency_ends_sessions(keyring::SESSION));
+    for purpose in [
+        keyring::BOUNCE_TAG,
+        keyring::FIELD,
+        keyring::XMPP_UPLOAD,
+        keyring::PASS_HANDLE,
+    ] {
+        assert!(!emergency_ends_sessions(purpose), "{purpose}");
+    }
+}
+
+/// A rotation, and a rotation that failed, leave an audit row that names the key and what happened, with no value.
+#[test]
+fn a_rotation_and_a_failed_one_leave_an_audit_row() {
+    let facade = crate::testing::open();
+    audit_rotation(
+        &facade,
+        "bounce-tag",
+        "rotated to bounce-tag.3 in an emergency by moqui operator (uid 0)",
+    );
+    audit_rotation(
+        &facade,
+        "all",
+        "rotation failed: field: sealed by moqui operator (uid 0)",
+    );
+    let rows = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        facade
+            .find("moqui.entity.EntityAuditLog")
+            .unwrap()
+            .eq("changedEntityName", Value::string(keyring::ENTITY))
+            .use_cache(false)
+            .list()
+            .unwrap()
+    };
+    let summaries: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            row.get("newValueText")
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        })
+        .collect();
+    assert!(
+        summaries.iter().any(|text| text.starts_with("rotated to bounce-tag.3")),
+        "{summaries:?}"
+    );
+    assert!(
+        summaries.iter().any(|text| text.starts_with("rotation failed")),
+        "{summaries:?}"
+    );
+}

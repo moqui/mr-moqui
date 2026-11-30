@@ -1116,6 +1116,14 @@ pub fn media_urls(bridge_id: &str, request: &DeliveryRequest, now: i64) -> Media
 
 /// The token of a file put on the edge node for the item keyed `key`: an HMAC under `channels@media-key`, so it is the
 /// same for each attempt of one send and nobody without the key can make one.
+/// The queue item's idempotency key of a send's file, which its token is made from: the send, the file, the window and
+/// the media key version. A send tried again after a rotation in the same window then names a new item, which carries
+/// the new token's hash, so the address the network gets is one the edge node holds (plans/Sealed-Secrets.md §3.11).
+fn media_item_key(bridge_id: &str, send: &str, file: &str, window: i64, generation: Option<u64>) -> String {
+    let version = generation.map_or_else(|| "c".to_string(), |generation| generation.to_string());
+    format!("chatMedia:{bridge_id}:{send}:{file}:{window}:{version}")
+}
+
 fn media_token(media_key: &[u8], key: &str) -> Option<String> {
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(media_key).ok()?;
     mac.update(format!("edge-media|{key}").as_bytes());
@@ -1158,7 +1166,7 @@ fn edge_media_urls(
         let Some(location) = text_of(&row, "location") else {
             return MediaUrls::Unreachable(format!("File {id} has no content"));
         };
-        let key = format!("chatMedia:{bridge_id}:{}:{id}:{window}", request.idempotency_key);
+        let key = media_item_key(bridge_id, &request.idempotency_key, id, window, media_keys.generation());
         let Some(token) = media_token(media_keys.signing_key(), &key) else {
             return MediaUrls::Unreachable("channels@media-key is not a key".to_string());
         };

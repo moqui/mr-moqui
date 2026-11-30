@@ -971,7 +971,7 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
     let held = versions(keeper, facade, name)?;
     if name == FIELD {
         // the writes under the version that stops being active, counted before it does
-        flush_write_counts(facade);
+        flush_write_counts(keeper, facade);
     }
     let keyring = keeper.keyring()?;
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
@@ -1032,6 +1032,9 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
         facade.clear_field_keys();
     }
     forget_cached(keeper);
+    if emergency && name == XMPP_UPLOAD {
+        revoke_derived_uploads(facade);
+    }
     let mut rewrap_started = false;
     if def.kind == Kind::Encryption {
         let starter = REWRAP.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -1082,6 +1085,41 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
         previous,
         rewrap_started,
     })
+}
+
+/// After an emergency rotation of `xmpp-upload`: delete the XMPP file rows whose token was derived from the key
+/// (a chat file's, `chatAttachmentId` set), so a token computed with the refused key opens nothing. A row is made again
+/// under the new key the next time its file is sent to an XMPP client; an upload slot's token is random and stays. A row
+/// that cannot be deleted is logged and the others go on.
+fn revoke_derived_uploads(facade: &EntityFacade) {
+    const UPLOAD: &str = "moqui.xmpp.XmppUpload";
+    let rows = unchecked(|| {
+        Ok(facade
+            .find(UPLOAD)?
+            .condition(Condition::IsNotNull("chatAttachmentId".into()))
+            .use_cache(false)
+            .list()?)
+    });
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(error = %err, "the XMPP file addresses of the refused upload key were not revoked");
+            return;
+        }
+    };
+    let mut revoked = 0usize;
+    for row in rows.iter() {
+        let deleted = unchecked(|| Ok(row.clone().delete(facade)?));
+        match deleted {
+            Ok(()) => revoked += 1,
+            Err(err) => tracing::error!(
+                error = %err,
+                "the XMPP file address {} was not revoked",
+                text(row, "xmppUploadId")
+            ),
+        }
+    }
+    tracing::warn!("{revoked} XMPP file addresses made with the refused upload key were revoked");
 }
 
 /// Rotate every purpose the database holds a version of (`rotate all`); one that fails is logged and the others go on.
@@ -1387,45 +1425,68 @@ pub fn sealing_keys(name: &str, label: &str) -> Result<Option<Vec<(String, Key32
 }
 
 /// Add the field values sealed since the last time ([`crate::entity::crypto::take_write_counts`]) to their key rows'
-/// `writeCount`, each in a transaction of its own: a count that cannot be added is logged and kept for the next time
-/// (failure tolerance). A key id of no keyring row (the crypt pass's) is dropped. Run as the keys are read again
-/// ([`RELOAD`]), before a rotation, and for the Keys screen.
-pub fn flush_write_counts(facade: &EntityFacade) {
-    let kept = add_write_counts(facade, crate::entity::crypto::take_write_counts());
+/// `writeCount`, each in a transaction of its own with the row locked, so two flushes at once (two members, a reload
+/// and the Keys screen) both count. A count goes only to the row whose key it was sealed under (its id and
+/// [`crate::entity::crypto::key_tag`]): one of another keyring of the process (or of the crypt pass) is left for that
+/// keyring's flush. A count that cannot be added is logged and kept for the next time (failure tolerance). Run as the
+/// keys are read again ([`RELOAD`]), before a rotation, and for the Keys screen.
+pub fn flush_write_counts(keeper: &Keeper, facade: &EntityFacade) {
+    let counts = crate::entity::crypto::take_write_counts();
+    if counts.is_empty() {
+        return;
+    }
+    // the tags of this keyring's field keys: a count of a key id it holds under another key is not its
+    let tags: BTreeMap<String, [u8; 8]> = match keeper
+        .keyring()
+        .and_then(|keyring| read_versions(&keyring.key, facade, FIELD))
+    {
+        Ok(read) => read
+            .opened
+            .iter()
+            .map(|version| (version.key_id.clone(), crate::entity::crypto::key_tag(&version.key)))
+            .collect(),
+        Err(err) => {
+            tracing::debug!(error = %err, "the write counts are kept: the keyring cannot be read now");
+            crate::entity::crypto::restore_write_counts(counts);
+            return;
+        }
+    };
+    let (ours, mut kept): (Vec<_>, Vec<_>) = counts
+        .into_iter()
+        .partition(|count| tags.get(&count.key_id) == Some(&count.tag));
+    for count in ours {
+        if let Err(err) = add_write_count(facade, &count.key_id, count.count) {
+            tracing::warn!(error = %err, "the write count of the key {} was not added; it is kept for the next time", count.key_id);
+            kept.push(count);
+        }
+    }
     if !kept.is_empty() {
         crate::entity::crypto::restore_write_counts(kept);
     }
 }
 
-/// Add `counts` to their key rows' `writeCount`; the ones that could not be added.
-fn add_write_counts(facade: &EntityFacade, counts: Vec<(String, u64)>) -> Vec<(String, u64)> {
-    let mut kept = Vec::new();
-    for (key_id, count) in counts {
-        let added = facade.transactions_for(ENTITY).and_then(|tx| {
-            tx.run(TransactionAttribute::ForceNew, None, || {
-                let _authz = (moqui_entity::hooks::get().disable_authz)();
-                let Some(mut row) = facade
-                    .find(ENTITY)?
-                    .eq("keyId", Value::string(key_id.as_str()))
-                    .use_cache(false)
-                    .one()?
-                else {
-                    return Ok(());
-                };
-                let held: i64 = text(&row, "writeCount").trim().parse().unwrap_or(0);
-                row.set(
-                    "writeCount",
-                    Value::I64(held.saturating_add(i64::try_from(count).unwrap_or(i64::MAX))),
-                );
-                row.update(facade)
-            })
-        });
-        if let Err(err) = added {
-            tracing::warn!(error = %err, "the write count of the key {key_id} was not added; it is kept for the next time");
-            kept.push((key_id, count));
-        }
-    }
-    kept
+/// Add `count` to the key row `key_id`'s `writeCount`, the row locked for the update.
+fn add_write_count(facade: &EntityFacade, key_id: &str, count: u64) -> Result<(), moqui_lib::error::Error> {
+    facade
+        .transactions_for(ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let Some(mut row) = facade
+                .find(ENTITY)?
+                .eq("keyId", Value::string(key_id))
+                .use_cache(false)
+                .for_update(true)
+                .one()?
+            else {
+                return Ok(());
+            };
+            let held: i64 = text(&row, "writeCount").trim().parse().unwrap_or(0);
+            row.set(
+                "writeCount",
+                Value::I64(held.saturating_add(i64::try_from(count).unwrap_or(i64::MAX))),
+            );
+            row.update(facade)
+        })
 }
 
 /// The keyring's versions for the Keys screen and `moqui operator`: each row of each purpose, its state, generation,
@@ -1434,8 +1495,8 @@ fn add_write_counts(facade: &EntityFacade, counts: Vec<(String, u64)>) -> Vec<(S
 /// # Errors
 ///
 /// The rows cannot be read.
-pub fn inventory(facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error> {
-    flush_write_counts(facade);
+pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error> {
+    flush_write_counts(keeper, facade);
     let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
     let mut out: Vec<serde_json::Value> = rows
         .iter()
@@ -1554,7 +1615,7 @@ impl KeyringSource {
         if let Some(message) = self.held_refusal() {
             return Err(Error::new(message));
         }
-        flush_write_counts(facade);
+        flush_write_counts(&self.keeper, facade);
         let versions = match versions(&self.keeper, facade, FIELD) {
             Ok(versions) => {
                 self.hold_refusal(None);

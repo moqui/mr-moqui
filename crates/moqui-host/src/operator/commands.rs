@@ -281,24 +281,46 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
-            let mut answer = if purpose.trim() == "all" {
+            let purpose = purpose.trim();
+            // an audit row for each rotation and each failure, with no value, as the Keys screen writes
+            let by = format!(" by moqui operator (uid {uid})");
+            let audit = |name: &str, summary: String| {
+                moqui_core::service::keys::audit_rotation(&facade, name, &format!("{summary}{by}"));
+            };
+            let in_emergency = if emergency { " in an emergency" } else { "" };
+            let mut answer = if purpose == "all" {
                 let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
                 let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
+                let done: Vec<_> = done.into_iter().filter_map(Result::ok).collect();
+                let failed: Vec<_> = failed.into_iter().filter_map(Result::err).collect();
+                for rotated in &done {
+                    audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                }
+                for message in &failed {
+                    audit("all", format!("rotation failed{in_emergency}: {message}"));
+                }
                 // answered whole, so the client names each purpose rotated and each one that failed
-                json!({
-                    "ok": true,
-                    "rotated": done.into_iter().filter_map(Result::ok).collect::<Vec<_>>(),
-                    "failed": failed.into_iter().filter_map(Result::err).collect::<Vec<_>>(),
-                })
+                json!({"ok": true, "rotated": done, "failed": failed})
             } else {
-                let rotated = moqui_core::seal::keyring::rotate(keeper, &facade, purpose.trim(), emergency)?;
-                json!({"ok": true, "rotated": [rotated]})
+                match moqui_core::seal::keyring::rotate(keeper, &facade, purpose, emergency) {
+                    Ok(rotated) => {
+                        audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                        json!({"ok": true, "rotated": [rotated]})
+                    }
+                    Err(err) => {
+                        audit(purpose, format!("rotation failed{in_emergency}: {}", err.message()));
+                        return Err(err);
+                    }
+                }
             };
             if emergency {
-                // every session ends, and the operator is told what to change at the providers (§3.11)
+                // the operator is told what to change at the providers (§3.11)
                 answer["external"] = json!(moqui_core::service::keys::conf_secrets(
                     moqui_core::context::conf_schema::Secret::Kept
                 ));
+            }
+            if emergency && moqui_core::service::keys::emergency_ends_sessions(purpose) {
+                // every session ends: a session's signature under the refused key verifies nothing now
                 match serving(keeper)
                     .and_then(|factory| moqui_core::user::session::end_every_session(&factory, &facade))
                 {

@@ -23,7 +23,11 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="rotateKey">
         <service-call name="org.moqui.admin.OperationServices.rotate#Key" in-map="{purpose:purpose, emergency:emergency === 'true'}"
                 out-map="rotateOut"/>
-        <actions><if condition="!ec.message.hasError() &amp;&amp; !rotateOut?.reasonCode"><then><script><![CDATA[
+        <actions><if condition="rotateOut?.reasonCode === 'reauthRequired'"><then><script><![CDATA[
+            // a rotation needs a sign-in in the last five minutes: nothing was rotated
+            ec.message.addMessage(ec.l10n.localize('Sign in again to rotate a key: nothing was rotated'), 'warning')
+        ]]></script></then></if>
+        <if condition="!ec.message.hasError() &amp;&amp; !rotateOut?.reasonCode"><then><script><![CDATA[
             const done = Array.from(rotateOut?.rotatedList || []).map((row) => row.purpose + ' → ' + row.keyId)
             const failed = Array.from(rotateOut?.failedList || [])
             if (done.length) ec.message.addMessage(ec.l10n.localize('Rotated') + ': ' + done.join(', '), 'success')
@@ -71,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container style="q-mb-sm">
             <label text="Keys" type="h5"/>
             <label type="p" style="text-caption m-muted q-mb-none"
-                    text="The keys of this server and what they protect, never a key itself. A rotation makes a new version at once: the one before only decrypts (an encryption key, until the rewrap moves its values) or verifies for the purpose's lifetime (a signing key). An emergency rotation verifies nothing signed before it and ends every session."/>
+                    text="The keys of this server and what they protect, never a key itself. A rotation makes a new version at once: the one before only decrypts (an encryption key, until the rewrap moves its values) or verifies for the purpose's lifetime (a signing key). An emergency rotation verifies nothing signed before it; one of the session key, or of all keys, ends every session."/>
         </container>
         <section name="KeysError" condition="keysError"><widgets>
             <container-box type="warning"><box-header title="The keys could not be read"/><box-body>
@@ -99,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 confirmation="Rotate ${purpose}? A new version is made at once; the one before only decrypts or verifies for its lifetime."/>
                         <link url="rotateKey" link-type="hidden-form-link" icon="sym_o_emergency" text="Emergency" style="m-btn-flat text-negative"
                                 condition="canRotate" parameter-map="{purpose:purpose, emergency:'true'}"
-                                confirmation="Rotate ${purpose} in an emergency? Nothing signed before it verifies from now on, and every session ends."/>
+                                confirmation="Rotate ${purpose} in an emergency? Nothing signed before it verifies from now on; an emergency of the session key ends every session."/>
                     </default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="purpose"/><field-ref name="activeKeyId"/></column>

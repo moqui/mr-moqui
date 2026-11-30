@@ -1686,8 +1686,10 @@ fetches files at) and `xmpp-upload` (the XMPP download addresses of chat files),
 operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a version, active at once: the one before
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
 next use) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
-key), and `--emergency` makes it verify nothing from then on, ends every session and lists the credentials to change
-at their providers. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
+key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
+an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
+addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
+each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
 later rotations: `seal.json` keeps each signing purpose's floor. Every member of a cluster reads a new version within
 30 seconds. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
 `entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
