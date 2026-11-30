@@ -31,7 +31,9 @@ use moqui_llm::provider::fake::{self, Step};
 use moqui_llm::run::state::RunState;
 use serde_json::{json, Value as Json};
 
-use crate::common::{basic, exchange, http_request, merge_cookies, session_token, sign_in, start_with_data};
+use crate::common::{
+    basic, exchange, http_request, merge_cookies, session_token, sign_in, start_with_conf_files, start_with_data,
+};
 
 const ENDPOINT: &str = "assist-fake";
 const WAIT: Duration = Duration::from_secs(60);
@@ -1969,7 +1971,26 @@ const SETTINGS_DATA: &str = r#"
     <moqui.agent.AgentConversation conversationId="AST_SET_CONV" userId="AST_ANN" agentId="assist" surfaceEnumId="AgsfDrawer"
         statusId="AgcActive"/>
     <moqui.agent.AgentDefinition agentId="tui-only" agentName="Terminal" featureId="assist" surfaces="tui"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_APP" description="Assist test app"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_APP" artifactName="component://astapp/.*" nameIsPattern="Y"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_APP_ADMIN" userGroupId="ADMIN" artifactGroupId="AST_APP"
+        authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>"#;
+
+/// An app with a suggested prompt of the drawer, which only ADMIN may open.
+const AST_APP: &str = r#"<screen require-authentication="true" default-menu-title="Assist Test App">
+    <shell-providers>
+        <assist-prompt label="Assist test prompt" text="Do the assist test thing."/>
+    </shell-providers>
+    <widgets><label text="the test app"/></widgets>
+</screen>"#;
+
+const AST_APP_CONF: &str = r#"<screen-facade>
+    <screen location="component://webroot/screen/webroot/apps.xml">
+        <subscreens-item name="astapp" menu-title="Assist Test App" location="component://astapp/screen/AstApp.xml"/>
+    </screen>
+</screen-facade>"#;
 
 fn find<'a>(list: &'a Json, key: &str, id: &str) -> &'a Json {
     list.as_array()
@@ -1994,7 +2015,11 @@ fn the_drawer_settings_over_http_on_postgres() {
         return;
     }
     let data = DATA.replace("</entity-facade-xml>", SETTINGS_DATA);
-    let gate = start_with_data("assist-settings", &data);
+    let files = [
+        ("components/addon/astapp/component.xml", r#"<component name="astapp"/>"#),
+        ("components/addon/astapp/screen/AstApp.xml", AST_APP),
+    ];
+    let gate = start_with_conf_files("assist-settings", Some(&data), AST_APP_CONF, &[], &files);
     let factory = Arc::clone(gate.server.factory());
     let address = gate.server.address();
     let ann = Client::sign_in(address, "ann.assist");
@@ -2075,6 +2100,17 @@ fn the_drawer_settings_over_http_on_postgres() {
             ("AWT_TOOL".to_string(), tool.clone()),
         ]
     );
+
+    // the apps' suggested prompts are read as the user inside the drawer call: none of an app ann may not open, the
+    // first time or from the shell's providers kept for her visit after it
+    let (status, his) = john.get("prompts", "path=/qapps/astapp");
+    assert_eq!(status, 200, "{his}");
+    assert!(his.to_string().contains("Assist test prompt"), "{his}");
+    for _ in 0..2 {
+        let (status, hers) = ann.get("prompts", "path=/qapps/astapp");
+        assert_eq!(status, 200, "{hers}");
+        assert!(!hers.to_string().contains("Assist test prompt"), "{hers}");
+    }
 
     // a drawer read is narrowed now: the authorization ann turned off no longer reads
     let (status, refused) = ann.get("read", groups);

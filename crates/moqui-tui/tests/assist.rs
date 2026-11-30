@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, ScreenModel};
+use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, Reply, ScreenModel};
 use serde_json::{json, Value};
 
 const TASKS: &str = r#"{
@@ -589,5 +589,42 @@ fn quick_settings_toggles_all_post() {
             ("data".to_string(), "false".to_string()),
             ("screen".to_string(), "false".to_string())
         ]
+    );
+}
+
+/// The same row toggled twice before its first change answers: the first answer is superseded by the second change,
+/// and once that one answers the lists are read again (nothing stays counted as in flight).
+#[test]
+fn a_row_toggled_twice_reads_the_lists_again_after_its_last_change() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    let posts = |requests: &[moqui_tui::Request]| -> Vec<u64> {
+        requests
+            .iter()
+            .filter(|request| {
+                matches!(&request.call, LinkCall::Json { url, parameters, .. }
+                    if url == "/assist/settings" && parameters.contains_key("kind"))
+            })
+            .map(|request| request.id)
+            .collect()
+    };
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    let first = view.session_mut().take_requests();
+    assert_eq!(posts(&first).len(), 1, "the second waits behind the first");
+    let answer = || Reply::Json(Ok(settings_answer(true)));
+    view.session_mut().on_reply(posts(&first)[0], answer());
+    let second = view.session_mut().take_requests();
+    assert_eq!(posts(&second).len(), 1, "the waiting change goes out");
+    view.session_mut().on_reply(posts(&second)[0], answer());
+    let after = view.session_mut().take_requests();
+    assert!(
+        after
+            .iter()
+            .any(|request| matches!(&request.call, LinkCall::Json { url, parameters, .. }
+            if url == "/assist/settings" && !parameters.contains_key("kind"))),
+        "the lists are read again: {after:?}"
     );
 }

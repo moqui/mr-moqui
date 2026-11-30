@@ -1399,7 +1399,11 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
             let mut out = Item::default();
             out.insert("apps".to_string(), Value::List(apps));
             let value = Value::Map(out);
-            state.facade.put_shell_providers(key, value.clone(), defs);
+            // read with authorization disabled, every app counts as permitted: never kept for the user's shell
+            let unchecked = crate::context::ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false);
+            if !unchecked {
+                state.facade.put_shell_providers(key, value.clone(), defs);
+            }
             value
         }
     };

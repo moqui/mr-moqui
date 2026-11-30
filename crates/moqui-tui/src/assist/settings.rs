@@ -78,8 +78,6 @@ pub struct Settings {
     pub filters: [String; 4],
     pub at: usize,
     pub loading: bool,
-    /// Changes posted and not answered yet: the lists are read again when the last is.
-    pub posting: usize,
 }
 
 fn text(value: &Value, name: &str) -> String {

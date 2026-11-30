@@ -794,6 +794,10 @@ fn begin_run(
                             request.tail.as_deref(),
                             request.client_message_id.as_deref(),
                         )?;
+                        // a narrowed context drives the run it queued into no wider than one it starts
+                        if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
+                            narrow::mark_queued(facade, &active, &user_id)?;
+                        }
                         return Ok(Begun::Queued {
                             run_id: active,
                             conversation_id: conversation_id.clone(),
@@ -888,7 +892,7 @@ fn begin_run(
         run.set("clientRequestId", Value::string(client_request_id));
     }
     // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
-    if let Some(user_id) = narrow::started_narrowed() {
+    if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
         run.set("narrowUserId", Value::string(user_id));
     }
     // the client's tier, unless the agent names its own

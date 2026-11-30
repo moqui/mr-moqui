@@ -158,7 +158,7 @@ impl DrawerError {
     }
 
     /// The error of a failed operation: a tarpit is 429 with its seconds, an unavailable database or pool 503, an
-    /// authorization failure 403, anything else 500.
+    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, anything else 500.
     pub fn of(error: &Error) -> Self {
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => Self {
@@ -167,6 +167,7 @@ impl DrawerError {
             },
             ErrorKind::Unavailable => Self::new(503, "unavailable", error.message()),
             ErrorKind::Unauthorized => Self::new(403, "refused", error.message()),
+            ErrorKind::AuthenticationRequired => Self::new(401, "unauthorized", error.message()),
             _ => Self::new(500, "failed", error.message()),
         }
     }

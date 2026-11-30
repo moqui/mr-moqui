@@ -27,7 +27,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use crate::prompt::Surface;
-use moqui_core::context::{framework_thread, ExecutionContextFactory};
+use moqui_core::context::{framework_thread, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::user::withhold::{self, Withheld};
 
@@ -69,13 +69,46 @@ pub fn for_run(run: &super::RunRow) -> Result<Option<Arc<Withheld>>, Error> {
     Ok((!joined.is_empty()).then(|| Arc::new(joined)))
 }
 
-/// The user of the current session when it is narrowed: a run started now is narrowed by their settings too.
-pub fn started_narrowed() -> Option<String> {
-    withhold::withheld()?;
-    moqui_core::user::current_user_id()
-        .ok()
+/// `user_id` when a run of theirs started (or a message queued into one) from the current context is narrowed by their
+/// settings: the context is `user_id`'s and its session is narrowed, or it works for a run that narrows (a drawer or
+/// terminal run, or one carrying `narrowUserId`), whose user may turn something off later. A run of another user (a
+/// trigger's run-as user) is not narrowed by whoever fired it. A run that cannot be read counts as narrowing.
+pub fn started_narrowed(facade: &EntityFacade, user_id: &str) -> Option<String> {
+    let current = moqui_core::user::current_user_id().ok().flatten()?;
+    if current.is_empty() || current != user_id {
+        return None;
+    }
+    if withhold::withheld().is_some() {
+        return Some(current);
+    }
+    let run_id = ExecutionContext::with_current(|ec| ec.agent_origin())
         .flatten()
-        .filter(|user| !user.is_empty())
+        .and_then(|origin| origin.run_id)?;
+    let narrowing = match super::quietly(|| super::load_run(facade, &run_id)) {
+        Ok(Some(run)) => narrows(run.surface) || run.narrow_user_id.is_some(),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::error!("agent run {run_id} could not be read, so a run it starts is narrowed: {error}");
+            true
+        }
+    };
+    narrowing.then_some(current)
+}
+
+/// Mark the active run `run_id`, which a message from a narrowed context was queued into, as narrowed by `user_id`'s
+/// settings from its next step on (when it is not marked already).
+///
+/// # Errors
+///
+/// Returns an error when the run cannot be written.
+pub fn mark_queued(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result<(), Error> {
+    facade
+        .find(super::RUN)?
+        .eq("runId", Value::string(run_id))
+        .condition(moqui_db::sql::Condition::is_null("narrowUserId"))
+        .disable_authz()
+        .update_all([("narrowUserId".to_string(), Value::string(user_id))])?;
+    Ok(())
 }
 
 /// The narrowing of the run `run_id` ([`for_run`]); none for no such run.
@@ -124,7 +157,7 @@ pub fn on_own_context<T: Send>(
                 let _entered = context.enter();
                 {
                     let _authz = context.disable_authz();
-                    moqui_core::user::internal_login_user(username).map_err(|error| Error::new(error.to_string()))?;
+                    moqui_core::user::internal_login_user(username).map_err(Error::from)?;
                 }
                 if withheld.is_some() {
                     withhold::set_withheld(withheld);

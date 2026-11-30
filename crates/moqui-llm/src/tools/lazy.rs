@@ -440,14 +440,24 @@ impl AgentTool for RunTool {
         if let Some(entry) = catalog.get(&name) {
             if let Target::AddOn(tool) = &entry.target {
                 // refused since the call paused (turned off by the user, or no longer this agent's): nothing runs
-                if !entry.allowed {
+                // only what would run is refused: an approved call or another pause's answer; a rejection, an expiry or
+                // a hand-off goes on to the tool's own answer
+                let view = if entry.allowed {
+                    None
+                } else {
+                    approval::for_call(ctx).ok().flatten()
+                };
+                let would_run = view
+                    .as_ref()
+                    .is_none_or(|view| view.status == approval::ApprovalStatus::Approved);
+                if !entry.allowed && would_run {
                     let why = entry
                         .refusal
                         .clone()
                         .unwrap_or_else(|| "this agent may no longer run it".to_string());
-                    return match approval::for_call(ctx) {
-                        Ok(Some(view)) => refuse_approved(ctx, &view, &entry.name, &why),
-                        _ => ToolError::new(
+                    return match view {
+                        Some(view) => refuse_approved(ctx, &view, &entry.name, &why),
+                        None => ToolError::new(
                             "not_allowed",
                             format!(
                                 "{} cannot be run now: {why}, so nothing ran. Tell the user.",

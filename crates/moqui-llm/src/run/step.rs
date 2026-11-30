@@ -2176,7 +2176,12 @@ impl Turn {
                     let input = resume_input(inputs, approval.as_ref()).map(|at| inputs.remove(at));
                     let outcome = match (&offered, &input) {
                         (Some(offered), Some(input)) if self.take_input(call, input)? => {
-                            if self.tool_off(&call.name) {
+                            // only what would run is refused: an approved call or another pause's answer; a
+                            // rejection, an expiry or a hand-off goes on as it would, with its own answer
+                            let would_run = approval
+                                .as_ref()
+                                .is_none_or(|view| view.status == crate::approval::ApprovalStatus::Approved);
+                            if would_run && self.tool_off(&call.name) {
                                 self.refuse_off(call, offered, approval.as_ref())
                             } else {
                                 let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;

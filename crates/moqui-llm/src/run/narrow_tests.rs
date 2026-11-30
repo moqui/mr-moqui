@@ -33,6 +33,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::user::withhold::{self, AWT_PERMISSION, AWT_TOOL, WITHHOLD_ENTITY};
 
 const USER: &str = "narrow.tester";
+const OTHER: &str = "narrow.other";
 const PERMISSION: &str = "NARROW_PERM";
 const WAIT: Duration = Duration::from_secs(15);
 /// The capability of the probe; no surface has it.
@@ -406,14 +407,120 @@ fn a_run_started_from_a_narrowed_session_is_narrowed_on_any_surface() {
         ["narrowed=true holds=false"],
         "a job run started from a narrowed session"
     );
-    let runs = bed
-        .facade
-        .find(RUN)
-        .unwrap()
-        .eq("narrowUserId", Value::string(USER))
-        .list()
-        .unwrap();
-    assert_eq!(runs.values().len(), 1);
+    let marked = || {
+        bed.facade
+            .find(RUN)
+            .unwrap()
+            .eq("narrowUserId", Value::string(USER))
+            .list()
+            .unwrap()
+            .values()
+            .len()
+    };
+    assert_eq!(marked(), 1);
+    // a run of another user (a trigger's run-as user) is not narrowed by whoever started it
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[("userId", OTHER), ("username", OTHER), ("userFullName", "Other")],
+    );
+    crate::run::grant_agent_use(&bed.facade, OTHER);
+    let scope = withhold::scoped_withheld(Some(Arc::new(withhold::load_withheld(USER).unwrap())));
+    let other = start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: OTHER.to_string(),
+            ..request(Surface::Job, None)
+        },
+    )
+    .unwrap();
+    drop(scope);
+    let run = load_run(&bed.facade, &other.run_id).unwrap().unwrap();
+    assert_eq!(run.narrow_user_id, None, "another user's run");
+    assert!(wait_for(&bed.factory, &other.run_id, WAIT).is_ok());
+    // a run started from a drawer run's context is narrowed by its user's settings, also when nothing was off then
+    let (_, drawer) = {
+        let started = start_run(&bed.factory, &request(Surface::Drawer, None)).unwrap();
+        assert!(wait_for(&bed.factory, &started.run_id, WAIT).is_ok());
+        (started.conversation_id, started.run_id)
+    };
+    let origin = |run_id: Option<String>| {
+        bed.ctx
+            .set_agent_origin(run_id.map(|run_id| moqui_core::context::AgentOrigin {
+                agent_id: "assist".to_string(),
+                run_id: Some(run_id),
+                withheld: None,
+            }));
+    };
+    origin(Some(drawer));
+    let from_step = start_run(&bed.factory, &request(Surface::Job, None)).unwrap();
+    origin(None);
+    let run = load_run(&bed.facade, &from_step.run_id).unwrap().unwrap();
+    assert_eq!(run.narrow_user_id.as_deref(), Some(USER));
+    assert!(wait_for(&bed.factory, &from_step.run_id, WAIT).is_ok());
+}
+
+#[test]
+fn a_message_queued_from_a_narrowed_session_narrows_the_active_run() {
+    let bed = bed("queued", "", "");
+    let _entered = bed.ctx.enter();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    // a job run kept working by a slow read
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "q1".to_string(),
+                    name: "test_read".to_string(),
+                    arguments: json!({"key": "narrow-queued", "waitMs": 1500}).to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("Done."),
+            fake::Reply::text("Done again."),
+        ],
+    );
+    let job = start_run(&bed.factory, &request(Surface::Job, None)).unwrap();
+    let scope = withhold::scoped_withheld(Some(Arc::new(withhold::load_withheld(USER).unwrap())));
+    let queued = start_run(
+        &bed.factory,
+        &StartRequest {
+            text: "And this".to_string(),
+            ..request(Surface::Job, Some(&job.conversation_id))
+        },
+    )
+    .unwrap();
+    drop(scope);
+    assert!(queued.queued && queued.run_id == job.run_id, "{queued:?}");
+    let run = load_run(&bed.facade, &job.run_id).unwrap().unwrap();
+    assert_eq!(run.narrow_user_id.as_deref(), Some(USER));
+    assert!(for_run(&run).unwrap().is_some(), "its next step is narrowed");
+    assert!(wait_for(&bed.factory, &job.run_id, WAIT).is_ok());
+}
+
+#[test]
+fn a_rejected_call_of_a_tool_turned_off_since_keeps_its_rejection() {
+    let bed = bed("rejected", "", "");
+    let _entered = bed.ctx.enter();
+    let (run_id, approval_id) = paused(&bed, "test_approve", json!({"key": "narrow-rejected"}));
+    withhold(&bed, AWT_TOOL, "test_approve");
+    let (status, result) = decided(
+        &bed,
+        &run_id,
+        &approval_id,
+        &crate::approval::Decision::Reject {
+            feedback: "Use the other one".to_string(),
+        },
+    );
+    assert_eq!(status, crate::approval::ApprovalStatus::Rejected);
+    assert!(!result.contains("tool_off"), "{result}");
+    assert!(crate::tools::tests::calls("narrow-rejected").is_empty());
 }
 
 /// A run whose model calls `tool` with `args` and is paused for its approval: the run and the approval.
@@ -444,11 +551,26 @@ fn paused(bed: &Bed, tool: &str, args: Json) -> (String, String) {
 
 /// Approve `approval_id` as the user, wait for the run, and answer the approval's status and the last tool result.
 fn approved(bed: &Bed, run_id: &str, approval_id: &str) -> (crate::approval::ApprovalStatus, String) {
+    decided(
+        bed,
+        run_id,
+        approval_id,
+        &crate::approval::Decision::Approve { arguments: None },
+    )
+}
+
+/// Decide `approval_id` as the user, wait for the run, and answer the approval's status and the last tool result.
+fn decided(
+    bed: &Bed,
+    run_id: &str,
+    approval_id: &str,
+    decision: &crate::approval::Decision,
+) -> (crate::approval::ApprovalStatus, String) {
     crate::approval::decide(
         &bed.factory,
         approval_id,
         &crate::approval::Decider::scripted(USER, crate::approval::Channel::Drawer),
-        &crate::approval::Decision::Approve { arguments: None },
+        decision,
     )
     .unwrap();
     assert_eq!(wait_for(&bed.factory, run_id, WAIT).unwrap(), RunState::Completed);

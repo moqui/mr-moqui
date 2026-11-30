@@ -467,12 +467,8 @@ impl Session {
             // each row's change on a lane of its own, so quick toggles of several rows all go; the lists are read again
             // once none is in flight
             Key::Char(' ') => match settings.toggle() {
-                Some(("memory", params)) => {
-                    settings.posting += 1;
-                    self.assist_call("memory:settings", "memory", "post", params);
-                }
+                Some(("memory", params)) => self.assist_call("memory:settings", "memory", "post", params),
                 Some((call, params)) => {
-                    settings.posting += 1;
                     let lane = format!(
                         "settings:post:{}:{}",
                         params.get("kind").map_or("", String::as_str),
@@ -514,9 +510,20 @@ impl Session {
         })
     }
 
+    /// Whether a change of the settings is in flight or waits to be sent: on its row's lane, or the memory row's. Read
+    /// from the lanes, so an answer a newer change of the same row superseded leaves nothing counted.
+    fn settings_posting(&self) -> bool {
+        self.lanes.any_waiting(|purpose| {
+            matches!(purpose, Purpose::Assist(lane) if lane.starts_with("settings:post") || lane == "memory:settings")
+        })
+    }
+
     /// The lists `GET settings` answered: into the overlay, unless a change is still in flight (its read follows).
     fn take_settings(&mut self, value: &Value) {
-        if let Some(settings) = self.settings_overlay().filter(|settings| settings.posting == 0) {
+        if self.settings_posting() {
+            return;
+        }
+        if let Some(settings) = self.settings_overlay() {
             settings.take(value);
         }
     }
@@ -524,11 +531,7 @@ impl Session {
     /// A change answered (or refused): once none is in flight, the lists are read again, as the server has them after
     /// all of them.
     fn settings_posted(&mut self) {
-        let Some(settings) = self.settings_overlay() else {
-            return;
-        };
-        settings.posting = settings.posting.saturating_sub(1);
-        if settings.posting == 0 {
+        if self.settings_overlay().is_some() && !self.settings_posting() {
             self.read_settings();
         }
     }
