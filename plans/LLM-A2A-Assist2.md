@@ -139,7 +139,13 @@ AS10's summary keeps the last three user turns and does nothing for a shorter co
 shadowed by the drawer's `m-assist-card` and renamed it `m-chat-assist-card`. AS10's `summarize` call was not in `CALLS`
 nor `assist.xml` until AS12 (it was unreachable). AS12 also found and fixed two older holes: the canvas read proxy and
 mutations, and the drawer's app prompts, ran inside the authorization-disabled `call#Drawer` without checking the
-user's authorization; its Settings labels are English constants like the rest of the drawer's. Not checked in a browser: the new
+user's authorization; its Settings labels are English constants like the rest of the drawer's. The live round on Claude
+Haiku (Nov 30) kept an authorization turned off as that one grant (the user's decision: the System screens a BOSS admin
+app mounts still open under its own grant; `discover` says so on a ready line, and Settings and the drawer prompt say
+what off means), named the user's groups in the summary, mapped a person's words for a change to the verbs names use,
+and led to fixes outside AS12: search's phrase aliases, `data`'s `_from`/`_thru` bounds, the screen tool's unchanged
+press and its find retry, the saved values of an edited approval, Dev Assist's site component, and a bounded check of
+untrusted text (`moqui_core::script::untrusted`) for the dev tools. Not checked in a browser: the new
 screens, the drawer's Summarize, the room card and its form (Testing-Needed).
 
 **AS1 Reading views.** The reading service (`reading_view`, `constitution/services.rs`) returns the groups and each
