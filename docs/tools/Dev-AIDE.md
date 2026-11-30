@@ -272,7 +272,9 @@ Dev Assist is the `dev` agent of the Assist drawer, picked by default on Dev AID
 section, a button that calls a service, a list and detail, a spec from a Try). Its tools
 ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
-- `artifact`, `source` and `check` read the index, a file or element, and the checks of a file or of proposed text.
+- `artifact`, `source` and `check` read the index, a file or element, and the checks of a file or of proposed text (an
+  XML file's schema, references and expressions; a JavaScript file's syntax). An `artifact` answer names the site
+  components of Settings (`siteComponents`), so the agent puts an extension there without asking.
 - **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements or a whole text),
   each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
   with titles you may reword, and **Preview** (the app page rendered with the proposal in place, under a read fence),

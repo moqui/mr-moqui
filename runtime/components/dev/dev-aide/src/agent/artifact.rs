@@ -14,7 +14,8 @@
 
 //! `artifact` (plans/archive/design-dev-aide.md 13.2, READ): `find`, `describe`, `refs` and `at` over the artifact index. An
 //! answer gives each artifact's id, kind, name, location and line, its component and whether that component is the
-//! site's or upstream (D17), so the model knows where an extension goes.
+//! site's or upstream (D17), and the site components by name (`siteComponents`), so the model knows where an extension
+//! goes.
 //!
 //! With `project`, the same answers are about another Moqui project on the server's machine (a Java Moqui checkout,
 //! an MR Moqui clone or runtime, [`moqui_devkit::project`]): read into memory on first use and kept fresh with its
@@ -57,7 +58,8 @@ impl Default for ArtifactTool {
              (describe: an entity's fields, a service's parameters, a screen's transitions and forms), list what uses \
              it or what it uses (refs), or name what is at a line of a file (at). Ids look like \
              entity:mantle.order.OrderHeader, service:a.B.verb#Noun, screen:component://..., form:<screen>#Name. \
-             With project, about another Moqui project's artifacts.",
+             Answers name the site components (siteComponents), where extensions go. With project, about another \
+             Moqui project's artifacts.",
             object(&[
                 Property::required("action", "string", "find, describe, refs or at"),
                 Property::optional(
@@ -262,8 +264,14 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         None => Source::Own(&context),
     };
     let mut answer = answer(&source, action, args)?;
-    if let (Some(named), Some(out)) = (named_project, answer.as_object_mut()) {
-        out.insert("project".to_string(), named);
+    if let Some(out) = answer.as_object_mut() {
+        match named_project {
+            Some(named) => {
+                out.insert("project".to_string(), named);
+            }
+            // this Workspace's artifacts: where an extension of an upstream one goes
+            None => super::add_sites(&context, out),
+        }
     }
     Ok(answer)
 }

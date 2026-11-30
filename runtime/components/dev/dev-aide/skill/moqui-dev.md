@@ -18,7 +18,9 @@ The dev tools change the files of the components this dev instance runs. The use
 ## Components
 A component is a directory with `component.xml`. The site component (Settings names it; Home creates one) holds what
 this site adds and changes. Every other component is upstream: the framework, the apps, the libraries. The `artifact`
-and `source` tools say `side: site` or `side: upstream` for each artifact and file.
+and `source` tools say `side: site` or `side: upstream` for each artifact and file, and an `artifact` answer names the
+site components (`siteComponents`, the first is the default): an extension goes there, without asking the user. With
+none (`siteNote`), tell the user to name one in Settings or create one in Home.
 
 ## Artifacts
 - `entity/*.xml`: entities and view entities; `extend-entity` adds fields, relationships and indexes to another's.

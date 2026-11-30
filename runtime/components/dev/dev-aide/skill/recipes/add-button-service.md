@@ -4,7 +4,7 @@ title: Add a button here
 description: Use when the user wants a button on a page that runs a service on the page's record, from the site component.
 kind: procedure
 screens: [/apps]
-requires: [site-customizing]
+requires: [site-customizing, moqui-dev]
 agents: [dev]
 surfaces: [drawer]
 aliases: [button, action, run service]

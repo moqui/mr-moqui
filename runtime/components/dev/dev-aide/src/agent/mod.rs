@@ -133,7 +133,9 @@ pub(crate) fn file<'a>(context: &'a Context, named: &str) -> Result<NamedFile<'a
             .iter()
             .find(|info| info.name == component)
             .map(|info| info.location.clone())
-            .ok_or_else(|| ToolError::new("no_component", format!("No component {component} is loaded.")))?;
+            .ok_or_else(|| {
+                ToolError::new("no_component", format!("No component {component} is loaded.")).hint(site_hint(context))
+            })?;
         let full = std::fs::canonicalize(&dir).unwrap_or(dir).join(rest);
         roots::locate(&context.roots, &full)
             .ok_or_else(|| ToolError::new("no_root", format!("{named} is in no root of the Workspace.")))?
@@ -181,6 +183,28 @@ pub(crate) fn location_of(context: &Context, path: &Path) -> Option<String> {
 }
 
 /// A tool's answer as compact JSON for the model.
+/// Where an extension goes, for an answer about artifacts: the site components of Settings (`siteComponents`, the
+/// first the default), so the model names the site component without asking the user; with none, `siteNote` says how
+/// the user makes one.
+pub(crate) fn add_sites(context: &Context, out: &mut serde_json::Map<String, Json>) {
+    let sites = &context.settings.site_components;
+    out.insert("siteComponents".to_string(), serde_json::json!(sites));
+    if sites.is_empty() {
+        out.insert("siteNote".to_string(), Json::String(NO_SITE.to_string()));
+    }
+}
+
+/// What the model tells the user when the instance has no site component.
+const NO_SITE: &str = "No site component is set: the user names one in Settings or creates one in Home.";
+
+/// The site components, as a hint of an answer that named a component that is not there.
+fn site_hint(context: &Context) -> String {
+    match context.settings.site_components.as_slice() {
+        [] => NO_SITE.to_string(),
+        sites => format!("The site component is {}: an extension goes there.", sites.join(", ")),
+    }
+}
+
 pub(crate) fn json(value: &Json) -> ToolOutcome {
     ToolOutcome::text(serde_json::to_string(value).unwrap_or_default())
 }
@@ -203,5 +227,22 @@ pub(crate) fn list_arg(args: &Json, key: &str) -> Vec<String> {
             .map(str::to_string)
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The dev agent's instructions fit the prompt's agent section whole: one over its cap is cut at a line, and the
+    /// dev agent lost its last rules so (an eval run logged the cut on every task).
+    #[test]
+    fn the_dev_agent_instructions_fit_their_cap() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/prompt/dev.md")).unwrap();
+        let section = format!("## Instructions for this agent\n{}", text.trim());
+        let cap = moqui_llm::prompt::caps::AGENT_INSTRUCTIONS;
+        assert!(
+            section.chars().count() <= cap,
+            "{} characters, over {cap}",
+            section.chars().count()
+        );
     }
 }
