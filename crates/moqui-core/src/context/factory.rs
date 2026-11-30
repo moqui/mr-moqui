@@ -653,6 +653,8 @@ impl ExecutionContextFactory {
         self.pools.shutdown();
         // before telemetry stops, so what they log on the way out is kept; before the host stops the database
         self.background.wait(super::background::BACKGROUND_WAIT);
+        // the decrypt log's held lines, written while the database is still open
+        crate::secret_log::flush();
         crate::telemetry::for_factory(self).shutdown();
         self.shutdown_tools();
     }

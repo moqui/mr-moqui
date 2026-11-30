@@ -19,6 +19,7 @@
 // (an app) filters the review's members itself.
 const access = ec.resource.script("component://framework/service/org/moqui/admin/Access.js")
 const lib = access.lib
+const history = ec.resource.script("component://framework/service/org/moqui/admin/AccessHistory.js")
 const GROUP = "moqui.security.UserGroup"
 const MEMBER = "moqui.security.UserGroupMember"
 const AUTHZ = "moqui.security.ArtifactAuthz"
@@ -465,8 +466,24 @@ function getScopeRules(p) {
 }
 
 // ===== the access and grant review =====
-// get#GrantReview: what each reviewed group grants and to whom, as of a date and time. Sealed permissions are left out and
-// counted; an app gate carries no dates, so it is shown as it is now.
+// The app gates (ArtifactAuthz) by group, and each one's filter sets, as of `at`: from the authorization history
+// (AccessHistory.js), the rows as they are now at or after now.
+function gatesAsOf(at) {
+    const gates = history.asOf(AUTHZ, lib.rows(AUTHZ), at)
+    const filters = history.asOf(AUTHZ_FILTER, lib.rows(AUTHZ_FILTER), at)
+    const byGroup = new Map()
+    for (const gate of gates) {
+        if (!byGroup.has(gate.userGroupId)) byGroup.set(gate.userGroupId, [])
+        byGroup.get(gate.userGroupId).push(gate)
+    }
+    const setsOf = artifactAuthzId =>
+        filters.filter(row => row.artifactAuthzId === artifactAuthzId).map(row => row.entityFilterSetId).sort()
+    return {byGroup, setsOf}
+}
+
+// get#GrantReview: what each reviewed group grants and to whom, as of a date and time. Sealed permissions are listed and
+// marked; an app gate is as it was then, from the authorization history, with the date it was made when the history
+// knows it.
 function getGrantReview(p) {
     lib.requireView()
     const context = lib.listContext()
@@ -485,18 +502,17 @@ function getGrantReview(p) {
     const groupList = []
     const entryList = []
     const memberList = []
-    let sealedOmittedCount = 0
+    const gates = gatesAsOf(at)
+    let sealedCount = 0
     for (const groupId of groupIds) {
         const group = index.groups.get(groupId)
         if (!group) continue
         const bundle = context.registry.get(groupId)
         const base = {userGroupId: groupId, groupDescription: group.description || groupId}
-        let sealedOmitted = 0
+        let sealedGrants = 0
         for (const grant of (context.grants.get(groupId) || []).filter(row => lib.open(row, at))) {
-            if (context.sealed.has(grant.userPermissionId)) {
-                sealedOmitted++
-                continue
-            }
+            const sealed = context.sealed.has(grant.userPermissionId)
+            if (sealed) sealedGrants++
             const entries = index.permissions.get(grant.userPermissionId) || []
             const kind = entries.length ? kindByEnum[entries[0].row.capabilityKindEnumId] || "edit" : null
             entryList.push(
@@ -505,7 +521,8 @@ function getGrantReview(p) {
                     id: grant.userPermissionId,
                     label: index.permissionDescriptions.get(grant.userPermissionId) || grant.userPermissionId,
                     kind,
-                    kindLabel: kind ? kindLabels[kind] : "Not registered",
+                    kindLabel: (kind ? kindLabels[kind] : "Not registered") + (sealed ? " · Sealed" : ""),
+                    sealed,
                     fromDate: lib.ms(grant.fromDate),
                     thruDate: lib.ms(grant.thruDate),
                     scope:
@@ -515,7 +532,7 @@ function getGrantReview(p) {
                 })
             )
         }
-        for (const authz of context.authz.get(groupId) || []) {
+        for (const authz of gates.byGroup.get(groupId) || []) {
             const entries = index.artifacts.get(authz.artifactGroupId) || []
             const registered = entries.some(entry => entry.row.authzTypeEnumId === authz.authzTypeEnumId)
             entryList.push(
@@ -525,9 +542,11 @@ function getGrantReview(p) {
                     label: index.artifactDescriptions.get(authz.artifactGroupId) || authz.artifactGroupId,
                     kind: registered ? "launcher" : null,
                     kindLabel: (registered ? kindLabels.launcher : "Advanced rule") + " · " + typeText(authz.authzTypeEnumId),
-                    fromDate: null,
+                    // made then, as the history knows it; one there since before the history began has no date
+                    fromDate: authz.undated ? null : history.madeDate(AUTHZ, authz, at),
                     thruDate: null,
-                    scope: lib.filterSetIds(authz.artifactAuthzId).join(", "),
+                    undated: !!authz.undated,
+                    scope: gates.setsOf(authz.artifactAuthzId).join(", "),
                     registered
                 })
             )
@@ -541,14 +560,15 @@ function getGrantReview(p) {
                     thruDate: lib.ms(member.thruDate)
                 })
             )
-        sealedOmittedCount += sealedOmitted
+        sealedCount += sealedGrants
         groupList.push(
             Object.assign({}, base, {
                 appName: bundle?.appName || "",
                 kind: bundle ? "registered" : lib.isCustom(group, context.purposeIds) ? "custom" : "other",
                 privileged: context.privileged.has(groupId),
                 memberCount: members.length,
-                sealedOmitted
+                sealedGrants,
+                sealedOmitted: 0
             })
         )
     }
@@ -558,11 +578,207 @@ function getGrantReview(p) {
         groupList,
         entryList: entryList.sort((a, b) => order(a, b) || b.entryType.localeCompare(a.entryType) || a.id.localeCompare(b.id)),
         memberList: memberList.sort((a, b) => order(a, b) || a.userFullName.localeCompare(b.userFullName)),
-        sealedOmittedCount
+        sealedCount,
+        sealedOmittedCount: 0
     }
 }
 
-const operations = {getCapabilities, getScopeRules, getGrantReview}
+// ===== the secret access map =====
+// get#SecretAccessMap (plans/Sealed-Secrets.md §3.10): for each secret, who could read it as of a date. A secret is an
+// encrypted field (each entity field with encrypt="true") or a key of the keyring (§3.11). What the map reconstructs is
+// the entity rules: the artifact groups an encrypted field's entity is a member of (as AT_ENTITY), the app gates that
+// allow them, the groups those name and the members of each group then, from the authorization history and the dated
+// memberships. What a service decides in its own code (most reads of a secret) is named and not reconstructed, and so are
+// the machine identities that reach secrets through code: jobs, agents' runs, edge nodes and PASS clients. A key of the
+// keyring is held by the server process alone; the map names who could rotate it (KEY_ROTATE) then. Never a value.
+const MEMBER_ROWS = "moqui.security.ArtifactGroupMember"
+const ALL_USERS = "ALL_USERS"
+const KEYRING_PURPOSES = [
+    ["field", "the encrypted fields"],
+    ["vault-machine", "machine access to the operational vaults"],
+    ["session", "session cookies"],
+    ["pass-handle", "PASS session handles"],
+    ["email-view", "email view links"],
+    ["server-grant", "server grants"],
+    ["bounce-tag", "mail bounce tags"],
+    ["mcp-state", "MCP request states"],
+    ["lfs-token", "Git LFS tokens"],
+    ["channels-media", "chat bridge media addresses"],
+    ["xmpp-upload", "XMPP upload slots"]
+]
+
+function encryptedSecrets() {
+    const secrets = []
+    for (const info of Array.from(ec.entity.getAllEntitiesInfo("fullEntityName", null, false, true) || [])) {
+        const name = info.fullEntityName || info.entityName
+        for (const fieldName of Array.from(info.encryptedFields || [])) secrets.push({entityName: name, fieldName})
+    }
+    return secrets
+}
+
+// Whether artifact group member `row` (AT_ENTITY) names entity `name`.
+function namesEntity(row, name) {
+    if (row.nameIsPattern === "Y") {
+        try {
+            return new RegExp("^(?:" + row.artifactName + ")$").test(name)
+        } catch (err) {
+            return false
+        }
+    }
+    return row.artifactName === name || name.endsWith("." + row.artifactName)
+}
+
+// The users of group `groupId` at `at`: one row for ALL_USERS (every user), else each member then.
+function holders(groupId, at) {
+    if (groupId === ALL_USERS) return [{userId: null, username: "", userFullName: ec.l10n.localize("Every user"), fromDate: null, thruDate: null}]
+    return lib
+        .rows(MEMBER, {userGroupId: groupId})
+        .map(lib.map)
+        .filter(row => lib.open(row, at))
+        .map(row => Object.assign({userId: row.userId, fromDate: lib.ms(row.fromDate), thruDate: lib.ms(row.thruDate)}, lib.userLabel(row.userId)))
+}
+
+// The groups that held permission `permissionId` at `at`.
+const groupsWith = (permissionId, at) =>
+    distinct(
+        lib
+            .rows("moqui.security.UserGroupPermission", {userPermissionId: permissionId})
+            .map(lib.map)
+            .filter(row => lib.open(row, at))
+            .map(row => row.userGroupId)
+    )
+
+function getSecretAccessMap(p) {
+    lib.requireView()
+    const now = lib.nowMs()
+    const at = p.asOfDate != null && p.asOfDate !== "" ? lib.ms(p.asOfDate) : now
+    if (!Number.isFinite(at)) throw new Error(ec.l10n.localize("Give the map a date and time"))
+    const secretFilter = lib.text(p.secret)
+    const userFilter = lib.text(p.userId)
+    const kindFilter = lib.text(p.identityKind)
+    const agentUsers = new Map(
+        lib
+            .rows("moqui.agent.AgentDefinition")
+            .map(lib.map)
+            .filter(row => row.runAsUserId)
+            .map(row => [row.runAsUserId, row.agentId])
+    )
+    const members = history.asOf(MEMBER_ROWS, lib.rows(MEMBER_ROWS, {artifactTypeEnumId: "AT_ENTITY"}), at).filter(
+        row => row.artifactTypeEnumId === "AT_ENTITY"
+    )
+    const gates = gatesAsOf(at)
+    const allGates = Array.from(gates.byGroup.values()).flat()
+    const accessList = []
+    const push = row => {
+        if (secretFilter && !row.secret.toLowerCase().includes(secretFilter.toLowerCase())) return
+        if (userFilter && row.userId !== userFilter) return
+        if (kindFilter && row.identityKind !== kindFilter) return
+        accessList.push(row)
+    }
+    for (const secret of encryptedSecrets()) {
+        const name = secret.entityName + "." + secret.fieldName
+        const base = {secret: name, secretKind: "field", entityName: secret.entityName, fieldName: secret.fieldName}
+        for (const member of members.filter(row => namesEntity(row, secret.entityName))) {
+            for (const gate of allGates.filter(
+                gate => gate.artifactGroupId === member.artifactGroupId && gate.authzTypeEnumId !== "AUTHZT_DENY"
+            )) {
+                for (const holder of holders(gate.userGroupId, at)) {
+                    push(
+                        Object.assign({}, base, holder, {
+                            via: member.artifactGroupId,
+                            viaKind: "entity rule",
+                            viaText: typeText(gate.authzTypeEnumId) + " · " + (index_artifact(member.artifactGroupId) || member.artifactGroupId),
+                            userGroupId: gate.userGroupId,
+                            identityKind: holder.userId && agentUsers.has(holder.userId) ? "agent" : "user",
+                            reconstructed: true,
+                            undated: !!(member.undated || gate.undated)
+                        })
+                    )
+                }
+            }
+        }
+        // the reads a service decides in its own code
+        push(
+            Object.assign({}, base, {
+                via: "",
+                viaKind: "service",
+                viaText: ec.l10n.localize("Services that read the entity decide who in their own code: not reconstructed"),
+                userGroupId: "",
+                userId: null,
+                username: "",
+                userFullName: "",
+                identityKind: "service",
+                reconstructed: false,
+                undated: false
+            })
+        )
+    }
+    for (const [purpose, protects] of KEYRING_PURPOSES) {
+        const base = {secret: "key:" + purpose, secretKind: "key", entityName: "", fieldName: protects}
+        push(
+            Object.assign({}, base, {
+                via: "",
+                viaKind: "server",
+                viaText: ec.l10n.localize("Held by the server process only, in memory while it is unsealed"),
+                userGroupId: "",
+                userId: null,
+                username: "",
+                userFullName: "",
+                identityKind: "server",
+                reconstructed: true,
+                undated: false
+            })
+        )
+        for (const groupId of groupsWith("KEY_ROTATE", at))
+            for (const holder of holders(groupId, at))
+                push(
+                    Object.assign({}, base, holder, {
+                        via: "KEY_ROTATE",
+                        viaKind: "rotation",
+                        viaText: ec.l10n.localize("May rotate it (KEY_ROTATE); never reads it"),
+                        userGroupId: groupId,
+                        identityKind: holder.userId && agentUsers.has(holder.userId) ? "agent" : "user",
+                        reconstructed: true,
+                        undated: false
+                    })
+                )
+    }
+    // the machine identities that reach secrets through code
+    const machine = (identityKind, id, viaText) =>
+        push({
+            secret: "*",
+            secretKind: "machine",
+            entityName: "",
+            fieldName: "",
+            via: id,
+            viaKind: identityKind,
+            viaText,
+            userGroupId: "",
+            userId: null,
+            username: id,
+            userFullName: id,
+            identityKind,
+            reconstructed: false,
+            undated: false
+        })
+    machine("job", "", ec.l10n.localize("Service jobs run with authorization off and read what their service reads: not reconstructed"))
+    for (const [userId, agentId] of agentUsers)
+        if (!userFilter || userFilter === userId)
+            machine("agent", agentId, ec.l10n.localize("Runs as") + " " + userId + "; " + ec.l10n.localize("its tools decide in code: not reconstructed"))
+    for (const client of lib.rows("moqui.edge.EdgeClient").map(lib.map).filter(row => !row.revokedDate || lib.ms(row.revokedDate) > at))
+        machine("edge", client.pairedNodeId, ec.l10n.localize("A paired node: the replicated sets carry what the conf lists"))
+    machine("pass", "", ec.l10n.localize("PASS clients reach the authority's routes, which decide in code: not reconstructed"))
+    return {
+        asOfDate: at,
+        accessList: accessList.sort(
+            (a, b) => a.secret.localeCompare(b.secret) || a.viaKind.localeCompare(b.viaKind) || (a.username || "").localeCompare(b.username || "")
+        )
+    }
+}
+
+const index_artifact = artifactGroupId => lib.one("moqui.security.ArtifactGroup", {artifactGroupId})?.description || ""
+
+const operations = {getCapabilities, getScopeRules, getGrantReview, getSecretAccessMap}
 ;({
     execute: (op, parameters) => {
         if (!operations[op]) throw new Error("Unknown access projection " + op)

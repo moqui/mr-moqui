@@ -95,6 +95,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::protocol_admin::register(&mut map),
         super::web_protection::register(&mut map),
         super::keys::register(&mut map),
+        super::secret_access::register(&mut map),
         super::listeners::register(&mut map),
         super::chat_keys::register(&mut map),
         super::chat::register(&mut map),

@@ -410,8 +410,11 @@ pub static CATALOG: &[Unit] = &[
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
     )
-    // the Keys screen's rotation policy, read at each view
-    .attrs(&[("key-rotation-days", Class::Live)]),
+    // the Keys screen's rotation policy, read at each view; the decrypt log's retention, read at each purge
+    .attrs(&[
+        ("key-rotation-days", Class::Live),
+        ("secret-access-retention-days", Class::Live),
+    ]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
     // the hosts the server's pages may reach through a client app, read at each client config

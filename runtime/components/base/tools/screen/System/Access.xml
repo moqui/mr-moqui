@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Access (plans/archive/Admin-Screens-Down.md): the groups as grant bundles with their members, grants and defaults (Groups, a
     group: GroupDetail), what the registered bundles and custom groups hold (Capabilities), the row rules in effect
-    (RowRules) and the access and grant review for print and CSV (AccessReview), over org.moqui.admin.AccessServices,
+    (RowRules), the access and grant review for print and CSV (AccessReview) and who could read and did read each secret
+    (SecretAccess, plans/Sealed-Secrets.md S13), over org.moqui.admin.AccessServices,
     which check ADMIN_ACCESS_VIEW and ADMIN_ACCESS_MANAGE and the delegation rules themselves. Its screens are the files of
     Access/, with the sibling names an app that shows them under its own root uses (README, "Mounting the administration
     screens"), so their links to each other are relative. ArtifactGroups and ArtifactGroupDetail (what an artifact group

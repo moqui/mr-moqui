@@ -2,7 +2,7 @@
 // Capabilities and RowRules, §16): the matrix keeps a launcher apart from a view and a change and its list twin holds the same
 // cells, with a rule no registered bundle describes read only; a row rule is bound only as a filter set a registered bundle
 // names for that artifact group, on a binding of the registered type, at the grant revision, and never removed; the review
-// leaves sealed grants out, counted, as of its date. With artifact authorization on, as a spec access administrator who holds
+// lists sealed grants, marked, and app gates as they were then, as of its date. With artifact authorization on, as a spec access administrator who holds
 // ADMIN_ACCESS_VIEW and ADMIN_ACCESS_MANAGE through a group of its own (not ADMIN). The grant rules themselves are
 // AdminAccessServices'. And the matrix as the Capabilities screen shows and changes it (get#MatrixContext, apply#MatrixChanges):
 // its list twin, a proposal's controls and effect, a refused group named while the others apply, the bounds and the permissions.
@@ -374,7 +374,7 @@ feature("a row rule is bound only as a registered filter set on a registered bin
     }
 })
 
-feature("the review lists grants, app gates and members as of its date and leaves sealed grants out, counted", {
+feature("the review lists grants, sealed ones marked, app gates and members as of its date", {
     when() {
         return as(adminUser, () => ({
             now: invoke(S + "get#GrantReview", {userGroupIdList: [looseId]}),
@@ -387,9 +387,10 @@ feature("the review lists grants, app gates and members as of its date and leave
         now.entryList
             .filter(row => row.entryType === "permission")
             .map(row => row.id)
-            .join() == loosePermission
-        !JSON.stringify(now).includes("ADMIN_PASSWORD")
-        now.sealedOmittedCount == 1 && now.groupList[0].sealedOmitted == 1
+            .sort()
+            .join() == ["ADMIN_PASSWORD", loosePermission].sort().join()
+        now.entryList.find(row => row.id === "ADMIN_PASSWORD").sealed == true
+        now.sealedCount == 1 && now.groupList[0].sealedGrants == 1 && now.sealedOmittedCount == 0
         now.entryList.find(row => row.id === appGroupId).scope == setId
         now.entryList.find(row => row.id === otherAppGroupId).registered == false
         now.memberList.map(row => row.username).join() == "spec.cap.reader"
