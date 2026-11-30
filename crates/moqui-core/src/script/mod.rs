@@ -40,7 +40,7 @@ pub use actions::{
 pub(crate) use actions::{is_empty_value, is_groovy_false};
 pub(crate) use bounded::BoundedMap;
 pub(crate) use parse::check_program;
-pub use parse::{parse_js, syntax_error};
+pub use parse::{parse_js, syntax_error, untrusted_js_error, MAX_CHECKED};
 #[cfg(test)]
 pub(crate) use runtime::script_time_remaining;
 pub use runtime::{
@@ -81,6 +81,32 @@ mod tests {
         let (offset, message) = syntax_error(text).expect("a syntax error");
         assert!(offset >= text.find("checkData").unwrap(), "{offset}: {message}");
         assert!(!message.is_empty());
+    }
+
+    /// Untrusted text nested as deep as its length allows is checked without overflowing a stack, from a caller with a
+    /// small one: each chain oxc recurses through, up to MAX_CHECKED; a longer text is not checked.
+    #[test]
+    fn untrusted_text_nested_deep_does_not_overflow() {
+        use super::{untrusted_js_error, MAX_CHECKED};
+        let small_stack = |source: String| {
+            std::thread::Builder::new()
+                .stack_size(256 * 1024)
+                .spawn(move || (syntax_error(&source).is_some(), untrusted_js_error(&source).is_some()))
+                .unwrap()
+                .join()
+                .expect("checked in a 256 KiB stack")
+        };
+        for chain in ["(", "[", "{", "!", "-", "x=>", "a=", "a?b:", "`${"] {
+            let deep = chain.repeat(MAX_CHECKED / chain.len() - 1);
+            // unclosed, so both find an error; the point is that they come back
+            assert_eq!(small_stack(deep), (true, true), "{chain}");
+        }
+        // closed, the deepest a text within the cap holds is read through: it parses
+        let half = MAX_CHECKED / 2 - 1;
+        let closed = format!("{}1{}", "(".repeat(half), ")".repeat(half));
+        assert_eq!(small_stack(closed), (false, false), "nested to the cap, closed");
+        let long = "(".repeat(MAX_CHECKED + 1);
+        assert_eq!(small_stack(long), (false, false), "a text past the cap is not checked");
     }
 
     /// A module whose top level only declares may be kept for a run; one with a memo, a call or a read of a name it does

@@ -1118,7 +1118,8 @@ fn scan_text(node: &MNode, line: u32, file: &mut FileReport) {
 }
 
 fn site(line: u32, element: &str, attr: &str, kind: SiteKind, text: &str, whole: bool) -> Site {
-    let error = moqui_core::script::parse_js(text).err().map(|err| err.to_string());
+    // untrusted text (a file being checked, a model's proposal): parsed on a stack sized to it, a long one unchecked
+    let error = moqui_core::script::untrusted_js_error(text).map(|err| err.to_string());
     let mut idioms = classify(text);
     if whole && kind == SiteKind::Expression {
         if let Some(sample) = truthiness_candidate(attr, text) {

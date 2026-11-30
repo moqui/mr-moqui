@@ -52,16 +52,39 @@ const PARSE_STACK: usize = 64 * 1024 * 1024;
 /// build.
 pub(crate) const MAX_EXPRESSION: usize = 16 * 1024;
 
+/// The longest text of an untrusted file or attribute that [`syntax_error`] and [`untrusted_js_error`] parse (a dev
+/// tool's check of text a caller or a model gives): a longer one is not checked, since the stack its parse could need
+/// grows with its length.
+pub const MAX_CHECKED: usize = 256 * 1024;
+
+/// The stack a parse of untrusted text up to [`MAX_CHECKED`] reserves for each byte of it, past [`PARSE_STACK`]: oxc
+/// recurses once for each level of the deepest chain, about a kilobyte a level in a debug build and less in a release
+/// one, so a text of only `(`, `!` or `x=>` cannot reach the end of it.
+const STACK_PER_BYTE: usize = 2 * 1024;
+
+/// A text this short is parsed on the caller's thread: its deepest chain needs less stack than any thread has.
+const INLINE_PARSE: usize = 512;
+
 /// Run `body` on a thread of its own with a [`PARSE_STACK`] stack, for a parse of untrusted text.
 ///
 /// # Errors
 ///
 /// The thread did not start, or `body` panicked.
 pub(crate) fn on_parse_stack<R: Send>(body: impl FnOnce() -> R + Send) -> Result<R, Error> {
+    on_stack(PARSE_STACK, body)
+}
+
+/// The stack of [`on_stack`] for a parse of `len` bytes of untrusted text, at most [`MAX_CHECKED`].
+fn stack_for(len: usize) -> usize {
+    PARSE_STACK.max(len.saturating_mul(STACK_PER_BYTE))
+}
+
+/// Run `body` on a thread of its own with a `stack` stack.
+fn on_stack<R: Send>(stack: usize, body: impl FnOnce() -> R + Send) -> Result<R, Error> {
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .name("moqui-parse".to_string())
-            .stack_size(PARSE_STACK)
+            .stack_size(stack)
             .spawn_scoped(scope, body)
             .map_err(|err| Error::new(format!("the parse thread did not start: {err}")))?;
         thread.join().map_err(|_| Error::new("the parse stopped"))
@@ -170,16 +193,22 @@ fn parse_program(source: &str) -> Result<(), Error> {
 
 /// The first syntax error of a JavaScript file's text (a script, a spec), with the byte offset it is at, or none when the
 /// text parses: for a check that names the place, as a dev tool's check of a file before it is saved. A top-level
-/// `return` is allowed, since a script file runs inside a function ([`file_function`]). Parsed on [`on_parse_stack`].
+/// `return` is allowed, since a script file runs inside a function ([`file_function`]). The text is untrusted: it is
+/// parsed on a thread whose stack is sized to it, and one longer than [`MAX_CHECKED`], or one whose thread did not
+/// start, is not checked (none), never a problem of its own.
 #[must_use]
 pub fn syntax_error(source: &str) -> Option<(usize, String)> {
+    if source.len() > MAX_CHECKED {
+        return None;
+    }
     let options = ParseOptions {
         allow_return_outside_function: true,
         ..ParseOptions::default()
     };
-    on_parse_stack(|| {
+    on_stack(stack_for(source.len()), || {
         with_arena(|allocator| {
-            // a module when it imports or exports, else a script (sloppy mode allowed), so no valid file is refused
+            // a script as file_function runs it, unless it imports or exports: a browser module (a build entry) is a
+            // module, so no valid file is refused
             let parsed = Parser::new(allocator, source, SourceType::unambiguous())
                 .with_options(options)
                 .parse();
@@ -196,7 +225,22 @@ pub fn syntax_error(source: &str) -> Option<(usize, String)> {
             })
         })
     })
-    .unwrap_or_else(|err| Some((0, err.to_string())))
+    .ok()
+    .flatten()
+}
+
+/// The error of [`parse_js`] over untrusted text (an attribute or a script body of a file being checked), parsed on a
+/// thread whose stack is sized to it unless it is short; none when it parses, and when it is longer than
+/// [`MAX_CHECKED`] or its thread did not start, which leave it unchecked.
+#[must_use]
+pub fn untrusted_js_error(expr: &str) -> Option<Error> {
+    if expr.len() <= INLINE_PARSE {
+        return parse_js(expr).err();
+    }
+    if expr.len() > MAX_CHECKED {
+        return None;
+    }
+    on_stack(stack_for(expr.len()), || parse_js(expr).err()).ok().flatten()
 }
 
 /// Whether a script file, run as [`file_function`] makes it, gives a module whose value may be kept for the rest of

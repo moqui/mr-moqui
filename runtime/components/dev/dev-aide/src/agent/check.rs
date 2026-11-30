@@ -136,15 +136,22 @@ pub(crate) fn problems_of(context: &Context, path: &std::path::Path, text: &str)
 pub(crate) const JS_RULE: &str = "js.syntax";
 const SPEC_SKILL: &str = "dev-aide/skill/moqui-specs.md#Specs";
 
-/// A JavaScript file's first syntax error, at its line and column.
+/// A JavaScript file's first syntax error, at its line and column. A spec is read as the test harness reads it, each
+/// condition line of a `then` or `expect` a statement of its own (`end_condition_lines`, which adds no line), so a line
+/// that starts with a regex or a bracket is not joined to the one before. A file past `MAX_CHECKED` is not checked.
 fn js_problems(path: &std::path::Path, text: &str) -> Vec<Problem> {
-    let Some((offset, message)) = moqui_core::script::syntax_error(text) else {
+    let spec = path.to_str().is_some_and(|name| name.ends_with(".spec.js"));
+    let parsed = if spec {
+        moqui_devkit::testkit::end_condition_lines(text)
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    let Some((offset, message)) = moqui_core::script::syntax_error(&parsed) else {
         return Vec::new();
     };
-    let before = text.get(..offset.min(text.len())).unwrap_or(text);
+    let before = parsed.get(..offset.min(parsed.len())).unwrap_or(&parsed);
     let line = before.matches('\n').count() + 1;
     let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count()) + 1;
-    let spec = path.to_str().is_some_and(|name| name.ends_with(".spec.js"));
     vec![Problem {
         path: path.display().to_string(),
         line: u32::try_from(line).unwrap_or(u32::MAX),
@@ -206,6 +213,17 @@ mod tests {
         let good = "spec({ setupSpec() { login(\"john.doe\") } })\nfeature(\"a\", { expect() {\n    const errors = \
                     checkData(`<entity-facade-xml/>`)\n    errors.length == 0\n} })\n";
         assert!(js_problems(path, good).is_empty());
+        // a condition line that starts with a regex is a statement of its own, as the harness runs it
+        let regex_line = "feature(\"a\", {\n    expect() {\n        const text = \"ab\"\n        /a/.test(text)\n        [1].length == 1\n    },\n})\n";
+        assert!(
+            moqui_core::script::syntax_error(regex_line).is_some(),
+            "joined raw, the lines do not parse"
+        );
+        assert!(
+            js_problems(path, regex_line).is_empty(),
+            "{:?}",
+            js_problems(path, regex_line)
+        );
         let bad = "spec({})\nfeature(\"a\", {\n  expect() { 1 == 1 },\n  checkData(`<x/>`)\n})\n";
         let problems = js_problems(path, bad);
         assert_eq!(problems.len(), 1, "{problems:?}");
@@ -218,6 +236,47 @@ mod tests {
         let (_, section) = SPEC_SKILL.split_once('#').unwrap();
         let skill = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/skill/moqui-specs.md")).unwrap();
         assert!(skill.contains(&format!("\n## {section}\n")));
+    }
+
+    /// No committed JavaScript file of the components is a `js.syntax` problem: each spec as the harness reads it, and
+    /// each script and browser file (the vendored and built trees left out), so propose_edit never refuses a change set
+    /// that touches one. The add-ons are read where they are (linked or cloned).
+    #[test]
+    fn no_committed_javascript_file_is_a_syntax_problem() {
+        let components = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut dirs = vec![components];
+        let (mut files, mut problems) = (0, Vec::new());
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    if !(name.starts_with('.')
+                        || matches!(name.as_str(), "node_modules" | "target" | "libs" | "build" | "dist"))
+                    {
+                        dirs.push(path);
+                    }
+                } else if name.ends_with(".js") {
+                    let Ok(text) = std::fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    files += 1;
+                    problems.extend(
+                        js_problems(&path, &text)
+                            .into_iter()
+                            .map(|p| format!("{}:{}: {}", p.path, p.line, p.message)),
+                    );
+                }
+            }
+        }
+        assert!(files > 100, "{files} files read");
+        assert!(
+            problems.is_empty(),
+            "{} of {files}:\n{}",
+            problems.len(),
+            problems.join("\n")
+        );
     }
 
     /// The upstream rule's sentence is in its skill section word for word (plans/archive/design-dev-aide.md 13.1).

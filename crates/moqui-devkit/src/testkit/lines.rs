@@ -74,8 +74,10 @@ const EXPRESSION_KEYWORDS: [&str; 15] = [
     "extends",
 ];
 
-/// The source with a `;` ending each `then` or `expect` line that JavaScript would join to the next one.
-pub(super) fn end_condition_lines(source: &str) -> Cow<'_, str> {
+/// The source with a `;` ending each `then` or `expect` line that JavaScript would join to the next one, as a spec
+/// runs: a check of a spec's syntax parses this, not the raw text (a condition line starting with a regex parses only
+/// so). It adds no line, so a line of it is the file's.
+pub fn end_condition_lines(source: &str) -> Cow<'_, str> {
     let inserts = Lexer::new(source).run();
     if inserts.is_empty() {
         return Cow::Borrowed(source);
