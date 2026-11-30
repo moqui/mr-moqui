@@ -212,6 +212,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="narrowUserId" type="id"><description>The user whose Assist settings (AgentUserWithhold) narrow this
             run whatever its surface: set when the run was started from a narrowed session (a drawer or terminal run's
             tool, script or trigger), so a run it starts never widens what it may do</description></field>
+        <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app password
+            taken for one route, an access token, a key made for one service) the session the run was started from
+            signed in with: the run's steps withhold every sealed permission but the scope's own, as that request did
+            (plans/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
         <field name="triggerId" type="id"/>

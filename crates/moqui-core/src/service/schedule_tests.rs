@@ -677,6 +677,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     user.create(&world.facade).unwrap();
     crate::user::internal_login_user("queued-caller").unwrap();
     let origin = crate::context::AgentOrigin {
+        floor_scope: None,
         agent_id: "queue-agent".to_string(),
         run_id: Some("QUEUE_RUN_1".to_string()),
         withheld: None,
@@ -850,6 +851,7 @@ fn an_async_call_on_a_worker_thread_keeps_the_narrowing() {
     world.ctx.set_agent_origin(Some(crate::context::AgentOrigin {
         agent_id: "assist".to_string(),
         run_id: Some("WORKER_RUN".to_string()),
+        floor_scope: None,
         withheld: Some(Arc::new(crate::user::withhold::Withheld {
             permissions: ["WORKER_PERM".to_string()].into(),
             ..Default::default()

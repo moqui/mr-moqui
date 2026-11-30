@@ -1029,6 +1029,8 @@ fn with_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
                 checks: session.authz.checks.take(),
                 withheld: session.authz.withheld.take(),
                 floor: session.authz.floor.take(),
+                floor_scope: session.authz.floor_scope.take(),
+                floor_added: std::mem::take(&mut session.authz.floor_added),
                 unnarrowed: session.authz.unnarrowed.take(),
                 ..AuthzCache::default()
             };

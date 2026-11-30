@@ -2114,3 +2114,64 @@ fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
     logout().unwrap();
 }
 
+/// A sign-in that proves the password (and its factor) on a context a narrow credential signed in on first holds the
+/// user's full authority again: the credential's floor goes, and what the user turned off for agents stays.
+#[test]
+fn a_password_sign_in_after_a_narrow_one_drops_the_credentials_floor() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let app_password = narrow_bed(&facade);
+    login_app_password("ada", &app_password, "dav").unwrap();
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    let turned_off = std::sync::Arc::new(crate::user::withhold::Withheld {
+        permissions: ["AGENT_OFF".to_string()].into(),
+        ..Default::default()
+    });
+    crate::user::withhold::set_withheld(Some(turned_off));
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(crate::user::withhold::floor_scope(), None);
+    assert!(
+        crate::user::has_permission("CONF_EDIT").unwrap(),
+        "the password sign-in's own authority"
+    );
+    let kept = crate::user::withhold::withheld().expect("what the user turned off stays");
+    assert!(
+        kept.permissions.contains("AGENT_OFF") && !kept.permissions.contains("CONF_EDIT"),
+        "{kept:?}"
+    );
+    logout().unwrap();
+}
+
+/// Work carried to another context (a worker, a run's step) with a narrow credential's scope in its origin keeps the
+/// scope there: a sealed permission the user holds is refused, also under a narrowing lifted for a while.
+#[test]
+fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    narrow_bed(&facade);
+    {
+        let _authz = ctx.disable_authz();
+        internal_login_user("ada").unwrap();
+    }
+    assert!(crate::user::has_permission("CONF_EDIT").unwrap());
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("R1".to_string()),
+        withheld: None,
+        floor_scope: Some("dav".to_string()),
+    }));
+    assert_eq!(crate::user::withhold::floor_scope().as_deref(), Some("dav"));
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    {
+        let _lifted = crate::user::withhold::scoped_withheld(None);
+        assert!(
+            !crate::user::has_permission("CONF_EDIT").unwrap(),
+            "a narrowing lifted for a while"
+        );
+    }
+    // the work it starts carries the scope on
+    let carried = crate::service::pool::current_origin().expect("an origin");
+    assert_eq!(carried.floor_scope.as_deref(), Some("dav"));
+    ctx.set_agent_origin(None);
+    logout().unwrap();
+}

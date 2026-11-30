@@ -369,9 +369,11 @@ pub(crate) struct CallJob {
 /// or in an origin of its own ([`crate::context::AgentOrigin::narrowing_only`]) when the context works for no agent run.
 pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
     let withheld = crate::user::withhold::withheld();
+    let floor_scope = crate::user::withhold::floor_scope();
     match ExecutionContext::with_current(|ec| ec.agent_origin()).flatten() {
         Some(origin) => Some(crate::context::AgentOrigin {
             withheld: withheld.or(origin.withheld.clone()),
+            floor_scope: floor_scope.or(origin.floor_scope.clone()),
             ..origin
         }),
         None => withheld.map(crate::context::AgentOrigin::narrowing_only),

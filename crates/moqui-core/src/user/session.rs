@@ -58,6 +58,10 @@ pub(crate) struct AuthzCache {
     /// permissions its scope does not hold. Every narrowing set later keeps it ([`super::withhold`]), so the async,
     /// queued and agent work the request starts carries it; a login or logout drops it with the rest of this cache.
     pub(crate) floor: Option<Arc<Withheld>>,
+    /// The scope of the narrow credential `floor` is of, carried with the request's async, queued and agent work.
+    pub(crate) floor_scope: Option<String>,
+    /// The permissions only `floor` added to `withheld`, which a sign-in that proved the password gives back.
+    pub(crate) floor_added: std::collections::BTreeSet<String>,
     /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
     /// it ([`super::authz`] `refused`).
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
@@ -1670,10 +1674,15 @@ pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
         // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
         // would widen an agent run that logs its user in again
-        let (withheld, floor) = if session.user_id.as_deref() == Some(user_id) {
-            (session.authz.withheld.take(), session.authz.floor.take())
+        let (withheld, floor, floor_scope, floor_added) = if session.user_id.as_deref() == Some(user_id) {
+            (
+                session.authz.withheld.take(),
+                session.authz.floor.take(),
+                session.authz.floor_scope.take(),
+                std::mem::take(&mut session.authz.floor_added),
+            )
         } else {
-            (None, None)
+            (None, None, None, std::collections::BTreeSet::new())
         };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
@@ -1682,6 +1691,8 @@ pub fn set_user(user_id: &str, username: &str) {
         session.authz = AuthzCache {
             withheld,
             floor,
+            floor_scope,
+            floor_added,
             ..AuthzCache::default()
         };
         session.login_key_kind = None;

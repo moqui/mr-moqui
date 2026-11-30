@@ -343,6 +343,8 @@ pub struct RunRow {
     /// The user whose Assist settings narrow this run whatever its surface: it was started from a narrowed session
     /// ([`narrow`]).
     pub narrow_user_id: Option<String>,
+    /// The scope of the narrow credential the session it was started from signed in with ([`narrow`]).
+    pub narrow_scope: Option<String>,
     pub surface: Surface,
     pub caps: ClientCaps,
     pub state: RunState,
@@ -383,6 +385,7 @@ impl RunRow {
             user_id: text_of(row, "userId").unwrap_or_default(),
             run_as_user_id: text_of(row, "runAsUserId"),
             narrow_user_id: text_of(row, "narrowUserId"),
+            narrow_scope: text_of(row, "narrowScope"),
             surface: text_of(row, "surfaceEnumId")
                 .and_then(|surface| Surface::parse(&surface))
                 .unwrap_or_default(),
@@ -894,6 +897,10 @@ fn begin_run(
     // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
     if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
         run.set("narrowUserId", Value::string(user_id));
+    }
+    // started under a narrow credential (an `ai` app password on A2A, a gateway key): its steps keep its scope
+    if let Some(scope) = narrow::started_scope(&request.user_id) {
+        run.set("narrowScope", Value::string(scope));
     }
     // the client's tier, unless the agent names its own
     if let Some(tier) = request.tier.filter(|_| agent.tier.is_none()) {
