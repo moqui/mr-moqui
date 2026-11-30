@@ -169,23 +169,13 @@ pub(crate) struct RegisteredAuthz {
 
 impl RegisteredAuthz {
     /// As kept in a queued job's `queuedCall`. The authorization record a frame matched is not kept: a decision reads
-    /// only its type, action, user and whether it is inheritable.
+    /// only its type, action, user and whether it is inheritable. A narrowed session's frame keeps its decision without
+    /// the narrowing too (`unnarrowed`), so rules run later are decided as they would have been where they were
+    /// registered.
     pub(crate) fn to_json(&self) -> serde_json::Value {
         let mut root = serde_json::Map::new();
         if let Some(top) = &self.top {
-            let mut frame = serde_json::Map::new();
-            frame.insert("userId".into(), top.user_id.clone().into());
-            if let Some(authz_type) = &top.authz_type {
-                frame.insert("authzType".into(), authz_type.clone().into());
-            }
-            if let Some(action) = &top.action {
-                frame.insert("action".into(), action.clone().into());
-            }
-            frame.insert("inheritable".into(), top.inheritable.into());
-            if let Some(granted) = top.granted {
-                frame.insert("granted".into(), granted.into());
-            }
-            root.insert("top".into(), serde_json::Value::Object(frame));
+            root.insert("top".into(), frame_json(top));
         }
         root.insert("ancestorDeny".into(), self.ancestor_deny.into());
         root.insert("disabled".into(), self.disabled.into());
@@ -198,24 +188,51 @@ impl RegisteredAuthz {
             return Self::default();
         };
         let flag = |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let top = json.get("top").map(|frame| {
-            let text = |name: &str| frame.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
-            AuthInfo {
-                user_id: text("userId").unwrap_or_default(),
-                authz_type: text("authzType"),
-                action: text("action"),
-                inheritable: flag(frame.get("inheritable")),
-                granted: frame.get("granted").and_then(serde_json::Value::as_bool),
-                aacv: None,
-                unnarrowed: None,
-                withheld_by: None,
-            }
-        });
         Self {
-            top,
+            top: json.get("top").map(|frame| frame_from_json(frame, true)),
             ancestor_deny: flag(json.get("ancestorDeny")),
             disabled: flag(json.get("disabled")),
         }
+    }
+}
+
+fn frame_json(info: &AuthInfo) -> serde_json::Value {
+    let mut frame = serde_json::Map::new();
+    frame.insert("userId".into(), info.user_id.clone().into());
+    if let Some(authz_type) = &info.authz_type {
+        frame.insert("authzType".into(), authz_type.clone().into());
+    }
+    if let Some(action) = &info.action {
+        frame.insert("action".into(), action.clone().into());
+    }
+    frame.insert("inheritable".into(), info.inheritable.into());
+    if let Some(granted) = info.granted {
+        frame.insert("granted".into(), granted.into());
+    }
+    if let Some(unnarrowed) = &info.unnarrowed {
+        frame.insert("unnarrowed".into(), frame_json(unnarrowed));
+    }
+    serde_json::Value::Object(frame)
+}
+
+/// A frame [`frame_json`] wrote; its `unnarrowed` frame is read one level down only, as it is kept.
+fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
+    let text = |name: &str| frame.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
+    AuthInfo {
+        user_id: text("userId").unwrap_or_default(),
+        authz_type: text("authzType"),
+        action: text("action"),
+        inheritable: frame
+            .get("inheritable")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        granted: frame.get("granted").and_then(serde_json::Value::as_bool),
+        aacv: None,
+        unnarrowed: frame
+            .get("unnarrowed")
+            .filter(|_| outer)
+            .map(|shadow| Box::new(frame_from_json(shadow, false))),
+        withheld_by: None,
     }
 }
 
@@ -476,21 +493,22 @@ pub(crate) fn is_permitted(
     ancestor_deny: bool,
 ) -> Result<(bool, AuthInfo), Error> {
     let Some(withheld) = super::withhold::withheld().filter(|held| !held.artifact_groups.is_empty()) else {
-        return decide(
-            artifact_type,
-            name,
-            action,
-            permit,
-            last,
-            ancestor_deny,
-            Checks::Narrowed(None),
-        );
+        let pass = Pass {
+            checks: Checks::Narrowed(None),
+            answers: None,
+        };
+        return decide(artifact_type, name, action, permit, last, ancestor_deny, &pass);
     };
     // Narrowed: the decision as the narrowing has it, and its shadow without the narrowing, asked and not used (no
     // tarpit hit, no failure row), chained from the frame below's own shadow. Both must permit, so a withheld record
     // never lets an inherited grant or a record with fewer filters take its place.
-    let narrowing = Checks::Narrowed(Some(&withheld.artifact_groups));
-    let (permitted, mut info) = decide(artifact_type, name, action, permit, last, ancestor_deny, narrowing)?;
+    // an authorization service answers once for both decisions
+    let answers = std::cell::RefCell::new(HashMap::new());
+    let narrowing = Pass {
+        checks: Checks::Narrowed(Some(&withheld.artifact_groups)),
+        answers: Some(&answers),
+    };
+    let (permitted, mut info) = decide(artifact_type, name, action, permit, last, ancestor_deny, &narrowing)?;
     let asked = Permit {
         requires_authz: permit.requires_authz,
         authz_disabled: permit.authz_disabled,
@@ -506,8 +524,19 @@ pub(crate) fn is_permitted(
         &asked,
         shadow_last,
         ancestor_deny,
-        Checks::Unnarrowed,
+        &Pass {
+            checks: Checks::Unnarrowed,
+            answers: Some(&answers),
+        },
     )?;
+    // a refusal of the shadow alone is a use refused as an un-narrowed run's would be: its failure row is written
+    if permitted && !shadow_permitted && permit.is_access && permit.requires_authz && !permit.authz_disabled {
+        let _guard = disable_authz_guard()?;
+        let facade = entity_facade()?;
+        let user_id = current_user_id()?.unwrap_or_default();
+        let is_deny = shadow.authz_type.as_deref() == Some(AUTHZT_DENY);
+        record_failure(&facade, artifact_type, name, action_enum(action), &user_id, is_deny);
+    }
     shadow.unnarrowed = None;
     shadow.withheld_by = None;
     info.inheritable &= shadow.inheritable;
@@ -521,6 +550,13 @@ pub(crate) fn is_permitted(
     });
     info.unnarrowed = Some(Box::new(shadow));
     Ok((permitted && shadow_permitted, info))
+}
+
+/// What one [`decide`] reads: which of the user's checks, and, in a narrowed session, the answers of the authorization
+/// services the decision and its shadow share (by `artifactAuthzId`), so each service runs once per frame.
+struct Pass<'a> {
+    checks: Checks<'a>,
+    answers: Option<&'a std::cell::RefCell<HashMap<String, Option<String>>>>,
 }
 
 /// Which of the user's checks a decision reads.
@@ -539,7 +575,7 @@ fn decide(
     permit: &Permit<'_>,
     last: Option<&AuthInfo>,
     ancestor_deny: bool,
-    which: Checks<'_>,
+    pass: &Pass<'_>,
 ) -> Result<(bool, AuthInfo), Error> {
     let is_entity = artifact_type == AT_ENTITY;
     let inherited = |info: &mut AuthInfo| {
@@ -593,7 +629,7 @@ fn decide(
     {
         let _guard = disable_authz_guard()?;
         let facade = entity_facade()?;
-        let (checks, withheld) = match which {
+        let (checks, withheld) = match pass.checks {
             Checks::Narrowed(withheld) => (user_checks(&facade), withheld),
             Checks::Unnarrowed => (unnarrowed_checks(&facade), None),
         };
@@ -630,9 +666,23 @@ fn decide(
             }
             let mut authz_type = check.authz_type.clone();
             if !check.authz_service_name.is_empty() {
-                if let Some(overridden) =
-                    authz_service_type(&check.authz_service_name, &user_id, action_id, artifact_type, name)?
-                {
+                let known = pass
+                    .answers
+                    .and_then(|answers| answers.borrow().get(&check.artifact_authz_id).cloned());
+                let answer = match known {
+                    Some(answer) => answer,
+                    None => {
+                        let answer =
+                            authz_service_type(&check.authz_service_name, &user_id, action_id, artifact_type, name)?;
+                        if let Some(answers) = pass.answers {
+                            answers
+                                .borrow_mut()
+                                .insert(check.artifact_authz_id.clone(), answer.clone());
+                        }
+                        answer
+                    }
+                };
+                if let Some(overridden) = answer {
                     authz_type = overridden;
                 }
             }

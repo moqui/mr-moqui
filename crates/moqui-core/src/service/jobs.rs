@@ -745,7 +745,10 @@ fn call_json(
         root.insert("userName".into(), user_name.into());
     }
     if let Some(origin) = origin {
-        root.insert("agentId".into(), origin.agent_id.clone().into());
+        // an origin that carries only a narrowing keeps no agent
+        if !origin.is_narrowing_only() {
+            root.insert("agentId".into(), origin.agent_id.clone().into());
+        }
         if let Some(run_id) = &origin.run_id {
             root.insert("agentRunId".into(), run_id.clone().into());
         }
@@ -772,25 +775,32 @@ fn withheld_json(withheld: &crate::user::withhold::Withheld) -> serde_json::Valu
     })
 }
 
-fn withheld_from_json(json: Option<&serde_json::Value>) -> Option<Arc<crate::user::withhold::Withheld>> {
-    let json = json?;
-    let ids = |name: &str| -> std::collections::BTreeSet<String> {
-        json.get(name)
-            .and_then(serde_json::Value::as_array)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+/// The narrowing [`withheld_json`] wrote: none when `agentWithheld` is missing. One that is there but malformed (not an
+/// object, a list that is not a list of ids) is an error, so the call is refused rather than run with more authority
+/// than its caller had.
+fn withheld_from_json(json: Option<&serde_json::Value>) -> Result<Option<Arc<crate::user::withhold::Withheld>>, Error> {
+    let Some(json) = json else {
+        return Ok(None);
+    };
+    let malformed = || Error::new(format!("queued call has a malformed agentWithheld: {json}"));
+    if !json.is_object() {
+        return Err(malformed());
+    }
+    let ids = |name: &str| -> Result<std::collections::BTreeSet<String>, Error> {
+        let Some(list) = json.get(name) else {
+            return Ok(std::collections::BTreeSet::new());
+        };
+        let list = list.as_array().ok_or_else(malformed)?;
+        list.iter()
+            .map(|id| id.as_str().map(str::to_string).ok_or_else(malformed))
+            .collect()
     };
     let withheld = crate::user::withhold::Withheld {
-        permissions: ids("permissions"),
-        artifact_groups: ids("artifactGroups"),
-        tools: ids("tools"),
+        permissions: ids("permissions")?,
+        artifact_groups: ids("artifactGroups")?,
+        tools: ids("tools")?,
     };
-    (!withheld.is_empty()).then(|| Arc::new(withheld))
+    Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
 /// The tx rules `rules` of a call by `user_name` in the agent run `origin`, as a queued call's JSON, which
@@ -823,15 +833,23 @@ impl QueuedCall {
         let json: serde_json::Value =
             serde_json::from_str(text).map_err(|err| Error::new(format!("queued call is not JSON: {err}")))?;
         let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
+        let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
+            tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
+        })?;
+        let origin = match (field("agentId"), withheld) {
+            (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
+                agent_id,
+                run_id: field("agentRunId"),
+                withheld,
+            }),
+            (None, Some(withheld)) => Some(crate::context::AgentOrigin::narrowing_only(withheld)),
+            (None, None) => None,
+        };
         Ok(Self {
             service: String::new(),
             parameters: map_json(json.get("parameters")).unwrap_or_default(),
             user_name: field("userName"),
-            origin: field("agentId").map(|agent_id| crate::context::AgentOrigin {
-                agent_id,
-                run_id: field("agentRunId"),
-                withheld: withheld_from_json(json.get("agentWithheld")),
-            }),
+            origin,
             rules: field("when").map(|when| QueuedRules {
                 when,
                 results: map_json(json.get("results")),
@@ -1040,7 +1058,7 @@ pub(crate) fn run_job(job: JobRun) {
             }
         }
     }
-    context.adopt_agent_origin(job.origin.clone());
+    context.set_agent_origin(job.origin.clone());
     let Some(facade) = factory.entity() else {
         return;
     };

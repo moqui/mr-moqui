@@ -79,12 +79,22 @@ impl Withheld {
 /// Narrow the logged-in user's authority on this context's session by `withheld`, or lift the narrowing with `None`.
 /// The user's cached artifact checks are dropped, so the next decision reads them narrowed.
 ///
-/// - Set it after the run's login, with nothing on the artifact stack: a frame already there keeps the authorization it
-///   was decided with, which a frame above may inherit. With frames on the stack it is set anyway and an error logged.
-/// - It belongs to the session's authorization cache: a logout, a login as another user and a shared device's display
-///   account (`enter_device`) drop it; a login again as the same user keeps it.
-/// - Async and queued work of the context carries it with the agent origin ([`crate::context::AgentOrigin::withheld`]),
-///   which the run sets too.
+/// To narrow an agent step: log the user in, then set the run's origin with the narrowing on it,
+/// `ec.set_agent_origin(Some(AgentOrigin { agent_id, run_id, withheld: Some(Arc::new(load_withheld(user_id)?)) }))`,
+/// which sets both ([`crate::context::ExecutionContext::set_agent_origin`]); this function sets the narrowing alone.
+/// [`scoped_withheld`] sets or lifts it until its guard drops, for a context that must work with the user's full
+/// authority for a while (an MCP call, a request).
+///
+/// - Set it after the login, with nothing on the artifact stack: a frame already there keeps the authorization it was
+///   decided with, which a frame above may inherit. With frames on the stack it is set anyway and an error logged.
+/// - It belongs to the session's authorization cache: a logout (also one followed by a login as the same user), a login
+///   as another user, a shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's
+///   hold (`release_scoped_hold`) drop it; none of these is reached from an agent step today. A login again as the
+///   same user without a logout keeps it.
+/// - The async and queued work of the context carries it (in its agent origin, or an origin of its own,
+///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login. A
+///   context the caller makes itself (a parallel tool call) is narrowed by setting the same origin on it, with the
+///   narrowing, after its login.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
     let stacked = ExecutionContext::with_current(|ec| ec.artifact_stack_frames().len()).unwrap_or(0);
     if stacked > 0 && withheld.is_some() {
@@ -102,6 +112,34 @@ pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
 /// The narrowing [`set_withheld`] put on this context's session, if any.
 pub fn withheld() -> Option<Arc<Withheld>> {
     with_session(|session| session.authz.withheld.clone())
+}
+
+/// [`set_withheld`] until the guard drops, which puts back the narrowing the session had (on the same context, even
+/// when another is current then). `None` lifts the narrowing for the scope.
+pub fn scoped_withheld(withheld: Option<Arc<Withheld>>) -> WithheldGuard {
+    let previous = self::withheld();
+    set_withheld(withheld);
+    WithheldGuard {
+        previous,
+        context: ExecutionContext::with_current(ExecutionContext::handle),
+    }
+}
+
+/// Puts back the session's narrowing when dropped ([`scoped_withheld`]).
+#[must_use = "the narrowing is put back when the guard drops"]
+pub struct WithheldGuard {
+    previous: Option<Arc<Withheld>>,
+    context: Option<ExecutionContext>,
+}
+
+impl Drop for WithheldGuard {
+    fn drop(&mut self) {
+        if let Some(context) = &self.context {
+            let mut session = context.session();
+            session.authz.withheld = self.previous.take();
+            session.authz.checks = None;
+        }
+    }
 }
 
 /// Whether `user_permission_id` is withheld for `user_id`: the session is narrowed, and `user_id` is its user.

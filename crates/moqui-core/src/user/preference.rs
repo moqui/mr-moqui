@@ -306,13 +306,14 @@ fn group_values(user_id: Option<&str>) -> Result<Vec<Value>, Error> {
     Ok(user_group_ids(user_id)?.into_iter().map(Value::String).collect())
 }
 
-/// `EntityList.filterByDate`: a missing from date has started and a missing thru date is open. Both ends are inclusive,
-/// so a row whose thru date is now is still open.
-/// [`date_open`] on `fromDate` and `thruDate`, as [`user_has_permission`] reads a membership and a grant.
+/// Whether a membership or grant row is open at `now` on its `fromDate` and `thruDate`, as [`user_has_permission`]
+/// reads them ([`date_open`]).
 pub(super) fn date_open_inclusive(row: &EntityValue, now: &Value) -> bool {
     date_open(row, "fromDate", "thruDate", now)
 }
 
+/// `EntityList.filterByDate`: a missing from date has started and a missing thru date is open. Both ends are inclusive,
+/// so a row whose thru date is now is still open.
 fn date_open(row: &EntityValue, from: &str, thru: &str, now: &Value) -> bool {
     let started = match row.get(from) {
         None | Some(Value::Null) => true,

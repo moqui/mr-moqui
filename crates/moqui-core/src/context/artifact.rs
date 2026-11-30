@@ -181,12 +181,16 @@ impl ArtifactStack {
     }
 
     /// Info of the top frame, and whether any frame carries a deny, of the frames above the base of an isolated check.
+    /// In a session narrowed for agents a frame's decision without the narrowing counts too (`AuthInfo::unnarrowed`):
+    /// the two can part at an inherited always-allow, and a deny only the un-narrowed one met must still stop a plain
+    /// allow above it.
     pub(super) fn authz_state(&self) -> (Option<AuthInfo>, bool) {
         let frames = &self.frames[self.check_base.min(self.frames.len())..];
         let last = frames.last().map(|frame| frame.info.clone());
+        let is_deny = |info: &AuthInfo| info.authz_type.as_deref() == Some("AUTHZT_DENY");
         let deny = frames
             .iter()
-            .any(|frame| frame.info.authz_type.as_deref() == Some("AUTHZT_DENY"));
+            .any(|frame| is_deny(&frame.info) || frame.info.unnarrowed.as_deref().is_some_and(is_deny));
         (last, deny)
     }
 

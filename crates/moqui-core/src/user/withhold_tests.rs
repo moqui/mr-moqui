@@ -786,3 +786,215 @@ fn held_permissions_leaves_out_ended_grants_and_what_an_external_user_never_hold
     assert_eq!(ids("inside"), ["AgentUse", "E_HELD"]);
     assert_eq!(ids("outside"), ["E_HELD"], "an external user never holds AgentUse");
 }
+
+fn perms(ids: &[&str]) -> Arc<Withheld> {
+    Arc::new(Withheld {
+        permissions: ids.iter().map(|id| id.to_string()).collect(),
+        ..Withheld::default()
+    })
+}
+
+/// One public call sets the run's origin and its narrowing; an origin that carries only a narrowing is not kept as an
+/// origin, and an origin without one leaves the session's narrowing alone.
+#[test]
+fn set_agent_origin_sets_the_narrowing_it_carries() {
+    let world = world();
+    let _entered = world.context.enter();
+    session::set_user("nobody", "nobody");
+    let origin = crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("R1".to_string()),
+        withheld: Some(perms(&["P1"])),
+    };
+    world.context.set_agent_origin(Some(origin.clone()));
+    assert_eq!(withheld(), Some(perms(&["P1"])));
+    assert_eq!(world.context.agent_origin(), Some(origin.clone()));
+    world.context.set_agent_origin(Some(crate::context::AgentOrigin {
+        withheld: None,
+        ..origin
+    }));
+    assert_eq!(
+        withheld(),
+        Some(perms(&["P1"])),
+        "an origin without a narrowing leaves it"
+    );
+    world.context.set_agent_origin(None);
+    world
+        .context
+        .set_agent_origin(Some(crate::context::AgentOrigin::narrowing_only(perms(&["P2"]))));
+    assert_eq!(withheld(), Some(perms(&["P2"])));
+    assert_eq!(
+        world.context.agent_origin(),
+        None,
+        "a narrowing alone is no agent's origin"
+    );
+}
+
+#[test]
+fn a_scoped_narrowing_is_put_back_when_its_guard_drops() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "SC_ALLOW", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    session::set_user("nobody", "nobody");
+    set_withheld(groups(&["SC_ALLOW"]));
+    assert!(push(&world).is_err());
+    {
+        let _lifted = super::scoped_withheld(None);
+        assert!(withheld().is_none());
+        push(&world).expect("the full authority for the scope");
+    }
+    assert_eq!(withheld(), groups(&["SC_ALLOW"]), "put back");
+    assert!(push(&world).is_err(), "and narrowed again");
+}
+
+/// The narrowed decision and its shadow part at an inherited always-allow. A deny only the shadow met, on a frame that
+/// needs no authorization, must still stop a plain allow above it, as it would without the narrowing, and the refused
+/// use leaves its failure row.
+#[test]
+fn a_deny_only_the_shadow_met_stops_an_allow_above_it() {
+    let world = world();
+    let _entered = world.context.enter();
+    // the user's own group sorts before ALL_USERS, so its record is read first
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "AA_FIRST"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    let record = |id: &str, group: &str, artifact: &str, authz_type: &str, action: &str| {
+        create(
+            &world,
+            "moqui.security.ArtifactGroupMember",
+            &[
+                ("artifactGroupId", id),
+                ("artifactName", artifact),
+                ("artifactTypeEnumId", "AT_SERVICE"),
+                ("nameIsPattern", "N"),
+                ("inheritAuthz", "Y"),
+            ],
+        );
+        create(
+            &world,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", id),
+                ("userGroupId", group),
+                ("artifactGroupId", id),
+                ("authzTypeEnumId", authz_type),
+                ("authzActionEnumId", action),
+            ],
+        );
+    };
+    // A: always-allow for view through a withheld group (read first), for all through another
+    record("D_VIEW", "AA_FIRST", "test.A#Run", "AUTHZT_ALWAYS", "AUTHZA_VIEW");
+    record("D_ALL", "ALL_USERS", "test.A#Run", "AUTHZT_ALWAYS", "AUTHZA_ALL");
+    // B: a deny; C: a plain allow
+    record("D_DENY", "ALL_USERS", "test.B#Run", "AUTHZT_DENY", "AUTHZA_ALL");
+    record("D_ALLOW", "ALL_USERS", "test.C#Run", "AUTHZT_ALLOW", "AUTHZA_ALL");
+    session::set_user("nobody", "nobody");
+    let walk = |world: &World| -> Result<(), crate::context::Error> {
+        let push = |name: &str, action: &str, authz: Authz| {
+            world
+                .context
+                .push_checked("AT_SERVICE", name, action, authz, Tarpit::Skip, None)
+        };
+        push("test.A#Run", "view", Authz::Required)?;
+        let outcome = push("test.B#Run", "update", Authz::NotRequired).and_then(|()| {
+            let c = push("test.C#Run", "update", Authz::Required);
+            if c.is_ok() {
+                world.context.pop().unwrap();
+            }
+            world.context.pop().unwrap();
+            c
+        });
+        world.context.pop().unwrap();
+        outcome
+    };
+    let failures = |world: &World| {
+        let _guard = world.context.disable_authz();
+        world
+            .facade
+            .find("moqui.security.ArtifactAuthzFailure")
+            .unwrap()
+            .eq("artifactName", Value::string("test.C#Run"))
+            .count()
+            .unwrap()
+    };
+    assert!(walk(&world).is_err(), "un-narrowed, B's deny stops C's allow");
+    assert_eq!(failures(&world), 1);
+    set_withheld(groups(&["D_VIEW"]));
+    assert!(walk(&world).is_err(), "narrowed, the shadow's deny on B still stops it");
+    assert_eq!(
+        failures(&world),
+        2,
+        "the refused use is recorded as without the narrowing"
+    );
+}
+
+/// Rules run later restore the frame they were registered under, its decision without the narrowing with it.
+#[test]
+fn registered_authorization_keeps_the_unnarrowed_frame() {
+    let shadow = super::super::AuthInfo {
+        user_id: "nobody".to_string(),
+        authz_type: Some("AUTHZT_ALLOW".to_string()),
+        action: Some("AUTHZA_VIEW".to_string()),
+        inheritable: false,
+        granted: Some(true),
+        ..Default::default()
+    };
+    let registered = super::super::RegisteredAuthz {
+        top: Some(super::super::AuthInfo {
+            user_id: "nobody".to_string(),
+            authz_type: Some("AUTHZT_ALWAYS".to_string()),
+            action: Some("AUTHZA_ALL".to_string()),
+            inheritable: true,
+            granted: Some(true),
+            unnarrowed: Some(Box::new(shadow)),
+            ..Default::default()
+        }),
+        ancestor_deny: false,
+        disabled: false,
+    };
+    let json = registered.to_json();
+    let back = super::super::RegisteredAuthz::from_json(Some(&json));
+    assert_eq!(back.to_json(), json);
+    let top = back.top.unwrap();
+    let shadow = top.unnarrowed.expect("the shadow is kept");
+    assert_eq!(shadow.action.as_deref(), Some("AUTHZA_VIEW"));
+    assert!(!shadow.inheritable);
+    assert!(top.inheritable);
+}
+
+const COUNTED_SERVICE: &str = r#"<services>
+    <service verb="answer" noun="Counted" authenticate="false">
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions>
+            <script>
+                const count = ec.entity.find("moqui.test.TestEntity").count();
+                ec.entity.makeValue("moqui.test.TestEntity").set("testId", "COUNTED_" + count).create();
+            </script>
+            <set field="authzTypeEnumId" value="AUTHZT_ALLOW"/>
+        </actions>
+    </service>
+</services>"#;
+
+/// In a narrowed session the decision and its shadow share an authorization service's answer: it runs once a frame.
+#[test]
+fn an_authorization_service_runs_once_for_a_narrowed_frame() {
+    let world = world();
+    let _entered = world.context.enter();
+    let path = world.runtime.join("counted-services.xml");
+    std::fs::write(&path, COUNTED_SERVICE).unwrap();
+    {
+        let _authz = world.context.disable_authz();
+        let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    grant_by_service(&world, "N_COUNTED", "AUTHZT_ALLOW", "answer#Counted");
+    grant(&world, "N_OTHER", "ALL_USERS", "test.Other#Run", "AUTHZT_ALLOW", false);
+    session::set_user("nobody", "nobody");
+    set_withheld(groups(&["N_OTHER"]));
+    push(&world).expect("the service allows");
+    let _guard = world.context.disable_authz();
+    let calls = world.facade.find("moqui.test.TestEntity").unwrap().count().unwrap();
+    assert_eq!(calls, 1, "the service ran once");
+}

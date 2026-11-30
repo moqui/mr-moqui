@@ -766,6 +766,59 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     hold.open();
 }
 
+/// An async call of a narrowed run (user/withhold.rs) on a pool worker thread runs narrowed: the permission the user
+/// turned off is not held there either.
+#[test]
+fn an_async_call_on_a_worker_thread_keeps_the_narrowing() {
+    let seen: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
+    let heard = Arc::clone(&seen);
+    let probe_service = r#"<services>
+                <service verb="probe" noun="Permission" type="rust" location="test::probe_permission"/>
+            </services>"#;
+    let world = jobs_world_with(1, 8, Some(probe_service), move |factory| {
+        factory
+            .register_service("test::probe_permission", move |_ec, _info, _parameters| {
+                *heard.lock().unwrap() = Some(crate::user::has_permission("WORKER_PERM").unwrap_or(true));
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    {
+        let _authz = world.ctx.disable_authz();
+        let stamp = moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value;
+        let mut user = world.facade.make_value("moqui.security.UserAccount").unwrap();
+        user.set("userId", Value::string("WORKER_USER"));
+        user.set("username", Value::string("worker-user"));
+        user.create(&world.facade).unwrap();
+        let mut member = world.facade.make_value("moqui.security.UserGroupMember").unwrap();
+        member.set("userId", Value::string("WORKER_USER"));
+        member.set("userGroupId", Value::string("WORKERS"));
+        member.set("fromDate", stamp.clone());
+        member.create(&world.facade).unwrap();
+        let mut grant = world.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+        grant.set("userGroupId", Value::string("WORKERS"));
+        grant.set("userPermissionId", Value::string("WORKER_PERM"));
+        grant.set("fromDate", stamp);
+        grant.create(&world.facade).unwrap();
+    }
+    crate::user::internal_login_user("worker-user").unwrap();
+    assert!(crate::user::has_permission("WORKER_PERM").unwrap());
+    world.ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("WORKER_RUN".to_string()),
+        withheld: Some(Arc::new(crate::user::withhold::Withheld {
+            permissions: ["WORKER_PERM".to_string()].into(),
+            ..Default::default()
+        })),
+    }));
+    crate::service::call::async_call("probe#Permission", &BTreeMap::new()).unwrap();
+    wait_for("the call to run on its worker", || seen.lock().unwrap().is_some());
+    assert_eq!(*seen.lock().unwrap(), Some(false), "narrowed on the worker");
+    world.ctx.set_agent_origin(None);
+    crate::user::logout().unwrap();
+}
+
 #[test]
 fn a_failed_async_call_is_not_silent() {
     // The worker logs the failure; the caller of a fire-and-forget call gets nothing back, so
