@@ -165,12 +165,16 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
         }
         ["rotate", purpose, options @ ..] => {
             let emergency = options.contains(&"--emergency");
-            if options.iter().any(|option| *option != "--emergency") {
+            let force = options.contains(&"--force");
+            if options
+                .iter()
+                .any(|option| *option != "--emergency" && *option != "--force")
+            {
                 return Err(crate::usage::command_usage("operator"));
             }
             let answer = call(
                 &socket,
-                json!({"command": "rotate", "name": purpose, "emergency": emergency}),
+                json!({"command": "rotate", "name": purpose, "emergency": emergency, "force": force}),
             )?;
             for rotated in answer["rotated"].as_array().into_iter().flatten() {
                 let previous: Vec<&str> = rotated["previous"]
@@ -179,6 +183,22 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
+                if rotated["pending"] == Value::Bool(true) {
+                    let waiting: Vec<&str> = rotated["waitingFor"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    println!(
+                        "{}: {} is pending until every live member loaded it (waiting for {}); their heartbeats make \
+                         it active",
+                        rotated["purpose"].as_str().unwrap_or_default(),
+                        rotated["keyId"].as_str().unwrap_or_default(),
+                        waiting.join(", ")
+                    );
+                    continue;
+                }
                 println!(
                     "{}: {} is active{}{}",
                     rotated["purpose"].as_str().unwrap_or_default(),

@@ -83,6 +83,11 @@ pub const VAULT_LEASE: &str = "vault-lease";
 /// other member makes the same change of itself, once, with its own guards (`crate::listeners::receive`, called from
 /// [`crate::cluster::apply_remote`], not a subscriber of this bus).
 pub const LISTENER_CHANGE: &str = "listener-change";
+/// A member's notice that the keyring changed (a rotation, a pending version made active, an emergency;
+/// plans/Sealed-Secrets.md §3.4), `{"purpose"}`: each other member reads its keyring again at the next use of a key
+/// ([`crate::seal::keyring::reload_notice`], called from [`crate::cluster::apply_remote`]), so a version refused in an
+/// emergency stops verifying at once there.
+pub const KEYRING_RELOAD: &str = "keyring-reload";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -100,6 +105,7 @@ pub const TOPICS: &[&str] = &[
     EDGE_STATE,
     VAULT_LEASE,
     LISTENER_CHANGE,
+    KEYRING_RELOAD,
 ];
 
 const RECENT_IDS: usize = 1024;

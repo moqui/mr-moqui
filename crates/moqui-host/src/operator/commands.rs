@@ -279,7 +279,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let purpose = request
                 .name
                 .filter(|purpose| !purpose.trim().is_empty())
-                .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
+                .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency] [--force]"))?;
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
             let purpose = purpose.trim();
@@ -290,7 +290,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             };
             let in_emergency = if emergency { " in an emergency" } else { "" };
             let mut answer = if purpose == "all" {
-                let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
+                let rotated = moqui_core::seal::keyring::rotate_all_with(keeper, &facade, emergency, request.force)?;
                 let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
                 let done: Vec<_> = done.into_iter().filter_map(Result::ok).collect();
                 let failed: Vec<_> = failed.into_iter().filter_map(Result::err).collect();
@@ -303,7 +303,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 // answered whole, so the client names each purpose rotated and each one that failed
                 json!({"ok": true, "rotated": done, "failed": failed})
             } else {
-                match moqui_core::seal::keyring::rotate(keeper, &facade, purpose, emergency) {
+                match moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force) {
                     Ok(rotated) => {
                         audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
                         json!({"ok": true, "rotated": [rotated]})

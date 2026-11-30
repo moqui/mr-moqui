@@ -107,6 +107,27 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                     "{busiest} values were sealed under one version: rotate it well before the nonce limit"
                 ));
             }
+            // a cluster's rotation waiting for its members (plans/Sealed-Secrets.md §3.4)
+            for pending in versions
+                .iter()
+                .filter(|row| row["state"].as_str() == Some(keyring::PENDING))
+            {
+                let waiting: Vec<&str> = pending["waitingFor"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect();
+                warnings.push(format!(
+                    "The rotation to {} is pending until every live member loaded it{}",
+                    pending["keyId"].as_str().unwrap_or_default(),
+                    if waiting.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (waiting for {})", waiting.join(", "))
+                    }
+                ));
+            }
             json!({
                 "purpose": def.name,
                 "protects": def.protects,

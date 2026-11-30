@@ -1690,8 +1690,18 @@ key), and `--emergency` makes it verify nothing from then on and lists the crede
 an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and
 each that failed, writes an audit row with no value, from the operator socket as from the Keys screen. A key refused in an emergency, or one whose window had ended at a rotation, stays refused after
-later rotations: `seal.json` keeps each signing purpose's floor. Every member of a cluster reads a new version within
-30 seconds. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
+later rotations: `seal.json` keeps each signing purpose's floor.
+
+On a member of a cluster with other live members a rotation is **pending** first: the new version decrypts and
+verifies on each member that loaded it, and nothing is written or signed under it yet. Each member's heartbeat loads
+it and records the load (`moqui.security.SecretKeyringAck`), and the heartbeat that sees every live member's load makes
+it active, the one before only decrypting or verifying, and tells every member to read the keyring again
+(`keyring-reload`). `rotate` answers which members it waits for; a second rotation of the purpose waits for it; after
+ten minutes each heartbeat names the members that have not loaded it, and the Keys screen shows them; `moqui operator
+rotate PURPOSE --force` makes it active without them (a member that has not loaded it reads the keyring at its next
+heartbeat, and writes under the version before until then, which every member still decrypts). An emergency rotation
+does not wait: it is active at once, and every member takes the notice at once and stops verifying the refused
+version; a member that missed the notice reads the keyring at its next heartbeat or at a cluster recovery. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
 `entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
 `xmpp-server/upload@secret`), and with a keyring those still verify or decrypt what was signed or written under them
 before it, while the purpose's first version does.

@@ -901,3 +901,142 @@ fn an_emergency_of_the_upload_key_revokes_the_file_addresses_derived_from_it() {
     rotate(&keeper, &facade, XMPP_UPLOAD, true).unwrap();
     assert_eq!(held(), vec!["XU_SLOT".to_string()]);
 }
+
+fn state_of(facade: &EntityFacade, key_id: &str) -> String {
+    facade
+        .find(ENTITY)
+        .unwrap()
+        .eq("keyId", Value::string(key_id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .map(|row| to_plain_string(row.get("state").unwrap()))
+        .unwrap_or_default()
+}
+
+/// A rotation on a member of a cluster (§3.4) is pending until every live member has loaded it: values are still
+/// written under the version before, a second rotation is refused, and once the last member's heartbeat loads it, it
+/// becomes active, the one before only decrypts, and the loads are dropped.
+#[test]
+fn a_cluster_rotation_is_pending_until_every_live_member_loaded_it() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "P1", "under field.1");
+    let live = ["m1".to_string(), "m2".to_string()];
+
+    let rotated = rotate_among(&keeper, &facade, FIELD, false, false, &live[1..]).unwrap();
+    assert!(rotated.pending);
+    assert_eq!(rotated.key_id, "field.2");
+    assert_eq!(rotated.waiting_for, vec!["m2".to_string()]);
+    assert_eq!(state_of(&facade, "field.1"), ACTIVE);
+    assert_eq!(state_of(&facade, "field.2"), PENDING);
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+    let err = rotate_among(&keeper, &facade, FIELD, false, false, &live[1..]).unwrap_err();
+    assert!(err.message().contains("pending"), "{err}");
+
+    // this member's heartbeat loads it; the other member has not yet
+    cluster_beat(&keeper, &facade, "m1", &live);
+    assert_eq!(state_of(&facade, "field.2"), PENDING);
+    assert_eq!(acknowledged(&facade, "field.2"), vec!["m1".to_string()]);
+
+    // the other member's heartbeat loads it: every live member has, so it is active
+    cluster_beat(&keeper, &facade, "m2", &live);
+    assert_eq!(state_of(&facade, "field.2"), ACTIVE);
+    assert_eq!(state_of(&facade, "field.1"), DECRYPT_ONLY);
+    assert!(acknowledged(&facade, "field.2").is_empty());
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+    assert_eq!(read_secret(&facade, "P1").as_deref(), Some("under field.1"));
+    put_secret(&facade, "P2", "under field.2");
+    assert_eq!(read_secret(&facade, "P2").as_deref(), Some("under field.2"));
+}
+
+/// `--force` makes a pending rotation active without the members that have not loaded it; an emergency rotation during
+/// one is active at once and leaves the pending version only decrypting, never made active later.
+#[test]
+fn a_forced_or_emergency_rotation_does_not_wait_for_the_members() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "Q1", "under field.1");
+    let peers = ["m2".to_string()];
+
+    rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
+    let forced = rotate_among(&keeper, &facade, FIELD, false, true, &peers).unwrap();
+    assert!(!forced.pending);
+    assert_eq!(forced.key_id, "field.2");
+    assert_eq!(forced.previous, vec!["field.1".to_string()]);
+    assert_eq!(state_of(&facade, "field.2"), ACTIVE);
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+
+    rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
+    assert_eq!(state_of(&facade, "field.3"), PENDING);
+    let emergency = rotate_among(&keeper, &facade, FIELD, true, false, &peers).unwrap();
+    assert!(!emergency.pending);
+    assert_eq!(emergency.key_id, "field.4");
+    assert_eq!(state_of(&facade, "field.3"), DECRYPT_ONLY);
+    assert_eq!(state_of(&facade, "field.4"), ACTIVE);
+    cluster_beat(&keeper, &facade, "m1", &["m1".to_string()]);
+    assert_eq!(
+        state_of(&facade, "field.4"),
+        ACTIVE,
+        "no pending version is left to be made active"
+    );
+    assert_eq!(read_secret(&facade, "Q1").as_deref(), Some("under field.1"));
+}
+
+/// Another member's emergency rotation (§3.4): its notice (`keyring-reload`, as the cluster carries it) has this member
+/// read the keyring again at once, so the refused version stops verifying here.
+#[test]
+fn an_emergency_notice_stops_the_refused_version_verifying_here_at_once() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Ok(zeroize::Zeroizing::new(vec![9_u8; 32]));
+    let first = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(first.generation(), Some(1));
+
+    // the other member's emergency rotation, written to the database without telling this process
+    let keyring = keeper.keyring().unwrap();
+    let read = read_versions(&keyring.key, &facade, SESSION).unwrap();
+    let now = now_millis();
+    assert!(create_version_in(&keyring.key, &facade, SESSION, 2, Some(now), Some(2), true, ACTIVE).unwrap());
+    for version in &read.opened {
+        demote_version(&keyring.key, &facade, SESSION, version, Some(now)).unwrap();
+    }
+    // (without the notice this process would verify version 1 until it reads the keyring again, up to RELOAD; not
+    // asserted, as another test's change in this process reads it again too)
+    let notice = crate::cluster::prepare_message(serde_json::json!({"purpose": SESSION})).unwrap();
+    crate::cluster::apply_remote(&facade, crate::notify::KEYRING_RELOAD, &notice).unwrap();
+    let fresh = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(fresh.generation(), Some(2));
+    assert!(fresh.verifying_key(Some(1)).is_none());
+}
+
+/// A member whose held field key is behind the keyring (another member made a new version active and its notice did
+/// not come) reads the keyring again at its next heartbeat, before it writes more under the version before.
+#[test]
+fn a_member_behind_on_the_keyring_reads_it_again_at_its_heartbeat() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+    let live = ["m1".to_string()];
+    cluster_beat(&keeper, &facade, "m1", &live);
+
+    let keyring = keeper.keyring().unwrap();
+    let read = read_versions(&keyring.key, &facade, FIELD).unwrap();
+    assert!(create_version_in(&keyring.key, &facade, FIELD, 2, None, None, true, ACTIVE).unwrap());
+    for version in &read.opened {
+        demote_version(&keyring.key, &facade, FIELD, version, None).unwrap();
+    }
+    keeper.note_keyring_generation(FIELD, 2).unwrap();
+    // (the held key is field.1 until the keyring is read again; not asserted, as another test's change in this process
+    // reads it again too)
+
+    cluster_beat(&keeper, &facade, "m1", &live);
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+}
