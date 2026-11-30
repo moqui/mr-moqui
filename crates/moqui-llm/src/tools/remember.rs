@@ -42,8 +42,8 @@ impl Default for RememberTool {
     fn default() -> Self {
         let mut spec = ToolSpec::new(
             "remember",
-            "Keep a fact the user asks you to remember for later conversations. With about (a skill, /apps path or \
-             service) it is a lesson.",
+            "Keep a fact the user asks you to remember for later. With about (a skill, /apps path or service) it is a \
+             lesson.",
             object(&[
                 Property::required("fact", "string", ""),
                 Property::optional("days", "integer", ""),
