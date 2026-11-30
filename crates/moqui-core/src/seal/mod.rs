@@ -49,6 +49,7 @@ pub mod methods;
 mod recovery;
 pub mod rotate;
 pub mod secrets;
+pub mod v2_only;
 
 pub use file::SealFile;
 pub use methods::{Method, MethodKind};
@@ -984,6 +985,7 @@ impl Keeper {
             )),
             // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
             keyring: Some(keyring::initial(&root)),
+            v2_only: std::collections::BTreeSet::new(),
         };
         if !file::stage(&self.path, &seal)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one

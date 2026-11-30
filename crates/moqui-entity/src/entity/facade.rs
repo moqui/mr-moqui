@@ -201,6 +201,8 @@ pub(crate) struct Inner {
     field_keys: RwLock<Option<Arc<FieldKeys>>>,
     /// `entity-facade` `crypt-read-plain`: stored text of an encrypted field that is not ciphertext reads as its value.
     crypt_read_plain: AtomicBool,
+    /// Where each entity's "v2 only" mark is kept (the seal's file), when one is set ([`super::rewrap::V2OnlyStore`]).
+    v2_only: RwLock<Option<Arc<dyn super::rewrap::V2OnlyStore>>>,
     sim_tx: RwLock<Option<TransactionManager>>,
     /// Starts the overlay cluster on the first `enter_sim`. The mutex also serializes that start.
     sim_starter: Mutex<Option<SimStarter>>,
@@ -381,6 +383,7 @@ impl EntityFacade {
                 field_key_source: RwLock::new(None),
                 field_keys: RwLock::new(None),
                 crypt_read_plain: AtomicBool::new(false),
+                v2_only: RwLock::new(None),
                 sim_starter: Mutex::new(None),
                 sim_tx: RwLock::new(None),
                 slots: RwLock::new(HashMap::new()),
@@ -550,6 +553,32 @@ impl EntityFacade {
     pub fn set_field_key_source(&self, source: Arc<dyn FieldKeySource>) {
         *write(&self.inner.field_key_source) = Some(source);
         self.clear_field_keys();
+    }
+
+    /// Keep each entity's "v2 only" mark in `store` from now on (plans/Sealed-Secrets.md §3.2, No fallback).
+    pub fn set_v2_only_store(&self, store: Arc<dyn super::rewrap::V2OnlyStore>) {
+        *write(&self.inner.v2_only) = Some(store);
+    }
+
+    /// Whether `entity` (a full name) is marked "v2 only": a value of its encrypted fields that is not `v2` is refused.
+    /// None is with no store set.
+    pub fn is_v2_only(&self, entity: &str) -> bool {
+        read(&self.inner.v2_only)
+            .as_ref()
+            .is_some_and(|store| store.is_v2_only(entity))
+    }
+
+    /// Mark `entity` "v2 only"; with no store set, nothing is kept.
+    ///
+    /// # Errors
+    ///
+    /// The store cannot keep the mark.
+    pub fn mark_v2_only(&self, entity: &str) -> Result<(), Error> {
+        let store = read(&self.inner.v2_only).clone();
+        match store {
+            Some(store) => store.mark_v2_only(entity),
+            None => Ok(()),
+        }
     }
 
     /// Whether a key source is set ([`Self::set_field_key_source`]).

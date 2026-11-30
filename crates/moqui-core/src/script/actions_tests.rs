@@ -593,8 +593,8 @@ fn a_paginated_search_sets_the_page_keys_of_the_list() -> Result<(), Error> {
 }
 
 /// A search form on a find whose entity-name is expanded (a generic tool's `${aen}`) takes no condition on an encrypted
-/// field; a screen's own find, its entity written in the screen, keeps an `equals` (plans/archive/Security-Review-Medium.md
-/// SEC-DAT-01).
+/// field (plans/archive/Security-Review-Medium.md SEC-DAT-01); nor does a screen's own find on an encrypted field with no
+/// blind index, as its random nonce leaves nothing to compare (plans/Sealed-Secrets.md §3.2).
 #[test]
 fn a_generic_finds_search_form_takes_no_condition_on_an_encrypted_field() -> Result<(), Error> {
     clear_context_stack();
@@ -617,8 +617,8 @@ fn a_generic_finds_search_form_takes_no_condition_on_an_encrypted_field() -> Res
         "a generic find ignores the condition"
     );
     assert!(
-        eval_condition("own.length === 0")?,
-        "a screen's own find takes the equals"
+        eval_condition("own.length === 1")?,
+        "a screen's own find takes no condition on a field it cannot compare"
     );
     clear_context_stack();
     Ok(())

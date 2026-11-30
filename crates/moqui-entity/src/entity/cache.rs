@@ -2222,7 +2222,9 @@ fn load_plain(
     } else {
         query_tx(&plan.tx, &plan.sql, &plan.params)?
     };
-    rows_plain(facade, &meta.full_name, &plan.columns, db_rows)
+    let mut rows = rows_plain(facade, &meta.full_name, &plan.columns, db_rows)?;
+    rows.retain(|row| plan.checks.iter().all(|check| check.holds(row)));
+    Ok(rows)
 }
 
 /// The stored row of the key in `values`. The statement is rendered once per entity and dialect (`sql_cache`): its
@@ -2260,6 +2262,7 @@ fn load_by_pk(facade: &EntityFacade, entity_name: &str, values: &FieldMap) -> Re
             params,
             columns: Arc::clone(&shape.columns),
             tx: tx.clone(),
+            checks: Vec::new(),
         })
     })?;
     let db_rows = query_tx(&plan.tx, &plan.sql, &plan.params)?;
@@ -2272,6 +2275,8 @@ struct SelectPlan {
     params: Vec<Value>,
     columns: Arc<[(Arc<str>, String)]>,
     tx: TransactionManager,
+    /// The values a row found by a blind index must hold ([`field_rw::BlindCheck`]).
+    checks: Vec<field_rw::BlindCheck>,
 }
 
 fn plan_select(
@@ -2294,14 +2299,15 @@ fn plan_select(
             skip_locked: lock.is_some_and(|lock| lock.skip_locked),
             ..Default::default()
         };
-        // An encrypted field is compared with its stored ciphertext, as a find outside the frame compares it.
-        let encrypted = field_rw::encrypt_condition(facade, entity, condition.cloned())?;
+        // An encrypted field is compared as a find outside the frame compares it: through its blind index.
+        let (encrypted, checks) = field_rw::encrypt_condition(facade, entity, condition.cloned())?;
         let statement = select_with_head(&shape.head, entity, dialect, encrypted.as_ref(), order, page, &options)?;
         Ok(SelectPlan {
             sql: statement.sql,
             params: statement.params,
             columns: Arc::clone(&shape.columns),
             tx: tx.clone(),
+            checks,
         })
     })
 }

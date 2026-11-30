@@ -86,10 +86,22 @@ impl EntityFind {
         let access = super::sensitive::generic_access(&self.facade, self.entity_name());
         let mut input_skip = skip.clone();
         let mut equals_only = BTreeSet::new();
+        // An encrypted field is found by value only through its blind index (plans/Sealed-Secrets.md §3.2): one without
+        // takes no condition from the input, and is named in the log when the input gives it one.
+        let (blind, unsearchable) = self.encrypted_search_fields()?;
         for field in &fields {
             if access.is_secret(&field.name) || (self.generic_input && access.hidden(&field.name)) {
                 input_skip.insert(field.name.clone());
-            } else if access.hidden(&field.name) {
+            } else if unsearchable.contains(&field.name) {
+                if input.get(&field.name).is_some_and(|value| !is_empty(value)) {
+                    tracing::warn!(
+                        "{} field {} is encrypted and cannot be searched; its search input is left out",
+                        self.entity_name(),
+                        field.name
+                    );
+                }
+                input_skip.insert(field.name.clone());
+            } else if access.hidden(&field.name) || blind.contains(&field.name) {
                 equals_only.insert(field.name.clone());
             }
         }
@@ -150,6 +162,34 @@ impl EntityFind {
             self = self.order_by_text(part);
         }
         self
+    }
+
+    /// The encrypted fields (a view's aliases of them) a search may compare by value through their blind index, and
+    /// those it may not compare at all.
+    fn encrypted_search_fields(&self) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
+        self.facade.with_entity(self.entity_name(), |entity, _, _| {
+            let mut blind = BTreeSet::new();
+            let mut other = BTreeSet::new();
+            let mut sort = |name: &str, encrypt: bool, blind_index: bool| {
+                if encrypt && blind_index {
+                    blind.insert(name.to_string());
+                } else if encrypt {
+                    other.insert(name.to_string());
+                }
+            };
+            // a blind index column itself is the facade's to compare, never a search's
+            if entity.is_view {
+                for alias in &entity.aliases {
+                    sort(&alias.name, alias.encrypt || alias.is_blind_index, alias.blind_index);
+                }
+            } else {
+                for field in &entity.fields {
+                    let index = moqui_db::model::is_blind_index_of(entity, &field.name);
+                    sort(&field.name, field.encrypt || index, field.blind_index);
+                }
+            }
+            Ok((blind, other))
+        })
     }
 
     fn search_fields(&self) -> Result<Vec<SearchField>, Error> {
@@ -225,14 +265,13 @@ impl EntityFind {
             }
             let op_key = format!("{name}_op");
             if equals_only.contains(name) {
-                // an encrypted field: only an equals of the whole value (sealed with the field's IV), no pattern,
-                // range or period, which would test its ciphertext
+                // an encrypted field found by value: only an equals of the whole value, as it is (its blind index,
+                // plans/Sealed-Secrets.md §3.2), no pattern, range, period or ignore-case, which an index cannot answer
                 let op = input.get(&op_key).map(to_plain_string).unwrap_or_default();
-                if input.contains_key(name) && (op.is_empty() || op == "equals") {
-                    if let Some(condition) = text_condition(name, field, input) {
-                        self.add(field, condition);
-                        added = true;
-                    }
+                let value = input.get(name).filter(|value| !is_empty(value));
+                if let Some(value) = value.filter(|_| op.is_empty() || op == "equals") {
+                    self.add(field, Condition::equals(name, Value::string(to_plain_string(value))));
+                    added = true;
                 }
                 continue;
             }
