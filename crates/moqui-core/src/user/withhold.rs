@@ -1,0 +1,534 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What a user turned off for agents in Assist settings, and what the user holds to turn off
+//! (plans: assist agent security granularity, phase 1).
+//!
+//! A user's `moqui.agent.AgentUserWithhold` rows ([`load_withheld`]) narrow a run on the drawer or terminal: the run
+//! sets them on its session ([`set_withheld`]) right after its login. Then for the rest of that login
+//! - the artifact checks leave out the allow and always-allow records of a withheld artifact group and keep every deny
+//!   (`authz.rs` `user_checks`), so narrowing never widens what the user may do; a refusal that the narrowing made says
+//!   so ([`turned_off`]);
+//! - [`super::has_permission`] and [`super::user_has_permission`] for the session's user are false for a withheld
+//!   permission, as is the service security checks' own copy (`service/security_checks.rs`).
+//!
+//! Tools are withheld by moqui-llm, which reads [`Withheld::tools`]; core does not read them. The agent's role group
+//! ([`super::group_permits`]) is not narrowed: it bounds the agent, not the user.
+//!
+//! [`held_permissions`], [`held_authorizations`] and [`granting_groups`] list what a user holds and what would grant an
+//! artifact, read with authorization disabled, for the Assist settings and the agent's discovery.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use moqui_lib::object::Value;
+
+use super::authz::{action_enum, membership_open, pattern_matches};
+use super::login::{entity_facade, now_value};
+use super::session::{current_user_id, with_session};
+use crate::context::{Error, ExecutionContext};
+use crate::entity::{EntityFacade, EntityValue};
+
+/// The entity of a user's withheld items.
+pub const WITHHOLD_ENTITY: &str = "moqui.agent.AgentUserWithhold";
+/// `withholdTypeEnumId` of a withheld permission: `withholdId` is a `userPermissionId`.
+pub const AWT_PERMISSION: &str = "AWT_PERMISSION";
+/// `withholdTypeEnumId` of a withheld artifact group: `withholdId` is an `artifactGroupId`.
+pub const AWT_ARTIFACT_GROUP: &str = "AWT_ARTIFACT_GROUP";
+/// `withholdTypeEnumId` of a withheld tool: `withholdId` is the tool's name.
+pub const AWT_TOOL: &str = "AWT_TOOL";
+
+/// A permission that is never withheld, since it restricts rather than grants: turning it off would widen what the
+/// user may do. [`held_permissions`] leaves it out and [`super::has_permission`] answers it as held.
+pub const NEVER_WITHHELD: &[&str] = &[super::EXTERNAL_USER];
+
+const AUTHZT_DENY: &str = "AUTHZT_DENY";
+const AUTHZT_ALLOW: &str = "AUTHZT_ALLOW";
+const AUTHZT_ALWAYS: &str = "AUTHZT_ALWAYS";
+const AUTHZA_ALL: &str = "AUTHZA_ALL";
+
+/// What a user turned off for agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Withheld {
+    /// `userPermissionId`s that the user's permission checks answer as not held.
+    pub permissions: BTreeSet<String>,
+    /// `artifactGroupId`s whose allow and always-allow records do not count for the user.
+    pub artifact_groups: BTreeSet<String>,
+    /// Tool names the agent is not offered and may not call. Read by moqui-llm only; [`set_withheld`] ignores them.
+    pub tools: BTreeSet<String>,
+}
+
+impl Withheld {
+    /// Whether nothing is withheld.
+    pub fn is_empty(&self) -> bool {
+        self.permissions.is_empty() && self.artifact_groups.is_empty() && self.tools.is_empty()
+    }
+}
+
+/// Narrow the logged-in user's authority on this context's session by `withheld`, or lift the narrowing with `None`.
+/// The user's cached artifact checks are dropped, so the next decision reads them narrowed. A login or logout clears
+/// the narrowing (it is part of the session's authorization cache), so it is set after the run's login.
+pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
+    with_session(|session| {
+        session.authz.withheld = withheld.filter(|held| !held.is_empty());
+        session.authz.checks = None;
+    });
+}
+
+/// The narrowing [`set_withheld`] put on this context's session, if any.
+pub fn withheld() -> Option<Arc<Withheld>> {
+    with_session(|session| session.authz.withheld.clone())
+}
+
+/// Whether `user_permission_id` is withheld for `user_id`: the session is narrowed, and `user_id` is its user.
+pub(crate) fn permission_withheld(user_id: &str, user_permission_id: &str) -> bool {
+    let Some(withheld) = withheld() else {
+        return false;
+    };
+    if !withheld.permissions.contains(user_permission_id) || NEVER_WITHHELD.contains(&user_permission_id) {
+        return false;
+    }
+    current_user_id()
+        .ok()
+        .flatten()
+        .is_some_and(|current| current == user_id)
+}
+
+/// The clause a refusal adds when the user turned off what it needed: `what` names it ("the permission X").
+pub fn turned_off(what: &str) -> String {
+    format!("the user turned off {what} for agents in Assist settings")
+}
+
+/// `": the user turned off the permission X …"` when the session's user withheld `user_permission_id`, else empty: for
+/// a refusal of a permission check.
+pub(crate) fn permission_note(user_permission_id: &str) -> String {
+    let user = current_user_id().ok().flatten().unwrap_or_default();
+    if user.is_empty() || !permission_withheld(&user, user_permission_id) {
+        return String::new();
+    }
+    format!(": {}", turned_off(&format!("the permission {user_permission_id}")))
+}
+
+/// An artifact group as a refusal names it: the authorization and its description, or its id when it has none.
+pub(crate) fn artifact_group_label(artifact_group_id: &str) -> String {
+    let description = without_authz(|facade| {
+        Ok(facade
+            .find("moqui.security.ArtifactGroup")?
+            .eq("artifactGroupId", Value::string(artifact_group_id))
+            .use_cache(true)
+            .one()?
+            .map(|row| text(&row, "description")))
+    });
+    match description {
+        Ok(Some(description)) if !description.is_empty() => format!("the authorization \"{description}\""),
+        Ok(_) => format!("the authorization {artifact_group_id}"),
+        Err(err) => {
+            tracing::debug!(error = %err, artifact_group_id, "artifact group description not read");
+            format!("the authorization {artifact_group_id}")
+        }
+    }
+}
+
+/// `user_id`'s `AgentUserWithhold` rows, by type. A row of an unknown type is logged and left out.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn load_withheld(user_id: &str) -> Result<Withheld, Error> {
+    let mut withheld = Withheld::default();
+    if user_id.is_empty() {
+        return Ok(withheld);
+    }
+    let rows = without_authz(|facade| {
+        Ok(facade
+            .find(WITHHOLD_ENTITY)?
+            .eq("userId", Value::string(user_id))
+            .list()?
+            .values()
+            .to_vec())
+    })?;
+    for row in &rows {
+        let id = text(row, "withholdId");
+        if id.is_empty() {
+            continue;
+        }
+        match text(row, "withholdTypeEnumId").as_str() {
+            AWT_PERMISSION => {
+                withheld.permissions.insert(id);
+            }
+            AWT_ARTIFACT_GROUP => {
+                withheld.artifact_groups.insert(id);
+            }
+            AWT_TOOL => {
+                withheld.tools.insert(id);
+            }
+            other => tracing::error!(user_id, withhold_type = other, withhold_id = %id, "unknown agent withhold type"),
+        }
+    }
+    Ok(withheld)
+}
+
+/// A user group, with its description.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRef {
+    pub user_group_id: String,
+    pub description: String,
+}
+
+/// The capability bundle that carries a permission (`CapabilityBundlePermission`): its user group, the bundle's app and
+/// description, and the permission's kind (`CpkView`, `CpkEdit`, `CpkExport`, `CpkSensitive`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionBundle {
+    pub user_group_id: String,
+    pub app_name: String,
+    pub description: String,
+    pub kind_enum_id: String,
+}
+
+/// A permission a user holds: its description, the groups that grant it, and the first of their capability bundles
+/// that carries it, for a label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPermission {
+    pub id: String,
+    pub description: String,
+    pub groups: Vec<GroupRef>,
+    pub bundle: Option<PermissionBundle>,
+}
+
+/// The permissions `user_id` holds now, by the clock: open `UserGroupMember` → open `UserGroupPermission` →
+/// `UserPermission`, in id order, as [`super::user_has_permission`] reads them (a grant to `ALL_USERS` counts only with
+/// a membership row). [`NEVER_WITHHELD`] is left out, and for an external user the permissions an external user never
+/// holds. Read with authorization disabled.
+///
+/// # Errors
+///
+/// Returns an error when the memberships or grants cannot be read.
+pub fn held_permissions(user_id: &str) -> Result<Vec<HeldPermission>, Error> {
+    if user_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let external = super::is_external_user(user_id);
+    without_authz(|facade| {
+        let now = now_value();
+        let mut granted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for group in member_groups(facade, user_id, &now)? {
+            let grants = facade
+                .find("moqui.security.UserGroupPermission")?
+                .eq("userGroupId", Value::string(&group))
+                .use_cache(true)
+                .list()?;
+            for grant in grants.values().iter().filter(|row| membership_open(row, &now)) {
+                let id = text(grant, "userPermissionId");
+                if id.is_empty() || NEVER_WITHHELD.contains(&id.as_str()) {
+                    continue;
+                }
+                if external && super::EXTERNAL_WITHHELD.contains(&id.as_str()) {
+                    continue;
+                }
+                granted.entry(id).or_default().insert(group.clone());
+            }
+        }
+        let mut held = Vec::with_capacity(granted.len());
+        for (id, groups) in granted {
+            let description = described(facade, "moqui.security.UserPermission", "userPermissionId", &id);
+            let bundle = groups.iter().find_map(|group| bundle_of(facade, group, &id));
+            held.push(HeldPermission {
+                groups: groups.iter().map(|group| group_ref(facade, group)).collect(),
+                id,
+                description,
+                bundle,
+            });
+        }
+        Ok(held)
+    })
+}
+
+/// One authorization record of a held artifact group: its type (`AUTHZT_ALLOW`, `AUTHZT_ALWAYS`, `AUTHZT_DENY`), its
+/// action (`AUTHZA_VIEW`, … `AUTHZA_ALL`) and the user group it is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeAction {
+    pub authz_type: String,
+    pub action: String,
+    pub user_group_id: String,
+}
+
+/// A member of an artifact group: the artifact's type and name (a regular expression when `name_is_pattern`), and
+/// whether the artifacts under it inherit the authorization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupMember {
+    pub artifact_type: String,
+    pub artifact_name: String,
+    pub name_is_pattern: bool,
+    pub inherit_authz: bool,
+}
+
+/// An artifact group a user is authorized through: its description, the authorization records of the user's groups on
+/// it, those groups, and its members. `deny` is true when every record is a deny: nothing there grants, so there is
+/// nothing to turn off, and a deny is never withheld. A group with both allows and denies has `deny` false; withholding
+/// it drops the allows and keeps the denies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldAuthz {
+    pub artifact_group_id: String,
+    pub description: String,
+    pub types_actions: Vec<TypeAction>,
+    pub groups: Vec<GroupRef>,
+    pub members: Vec<GroupMember>,
+    pub deny: bool,
+}
+
+/// The artifact groups `user_id` is authorized through now: the `ArtifactAuthz` records of `ALL_USERS` and of each
+/// group the user has an open membership in, grouped by artifact group, in id order. Read with authorization disabled.
+///
+/// # Errors
+///
+/// Returns an error when the memberships or records cannot be read.
+pub fn held_authorizations(user_id: &str) -> Result<Vec<HeldAuthz>, Error> {
+    let groups = super::user_group_ids(Some(user_id))?;
+    without_authz(|facade| {
+        let mut records: BTreeMap<String, Vec<TypeAction>> = BTreeMap::new();
+        for group in &groups {
+            let rows = facade
+                .find("moqui.security.ArtifactAuthz")?
+                .eq("userGroupId", Value::string(group))
+                .use_cache(true)
+                .list()?;
+            for row in rows.values() {
+                let artifact_group_id = text(row, "artifactGroupId");
+                if artifact_group_id.is_empty() {
+                    continue;
+                }
+                records.entry(artifact_group_id).or_default().push(TypeAction {
+                    authz_type: text(row, "authzTypeEnumId"),
+                    action: text(row, "authzActionEnumId"),
+                    user_group_id: group.clone(),
+                });
+            }
+        }
+        let mut held = Vec::with_capacity(records.len());
+        for (artifact_group_id, types_actions) in records {
+            let description = described(
+                facade,
+                "moqui.security.ArtifactGroup",
+                "artifactGroupId",
+                &artifact_group_id,
+            );
+            let members = match group_members(facade, &artifact_group_id) {
+                Ok(members) => members,
+                Err(err) => {
+                    tracing::error!(error = %err, artifact_group_id = %artifact_group_id, "artifact group members not read");
+                    Vec::new()
+                }
+            };
+            let user_groups: BTreeSet<&String> = types_actions.iter().map(|record| &record.user_group_id).collect();
+            held.push(HeldAuthz {
+                groups: user_groups.into_iter().map(|group| group_ref(facade, group)).collect(),
+                deny: types_actions.iter().all(|record| record.authz_type == AUTHZT_DENY),
+                artifact_group_id,
+                description,
+                types_actions,
+                members,
+            });
+        }
+        Ok(held)
+    })
+}
+
+/// An artifact group that would grant an artifact, with the user groups allowed on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactGroupRef {
+    pub artifact_group_id: String,
+    pub description: String,
+    pub user_groups: Vec<String>,
+}
+
+/// The artifact groups that would grant `action` on an artifact: those with a member of `artifact_type` whose name is
+/// `name` or a pattern that matches it, and an allow or always-allow record of some user group for `action` or for
+/// all, in id order. Only the artifact's own members count, not an inheritable grant of an artifact above it. What a
+/// refusal or discovery names as "what grants it"; read through the entity cache with authorization disabled. A
+/// member whose pattern does not evaluate is logged and passed over.
+///
+/// # Errors
+///
+/// Returns an error when the members or records cannot be read.
+pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<Vec<ArtifactGroupRef>, Error> {
+    let action_id = action_enum(action);
+    without_authz(|facade| {
+        let members = facade
+            .find("moqui.security.ArtifactGroupMember")?
+            .eq("artifactTypeEnumId", Value::string(artifact_type))
+            .use_cache(true)
+            .list()?;
+        let mut candidates = BTreeSet::new();
+        for member in members.values() {
+            let pattern = text(member, "artifactName");
+            let matches = if text(member, "nameIsPattern") == "Y" {
+                pattern_matches(&pattern, name).unwrap_or_else(|err| {
+                    tracing::error!(error = %err, "artifact group member pattern did not evaluate");
+                    false
+                })
+            } else {
+                pattern == name
+            };
+            if matches {
+                candidates.insert(text(member, "artifactGroupId"));
+            }
+        }
+        let mut found = Vec::new();
+        for artifact_group_id in candidates.into_iter().filter(|id| !id.is_empty()) {
+            let records = facade
+                .find("moqui.security.ArtifactAuthz")?
+                .eq("artifactGroupId", Value::string(&artifact_group_id))
+                .use_cache(true)
+                .list()?;
+            let user_groups: BTreeSet<String> = records
+                .values()
+                .iter()
+                .filter(|row| matches!(text(row, "authzTypeEnumId").as_str(), AUTHZT_ALLOW | AUTHZT_ALWAYS))
+                .filter(|row| {
+                    let record_action = text(row, "authzActionEnumId");
+                    record_action == AUTHZA_ALL || record_action == action_id
+                })
+                .map(|row| text(row, "userGroupId"))
+                .filter(|group| !group.is_empty())
+                .collect();
+            if user_groups.is_empty() {
+                continue;
+            }
+            found.push(ArtifactGroupRef {
+                description: described(
+                    facade,
+                    "moqui.security.ArtifactGroup",
+                    "artifactGroupId",
+                    &artifact_group_id,
+                ),
+                artifact_group_id,
+                user_groups: user_groups.into_iter().collect(),
+            });
+        }
+        Ok(found)
+    })
+}
+
+/// The groups `user_id` has an open membership in at `now`, in id order.
+fn member_groups(facade: &EntityFacade, user_id: &str, now: &Value) -> Result<BTreeSet<String>, Error> {
+    let rows = facade
+        .find("moqui.security.UserGroupMember")?
+        .eq("userId", Value::string(user_id))
+        .use_cache(true)
+        .list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .filter(|row| membership_open(row, now))
+        .map(|row| text(row, "userGroupId"))
+        .filter(|group| !group.is_empty())
+        .collect())
+}
+
+fn group_members(facade: &EntityFacade, artifact_group_id: &str) -> Result<Vec<GroupMember>, Error> {
+    let rows = facade
+        .find("moqui.security.ArtifactGroupMember")?
+        .eq("artifactGroupId", Value::string(artifact_group_id))
+        .use_cache(true)
+        .list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .map(|row| GroupMember {
+            artifact_type: text(row, "artifactTypeEnumId"),
+            artifact_name: text(row, "artifactName"),
+            name_is_pattern: text(row, "nameIsPattern") == "Y",
+            inherit_authz: text(row, "inheritAuthz") == "Y",
+        })
+        .collect())
+}
+
+/// The capability bundle of `user_group_id` when it carries `user_permission_id` and is not disabled.
+fn bundle_of(facade: &EntityFacade, user_group_id: &str, user_permission_id: &str) -> Option<PermissionBundle> {
+    let read = || -> Result<Option<PermissionBundle>, Error> {
+        let Some(carried) = facade
+            .find("moqui.security.CapabilityBundlePermission")?
+            .eq("userGroupId", Value::string(user_group_id))
+            .eq("userPermissionId", Value::string(user_permission_id))
+            .use_cache(true)
+            .one()?
+        else {
+            return Ok(None);
+        };
+        let Some(bundle) = facade
+            .find("moqui.security.CapabilityBundle")?
+            .eq("userGroupId", Value::string(user_group_id))
+            .use_cache(true)
+            .one()?
+        else {
+            return Ok(None);
+        };
+        if text(&bundle, "disabled") == "Y" {
+            return Ok(None);
+        }
+        Ok(Some(PermissionBundle {
+            user_group_id: user_group_id.to_string(),
+            app_name: text(&bundle, "appName"),
+            description: text(&bundle, "description"),
+            kind_enum_id: text(&carried, "capabilityKindEnumId"),
+        }))
+    };
+    read().unwrap_or_else(|err| {
+        tracing::error!(error = %err, user_group_id, user_permission_id, "capability bundle not read");
+        None
+    })
+}
+
+fn group_ref(facade: &EntityFacade, user_group_id: &str) -> GroupRef {
+    GroupRef {
+        user_group_id: user_group_id.to_string(),
+        description: described(facade, "moqui.security.UserGroup", "userGroupId", user_group_id),
+    }
+}
+
+/// The `description` of the row of `entity` whose single key `key` is `id`; empty when there is none, and logged and
+/// empty when it cannot be read, so one label does not fail a list.
+fn described(facade: &EntityFacade, entity: &str, key: &str, id: &str) -> String {
+    let read = || -> Result<String, Error> {
+        Ok(facade
+            .find(entity)?
+            .eq(key, Value::string(id))
+            .use_cache(true)
+            .one()?
+            .map(|row| text(&row, "description"))
+            .unwrap_or_default())
+    };
+    read().unwrap_or_else(|err| {
+        tracing::error!(error = %err, entity, id, "description not read");
+        String::new()
+    })
+}
+
+fn without_authz<T>(body: impl FnOnce(&EntityFacade) -> Result<T, Error>) -> Result<T, Error> {
+    let facade = entity_facade()?;
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    body(&facade)
+}
+
+fn text(row: &EntityValue, field: &str) -> String {
+    match row.get(field) {
+        Some(Value::String(value)) => value.clone(),
+        Some(other) if !other.is_null() => moqui_lib::object::to_plain_string(other),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+#[path = "withhold_tests.rs"]
+mod tests;

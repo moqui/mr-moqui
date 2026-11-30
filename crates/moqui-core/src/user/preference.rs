@@ -213,12 +213,17 @@ pub fn has_permission(user_permission_id: &str) -> Result<bool, Error> {
 }
 
 /// [`has_permission`] for `user_id`, who need not be logged in: internal work for another user (a chat agent that runs as
-/// a message's sender).
+/// a message's sender). False for a permission the session's user turned off for agents when `user_id` is that user
+/// ([`super::withhold`]).
 ///
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read.
 pub fn user_has_permission(user_id: &str, user_permission_id: &str) -> Result<bool, Error> {
+    // turned off for agents by the session's user (user/withhold.rs): not held for this login
+    if super::withhold::permission_withheld(user_id, user_permission_id) {
+        return Ok(false);
+    }
     if !user_granted(user_id, user_permission_id, &now_effective_value())? {
         return Ok(false);
     }

@@ -1,0 +1,501 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use moqui_lib::object::Value;
+
+use super::super::session;
+use super::{set_withheld, withheld, Withheld};
+use crate::context::{Authz, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit};
+use crate::entity::EntityFacade;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+const SERVICE: &str = "test.Withheld#Row";
+
+/// A booted factory with the real conf, so artifact authorization is on, over an in-memory database (as the authz
+/// tests' world).
+struct World {
+    runtime: PathBuf,
+    _factory: Arc<ExecutionContextFactory>,
+    context: ExecutionContext,
+    facade: EntityFacade,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.runtime);
+    }
+}
+
+fn world() -> World {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let runtime = std::env::temp_dir().join(format!("moqui-withhold-{}-{seq}", std::process::id()));
+    std::fs::create_dir_all(&runtime).unwrap();
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(&runtime, &framework).expect("boot")
+    };
+    let facade = crate::testing::open();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    World {
+        runtime,
+        _factory: factory,
+        context,
+        facade,
+    }
+}
+
+fn create(world: &World, name: &str, fields: &[(&str, &str)]) {
+    let _guard = world.context.disable_authz();
+    let mut value = world.facade.make_value(name).unwrap();
+    for (field, text) in fields {
+        value.set(*field, Value::string(*text));
+    }
+    if fields.iter().any(|(field, _)| *field == "fromDate") {
+        value.set("fromDate", stamp());
+    }
+    value.create(&world.facade).unwrap();
+}
+
+fn stamp() -> Value {
+    moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value
+}
+
+/// An artifact group `id` with a description, a member, and a record of `authz_type` for `user_group` on all actions.
+fn grant(world: &World, id: &str, user_group: &str, artifact_name: &str, authz_type: &str, pattern: bool) {
+    create(
+        world,
+        "moqui.security.ArtifactGroup",
+        &[("artifactGroupId", id), ("description", &format!("{id} rows"))],
+    );
+    create(
+        world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", id),
+            ("artifactName", artifact_name),
+            ("artifactTypeEnumId", "AT_SERVICE"),
+            ("nameIsPattern", if pattern { "Y" } else { "N" }),
+            ("inheritAuthz", "N"),
+        ],
+    );
+    create(
+        world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", id),
+            ("userGroupId", user_group),
+            ("artifactGroupId", id),
+            ("authzTypeEnumId", authz_type),
+            ("authzActionEnumId", "AUTHZA_ALL"),
+        ],
+    );
+}
+
+fn groups(ids: &[&str]) -> Option<Arc<Withheld>> {
+    Some(Arc::new(Withheld {
+        artifact_groups: ids.iter().map(|id| id.to_string()).collect(),
+        ..Withheld::default()
+    }))
+}
+
+fn push(world: &World) -> Result<(), crate::context::Error> {
+    world
+        .context
+        .push_checked("AT_SERVICE", SERVICE, "all", Authz::Required, Tarpit::Skip, None)?;
+    world.context.pop().unwrap();
+    Ok(())
+}
+
+#[test]
+fn a_withheld_allow_group_refuses_and_the_refusal_names_it() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "W_ALLOW", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    session::set_user("nobody", "nobody");
+    push(&world).expect("allowed before it is withheld");
+
+    set_withheld(groups(&["W_ALLOW"]));
+    let err = push(&world).expect_err("a withheld allow does not count");
+    assert_eq!(ErrorKind::of(&err), ErrorKind::Unauthorized, "{err}");
+    assert!(
+        err.to_string()
+            .contains("the user turned off the authorization \"W_ALLOW rows\" for agents in Assist settings"),
+        "{err}"
+    );
+    let err = super::super::authorize("AT_SERVICE", SERVICE, "all").expect_err("authorize reads the same checks");
+    assert!(err.to_string().contains("turned off the authorization"), "{err}");
+    assert!(!super::super::permitted_own("AT_SERVICE", SERVICE, "all").unwrap());
+
+    set_withheld(None);
+    push(&world).expect("allowed again once the narrowing is lifted");
+}
+
+#[test]
+fn a_withheld_always_group_stops_overriding_a_deny() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "W_DENY", "ALL_USERS", SERVICE, "AUTHZT_DENY", false);
+    grant(&world, "W_ALWAYS", "ALL_USERS", SERVICE, "AUTHZT_ALWAYS", false);
+    session::set_user("nobody", "nobody");
+    push(&world).expect("an always-allow overrides the deny");
+
+    set_withheld(groups(&["W_ALWAYS"]));
+    let err = push(&world).expect_err("the deny applies once the always-allow is withheld");
+    let text = err.to_string();
+    assert!(text.contains("deny record"), "{text}");
+    assert!(
+        text.contains("turned off the authorization \"W_ALWAYS rows\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_deny_stays_when_its_group_is_withheld() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "W_PLAIN", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    grant(&world, "W_DENIES", "ALL_USERS", SERVICE, "AUTHZT_DENY", false);
+    session::set_user("nobody", "nobody");
+    assert!(push(&world).is_err(), "the deny wins over the allow");
+
+    set_withheld(groups(&["W_DENIES"]));
+    let err = push(&world).expect_err("narrowing never drops a deny");
+    let text = err.to_string();
+    assert!(text.contains("deny record"), "{text}");
+    assert!(
+        !text.contains("turned off"),
+        "the narrowing did not make this refusal: {text}"
+    );
+}
+
+#[test]
+fn a_withheld_permission_is_not_held_and_other_users_are_not_affected() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserPermission",
+        &[("userPermissionId", "W_PERM"), ("description", "Withheld permission")],
+    );
+    for user in ["nobody", "other"] {
+        create(
+            &world,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", "W_GROUP"), ("userId", user), ("fromDate", "")],
+        );
+    }
+    for permission in ["W_PERM", super::super::EXTERNAL_USER] {
+        create(
+            &world,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "W_GROUP"),
+                ("userPermissionId", permission),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    session::set_user("nobody", "nobody");
+    assert!(super::super::has_permission("W_PERM").unwrap());
+
+    set_withheld(Some(Arc::new(Withheld {
+        permissions: BTreeSet::from(["W_PERM".to_string(), super::super::EXTERNAL_USER.to_string()]),
+        ..Withheld::default()
+    })));
+    assert!(!super::super::has_permission("W_PERM").unwrap());
+    assert!(!super::super::user_has_permission("nobody", "W_PERM").unwrap());
+    assert!(
+        super::super::user_has_permission("other", "W_PERM").unwrap(),
+        "another user's permission is theirs"
+    );
+    assert!(
+        super::super::has_permission(super::super::EXTERNAL_USER).unwrap(),
+        "a permission that restricts is never withheld"
+    );
+    assert_eq!(
+        super::permission_note("W_PERM"),
+        ": the user turned off the permission W_PERM for agents in Assist settings"
+    );
+}
+
+/// The service security checks keep a copy of the permission read (`service/security_checks.rs`), which the narrowing
+/// reaches too, and its refusal names what the user turned off.
+#[test]
+fn the_service_security_checks_follow_a_withheld_permission() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserAccount",
+        &[("userId", "nobody"), ("username", "nobody")],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "W_ADMINS"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "W_ADMINS"),
+            ("userPermissionId", "DATABASE_ADMIN"),
+            ("fromDate", ""),
+        ],
+    );
+    session::set_user("nobody", "nobody");
+    let facade = world.facade.clone();
+    crate::service::assert_document_condition(&facade, "true").expect("the holder may store a condition");
+    set_withheld(Some(Arc::new(Withheld {
+        permissions: BTreeSet::from(["DATABASE_ADMIN".to_string()]),
+        ..Withheld::default()
+    })));
+    let err = crate::service::assert_document_condition(&facade, "true").expect_err("withheld");
+    assert!(
+        err.to_string()
+            .contains("the user turned off the permission DATABASE_ADMIN for agents in Assist settings"),
+        "{err}"
+    );
+}
+
+#[test]
+fn logout_and_login_clear_the_narrowing() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "W_LOGOUT", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    session::set_user("nobody", "nobody");
+    set_withheld(groups(&["W_LOGOUT"]));
+    assert!(withheld().is_some());
+    assert!(push(&world).is_err());
+    session::clear_login();
+    assert!(withheld().is_none(), "a logout drops the narrowing");
+    session::set_user("nobody", "nobody");
+    push(&world).expect("the next login is not narrowed");
+    set_withheld(groups(&["W_LOGOUT"]));
+    session::set_user("nobody", "nobody");
+    assert!(withheld().is_none(), "a login drops the narrowing");
+    set_withheld(Some(Arc::new(Withheld::default())));
+    assert!(withheld().is_none(), "nothing withheld is no narrowing");
+}
+
+#[test]
+fn load_withheld_reads_the_users_rows_by_type() {
+    let world = world();
+    let _entered = world.context.enter();
+    for (kind, id) in [
+        (super::AWT_PERMISSION, "P1"),
+        (super::AWT_ARTIFACT_GROUP, "G1"),
+        (super::AWT_TOOL, "remember"),
+        ("AWT_UNKNOWN", "X"),
+    ] {
+        create(
+            &world,
+            super::WITHHOLD_ENTITY,
+            &[("userId", "nobody"), ("withholdTypeEnumId", kind), ("withholdId", id)],
+        );
+    }
+    create(
+        &world,
+        super::WITHHOLD_ENTITY,
+        &[
+            ("userId", "other"),
+            ("withholdTypeEnumId", super::AWT_PERMISSION),
+            ("withholdId", "P2"),
+        ],
+    );
+    let loaded = super::load_withheld("nobody").unwrap();
+    assert_eq!(
+        loaded,
+        Withheld {
+            permissions: BTreeSet::from(["P1".to_string()]),
+            artifact_groups: BTreeSet::from(["G1".to_string()]),
+            tools: BTreeSet::from(["remember".to_string()]),
+        }
+    );
+}
+
+#[test]
+fn held_permissions_lists_the_granted_permissions_with_their_bundle() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserPermission",
+        &[("userPermissionId", "H_VIEW"), ("description", "View held rows")],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroup",
+        &[("userGroupId", "H_GROUP"), ("description", "Held Group")],
+    );
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "H_GROUP"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    for permission in ["H_VIEW", super::super::EXTERNAL_USER] {
+        create(
+            &world,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "H_GROUP"),
+                ("userPermissionId", permission),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    // ALL_USERS grants count only with a membership row, as hasPermission reads them
+    create(
+        &world,
+        "moqui.security.UserGroupPermission",
+        &[
+            ("userGroupId", "ALL_USERS"),
+            ("userPermissionId", "H_ALL"),
+            ("fromDate", ""),
+        ],
+    );
+    create(
+        &world,
+        "moqui.security.CapabilityBundle",
+        &[
+            ("userGroupId", "H_GROUP"),
+            ("appName", "Held"),
+            ("description", "Held rows"),
+        ],
+    );
+    create(
+        &world,
+        "moqui.security.CapabilityBundlePermission",
+        &[
+            ("userGroupId", "H_GROUP"),
+            ("userPermissionId", "H_VIEW"),
+            ("capabilityKindEnumId", "CpkView"),
+        ],
+    );
+    let held = super::held_permissions("nobody").unwrap();
+    assert_eq!(
+        held,
+        vec![super::HeldPermission {
+            id: "H_VIEW".to_string(),
+            description: "View held rows".to_string(),
+            groups: vec![super::GroupRef {
+                user_group_id: "H_GROUP".to_string(),
+                description: "Held Group".to_string(),
+            }],
+            bundle: Some(super::PermissionBundle {
+                user_group_id: "H_GROUP".to_string(),
+                app_name: "Held".to_string(),
+                description: "Held rows".to_string(),
+                kind_enum_id: "CpkView".to_string(),
+            }),
+        }]
+    );
+    assert!(super::held_permissions("someone").unwrap().is_empty());
+}
+
+#[test]
+fn held_authorizations_groups_the_records_and_flags_a_deny() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "A_GROUP"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    grant(&world, "A_ALLOW", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
+    grant(&world, "A_DENY", "A_GROUP", "test.Denied#.*", "AUTHZT_DENY", true);
+    grant(&world, "A_OTHER", "SOMEONE_ELSES", SERVICE, "AUTHZT_ALLOW", false);
+    let held = super::held_authorizations("nobody").unwrap();
+    let ids: Vec<&str> = held.iter().map(|held| held.artifact_group_id.as_str()).collect();
+    assert_eq!(ids, ["A_ALLOW", "A_DENY"]);
+    assert_eq!(held[0].description, "A_ALLOW rows");
+    assert!(!held[0].deny);
+    assert_eq!(
+        held[0].types_actions,
+        vec![super::TypeAction {
+            authz_type: "AUTHZT_ALLOW".to_string(),
+            action: "AUTHZA_ALL".to_string(),
+            user_group_id: "ALL_USERS".to_string(),
+        }]
+    );
+    assert_eq!(
+        held[0].members,
+        vec![super::GroupMember {
+            artifact_type: "AT_SERVICE".to_string(),
+            artifact_name: SERVICE.to_string(),
+            name_is_pattern: false,
+            inherit_authz: false,
+        }]
+    );
+    assert!(held[1].deny);
+    assert!(held[1].members[0].name_is_pattern);
+    assert_eq!(held[1].groups[0].user_group_id, "A_GROUP");
+}
+
+#[test]
+fn granting_groups_names_the_allowing_groups_of_an_artifact_patterns_included() {
+    let world = world();
+    let _entered = world.context.enter();
+    grant(&world, "G_EXACT", "SOME_GROUP", SERVICE, "AUTHZT_ALLOW", false);
+    grant(
+        &world,
+        "G_PATTERN",
+        "OTHER_GROUP",
+        "test\\.Withheld#.*",
+        "AUTHZT_ALWAYS",
+        true,
+    );
+    grant(&world, "G_DENY", "SOME_GROUP", SERVICE, "AUTHZT_DENY", false);
+    grant(&world, "G_ELSE", "SOME_GROUP", "test.Else#Row", "AUTHZT_ALLOW", false);
+    create(
+        &world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", "G_VIEW"),
+            ("artifactName", SERVICE),
+            ("artifactTypeEnumId", "AT_SERVICE"),
+            ("nameIsPattern", "N"),
+        ],
+    );
+    create(
+        &world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", "G_VIEW"),
+            ("userGroupId", "SOME_GROUP"),
+            ("artifactGroupId", "G_VIEW"),
+            ("authzTypeEnumId", "AUTHZT_ALLOW"),
+            ("authzActionEnumId", "AUTHZA_VIEW"),
+        ],
+    );
+    let found = super::granting_groups("AT_SERVICE", SERVICE, "update").unwrap();
+    let ids: Vec<&str> = found.iter().map(|group| group.artifact_group_id.as_str()).collect();
+    assert_eq!(ids, ["G_EXACT", "G_PATTERN"]);
+    assert_eq!(found[0].description, "G_EXACT rows");
+    assert_eq!(found[1].user_groups, ["OTHER_GROUP"]);
+    let ids: Vec<String> = super::granting_groups("AT_SERVICE", SERVICE, "view")
+        .unwrap()
+        .into_iter()
+        .map(|group| group.artifact_group_id)
+        .collect();
+    assert_eq!(ids, ["G_EXACT", "G_PATTERN", "G_VIEW"]);
+}

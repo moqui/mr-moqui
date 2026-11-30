@@ -154,6 +154,52 @@ fn menu_data_lists_what_the_user_may_view_and_runs_the_pre_actions_for_titles() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `path_decision` names the first frame that refuses a path, which `granting_groups` turns into what would grant it,
+/// and an artifact group the user turned off for agents refuses the screen it grants (user/withhold.rs).
+#[test]
+fn a_path_decision_names_the_frame_that_refuses() {
+    use crate::screen::{path_decision, PathDecision, PathRefusal};
+    let (dir, root) = tree("decision");
+    let world = World::open(screen_authz_conf());
+    world.user("plain", None);
+    let location = |name: &str| dir.join(format!("Root/App/{name}.xml")).to_string_lossy().into_owned();
+    allow(&world, "OPEN_VIEW", "ALL_USERS", &location("Open"));
+    allow(&world, "SECRET_VIEW", "ADMIN", &location("Secret"));
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    crate::user::session::set_user("plain", "plain");
+
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Open").unwrap(),
+        PathDecision::Permitted
+    );
+    let refused = PathDecision::Refused(PathRefusal {
+        artifact_type: "AT_XML_SCREEN".to_string(),
+        name: location("Secret"),
+        action: "view".to_string(),
+    });
+    assert_eq!(path_decision(&world.factory, &root, "/App/Secret").unwrap(), refused);
+    assert!(!crate::screen::path_permitted(&world.factory, &root, "/App/Secret").unwrap());
+    let granting = crate::user::withhold::granting_groups("AT_XML_SCREEN", &location("Secret"), "view").unwrap();
+    assert_eq!(granting.len(), 1, "{granting:?}");
+    assert_eq!(granting[0].artifact_group_id, "SECRET_VIEW");
+    assert_eq!(granting[0].user_groups, ["ADMIN"]);
+
+    crate::user::withhold::set_withheld(Some(Arc::new(crate::user::withhold::Withheld {
+        artifact_groups: ["OPEN_VIEW".to_string()].into(),
+        ..Default::default()
+    })));
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Open").unwrap(),
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_XML_SCREEN".to_string(),
+            name: location("Open"),
+            action: "view".to_string(),
+        })
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The titles of the subscreens (the qapps tabs and drawer) are in the user's locale, as those of the screens on the path.
 #[test]
 fn menu_data_titles_are_in_the_users_locale() {

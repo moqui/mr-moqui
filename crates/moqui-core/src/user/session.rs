@@ -39,6 +39,7 @@ use sha2::Sha256;
 
 use super::authz::AuthzCheck;
 use super::login::now_millis;
+use super::withhold::Withheld;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::driver::{DbConnection, DbRow};
 use crate::entity::{cache, EntityFacade, EntityValue};
@@ -50,6 +51,12 @@ pub(crate) struct AuthzCache {
     pub(crate) groups: Option<Arc<std::collections::HashSet<String>>>,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
+    /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
+    /// the logged-in user, so a login or logout drops it with the rest of this cache.
+    pub(crate) withheld: Option<Arc<Withheld>>,
+    /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
+    /// it ([`super::authz`] `refused`).
+    pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
 /// One tarpit rule for an artifact type, for the user's groups.

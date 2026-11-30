@@ -655,6 +655,19 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_MEMORY_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
+    <entity entity-name="AgentUserWithhold" package="moqui.agent" use="configuration" cache="true">
+        <description>What a user turned off for agents in Assist settings: a permission (AWT_PERMISSION, a
+            userPermissionId), an artifact group (AWT_ARTIFACT_GROUP, an artifactGroupId: its allow and always-allow
+            records stop counting, a deny still does) or a tool (AWT_TOOL, a tool name). It narrows the runs on the
+            drawer and terminal only (crates/moqui-core/src/user/withhold.rs).</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="withholdTypeEnumId" type="id" is-pk="true"/>
+        <field name="withholdId" type="id-long" is-pk="true"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="AgentWithholdType" related="moqui.basic.Enumeration" short-alias="type">
+            <key-map field-name="withholdTypeEnumId"/></relationship>
+    </entity>
+
     <entity entity-name="AgentSuggestedPrompt" package="moqui.agent" use="configuration" cache="true">
         <description>A prompt the drawer suggests: on screens whose path matches screenPathPattern, or for records of
             entityName; sent at once (sendMode send) or put in the composer (prefill).</description>

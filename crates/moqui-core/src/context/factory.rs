@@ -1430,27 +1430,30 @@ impl ExecutionContext {
         // A frame of an isolated check asks whether the user may (a menu item, a link), it is not a use: Java's isAccess.
         let is_access = !self.state.artifacts.borrow().in_isolated_check();
         // The decision reads entities, which push their own frames, so no borrow is held here.
-        let (permitted, info) = crate::user::is_permitted(
-            artifact_type,
-            name,
-            action,
-            &crate::user::Permit {
-                requires_authz: authz == Authz::Required,
-                authz_disabled,
-                count_tarpit: tarpit == Tarpit::Count && !self.tarpit_disabled(),
-                is_access,
-                parameters,
-            },
-            last.as_ref(),
-            ancestor_deny,
-        )?;
+        let permit = crate::user::Permit {
+            requires_authz: authz == Authz::Required,
+            authz_disabled,
+            count_tarpit: tarpit == Tarpit::Count && !self.tarpit_disabled(),
+            is_access,
+            parameters,
+        };
+        let (permitted, info) =
+            crate::user::is_permitted(artifact_type, name, action, &permit, last.as_ref(), ancestor_deny)?;
         if !permitted {
             if is_access {
                 tracing::warn!(stack = %self.state.artifacts.borrow().names(), "artifact authorization failed");
             } else {
                 tracing::debug!(artifact_type, name, action, "artifact authorization check refused");
             }
-            return Err(crate::user::denied(artifact_type, name, action, &info));
+            return Err(crate::user::refused(
+                artifact_type,
+                name,
+                action,
+                &permit,
+                last.as_ref(),
+                ancestor_deny,
+                &info,
+            ));
         }
         let errors = self.errors_at_push();
         let wants_user = self
