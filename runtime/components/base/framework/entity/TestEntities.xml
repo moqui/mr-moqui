@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         (plans/Sealed-Secrets.md §3.2: a v2 value is read with the primary key it is bound to) -->
     <entity entity-name="TestSecret" package="moqui.test">
         <field name="fooId" type="id" is-pk="true"/>
-        <field name="secretText" type="text-medium" encrypt="true"/>
+        <field name="secretText" type="text-long" encrypt="true" enable-audit-log="true"/>
         <field name="lookupToken" type="text-medium" encrypt="true" index="blind"/>
     </entity>
     <view-entity entity-name="FooAndSecret" package="moqui.test">

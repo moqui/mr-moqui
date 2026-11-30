@@ -715,7 +715,6 @@ fn audit_log(
     if pk_names.is_empty() || pk_names.iter().any(|name| values.get(*name).is_none_or(Value::is_null)) {
         return Ok(());
     }
-    let pk_text = pk_texts(&pk_names, values).unwrap_or_default();
     let old = match stored {
         Some(row) if operation == "update" => row.clone(),
         _ if operation == "update" => stored_row(facade, entity, values)?,
@@ -740,15 +739,21 @@ fn audit_log(
         if operation == "update" && same_stored(old_value, new_value) {
             continue;
         }
-        let bound = AuditBound {
+        // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
+        // (plans/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
+        let audit_id = if field.encrypt {
+            Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
+        } else {
+            None
+        };
+        let bound = audit_id.as_deref().map(|audit_id| AuditBound {
             entity: &entity.full_name,
             field: &field.name,
-            pk: &pk_text,
-        };
-        let encrypt_bound = field.encrypt.then_some(&bound);
-        let new_text = audit_text(facade, encrypt_bound, new_value)?;
-        let old_text = audit_text(facade, encrypt_bound, old_value)?;
-        insert_audit(facade, entity, &field.name, values, new_text, old_text)?;
+            audit_id,
+        });
+        let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
+        let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
+        insert_audit(facade, entity, &field.name, values, audit_id, new_text, old_text)?;
     }
     Ok(())
 }
@@ -787,16 +792,60 @@ fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|item| !item.is_null())
 }
 
-/// What an audit copy of an encrypted field is bound to.
+/// What an audit copy of an encrypted field is bound to: its entity and field, and the audit row it is written in.
 struct AuditBound<'a> {
     entity: &'a str,
     field: &'a str,
-    pk: &'a [String],
+    audit_id: &'a str,
+}
+
+/// Which of an audit row's two values a copy is: a copy of the old value moved into the new one's column does not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditSide {
+    Old,
+    New,
+}
+
+impl AuditSide {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Old => "old",
+            Self::New => "new",
+        }
+    }
+
+    /// The column of the audit row that holds this side.
+    #[must_use]
+    pub fn column(self) -> &'static str {
+        match self {
+            Self::Old => "oldValueText",
+            Self::New => "newValueText",
+        }
+    }
+}
+
+/// The marker an audit row holds in place of a sealed copy longer than its column takes, with the copy's length: a
+/// ciphertext is never clipped, since a clipped one opens to nothing (plans/Sealed-Secrets.md §3.2).
+pub const AUDIT_TOO_LONG: &str = "_ENCRYPTED_VALUE_NOT_KEPT_:";
+
+/// The entity a copy of a field of `entity` in the audit log is bound to: `audit:<entity>`, apart from the live row's.
+fn audit_domain(entity: &str) -> String {
+    format!("audit:{entity}")
+}
+
+/// The associated data of an audit copy: `audit:<entity>`, the field, and the audit row's key with the side.
+fn audit_ad<'a>(domain: &'a str, field: &'a str, pk: &'a [String]) -> FieldAd<'a> {
+    FieldAd {
+        entity: domain,
+        field,
+        pk,
+    }
 }
 
 fn audit_text(
     facade: &EntityFacade,
     encrypt_field: Option<&AuditBound<'_>>,
+    side: AuditSide,
     value: Option<&Value>,
 ) -> Result<Option<String>, Error> {
     let Some(value) = present(value) else {
@@ -805,27 +854,66 @@ fn audit_text(
     // A decimal read back from the database carries the column scale (10.000000); the audit text is the plain value (10).
     // A computed decimal keeps its scale (-3.40); one read from the database has none left (see params::map_row).
     let plain = audit_value_text(value);
-    let text = match encrypt_field {
-        // bound to `audit:<entity>`, so a copy put back into the live row does not open there; the audit row's own key
-        // as associated data comes with S1.4 (plans/Sealed-Secrets.md §3.2)
-        Some(bound) => match facade.field_keys()? {
-            Some(keys) => {
-                let entity = format!("audit:{}", bound.entity);
-                seal_v2(
-                    &keys,
-                    &FieldAd {
-                        entity: &entity,
-                        field: bound.field,
-                        pk: bound.pk,
-                    },
-                    &plain,
-                )
-            }
-            None => plain,
-        },
-        None => plain,
+    let Some(bound) = encrypt_field else {
+        return Ok(Some(clip_text(&plain)));
     };
-    Ok(Some(clip_text(&text)))
+    let Some(keys) = facade.field_keys()? else {
+        return Ok(Some(clip_text(&plain)));
+    };
+    let domain = audit_domain(bound.entity);
+    let pk = [bound.audit_id.to_string(), side.label().to_string()];
+    let sealed = seal_v2(&keys, &audit_ad(&domain, bound.field, &pk), &plain);
+    if sealed.chars().nth(TEXT_LIMIT).is_some() {
+        return Ok(Some(format!("{AUDIT_TOO_LONG}{}", sealed.chars().count())));
+    }
+    Ok(Some(sealed))
+}
+
+/// The text of a sealed audit copy (`v2`) of `field` of `entity`, held in the audit row `audit_id` as `side`; also a
+/// copy written before the audit row's key was its associated data, bound to the live row's key (`live_pk`).
+///
+/// # Errors
+///
+/// No field key, or a copy that does not open under either.
+pub fn open_audit_copy(
+    facade: &EntityFacade,
+    entity: &str,
+    field: &str,
+    audit_id: &str,
+    side: AuditSide,
+    live_pk: &[String],
+    stored: &str,
+) -> Result<String, Error> {
+    let Some(keys) = facade.field_keys()? else {
+        return Err(Error::new("field encryption is off (no entity-facade@crypt-pass)"));
+    };
+    let domain = audit_domain(entity);
+    let pk = [audit_id.to_string(), side.label().to_string()];
+    open_v2(&keys, &audit_ad(&domain, field, &pk), stored)
+        .or_else(|_| open_v2(&keys, &audit_ad(&domain, field, live_pk), stored))
+}
+
+/// Seal `plain` as the audit copy `side` of `field` of `entity` in the audit row `audit_id`, for a rewrap; the marker
+/// when it is longer than the column takes.
+///
+/// # Errors
+///
+/// No field key.
+pub fn seal_audit_copy(
+    facade: &EntityFacade,
+    entity: &str,
+    field: &str,
+    audit_id: &str,
+    side: AuditSide,
+    plain: &str,
+) -> Result<String, Error> {
+    let bound = AuditBound {
+        entity,
+        field,
+        audit_id,
+    };
+    audit_text(facade, Some(&bound), side, Some(&Value::string(plain)))?
+        .ok_or_else(|| Error::new("field encryption is off (no entity-facade@crypt-pass)"))
 }
 
 /// A value as the audit log keeps it. Java writes `toString()`, so a date is text, not a number: a timestamp is ISO 8601
@@ -858,10 +946,14 @@ fn insert_audit(
     entity: &EntityDefinition,
     field_name: &str,
     values: &FieldMap,
+    audit_id: Option<String>,
     new_text: Option<String>,
     old_text: Option<String>,
 ) -> Result<(), Error> {
     let mut row = BTreeMap::new();
+    if let Some(audit_id) = &audit_id {
+        row.insert("auditHistorySeqId".to_string(), Value::string(audit_id));
+    }
     row.insert(
         "changedEntityName".to_string(),
         Value::string(entity.full_name.as_str()),
@@ -899,7 +991,9 @@ fn insert_audit(
         return Ok(());
     }
     let mut value = facade.make_value(AUDIT_ENTITY)?;
-    value.set_sequenced_id_primary(facade)?;
+    if audit_id.is_none() {
+        value.set_sequenced_id_primary(facade)?;
+    }
     for (name, field_value) in row {
         value.set(name, field_value);
     }

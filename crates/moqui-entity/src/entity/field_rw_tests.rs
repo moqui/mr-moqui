@@ -515,3 +515,107 @@ fn a_pattern_range_or_order_on_an_encrypted_field_is_refused() {
         .unwrap_err();
     assert!(order.message().contains("cannot order by it"), "{order}");
 }
+
+fn audit_copies(facade: &EntityFacade, id: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    facade
+        .find("moqui.entity.EntityAuditLog")
+        .unwrap()
+        .eq("changedEntityName", Value::string("moqui.test.TestSecret"))
+        .eq("pkPrimaryValue", Value::string(id))
+        .order_by("auditHistorySeqId", false)
+        .list()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |name: &str| row.get(name).and_then(Value::as_str).map(str::to_string);
+            (
+                text("auditHistorySeqId").unwrap_or_default(),
+                text("oldValueText"),
+                text("newValueText"),
+            )
+        })
+        .collect()
+}
+
+/// An audit copy of an encrypted field is `v2` bound to the audit row it is in and to its side: it opens there, not as
+/// the other side of the row, and a copy put back into the live row does not open there (§4 S1, an audit copy put into
+/// the live row fails; plans/Sealed-Secrets.md §3.2).
+#[test]
+fn an_audit_copy_opens_only_in_its_own_audit_row() {
+    use super::{open_audit_copy, AuditSide};
+    let facade = secret_facade();
+    facade.set_disable_audit_log(false);
+    let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+    held.set("fooId", Value::string("F1"));
+    held.set("secretText", Value::string("secret three"));
+    held.update(&facade).unwrap();
+    let copies = audit_copies(&facade, "F1");
+    let (audit_id, old, new) = copies.last().cloned().expect("an audit row of the update");
+    let (old, new) = (old.unwrap(), new.unwrap());
+    assert!(old.starts_with("v2:") && new.starts_with("v2:"), "{old} {new}");
+    let live_pk = ["F1".to_string()];
+    let open = |side, stored: &str| {
+        open_audit_copy(
+            &facade,
+            "moqui.test.TestSecret",
+            "secretText",
+            &audit_id,
+            side,
+            &live_pk,
+            stored,
+        )
+    };
+    assert_eq!(open(AuditSide::New, &new).unwrap(), "secret three");
+    assert_eq!(open(AuditSide::Old, &old).unwrap(), "secret one");
+    assert!(
+        open(AuditSide::Old, &new).is_err(),
+        "the new value moved into the old column does not open"
+    );
+    let other = open_audit_copy(
+        &facade,
+        "moqui.test.TestSecret",
+        "secretText",
+        "OTHER",
+        AuditSide::New,
+        &live_pk,
+        &new,
+    );
+    assert!(other.is_err(), "a copy moved to another audit row does not open");
+
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    crate::entity::exec::execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string(new), Value::string("F1")],
+    )
+    .unwrap();
+    let read = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.get("secretText").and_then(Value::as_str),
+        Some(super::DECRYPT_FAILED)
+    );
+}
+
+/// A sealed audit copy longer than the audit column takes is never clipped: the row holds a marker and its length
+/// (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_long_audit_copy_is_a_marker_not_a_clipped_ciphertext() {
+    let facade = secret_facade();
+    facade.set_disable_audit_log(false);
+    let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+    held.set("fooId", Value::string("F2"));
+    held.set("secretText", Value::string("x".repeat(5_000)));
+    held.update(&facade).unwrap();
+    let (_, _, new) = audit_copies(&facade, "F2").last().cloned().unwrap();
+    let new = new.unwrap();
+    assert!(new.starts_with(super::AUDIT_TOO_LONG), "{}", &new[..40.min(new.len())]);
+    let length: usize = new[super::AUDIT_TOO_LONG.len()..].parse().unwrap();
+    assert!(length > 4_000);
+}
