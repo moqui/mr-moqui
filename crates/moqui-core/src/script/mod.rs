@@ -40,7 +40,7 @@ pub use actions::{
 pub(crate) use actions::{is_empty_value, is_groovy_false};
 pub(crate) use bounded::BoundedMap;
 pub(crate) use parse::check_program;
-pub use parse::parse_js;
+pub use parse::{parse_js, syntax_error};
 #[cfg(test)]
 pub(crate) use runtime::script_time_remaining;
 pub use runtime::{
@@ -68,7 +68,20 @@ pub use runtime::{
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_js, run_actions};
+    use super::{parse_js, run_actions, syntax_error};
+
+    /// A file's first syntax error names its place: a spec whose feature object calls `checkData` where a member goes.
+    #[test]
+    fn a_syntax_error_names_its_place() {
+        assert_eq!(
+            syntax_error("spec({})\nfeature(\"a\", { expect() { 1 == 1 } })\nreturn 1\n"),
+            None
+        );
+        let text = "feature(\"a\", {\n    expect() { 1 == 1 },\n    checkData(`<x/>`)\n})\n";
+        let (offset, message) = syntax_error(text).expect("a syntax error");
+        assert!(offset >= text.find("checkData").unwrap(), "{offset}: {message}");
+        assert!(!message.is_empty());
+    }
 
     /// A module whose top level only declares may be kept for a run; one with a memo, a call or a read of a name it does
     /// not declare (a context value) may not.

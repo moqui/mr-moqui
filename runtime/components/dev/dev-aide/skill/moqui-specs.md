@@ -12,5 +12,8 @@ sections:
 ## Specs
 `test/<Name>.spec.js` of the component: `spec({ setupSpec() { login("john.doe") } })` then `feature("what it does",
 { expect() { const out = ec.service.sync().name("a.B.run#Thing").parameters({...}).call(); out.result == "x" } })`;
-each expression line is checked. `checkData(text)` compares records written. Run it with `./moq test <component>
---spec <Name>`.
+each expression line is checked. `checkData(xml)` is a call inside `expect`, not a member of the feature: it compares
+records with the database and gives back what did not match, so
+``const errors = checkData(`<entity-facade-xml><moqui.example.Example exampleId="${out.exampleId}" exampleName="A"/></entity-facade-xml>`)``
+then `errors.length == 0`. A feature that writes rows removes them in its `cleanup()`. Run it with `./moq test
+<component> --spec <Name>`.

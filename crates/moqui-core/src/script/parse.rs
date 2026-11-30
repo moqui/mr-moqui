@@ -168,6 +168,37 @@ fn parse_program(source: &str) -> Result<(), Error> {
     })
 }
 
+/// The first syntax error of a JavaScript file's text (a script, a spec), with the byte offset it is at, or none when the
+/// text parses: for a check that names the place, as a dev tool's check of a file before it is saved. A top-level
+/// `return` is allowed, since a script file runs inside a function ([`file_function`]). Parsed on [`on_parse_stack`].
+#[must_use]
+pub fn syntax_error(source: &str) -> Option<(usize, String)> {
+    let options = ParseOptions {
+        allow_return_outside_function: true,
+        ..ParseOptions::default()
+    };
+    on_parse_stack(|| {
+        with_arena(|allocator| {
+            // a module when it imports or exports, else a script (sloppy mode allowed), so no valid file is refused
+            let parsed = Parser::new(allocator, source, SourceType::unambiguous())
+                .with_options(options)
+                .parse();
+            let first = parsed.diagnostics.errors().next().map(|error| {
+                (
+                    error.labels.first().map_or(0, |label| label.offset() as usize),
+                    error.message.to_string(),
+                )
+            });
+            first.or_else(|| {
+                parsed
+                    .fatal_error
+                    .then(|| (0, "the text is not JavaScript".to_string()))
+            })
+        })
+    })
+    .unwrap_or_else(|err| Some((0, err.to_string())))
+}
+
 /// Whether a script file, run as [`file_function`] makes it, gives a module whose value may be kept for the rest of
 /// the outermost script run ([`crate::script::runtime::facades`], `ec.resource.script`): what it does at its top level
 /// only declares, so running it again would make the same functions over the same constants. Each top-level statement

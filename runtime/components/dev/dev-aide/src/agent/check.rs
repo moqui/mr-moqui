@@ -122,13 +122,38 @@ fn check_in_project(project: &moqui_devkit::project::cache::ProjectIndex, args: 
     Ok(json!({"project": named, "file": shown, "errors": errors, "problems": problems}))
 }
 
-/// The checks of `text` as the file at `path`: an XML file's schema, references and expressions.
+/// The checks of `text` as the file at `path`: an XML file's schema, references and expressions; a JavaScript file's
+/// syntax (a script, a spec).
 pub(crate) fn problems_of(context: &Context, path: &std::path::Path, text: &str) -> Vec<Problem> {
-    if path.extension().is_some_and(|ext| ext == "xml") {
-        check::check_text(&context.factory, path, text)
-    } else {
-        Vec::new()
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("xml") => check::check_text(&context.factory, path, text),
+        Some("js") => js_problems(path, text),
+        _ => Vec::new(),
     }
+}
+
+/// The rule of a JavaScript file that does not parse, and the skill section of a spec's form.
+pub(crate) const JS_RULE: &str = "js.syntax";
+const SPEC_SKILL: &str = "dev-aide/skill/moqui-specs.md#Specs";
+
+/// A JavaScript file's first syntax error, at its line and column.
+fn js_problems(path: &std::path::Path, text: &str) -> Vec<Problem> {
+    let Some((offset, message)) = moqui_core::script::syntax_error(text) else {
+        return Vec::new();
+    };
+    let before = text.get(..offset.min(text.len())).unwrap_or(text);
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count()) + 1;
+    let spec = path.to_str().is_some_and(|name| name.ends_with(".spec.js"));
+    vec![Problem {
+        path: path.display().to_string(),
+        line: u32::try_from(line).unwrap_or(u32::MAX),
+        column: u32::try_from(column).unwrap_or(u32::MAX),
+        severity: Severity::Error,
+        rule: JS_RULE.to_string(),
+        message: format!("The text is not JavaScript: {message}"),
+        skill: spec.then(|| SPEC_SKILL.to_string()),
+    }]
 }
 
 /// D17's rule: a change to a file of an upstream component while the lock is on, with where the extension goes.
@@ -173,6 +198,27 @@ moqui_llm::submit_tool!(CheckTool);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A spec that does not parse is a problem at its place, with the specs skill; one that parses has none.
+    #[test]
+    fn a_spec_that_does_not_parse_is_a_problem_at_its_place() {
+        let path = std::path::Path::new("/w/example/test/CreateExample.spec.js");
+        let good = "spec({ setupSpec() { login(\"john.doe\") } })\nfeature(\"a\", { expect() {\n    const errors = \
+                    checkData(`<entity-facade-xml/>`)\n    errors.length == 0\n} })\n";
+        assert!(js_problems(path, good).is_empty());
+        let bad = "spec({})\nfeature(\"a\", {\n  expect() { 1 == 1 },\n  checkData(`<x/>`)\n})\n";
+        let problems = js_problems(path, bad);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            (problems[0].rule.as_str(), problems[0].line),
+            (JS_RULE, 4),
+            "{problems:?}"
+        );
+        assert_eq!(problems[0].skill.as_deref(), Some(SPEC_SKILL));
+        let (_, section) = SPEC_SKILL.split_once('#').unwrap();
+        let skill = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/skill/moqui-specs.md")).unwrap();
+        assert!(skill.contains(&format!("\n## {section}\n")));
+    }
 
     /// The upstream rule's sentence is in its skill section word for word (plans/archive/design-dev-aide.md 13.1).
     #[test]
