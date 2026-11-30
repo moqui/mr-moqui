@@ -209,12 +209,14 @@ along with this software (see the LICENSE.md file). If not, see
             made before, and answer its record to publish at (nextSelector)._domainkey.(domain); switch: make it the key
             once every signing domain answers that record (force: true switches anyway), keeping the previous selector's
             record published for mail already sent; status (the default): both selectors and records, and for each
-            domain whether DNS answers the coming one. No key is returned.</description>
+            domain whether DNS answers the coming one. No key is returned. next and switch need the sealed KEY_ROTATE and a
+            sign-in in the last five minutes (reasonCode reauthRequired when it is not recent), as rotate#Key does.</description>
         <in-parameters>
             <parameter name="action" default-value="status"/>
             <parameter name="force" type="Boolean" default-value="false"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="reasonCode"/>
             <parameter name="selector"/>
             <parameter name="record"/>
             <parameter name="previousSelector"/>

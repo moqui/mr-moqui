@@ -435,6 +435,10 @@ along with this software (see the LICENSE.md file). If not, see
         recent sign-in. -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.admin\.OperationServices\.(get#Keys|rotate#Key)"/>
+    <!-- The DKIM key's roll (S14): roll#DkimKey's next and switch check the sealed KEY_ROTATE and a recent sign-in, as
+        rotate#Key does; status needs neither. -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminOperationServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.mail.EmailServices.roll#DkimKey"/>
     <!-- The listeners (plans/archive/Runtime-Config.md 3.6, org.moqui.admin.ListenerServices), for the ADMIN group: get#Listeners
         checks ADMIN again, set#Listener ADMIN, the sealed LISTENER_CONTROL and a recent sign-in, each in Rust. Not
         inheritable: neither calls anything that needs a grant. -->
