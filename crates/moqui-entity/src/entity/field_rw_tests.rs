@@ -487,6 +487,17 @@ fn a_blind_index_copied_into_another_row_does_not_find_it() {
     }
     iter.close().unwrap();
     assert_eq!(ids, ["F1"]);
+    // a count agrees with the list, from the database and from the entity cache alike
+    for cached in [false, true] {
+        let count = facade
+            .find("moqui.test.TestSecret")
+            .unwrap()
+            .eq("lookupToken", Value::string("tok-1"))
+            .use_cache(cached)
+            .count()
+            .unwrap();
+        assert_eq!(count, 1, "cached {cached}");
+    }
 }
 
 /// A find cannot match a pattern on, take a range of, or order by an encrypted field: each is refused, naming it (§3.2).

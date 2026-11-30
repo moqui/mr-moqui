@@ -695,6 +695,9 @@ impl EntityFind {
             return count_of(&rows);
         }
         let condition = self.combined();
+        if self.blind_checked(condition.as_ref())? {
+            return self.count_checked();
+        }
         let lookup = self.lookup(condition.as_ref());
         let bypass = self.bypasses_cache();
         // A distinct or having count of rows the frame holds goes to the database once they are written there; any other
@@ -728,6 +731,37 @@ impl EntityFind {
             }
         }
         Ok(count)
+    }
+
+    /// Whether `condition` compares a field found by value through its blind index in a way every row must meet, so
+    /// a row's decrypted value is checked against it ([`field_rw::BlindCheck`]).
+    fn blind_checked(&self, condition: Option<&Condition>) -> Result<bool, Error> {
+        if condition.is_none() {
+            return Ok(false);
+        }
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            if !field_rw::has_encrypted_name(entity) {
+                return Ok(false);
+            }
+            let (_, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.cloned())?;
+            Ok(!checks.is_empty())
+        })
+    }
+
+    /// A count by a blind index's value counts the rows a list answers, so a row whose decrypted value is not the one
+    /// asked for (an index a writer of the database copied from another row) is not counted, as the list leaves it
+    /// out (plans/Sealed-Secrets.md §3.2). Such a count reads the rows; a lookup by value finds few. A distinct count
+    /// of selected fields is refused, as a distinct find that reads an encrypted field is.
+    fn count_checked(&self) -> Result<i64, Error> {
+        let mut rows = self.clone();
+        rows.limit = None;
+        rows.offset = None;
+        rows.order.clear();
+        if !rows.distinct {
+            rows.select_fields.clear();
+        }
+        let count = rows.list()?.len();
+        Ok(i64::try_from(count).unwrap_or(i64::MAX))
     }
 
     /// A view the sim changed is read from the sim schema, once this copies the member rows the read needs there; see
