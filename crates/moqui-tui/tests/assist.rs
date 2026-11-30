@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, ScreenModel};
+use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, Reply, ScreenModel};
 use serde_json::{json, Value};
 
 const TASKS: &str = r#"{
@@ -471,4 +471,160 @@ fn keys_stop_and_the_servers_errors_on_the_message_line() {
     assert!(!view.session().assist().open);
     let text = view.screen_text(180, 50);
     assert!(!text.contains("Assist ·"), "{text}");
+}
+
+/// `GET settings` as the server answers it, with the tool `data` on or off.
+fn settings_answer(data_on: bool) -> Value {
+    json!({"agentId": "assist", "surfaces": ["drawer", "tui"],
+        "general": {"memory": {"preference": true}, "canvasExternal": false, "surfaces": ["drawer", "tui"]},
+        "tools": [{"name": "data", "kind": "builtin", "classification": "read", "description": "Reads data", "on": data_on},
+                  {"name": "screen", "kind": "builtin", "classification": "write", "description": "Works screens", "on": true}],
+        "permissions": [{"id": "AgentUse", "description": "Use agents", "groups": [], "on": true, "locked": true,
+                         "why": "Assist needs it: turning it off would end Assist"},
+                        {"id": "ORDER_VIEW", "description": "View orders", "groups": [{"userGroupId": "SALES", "description": "Sales"}], "on": true}],
+        "authorizations": [{"artifactGroupId": "ORDERS", "description": "Orders app", "groups": [], "members": [], "on": true},
+                           {"artifactGroupId": "SECRET", "description": "Secret app", "groups": [], "members": [], "on": true, "deny": true}],
+        "off": {"tools": if data_on { 0 } else { 1 }, "permissions": 0, "authorizations": 0}})
+}
+
+#[test]
+fn settings_from_the_pane_list_filter_and_turn_off() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    let off = params(&[
+        ("kind", "tool"),
+        ("id", "data"),
+        ("on", "false"),
+        ("agentId", "assist"),
+        ("surface", "tui"),
+    ]);
+    link.answer_json("/assist/settings", off.clone(), settings_answer(false));
+    // F10 › Settings reads the lists for the pane's agent and opens on the tools
+    press(&mut view, Key::F(10));
+    assert!(view.screen_text(100, 40).contains("Settings"));
+    press(&mut view, Key::Char('s'));
+    let read = params(&[("agentId", "assist"), ("surface", "tui")]);
+    assert_eq!(assist_calls(&link, "settings")[0], read);
+    let text = view.screen_text(100, 40);
+    for shown in [
+        "Assist settings",
+        "[Tools]",
+        "> [x] data",
+        "[x] screen",
+        "2 on · 0 off",
+        "Space=On/off",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    // Space turns the tool off: posted, then the lists read again and shown as the server has them
+    link.answer_json("/assist/settings", read.clone(), settings_answer(false));
+    press(&mut view, Key::Char(' '));
+    let calls = assist_calls(&link, "settings");
+    assert_eq!(calls[calls.len() - 2], off);
+    assert_eq!(calls[calls.len() - 1], read);
+    let text = view.screen_text(100, 40);
+    assert!(text.contains("> [ ] data") && text.contains("Tools (1 off)"), "{text}");
+    // the permissions, filtered by what is typed; AgentUse is locked and posts nothing
+    press(&mut view, Key::Tab);
+    typed(&mut view, "order");
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("[Permissions]") && text.contains("Filter: order_"),
+        "{text}"
+    );
+    assert!(text.contains("ORDER_VIEW") && !text.contains("AgentUse"), "{text}");
+    for _ in 0..5 {
+        press(&mut view, Key::Backspace);
+    }
+    let posted = assist_calls(&link, "settings").len();
+    press(&mut view, Key::Char(' '));
+    assert_eq!(
+        assist_calls(&link, "settings").len(),
+        posted,
+        "a locked row posts nothing"
+    );
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("> [=] AgentUse") && text.contains("Assist needs it"),
+        "{text}"
+    );
+    // a deny is read-only too
+    press(&mut view, Key::Tab);
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("[=] Secret app") && text.contains("[x] Orders app"),
+        "{text}"
+    );
+    press(&mut view, Key::Escape);
+    assert!(!view.screen_text(100, 40).contains("Assist settings"));
+}
+
+/// Quick toggles of several rows each go to the server at once, none replacing another that waits.
+#[test]
+fn quick_settings_toggles_all_post() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    // the keys alone, with no answer in between: data off, then screen off
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    view.key(&KeyPress::plain(Key::Down));
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    let text = view.screen_text(100, 40);
+    assert!(text.contains("[ ] data") && text.contains("> [ ] screen"), "{text}");
+    let posted: Vec<(String, String)> = view
+        .session_mut()
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request.call {
+            LinkCall::Json { url, parameters, .. } if url == "/assist/settings" && parameters.contains_key("kind") => {
+                Some((parameters["id"].clone(), parameters["on"].clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        posted,
+        [
+            ("data".to_string(), "false".to_string()),
+            ("screen".to_string(), "false".to_string())
+        ]
+    );
+}
+
+/// The same row toggled twice before its first change answers: the first answer is superseded by the second change,
+/// and once that one answers the lists are read again (nothing stays counted as in flight).
+#[test]
+fn a_row_toggled_twice_reads_the_lists_again_after_its_last_change() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    let posts = |requests: &[moqui_tui::Request]| -> Vec<u64> {
+        requests
+            .iter()
+            .filter(|request| {
+                matches!(&request.call, LinkCall::Json { url, parameters, .. }
+                    if url == "/assist/settings" && parameters.contains_key("kind"))
+            })
+            .map(|request| request.id)
+            .collect()
+    };
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    let first = view.session_mut().take_requests();
+    assert_eq!(posts(&first).len(), 1, "the second waits behind the first");
+    let answer = || Reply::Json(Ok(settings_answer(true)));
+    view.session_mut().on_reply(posts(&first)[0], answer());
+    let second = view.session_mut().take_requests();
+    assert_eq!(posts(&second).len(), 1, "the waiting change goes out");
+    view.session_mut().on_reply(posts(&second)[0], answer());
+    let after = view.session_mut().take_requests();
+    assert!(
+        after
+            .iter()
+            .any(|request| matches!(&request.call, LinkCall::Json { url, parameters, .. }
+            if url == "/assist/settings" && !parameters.contains_key("kind"))),
+        "the lists are read again: {after:?}"
+    );
 }

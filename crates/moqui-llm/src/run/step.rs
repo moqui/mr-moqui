@@ -28,7 +28,7 @@
 //! it, the rest one at a time. A call that pauses moves the run to InputRequired or AuthRequired and ends the step; a
 //! reply with no calls completes the run; otherwise the next step job is queued.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -41,9 +41,9 @@ use serde_json::{json, Value as Json};
 
 use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
-    engine, held, in_cache_tx, in_tx, lease, load_run, now_millis, pool, quietly, stamp, transition, AgentDef, Budget,
-    Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION, RUN,
-    TOOL_CALL,
+    engine, held, in_cache_tx, in_tx, lease, load_run, narrow, now_millis, pool, quietly, stamp, transition, AgentDef,
+    Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
+    RUN, TOOL_CALL,
 };
 use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
@@ -58,6 +58,7 @@ use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade, EntityValue};
+use moqui_core::user::withhold::Withheld;
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
 const DEFAULT_RESULT_CAP: usize = 8000;
@@ -342,6 +343,23 @@ impl OpenInput {
             .and_then(Json::as_str)
             .map(str::to_string)
     }
+}
+
+/// Whether `run`, as a step loaded it, was not narrowed and now is (a message or an answer from a narrowed context marked
+/// it meanwhile, [`super::narrow::mark_queued`]), with such input open: the step must not fold it in un-narrowed.
+///
+/// # Errors
+///
+/// Returns an error when the run cannot be read.
+pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[OpenInput]) -> Result<bool, Error> {
+    if run.narrow_user_id.is_some()
+        || !inputs
+            .iter()
+            .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
+    {
+        return Ok(false);
+    }
+    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| now.narrow_user_id.is_some()))
 }
 
 /// The run's input not taken yet, oldest first.
@@ -793,6 +811,12 @@ struct Turn {
     user: UserRef,
     agent: AgentDef,
     offered: Vec<Offered>,
+    /// The tools the conversation's list leaves out: those the user had turned off when it started
+    /// (`AgentConversation.toolsWithheld`).
+    tools_off: BTreeSet<String>,
+    /// What the user turned off for agents, on a drawer or terminal run: set on the step's session, and on the contexts
+    /// of its parallel reads.
+    withheld: Option<Arc<Withheld>>,
     /// The agent's tool policy, for what it says of a tool's writes.
     policy: ToolPolicy,
     budget: Budget,
@@ -861,11 +885,14 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     }
     let user = quietly(|| user_ref(&facade, run.acting_user()))?;
     login(&user)?;
+    // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
+    // full authority (plans: assist agent security granularity, phase 2)
+    let withheld = narrow::for_run(&run)?;
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
-            withheld: None,
+            withheld: withheld.clone(),
         }));
     });
     let Some(agent) = quietly(|| AgentDef::load(&facade, &run.agent_id))? else {
@@ -890,7 +917,16 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let variant = target.model.behavior.prompt_variant;
     let policy = quietly(|| ToolPolicy::load(&facade, &agent.agent_id))?;
-    let offered = tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &[]);
+    // the tools turned off when the conversation started stay out of its list, so the list never changes; one turned
+    // off since is refused when called (`tool_off`)
+    let tools_off = match quietly(|| prompt::frozen_tools_withheld(&facade, &run.conversation_id))? {
+        Some(snapshot) => snapshot,
+        None => withheld.as_ref().map(|held| held.tools.clone()).unwrap_or_default(),
+    };
+    let offered = tools::without(
+        tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &[]),
+        &tools_off,
+    );
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let budget = Budget {
         caps: run.limits.clone(),
@@ -920,6 +956,8 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         user,
         agent,
         offered,
+        tools_off,
+        withheld,
         policy,
         budget,
         sink,
@@ -1111,6 +1149,10 @@ impl Turn {
         let run_id = self.run.run_id.clone();
         // the input that came meanwhile: an answer resumes a paused call, a message is folded in
         let mut inputs = quietly(|| open_inputs(&facade, &run_id))?;
+        // input from a narrowed context marked the run after this step loaded it: a fresh step takes it, narrowed
+        if quietly(|| narrowed_since(&facade, &self.run, &inputs))? {
+            return Ok(Next::Continue);
+        }
         let open: Vec<StoredCall> = quietly(|| last_calls(&facade, &run_id))?
             .into_iter()
             .filter(StoredCall::is_open)
@@ -1322,7 +1364,8 @@ impl Turn {
                 .constitution
                 .as_ref()
                 .map(crate::constitution::snapshot::RunConstitution::key);
-            prompt::freeze(facade, &conversation_id, &tools, constitution_key.as_deref(), || {
+            let (off, key) = (&self.tools_off, constitution_key.as_deref());
+            prompt::freeze_with(facade, &conversation_id, &tools, off, key, || {
                 let mut catalog = self.catalog(&tools, &history, tail.as_deref());
                 if let Some(size) = target
                     .model
@@ -2154,8 +2197,17 @@ impl Turn {
                     let input = resume_input(inputs, approval.as_ref()).map(|at| inputs.remove(at));
                     let outcome = match (&offered, &input) {
                         (Some(offered), Some(input)) if self.take_input(call, input)? => {
-                            let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
-                            self.invoke(call, offered, args, Some(&input.tool_input()))
+                            // only what would run is refused: an approved call or another pause's answer; a
+                            // rejection, an expiry or a hand-off goes on as it would, with its own answer
+                            let would_run = approval
+                                .as_ref()
+                                .is_none_or(|view| view.status == crate::approval::ApprovalStatus::Approved);
+                            if would_run && self.tool_off(&call.name) {
+                                self.refuse_off(call, offered, approval.as_ref())
+                            } else {
+                                let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
+                                self.invoke(call, offered, args, Some(&input.tool_input()))
+                            }
                         }
                         (None, _) => ToolOutcome::Failed(format!("There is no tool named {} now.", call.name)),
                         _ => ToolOutcome::Failed("No answer came for this call.".to_string()),
@@ -2316,6 +2368,9 @@ impl Turn {
     /// The checks before a call: the tool is offered, the run and the tool have calls left, the arguments fit.
     /// `planned` are the calls of the batch prepared before this one, by tool, not counted yet.
     fn prepare(&self, call: &StoredCall, planned: &HashMap<String, u32>) -> Result<(Offered, Json), String> {
+        if self.tool_off(&call.name) {
+            return Err(tools::tool_off(&call.name).to_text());
+        }
         let Some(offered) = self
             .offered
             .iter()
@@ -2374,6 +2429,12 @@ impl Turn {
         )
         .ignored(repaired.ignored.clone())
         .to_text())
+    }
+
+    /// Whether the user turned `name` off for agents: when the conversation started, or since (on a drawer or terminal
+    /// run).
+    fn tool_off(&self, name: &str) -> bool {
+        self.tools_off.contains(name) || self.withheld.as_ref().is_some_and(|held| held.tools.contains(name))
     }
 
     /// The schema-constrained repair of arguments the deterministic repair could not fit (plan 7.9, after Twenty): one
@@ -2529,11 +2590,37 @@ impl Turn {
         };
         Approvals::new(write_rule.mode, can_ask)
             .with_write_rule(write_rule)
+            .with_turned_off(self.tool_off(&spec.name))
             .with_ttl_minutes(crate::facade(&self.factory).conf().limits.approval_ttl_minutes)
     }
 
     /// Call (or resume) one tool on this thread, a READ under the read fence.
     fn invoke(&mut self, call: &StoredCall, offered: &Offered, args: Json, input: Option<&ToolInput>) -> ToolOutcome {
+        self.in_context(call, offered, |ctx| invoke(offered.tool.as_ref(), ctx, args, input))
+    }
+
+    /// A resumed call of a tool the user turned off for agents since it paused (`tool_off`): nothing runs, and its
+    /// approval, when the user approved it, fails (through Executing) so its card says so.
+    fn refuse_off(
+        &mut self,
+        call: &StoredCall,
+        offered: &Offered,
+        approval: Option<&crate::approval::ApprovalView>,
+    ) -> ToolOutcome {
+        let refusal = tools::tool_off(&call.name);
+        if let Some(view) = approval {
+            self.in_context(call, offered, |mut ctx| {
+                if let Ok(grant) = crate::approval::begin(&mut ctx, &view.approval_id, &view.args) {
+                    let why = json!({"error": refusal.instruction});
+                    crate::approval::finish(&mut ctx, &grant.approval_id, false, &why);
+                }
+            });
+        }
+        refusal.outcome()
+    }
+
+    /// `body` with the context of a call of `offered`.
+    fn in_context<R>(&mut self, call: &StoredCall, offered: &Offered, body: impl FnOnce(TurnContext<'_>) -> R) -> R {
         let reference = call.reference();
         let can_ask = self.run.caps.has(caps::APPROVAL_INLINE) || self.run.caps.has(caps::APPROVAL_LINK);
         let approvals = self.approvals(offered, can_ask);
@@ -2556,7 +2643,7 @@ impl Turn {
             },
             call: &reference,
         };
-        invoke(offered.tool.as_ref(), ctx, args, input)
+        body(ctx)
     }
 
     /// Independent reads, each on a thread of its own in a context logged in as the user; their events and spending
@@ -2582,7 +2669,7 @@ impl Turn {
                                 context.set_agent_origin(Some(AgentOrigin {
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),
-                                    withheld: None,
+                                    withheld: this.withheld.clone(),
                                 }));
                                 let reference = call.reference();
                                 let ctx = TurnContext {

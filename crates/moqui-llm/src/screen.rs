@@ -301,12 +301,20 @@ pub trait ScreenSessions: Send + Sync {
     fn command(&self, id: &str, owner: &str, command: &ScreenCommand) -> Result<ScreenAnswer, ScreenError>;
 
     /// Bring the session to where the user's browser is: its path, then the values the user changed. Answers what the
-    /// page should do to follow anything the session added (normally nothing).
+    /// page should do to follow anything the session added (normally nothing). The renders are narrowed by `withheld`,
+    /// what the user turned off for agents, as the conversation's runs are ([`crate::run::narrow`]): the session's
+    /// model is what the agent looks at next.
     ///
     /// # Errors
     ///
     /// [`ScreenError::NotFound`] when there is no such session for this owner.
-    fn sync(&self, id: &str, owner: &str, state: &BrowserState) -> Result<Vec<FollowEvent>, ScreenError>;
+    fn sync(
+        &self,
+        id: &str,
+        owner: &str,
+        state: &BrowserState,
+        withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+    ) -> Result<Vec<FollowEvent>, ScreenError>;
 
     /// The fields of a held write whose values changed on the server since it was proposed: the screen rendered again
     /// (fenced, held) and its form's values compared with the originals.
@@ -529,6 +537,21 @@ pub fn store_state(
     })
 }
 
+/// What `owner` turned off for agents, for the work of the conversation `conversation_id` ([`crate::run::narrow`]).
+fn conversation_narrowing(
+    facade: &EntityFacade,
+    owner: &str,
+    conversation_id: &str,
+) -> Result<Option<Arc<moqui_core::user::withhold::Withheld>>, Error> {
+    let surface = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?
+        .and_then(|row| crate::text_of(&row, "surfaceEnumId"));
+    crate::run::narrow::of_conversation(surface.as_deref(), owner)
+}
+
 /// Bring a conversation's screen to the user's browser (a drawer turn's sync-in): its live session when this node has
 /// one of `owner`'s, else the kept state, so the next session opens where the user is.
 ///
@@ -543,7 +566,16 @@ pub fn sync_in(
 ) -> Result<Vec<FollowEvent>, Error> {
     if let Some(sessions) = sessions() {
         if let Some(id) = sessions.find(owner, conversation_id) {
-            match sessions.sync(&id, owner, state) {
+            // the user's request is not narrowed, but what the session renders is the agent's: narrowed as the
+            // conversation's runs are, and not rendered at all when that cannot be read
+            let withheld = crate::run::quietly(|| conversation_narrowing(facade, owner, conversation_id));
+            let synced = match withheld {
+                Ok(withheld) => sessions.sync(&id, owner, state, withheld),
+                Err(error) => Err(ScreenError::Failed(format!(
+                    "the user's Assist settings could not be read: {error}"
+                ))),
+            };
+            match synced {
                 Ok(events) => return Ok(events),
                 Err(ScreenError::NotFound) => {}
                 Err(error) => {

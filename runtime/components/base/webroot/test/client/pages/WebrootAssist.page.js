@@ -912,3 +912,35 @@ test("a conversation the user asked to summarize says so until its next run take
     assert.equal(state.summarizeNext, true);
     assert.ok(assist.labels.summarizeEarlier && assist.labels.summarizeNext && assist.labels.undo);
 });
+
+test("Assist settings: a list filtered by every word, counted, and its rows turned on or off at once and put back", () => {
+    const permissions = [
+        { id: "AgentUse", description: "Use agents", groups: [{ userGroupId: "AST", description: "Assist users" }], on: true, locked: true, why: "Assist needs it" },
+        { id: "ORDER_VIEW", description: "View orders", groups: [{ userGroupId: "SALES", description: "Sales team" }], on: true },
+        { id: "ORDER_EDIT", description: "Edit orders", groups: [{ userGroupId: "SALES", description: "Sales team" }], on: false }
+    ];
+    assert.deepEqual(assist.settingsFilter("permissions", permissions, "").map((row) => row.id), ["AgentUse", "ORDER_VIEW", "ORDER_EDIT"]);
+    assert.deepEqual(assist.settingsFilter("permissions", permissions, "sales edit").map((row) => row.id), ["ORDER_EDIT"]);
+    assert.deepEqual(assist.settingsFilter("permissions", permissions, "ORDER").map((row) => row.id), ["ORDER_VIEW", "ORDER_EDIT"]);
+    assert.deepEqual(assist.settingsCounts(permissions), { on: 2, off: 1 });
+    // a locked row and a deny are never changed, in bulk either
+    assert.equal(assist.settingsEditable(permissions[0]), false);
+    assert.equal(assist.settingsEditable({ artifactGroupId: "G", deny: true, on: true }), false);
+    assert.deepEqual(assist.settingsBulkIds("permissions", permissions, false), ["ORDER_VIEW"]);
+    assert.deepEqual(assist.settingsBulkIds("permissions", permissions, true), ["ORDER_EDIT"]);
+    assert.deepEqual(assist.settingsParams("permissions", ["ORDER_VIEW"], false, "assist"), { kind: "permission", on: "false", id: "ORDER_VIEW", agentId: "assist" });
+    assert.deepEqual(assist.settingsParams("authorizations", ["G1", "G2"], true, null), { kind: "authz", on: "true", ids: ["G1", "G2"] });
+    assert.equal(assist.settingsParams("tools", [], true), null);
+    assert.equal(assist.settingsId("tools", { name: "screen" }), "screen");
+    // the optimistic change, and putting it back
+    const data = { permissions };
+    const before = assist.settingsMark(data, "permissions", ["ORDER_VIEW", "ORDER_EDIT"], false);
+    assert.deepEqual(before, { ORDER_VIEW: true, ORDER_EDIT: false });
+    assert.deepEqual(permissions.map((row) => row.on), [true, false, false]);
+    assist.settingsRestore(data, "permissions", before);
+    assert.deepEqual(permissions.map((row) => row.on), [true, true, false]);
+    assert.ok(assist.labels.settings && assist.labels.settingsNote.indexOf("MCP, A2A and chat agents keep your full access") > 0);
+    // more ids than one call takes go in calls of at most that many
+    const many = Array.from({ length: 1201 }, (_, at) => "T" + at);
+    assert.deepEqual(assist.settingsChunks(many, assist.SETTINGS_MAX_IDS).map((chunk) => chunk.length), [500, 500, 201]);
+});

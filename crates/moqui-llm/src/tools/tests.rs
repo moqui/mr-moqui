@@ -264,7 +264,7 @@ impl Default for TestHeld {
 /// The screen a test hand-off watches.
 pub(crate) const TEST_HANDOFF_SCREEN: &str = "component://test/screen/Test.xml";
 
-fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
     use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, TargetKind};
     let key = key_of(&args);
     let handoff = args.get("handoff").and_then(Json::as_bool).unwrap_or(false);
@@ -320,7 +320,7 @@ fn approved_run(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> To
     ToolOutcome::text(format!("wrote {key}"))
 }
 
-fn approval_resume(ctx: &mut TurnContext<'_>) -> ToolOutcome {
+pub(crate) fn approval_resume(ctx: &mut TurnContext<'_>) -> ToolOutcome {
     use crate::approval::{self, Resumed};
     let view = match approval::for_call(ctx) {
         Ok(Some(view)) => view,

@@ -656,6 +656,31 @@ pub fn freeze(
     constitution_key: Option<&str>,
     build: impl FnOnce() -> Prefix,
 ) -> Result<FrozenPrefix, Error> {
+    freeze_with(
+        facade,
+        conversation_id,
+        tools,
+        &std::collections::BTreeSet::new(),
+        constitution_key,
+        build,
+    )
+}
+
+/// [`freeze`], keeping `tools_withheld` (the tools the user turned off for agents, left out of `tools`) as the
+/// conversation's `toolsWithheld` when the prefix is built, so its later runs leave out the same ones
+/// ([`frozen_tools_withheld`]) and its tool list never changes.
+///
+/// # Errors
+///
+/// As [`freeze`].
+pub fn freeze_with(
+    facade: &EntityFacade,
+    conversation_id: &str,
+    tools: &[ToolSpec],
+    tools_withheld: &std::collections::BTreeSet<String>,
+    constitution_key: Option<&str>,
+    build: impl FnOnce() -> Prefix,
+) -> Result<FrozenPrefix, Error> {
     facade
         .transactions_for(CONVERSATION)?
         .run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
@@ -708,12 +733,48 @@ pub fn freeze(
             let json = if prefix.tool_mode == ToolMode::Json { "+json" } else { "" };
             row.set("promptVariant", Value::string(format!("{}{json}", variant_str(prefix.variant))));
             row.set("skillCatalog", Value::string(prefix.catalog.join(", ")));
+            row.set(
+                "toolsWithheld",
+                Value::string(tools_withheld.iter().cloned().collect::<Vec<_>>().join(",")),
+            );
             if let Some(key) = constitution_key {
                 row.set("constitutionKey", Value::string(key));
             }
             row.update(facade)?;
             Ok(FrozenPrefix::from(prefix))
         })
+}
+
+/// The tools a conversation's list leaves out, as its prefix was frozen with them ([`freeze_with`]); none when its prefix
+/// is not frozen yet (a new conversation takes the user's set as it is now).
+///
+/// # Errors
+///
+/// Returns an error when the conversation's row cannot be read.
+pub fn frozen_tools_withheld(
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Result<Option<std::collections::BTreeSet<String>>, Error> {
+    let Some(row) = facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    if super::text_of(&row, "systemText").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(
+        super::text_of(&row, "toolsWithheld")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+    ))
 }
 
 /// A record the user is on.

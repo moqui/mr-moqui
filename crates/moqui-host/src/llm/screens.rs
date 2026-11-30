@@ -84,8 +84,11 @@ impl AgentLink {
     }
 
     /// The options of the next requests: as the agent of `run_id`, fenced; a level or a transition under `gate`, a
-    /// lookup with the gate open, so its transition runs fenced.
+    /// lookup with the gate open, so its transition runs fenced. They are narrowed as the calling context is: a drawer
+    /// or terminal run's step carries what its user turned off for agents; the drawer's sync-in, from the user's own
+    /// request, sets the conversation's narrowing after this.
     fn gate(&self, agent_id: &str, run_id: Option<&str>, gate: TransitionGate) {
+        self.link.set_withheld(moqui_core::user::withhold::withheld());
         let origin = RenderOrigin::Agent {
             agent_id: agent_id.to_string(),
             run_id: run_id.map(str::to_string),
@@ -394,12 +397,20 @@ impl ScreenSessions for ScreenRegistry {
         Ok(run(&mut held, command))
     }
 
-    fn sync(&self, id: &str, owner: &str, state: &BrowserState) -> Result<Vec<FollowEvent>, ScreenError> {
+    fn sync(
+        &self,
+        id: &str,
+        owner: &str,
+        state: &BrowserState,
+        withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+    ) -> Result<Vec<FollowEvent>, ScreenError> {
         let held = self.get(id, owner).ok_or(ScreenError::NotFound)?;
         let mut held = lock(&held);
         held.last_used = Instant::now();
         held.link
             .gate(&held.agent_id, held.run_id.as_deref(), TransitionGate::Hold);
+        // the user's request carries no narrowing; the conversation's is given
+        held.link.link.set_withheld(withheld);
         let wanted = ScreenState {
             path: state.path.clone(),
             parameters: state.parameters.clone(),

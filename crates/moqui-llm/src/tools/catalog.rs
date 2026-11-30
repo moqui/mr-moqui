@@ -171,6 +171,18 @@ pub(crate) fn service_classification(service: &ToolService) -> Classification {
     }
 }
 
+/// The refusal of an entry the user turned off for agents in Assist settings ([`Catalog::withhold`]).
+pub const TURNED_OFF: &str = "the user turned it off for agents in Assist settings";
+
+/// Why an entry may not run ([`Entry::refusal_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The user turned it off for agents in Assist settings ([`TURNED_OFF`]): they may turn it back on there.
+    TurnedOff,
+    /// The agent's tool policy or role group refuses it, or that could not be checked.
+    Agent,
+}
+
 /// What an entry runs.
 #[derive(Clone)]
 pub enum Target {
@@ -273,6 +285,18 @@ impl Entry {
                 .map(|service| moqui_lib::json::to_json(&service.output_schema(Some(facade)))),
             Target::AddOn(_) => None,
         }
+    }
+
+    /// Why it may not run, when it may not: turned off by the user, or refused for the agent.
+    pub fn refusal_kind(&self) -> Option<RefusalKind> {
+        if self.allowed {
+            return None;
+        }
+        Some(if self.refusal.as_deref() == Some(TURNED_OFF) {
+            RefusalKind::TurnedOff
+        } else {
+            RefusalKind::Agent
+        })
     }
 
     /// Whether the user may run it ([`user_may_permitted`], asked and not used); an add-on tool checks its own when it
@@ -400,7 +424,25 @@ impl Catalog {
             });
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
-        Self { entries }
+        let mut catalog = Self { entries };
+        catalog.withhold();
+        catalog
+    }
+
+    /// Mark the entries the session's user turned off for agents in Assist settings (on a drawer or terminal run's
+    /// narrowed session, `moqui_core::user::withhold::withheld`) as not allowed, refused with [`TURNED_OFF`]. The
+    /// catalog is not in the frozen prefix, so this holds from the next run's step on. An entry refused for the
+    /// agent keeps that refusal.
+    fn withhold(&mut self) {
+        let Some(withheld) = moqui_core::user::withhold::withheld() else {
+            return;
+        };
+        for entry in &mut self.entries {
+            if entry.allowed && withheld.tools.contains(&entry.name) {
+                entry.allowed = false;
+                entry.refusal = Some(TURNED_OFF.to_string());
+            }
+        }
     }
 
     /// This catalog with the remote tools of a run of `agent_id` for `user_id`: the A2A delegates and the MCP client
@@ -413,6 +455,7 @@ impl Catalog {
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
         self.entries.sort_by(|left, right| left.name.cmp(&right.name));
+        self.withhold();
         self
     }
 

@@ -1515,6 +1515,7 @@ impl<L: ScreenLink> Agent<L> {
             Overlay::Row(list, row) => format!("row editor {list:?} row {}", row + 1),
             Overlay::Columns(_) => "columns".to_string(),
             Overlay::Prompt(_) => "prompt".to_string(),
+            Overlay::AssistSettings(settings) => format!("assist settings, {}", settings.tab().title),
         })
     }
 

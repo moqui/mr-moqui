@@ -496,11 +496,23 @@ impl<'a> Judge<'a> {
             .iter()
             .map(|offered| offered.tool.spec().name.clone())
             .collect();
+        // what the run refuses as tool_off: the tools turned off now, and those the conversation started without
+        // (its snapshot, AgentConversation.toolsWithheld), which stay out of its list though turned back on since
+        let mut tools_off = withhold::withheld().map(|held| held.tools.clone()).unwrap_or_default();
+        if let (Some(run), Some(facade)) = (ctx.run, crate::skills::facade()) {
+            match crate::run::quietly(|| crate::prompt::frozen_tools_withheld(&facade, &run.conversation_id)) {
+                Ok(snapshot) => tools_off.extend(snapshot.unwrap_or_default()),
+                Err(error) => tracing::error!(
+                    "the tools conversation {} started without could not be read: {error}",
+                    run.conversation_id
+                ),
+            }
+        }
         Self {
             policy,
             role_groups,
             offered,
-            tools_off: withhold::withheld().map(|held| held.tools.clone()).unwrap_or_default(),
+            tools_off,
             background: crate::approval::is_background(ctx),
         }
     }
@@ -701,11 +713,8 @@ pub fn matching_entries<'a>(catalog: &'a Catalog, text: &str) -> Vec<&'a Entry> 
 /// (turned off by the narrowing, or what grants it); else ready for a read, approval for a write.
 pub fn entry_status(entry: &Entry) -> (Status, String) {
     let held = withhold::withheld();
-    let tool_off = held.as_ref().is_some_and(|held| held.tools.contains(&entry.name))
-        || entry
-            .refusal
-            .as_deref()
-            .is_some_and(|refusal| refusal.contains("Assist settings"));
+    let tool_off = entry.refusal_kind() == Some(catalog::RefusalKind::TurnedOff)
+        || held.as_ref().is_some_and(|held| held.tools.contains(&entry.name));
     if tool_off {
         return (
             Status::Off,
