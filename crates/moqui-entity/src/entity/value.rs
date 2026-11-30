@@ -177,10 +177,20 @@ pub struct SealedField<'a> {
 }
 
 /// The fields a value opened: each sealed field once, and the whole map once [`EntityValue::fields`] is asked for.
+/// Made on the first open and boxed, so a value that opens nothing (most of them) stays small.
 #[derive(Default)]
-struct Opened {
+struct Opened(OnceLock<Box<OpenedFields>>);
+
+#[derive(Default)]
+struct OpenedFields {
     fields: OnceLock<HashMap<Arc<str>, OnceLock<Value>>>,
     all: OnceLock<FieldMap>,
+}
+
+impl Opened {
+    fn get(&self) -> &OpenedFields {
+        self.0.get_or_init(Box::default)
+    }
 }
 
 /// A clone opens again: what one copy opened is not handed to another, so a value the cache keeps never holds
@@ -498,7 +508,7 @@ impl EntityValue {
 
     /// The text of sealed field `field`, opened once for this copy of the value.
     fn open(&self, sealed: &Sealed, field: &str, pk: &[String]) -> &Value {
-        let slots = self.opened.fields.get_or_init(|| {
+        let slots = self.opened.get().fields.get_or_init(|| {
             sealed
                 .fields
                 .keys()
@@ -683,7 +693,7 @@ impl EntityValue {
         let Some(sealed) = self.sealed.as_deref().filter(|sealed| !sealed.fields.is_empty()) else {
             return &self.fields;
         };
-        self.opened.all.get_or_init(|| {
+        self.opened.get().all.get_or_init(|| {
             let mut all = (*self.fields).clone();
             for (name, pk) in &sealed.fields {
                 if self.fields.contains_key(name) {
