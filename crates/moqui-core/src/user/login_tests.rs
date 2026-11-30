@@ -2051,3 +2051,127 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     assert!(!session::narrow_credential());
     assert_eq!(session::narrow_scope(), None);
 }
+
+/// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password: the
+/// password it gives back.
+fn narrow_bed(facade: &EntityFacade) -> String {
+    create_user(facade, "ada", "Secret1!", |_| {});
+    let grant = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            value.set(*name, Value::string(*field));
+        }
+        if entity != "moqui.security.UserGroup" {
+            value.set("fromDate", stamp(0));
+        }
+        value.create(facade).unwrap();
+    };
+    grant("moqui.security.UserGroup", &[("userGroupId", "SCOPE_ADMIN")]);
+    grant(
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "SCOPE_ADMIN"), ("userId", "ada")],
+    );
+    for permission in ["CONF_EDIT", "LlmGatewayUse"] {
+        grant(
+            "moqui.security.UserGroupPermission",
+            &[("userGroupId", "SCOPE_ADMIN"), ("userPermissionId", permission)],
+        );
+    }
+    let app_password = new_app_password().unwrap();
+    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+    row.set("appPasswordId", Value::string("AP1"));
+    row.set("userId", Value::string("ada"));
+    row.set(
+        "passwordHash",
+        Value::string(password::hash_login_key(&app_password_key(&app_password)).unwrap()),
+    );
+    row.create(facade).unwrap();
+    app_password
+}
+
+/// A local sign-in in the middle of a narrow credential's request (an owner's or a service's own login, put back when
+/// its guard drops) leaves the request as it signed in: its scope and its scope's own sealed permission
+/// (plans/Sealed-Secrets.md §3.6).
+#[test]
+fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let app_password = narrow_bed(&facade);
+    create_user(&facade, "owner", "Secret2!", |_| {});
+    login_app_password("ada", &app_password, "ai").unwrap();
+    assert!(crate::user::has_permission("LlmGatewayUse").unwrap());
+    {
+        let _local = login_user_local("owner", "Secret2!").unwrap();
+        assert_eq!(session::narrow_scope(), None, "the local user signed in by password");
+    }
+    assert_eq!(session::narrow_scope().as_deref(), Some("ai"));
+    assert!(session::narrow_credential());
+    assert!(
+        crate::user::has_permission("LlmGatewayUse").unwrap(),
+        "the scope's own permission after the round trip"
+    );
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    logout().unwrap();
+}
+
+/// A sign-in that proves the password (and its factor) on a context a narrow credential signed in on first holds the
+/// user's full authority again: the credential's floor goes, and what the user turned off for agents stays.
+#[test]
+fn a_password_sign_in_after_a_narrow_one_drops_the_credentials_floor() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let app_password = narrow_bed(&facade);
+    login_app_password("ada", &app_password, "dav").unwrap();
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    let turned_off = std::sync::Arc::new(crate::user::withhold::Withheld {
+        permissions: ["AGENT_OFF".to_string()].into(),
+        ..Default::default()
+    });
+    crate::user::withhold::set_withheld(Some(turned_off));
+    login_user("ada", "Secret1!").unwrap();
+    assert_eq!(crate::user::withhold::floor_scope(), None);
+    assert!(
+        crate::user::has_permission("CONF_EDIT").unwrap(),
+        "the password sign-in's own authority"
+    );
+    let kept = crate::user::withhold::withheld().expect("what the user turned off stays");
+    assert!(
+        kept.permissions.contains("AGENT_OFF") && !kept.permissions.contains("CONF_EDIT"),
+        "{kept:?}"
+    );
+    logout().unwrap();
+}
+
+/// Work carried to another context (a worker, a run's step) with a narrow credential's scope in its origin keeps the
+/// scope there: a sealed permission the user holds is refused, also under a narrowing lifted for a while.
+#[test]
+fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    narrow_bed(&facade);
+    {
+        let _authz = ctx.disable_authz();
+        internal_login_user("ada").unwrap();
+    }
+    assert!(crate::user::has_permission("CONF_EDIT").unwrap());
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: Some("R1".to_string()),
+        withheld: None,
+        floor_scope: Some("dav".to_string()),
+    }));
+    assert_eq!(crate::user::withhold::floor_scope().as_deref(), Some("dav"));
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    {
+        let _lifted = crate::user::withhold::scoped_withheld(None);
+        assert!(
+            !crate::user::has_permission("CONF_EDIT").unwrap(),
+            "a narrowing lifted for a while"
+        );
+    }
+    // the work it starts carries the scope on
+    let carried = crate::service::pool::current_origin().expect("an origin");
+    assert_eq!(carried.floor_scope.as_deref(), Some("dav"));
+    ctx.set_agent_origin(None);
+    logout().unwrap();
+}

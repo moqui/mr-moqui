@@ -1286,6 +1286,10 @@ pub struct AgentOrigin {
     /// sets it on the context's session, after the login, and the context's async and queued work carries it: it is
     /// filled from the session when the work is submitted and set again on the worker's context after its login.
     pub withheld: Option<std::sync::Arc<crate::user::withhold::Withheld>>,
+    /// The scope of the narrow credential the work was started under (plans/Sealed-Secrets.md §3.6 "Credential
+    /// scope"): [`ExecutionContext::set_agent_origin`] sets its floor on the context, so no narrowing set later there
+    /// widens past it.
+    pub floor_scope: Option<String>,
 }
 
 impl AgentOrigin {
@@ -1295,6 +1299,7 @@ impl AgentOrigin {
             agent_id: String::new(),
             run_id: None,
             withheld: Some(withheld),
+            floor_scope: crate::user::withhold::floor_scope(),
         }
     }
 
@@ -1384,6 +1389,9 @@ impl ExecutionContext {
     /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing
     /// ([`AgentOrigin::narrowing_only`]) is not kept as an origin.
     pub fn set_agent_origin(&self, origin: Option<AgentOrigin>) {
+        if let Some(scope) = origin.as_ref().and_then(|origin| origin.floor_scope.as_deref()) {
+            crate::user::withhold::apply_credential_floor(self, scope);
+        }
         let withheld = origin.as_ref().and_then(|origin| origin.withheld.clone());
         if let Some(withheld) = withheld.filter(|held| !held.is_empty()) {
             crate::user::withhold::narrow_context(self, Some(withheld));

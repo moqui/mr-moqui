@@ -284,6 +284,7 @@ fn only_an_interactive_request_of_the_user_decides() {
     assert!(nested.is_err());
     // a context an agent's run works in never decides, whatever the render
     bed.ctx.set_agent_origin(Some(AgentOrigin {
+        floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
         withheld: None,

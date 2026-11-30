@@ -110,23 +110,40 @@ pub(crate) fn narrow_context(context: &ExecutionContext, withheld: Option<Arc<Wi
         );
     }
     let mut session = context.session();
-    let floor = session.authz.floor.clone();
-    session.authz.withheld = with_floor(withheld, floor.as_deref()).filter(|held| !held.is_empty());
+    set_floored(&mut session.authz, withheld);
     session.authz.checks = None;
 }
 
-/// `withheld` with the permissions of a narrow credential's `floor` added: no narrowing set later widens past what
-/// the request's own sign-in holds.
-fn with_floor(withheld: Option<Arc<Withheld>>, floor: Option<&Withheld>) -> Option<Arc<Withheld>> {
-    let Some(floor) = floor.filter(|floor| !floor.permissions.is_empty()) else {
-        return withheld;
+/// Set `authz`'s narrowing to `withheld` with the permissions of its narrow credential's floor added, so no narrowing
+/// set later widens past what the request's own sign-in holds, and note which permissions only the floor added
+/// ([`drop_credential_floor`] takes those back).
+fn set_floored(authz: &mut super::session::AuthzCache, withheld: Option<Arc<Withheld>>) {
+    let Some(floor) = authz.floor.clone().filter(|floor| !floor.permissions.is_empty()) else {
+        authz.withheld = withheld.filter(|held| !held.is_empty());
+        return;
     };
     let mut merged = withheld.as_deref().cloned().unwrap_or_default();
-    if floor.permissions.is_subset(&merged.permissions) {
-        return withheld;
+    let added: BTreeSet<String> = floor.permissions.difference(&merged.permissions).cloned().collect();
+    if added.is_empty() {
+        authz.withheld = withheld.filter(|held| !held.is_empty());
+        return;
     }
-    merged.permissions.extend(floor.permissions.iter().cloned());
-    Some(Arc::new(merged))
+    merged.permissions.extend(added.iter().cloned());
+    authz.floor_added.extend(added);
+    authz.withheld = Some(Arc::new(merged));
+}
+
+/// What a sign-in by a narrow credential of `scope` withholds: every sealed permission but the scope's own
+/// ([`super::signin_core::NARROW_ALLOWED`]).
+pub fn credential_floor(scope: &str) -> Withheld {
+    let permissions: BTreeSet<String> = crate::service::sealed_permissions()
+        .into_iter()
+        .filter(|permission| !super::signin_core::narrow_allows(scope, permission))
+        .collect();
+    Withheld {
+        permissions,
+        ..Withheld::default()
+    }
 }
 
 /// Narrow this context's session after a sign-in by a narrow credential of `scope` (an app password taken for one route,
@@ -136,19 +153,46 @@ fn with_floor(withheld: Option<Arc<Withheld>>, floor: Option<&Withheld>) -> Opti
 /// ([`crate::context::AgentOrigin::narrowing_only`]). The request's own checks refuse those permissions already
 /// ([`super::signin_core::sealed_permission_allowed`]).
 pub(crate) fn set_credential_floor(scope: &str) {
-    let permissions: BTreeSet<String> = crate::service::sealed_permissions()
-        .into_iter()
-        .filter(|permission| !super::signin_core::narrow_allows(scope, permission))
-        .collect();
-    let floor = Arc::new(Withheld {
-        permissions,
-        ..Withheld::default()
-    });
-    ExecutionContext::with_current(|ec| {
-        let mut session = ec.session();
-        session.authz.floor = Some(Arc::clone(&floor));
-        let withheld = session.authz.withheld.take();
-        session.authz.withheld = with_floor(withheld, Some(&floor)).filter(|held| !held.is_empty());
+    ExecutionContext::with_current(|ec| apply_credential_floor(ec, scope));
+}
+
+/// [`set_credential_floor`] on `context`: for a worker's context that the work of a narrow credential's request runs
+/// on ([`crate::context::AgentOrigin::floor_scope`], set again after the worker's login) and an agent run's step.
+pub(crate) fn apply_credential_floor(context: &ExecutionContext, scope: &str) {
+    if scope.is_empty() {
+        return;
+    }
+    let floor = Arc::new(credential_floor(scope));
+    let mut session = context.session();
+    session.authz.floor = Some(floor);
+    session.authz.floor_scope = Some(scope.to_string());
+    let withheld = session.authz.withheld.take();
+    set_floored(&mut session.authz, withheld);
+    session.authz.checks = None;
+}
+
+/// The scope of the narrow credential whose floor this context's session keeps ([`set_credential_floor`]), carried
+/// with its async, queued and agent work.
+pub fn floor_scope() -> Option<String> {
+    with_session(|session| session.authz.floor_scope.clone())
+}
+
+/// Drop this context's credential floor: a sign-in that proved the password (and its factor) holds the user's full
+/// authority again (plans/Sealed-Secrets.md §3.6). The permissions only the floor withheld are given back; what the
+/// user turned off for agents stays withheld.
+pub(crate) fn drop_credential_floor() {
+    with_session(|session| {
+        if session.authz.floor.is_none() {
+            return;
+        }
+        let added = std::mem::take(&mut session.authz.floor_added);
+        session.authz.floor = None;
+        session.authz.floor_scope = None;
+        if let Some(withheld) = session.authz.withheld.take() {
+            let mut kept = (*withheld).clone();
+            kept.permissions.retain(|permission| !added.contains(permission));
+            session.authz.withheld = (!kept.is_empty()).then(|| Arc::new(kept));
+        }
         session.authz.checks = None;
     });
 }
@@ -197,7 +241,9 @@ impl Drop for WithheldGuard {
             );
         }
         let mut session = context.session();
-        session.authz.withheld = self.previous.take();
+        // the floor a narrow sign-in set in the scope stays
+        let previous = self.previous.take();
+        set_floored(&mut session.authz, previous);
         session.authz.checks = None;
     }
 }

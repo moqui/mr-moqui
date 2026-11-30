@@ -762,6 +762,9 @@ fn call_json(
         if let Some(withheld) = &origin.withheld {
             root.insert("agentWithheld".into(), withheld_json(withheld));
         }
+        if let Some(scope) = &origin.floor_scope {
+            root.insert("agentFloorScope".into(), scope.clone().into());
+        }
     }
     if let Some(rules) = rules {
         root.insert("when".into(), rules.when.into());
@@ -843,13 +846,18 @@ impl QueuedCall {
         let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
             tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
         })?;
+        let floor_scope = field("agentFloorScope");
         let origin = match (field("agentId"), withheld) {
             (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
                 agent_id,
                 run_id: field("agentRunId"),
                 withheld,
+                floor_scope,
             }),
-            (None, Some(withheld)) => Some(crate::context::AgentOrigin::narrowing_only(withheld)),
+            (None, Some(withheld)) => Some(crate::context::AgentOrigin {
+                floor_scope,
+                ..crate::context::AgentOrigin::narrowing_only(withheld)
+            }),
             (None, None) => None,
         };
         Ok(Self {
@@ -1603,6 +1611,7 @@ fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Opt
         agent_id,
         run_id,
         withheld: None,
+        floor_scope: None,
     });
     (user_name, origin)
 }

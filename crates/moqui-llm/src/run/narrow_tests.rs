@@ -70,6 +70,37 @@ impl AgentTool for NarrowProbe {
 
 crate::submit_tool!(NarrowProbe);
 
+/// A read that says whether the step's session holds the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`.
+struct ScopeProbe(ToolSpec);
+
+impl Default for ScopeProbe {
+    fn default() -> Self {
+        Self(
+            ToolSpec::new(
+                "scope_probe",
+                "Says which sealed permissions the session holds.",
+                object(&[Property::optional("key", "string", "")]),
+                Classification::Read,
+            )
+            .needs(&[PROBE_CAP]),
+        )
+    }
+}
+
+impl AgentTool for ScopeProbe {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn call(&self, _ctx: &mut crate::run::context::TurnContext<'_>, _args: Json) -> ToolOutcome {
+        let conf = moqui_core::user::has_permission("CONF_EDIT").unwrap_or(false);
+        let gateway = moqui_core::user::has_permission("LlmGatewayUse").unwrap_or(false);
+        ToolOutcome::text(format!("conf={conf} gateway={gateway}"))
+    }
+}
+
+crate::submit_tool!(ScopeProbe);
+
 /// A lazy add-on tool that asks for its approval, as `save_skill` may: reached through `run_tool`.
 struct NarrowLazy(ToolSpec);
 
@@ -447,6 +478,7 @@ fn a_run_started_from_a_narrowed_session_is_narrowed_on_any_surface() {
     let origin = |run_id: Option<String>| {
         bed.ctx
             .set_agent_origin(run_id.map(|run_id| moqui_core::context::AgentOrigin {
+                floor_scope: None,
                 agent_id: "assist".to_string(),
                 run_id: Some(run_id),
                 withheld: None,
@@ -728,4 +760,45 @@ fn a_step_does_not_fold_in_input_whose_run_was_narrowed_after_it_loaded() {
         !since(&fresh, "message"),
         "a fresh step loads the narrowing and goes on"
     );
+}
+
+/// A run started under a narrow credential (an `ai` app password on A2A or MCP) keeps the credential's scope in its
+/// steps: its tool calls are refused a sealed permission the user holds, and keep the scope's own
+/// (plans/Sealed-Secrets.md §3.6 "Credential scope"); a run started by a full sign-in is not narrowed by it.
+#[test]
+fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
+    let bed = bed("scope", "", "");
+    let _entered = bed.ctx.enter();
+    for permission in ["CONF_EDIT", "LlmGatewayUse"] {
+        crate::run::test_support::grant(&bed.facade, USER, permission);
+    }
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    let (_, full, _) = turn(&bed, &request(Surface::Job, None), &[("sc1", "scope_probe")]);
+    assert_eq!(full, ["conf=true gateway=true"], "a run of a full sign-in");
+    // the request's sign-in by an app password taken for `ai`: its floor, as the origin of carried work sets it
+    bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        agent_id: String::new(),
+        run_id: None,
+        withheld: None,
+        floor_scope: Some("ai".to_string()),
+    }));
+    let (_, narrow, _) = turn(&bed, &request(Surface::Job, None), &[("sc2", "scope_probe")]);
+    assert_eq!(
+        narrow,
+        ["conf=false gateway=true"],
+        "a run started under the app password"
+    );
+    let scoped = bed
+        .facade
+        .find(RUN)
+        .unwrap()
+        .eq("narrowScope", Value::string("ai"))
+        .list()
+        .unwrap()
+        .values()
+        .len();
+    assert_eq!(scoped, 1, "the run records the scope it was started under");
 }

@@ -58,15 +58,34 @@ pub fn for_surface(surface: Surface, user_id: &str) -> Result<Option<Arc<Withhel
 /// As [`for_surface`].
 pub fn for_run(run: &super::RunRow) -> Result<Option<Arc<Withheld>>, Error> {
     let own = for_surface(run.surface, run.acting_user())?;
-    let Some(narrow_user) = run.narrow_user_id.as_deref().filter(|user| !user.is_empty()) else {
+    let narrow_user = run.narrow_user_id.as_deref().filter(|user| !user.is_empty());
+    let scope = run.narrow_scope.as_deref().filter(|scope| !scope.is_empty());
+    if narrow_user.is_none() && scope.is_none() {
         return Ok(own);
-    };
+    }
     let mut joined = own.map(|own| (*own).clone()).unwrap_or_default();
-    let started = withhold::load_withheld(narrow_user)?;
-    joined.permissions.extend(started.permissions);
-    joined.artifact_groups.extend(started.artifact_groups);
-    joined.tools.extend(started.tools);
+    if let Some(narrow_user) = narrow_user {
+        let started = withhold::load_withheld(narrow_user)?;
+        joined.permissions.extend(started.permissions);
+        joined.artifact_groups.extend(started.artifact_groups);
+        joined.tools.extend(started.tools);
+    }
+    // started under a narrow credential: every sealed permission but its scope's own (plans/Sealed-Secrets.md §3.6)
+    if let Some(scope) = scope {
+        joined.permissions.extend(withhold::credential_floor(scope).permissions);
+    }
     Ok((!joined.is_empty()).then(|| Arc::new(joined)))
+}
+
+/// The scope of the narrow credential the current context's session signed in with (its floor,
+/// `moqui_core::user::withhold::floor_scope`), when a run of `user_id` is started from it: a run of another user (a
+/// trigger's run-as user) is not narrowed by whoever started it.
+pub fn started_scope(user_id: &str) -> Option<String> {
+    let current = moqui_core::user::current_user_id().ok().flatten()?;
+    if current != user_id {
+        return None;
+    }
+    withhold::floor_scope().filter(|scope| !scope.is_empty())
 }
 
 /// `user_id` when a run of theirs started (or a message queued into one) from the current context is narrowed by their

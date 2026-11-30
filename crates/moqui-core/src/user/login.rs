@@ -2364,6 +2364,11 @@ fn finish_login(
         }
         drop_stamps_of_others(&user_id);
         session::set_user(&user_id, &username);
+        // a sign-in that proved the password holds the user's full authority again: the floor a narrow credential's
+        // earlier sign-in on this context set goes (Sealed-Secrets §3.6)
+        if credential.clears_lock() {
+            super::withhold::drop_credential_floor();
+        }
         forget_shell_providers();
         let locale = nonempty(text_field(account, "locale"));
         let zone = nonempty(text_field(account, "timeZone"));

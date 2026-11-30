@@ -890,6 +890,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     let withheld = narrow::for_run(&run)?;
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
+            floor_scope: run.narrow_scope.clone(),
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
             withheld: withheld.clone(),
@@ -2667,6 +2668,7 @@ impl Turn {
                         let outcome = match login(&this.user) {
                             Ok(()) => {
                                 context.set_agent_origin(Some(AgentOrigin {
+                                    floor_scope: this.run.narrow_scope.clone(),
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),
                                     withheld: this.withheld.clone(),
