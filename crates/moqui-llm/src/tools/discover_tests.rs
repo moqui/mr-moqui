@@ -464,7 +464,9 @@ fn the_summary_says_what_is_on_and_off_within_its_cap() {
         writes: Writes::Ask,
         usable_services: 12,
         off: many("permission", 60),
+        groups: many("Group", 60),
         bundles: many("Bundle", 60),
+        authz_off: true,
     };
     let text = summary_text(&parts);
     assert!(text.chars().count() <= SUMMARY_CAP, "{}", text.chars().count());
@@ -476,7 +478,12 @@ fn the_summary_says_what_is_on_and_off_within_its_cap() {
     assert!(text.contains("Service tools usable: 12"), "{text}");
     assert!(text.contains("every write"), "{text}");
     assert!(text.contains("Turned off for agents in Assist settings"), "{text}");
-    assert!(text.contains("The user's capabilities: Bundle 0"), "{text}");
+    assert!(
+        text.contains("that one grant: what another of the user's grants opens"),
+        "{text}"
+    );
+    assert!(text.contains("The user's groups: Group 0"), "{text}");
+    assert!(text.contains("Capability bundles held"), "{text}");
     let none = summary_text(&SummaryParts {
         apps: vec!["System".to_string()],
         tools: vec!["discover".to_string(), "screen".to_string()],
@@ -851,5 +858,78 @@ fn a_screen_denied_to_the_users_group_says_so_instead_of_naming_a_group() {
         path_access(&factory, &root, "/Kept").unwrap(),
         Access::Needs("\"Kept keepers\" (via DISC_KEEPERS)".to_string())
     );
+    moqui_core::user::logout().unwrap();
+}
+
+#[test]
+fn a_screen_another_grant_opens_names_the_authorization_off_and_the_grant_that_opens_it() {
+    let bed = bed("also");
+    let dir = bed._dir.0.join("screens");
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    // Inner is an app of its own and is also mounted in Outer, as an application's admin app mounts the System screens
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false"><subscreens>
+                <subscreens-item name="Inner" location="{base}/Inner.xml"/>
+                <subscreens-item name="Outer" location="{base}/Outer.xml"/>
+            </subscreens><widgets><subscreens-active/></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Outer.xml"),
+        format!(
+            r#"<screen require-authentication="true"><subscreens>
+                <subscreens-item name="Inner" location="{base}/Inner.xml"/>
+            </subscreens><widgets><subscreens-active/></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Inner.xml"),
+        r#"<screen require-authentication="true"><widgets/></screen>"#,
+    )
+    .unwrap();
+    let root = format!("{base}/Root.xml");
+    let inner = format!("{base}/Inner.xml");
+    let outer = format!("{base}/Outer.xml");
+    group(
+        &bed.facade,
+        "ALSO_INNER",
+        "Inner app",
+        ("AT_XML_SCREEN", &inner, false),
+        "DISC_USERS",
+    );
+    group_of(
+        &bed.facade,
+        "ALSO_OUTER",
+        "Outer app",
+        ("AT_XML_SCREEN", &outer, false),
+        "DISC_USERS",
+        "AUTHZT_ALWAYS",
+    );
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let factory = Arc::clone(bed.ctx.factory());
+    assert_eq!(also_off(&factory, &root, "/Outer/Inner"), None, "nothing is off");
+    withhold::set_withheld(Some(Arc::new(withhold::Withheld {
+        artifact_groups: ["ALSO_INNER".to_string()].into(),
+        ..withhold::Withheld::default()
+    })));
+    // the app's own path is off; its mount in Outer opens under Outer's grant, and says so
+    assert!(matches!(
+        path_access(&factory, &root, "/Inner").unwrap(),
+        Access::Off(_)
+    ));
+    assert_eq!(path_access(&factory, &root, "/Outer/Inner").unwrap(), Access::Permitted);
+    let note = also_off(&factory, &root, "/Outer/Inner").unwrap();
+    assert!(
+        note.contains("the authorization \"Inner app\" turned off in Assist settings")
+            && note.contains("the user's \"Outer app\" opens it"),
+        "{note}"
+    );
+    withhold::set_withheld(None);
     moqui_core::user::logout().unwrap();
 }

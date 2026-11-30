@@ -465,6 +465,59 @@ fn off_what(held: &Withheld, refusal: &PathRefusal, above: &[Candidate]) -> Stri
         .join(" and ")
 }
 
+/// For a screen path the user may use: the authorizations the user turned off that also cover a screen of the path, and
+/// those of the user's that open it, as `the authorization "System App" turned off in Assist settings, but the user's
+/// "IronStone Admin App" opens it`, or `None`.
+fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<String> {
+    let held = withhold::withheld().filter(|held| !held.artifact_groups.is_empty())?;
+    let info = moqui_core::screen::ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
+    let mine = moqui_core::user::current_user_groups().ok();
+    let name_of = |group: &ArtifactGroupRef| {
+        let description = group.description.trim();
+        format!(
+            "\"{}\"",
+            if description.is_empty() {
+                &group.artifact_group_id
+            } else {
+                description
+            }
+        )
+    };
+    let (mut covered, mut opening): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for def in &info.path_defs {
+        for group in withhold::granting_groups("AT_XML_SCREEN", &def.location, "view").unwrap_or_default() {
+            let name = name_of(&group);
+            if held.artifact_groups.contains(&group.artifact_group_id) {
+                if !covered.contains(&name) {
+                    covered.push(name);
+                }
+            } else if group.inherits
+                && mine
+                    .as_ref()
+                    .is_some_and(|mine| group.user_groups.iter().any(|user_group| mine.contains(user_group)))
+                && !opening.contains(&name)
+            {
+                opening.push(name);
+            }
+        }
+    }
+    if covered.is_empty() {
+        return None;
+    }
+    let off = format!(
+        "the authorization {} turned off in Assist settings",
+        covered.join(" and ")
+    );
+    Some(if opening.is_empty() {
+        format!("{off}, but another of the user's grants opens it")
+    } else {
+        format!(
+            "{off}, but the user's {} opens it (turn that off too to keep the agent out)",
+            opening.join(" and ")
+        )
+    })
+}
+
 /// The clause a refusal of the screen or transition at `path` adds for the model: what the user turned off, or what
 /// would grant it; `None` when the path is permitted, unknown or nothing names a grant.
 pub fn refusal_note(factory: &ExecutionContextFactory, path: &str) -> Option<Access> {
@@ -1106,6 +1159,16 @@ fn screens_text(
                 }
             }
         };
+        // usable through another grant while one the user turned off covers it too: an authorization turned off is that
+        // one grant, so say which, lest the model take the screen to be off
+        let why = match (status <= Status::Approval)
+            .then(|| also_off(factory, place.root, &path))
+            .flatten()
+        {
+            Some(note) if why.is_empty() => note,
+            Some(note) => format!("{why}; {note}"),
+            None => why,
+        };
         let title = match transition {
             Some(transition) => format!("{} on {}", humanized(&transition.name), screen.title),
             None if screen.trail.is_empty() => screen.title.clone(),
@@ -1166,8 +1229,12 @@ pub struct SummaryParts {
     pub usable_services: usize,
     /// What the user turned off for agents, by name.
     pub off: Vec<String>,
+    /// The user's groups that grant permissions, by description (`Administrators (full access)`), `ALL_USERS` left out.
+    pub groups: Vec<String>,
     /// The user's capability bundles, with their kinds (`Sales (view, edit)`).
     pub bundles: Vec<String>,
+    /// Whether an authorization is among what is turned off: what another of the user's grants opens stays usable.
+    pub authz_off: bool,
 }
 
 /// The parts of the run's summary: the shell's apps, the offered tools without those turned off, the catalog's usable
@@ -1235,8 +1302,27 @@ fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) ->
         writes,
         usable_services,
         off,
+        groups: groups_of(&permissions),
         bundles: bundles_of(&permissions),
+        authz_off: held.as_ref().is_some_and(|held| !held.artifact_groups.is_empty()),
     }
+}
+
+/// The groups that grant the user's permissions, each once by its description (else its id), `ALL_USERS` left out.
+fn groups_of(permissions: &[withhold::HeldPermission]) -> Vec<String> {
+    let mut groups = BTreeSet::new();
+    for group in permissions.iter().flat_map(|permission| &permission.groups) {
+        if group.user_group_id == "ALL_USERS" {
+            continue;
+        }
+        let description = group.description.trim();
+        groups.insert(if description.is_empty() {
+            group.user_group_id.clone()
+        } else {
+            description.to_string()
+        });
+    }
+    groups.into_iter().collect()
 }
 
 /// The capability bundles of the user's permissions, each once with its kinds: `Sales (view, edit)`.
@@ -1295,9 +1381,9 @@ pub fn summary_text(parts: &SummaryParts) -> String {
     lines.push(if parts.apps.is_empty() {
         "Apps: none the user may open was found.".to_string()
     } else {
-        format!("Apps the user may open: {}.", capped_list(&parts.apps, 340))
+        format!("Apps the user may open: {}.", capped_list(&parts.apps, 300))
     });
-    lines.push(format!("Tools on: {}.", capped_list(&parts.tools, 240)));
+    lines.push(format!("Tools on: {}.", capped_list(&parts.tools, 200)));
     lines.push(format!(
         "Service tools usable: {} (find_tools by words; discover services shows the rest).",
         parts.usable_services
@@ -1317,13 +1403,23 @@ pub fn summary_text(parts: &SummaryParts) -> String {
     } else {
         lines.push(format!(
             "Turned off for agents in Assist settings (the user can turn them back on there): {}.",
-            capped_list(&parts.off, 240)
+            capped_list(&parts.off, 220)
         ));
+        if parts.authz_off {
+            lines.push(
+                "An authorization turned off is that one grant: what another of the user's grants opens stays usable \
+                 (discover says ready)."
+                    .to_string(),
+            );
+        }
+    }
+    if !parts.groups.is_empty() {
+        lines.push(format!("The user's groups: {}.", capped_list(&parts.groups, 160)));
     }
     if !parts.bundles.is_empty() {
         lines.push(format!(
-            "The user's capabilities: {}.",
-            capped_list(&parts.bundles, 200)
+            "Capability bundles held (a part of what the groups grant): {}.",
+            capped_list(&parts.bundles, 160)
         ));
     }
     lines.push("Find more: discover what=screens|actions|services|rest with text.".to_string());
