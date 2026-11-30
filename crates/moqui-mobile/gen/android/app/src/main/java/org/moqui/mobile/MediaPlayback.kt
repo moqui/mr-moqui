@@ -64,6 +64,10 @@ object MediaPlayback {
         var hasNext = false
         /** the page plays a list with an item before this one: Previous */
         var hasPrevious = false
+        /** the page shows a video: picture-in-picture when the user leaves the app */
+        var video = false
+        /** the video's width / height (media.rs keeps it in Android's limits), or 0 */
+        var aspect = 0.0
     }
 
     val state = State()
@@ -91,6 +95,7 @@ object MediaPlayback {
 
     private fun apply(app: Context, action: String, given: JSONObject) {
         if (action == "stop") {
+            if (state.video) { state.video = false; CallManager.appActivity()?.updatePip() }
             if (active) {
                 if (service?.foreground == true) app.stopService(Intent(app, MediaPlaybackService::class.java))
                 else stopWhenStarted = true
@@ -113,6 +118,9 @@ object MediaPlayback {
         // given only when true (media.rs), so each word of the page says them again
         s.hasNext = given.optBoolean("hasNext", false)
         s.hasPrevious = given.optBoolean("hasPrevious", false)
+        val wanted = pipWanted()
+        s.video = given.optBoolean("video", false)
+        s.aspect = given.optDouble("aspect", 0.0)
         val url = given.optString("artworkUrl", "").ifEmpty { null }
         if (url != null && url != s.artworkUrl) {
             s.artworkUrl = url
@@ -132,7 +140,12 @@ object MediaPlayback {
         } else {
             service?.refresh()
         }
+        // the activity offers picture-in-picture while a video plays
+        if (wanted != pipWanted() || s.video) CallManager.appActivity()?.updatePip()
     }
+
+    /** A video plays: the app goes to picture-in-picture when the user leaves it. */
+    fun pipWanted(): Boolean = active && state.playing && state.video
 
     /** The artwork from its https URL (Rust checked it), at most [ARTWORK_MAX] bytes, scaled to [ARTWORK_SIDE]. */
     private fun loadArtwork(url: String) {
