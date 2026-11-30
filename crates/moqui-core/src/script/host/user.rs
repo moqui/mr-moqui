@@ -285,7 +285,14 @@ fn login_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let username = call.text(0).unwrap_or_default().to_string();
     let password = call.text(1).unwrap_or_default().to_string();
     match crate::user::login_user(&username, &password) {
-        Ok(()) => Ok((!crate::user::session::session_attribute_flag(crate::user::AUTHC_FACTOR_REQUIRED)).into()),
+        // the login form's and PASS's row of the factor table: a waiting factor is asked for, so not signed in yet
+        Ok(()) => {
+            let pending = crate::user::session::session_attribute_flag(crate::user::AUTHC_FACTOR_REQUIRED);
+            let path = crate::user::signin_core::path::LOGIN_FORM;
+            Ok((crate::user::signin_core::after_password(path, pending)
+                == crate::user::signin_core::AfterPassword::SignedIn)
+                .into())
+        }
         Err(err) => {
             with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
             Ok(false.into())

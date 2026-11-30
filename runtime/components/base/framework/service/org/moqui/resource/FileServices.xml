@@ -343,7 +343,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('A mirror with an access token fetches over https or ssh')); return }
             if (!driveKindEnumId) driveKindEnumId = storage === 'mirror' ? 'RdkMirror' : 'RdkShared'
             if (driveKindEnumId === 'RdkPersonal') { ec.message.addError('A personal drive is made by ensure#PersonalDrive'); return }
-            // localPath is a place on the server's disk, used as given (an absolute path, '..'), as rootLocation is
+            // localPath is a place on the server's disk (a name under runtime/git, or under a root the conf lists), as rootLocation is
             if ((driveKindEnumId === 'RdkRecords' || rootLocation || localPath) && !isAdmin) { ec.message.addError('Only an administrator sets a drive location'); return }
             const row = ec.entity.makeValue('moqui.resource.ResourceDrive')
             row.setSequencedIdPrimary()

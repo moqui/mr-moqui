@@ -1367,3 +1367,58 @@ fn a_message_goes_out_by_sftp_and_a_poll_receives_moves_and_skips() {
         errors(&setup.context)
     );
 }
+
+/// A remote system is a machine peer of the sign-in core (plans/Sealed-Secrets.md §3.6): a credential that does not
+/// verify counts for the client's address (the web protection), a delivery refused for its type does not, and the
+/// core never admits a peer whose verifier the request chose.
+#[test]
+fn a_remotes_failed_credential_counts_for_its_address_through_the_core() {
+    let setup = setup("sm-peer-core");
+    let _entered = setup.context.enter();
+    install(&setup);
+    let facade = &setup.facade;
+    {
+        let _authz = setup.context.disable_authz();
+        seed(
+            facade,
+            "moqui.service.message.SystemMessageType",
+            &[("systemMessageTypeId", "SmsgTestIn")],
+        );
+        seed(
+            facade,
+            "moqui.service.message.SystemMessageRemote",
+            &[
+                ("systemMessageRemoteId", "SmsgPeer"),
+                ("systemMessageTypeId", "SmsgTestIn"),
+                ("messageAuthEnumId", "SmatHmacSha256"),
+                ("authHeaderName", "X-Test-Signature"),
+                ("sharedSecret", "s3cret"),
+            ],
+        );
+    }
+    let body = r#"{"note":"from the peer"}"#;
+    let receive = |type_id: &str, secret: &str| {
+        let mut request = crate::web::WebRequest::new("POST", format!("/rest/sm/{type_id}/SmsgPeer"));
+        request.set_header("X-Test-Signature", super::message::hmac_base64_for_test(secret, body));
+        request.body = body.as_bytes().to_vec();
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::take_auth_failure();
+        super::message::receive_rest_message(&request, &[type_id.to_string(), "SmsgPeer".to_string()]).unwrap();
+        (crate::web::output_status(), crate::web::take_auth_failure())
+    };
+    assert_eq!(receive("SmsgTestIn", "not the secret"), (403, true));
+    assert_eq!(receive("SmsgTestOther", "s3cret"), (403, false));
+    assert_eq!(
+        receive("SmsgTestIn", "s3cret"),
+        (200, false),
+        "{}",
+        errors(&setup.context)
+    );
+    use crate::user::signin_core::{admit_peer, PeerKind, Refused, Verifier};
+    assert_eq!(
+        admit_peer(PeerKind::RemoteSystem, "SmsgPeer", Verifier::Request),
+        Err(Refused::VerifierFromRequest)
+    );
+    assert!(admit_peer(PeerKind::RemoteSystem, "SmsgPeer", Verifier::ConfiguredNone).is_ok());
+    assert!(admit_peer(PeerKind::PassClient, "pass1", Verifier::Configured).is_ok());
+}

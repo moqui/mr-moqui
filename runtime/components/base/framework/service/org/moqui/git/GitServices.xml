@@ -391,8 +391,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sourceRepositoryId" required="true"/>
             <parameter name="repositoryId" required="true"/>
             <parameter name="description"/>
-            <parameter name="localPath"><description>For a local fork: its directory, as GitRepository.localPath (under
-                the runtime directory unless absolute); runtime/git/[repositoryId] when empty. With authorization
+            <parameter name="localPath"><description>For a local fork: its directory, as GitRepository.localPath (a name
+                under runtime/git, or a path under a root git-server@repository-roots lists); runtime/git/[repositoryId] when empty. With authorization
                 disabled only</description></parameter>
         </in-parameters>
         <out-parameters>

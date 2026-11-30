@@ -92,7 +92,7 @@ fn usage_is_current_after_a_push_and_a_deleted_repository_is_gone() {
     grant_entities(&fixture);
     define(&fixture, "depot", "db");
     // a repository on disk under the runtime directory (target/tmp/test-runtime, in a test), as one with no localPath is
-    let disk_path = format!("tmp/git-delete-test-{}/disk.git", std::process::id());
+    let disk_path = format!("git/delete-test-{}/disk.git", std::process::id());
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -401,7 +401,7 @@ fn a_delete_removes_only_a_directory_that_is_its_own_and_a_rollback_keeps_everyt
     grant_entities(&fixture);
     // the runtime directory of a test context (target/tmp/test-runtime)
     let runtime = std::fs::canonicalize(fixture.context.factory().runtime_dir()).unwrap();
-    let base = format!("tmp/git-delete-rules-{}", std::process::id());
+    let base = format!("git/delete-rules-{}", std::process::id());
     let under = |name: &str| format!("{base}/{name}");
     let at = |name: &str| runtime.join(&base).join(name);
     let delete = |id: &str| {
@@ -416,12 +416,18 @@ fn a_delete_removes_only_a_directory_that_is_its_own_and_a_rollback_keeps_everyt
         (out.get("directoryRemoved") == Some(&Value::Bool(false))).then(|| get(out, "directoryKept").to_string())
     };
 
-    // its own bare repository under the runtime directory: removed, by a path with `..` in it too
+    // its own bare repository under runtime/git: removed
     bare_at(&at("own.git"));
-    define_at(&fixture, "own", &under("x/../own.git"));
+    define_at(&fixture, "own", &under("own.git"));
     std::fs::create_dir_all(at("x")).unwrap();
     assert_eq!(delete("own").get("directoryRemoved"), Some(&Value::Bool(true)));
     assert!(!at("own.git").exists());
+    // a localPath with `..` in it is refused (plans/Sealed-Secrets.md §3.7): its row goes, its directory stays
+    bare_at(&at("own2.git"));
+    define_at(&fixture, "own2", &under("x/../own2.git"));
+    assert!(kept(&delete("own2")).is_some_and(|path| path.contains("..")));
+    assert!(at("own2.git").join("HEAD").is_file());
+    assert_eq!(rows(&fixture, crate::GIT_REPOSITORY, "repositoryId", "own2"), 0);
 
     // a `..` that leaves the runtime directory is kept
     let outside = fixture.dir.join("outside.git");

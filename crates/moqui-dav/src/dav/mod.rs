@@ -382,11 +382,15 @@ fn login(factory: &ExecutionContextFactory, request: &DavRequest) -> bool {
             // not an app password: only the account password below counts as a failure
             moqui_core::web::take_auth_failure();
         }
-        moqui_core::user::login_user(&username, &password).is_ok()
-            && moqui_core::user::current_user_id()
+        // the DAV password's row of the factor table: a second factor that waits is refused, DAV cannot ask
+        moqui_core::user::login_user(&username, &password).is_ok() && {
+            let pending = !moqui_core::user::current_user_id()
                 .ok()
                 .flatten()
-                .is_some_and(|id| !id.is_empty())
+                .is_some_and(|id| !id.is_empty());
+            moqui_core::user::signin_core::after_password(moqui_core::user::signin_core::path::DAV_PASSWORD, pending)
+                == moqui_core::user::signin_core::AfterPassword::SignedIn
+        }
     })
 }
 

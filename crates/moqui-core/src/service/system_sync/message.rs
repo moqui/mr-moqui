@@ -32,6 +32,7 @@ use super::{add_error, has_error, param_text, text_of};
 use crate::context::{Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::service::call::{sync_with, CallOptions};
+use crate::user::signin_core::{self, PeerKind, Verifier};
 use crate::web::{self, WebRequest};
 
 pub(super) fn register(
@@ -236,6 +237,24 @@ pub(super) fn send_rest(
 /// remote checks; the reason goes to the log (SEC-RTE-13).
 const RECEIVE_REFUSED: &str = "System message not accepted";
 
+/// A remote's credential did not verify: refused, and counted for the remote and the client's address by the sign-in
+/// core, never toward an account (plans/Sealed-Secrets.md §3.6).
+fn peer_refused(remote_id: &str, reason: &str) {
+    signin_core::note_peer_failure(PeerKind::RemoteSystem, remote_id);
+    refuse(reason);
+}
+
+/// Sign the request in as anonymous for the remote `remote_id`, whose credential its path verified under `verifier`,
+/// through the sign-in core's one check for a machine peer; false (and refused) when the core refuses it.
+fn peer_login(remote_id: &str, verifier: Verifier) -> Result<bool, Error> {
+    if signin_core::admit_peer(PeerKind::RemoteSystem, remote_id, verifier).is_err() {
+        refuse(&format!("remote system {remote_id} named its own verifier"));
+        return Ok(false);
+    }
+    crate::user::login_anonymous()?;
+    Ok(true)
+}
+
 fn refuse(reason: &str) {
     tracing::warn!("System message receive refused: {reason}");
     web::send_json_error(403, RECEIVE_REFUSED);
@@ -358,10 +377,12 @@ fn receive_checked(
             };
             let signature = hmac_base64(&secret, text);
             if !same_text(header, &signature) {
-                refuse(&format!("HMAC verify did not match for remote {remote_id}"));
+                peer_refused(remote_id, &format!("HMAC verify did not match for remote {remote_id}"));
                 return Ok(());
             }
-            crate::user::login_anonymous()?;
+            if !peer_login(remote_id, Verifier::Configured)? {
+                return Ok(());
+            }
         }
         // Hex HMAC-SHA512 of the body, in any case, after an optional `<algorithm>=` (Authorize.Net's `sha512=`). It
         // has no timestamp, so no replay window: the receive service keeps each provider event once.
@@ -377,10 +398,12 @@ fn receive_checked(
                 return Ok(());
             };
             if !sha512_hex_matches(header, &secret, text) {
-                refuse(&format!("HMAC verify did not match for remote {remote_id}"));
+                peer_refused(remote_id, &format!("HMAC verify did not match for remote {remote_id}"));
                 return Ok(());
             }
-            crate::user::login_anonymous()?;
+            if !peer_login(remote_id, Verifier::Configured)? {
+                return Ok(());
+            }
         }
         "SmatHmacSha256Timestamp" => {
             let Some((header_name, secret)) = hmac_settings(&remote, remote_id) else {
@@ -397,7 +420,7 @@ fn receive_checked(
             let (timestamp, incoming) = timestamp_parts(header);
             let signature = hmac_hex(&secret, &format!("{}.{text}", timestamp.as_deref().unwrap_or("null")));
             if !same_text(incoming.as_deref().unwrap_or(""), &signature) {
-                refuse(&format!("HMAC verify did not match for remote {remote_id}"));
+                peer_refused(remote_id, &format!("HMAC verify did not match for remote {remote_id}"));
                 return Ok(());
             }
             let Ok(seconds) = timestamp.as_deref().unwrap_or("").parse::<i64>() else {
@@ -424,7 +447,9 @@ fn receive_checked(
                 return Ok(());
             }
             spent_key = Some(replay_key);
-            crate::user::login_anonymous()?;
+            if !peer_login(remote_id, Verifier::Configured)? {
+                return Ok(());
+            }
         }
         // A secret token the provider sends back as a query parameter of the webhook URL it was given (Shippo's
         // self-generated `?token=`), compared in constant time with the remote's sharedSecret; authHeaderName names the
@@ -441,14 +466,22 @@ fn receive_checked(
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "token".to_string());
             if !url_token_matches(&request.query, &name, &secret) {
-                refuse(&format!("URL token verify failed for remote system {remote_id}"));
+                peer_refused(
+                    remote_id,
+                    &format!("URL token verify failed for remote system {remote_id}"),
+                );
                 return Ok(());
             }
-            crate::user::login_anonymous()?;
+            if !peer_login(remote_id, Verifier::Configured)? {
+                return Ok(());
+            }
         }
-        // An explicit unauthenticated remote, with the same anonymous login as the HMAC paths.
+        // An explicit unauthenticated remote, with the same anonymous login as the HMAC paths, through the sign-in
+        // core: its row says it takes no credential, and it delivers only the one type it names (checked above).
         "SmatNone" => {
-            crate::user::login_anonymous()?;
+            if !peer_login(remote_id, Verifier::ConfiguredNone)? {
+                return Ok(());
+            }
         }
         other => {
             tracing::error!("Got system message for remote {remote_id} with unsupported messageAuthEnumId {other}");

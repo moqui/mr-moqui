@@ -268,11 +268,18 @@ pub struct SendableFactor {
 /// Returns the login errors (a wrong password, a locked account) and the service errors.
 pub fn login_with_code(username: &str, password: &str, code: &str) -> Result<CodeLogin, Error> {
     super::login_user(username, password)?;
-    if !super::session::session_attribute_flag(super::AUTHC_FACTOR_REQUIRED) {
-        return match super::current_user_id()? {
-            Some(id) if !id.is_empty() => Ok(CodeLogin::LoggedIn),
-            _ => Err(Error::new("Login failed")),
-        };
+    let pending = super::session::session_attribute_flag(super::AUTHC_FACTOR_REQUIRED);
+    match super::signin_core::after_password(super::signin_core::path::SSH_DIALOG, pending) {
+        super::signin_core::AfterPassword::SignedIn => {
+            return match super::current_user_id()? {
+                Some(id) if !id.is_empty() => Ok(CodeLogin::LoggedIn),
+                _ => Err(Error::new("Login failed")),
+            };
+        }
+        super::signin_core::AfterPassword::AskCode => {}
+        super::signin_core::AfterPassword::SignedOut | super::signin_core::AfterPassword::Refused => {
+            return Err(Error::new(super::signin_core::REFUSAL));
+        }
     }
     let mut wrong = false;
     if !code.is_empty() {

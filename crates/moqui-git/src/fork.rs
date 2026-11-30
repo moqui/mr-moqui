@@ -103,6 +103,10 @@ impl GitProvider {
         description: Option<&str>,
         local_path: Option<&str>,
     ) -> Result<usize, Error> {
+        // where a fork's directory goes is a name under runtime/git or a listed root, checked before anything is made
+        if let Some(path) = local_path {
+            self.path_of(repository_id, Some(path.to_string()))?;
+        }
         let source = self.repo(source_id)?;
         if source.definition.kind == RepositoryKind::Remote {
             return Err(Error::new(format!(

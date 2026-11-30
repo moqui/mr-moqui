@@ -40,6 +40,16 @@ const USERS = [
 // SHA-256 in MoquiDefaultConf.xml). ec.user has no hashLoginKey; hashPassword is argon2 and singleUseCodeHash salts
 // with SaltySalt, so neither is the hash login_user_key looks up. The api_key / login_key header sends the plaintext.
 const LOGIN_KEY_HASH = "27d4afeaef1da1588baac5f07ee8feaecf7e67e10947764177bd98c8e234357b"
+// The sign-in matrix's users (test/acceptance/client/SignInPaths.spec.js): sec.signin.open signs in on every path and
+// holds an expired login key; sec.signin.wrong takes the wrong credentials; sec.signin.closed is disabled for good and
+// sec.signin.ended past its end date, each with a key that is otherwise good. All are set again on every run. The keys'
+// plaintexts are the spec's; these are their SHA-256 hex, as LOGIN_KEY_HASH.
+const SIGNIN_PASSWORD = "SecSignIn1!!"
+const SIGNIN_KEY_HASHES = {
+    expired: "d74e2aded912982371d421734ec5f3bca1854fce0a7e3ad861b364593f4a5452",
+    closed: "a329ba7eb36e4376f2006a90ad448977b77d28bc8c71dc4cda4704b01d649468",
+    ended: "50787aea61305610c7b26f5c207e850a0563a0ec9b675d30e317a80643cdb425",
+}
 const MFA_CODE = "87654321"
 // sec.mfa.proof's two single-use codes (test/proofs/V6Authentication 6.6.3): one signs in, the other is refused once wrong
 // codes have locked the account
@@ -108,12 +118,14 @@ const ensureUser = ({ username, password, group }) => {
     return userId
 }
 // The account's own key, as getLoginKey makes it: no description, which would make it an access token (git's alone).
-const ensureLoginKey = (userId) => {
-    if (one("moqui.security.UserLoginKey", { loginKey: LOGIN_KEY_HASH }) != null) return
-    const fromDate = ec.user.nowTimestamp
-    const thruDate = new Date(ec.user.timestampMillis(fromDate) + 365 * 24 * 60 * 60 * 1000)
+// `days` from now to its end (a negative number: a key that has ended).
+const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
+    if (one("moqui.security.UserLoginKey", { loginKey: hash }) != null) return
+    const now = ec.user.timestampMillis(ec.user.nowTimestamp)
+    const fromDate = new Date(now - (days < 0 ? 2 * 24 * 60 * 60 * 1000 : 0))
+    const thruDate = new Date(now + days * 24 * 60 * 60 * 1000)
     const row = ec.entity.makeValue("moqui.security.UserLoginKey")
-    row.setFields({ loginKey: LOGIN_KEY_HASH, userId, fromDate, thruDate }, true, null, null)
+    row.setFields({ loginKey: hash, userId, fromDate, thruDate }, true, null, null)
     row.create()
 }
 // Consuming the code sets thruDate; a later run puts the same hash back and clears thruDate.
@@ -202,6 +214,23 @@ spec({
             updateAccount({ userId: ipV4, ipAllowed: "10.99.99.99" })
             updateAccount({ userId: ipLoop, ipAllowed: "127.*.*.*,::1" })
             ensureLoginKey(one("moqui.security.UserAccount", { username: "sec.key.http" }).userId)
+            // the sign-in matrix's users: open, wrong, closed for good and past its end date, set again on every run
+            const signin = (username) => ensureUser({ username, password: SIGNIN_PASSWORD, group: "SEC_ENT_VIEW_GROUP" })
+            const signinOpen = signin("sec.signin.open")
+            const signinWrong = signin("sec.signin.wrong")
+            const signinClosed = signin("sec.signin.closed")
+            const signinEnded = signin("sec.signin.ended")
+            for (const userId of [signinOpen, signinWrong]) {
+                updateAccount({ userId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null, terminateDate: null })
+            }
+            updateAccount({ userId: signinClosed, disabled: "Y", successiveFailedLogins: 0, disabledDateTime: null })
+            updateAccount({
+                userId: signinEnded, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null,
+                terminateDate: new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - 24 * 60 * 60 * 1000),
+            })
+            ensureLoginKey(signinOpen, SIGNIN_KEY_HASHES.expired, -1)
+            ensureLoginKey(signinClosed, SIGNIN_KEY_HASHES.closed)
+            ensureLoginKey(signinEnded, SIGNIN_KEY_HASHES.ended)
             const mfaId = ensureUser({ username: "sec.mfa.totp", password: "SecMfaTotp1!!", group: "SEC_NONE_GROUP" })
             ensureMfa(mfaId)
             // the code proof (6.6.3) uses one code and locks the account with wrong ones: both codes come back and the
