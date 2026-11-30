@@ -126,7 +126,7 @@ Desktop.ini
 # outputs and what the Tauri CLI writes on each build). Its Cargo.lock is committed, as the client glue's is
 # (./moq update-app-locks; plans/archive/Security-Review.md SEC-CLI-104).
 /crates/moqui-mobile/gen/schemas/
-# Local screenshots used during UI review; keep evidence outside repository history.
+# UI review evidence while a review runs; it is kept in mr-moqui-info, ui-review/.
 /plans/ui-refinement-evidence/
 # The security review's working record (plans/archive/Security-Review.md); it is kept in mr-moqui-info, security-review/.
 /plans/security-review-evidence/

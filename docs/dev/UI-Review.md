@@ -237,7 +237,7 @@ that can be resumed; unsupported platform metrics say Unavailable; errors retain
 recovery action. Preserve routes and preference/service contracts while refining these surfaces.
 
 
-Review screenshots remain local under the ignored `plans/ui-refinement-evidence/` directory. Record evidence filenames and observations in the active review document, but do not commit the image directory.
+Review screenshots and receipts are not committed here. While a review runs, keep them in the ignored `plans/ui-refinement-evidence/`; afterwards a run's evidence goes to mr-moqui-info as `ui-review/<date>-<what>/` (its [README](https://github.com/moqui/mr-moqui-info/blob/master/README.md) says what may go there and how to link it). Record evidence filenames and observations in the active review document.
 
 Further patterns established during the review:
 

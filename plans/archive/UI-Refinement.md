@@ -150,8 +150,8 @@ and activities actually observed. The reusable guide is [UI-Review.md](../../doc
 | Communication | Mail/draft/settings recovery, local two-user chat, threads, forwarding, membership, attachment and keyboard flows; call/history controls | Live encrypted-room/device recovery, Chat TUI, successful real-media/provider workflows and remaining settings |
 | Integration | Representative cross-app retests during shared changes | Final complete inventory and cross-app integration pass |
 
-The local commit sequence is below; none was pushed. The final batch is this commit. Screenshot files remain
-available only in ignored `plans/ui-refinement-evidence/`; no images from that directory are tracked.
+The local commit sequence is below; none was pushed. The final batch is this commit. Screenshot files are
+not tracked here; the review's evidence is in mr-moqui-info, [ui-review/](https://github.com/moqui/mr-moqui-info/tree/master/ui-review).
 
 | Commit | Batch |
 |---|---|
@@ -416,7 +416,7 @@ The first framework gate identified expected generated-render/golden updates and
 chat assertion; the script harness also inherited MOQUI_RUNTIME and failed its own path expectation. Regenerate
 only affected artifacts, inspect their diffs, and rerun the gate without that inherited override.
 
-Selected inspected screenshots were kept in the ignored `plans/ui-refinement-evidence/` directory of the machine the review ran on (no longer present), including
+Selected inspected screenshots were kept in a local evidence directory of the machine the review ran on (no longer present), including
 same-size before/after Find Options and Saved Finds. No wave is closed yet. The complete inventory below is a work
 ledger, not a coverage claim.
 
