@@ -292,6 +292,78 @@ pub(crate) fn client() -> Result<&'static reqwest::blocking::Client, String> {
         .map_err(Clone::clone)
 }
 
+/// The text of a request that got no answer from `host`: what went wrong in plain words, then the innermost cause.
+/// reqwest's own text is only "error sending request"; the cause (no DNS answer, no route, refused, cut, TLS, time)
+/// is in its source chain. The words stay clear of the ones a page reads as a video it may not play.
+pub(crate) fn send_error(err: &reqwest::Error, host: &str) -> String {
+    let mut causes: Vec<String> = Vec::new();
+    let mut kind = None;
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            kind = kind.or(Some(io.kind()));
+        }
+        let text = cause.to_string();
+        if !text.is_empty() && !causes.contains(&text) {
+            causes.push(text);
+        }
+        source = cause.source();
+    }
+    send_error_text(err.is_timeout(), err.is_connect(), &causes, kind, host)
+}
+
+/// [`send_error`] from its parts: `causes` outer first, `kind` the first I/O error's kind.
+pub(crate) fn send_error_text(
+    timeout: bool,
+    connect: bool,
+    causes: &[String],
+    kind: Option<std::io::ErrorKind>,
+    host: &str,
+) -> String {
+    use std::io::ErrorKind;
+    let all = causes.join(": ").to_ascii_lowercase();
+    let what = if timeout || kind == Some(ErrorKind::TimedOut) {
+        format!("No answer from {host} in time")
+    } else if all.contains("internal address") || all.contains("link-local address") {
+        format!("The DNS answer for {host} is a local address (a VPN or DNS filter may block it)")
+    } else if all.contains("dns error")
+        || all.contains("lookup")
+        || all.contains("resolve")
+        || all.contains("name or service")
+    {
+        format!("No DNS answer for {host} (offline, or the DNS server did not answer)")
+    } else if kind == Some(ErrorKind::ConnectionRefused) {
+        format!("{host} refused the connection")
+    } else if matches!(
+        kind,
+        Some(
+            ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+        )
+    ) || all.contains("connection closed")
+    {
+        format!("The connection to {host} was cut (the network changed?)")
+    } else if matches!(
+        kind,
+        Some(ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::NetworkDown)
+    ) || all.contains("unreachable")
+    {
+        format!("No route to {host} (offline, or the VPN is reconnecting)")
+    } else if all.contains("certificate") || all.contains("tls") || all.contains("handshake") {
+        format!("The secure connection to {host} failed")
+    } else if connect {
+        format!("No connection to {host}")
+    } else {
+        format!("The request to {host} failed")
+    };
+    match causes.last() {
+        Some(cause) => format!("{what} ({cause})"),
+        None => what,
+    }
+}
+
 /// The request, with its checks: see the module's text; `hosts` is the account's list. Blocking: the command runs it
 /// off the main thread.
 pub(crate) fn request(
@@ -331,7 +403,8 @@ pub(crate) fn request(
         if let Some(body) = &body {
             builder = builder.body(body.clone());
         }
-        let response = builder.send().map_err(|err| err.without_url().to_string())?;
+        let host = url.host_str().unwrap_or_default().to_string();
+        let response = builder.send().map_err(|err| send_error(&err, &host))?;
         let status = response.status();
         if status.is_redirection() {
             if let Some(location) = response.headers().get(reqwest::header::LOCATION) {

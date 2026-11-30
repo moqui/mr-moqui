@@ -307,7 +307,7 @@ fn relay_fetch(mut url: Url, allowed: &[String], range: Range) -> Result<Respons
             .header("range", range.header())
             .timeout(crate::web::time_left(deadline, Instant::now())?)
             .send()
-            .map_err(|err| err.without_url().to_string())?;
+            .map_err(|err| crate::web::send_error(&err, url.host_str().unwrap_or_default()))?;
         let status = response.status();
         if status.is_redirection() {
             let location = response
