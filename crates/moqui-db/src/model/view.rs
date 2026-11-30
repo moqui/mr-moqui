@@ -129,6 +129,12 @@ pub struct FieldAlias {
     pub encrypt: bool,
     /// The member field's `index="blind"`, once the view is completed.
     pub blind_index: bool,
+    /// For an alias of a field found by value ([`Self::blind_index`]), the alias of this view that reads its blind
+    /// index column (plans/Sealed-Secrets.md §3.2), which completion adds when the view declares none. Set when the
+    /// view is completed.
+    pub blind_index_alias: Option<String>,
+    /// Whether the alias reads a blind index column itself (`<field>Bidx`): a find compares it and never answers it.
+    pub is_blind_index: bool,
     /// For an encrypted column alias, the aliases of this view that hold its member entity's primary key, in that
     /// entity's definition order: a `v2` value is bound to it (plans/Sealed-Secrets.md §3.2). Found among the aliases of
     /// the member itself or of a field it is joined on; empty when the view has none, and then such a value does not
@@ -412,6 +418,7 @@ impl EntityModel {
         self.resolve_members(view)?;
         self.expand_alias_alls(view)?;
         self.derive_aliases(view)?;
+        self.add_blind_index_aliases(view);
         self.find_encrypt_keys(view);
         if view.group.is_none() {
             if let Some(first) = view.member_entities.first() {
@@ -556,6 +563,7 @@ impl EntityModel {
                 alias.is_pk = source.is_pk;
                 alias.encrypt = source.encrypt;
                 alias.blind_index = source.blind_index;
+                alias.is_blind_index = source.is_blind_index;
                 alias.ai_opt_out = source.ai_opt_out;
                 alias.enable_localization = source.enable_localization;
                 alias.member_entity = Some(member.full_name.clone());
@@ -572,6 +580,59 @@ impl EntityModel {
 }
 
 impl EntityModel {
+    /// [`FieldAlias::blind_index_alias`] of each alias of a field found by value: the alias that reads the member's
+    /// blind index column, one an `alias-all` made or one added here (`<alias>Bidx`). A name another alias already has
+    /// leaves the field with none, so a find cannot compare it.
+    fn add_blind_index_aliases(&self, view: &mut EntityDefinition) {
+        let java_type = self
+            .dictionary_type("text-medium")
+            .map(|entry| entry.java_type.clone())
+            .unwrap_or_default();
+        let mut added: Vec<FieldAlias> = Vec::new();
+        let mut found: Vec<(usize, String)> = Vec::new();
+        for (index, alias) in view.aliases.iter().enumerate() {
+            if !alias.blind_index || alias.expr != AliasExpr::Column || alias.function.is_some() {
+                continue;
+            }
+            let entity_alias = alias.entity_alias.clone().unwrap_or_default();
+            let column = super::blind_index_name(alias.field_name());
+            let reads_it = |other: &FieldAlias| {
+                other.expr == AliasExpr::Column
+                    && other.function.is_none()
+                    && other.entity_alias.as_deref() == Some(entity_alias.as_str())
+                    && other.field_name() == column
+            };
+            if let Some(existing) = view.aliases.iter().chain(added.iter()).find(|other| reads_it(other)) {
+                found.push((index, existing.name.clone()));
+                continue;
+            }
+            let name = super::blind_index_name(&alias.name);
+            if view.aliases.iter().chain(added.iter()).any(|other| other.name == name)
+                || view.pq_aliases.iter().any(|other| other.name == name)
+            {
+                tracing::warn!(
+                    "view {} has an alias {name}, the name of the blind index of {}: a find cannot compare it",
+                    view.full_name,
+                    alias.name
+                );
+                continue;
+            }
+            let mut index_alias =
+                FieldAlias::column(name.clone(), entity_alias, (name != column).then(|| column.clone()));
+            index_alias.field_type = Some("text-medium".to_string());
+            index_alias.java_type.clone_from(&java_type);
+            index_alias.is_blind_index = true;
+            index_alias.member_entity.clone_from(&alias.member_entity);
+            index_alias.default_display = Some(false);
+            added.push(index_alias);
+            found.push((index, name));
+        }
+        view.aliases.extend(added);
+        for (index, name) in found {
+            view.aliases[index].blind_index_alias = Some(name);
+        }
+    }
+
     /// [`FieldAlias::encrypt_key`] of each encrypted column alias of `view`.
     fn find_encrypt_keys(&self, view: &mut EntityDefinition) {
         let mut found: Vec<(usize, Vec<String>)> = Vec::new();
@@ -589,6 +650,12 @@ impl EntityModel {
             };
             // a view member's value is bound to the entity under it, which this view cannot name
             if member.is_view {
+                tracing::warn!(
+                    "view {} alias {} reads an encrypted field through the view {member_name}, so it cannot be \
+                     decrypted: alias the field from its own entity (plans/Sealed-Secrets.md §3.2)",
+                    view.full_name,
+                    alias.name
+                );
                 continue;
             }
             let key: Option<Vec<String>> = member
@@ -596,6 +663,14 @@ impl EntityModel {
                 .into_iter()
                 .map(|pk| self.alias_of_joined(view, entity_alias, pk))
                 .collect();
+            if key.is_none() {
+                tracing::warn!(
+                    "view {} alias {} reads an encrypted field of {member_name} without an alias of its primary key, \
+                     so it cannot be decrypted (plans/Sealed-Secrets.md §3.2)",
+                    view.full_name,
+                    alias.name
+                );
+            }
             found.push((index, key.unwrap_or_default()));
         }
         for (index, key) in found {
@@ -682,6 +757,7 @@ pub(super) struct SourceField {
     pub is_pk: bool,
     pub encrypt: bool,
     pub blind_index: bool,
+    pub is_blind_index: bool,
     pub ai_opt_out: bool,
     pub enable_localization: bool,
 }

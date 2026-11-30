@@ -22,6 +22,8 @@ cbc = { workspace = true }
 csv = { workspace = true }
 des = { workspace = true }
 getrandom = { workspace = true }
+# the blind index of a field found by value (plans/Sealed-Secrets.md §3.2)
+hmac = { workspace = true }
 indexmap = { workspace = true }
 inventory = { workspace = true }
 jiff = { workspace = true }

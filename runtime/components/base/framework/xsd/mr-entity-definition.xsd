@@ -196,10 +196,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="encrypt" default="false" type="boolean"/>
             <xs:attribute name="index">
                 <xs:annotation><xs:documentation>
-                    blind: an encrypted field that is found by value (equals or in). Until the blind index is built it is
-                    written in Moqui Java's deterministic format so a find by value works; any other encrypted field is
-                    written with a random nonce, and a find that compares it with a value is refused
-                    (plans/Sealed-Secrets.md §3.2).
+                    blind: an encrypted field that is found by value (equals or in). Like any encrypted field it is
+                    written with a random nonce; beside it the entity has a column named for it with Bidx added
+                    (tokenBidx for token), which holds a keyed HMAC of the value that a find compares, and an index
+                    on the field is on that column. Only equals and in find it; a find that compares any other
+                    encrypted field with a value is refused (plans/Sealed-Secrets.md §3.2).
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="blind"/></xs:restriction></xs:simpleType>
             </xs:attribute>

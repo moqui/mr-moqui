@@ -4876,6 +4876,7 @@ dependencies = [
  "des",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
+ "hmac 0.13.0",
  "indexmap",
  "inventory",
  "jiff",

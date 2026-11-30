@@ -99,71 +99,109 @@ fn encrypted(name: &str, blind_index: bool) -> EncryptedField<'_> {
         field: name,
         pk_names: vec!["id"],
         blind_index,
+        index_name: blind_index.then(|| format!("{name}Bidx")),
     }
 }
 
-/// A field found by value (`index="blind"`) is compared with its stored form, which until the blind index is Java's
-/// deterministic one, whatever the operator; another field's condition is left alone.
-#[test]
-fn a_blind_index_field_is_compared_with_its_stored_form() {
-    let config = legacy_config();
-    let sealed = Value::string(crate::entity::crypto::encrypt("v", &config).unwrap());
-    let plain = || Value::string("v");
-    let fields = [encrypted("token", true)];
-    let context = ConditionSeal {
+fn seal_context<'a>(facade: &'a EntityFacade, fields: &'a [EncryptedField<'a>]) -> ConditionSeal<'a> {
+    ConditionSeal {
+        facade,
         entity: "test.Entity",
-        fields: &fields,
-        config: Some(&config),
-    };
-    let condition = Condition::and(vec![
-        Condition::Equals("token".into(), plain()),
-        Condition::In("token".into(), vec![plain()]),
-        Condition::IgnoreCase(Box::new(Condition::Equals("token".into(), plain()))),
-        Condition::Equals("other".into(), plain()),
-    ]);
-    let Condition::And(list) = context.apply(condition).unwrap() else {
-        panic!("an and");
-    };
-    assert_eq!(list[0], Condition::Equals("token".into(), sealed.clone()));
-    assert_eq!(list[1], Condition::In("token".into(), vec![sealed.clone()]));
-    assert_eq!(
-        list[2],
-        Condition::IgnoreCase(Box::new(Condition::Equals("token".into(), sealed)))
-    );
-    assert_eq!(list[3], Condition::Equals("other".into(), plain()));
+        fields,
+        keys: std::cell::OnceCell::new(),
+        checks: std::cell::RefCell::new(Vec::new()),
+    }
 }
 
-/// A v2 value's random nonce leaves nothing to compare: a condition that compares another encrypted field with a value
-/// is refused, naming the field, whatever the operator, and a comparison with null is kept (plans/Sealed-Secrets.md
-/// §3.2).
+/// A field found by value (`index="blind"`) is compared through its blind index column under every key version held,
+/// by `equals` and `in`; each such comparison at the top of the condition is kept as a check on the decrypted row; a
+/// condition on another field is left alone (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_blind_index_field_is_compared_through_its_index() {
+    let facade = crate::testing::open();
+    facade.set_crypt(legacy_config(), Vec::new());
+    let keys = facade.field_keys().unwrap().expect("the test facade encrypts");
+    let indexes = |plain: &str| -> Vec<Value> {
+        crate::entity::crypto::blind_indexes(&keys, "test.Entity", "token", plain)
+            .into_iter()
+            .map(Value::string)
+            .collect()
+    };
+    let fields = [encrypted("token", true)];
+    let context = seal_context(&facade, &fields);
+    let condition = Condition::and(vec![
+        Condition::Equals("token".into(), Value::string("v")),
+        Condition::In("token".into(), vec![Value::string("v"), Value::string("w")]),
+        Condition::Equals("other".into(), Value::string("v")),
+    ]);
+    let Condition::And(list) = context.apply(condition, true).unwrap() else {
+        panic!("an and");
+    };
+    assert_eq!(list[0], Condition::In("tokenBidx".into(), indexes("v")));
+    let both: Vec<Value> = indexes("v").into_iter().chain(indexes("w")).collect();
+    assert_eq!(list[1], Condition::In("tokenBidx".into(), both));
+    assert_eq!(list[2], Condition::Equals("other".into(), Value::string("v")));
+    let checks = context.checks.borrow();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[1].values, ["v", "w"]);
+    // under an or, a row may meet the condition without the value, so nothing is checked on it
+    drop(checks);
+    let context = seal_context(&facade, &fields);
+    context
+        .apply(
+            Condition::or(vec![
+                Condition::Equals("token".into(), Value::string("v")),
+                Condition::Equals("other".into(), Value::string("v")),
+            ]),
+            true,
+        )
+        .unwrap();
+    assert!(context.checks.borrow().is_empty());
+}
+
+/// A v2 value's random nonce leaves nothing to compare: a condition that compares an encrypted field with a value is
+/// refused, naming the field, except `equals` and `in` of a field found by value; a comparison with null is kept
+/// (plans/Sealed-Secrets.md §3.2).
 #[test]
 fn a_condition_comparing_an_encrypted_field_with_a_value_is_refused() {
-    let config = legacy_config();
-    let fields = [encrypted("secret", false)];
-    let context = ConditionSeal {
-        entity: "test.Entity",
-        fields: &fields,
-        config: Some(&config),
-    };
-    for condition in [
-        Condition::Equals("secret".into(), Value::string("v")),
-        Condition::Like("secret".into(), Value::string("v%")),
-        Condition::In("secret".into(), vec![Value::string("v")]),
-        Condition::Not(Box::new(Condition::Between(
-            "secret".into(),
-            Value::string("a"),
-            Value::string("b"),
-        ))),
+    let facade = crate::testing::open();
+    facade.set_crypt(legacy_config(), Vec::new());
+    let fields = [encrypted("secret", false), encrypted("token", true)];
+    let context = seal_context(&facade, &fields);
+    for (name, condition) in [
+        ("secret", Condition::Equals("secret".into(), Value::string("v"))),
+        ("secret", Condition::Like("secret".into(), Value::string("v%"))),
+        ("secret", Condition::In("secret".into(), vec![Value::string("v")])),
+        (
+            "secret",
+            Condition::Not(Box::new(Condition::Between(
+                "secret".into(),
+                Value::string("a"),
+                Value::string("b"),
+            ))),
+        ),
+        ("token", Condition::Like("token".into(), Value::string("v%"))),
+        ("token", Condition::NotEquals("token".into(), Value::string("v"))),
+        ("token", Condition::Greater("token".into(), Value::string("v"))),
+        (
+            "token",
+            Condition::IgnoreCase(Box::new(Condition::Equals("token".into(), Value::string("v")))),
+        ),
     ] {
-        let err = context.apply(condition).unwrap_err();
+        let err = context.apply(condition, true).unwrap_err();
         assert!(
             err.message()
-                .contains("field secret of entity test.Entity is encrypted"),
+                .contains(&format!("field {name} of entity test.Entity is encrypted")),
             "{err}"
         );
     }
-    let null = Condition::Equals("secret".into(), Value::Null);
-    assert_eq!(context.apply(null.clone()).unwrap(), null);
+    for kept in [
+        Condition::Equals("secret".into(), Value::Null),
+        Condition::IsNotNull("token".into()),
+        Condition::NotEquals("token".into(), Value::Null),
+    ] {
+        assert_eq!(context.apply(kept.clone(), true).unwrap(), kept);
+    }
 }
 
 #[test]
@@ -345,4 +383,135 @@ fn a_ciphertext_swapped_into_another_row_does_not_open() {
         read.get("secretText").and_then(Value::as_str),
         Some(super::DECRYPT_FAILED)
     );
+}
+
+fn put_token(facade: &EntityFacade, id: &str, token: Option<&str>) {
+    let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+    held.set("fooId", Value::string(id));
+    held.set("lookupToken", token.map_or(Value::Null, Value::string));
+    held.update(facade).unwrap();
+}
+
+fn stored_token(facade: &EntityFacade, id: &str) -> (Option<String>, Option<String>) {
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    let rows = crate::entity::exec::query_tx(
+        &tx,
+        "SELECT \"lookup_token\", \"lookup_token_bidx\" FROM \"test_secret\" WHERE \"foo_id\" = ?",
+        &[Value::string(id)],
+    )
+    .unwrap();
+    let text = |index: usize| rows[0].columns[index].1.as_str().map(str::to_string);
+    (text(0), text(1))
+}
+
+fn by_token(facade: &EntityFacade, entity: &str, token: &str) -> Vec<String> {
+    facade
+        .find(entity)
+        .unwrap()
+        .eq("lookupToken", Value::string(token))
+        .use_cache(false)
+        .list()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert!(row.get("lookupTokenBidx").is_none(), "a read answers no blind index");
+            row.get("fooId").and_then(Value::as_str).unwrap_or_default().to_string()
+        })
+        .collect()
+}
+
+/// A field found by value is stored as `v2` with its blind index beside it; a find by equals or in finds it through the
+/// index, on the entity and through a view; the row read holds no index; a null clears it (§4 S1, plans/Sealed-Secrets.md
+/// §3.2 Blind index).
+#[test]
+fn a_field_found_by_value_is_v2_and_found_through_its_blind_index() {
+    let facade = secret_facade();
+    put_token(&facade, "F1", Some("tok-1"));
+    put_token(&facade, "F2", Some("tok-2"));
+    let (stored, index) = stored_token(&facade, "F1");
+    assert!(
+        stored.as_deref().is_some_and(|text| text.starts_with("v2:")),
+        "{stored:?}"
+    );
+    let index = index.expect("a blind index is written");
+    assert!(!index.contains("tok-1"));
+    assert_eq!(by_token(&facade, "moqui.test.TestSecret", "tok-1"), ["F1"]);
+    assert_eq!(by_token(&facade, "moqui.test.FooAndSecret", "tok-2"), ["F2"]);
+    assert!(by_token(&facade, "moqui.test.TestSecret", "tok-3").is_empty());
+    let both = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .condition(moqui_db::sql::Condition::In(
+            "lookupToken".into(),
+            vec![Value::string("tok-1"), Value::string("tok-2")],
+        ))
+        .count()
+        .unwrap();
+    assert_eq!(both, 2);
+    // a caller cannot set the index: it is the facade's
+    let mut forged = facade.make_value("moqui.test.TestSecret").unwrap();
+    forged.set("fooId", Value::string("F2"));
+    forged.set("lookupTokenBidx", Value::string(index.clone()));
+    forged.update(&facade).unwrap();
+    assert_eq!(by_token(&facade, "moqui.test.TestSecret", "tok-1"), ["F1"]);
+    put_token(&facade, "F1", None);
+    assert_eq!(stored_token(&facade, "F1"), (None, None));
+    assert!(by_token(&facade, "moqui.test.TestSecret", "tok-1").is_empty());
+}
+
+/// A writer of the database who copies one row's blind index into another does not make a find by value answer that
+/// row: the find decrypts each row the index found and leaves out one whose value is not the one asked for (§3.2).
+#[test]
+fn a_blind_index_copied_into_another_row_does_not_find_it() {
+    let facade = secret_facade();
+    put_token(&facade, "F1", Some("tok-1"));
+    put_token(&facade, "F2", Some("tok-2"));
+    let (_, index) = stored_token(&facade, "F1");
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    crate::entity::exec::execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"lookup_token_bidx\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string(index.unwrap()), Value::string("F2")],
+    )
+    .unwrap();
+    assert_eq!(by_token(&facade, "moqui.test.TestSecret", "tok-1"), ["F1"]);
+    let mut iter = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("lookupToken", Value::string("tok-1"))
+        .iterator()
+        .unwrap();
+    let mut ids = Vec::new();
+    while let Some(row) = iter.next_value().unwrap() {
+        ids.push(row.get("fooId").and_then(Value::as_str).unwrap_or_default().to_string());
+    }
+    iter.close().unwrap();
+    assert_eq!(ids, ["F1"]);
+}
+
+/// A find cannot match a pattern on, take a range of, or order by an encrypted field: each is refused, naming it (§3.2).
+#[test]
+fn a_pattern_range_or_order_on_an_encrypted_field_is_refused() {
+    let facade = secret_facade();
+    let like = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .condition(moqui_db::sql::Condition::Like(
+            "lookupToken".into(),
+            Value::string("tok%"),
+        ))
+        .list()
+        .unwrap_err();
+    assert!(
+        like.message()
+            .contains("field lookupToken of entity moqui.test.TestSecret is encrypted"),
+        "{like}"
+    );
+    let order = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .order_by("secretText", false)
+        .list()
+        .unwrap_err();
+    assert!(order.message().contains("cannot order by it"), "{order}");
 }

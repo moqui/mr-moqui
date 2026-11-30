@@ -293,7 +293,8 @@ fn defaults_apply_only_without_input_and_order_and_paging_are_read() {
 /// A request's input takes no condition or order on a password field: the row count of `currentPassword_op=begins`
 /// read the stored hash a prefix at a time (plans/archive/Security-Review-Medium.md SEC-DAT-01). An encrypted field takes no
 /// order, no pattern, and on a generic find (its entity named by the request) no condition at all, where an `equals`
-/// confirmed a guessed secret; a screen's own find keeps its `equals`. A skip-fields field takes no order either
+/// confirmed a guessed secret; a screen's own find keeps an `equals` only of a field found by value (its blind index,
+/// plans/Sealed-Secrets.md §3.2), and none of another encrypted field. A skip-fields field takes no order either
 /// (SEC-AI-08). The caller's defaults still may name any field.
 #[test]
 fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
@@ -331,7 +332,11 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
         .unwrap();
     assert!(conditions(&generic).is_empty());
     let screen = sync().search_form_map(&guess, &BTreeMap::new(), "", "", false).unwrap();
-    assert_eq!(conditions(&screen).len(), 1, "a screen's own find keeps an equals");
+    assert!(
+        conditions(&screen).is_empty(),
+        "an encrypted field with no blind index takes no condition from a search, a screen's own find's too \
+         (plans/Sealed-Secrets.md §3.2)"
+    );
     assert!(
         !screen.context.contains_key("orderByField"),
         "no order by an encrypted field"

@@ -418,6 +418,42 @@ fn field_subkey(data_key: &Key32, ad: &FieldAd<'_>) -> Key32 {
     hkdf_sha256(data_key.as_bytes(), V2_DOMAIN, label.as_bytes())
 }
 
+/// The blind index of `plain` in the field `entity`.`field` under the active key version (plans/Sealed-Secrets.md
+/// §3.2, Blind index): `<keyId>:` and a base64url HMAC-SHA256, the field's own column holds it.
+#[must_use]
+pub fn blind_index(keys: &FieldKeys, entity: &str, field: &str, plain: &str) -> String {
+    let (id, data_key) = (&keys.active.0, &keys.active.1);
+    blind_index_under(id, data_key, entity, field, plain)
+}
+
+/// The blind index of `plain` under every key version held, the active one first: a find by value compares the
+/// column with each, so a row written under a version a rewrap has not moved yet is still found.
+#[must_use]
+pub fn blind_indexes(keys: &FieldKeys, entity: &str, field: &str, plain: &str) -> Vec<String> {
+    std::iter::once(&keys.active)
+        .chain(keys.others.iter())
+        .map(|(id, data_key)| blind_index_under(id, data_key, entity, field, plain))
+        .collect()
+}
+
+/// The key of a field's blind index under one data key version: HKDF with the label `field-index:<entity>.<field>`,
+/// apart from the key its values are encrypted under, and from every other field's.
+fn blind_index_under(id: &str, data_key: &Key32, entity: &str, field: &str, plain: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let label = format!("field-index:{entity}.{field}");
+    let index_key = hkdf_sha256(data_key.as_bytes(), V2_DOMAIN, label.as_bytes());
+    let Ok(mut mac) = <Hmac<Sha256> as KeyInit>::new_from_slice(index_key.as_bytes()) else {
+        unreachable!("HMAC takes a key of any length")
+    };
+    mac.update(&aead::associated_data(&[
+        b"moqui-field-index v1",
+        entity.as_bytes(),
+        field.as_bytes(),
+        plain.as_bytes(),
+    ]));
+    format!("{id}:{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+}
+
 /// Whether `stored` is in the `v2` format.
 #[must_use]
 pub fn is_v2(stored: &str) -> bool {
