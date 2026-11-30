@@ -670,6 +670,8 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, purpose: &str) -> Re
     changed();
     if purpose == FIELD {
         facade.clear_field_keys();
+        // the database under the seal was replaced or lost its keys: its rows may hold old-format values again
+        keeper.clear_v2_only()?;
     }
     Ok(key_id(purpose, generation))
 }

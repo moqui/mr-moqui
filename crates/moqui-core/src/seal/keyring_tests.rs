@@ -250,6 +250,7 @@ fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
     let facade = crate::testing::open();
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "R1", "under the lost key");
+    keeper.mark_v2_only("moqui.test.TestSecret").unwrap();
     for row in field_rows(&facade).iter() {
         row.clone().delete(&facade).unwrap();
     }
@@ -264,6 +265,8 @@ fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
         .contains("holds encrypted values"));
 
     assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.2");
+    // the database under the seal changed: its marks go, so a rewrap may move old-format values again
+    assert!(!keeper.is_v2_only("moqui.test.TestSecret"));
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
     assert_eq!(
         keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),

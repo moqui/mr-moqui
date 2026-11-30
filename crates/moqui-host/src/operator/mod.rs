@@ -54,8 +54,19 @@ mod server {
     static WATCHES: LazyLock<Mutex<Vec<(PathBuf, SealWatch)>>> = LazyLock::new(Mutex::default);
 
     /// Run the operator gate in this process's server boots: the `moqui` binary's server, and a test of the sealed start.
+    /// It also has `moqui operator rotate field` start the rewrap job once the new version is active (§3.11): only
+    /// in the server's process, so a test's rotation never starts a rewrap on another test's database.
     pub fn require_gate() {
         GATE.store(true, Ordering::SeqCst);
+        moqui_core::seal::keyring::set_rewrap_starter(Arc::new(
+            |facade: &moqui_core::entity::EntityFacade, purpose: &str| {
+                if purpose != moqui_core::seal::keyring::FIELD {
+                    return Ok(());
+                }
+                moqui_core::seal::v2_only::start_rewrap(facade.clone())
+                    .map_err(|e| Error::new(format!("the rewrap did not start: {e}")))
+            },
+        ));
     }
 
     /// The unseal hook of a server boot, when the gate is on.
