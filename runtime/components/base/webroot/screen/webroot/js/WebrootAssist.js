@@ -99,7 +99,14 @@
             noSkills: "No skills of your own", retire: "Retire", share: "Share for review", shared: "Shared", noLessons: "No lessons",
             deleteLesson: "Delete", textActions: "Assist", rewrite: "Rewrite", shorten: "Shorten", translate: "Translate", grammar: "Fix grammar",
             replace: "Replace", insertBelow: "Insert below", discard: "Discard", proposing: "Assist is writing", textEmpty: "No text to work on",
-            textTooLong: "At most {n} characters", learned: "learned" },
+            textTooLong: "At most {n} characters", learned: "learned",
+            settings: "Settings…", settingsTitle: "Assist settings",
+            settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. MCP, A2A and chat agents keep your full access.",
+            settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
+            settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
+            settingsLocked: "Locked", settingsDeny: "Denied: read-only", settingsMembers: "Members", settingsPattern: "pattern",
+            settingsFrom: "From", settingsEmpty: "Nothing here", settingsFailed: "The change was not saved",
+            settingsCanvasExternal: "Canvases may show other sites' content", settingsAppliesTo: "Applies to" },
 
         // ---- ids and names (test/client/WebrootAssist.spec.js) ----
 
@@ -1428,6 +1435,57 @@
             if (op === "forget") return { op, memoryId: String(i.memoryId) };
             if (op === "lessonDelete") return { op, lessonId: String(i.lessonId) };
             return null;
+        },
+
+        // ---- Assist settings: what the user turns off for agents (GET and POST settings) ----
+
+        // the dialog's lists, each with the kind POST settings takes and the field of a row's id
+        SETTINGS_LISTS: { tools: { kind: "tool", id: "name" }, permissions: { kind: "permission", id: "id" }, authorizations: { kind: "authz", id: "artifactGroupId" } },
+        settingsId(list, row) { const of = assist.SETTINGS_LISTS[list]; return of && row ? String(row[of.id] || "") : ""; },
+        // a row the user may turn on or off: not locked (AgentUse) and not a deny
+        settingsEditable(row) { return !!row && !row.locked && !row.deny; },
+        // the rows whose id, description, groups, classification or bundle have every word of text, in their order
+        settingsFilter(list, rows, text) {
+            const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+            if (!words.length) return (rows || []).slice();
+            return (rows || []).filter((row) => {
+                const groups = (row.groups || []).map((group) => group.userGroupId + " " + (group.description || "")).join(" ");
+                const hay = [assist.settingsId(list, row), row.description, row.classification, row.kind, groups,
+                    row.bundle ? row.bundle.description + " " + row.bundle.appName : ""].join(" ").toLowerCase();
+                return words.every((word) => hay.indexOf(word) >= 0);
+            });
+        },
+        settingsCounts(rows) {
+            const on = (rows || []).filter((row) => row.on !== false).length;
+            return { on, off: (rows || []).length - on };
+        },
+        // POST settings: one id or several (bulk), on or off
+        settingsParams(list, ids, on, agentId) {
+            const of = assist.SETTINGS_LISTS[list];
+            if (!of || !ids || !ids.length) return null;
+            const params = { kind: of.kind, on: on ? "true" : "false" };
+            if (ids.length === 1) params.id = String(ids[0]); else params.ids = ids.map(String);
+            if (agentId) params.agentId = String(agentId);
+            return params;
+        },
+        // the ids of the editable rows of rows that are not as wanted: what Turn all on (or off) changes
+        settingsBulkIds(list, rows, on) {
+            return (rows || []).filter((row) => assist.settingsEditable(row) && (row.on !== false) !== !!on).map((row) => assist.settingsId(list, row));
+        },
+        // set rows on or off at once (the optimistic change): the rows' values before, to put back on an error
+        settingsMark(data, list, ids, on) {
+            const before = {};
+            ((data && data[list]) || []).forEach((row) => {
+                const id = assist.settingsId(list, row);
+                if (ids.indexOf(id) >= 0) { before[id] = row.on; row.on = !!on; }
+            });
+            return before;
+        },
+        settingsRestore(data, list, before) {
+            ((data && data[list]) || []).forEach((row) => {
+                const id = assist.settingsId(list, row);
+                if (Object.prototype.hasOwnProperty.call(before, id)) row.on = before[id];
+            });
         }
     };
     // The canvas dialects (plan 4.10): each registers its component when its script loads (js/WebrootAssistCanvas.js
@@ -1477,6 +1535,8 @@
         // skill editor, and the features a call the server does not have (501, 404) turned off
         attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
+        // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
+        settings: { open: false, tab: "tools", loading: false, error: "", data: null, filter: { tools: "", permissions: "", authorizations: "" } },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
 
@@ -2705,6 +2765,50 @@
         },
         // the gate: create on or off, for always (the preference) or for this conversation (null clears its override)
         setMemory(create, scope) { return assist.memoryCall(assist.memorySettingParams(create, scope, S().convo.conversationId)); },
+        // the Settings dialog (GET settings for the conversation's agent); a server without it takes the item away
+        openSettings() {
+            S().settings.open = true;
+            S().settings.error = "";
+            return assist.loadSettings();
+        },
+        loadSettings() {
+            const settings = S().settings;
+            settings.loading = true;
+            return assist.call("settings", { agentId: S().convo.agentId || S().agentId }).then((json) => {
+                settings.loading = false;
+                settings.data = json;
+                return json;
+            }, (err) => {
+                settings.loading = false;
+                if (assist.turnOff("settings", err)) settings.open = false; else settings.error = err.errors;
+                return null;
+            });
+        },
+        // turn rows of a list on or off: shown at once, posted, and put back with the reason when the server refuses
+        setSettings(list, ids, on) {
+            const settings = S().settings;
+            const params = assist.settingsParams(list, ids, on, settings.data && settings.data.agentId);
+            if (!params || !settings.data) return Promise.resolve(false);
+            const before = assist.settingsMark(settings.data, list, ids, on);
+            settings.error = "";
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
+                settings.data = json;
+                return true;
+            }, (err) => {
+                assist.settingsRestore(settings.data, list, before);
+                settings.error = assist.labels.settingsFailed + (err.errors ? ": " + err.errors : "");
+                return false;
+            }));
+        },
+        // the General tab: memory (the user's preference) and other sites in canvases (ASSIST_CANVAS_EXTERNAL)
+        setCanvasExternal(on) {
+            const boot = S().bootstrap;
+            if (boot && boot.features) boot.features.canvasExternal = !!on;
+            const general = S().settings.data && S().settings.data.general;
+            if (general) general.canvasExternal = !!on;
+            const vm = assist.vm;
+            if (vm && vm.setPreference && vm.userId) vm.setPreference("ASSIST_CANVAS_EXTERNAL", on ? "true" : "false");
+        },
         memoryOp(op, input) {
             const params = assist.memoryParams(op, input);
             if (!params) return Promise.resolve(false);
@@ -2903,6 +3007,7 @@
             setRemember(on) { assist.setMemory(on, "always"); },
             followHere() { assist.followHere(); },
             toggleFollow(on) { assist.setFollowOn(on); },
+            openSettings() { assist.openSettings(); },
             // the header's Close: the drawer closes; floated, it is the float's Close (back to the drawer, shut)
             close() { assist.close(); },
             undock() { assist.undock(false); },
@@ -2979,6 +3084,7 @@
                             '<q-item v-if="memoryOn" clickable v-close-popup id="m-assist-memory" :active="s.pane === \'memory\'" @click="pane(\'memory\')"><q-item-section>{{labels.memory}}</q-item-section></q-item>' +
                             '<q-item v-if="skillsOn" clickable v-close-popup id="m-assist-skills" :active="s.pane === \'skills\'" @click="pane(\'skills\')"><q-item-section>{{labels.mySkills}}</q-item-section></q-item>' +
                             '<q-item v-if="constitutionOn" clickable v-close-popup id="m-assist-constitution-item" :active="s.pane === \'constitution\'" @click="pane(\'constitution\')"><q-item-section>{{labels.constitution}}</q-item-section></q-item>' +
+                            '<q-item v-if="!s.off.settings" clickable v-close-popup id="m-assist-settings-item" @click="openSettings"><q-item-section>{{labels.settings}}</q-item-section></q-item>' +
                         '</q-list></q-menu></q-btn>' +
                         '<q-btn v-if="canFloat && !floated" flat round dense icon="sym_o_picture_in_picture_alt" id="m-assist-undock" :aria-label="labels.undock" @click="undock">' +
                             '<q-tooltip>{{labels.undock}}</q-tooltip></q-btn>' +
@@ -3015,6 +3121,7 @@
                         '<m-assist-composer></m-assist-composer>' +
                     '</template>' +
                     '<m-reference-dialog v-if="constitutionDialog" :dialog="constitutionDialog"></m-reference-dialog>' +
+                    '<m-assist-settings v-if="s.settings.open"></m-assist-settings>' +
                     '<div class="m-assist-announce" aria-live="polite" role="status">{{s.announce}}</div>' +
                 '</div>'
     };
@@ -3779,6 +3886,121 @@
                     '</q-item>' +
                 '</q-list>' +
             '</div>'
+    };
+
+    // Settings: what the user turns off for agents (GET and POST settings; docs/ai/Assist.md). General has the memory gate and
+    // other sites in canvases; Tools, Permissions and Authorizations each a filter, its count and Turn all on or off for the
+    // rows the filter shows, and a toggle a row. A locked row (AgentUse) and a deny are read-only; an authorization shows its
+    // members. A change shows at once and goes back with the reason when the server refuses it.
+    components["m-assist-settings"] = {
+        name: "mAssistSettings",
+        data() { return { expanded: {} }; },
+        computed: {
+            labels() { return labelsOf(this); },
+            st() { return st().settings; },
+            data() { return this.st.data || {}; },
+            narrow() { return this.$q.screen.lt.sm; },
+            busy() { return !!st().busy.settings; },
+            tab: { get() { return this.st.tab; }, set(value) { this.st.tab = value; } },
+            lists() {
+                const labels = this.labels;
+                return [{ name: "tools", label: labels.settingsTools }, { name: "permissions", label: labels.settingsPermissions },
+                    { name: "authorizations", label: labels.settingsAuthorizations }];
+            },
+            isList() { return !!assist.SETTINGS_LISTS[this.tab]; },
+            rows() { return this.isList ? assist.settingsFilter(this.tab, this.data[this.tab] || [], this.st.filter[this.tab]) : []; },
+            counts() { return assist.settingsCounts(this.rows); },
+            countText() { return this.labels.settingsCount.replace("{on}", this.counts.on).replace("{off}", this.counts.off); },
+            memoryOn() { return assist.featureOn("memory"); },
+            memory() { return assist.memoryGate(); },
+            canvasOn() { return assist.featureOn("canvas"); },
+            canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
+            surfaces() { return ((this.data.general && this.data.general.surfaces) || []).join(", "); }
+        },
+        methods: {
+            setOpen(open) { this.st.open = !!open; },
+            close() { this.st.open = false; },
+            offCount(list) { return assist.settingsCounts(this.data[list] || []).off; },
+            id(row) { return assist.settingsId(this.tab, row); },
+            editable(row) { return assist.settingsEditable(row); },
+            toggle(row, on) { if (this.editable(row)) assist.setSettings(this.tab, [this.id(row)], on); },
+            all(on) {
+                const ids = assist.settingsBulkIds(this.tab, this.rows, on);
+                if (ids.length) assist.setSettings(this.tab, ids, on);
+            },
+            setFilter(text) { this.st.filter[this.tab] = text || ""; },
+            expand(row) { const id = this.id(row); this.expanded = Object.assign({}, this.expanded, { [id]: !this.expanded[id] }); },
+            title(row) { return this.tab === "tools" ? row.name : row.description || this.id(row); },
+            caption(row) {
+                if (this.tab === "tools") return [row.kind, row.classification].filter(Boolean).join(" · ") + (row.description ? " — " + row.description : "");
+                const groups = (row.groups || []).map((group) => group.description || group.userGroupId).join(", ");
+                const parts = [this.tab === "permissions" && row.description ? row.id : ""];
+                if (row.bundle && row.bundle.description) parts.push(row.bundle.description);
+                if (groups) parts.push(this.labels.settingsFrom + " " + groups);
+                return parts.filter(Boolean).join(" · ");
+            },
+            setMemory(on) { assist.setMemory(on, "always"); },
+            setCanvasExternal(on) { assist.setCanvasExternal(on); }
+        },
+        template:
+            '<q-dialog :model-value="st.open" @update:model-value="setOpen" :maximized="narrow" id="m-assist-settings" data-assist-self="assist">' +
+                '<q-card class="m-assist-settings column no-wrap" :style="narrow ? \'\' : \'width:960px;max-width:96vw;height:85vh;\'">' +
+                    '<div class="row items-center no-wrap q-px-md q-py-sm"><div class="text-h6">{{labels.settingsTitle}}</div><q-space></q-space>' +
+                        '<q-btn flat round dense icon="sym_o_close" id="m-assist-settings-close" :aria-label="labels.close" @click="close"></q-btn></div>' +
+                    '<div class="q-px-md q-pb-xs text-caption m-muted" id="m-assist-settings-note">{{labels.settingsNote}}</div>' +
+                    '<div v-if="st.error" class="q-px-md q-pb-xs text-caption text-negative m-assist-pre" id="m-assist-settings-error">{{st.error}}</div>' +
+                    '<q-separator></q-separator>' +
+                    '<div class="col no-wrap" :class="narrow ? \'column\' : \'row\'" style="min-height:0;">' +
+                        '<q-tabs v-model="tab" :vertical="!narrow" dense no-caps align="left" active-color="primary" indicator-color="primary" id="m-assist-settings-tabs"' +
+                            ' :class="narrow ? \'\' : \'m-assist-settings-tabs\'" :style="narrow ? \'\' : \'min-width:180px;\'">' +
+                            '<q-tab name="general" id="m-assist-settings-tab-general" :label="labels.settingsGeneral"></q-tab>' +
+                            '<q-tab v-for="list in lists" :key="list.name" :name="list.name" :id="\'m-assist-settings-tab-\' + list.name" :label="list.label">' +
+                                '<q-badge v-if="offCount(list.name)" color="warning" text-color="dark" floating>{{offCount(list.name)}}</q-badge></q-tab>' +
+                        '</q-tabs>' +
+                        '<q-separator :vertical="!narrow"></q-separator>' +
+                        '<div class="col column no-wrap q-pa-sm" style="min-height:0;min-width:0;">' +
+                            '<div v-if="st.loading && !st.data" class="q-pa-md m-muted row items-center"><q-spinner-dots size="18px" class="q-mr-xs"></q-spinner-dots>{{labels.loading}}</div>' +
+                            '<div v-else-if="!isList" class="q-pa-sm" id="m-assist-settings-general">' +
+                                '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
+                                '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
+                                '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +
+                                '<div v-if="surfaces" class="text-caption q-mt-md" id="m-assist-settings-surfaces">{{labels.settingsAppliesTo}}: {{surfaces}}</div>' +
+                            '</div>' +
+                            '<template v-else>' +
+                                '<div class="row items-center no-wrap q-gutter-x-sm q-mb-xs">' +
+                                    '<q-input :model-value="st.filter[tab]" @update:model-value="setFilter" dense outlined clearable class="col" :placeholder="labels.settingsFilter" :aria-label="labels.settingsFilter" for="m-assist-settings-filter">' +
+                                        '<template v-slot:prepend><q-icon name="sym_o_filter_list" size="xs"></q-icon></template></q-input>' +
+                                    '<div class="text-caption m-muted" id="m-assist-settings-count" :data-on="counts.on" :data-off="counts.off">{{countText}}</div>' +
+                                '</div>' +
+                                '<div class="row q-gutter-x-xs q-mb-xs">' +
+                                    '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-settings-all-on" :label="labels.settingsAllOn" :disable="busy || !rows.length" @click="all(true)"></q-btn>' +
+                                    '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-settings-all-off" :label="labels.settingsAllOff" :disable="busy || !rows.length" @click="all(false)"></q-btn>' +
+                                '</div>' +
+                                '<q-list dense separator bordered class="col scroll" id="m-assist-settings-list" :data-list="tab">' +
+                                    '<q-item v-if="!rows.length"><q-item-section class="m-muted">{{labels.settingsEmpty}}</q-item-section></q-item>' +
+                                    '<template v-for="row in rows" :key="id(row)">' +
+                                        '<q-item :data-assist-setting="id(row)" :data-on="row.on !== false ? \'true\' : \'false\'" :data-locked="row.locked ? \'true\' : undefined" :data-deny="row.deny ? \'true\' : undefined">' +
+                                            '<q-item-section side><q-toggle dense :model-value="row.on !== false" :disable="!editable(row)" :aria-label="title(row)" @update:model-value="toggle(row, $event)"></q-toggle></q-item-section>' +
+                                            '<q-item-section><q-item-label lines="1">{{title(row)}}</q-item-label>' +
+                                                '<q-item-label v-if="caption(row)" caption lines="2">{{caption(row)}}</q-item-label>' +
+                                                '<q-item-label v-if="row.why" caption class="text-italic" data-assist-setting-why>' +
+                                                    '<q-icon v-if="row.locked" name="sym_o_lock" size="xs" class="q-mr-xs" :aria-label="labels.settingsLocked"></q-icon>' +
+                                                    '<q-icon v-else-if="row.deny" name="sym_o_block" size="xs" class="q-mr-xs" :aria-label="labels.settingsDeny"></q-icon>{{row.why}}</q-item-label></q-item-section>' +
+                                            '<q-item-section v-if="tab === \'authorizations\' && (row.members || []).length" side>' +
+                                                '<q-btn flat round dense size="sm" :icon="expanded[id(row)] ? \'sym_o_expand_less\' : \'sym_o_expand_more\'" :aria-label="labels.settingsMembers"' +
+                                                    ' :aria-expanded="expanded[id(row)] ? \'true\' : \'false\'" data-assist-action="settings-members" @click="expand(row)"></q-btn></q-item-section>' +
+                                        '</q-item>' +
+                                        '<q-item v-if="expanded[id(row)]" dense class="q-pl-xl" :data-assist-setting-members="id(row)">' +
+                                            '<q-item-section><q-item-label caption>{{labels.settingsMembers}}</q-item-label>' +
+                                                '<q-item-label v-for="(member, at) in row.members" :key="at" caption class="m-assist-pre">{{member.artifactType}} {{member.artifactName}}{{member.pattern ? \' (\' + labels.settingsPattern + \')\' : \'\'}}</q-item-label></q-item-section>' +
+                                        '</q-item>' +
+                                    '</template>' +
+                                '</q-list>' +
+                            '</template>' +
+                        '</div>' +
+                    '</div>' +
+                '</q-card>' +
+            '</q-dialog>'
     };
 
     // My skills: the user's own personal skills; one opens in the skill editor, Retire, and Share for review (a site copy an

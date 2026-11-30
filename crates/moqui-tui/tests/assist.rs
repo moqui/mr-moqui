@@ -472,3 +472,79 @@ fn keys_stop_and_the_servers_errors_on_the_message_line() {
     let text = view.screen_text(180, 50);
     assert!(!text.contains("Assist ·"), "{text}");
 }
+
+/// `GET settings` as the server answers it, with the tool `data` on or off.
+fn settings_answer(data_on: bool) -> Value {
+    json!({"agentId": "assist", "surfaces": ["drawer", "tui"],
+        "general": {"memory": {"preference": true}, "canvasExternal": false, "surfaces": ["drawer", "tui"]},
+        "tools": [{"name": "data", "kind": "builtin", "classification": "read", "description": "Reads data", "on": data_on},
+                  {"name": "screen", "kind": "builtin", "classification": "write", "description": "Works screens", "on": true}],
+        "permissions": [{"id": "AgentUse", "description": "Use agents", "groups": [], "on": true, "locked": true,
+                         "why": "Assist needs it: turning it off would end Assist"},
+                        {"id": "ORDER_VIEW", "description": "View orders", "groups": [{"userGroupId": "SALES", "description": "Sales"}], "on": true}],
+        "authorizations": [{"artifactGroupId": "ORDERS", "description": "Orders app", "groups": [], "members": [], "on": true},
+                           {"artifactGroupId": "SECRET", "description": "Secret app", "groups": [], "members": [], "on": true, "deny": true}],
+        "off": {"tools": if data_on { 0 } else { 1 }, "permissions": 0, "authorizations": 0}})
+}
+
+#[test]
+fn settings_from_the_pane_list_filter_and_turn_off() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    let off = params(&[("kind", "tool"), ("id", "data"), ("on", "false"), ("agentId", "assist")]);
+    link.answer_json("/assist/settings", off.clone(), settings_answer(false));
+    // F10 › Settings reads the lists for the pane's agent and opens on the tools
+    press(&mut view, Key::F(10));
+    assert!(view.screen_text(100, 40).contains("Settings"));
+    press(&mut view, Key::Char('s'));
+    assert_eq!(assist_calls(&link, "settings")[0], params(&[("agentId", "assist")]));
+    let text = view.screen_text(100, 40);
+    for shown in [
+        "Assist settings",
+        "[Tools]",
+        "> [x] data",
+        "[x] screen",
+        "2 on · 0 off",
+        "Space=On/off",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    // Space turns the tool off: posted, and shown as the server has it
+    press(&mut view, Key::Char(' '));
+    assert_eq!(assist_calls(&link, "settings").last().unwrap(), &off);
+    let text = view.screen_text(100, 40);
+    assert!(text.contains("> [ ] data") && text.contains("Tools (1 off)"), "{text}");
+    // the permissions, filtered by what is typed; AgentUse is locked and posts nothing
+    press(&mut view, Key::Tab);
+    typed(&mut view, "order");
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("[Permissions]") && text.contains("Filter: order_"),
+        "{text}"
+    );
+    assert!(text.contains("ORDER_VIEW") && !text.contains("AgentUse"), "{text}");
+    for _ in 0..5 {
+        press(&mut view, Key::Backspace);
+    }
+    let posted = assist_calls(&link, "settings").len();
+    press(&mut view, Key::Char(' '));
+    assert_eq!(
+        assist_calls(&link, "settings").len(),
+        posted,
+        "a locked row posts nothing"
+    );
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("> [=] AgentUse") && text.contains("Assist needs it"),
+        "{text}"
+    );
+    // a deny is read-only too
+    press(&mut view, Key::Tab);
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("[=] Secret app") && text.contains("[x] Orders app"),
+        "{text}"
+    );
+    press(&mut view, Key::Escape);
+    assert!(!view.screen_text(100, 40).contains("Assist settings"));
+}

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
+use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, is_paused, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
 use crate::edit::{self, Edited, Limits};
@@ -273,7 +274,7 @@ impl Session {
         self.open = Some(url);
     }
 
-    /// F10 in the pane: New, History, Tasks, Agent and Follow.
+    /// F10 in the pane: New, History, Tasks, Agent, Follow and Settings.
     fn assist_menu(&mut self) {
         let follow = if self.assist.follow_off {
             "Follow: off (turn on)"
@@ -286,6 +287,7 @@ impl Session {
             ("Tasks", Act::Tasks),
             ("Agent", Act::Agent),
             (follow, Act::Follow),
+            ("Settings", Act::Settings),
         ]
         .into_iter()
         .map(|(label, act)| MenuEntry {
@@ -351,6 +353,11 @@ impl Session {
                     "Follow on: the screen follows Assist."
                 };
                 self.set_message(text.to_string(), false);
+            }
+            Act::Settings => {
+                self.overlays
+                    .push(Overlay::AssistSettings(Box::new(Settings::loading())));
+                self.read_settings();
             }
             Act::Open(id) => self.read_conversation(&id),
             Act::Answer {
@@ -442,6 +449,58 @@ impl Session {
         params.insert("approvalId".to_string(), approval_id.to_string());
         params.insert("decision".to_string(), decision.to_string());
         self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
+    }
+
+    /// A key in Assist settings: Space turns the row at on or off (posted at once), Tab and Shift+Tab (or Right and
+    /// Left) go between the lists, Up and Down between the rows, what is typed filters the list, Esc closes.
+    pub(super) fn assist_settings_key(&mut self, mut settings: Settings, press: &KeyPress) {
+        self.overlays.pop();
+        match &press.key {
+            Key::Escape | Key::F(12) => return,
+            Key::Tab | Key::Right => settings.next_tab(true),
+            Key::BackTab | Key::Left => settings.next_tab(false),
+            Key::Up => settings.move_by(-1),
+            Key::Down => settings.move_by(1),
+            Key::PageUp => settings.move_by(-10),
+            Key::PageDown => settings.move_by(10),
+            Key::Backspace => settings.type_filter(None),
+            Key::Char(' ') => match settings.toggle() {
+                Some(("memory", params)) => self.assist_call("memory:settings", "memory", "post", params),
+                Some((call, params)) => self.assist_call("settings:post", call, "post", params),
+                None => self.set_message("This one cannot be turned off.".to_string(), false),
+            },
+            Key::Char(ch) if press.is_plain() && !settings.tab().kind.is_empty() => settings.type_filter(Some(*ch)),
+            _ => {}
+        }
+        self.overlays.push(Overlay::AssistSettings(Box::new(settings)));
+    }
+
+    /// `GET settings` for the agent of the pane's conversation.
+    fn read_settings(&mut self) {
+        let agent = if self.assist.agent_id.is_empty() {
+            self.assist
+                .bootstrap
+                .as_ref()
+                .map(|boot| boot.agent_id.clone())
+                .unwrap_or_default()
+        } else {
+            self.assist.agent_id.clone()
+        };
+        let mut params = BTreeMap::new();
+        if !agent.is_empty() {
+            params.insert("agentId".to_string(), agent);
+        }
+        self.assist_call("settings", "settings", "get", params);
+    }
+
+    /// The settings answered: into the overlay when it is open.
+    fn take_settings(&mut self, value: &Value) {
+        for overlay in self.overlays.iter_mut().rev() {
+            if let Overlay::AssistSettings(settings) = overlay {
+                settings.take(value);
+                return;
+            }
+        }
     }
 
     // ---- the calls ----
@@ -574,6 +633,10 @@ impl Session {
                 } else if lane == "events" {
                     // The poll goes on: one failed read is not the end of the run.
                     self.poll_later();
+                } else if lane == "settings:post" || lane == "memory:settings" {
+                    // the change shown at once goes back as the server has it
+                    self.set_message(format!("Not changed: {error}"), true);
+                    self.read_settings();
                 } else {
                     self.set_message(error, true);
                 }
@@ -659,6 +722,8 @@ impl Session {
                     .collect();
                 self.open_menu("Conversations", items);
             }
+            "settings" => self.take_settings(&value),
+            "memory" if lane == "memory:settings" => self.read_settings(),
             "tasks" => {
                 let items = value
                     .get("waiting")
