@@ -225,6 +225,22 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 Err(Error::new("some purposes were not rotated"))
             }
         }
+        ["ssh-host-key", action] => {
+            let answer = call(&socket, json!({"command": "ssh-host-key", "name": action}))?;
+            for (label, field) in [("Host key", "current"), ("Next host key", "next")] {
+                match answer[field].as_str() {
+                    Some(fingerprint) => println!("{label}: {fingerprint}"),
+                    None if *action == "status" && field == "next" => println!("{label}: none"),
+                    None => {}
+                }
+            }
+            if *action == "next" {
+                println!("Add it to the clients' known_hosts, then switch with `moqui operator ssh-host-key switch`.");
+            } else if *action == "switch" {
+                println!("The SSH listener takes it at its next bind: `moqui operator listener ssh off`, then `on`.");
+            }
+            Ok(())
+        }
         ["keyring-reset", purpose, options @ ..] => {
             let accept = options.contains(&"--accept");
             if options.iter().any(|option| *option != "--accept") {

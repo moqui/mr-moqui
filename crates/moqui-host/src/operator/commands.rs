@@ -274,6 +274,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "surface": moqui_core::surface::report(&factory)}))
         }
         "listener" => listener(keeper, uid, request),
+        "ssh-host-key" => ssh_host_key(keeper, request.name.as_deref().unwrap_or("status").trim()),
         "rotate" => {
             let purpose = request
                 .name
@@ -430,6 +431,69 @@ fn confirm_flag(parameter: &str) -> &'static str {
 }
 
 /// The server this keeper's runtime runs, once it serves: its listeners are what `listeners` and `listener` act on.
+/// The SSH host key being rolled in (§3.11): made by `ssh-host-key next`, shown so clients can trust it before the
+/// switch, and made the host key by `ssh-host-key switch`.
+const SSH_HOST_KEY: &str = "ssh-server@host-key";
+const SSH_HOST_KEY_NEXT: &str = "ssh-server@host-key-next";
+
+/// `moqui operator ssh-host-key status|next|switch` (plans/Sealed-Secrets.md §3.11): an SSH server offers one key of an
+/// algorithm, so a new host key is published first and switched to later. `next` makes the coming key (or keeps the
+/// one made before) and gives its fingerprint, for clients' `known_hosts` and the cluster's peers; `switch` makes it the
+/// host key, taken at the SSH listener's next bind (`listener ssh off` and `on`, or a restart); `status` shows both.
+fn ssh_host_key(keeper: &Keeper, action: &str) -> Result<Value, Error> {
+    let factory = serving(keeper)?;
+    let facade = database(keeper);
+    let current = secrets::get(&factory, SSH_HOST_KEY)?;
+    let next = secrets::stored(&factory, SSH_HOST_KEY_NEXT)?;
+    match action {
+        "status" => Ok(json!({
+            "ok": true,
+            "current": current.as_deref().map(|key| ssh_fingerprint(key)).transpose()?,
+            "next": next.as_deref().map(|key| ssh_fingerprint(key)).transpose()?,
+        })),
+        "next" => {
+            let next = match next {
+                Some(next) => next,
+                None => {
+                    let made = secrets::random_secret()?;
+                    secrets::operator_put(keeper, facade.as_ref(), SSH_HOST_KEY_NEXT, &made, true)?;
+                    tracing::warn!("Operator: a new SSH host key was made, to be switched to later");
+                    made
+                }
+            };
+            Ok(json!({"ok": true, "next": ssh_fingerprint(&next)?}))
+        }
+        "switch" => {
+            let next = next.ok_or_else(|| Error::new("no SSH host key waits: make one with `ssh-host-key next`"))?;
+            let fingerprint = ssh_fingerprint(&next)?;
+            secrets::operator_put(keeper, facade.as_ref(), SSH_HOST_KEY, &next, true)?;
+            secrets::operator_remove(keeper, facade.as_ref(), SSH_HOST_KEY_NEXT)?;
+            tracing::warn!(
+                "Operator: the SSH host key was switched to {fingerprint}; the listener takes it at its next bind"
+            );
+            Ok(json!({"ok": true, "current": fingerprint}))
+        }
+        other => Err(Error::new(format!(
+            "ssh-host-key takes status, next or switch, not {other}"
+        ))),
+    }
+}
+
+/// The SHA-256 fingerprint of an SSH host key as the conf and the store keep it.
+fn ssh_fingerprint(text: &str) -> Result<String, Error> {
+    #[cfg(feature = "ssh")]
+    {
+        crate::ssh::server::host_key(text)
+            .map(|key| key.public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string())
+            .map_err(|err| Error::new(err.message().to_string()))
+    }
+    #[cfg(not(feature = "ssh"))]
+    {
+        let _ = text;
+        Err(Error::new("this server is built without the SSH server"))
+    }
+}
+
 fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
     keeper
         .path()

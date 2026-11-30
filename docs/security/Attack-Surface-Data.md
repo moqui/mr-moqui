@@ -148,7 +148,7 @@ sealed under the SecretValue data key), or memory only.
 | `edge-member-key` (a cluster member's own edge link key) | inner | generated | `seal.json` |
 | `webapp-list/webapp[webroot]/session-config@cookie-key` | both | generated | `SecretValue` |
 | PASS handle, MCP `requestState` (when unset), email view, server grant and bounce tag keys | both | derived from the cookie key (HMAC-SHA256 of a label, `derived_cookie_key`) | memory |
-| `ssh-server@host-key` | both | generated | `SecretValue` |
+| `ssh-server@host-key` | both | generated | `SecretValue`; a coming key is kept as `ssh-server@host-key-next` until `moqui operator ssh-host-key switch` |
 | `terminal@token-key` | inner | generated | `SecretValue` |
 | `git-server@lfs-token-key`, `@lfs-token-key-previous` | inner | generated; previous external | `SecretValue`; with a keyring the `lfs-token` purpose signs, and these verify while its first version does |
 | `acme@account-key` (a seed) and the ACME account key | both | generated; the key derived from the seed | `SecretValue`; memory |

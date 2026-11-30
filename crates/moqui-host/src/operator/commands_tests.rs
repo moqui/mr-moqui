@@ -206,3 +206,32 @@ fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
     assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Rolling the SSH host key is an operator's command, on a serving server; a host key's fingerprint is that of the key
+/// the SSH server would offer for it, so the one `next` shows is the one clients see after the switch.
+#[test]
+fn an_ssh_host_key_roll_needs_the_operator_and_shows_the_offered_fingerprint() {
+    let (keeper, dir) = keeper("ssh-host-key");
+    let own_user = run(
+        &keeper,
+        Access::Status,
+        1000,
+        r#"{"command":"ssh-host-key","name":"next"}"#,
+    );
+    assert!(own_user["error"].as_str().unwrap().contains("only status"));
+    let not_serving = run(&keeper, Access::All, 0, r#"{"command":"ssh-host-key","name":"next"}"#);
+    assert!(not_serving["error"].as_str().unwrap().contains("does not serve"));
+    #[cfg(feature = "ssh")]
+    {
+        let seed = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        let offered = crate::ssh::server::host_key(seed)
+            .unwrap()
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        assert_eq!(ssh_fingerprint(seed).unwrap(), offered);
+        assert!(offered.starts_with("SHA256:"), "{offered}");
+        assert!(ssh_fingerprint("not a key").is_err());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
