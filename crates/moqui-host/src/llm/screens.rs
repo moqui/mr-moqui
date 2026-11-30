@@ -36,7 +36,7 @@ use moqui_llm::screen::{
 };
 use moqui_tui::{
     Agent, AgentAnswer, Choice, LinkError, Messages, PushSink, RawBody, Reply, ScreenLink, ScreenModel, ShellInfo,
-    Subscription, TransitionOutcome,
+    Subscription, TransitionOutcome, Widget,
 };
 use serde_json::{json, Value as Json};
 
@@ -787,9 +787,38 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         path: session.path().to_string(),
         parameters: session.parameters().clone(),
         element: focus["tuiId"].as_str().unwrap_or_default().to_string(),
+        prefilled: prefilled(session, &form),
         form,
         changes,
     }
+}
+
+/// The labels of the form's editable text fields that came with a value: an edit form of a record. An action form
+/// (a button, hidden ids, empty fields to fill) has none.
+fn prefilled(session: &moqui_tui::Session, form: &str) -> Vec<String> {
+    if form.is_empty() {
+        return Vec::new();
+    }
+    let index = session.index();
+    let Some(info) = index.forms.values().find(|info| info.dom_id == form) else {
+        return Vec::new();
+    };
+    info.fields
+        .iter()
+        .filter_map(|id| index.fields.get(id))
+        .filter(|field| match &field.widget {
+            Widget::TextLine { value, disabled, .. } => !*disabled && !value.trim().is_empty(),
+            Widget::TextArea { value, read_only, .. } => !*read_only && !value.trim().is_empty(),
+            _ => false,
+        })
+        .map(|field| {
+            if field.title.is_empty() {
+                field.name.clone()
+            } else {
+                field.title.clone()
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

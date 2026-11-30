@@ -14,12 +14,14 @@
 
 //! The `screen` tool (plans/archive/LLM-A2A-Assist.md 7.3, 7.4, 7.7): the apps as the user, through the run's screen session
 //! ([`crate::screen`]). One call runs its steps in order, `go`, `set`, `find`, `do` and `key`, and a failed step
-//! stops the rest; with none it looks again. The answer is the screen as text, `--- ok` or `--- error <why>` last, with
-//! a `did you mean:` clause for a name that finds no element.
+//! stops the rest; with none it looks again. A filter in one call (`set` and `do` Find) whose set named a field out of
+//! reach before the list's find was open runs again with the find open. The answer is the screen as text, `--- ok` or
+//! `--- error <why>` last, with a `did you mean:` clause for a name that finds no element.
 //!
 //! Every render of the session is fenced and its writes are held. A press that writes becomes an approval
 //! ([`crate::approval`], plan 4.8): the precheck (the agent's policy lets it write, its role group permits the
-//! transition, the user may run it, since the gate holds a write before the transition's own check), the snapshot
+//! transition, the user may run it, since the gate holds a write before the transition's own check, and a press of an
+//! edit form that changed none of its filled fields is said back once instead of proposed), the snapshot
 //! (the changed fields, current against proposed, titled from the tui labels), the `AgentApproval` row bound to the
 //! held request's canonical hash, and a pause. The call resumes with the decision: approved, the screen is rendered
 //! again and compared with the originals (a change meanwhile is a conflict), and the exact request is sent again
@@ -62,7 +64,7 @@ impl Default for ScreenTool {
                 Property::optional("do", "string", "A button, link, list row or menu to press"),
                 Property::optional("key", "string", "Keys (Enter, F10) when no element fits"),
                 Property::optional("elements", "boolean", "Add the list of elements"),
-                Property::optional("rows", "integer", "Rows, 30 default, 100 max"),
+                Property::optional("rows", "integer", "Screen rows, 30 default, 100 max"),
             ]),
             Classification::Read,
         )
@@ -134,6 +136,33 @@ impl AgentTool for ScreenTool {
             Ok(answer) => answer,
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
+        // a filter in one call (`set` its find fields, `do` Find): the set ran before the list's find was open and
+        // named a field out of reach, so the find opens first and the set and the press run again, the description's
+        // steps (do Find, set its fields, do Find)
+        if refused.is_none() && !answer.ok && filters_before_its_find(&command, &answer.text) {
+            let open = ScreenCommand {
+                agent_id: command.agent_id.clone(),
+                run_id: command.run_id.clone(),
+                press: command.press.clone(),
+                rows: command.rows,
+                ..ScreenCommand::default()
+            };
+            let opened = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &open);
+            if let Some(opened) = opened.ok().filter(|opened| opened.ok && opened.held.is_none()) {
+                let again = ScreenCommand {
+                    go: None,
+                    ..command.clone()
+                };
+                let retried = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &again);
+                if let Ok(mut retried) = retried {
+                    let mut events = std::mem::take(&mut answer.follow);
+                    events.extend(opened.follow);
+                    events.append(&mut retried.follow);
+                    retried.follow = events;
+                    answer = retried;
+                }
+            }
+        }
         if let Some(problem) = refused {
             answer.ok = false;
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
@@ -267,6 +296,14 @@ fn held_write(
             )
         }
     }
+    // a press of an edit form that changed none of its filled fields would save the record as it was, and ask the
+    // user to approve nothing: said once, so the agent sets what it means to change; the same press again goes on
+    let caller = ctx
+        .run
+        .map_or_else(|| ctx.user.user_id.clone(), |run| run.run_id.clone());
+    if write.changes.is_empty() && !write.prefilled.is_empty() && first_unchanged_press(&caller, &write.args_hash) {
+        return refused(answer, &unchanged(&transition, &write.prefilled));
+    }
     let request = approval_request(answer, write);
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
@@ -283,6 +320,39 @@ fn held_write(
             }
         }
     }
+}
+
+/// The unchanged presses refused once, as `caller args_hash`: the next one of the same request goes on to its approval.
+static UNCHANGED: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+/// The unchanged presses remembered, the oldest dropped first.
+const UNCHANGED_KEPT: usize = 256;
+
+/// Whether this is the first press of the unchanged request `args_hash` by `caller` (a run, else a user): the first is
+/// remembered, the second forgets it and goes on.
+fn first_unchanged_press(caller: &str, args_hash: &str) -> bool {
+    let key = format!("{caller} {args_hash}");
+    let mut kept = moqui_lib::sync::lock(&UNCHANGED);
+    if let Some(at) = kept.iter().position(|known| *known == key) {
+        kept.remove(at);
+        return false;
+    }
+    if kept.len() >= UNCHANGED_KEPT {
+        kept.pop_front();
+    }
+    kept.push_back(key);
+    true
+}
+
+/// Why a press that changed nothing in an edit form proposed nothing, with the fields it could change.
+fn unchanged(transition: &str, prefilled: &[String]) -> String {
+    let shown: Vec<&str> = prefilled.iter().take(4).map(String::as_str).collect();
+    let more = if prefilled.len() > shown.len() { ", …" } else { "" };
+    format!(
+        "nothing in the form was changed, so {transition} was not proposed: set the fields to change ({}{more}) in \
+         the same call as the press. To save the form as it is, press it again",
+        shown.join(", ")
+    )
 }
 
 /// Why a held write the user may not run saved nothing: what they turned off for agents in Assist settings, or what
@@ -539,7 +609,13 @@ fn command_of(args: &Json) -> Result<ScreenCommand, String> {
                 .as_u64()
                 .and_then(|rows| u16::try_from(rows).ok())
                 .filter(|rows| (10..=screen::MAX_ROWS).contains(rows))
-                .ok_or_else(|| format!("rows is a number from 10 to {}", screen::MAX_ROWS))?;
+                .ok_or_else(|| {
+                    format!(
+                        "rows is the screen's height, a number from 10 to {}; to read a list a few rows at a time, \
+                         call data with path, limit and offset",
+                        screen::MAX_ROWS
+                    )
+                })?;
             Some(rows)
         }
     };
@@ -621,6 +697,21 @@ fn open_spec(
     }
 }
 
+/// Whether a call that sets fields and presses Find failed on a field out of reach before the find was open: a find
+/// field of a list whose find is closed, or a field the closed dialog of the same screen also has (a create form's
+/// Username beside the list's).
+fn filters_before_its_find(command: &ScreenCommand, text: &str) -> bool {
+    let presses_find = command
+        .press
+        .as_deref()
+        .is_some_and(|press| press.trim().eq_ignore_ascii_case("find"));
+    let why = text.rsplit_once("\n--- error ").map_or("", |(_, why)| why);
+    presses_find
+        && !command.set.is_empty()
+        && command.key.is_none()
+        && (why.contains(" is a find field of the list ") || why.contains(" is a field of the dialog "))
+}
+
 /// `text` with its last line, the outcome, replaced by `outcome`.
 fn replace_outcome(text: &str, outcome: &str) -> String {
     let kept = match text.rsplit_once("\n--- ") {
@@ -679,6 +770,56 @@ mod tests {
         assert!(command_of(&json!({"rows": 500})).is_err());
         assert!(command_of(&json!({"set": ["Name", "Ann"]})).is_err());
         assert_eq!(command_of(&json!({})).unwrap(), ScreenCommand::default());
+    }
+
+    /// A filter in one call (set and do Find) that failed on a field out of reach is run again with the find open; any
+    /// other failure, or a call that does not press Find, is answered as it is.
+    #[test]
+    fn a_filter_in_one_call_runs_again_with_its_find_open() {
+        let filter = command_of(&json!({"set": {"Username": "john"}, "do": "Find"})).unwrap();
+        let dialog =
+            "path /a\n--- error Username is a field of the dialog \"Create User Account\", which is closed; open \
+                      it first with do \"Create User Account\", then set it";
+        let find = "path /a\n--- error Username is a find field of the list UserList; do Find to open its find, set \
+                    it, then do Find to filter";
+        assert!(filters_before_its_find(&filter, dialog));
+        assert!(filters_before_its_find(&filter, find));
+        assert!(!filters_before_its_find(
+            &filter,
+            "path /a\n--- error no element named \"Username\"; see elements"
+        ));
+        let save = command_of(&json!({"set": {"Username": "john"}, "do": "Save"})).unwrap();
+        assert!(!filters_before_its_find(&save, dialog));
+        let open_only = command_of(&json!({"do": "Find"})).unwrap();
+        assert!(!filters_before_its_find(&open_only, find));
+    }
+
+    /// A press of an edit form that changed nothing is refused once with the fields to set; the same press again
+    /// goes on, and another caller's is its own.
+    #[test]
+    fn an_unchanged_press_is_said_back_once() {
+        assert!(first_unchanged_press("run-u1", "hash-u1"));
+        assert!(
+            first_unchanged_press("run-u2", "hash-u1"),
+            "another run's press is its own"
+        );
+        assert!(!first_unchanged_press("run-u1", "hash-u1"), "pressed again: it goes on");
+        assert!(
+            first_unchanged_press("run-u1", "hash-u1"),
+            "and a third is the first of a new pair"
+        );
+        let fields: Vec<String> = ["Description", "IPs allowed", "A", "B", "C"]
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+        let why = unchanged("updateUserGroup", &fields);
+        assert!(
+            why.starts_with(
+                "nothing in the form was changed, so updateUserGroup was not proposed: set the fields to change \
+                 (Description, IPs allowed, A, B, …) in the same call as the press"
+            ),
+            "{why}"
+        );
     }
 
     #[test]

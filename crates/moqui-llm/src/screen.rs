@@ -239,6 +239,10 @@ pub struct PendingWrite {
     /// The fields whose values the agent changed: the original against the proposed.
     #[serde(default)]
     pub changes: Vec<FieldChange>,
+    /// The labels of its form's text fields that came filled, as an edit form of a record does: with no `changes`, the
+    /// press would save the record as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prefilled: Vec<String>,
 }
 
 impl PendingWrite {
