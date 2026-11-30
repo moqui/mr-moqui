@@ -1138,6 +1138,20 @@ pub(crate) fn rotate_among(
     };
     // a cluster's rotation waits for every live member (§3.4); an emergency, a forced one or a lone server's does not
     let wait = !emergency && !force && !peers.is_empty();
+    if wait {
+        // a member on a build from before the pending state refuses every keyring use once the newest version is not
+        // active, and never loads it: no rotation waits on one
+        let behind = members_without_protocol(facade, peers);
+        if !behind.is_empty() {
+            return Err(Error::new(format!(
+                "{} {} not run a build that knows a pending rotation (or has not had a heartbeat since it started): \
+                 upgrade every member before rotating {name}, or rotate {name} --force to make the new version active \
+                 at once",
+                behind.join(", "),
+                if behind.len() == 1 { "does" } else { "do" }
+            )));
+        }
+    }
     let state = if wait { PENDING } else { ACTIVE };
     if !create_version_in(&keyring.key, facade, name, generation, verify_until, floor, true, state)? {
         return Err(Error::new(format!(
@@ -1441,6 +1455,41 @@ fn waiting_members(facade: &EntityFacade, key_id: &str, members: &[String]) -> V
         .collect()
 }
 
+/// The mark a member running a build that knows a pending rotation writes at each heartbeat, as an acknowledgement row
+/// of this id: a member without a fresh one (an older build during a rolling upgrade) would refuse every keyring use
+/// while a version is pending, so a rotation does not wait on it.
+pub(crate) const PROTOCOL_MARK: &str = "keyring-protocol.2";
+
+/// How fresh a member's [`PROTOCOL_MARK`] must be: a few heartbeats.
+const PROTOCOL_FRESH: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The members of `members` with no fresh [`PROTOCOL_MARK`]; all of them when the marks cannot be read.
+fn members_without_protocol(facade: &EntityFacade, members: &[String]) -> Vec<String> {
+    let since = now_millis().saturating_sub(i64::try_from(PROTOCOL_FRESH.as_millis()).unwrap_or(i64::MAX));
+    let marked: Vec<String> = match unchecked(|| {
+        Ok(facade
+            .find(ACK_ENTITY)?
+            .eq("keyId", Value::string(PROTOCOL_MARK))
+            .use_cache(false)
+            .list()?)
+    }) {
+        Ok(rows) => rows
+            .iter()
+            .filter(|row| matches!(row.get("ackDate"), Some(Value::Timestamp(at)) if at.as_millisecond() >= since))
+            .map(|row| text(row, "instanceId"))
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, "the members' keyring builds were not read");
+            Vec::new()
+        }
+    };
+    members
+        .iter()
+        .filter(|member| !marked.contains(member))
+        .cloned()
+        .collect()
+}
+
 /// Drop the acknowledgements of `key_id`, once it is active; one that cannot be deleted is logged.
 fn drop_acknowledgements(facade: &EntityFacade, key_id: &str) {
     let dropped = unchecked(|| {
@@ -1482,6 +1531,8 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
     if keeper.is_ephemeral() || !keeper.is_unsealed() || facade.sim_active() {
         return;
     }
+    // this member's build knows a pending rotation: a rotation may wait on it
+    acknowledge_version(facade, PROTOCOL_MARK, instance_id);
     let rows = match unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?)) {
         Ok(rows) => rows,
         Err(err) => {

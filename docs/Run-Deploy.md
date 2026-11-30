@@ -1709,7 +1709,12 @@ ten minutes each heartbeat names the members that have not loaded it, and the Ke
 rotate PURPOSE --force` makes it active without them (a member that has not loaded it reads the keyring at its next
 heartbeat, and writes under the version before until then, which every member still decrypts). An emergency rotation
 does not wait: it is active at once, and every member takes the notice at once and stops verifying the refused
-version; a member that missed the notice reads the keyring at its next heartbeat or at a cluster recovery. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
+version; a member that missed the notice reads the keyring at its next heartbeat or at a cluster recovery. A version
+made active after waiting lets the one before verify for the purpose's lifetime from then, so what the one before
+signed while it was active stays good. **Every member must run this build before a rotation:** a member on an earlier
+build refuses every keyring use while a version is pending and never loads it, so a rotation that would wait is refused
+while a live member has not marked at its heartbeat that its build knows a pending rotation (it names the members);
+upgrade them first, or `--force`, which makes the new version active at once. With no seal, these keys come from the conf as before (`session-config@cookie-key`,
 `entity-facade@crypt-pass`, `git-server@lfs-token-key` and its `-previous`, `channels@media-key`,
 `xmpp-server/upload@secret`), and with a keyring those still verify or decrypt what was signed or written under them
 before it, while the purpose's first version does.

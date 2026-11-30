@@ -925,6 +925,7 @@ fn a_cluster_rotation_is_pending_until_every_live_member_loaded_it() {
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "P1", "under field.1");
     let live = ["m1".to_string(), "m2".to_string()];
+    acknowledge_version(&facade, PROTOCOL_MARK, "m2");
 
     let rotated = rotate_among(&keeper, &facade, FIELD, false, false, &live[1..]).unwrap();
     assert!(rotated.pending);
@@ -1014,6 +1015,7 @@ fn a_forced_or_emergency_rotation_does_not_wait_for_the_members() {
     install(&facade, Arc::clone(&keeper));
     put_secret(&facade, "Q1", "under field.1");
     let peers = ["m2".to_string()];
+    acknowledge_version(&facade, PROTOCOL_MARK, "m2");
 
     rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
     let forced = rotate_among(&keeper, &facade, FIELD, false, true, &peers).unwrap();
@@ -1037,6 +1039,31 @@ fn a_forced_or_emergency_rotation_does_not_wait_for_the_members() {
         "no pending version is left to be made active"
     );
     assert_eq!(read_secret(&facade, "Q1").as_deref(), Some("under field.1"));
+}
+
+/// A rotation that would wait is refused while a live member has not marked that its build knows a pending rotation
+/// (an older build during a rolling upgrade would refuse every keyring use and never load it); `--force`, active at
+/// once, goes ahead, and a member's heartbeat marks it.
+#[test]
+fn a_rotation_does_not_wait_on_a_member_whose_build_does_not_know_a_pending_one() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let peers = ["old-build".to_string()];
+
+    let err = rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap_err();
+    assert!(err.message().contains("old-build"), "{err}");
+    assert_eq!(state_of(&facade, "field.2"), "", "nothing was made");
+
+    let forced = rotate_among(&keeper, &facade, FIELD, false, true, &peers).unwrap();
+    assert!(!forced.pending);
+    assert_eq!(state_of(&facade, forced.key_id.as_str()), ACTIVE);
+
+    // the member's heartbeat on this build marks it; then a rotation waits for it
+    cluster_beat(&keeper, &facade, "old-build", &["old-build".to_string()]);
+    let rotated = rotate_among(&keeper, &facade, FIELD, false, false, &peers).unwrap();
+    assert!(rotated.pending);
 }
 
 /// Another member's emergency rotation (§3.4): its notice (`keyring-reload`, as the cluster carries it) has this member
