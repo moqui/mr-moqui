@@ -53,12 +53,18 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
 }
 
 /// An artifact group of one member, allowed for `user_group`.
-fn group(
+fn group(facade: &EntityFacade, id: &str, description: &str, member: (&str, &str, bool), user_group: &str) {
+    group_of(facade, id, description, member, user_group, "AUTHZT_ALLOW");
+}
+
+/// An artifact group of one member, with a record of `authz_type` for `user_group`.
+fn group_of(
     facade: &EntityFacade,
     id: &str,
     description: &str,
     (kind, name, pattern): (&str, &str, bool),
     user_group: &str,
+    authz_type: &str,
 ) {
     row(
         facade,
@@ -83,7 +89,7 @@ fn group(
             ("artifactAuthzId", &format!("{id}_{user_group}")),
             ("userGroupId", user_group),
             ("artifactGroupId", id),
-            ("authzTypeEnumId", "AUTHZT_ALLOW"),
+            ("authzTypeEnumId", authz_type),
             ("authzActionEnumId", "AUTHZA_ALL"),
         ],
     );
@@ -96,6 +102,7 @@ fn group(
 fn bed(name: &str) -> Bed {
     let conf = r#"<moqui-conf><artifact-execution-facade>
             <artifact-execution type="AT_SERVICE" authz-enabled="true"/>
+            <artifact-execution type="AT_XML_SCREEN" authz-enabled="true"/>
             <artifact-execution type="AT_REST_PATH" authz-enabled="true"/>
         </artifact-execution-facade></moqui-conf>"#;
     let ctx = ExecutionContextFactory::test_context_in(
@@ -236,7 +243,12 @@ fn services_sort_by_status_and_say_what_grants_or_why_not() {
     let _entered = bed.ctx.enter();
     moqui_core::user::internal_login_user(USER).unwrap();
     let catalog = catalog_of(&bed);
-    let text = services_text(&catalog, &ToolPolicy::default(), "enumeration status", 25);
+    let text = services_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        "enumeration status",
+        25,
+    );
     assert!(
         line_of(&text, "enum_find").starts_with("[ready] enum_find — Find enumerations of a type"),
         "{text}"
@@ -305,7 +317,7 @@ fn what_the_user_turned_off_is_off_and_named() {
     };
     {
         let _narrowed = withhold::scoped_withheld(Some(Arc::new(narrowing)));
-        let text = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
+        let text = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
         let find = line_of(&text, "enum_find");
         assert!(
             find.starts_with("[off]")
@@ -329,7 +341,7 @@ fn what_the_user_turned_off_is_off_and_named() {
             "find (off), parents (needs) and delete (agent); a tool turned off is the catalog's to leave out: {found}"
         );
     }
-    let text = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
+    let text = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
     assert!(line_of(&text, "enum_find").starts_with("[ready]"), "{text}");
     assert!(line_of(&text, "enum_create").starts_with("[approval]"), "{text}");
     moqui_core::user::logout().unwrap();
@@ -346,6 +358,7 @@ fn a_refusal_names_the_group_that_grants_or_what_was_turned_off() {
         artifact_type: "AT_REST_PATH".to_string(),
         name: "/disc/enums/{enumId}".to_string(),
         action: "update".to_string(),
+        denied_by_record: false,
     };
     let above = rest_above(&refusal.name);
     assert_eq!(
@@ -362,6 +375,7 @@ fn a_refusal_names_the_group_that_grants_or_what_was_turned_off() {
         artifact_type: "AT_REST_PATH".to_string(),
         name: "/disc/secret/{id}".to_string(),
         action: "view".to_string(),
+        denied_by_record: false,
     };
     assert_eq!(
         refused_access(&secret, &rest_above(&secret.name), || true),
@@ -394,7 +408,7 @@ fn rest_operations_name_the_tool_that_runs_them() {
     let _entered = bed.ctx.enter();
     moqui_core::user::internal_login_user(USER).unwrap();
     let catalog = catalog_of(&bed);
-    let text = rest_text(&catalog, &ToolPolicy::default(), "", "", 25);
+    let text = rest_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "", "", 25);
     let get = line_of(&text, "GET /rest/s1/disc/enums");
     assert!(
         get.starts_with("[ready]") && get.contains("Enumerations; the agent runs it as tool enum_find"),
@@ -422,9 +436,21 @@ fn rest_operations_name_the_tool_that_runs_them() {
         secret.starts_with("[needs]") && secret.contains("needs \"Secret API\" (via DISC_KEEPERS); REST only"),
         "{text}"
     );
-    let under = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/secret", 25);
+    let under = rest_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        "",
+        "/rest/s1/disc/secret",
+        25,
+    );
     assert_eq!(statuses(&under), ["needs"], "{under}");
-    let by_id = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/enums/E1", 25);
+    let by_id = rest_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        "",
+        "/rest/s1/disc/enums/E1",
+        25,
+    );
     assert_eq!(statuses(&by_id), ["approval"], "the PATCH of an id's value: {by_id}");
     moqui_core::user::logout().unwrap();
 }
@@ -565,6 +591,7 @@ fn judge<'a>(policy: &'a ToolPolicy, offered: &[&str], off: &[&str]) -> Judge<'a
         role_groups: &[],
         offered: offered.iter().map(|name| name.to_string()).collect(),
         tools_off: off.iter().map(|name| name.to_string()).collect(),
+        background: false,
     }
 }
 
@@ -644,7 +671,16 @@ fn screens_and_actions_say_whether_a_tool_here_can_use_them() {
     );
     assert!(line_of(&screens(&screen_off, "shared"), "/Shared").starts_with("[ready]"));
     let both_off = screens(&judge(&open, &["screen", "data"], &["screen", "data"]), "shared");
-    assert!(line_of(&both_off, "/Shared").starts_with("[off]"), "{both_off}");
+    assert!(
+        line_of(&both_off, "/Shared").contains("the screen and data tools turned off"),
+        "{both_off}"
+    );
+    // only the offered tools the user turned off are named
+    let screen_only_off = screens(&judge(&open, &["screen"], &["screen"]), "shared");
+    assert!(
+        line_of(&screen_only_off, "/Shared").contains("[off] /Shared — Other; the screen tool turned off in Assist"),
+        "{screen_only_off}"
+    );
     let neither = screens(&judge(&open, &[], &[]), "shared");
     assert!(
         line_of(&neither, "/Shared").contains("[agent] /Shared — Other; this agent has no screen or data tool here"),
@@ -653,10 +689,9 @@ fn screens_and_actions_say_whether_a_tool_here_can_use_them() {
     moqui_core::user::logout().unwrap();
 }
 
-/// Discovery asks and does not use: refused services and REST paths, and describe_tools, write no failure row and lock
-/// no tarpit.
+/// Discovery asks and does not use: refused services and REST paths, and describe_tools, write no failure row.
 #[test]
-fn discovery_records_no_failure_and_no_tarpit() {
+fn discovery_records_no_failure_row() {
     let bed = bed("unrecorded");
     let _entered = bed.ctx.enter();
     moqui_core::user::internal_login_user(USER).unwrap();
@@ -665,9 +700,9 @@ fn discovery_records_no_failure_and_no_tarpit() {
         let _authz = bed.ctx.disable_authz();
         bed.facade.find(entity).unwrap().count().unwrap()
     };
-    let services = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
+    let services = services_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "enumeration", 25);
     assert!(line_of(&services, "enum_parents").starts_with("[needs]"), "{services}");
-    let rest = rest_text(&catalog, &ToolPolicy::default(), "", "", 25);
+    let rest = rest_text(&catalog, &judge(&ToolPolicy::default(), &[], &[]), "", "", 25);
     assert!(
         line_of(&rest, "GET /rest/s1/disc/secret").starts_with("[needs]"),
         "{rest}"
@@ -676,7 +711,6 @@ fn discovery_records_no_failure_and_no_tarpit() {
     assert!(described.contains("not available (needs)"), "{described}");
     assert!(!catalog.get("enum_parents").unwrap().user_may_run());
     assert_eq!(count("moqui.security.ArtifactAuthzFailure"), 0);
-    assert_eq!(count("moqui.security.ArtifactTarpitLock"), 0);
     // a use, as run_tool's check is, records its refusal
     let service = ToolService::of("org.moqui.impl.BasicServices.find#EnumerationByParent").unwrap();
     assert!(catalog::user_permitted(&service).is_err());
@@ -696,7 +730,13 @@ fn the_narrowing_is_put_back_after_a_lift() {
         ..withhold::Withheld::default()
     });
     let _narrowed = withhold::scoped_withheld(Some(Arc::clone(&narrowing)));
-    let text = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/enums", 25);
+    let text = rest_text(
+        &catalog,
+        &judge(&ToolPolicy::default(), &[], &[]),
+        "",
+        "/rest/s1/disc/enums",
+        25,
+    );
     let post = line_of(&text, "POST /rest/s1/disc/enums");
     assert!(
         post.starts_with("[off]") && post.contains("the authorization \"Discovery API\" turned off in Assist settings"),
@@ -707,4 +747,109 @@ fn the_narrowing_is_put_back_after_a_lift() {
         !moqui_core::service::rest_operation_permitted("/disc/enums", "post").unwrap(),
         "and decides again"
     );
+}
+
+/// A policy rule runs a write without asking only on a background agent's run (`approval::request`): on the drawer the
+/// same rule's writes still wait for the user.
+#[test]
+fn a_policy_rule_runs_writes_only_for_a_background_agent() {
+    let bed = bed("policy");
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let catalog = catalog_of(&bed);
+    let policy = ToolPolicy {
+        rules: vec![PolicyRule {
+            sequence: 1,
+            pattern: "enum_create".to_string(),
+            ceiling: None,
+            mode: ApprovalMode::Policy,
+            allow_destructive: false,
+            calls_per_run: None,
+        }],
+    };
+    let mut drawer = judge(&policy, &[], &[]);
+    let text = services_text(&catalog, &drawer, "enumeration", 25);
+    assert_eq!(
+        line_of(&text, "enum_create"),
+        "[approval] enum_create — Add an enumeration",
+        "{text}"
+    );
+    assert!(
+        text.contains("approval: a write; it waits for the user's OK;"),
+        "{text}"
+    );
+    drawer.background = true;
+    let text = services_text(&catalog, &drawer, "enumeration", 25);
+    assert!(
+        line_of(&text, "enum_create").ends_with("; the agent's policy runs it without asking"),
+        "{text}"
+    );
+    moqui_core::user::logout().unwrap();
+}
+
+/// A screen refused by a deny record on a group the user is in says a deny applies, and does not name the group that
+/// would allow it to others; a screen allowed only to a group the user is not in names that group.
+#[test]
+fn a_screen_denied_to_the_users_group_says_so_instead_of_naming_a_group() {
+    let bed = bed("deny");
+    let dir = bed._dir.0.join("screens");
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    std::fs::write(
+        dir.join("Root.xml"),
+        format!(
+            r#"<screen require-authentication="false"><subscreens>
+                <subscreens-item name="Locked" location="{base}/Locked.xml"/>
+                <subscreens-item name="Kept" location="{base}/Kept.xml"/>
+            </subscreens><widgets><subscreens-active/></widgets></screen>"#
+        ),
+    )
+    .unwrap();
+    for name in ["Locked", "Kept"] {
+        std::fs::write(
+            dir.join(format!("{name}.xml")),
+            r#"<screen require-authentication="true"><widgets/></screen>"#,
+        )
+        .unwrap();
+    }
+    let root = format!("{base}/Root.xml");
+    let locked = format!("{base}/Locked.xml");
+    let kept = format!("{base}/Kept.xml");
+    let screen = |location: &str| ("AT_XML_SCREEN", location.to_string(), false);
+    let (kind, name, pattern) = screen(&locked);
+    group_of(
+        &bed.facade,
+        "LOCK_DENY",
+        "Locked out",
+        (kind, &name, pattern),
+        "DISC_USERS",
+        "AUTHZT_DENY",
+    );
+    group(
+        &bed.facade,
+        "LOCK_KEEP",
+        "Locked keepers",
+        (kind, &name, pattern),
+        "DISC_KEEPERS",
+    );
+    let (kind, name, pattern) = screen(&kept);
+    group(
+        &bed.facade,
+        "KEPT_KEEP",
+        "Kept keepers",
+        (kind, &name, pattern),
+        "DISC_KEEPERS",
+    );
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let factory = Arc::clone(bed.ctx.factory());
+    assert_eq!(
+        path_access(&factory, &root, "/Locked").unwrap(),
+        Access::Denied("a deny record applies to the user".to_string())
+    );
+    assert_eq!(
+        path_access(&factory, &root, "/Kept").unwrap(),
+        Access::Needs("\"Kept keepers\" (via DISC_KEEPERS)".to_string())
+    );
+    moqui_core::user::logout().unwrap();
 }

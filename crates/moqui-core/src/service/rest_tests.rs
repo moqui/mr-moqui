@@ -832,6 +832,7 @@ fn rest_operations_list_every_method_and_operation_permitted_asks_the_path_frame
             artifact_type: "AT_REST_PATH".to_string(),
             name: path.to_string(),
             action: action.to_string(),
+            denied_by_record: false,
         })
     };
     // nobody signed in: the path wants a login

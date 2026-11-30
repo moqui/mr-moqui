@@ -324,11 +324,12 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
         ));
     };
     let action = action_from_method(&method);
-    let refusal = |node: &Node| {
+    let refusal = |node: &Node, denied_by_record: bool| {
         PathDecision::Refused(PathRefusal {
             artifact_type: "AT_REST_PATH".to_string(),
             name: node.full_path.clone(),
             action: action.to_string(),
+            denied_by_record,
         })
     };
     let mut check = CheckFrames::begin();
@@ -353,7 +354,7 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
         });
         match pushed {
             Some(Ok(())) => check.pushed += 1,
-            Some(Err(_)) => return Ok(refusal(step)),
+            Some(Err(error)) => return Ok(refusal(step, crate::user::denied_by_record(&error))),
             None => return Err(Error::new("no execution context is entered")),
         }
     }
@@ -367,7 +368,7 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
     };
     // as `require_user`: any mode but false and the anonymous ones wants a login
     if require_user(operation_auth, "call it").is_err() {
-        return Ok(refusal(node));
+        return Ok(refusal(node, false));
     }
     Ok(PathDecision::Permitted)
 }

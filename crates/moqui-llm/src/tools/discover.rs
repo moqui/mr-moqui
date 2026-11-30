@@ -46,7 +46,7 @@ use super::apps::{self, ShellEntry};
 use super::catalog::{self, Catalog, Entry};
 use super::format::{cut, ToolError};
 use super::schema::{object, Property};
-use super::{AgentTool, Classification, ClientCaps, ToolOutcome, ToolPolicy, ToolSpec};
+use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use crate::conf::PromptVariant;
 use crate::run::context::TurnContext;
 use crate::skills::SkillIndex;
@@ -236,7 +236,7 @@ impl AgentTool for Discover {
             Err(error) => return error.outcome(),
         };
         let role_groups = ctx.agent.role_groups();
-        let judge = Judge::of(ctx.caps, &policy, &role_groups);
+        let judge = Judge::of(ctx, &policy, &role_groups);
         let answer = match what {
             What::Screens | What::Actions => {
                 let root = crate::screen::root_screen(&factory);
@@ -258,8 +258,8 @@ impl AgentTool for Discover {
                     Err(error) => return error.outcome(),
                 };
                 match what {
-                    What::Services => services_text(&catalog, &policy, &text, limit),
-                    What::Rest => rest_text(&catalog, &policy, &text, &under, limit),
+                    What::Services => services_text(&catalog, &judge, &text, limit),
+                    What::Rest => rest_text(&catalog, &judge, &text, &under, limit),
                     _ => summary_text(&summary_parts(ctx, &judge, &catalog)),
                 }
             }
@@ -397,20 +397,32 @@ fn granting(
     Vec::new()
 }
 
-/// What would grant `refusal`: the groups of user groups the user is not in (at most two, joined with "or"). When the
-/// user is already in a group that would grant it, a deny or a condition keeps them out, and naming groups would not
-/// help.
+/// What would grant `refusal`, from the first candidate with a granting group: a deny record that matched the refusing
+/// frame keeps the user out whatever they hold; so does a deny or a condition when the user is already in an
+/// unconditional group of that candidate; else its groups of user groups the user is not in (at most two, joined with
+/// "or").
 fn needs(refusal: &PathRefusal, above: &[Candidate]) -> Access {
+    if refusal.denied_by_record {
+        return Access::Denied("a deny record applies to the user".to_string());
+    }
     let mine = moqui_core::user::current_user_groups().ok();
     let holds = |group: &ArtifactGroupRef| {
         mine.as_ref()
             .is_some_and(|mine| group.user_groups.iter().any(|user_group| mine.contains(user_group)))
     };
-    let missing = granting(refusal, above, |group| !holds(group));
-    if missing.is_empty() && !granting(refusal, above, holds).is_empty() {
+    let groups = granting(refusal, above, |_| true);
+    if groups.iter().any(|group| !group.conditional && holds(group)) {
         return Access::Denied("a deny or a condition applies to the user".to_string());
     }
-    Access::Needs(missing.iter().take(2).map(group_label).collect::<Vec<_>>().join(" or "))
+    Access::Needs(
+        groups
+            .iter()
+            .filter(|group| !holds(group))
+            .take(2)
+            .map(group_label)
+            .collect::<Vec<_>>()
+            .join(" or "),
+    )
 }
 
 fn group_name(group: &ArtifactGroupRef) -> &str {
@@ -472,12 +484,15 @@ pub(crate) struct Judge<'a> {
     pub role_groups: &'a [String],
     pub offered: BTreeSet<String>,
     pub tools_off: BTreeSet<String>,
+    /// A background agent's run ([`crate::approval::is_background`]): only there does a policy rule run a write
+    /// without asking.
+    pub background: bool,
 }
 
 impl<'a> Judge<'a> {
-    /// The bounds of a run with `caps` in the standard variant, and what the session's narrowing turns off.
-    pub(crate) fn of(caps: &ClientCaps, policy: &'a ToolPolicy, role_groups: &'a [String]) -> Self {
-        let offered = super::offered(caps, PromptVariant::Standard, policy, role_groups, &[])
+    /// The bounds of the run of `ctx` in the standard variant, and what the session's narrowing turns off.
+    pub(crate) fn of(ctx: &TurnContext<'_>, policy: &'a ToolPolicy, role_groups: &'a [String]) -> Self {
+        let offered = super::offered(ctx.caps, PromptVariant::Standard, policy, role_groups, &[])
             .iter()
             .map(|offered| offered.tool.spec().name.clone())
             .collect();
@@ -486,6 +501,7 @@ impl<'a> Judge<'a> {
             role_groups,
             offered,
             tools_off: withhold::withheld().map(|held| held.tools.clone()).unwrap_or_default(),
+            background: crate::approval::is_background(ctx),
         }
     }
 
@@ -499,16 +515,18 @@ impl<'a> Judge<'a> {
         if self.usable(SCREEN_TOOL) || self.usable(DATA_TOOL) {
             return None;
         }
-        let offered_off = [SCREEN_TOOL, DATA_TOOL]
-            .iter()
-            .any(|name| self.offered.contains(*name) && self.tools_off.contains(*name));
-        Some(if offered_off {
-            (
+        // the offered tools the user turned off, by name; with none offered, the agent has neither
+        let off: Vec<&str> = [SCREEN_TOOL, DATA_TOOL]
+            .into_iter()
+            .filter(|name| self.offered.contains(*name))
+            .collect();
+        Some(match off.as_slice() {
+            [] => (Status::Agent, "this agent has no screen or data tool here".to_string()),
+            [one] => (Status::Off, format!("the {one} tool turned off in Assist settings")),
+            _ => (
                 Status::Off,
                 "the screen and data tools turned off in Assist settings".to_string(),
-            )
-        } else {
-            (Status::Agent, "this agent has no screen or data tool here".to_string())
+            ),
         })
     }
 
@@ -524,9 +542,10 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether the agent's policy runs a write of `name` without asking (a background agent's).
+    /// Whether the agent's policy runs a write of `name` without asking: a policy rule, on a background agent's run, as
+    /// `approval::request` decides.
     fn runs_writes(&self, name: &str, classification: Classification) -> bool {
-        self.policy.rule_as(name, classification).mode == super::ApprovalMode::Policy
+        self.background && self.policy.rule_as(name, classification).mode == super::ApprovalMode::Policy
     }
 
     /// Why the agent may not propose the write transition `name` of the screen at `location`, as the screen tool's held
@@ -737,6 +756,7 @@ fn user_refusal(error: &Error) -> (Status, String) {
         artifact_type: denied.artifact_type.clone(),
         name: denied.name.clone(),
         action: denied.action.clone(),
+        denied_by_record: false,
     };
     needs(&refusal, &[]).status()
 }
@@ -752,11 +772,9 @@ fn entry_title(entry: &Entry) -> String {
 }
 
 /// [`entry_status`], with an approval the agent's policy runs without asking said so.
-fn entry_status_for(entry: &Entry, policy: &ToolPolicy) -> (Status, String) {
+fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
     let (status, why) = entry_status(entry);
-    if status == Status::Approval
-        && policy.rule_as(&entry.name, entry.classification).mode == super::ApprovalMode::Policy
-    {
+    if status == Status::Approval && judge.runs_writes(&entry.name, entry.classification) {
         let why = if why.is_empty() {
             POLICY_RUNS.to_string()
         } else {
@@ -769,14 +787,14 @@ fn entry_status_for(entry: &Entry, policy: &ToolPolicy) -> (Status, String) {
 
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
 /// services no exposure offers that match the words.
-pub fn services_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, limit: usize) -> String {
+pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, limit: usize) -> String {
     let matched = matching_entries(catalog, text);
     let mut total = matched.len();
     let mut found: Vec<Found> = matched
         .into_iter()
         .take(limit * 3)
         .map(|entry| {
-            let (status, why) = entry_status_for(entry, policy);
+            let (status, why) = entry_status_for(entry, judge);
             Found {
                 status,
                 head: entry.name.clone(),
@@ -827,7 +845,7 @@ pub fn services_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, limit: 
 
 /// `discover what=rest`: the REST operations that match the words (under a path), each with the catalog tool that
 /// runs its service and that tool's status, or for an operation the agent cannot run, whether the user may call it.
-pub fn rest_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, under: &str, limit: usize) -> String {
+pub(crate) fn rest_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, under: &str, limit: usize) -> String {
     let operations = match moqui_core::service::rest_operations() {
         Ok(operations) => operations,
         Err(error) => return format!("The REST operations could not be read: {error}"),
@@ -868,7 +886,7 @@ pub fn rest_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, under: &str
             .filter(|entry| entry.service_name().is_some());
         let (status, why) = match tool {
             Some(entry) => {
-                let (status, why) = entry_status_for(entry, policy);
+                let (status, why) = entry_status_for(entry, judge);
                 let runs = format!("the agent runs it as tool {}", entry.name);
                 (status, if why.is_empty() { runs } else { format!("{why}; {runs}") })
             }
@@ -1162,7 +1180,7 @@ fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) ->
     let rule = judge.policy.rule_as(SCREEN_TOOL, Classification::Write);
     let writes = if !rule.offered {
         Writes::Never
-    } else if rule.mode == super::ApprovalMode::Policy {
+    } else if judge.runs_writes(SCREEN_TOOL, Classification::Write) {
         Writes::Policy
     } else {
         Writes::Ask

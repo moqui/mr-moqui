@@ -37,8 +37,8 @@ pub(crate) use system::system_scope_allowed;
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond};
 pub(crate) use authz::{
-    denied, entity_permitted, is_authz_entity, is_permitted, note_entity_write, AuthInfo, Permit, RegisteredAuthz,
-    StackAuthz,
+    denied, denied_by_record, entity_permitted, is_authz_entity, is_permitted, note_entity_write, AuthInfo, Permit,
+    RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(test)]

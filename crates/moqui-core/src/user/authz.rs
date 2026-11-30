@@ -474,7 +474,7 @@ pub(crate) fn denied(artifact_type: &str, name: &str, action: &str, info: &AuthI
     let user = current_user_id().ok().flatten().unwrap_or_default();
     let user = if user.is_empty() { "[No User]".to_string() } else { user };
     let because = match &info.aacv {
-        Some(_) if info.granted == Some(false) => " because of a deny record",
+        Some(_) if info.granted == Some(false) => DENY_CLAUSE,
         _ => "",
     };
     let off = match info.withheld_by.as_deref() {
@@ -494,6 +494,15 @@ pub(crate) fn denied(artifact_type: &str, name: &str, action: &str, info: &AuthI
         name: name.to_string(),
         action: action.to_string(),
     })
+}
+
+/// What a refusal [`denied`] made says when a deny record matched.
+const DENY_CLAUSE: &str = " because of a deny record";
+
+/// Whether a refusal [`denied`] made came from a deny record that matched the frame, rather than from no record that
+/// allows it.
+pub(crate) fn denied_by_record(error: &Error) -> bool {
+    error.message().contains(DENY_CLAUSE)
 }
 
 /// Decide a new frame, as Java `isPermitted` does. Returns the decision and the frame's auth info.

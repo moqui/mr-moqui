@@ -114,13 +114,17 @@ pub fn screen_index(factory: &ExecutionContextFactory, root: &str, top: &str) ->
     let key = format!("{root}\n{top}");
     let keep = !super::overlay::active();
     let kept = factory.extension::<Kept>(|_| Mutex::new(HashMap::new()));
+    // a screen that failed before and is tried again is logged once, at its first failure
+    let mut known_failed: Vec<String> = Vec::new();
     if keep {
         let found = lock(&kept).get(&key).cloned();
-        if let Some(index) = found.filter(|index| index.current(factory, &facade)) {
-            return Ok(index);
+        match found {
+            Some(index) if index.current(factory, &facade) => return Ok(index),
+            Some(index) => known_failed.clone_from(&index.failed),
+            None => {}
         }
     }
-    let index = Arc::new(build(factory, &facade, root, top)?);
+    let index = Arc::new(build(factory, &facade, root, top, &known_failed)?);
     if keep {
         lock(&kept).insert(key, Arc::clone(&index));
     }
@@ -134,6 +138,8 @@ struct Building<'a> {
     index: ScreenIndex,
     seen: HashSet<String>,
     full: bool,
+    /// The subscreens that did not load in the index this one replaces, logged then.
+    known_failed: &'a [String],
 }
 
 impl Building<'_> {
@@ -149,6 +155,7 @@ fn build(
     facade: &ScreenFacade,
     root: &str,
     top: &str,
+    known_failed: &[String],
 ) -> Result<ScreenIndex, Error> {
     let mut def = facade.screen_def(factory, root)?;
     let mut building = Building {
@@ -162,6 +169,7 @@ fn build(
         },
         seen: HashSet::new(),
         full: false,
+        known_failed,
     };
     building.keep_def(&def);
     let mut path = String::new();
@@ -259,7 +267,11 @@ fn walk(building: &mut Building<'_>, def: &Arc<ScreenDef>, place: Place, ancesto
         let child = match building.facade.screen_def(building.factory, &item.location) {
             Ok(child) => child,
             Err(err) => {
-                tracing::info!(screen = %item.location, error = %err, "a screen is left out of the screen index");
+                if building.known_failed.contains(&item.location) {
+                    tracing::debug!(screen = %item.location, error = %err, "a screen is still left out of the screen index");
+                } else {
+                    tracing::info!(screen = %item.location, error = %err, "a screen is left out of the screen index");
+                }
                 building.index.failed.push(item.location.clone());
                 continue;
             }
