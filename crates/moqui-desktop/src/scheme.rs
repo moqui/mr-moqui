@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the app's schemes share (plans/Mobile-Desktop.md §4 "One transport seam"): the client's two (`client::scheme`)
+//! What the app's schemes share (plans/archive/Mobile-Desktop.md §4 "One transport seam"): the client's two (`client::scheme`)
 //! and the node's in process (`node::scheme`). Chromium calls a scheme's handler on the main thread; each request goes
 //! to a worker thread. The workers and the handling CEF's HTML answers need are `moqui_client_tauri::scheme`'s, shared
 //! with the mobile app (tested there).

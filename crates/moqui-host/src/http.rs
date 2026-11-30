@@ -990,7 +990,7 @@ static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Ends when stdin does, with `moqui_stop_on_stdin_close` true; otherwise never. The desktop app starts its node with
 /// stdin a pipe it holds open, so the node stops when the app closes it or ends, however it ends, also on Windows
-/// where there is no SIGTERM (plans/Mobile-Desktop.md, configuration 1).
+/// where there is no SIGTERM (plans/archive/Mobile-Desktop.md, configuration 1).
 async fn stdin_closed() {
     if moqui_lib::env::get_prop_or_env("moqui_stop_on_stdin_close") != "true" {
         return std::future::pending().await;

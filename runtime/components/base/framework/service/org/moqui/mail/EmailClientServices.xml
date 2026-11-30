@@ -2823,7 +2823,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <!-- ========== The mail change cursor (plans/Mobile-Desktop.md MD5) ========== -->
+    <!-- ========== The mail change cursor (plans/archive/Mobile-Desktop.md MD5) ========== -->
 
     <service verb="note" noun="MessageChange" allow-remote="false">
         <description>Internal, from the rules of Email.eecas.xml, in the transaction of the write: a write of a message
@@ -3043,7 +3043,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="MailChanges">
         <description>
-            The current user's mail change cursor (plans/Mobile-Desktop.md MD5): the changes of the threads of their mail
+            The current user's mail change cursor (plans/archive/Mobile-Desktop.md MD5): the changes of the threads of their mail
             accounts after afterSeq, oldest first, at most limit (200 by default, 1000 at most), more true when there are
             more (read again from lastSeq). Each change is one thread, the newest change of it: {changeSeq, kind (new,
             state, move or delete: a hint), threadId, emailAccountId, emailMessageId (the message that changed last),

@@ -1,7 +1,7 @@
 # The mobile client
 
 The Android app ([crates/moqui-mobile](../../crates/moqui-mobile/README.md), MD6 and its first step MT1 in
-[Mobile-Desktop](../../plans/Mobile-Desktop.md#android-track-md6)): the desktop app's client of a remote server
+[Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#android-track-md6)): the desktop app's client of a remote server
 ([Desktop-Client](Desktop-Client.md)) on a phone. The accounts, device keys, sign-in, the store, the offline answers,
 the pushes, the outbox and drafts, the mirror and the device modes are the same code
 ([moqui-client](../../crates/moqui-client/README.md)), and so are the shell's commands and the schemes' answer
@@ -196,7 +196,7 @@ and at the start screen Back leaves the app.
 ## The incoming call (MT2)
 
 A call rings on a locked phone without the WebView: native code shows it, and the WebView carries the media once it is
-answered (plans/Mobile-Desktop.md MD6, MT2; a Rust native audio client is later). The Kotlin is in
+answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client is later). The Kotlin is in
 `gen/android/app/src/main/java/org/moqui/mobile/`; the Rust is `src/calls.rs` and `src/native.rs`.
 
 - **The ring** comes as the server's FCM data message (`kind` `ring`: `callSessionId`, `caller`, `video`, `expiresAt`,
@@ -743,7 +743,7 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
 
 ## Known gaps (MT1)
 
-What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/Mobile-Desktop.md#android-track-md6)).
+What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#android-track-md6)).
 
 - The counts and presence (`setCounts`, `setPresence`) do nothing.
 - A message reminder shows its title only and opens the app, not the message (above, Reminders).

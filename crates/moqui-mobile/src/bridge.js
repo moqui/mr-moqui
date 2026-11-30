@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The page bridge of the mobile app (src/host.rs, plans/Mobile-Desktop.md §4): window.moquiDesktop, the host adapter the
+// The page bridge of the mobile app (src/host.rs, plans/archive/Mobile-Desktop.md §4): window.moquiDesktop, the host adapter the
 // webroot client and the shell call where it is there, as the desktop app's bridge.js has it for a client. One script
 // for the one webview: on the shell's origin it has the shell's commands, on the server's pages' (moqui-app) the
 // sockets, the outbox and the drafts and a way back to the shell. The host checks every command again by the page

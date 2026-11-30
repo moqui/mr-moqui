@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app as a client of a remote server, with no node here (plans/Mobile-Desktop.md §4 configuration 3, MD3; the
+//! The app as a client of a remote server, with no node here (plans/archive/Mobile-Desktop.md §4 configuration 3, MD3; the
 //! `client` mode). The window shows the bundled shell (`shell/`), which opens with no network; each account is a server
 //! and a user with a device key the host keeps in the OS key store, and the pages never hold it.
 //!
@@ -36,7 +36,7 @@
 //!
 //! The shell's origin may call the shell commands, the sockets, the outbox and the drafts; an app window's origin only
 //! the sockets, the outbox and the drafts of its own account, which reach nothing its requests do not already reach
-//! with the key (plans/Mobile-Desktop.md "Remote applications and
+//! with the key (plans/archive/Mobile-Desktop.md "Remote applications and
 //! authentication").
 
 mod conf;

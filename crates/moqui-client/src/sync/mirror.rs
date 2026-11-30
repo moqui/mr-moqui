@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The current account's chat and mail read ahead into its store (plans/Mobile-Desktop.md §6, MD4), so they open
+//! The current account's chat and mail read ahead into its store (plans/archive/Mobile-Desktop.md §6, MD4), so they open
 //! offline. A plain thread, as `renewal.rs`, started when the shell's `/notws` opens for the account: at sign-in and at
 //! a start a full run (unless one ended in the last minutes); when the socket comes back after a drop of one of the
 //! account's `/notws` ([`Mirror::dropped`]), a run of the heads only, each room's latest page, which brings the

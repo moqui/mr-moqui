@@ -91,7 +91,7 @@ How an edge node changes the topologies in [Run-Deploy](../../docs/Run-Deploy.md
 | Dev instances with a dev group server | The group server can sit in the office. Laptops reach git, the LLM gateway and tasks through the edge node (web access, and the SSH tunnel) |
 | New: several local nodes on one edge node | Branch offices, or a provider hosting edge nodes for many small businesses. One local node per edge node comes first, but the edge node's rows are keyed by the paired node, so several can come later without a redesign ([decision 1](#8-decisions)) |
 | New: an edge node with more media nodes | W7 cascading from the edge node to regional media nodes. Later |
-| New: a desktop or laptop local node | A personal instance ([Usability](../proposals/Usability.md) hosts) attached to an edge node. It follows from the rest; [Mobile-Desktop](../Mobile-Desktop.md) §4 packages it as a desktop application |
+| New: a desktop or laptop local node | A personal instance ([Usability](../proposals/Usability.md) hosts) attached to an edge node. It follows from the rest; [Mobile-Desktop](Mobile-Desktop.md) §4 packages it as a desktop application |
 | New: an all-in-one node | A full server, with its own users, apps and data, that is also the edge node of a local node, such as a desktop local node. No second cloud instance is needed. [§10](#10-all-in-one-node-e12), phase E12 |
 
 ## 3. What is built
@@ -1786,7 +1786,7 @@ When it is built (done in E10 unless marked; all done):
 ## 10. All-in-one node (E12)
 
 Added 2026-11-02, after E10, and built the same day ("As built (E12)" below). E12 comes before E11 and is numbered after it so that this section and its phase row
-are appended. [Mobile-Desktop](../Mobile-Desktop.md) needs it for configuration 1, a desktop local node.
+are appended. [Mobile-Desktop](Mobile-Desktop.md) needs it for configuration 1, a desktop local node.
 
 An **all-in-one node** is a full server, with its own users, apps, business data, mail domains and calls, that is also
 the edge node of a local node. A person or a small organization that already runs a public server can attach a desktop

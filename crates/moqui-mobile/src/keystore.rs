@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The device keys on Android (plans/Mobile-Desktop.md "Remote applications and authentication"): each account's key
+//! The device keys on Android (plans/archive/Mobile-Desktop.md "Remote applications and authentication"): each account's key
 //! sealed by an AES-GCM key of the Android Keystore, which never leaves it (`KeyVault.kt`, called through JNI,
 //! `crate::android`), and the sealed bytes kept in a file of the app's private files directory
 //! (`client/keys/<account>.sealed`, owner-only). A copy of the files is no use without the device's Keystore.

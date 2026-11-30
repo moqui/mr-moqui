@@ -13,7 +13,7 @@
  */
 
 //! The node in process on the app scheme `moqui-node` (`http://moqui-node.localhost`), with no port
-//! (plans/Mobile-Desktop.md §4 configuration 2, "One transport seam"): each request of the window goes to the node's
+//! (plans/archive/Mobile-Desktop.md §4 configuration 2, "One transport seam"): each request of the window goes to the node's
 //! router in this process (`moqui_host::in_process`), on a worker thread (`crate::scheme`). The host keeps the node's
 //! cookies for the window ([`super::cookies`]), so the pages sign in and keep a session as on the web.
 //!

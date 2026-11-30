@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     service worker. A push carries the title, link and topic, never the message body. Push is a hint: the notification
     list is the server's, and works with no push at all.
 
-    Native push (plans/Mobile-Desktop.md §5): an app signed in with its device key registers its FCM token
+    Native push (plans/archive/Mobile-Desktop.md §5): an app signed in with its device key registers its FCM token
     (register#PushDevice, /qapps/registerClientPush); send#WebPush then also sends to it through FCM (push/fcm@service-account,
     push/fcm@project-id), a call's ring as a high-priority data message. The registration ends with the device key. An app
     gives its push keys with it, and a notification to it is then encrypted to it (enc), with no title in clear text; a
@@ -561,7 +561,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- ========== Native push (FCM; plans/Mobile-Desktop.md §5) ========== -->
+    <!-- ========== Native push (FCM; plans/archive/Mobile-Desktop.md §5) ========== -->
 
     <service verb="register" noun="PushDevice" type="rust" location="moqui_core::service::web_push::register_device">
         <description>Keep the push registration of the native app this request comes from, for the current user: an FCM

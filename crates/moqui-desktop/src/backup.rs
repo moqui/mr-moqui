@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Backups of the node's database (plans/Mobile-Desktop.md section 4, configuration 1, Backups): the computer is the
+//! Backups of the node's database (plans/archive/Mobile-Desktop.md section 4, configuration 1, Backups): the computer is the
 //! system of record.
 //!
 //! - **Scheduled.** The node gets `moqui_conf__database_backup__scheduled=true`, which runs the framework's nightly

@@ -202,7 +202,7 @@ fn service_list(call: &Call<'_>, verb: &str, items: &[Value]) -> Result<Value, E
 /// A user who needs a second factor gets the factor info back instead of a login, unless a valid
 /// `code` came with the password. With `createLoginKey=true` a login also answers a new `loginKey` for the
 /// `login_key` header (an addition to Java's: the terminal client keeps a key, never the password); with a
-/// `deviceName` too, the key is that device's, in the user's device list (plans/Mobile-Desktop.md, MD3).
+/// `deviceName` too, the key is that device's, in the user's device list (plans/archive/Mobile-Desktop.md, MD3).
 fn login(call: &Call<'_>) -> Result<bool, Error> {
     let key = truthy(call.parameters.get("createLoginKey")).then(|| text_param(call.parameters, "deviceName"));
     let username = text_param(call.parameters, "username");
@@ -332,7 +332,7 @@ fn truthy(value: Option<&Value>) -> bool {
 }
 
 /// With `revokeLoginKey=true`, the login key the request signed in with (its `login_key` header) ends too: a device
-/// signing out (plans/Mobile-Desktop.md, MD3).
+/// signing out (plans/archive/Mobile-Desktop.md, MD3).
 fn logout_transition(call: &Call<'_>) -> Result<bool, Error> {
     if user::current_username()?.is_some() {
         // the sign-out goes ahead whether or not the key could be ended; the client hears which

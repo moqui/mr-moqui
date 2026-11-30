@@ -13,7 +13,7 @@
  */
 
 //! The outbox: operations made with no network (a chat send or mark-read, a mail send or state change), kept until
-//! the server takes them (plans/Mobile-Desktop.md §6: stable ids, explicit states). The id is the operation's
+//! the server takes them (plans/archive/Mobile-Desktop.md §6: stable ids, explicit states). The id is the operation's
 //! `clientRef`, which the server uses to take a retried send once. The outbox is never evicted.
 //!
 //! The flusher takes the due operations with [`Store::outbox_claim`], which marks them `sending` in the same statement,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The commands of a page's sockets, all of them the server's (plans/Mobile-Desktop.md §4 "One transport seam"): the
+//! The commands of a page's sockets, all of them the server's (plans/archive/Mobile-Desktop.md §4 "One transport seam"): the
 //! page's `moquiDesktop.socket` names a path only (`/notws`, `/callws` or the terminal's `/termws`, whose frames are
 //! binary, in base64 between the page and the host), which the host opens on the server of the
 //! page's account with its key and bridges (`moqui_client::bridge`); frames come back as

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The device mode of an account (plans/Mobile-Desktop.md §6, MD4): what a sign-in asks for, what the account keeps,
+//! The device mode of an account (plans/archive/Mobile-Desktop.md §6, MD4): what a sign-in asks for, what the account keeps,
 //! and what sign-out and a revocation do with its data.
 //!
 //! - The build's conf decides (`<client-conf device-mode>`): `personal` or `shared` for every account, or `choose`, where

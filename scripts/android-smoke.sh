@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A short smoke run of the mobile app on the emulator or a phone over adb (crates/moqui-mobile, plans/Mobile-Desktop.md
+# A short smoke run of the mobile app on the emulator or a phone over adb (crates/moqui-mobile, plans/archive/Mobile-Desktop.md
 # MD6 MT1):
 #   - install the debug APK, start the app fresh, wait for the shell's ready line in logcat ("moqui-mobile: the shell
 #     loaded", logged once the shell's page loaded, with no server needed), and take a screenshot;

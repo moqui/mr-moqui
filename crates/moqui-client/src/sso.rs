@@ -13,7 +13,7 @@
  */
 
 //! Sign-in through the server's identity providers for an installed app (RFC 8252; the server's side is
-//! `crates/moqui-core/src/service/sso_app.rs`, plans/Mobile-Desktop.md "Remote applications and authentication"). The
+//! `crates/moqui-core/src/service/sso_app.rs`, plans/archive/Mobile-Desktop.md "Remote applications and authentication"). The
 //! app makes a PKCE verifier and a state, opens the system browser at the server's `/sso/appLogin` ([`start`]), and the
 //! server hands the browser back to the app's redirect URI with a single-use code and the state; the app checks the
 //! state ([`callback`]) and takes the code with its verifier for a device key ([`exchange`]). The verifier never leaves

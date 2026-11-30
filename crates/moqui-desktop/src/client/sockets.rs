@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The commands of the server's sockets of a page, held by the host (plans/Mobile-Desktop.md §4 "One transport seam"):
+//! The commands of the server's sockets of a page, held by the host (plans/archive/Mobile-Desktop.md §4 "One transport seam"):
 //! `bridge.js` gives the page a socket-like object (`moquiDesktop.socket`, which `moqui.openSocket` uses); its
 //! `socket_open` names a path only. A client's are opened on the server of the page's account and bridged by
 //! `moqui_client::bridge`, which keeps their `/notws` frames in the store; frames come back to the page as

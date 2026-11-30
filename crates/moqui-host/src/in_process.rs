@@ -13,7 +13,7 @@
  */
 
 //! The node's web app reached in this process, with no TCP between: for a program that hosts the node, as the
-//! desktop app's window does through its app scheme (plans/Mobile-Desktop.md, configuration 2 and "One transport
+//! desktop app's window does through its app scheme (plans/archive/Mobile-Desktop.md, configuration 2 and "One transport
 //! seam"). A request goes through the same checks and router as one from a listener ([`crate::http::serve_request`]),
 //! from the loopback address; a socket (`/notws`, `/callws`, `/termws`) is an HTTP/1.1 connection over an in-memory
 //! pipe, served as a listener's connection is, with a WebSocket client on the other end.

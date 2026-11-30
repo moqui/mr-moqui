@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's sockets of a page, held by the host (plans/Mobile-Desktop.md §4 "One transport seam"): a page on an app
+//! The server's sockets of a page, held by the host (plans/archive/Mobile-Desktop.md §4 "One transport seam"): a page on an app
 //! scheme cannot open `/notws` or `/callws` to its server, and could not send the key if it did. The host's page bridge
 //! gives the page a socket-like object (`moquiDesktop.socket`, which `moqui.openSocket` uses) that names a path only,
 //! and [`open_remote`] opens it on the server of the page's account ([`crate::socket`]). Frames go back to the page

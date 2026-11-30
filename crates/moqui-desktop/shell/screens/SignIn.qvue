@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The desktop client's sign-in (js/shell.js, plans/Mobile-Desktop.md §4 "Remote applications and authentication"): the
+<!-- The desktop client's sign-in (js/shell.js, plans/archive/Mobile-Desktop.md §4 "Remote applications and authentication"): the
     server and the user's name and password, then the code of a second factor when the account has one; or the server's
     single sign-on, in the system browser, which the server hands back to the app. The host signs in
     (src/client/, moquiDesktop.signIn): it posts the password once to the server's REST login for a device key, which it

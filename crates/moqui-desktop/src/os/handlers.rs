@@ -13,7 +13,7 @@
  */
 
 //! "Make default for email and calls": the app as the OS's handler of `mailto:`, `tel:` and `sip:` links
-//! (plans/Mobile-Desktop.md §4 configuration 1). The package registers the app as one handler of them
+//! (plans/archive/Mobile-Desktop.md §4 configuration 1). The package registers the app as one handler of them
 //! (`plugins.deep-link.desktop.schemes` in tauri.conf.json); this makes it the default. On macOS that is
 //! LaunchServices' `LSSetDefaultHandlerForURLScheme`, which works only for the installed app (a development run has
 //! no bundle for LaunchServices to find) and may ask the user to confirm. On Linux it is `xdg-mime default`, with the

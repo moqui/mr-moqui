@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL_QUASAR" default-menu-title="Applications" allow-extra-path="true">
     <!-- NOTE: require-authentication=false so no permission required but in pre-actions if no user logged in goes to login screen -->
 
-    <!-- The settings of the qvt client for the desktop client's bundled shell (plans/Mobile-Desktop.md, MD3), which signs
+    <!-- The settings of the qvt client for the desktop client's bundled shell (plans/archive/Mobile-Desktop.md, MD3), which signs
         in by key and has no /qapps page to carry them: what this page writes (QvtConfig.js), under this screen's theme
         type, with no session token or page trace, for the runtime build of Vue, and server: {name, moquiVersion,
         clientApi}. clientApi is the version of what the desktop client reads here and of the endpoints it calls (2 added
@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         pushes, roomChangeSeq on chatRoom: event/update pushes; the Inbox's mailChanges (afterSeq, limit) → {changes, lastSeq,
         more, reset} or {unsupported}; clientRef on more mutations (Chat's edit, redact, react, votePoll and markRead, the Inbox's
         state and viewAction), conflicts (Compose's baseStamp, a state target's seen) and chunked uploads (uploadChunk and
-        uploadStatus, then upload by uploadId; plans/Mobile-Desktop.md MD5)). server.features says what a client may use
+        uploadStatus, then upload by uploadId; plans/archive/Mobile-Desktop.md MD5)). server.features says what a client may use
         beside it: nativePush {providers: ['fcm', 'unifiedpush'], fcmConfigured, registered, encrypted (registerClientPush
         takes the app's push keys and pushes to it are encrypted to them), ack (ackClientPush)}, and what each
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
@@ -110,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- The native app's push registration (plans/Mobile-Desktop.md §5): its FCM token, or its UnifiedPush endpoint, with
+    <!-- The native app's push registration (plans/archive/Mobile-Desktop.md §5): its FCM token, or its UnifiedPush endpoint, with
         its push keys (p256dhKey, authSecret), for the device of this request's key (register#PushDevice), which the key's
         revoke deletes and its renewal moves; that registration forgotten (unregister#PushDevice: the one with token, or
         with none every one of the key); and a push it showed (ackClientPush: ack#Push with a chat payload's ackId, or a

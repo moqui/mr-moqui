@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What keeps an account's store and its server in step (plans/Mobile-Desktop.md §6, MD4):
+//! What keeps an account's store and its server in step (plans/archive/Mobile-Desktop.md §6, MD4):
 //!
 //! - [`push`]: the chat pushes of `/notws` folded into the store, and my own message's echo found.
 //! - [`outbox`]: the operations and drafts a page keeps in the store, their checks and limits.

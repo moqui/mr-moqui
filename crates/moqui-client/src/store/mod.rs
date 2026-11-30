@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An account's data on the device, for reading and writing with no network (plans/Mobile-Desktop.md §6, MD4): the
+//! An account's data on the device, for reading and writing with no network (plans/archive/Mobile-Desktop.md §6, MD4): the
 //! cached answers of the server, chat rooms and their events, mail folders, threads and messages, the outbox of
 //! operations waiting to be sent, drafts, and the files the outbox and drafts send.
 //!
@@ -333,7 +333,7 @@ impl Store {
     }
 
     /// Run `body` as one unit: all of its writes are kept, or none when it returns an error (or panics). A local change
-    /// and its outbox operation go together this way (plans/Mobile-Desktop.md §6). Units nest: an inner unit's error
+    /// and its outbox operation go together this way (plans/archive/Mobile-Desktop.md §6). Units nest: an inner unit's error
     /// undoes only the inner writes, and the outer unit may go on.
     ///
     /// # Errors

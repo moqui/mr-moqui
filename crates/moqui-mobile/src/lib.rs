@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The mobile app (plans/Mobile-Desktop.md MD6, MT1): the client of a remote server, as the desktop app's client mode
+//! The mobile app (plans/archive/Mobile-Desktop.md MD6, MT1): the client of a remote server, as the desktop app's client mode
 //! (MD3 to MD5), on Tauri with the wry runtime (Android's WebView). Its core is `moqui_client`; the commands and the
 //! schemes' answer are `moqui_client_tauri`'s, shared with the desktop; what is the phone's is here:
 //!

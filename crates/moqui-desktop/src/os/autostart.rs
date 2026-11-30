@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Start at login, a tray toggle that is off until the user turns it on (plans/Mobile-Desktop.md §4 configuration 1):
+//! Start at login, a tray toggle that is off until the user turns it on (plans/archive/Mobile-Desktop.md §4 configuration 1):
 //! a LaunchAgent in `~/Library/LaunchAgents` on macOS, an XDG autostart entry in `~/.config/autostart` on Linux. The
 //! file is the setting: it is there or not. tauri-plugin-autostart is not used: its alpha is unverified with the CEF
 //! runtime, and these two files are all it would write here.

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The client's settings from the Moqui XML conf, so each build embeds its own (plans/Mobile-Desktop.md §6, MD4): the
+//! The client's settings from the Moqui XML conf, so each build embeds its own (plans/archive/Mobile-Desktop.md §6, MD4): the
 //! `<client-conf>` element, which the host reads from its merged conf and hands over (this crate has no framework).
 //!
 //! ```xml

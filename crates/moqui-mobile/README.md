@@ -1,7 +1,7 @@
 # moqui-mobile
 
 The mobile app: the client of an MR Moqui server in a [Tauri](https://tauri.app) app on the platform's WebView, Android
-first (MD6 in [Mobile-Desktop](../../plans/Mobile-Desktop.md)). It is the desktop app's client mode on a phone: the
+first (MD6 in [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md)). It is the desktop app's client mode on a phone: the
 bundled shell opens with no network, each account's data is kept in a store for offline use, and what is queued is
 sent when the server can be reached. How it works on Android is [docs/ui/Mobile-Client.md](../../docs/ui/Mobile-Client.md).
 

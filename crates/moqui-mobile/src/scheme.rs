@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app schemes on Android's WebView (plans/Mobile-Desktop.md §4 "One transport seam"), answered by
+//! The app schemes on Android's WebView (plans/archive/Mobile-Desktop.md §4 "One transport seam"), answered by
 //! `moqui_client_tauri::scheme` as on the desktop, from the shell's files embedded in the app ([`EmbeddedShell`]).
 //! What Android's WebView needs beside:
 //!

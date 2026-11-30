@@ -15,7 +15,7 @@ import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 
 /**
- * The outbox sent in the background (plans/Mobile-Desktop.md MD6): when the app goes to the background (the activity's
+ * The outbox sent in the background (plans/archive/Mobile-Desktop.md MD6): when the app goes to the background (the activity's
  * stop, and its end, which ends the process), a WorkManager job waits for a network and has Rust take what is due for
  * a bounded time (`Native.flush`, src/native.rs `flush_background`), with the app's process asleep or started for it
  * after it was ended. What is not taken by then stays in the store; when something is still due, or waits for a later

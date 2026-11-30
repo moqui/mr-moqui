@@ -13,7 +13,7 @@
  */
 
 //! The client of a remote MR Moqui server, for the desktop app's client mode and later the mobile app
-//! (plans/Mobile-Desktop.md §4 configuration 3, MD3). Each installed client is a device with its own login key, which
+//! (plans/archive/Mobile-Desktop.md §4 configuration 3, MD3). Each installed client is a device with its own login key, which
 //! the host keeps and adds to every request as the `login_key` header; the page never holds it.
 //!
 //! - [`account`]: the servers and users signed in on this device, the current one, and each one's device mode.

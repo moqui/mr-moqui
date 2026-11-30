@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- the mail change cursor of a client that keeps the mail (plans/Mobile-Desktop.md MD5): the threads changed after afterSeq,
+    <!-- the mail change cursor of a client that keeps the mail (plans/archive/Mobile-Desktop.md MD5): the threads changed after afterSeq,
         each with its messages as they are now, {changes, lastSeq, more, reset} (EmailClientServices.get#MailChanges); reset true
         says to read the folders again and go on from lastSeq; unsupported true, when an app answers the Inbox without a cursor,
         says to read them again each time; uncoveredStores names the stores of an app whose changes are not in changes

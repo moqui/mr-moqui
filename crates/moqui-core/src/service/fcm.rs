@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Firebase Cloud Messaging (the HTTP v1 API) to the native apps a user registered (plans/Mobile-Desktop.md §5, "Native
+//! Firebase Cloud Messaging (the HTTP v1 API) to the native apps a user registered (plans/archive/Mobile-Desktop.md §5, "Native
 //! push"), for `send#WebPush` in [`super::web_push`]:
 //!
 //! - the server signs in as a Google service account (`push/fcm@service-account`: its JSON key file's path, or the JSON): an

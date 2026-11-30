@@ -1,4 +1,4 @@
-// What a client that keeps data offline relies on (plans/Mobile-Desktop.md MD5): the mail change cursor
+// What a client that keeps data offline relies on (plans/archive/Mobile-Desktop.md MD5): the mail change cursor
 // (EmailClientServices.get#MailChanges, the Inbox's mailChanges), requests made once by their clientRef
 // (ClientSyncServices, the Inbox's state and Chat's edit and react), conflicts (save#Draft's baseStamp, a state target's
 // seen) and files sent in chunks (uploadChunk, uploadStatus, then upload by uploadId), with the jobs that clean them up.

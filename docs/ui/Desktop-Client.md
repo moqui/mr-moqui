@@ -1,7 +1,7 @@
 # The desktop client
 
 The desktop app's `client` mode: a bundled shell that is a client of a remote MR Moqui server, with no node on this
-computer (configuration 3 of [Mobile-Desktop](../../plans/Mobile-Desktop.md), MD3 and MD4). Each account is a server and a
+computer (configuration 3 of [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md), MD3 and MD4). Each account is a server and a
 user with a device key the host keeps. The shell opens with no network, keeps each account's data in a store on this
 computer, answers from it offline, and sends what was queued once the server can be reached.
 
@@ -38,7 +38,7 @@ Two origins, each an app scheme of the host:
 Each request carries the key in the `login_key` header; the pages hold no credential and send no cookie. The host's own
 502, when the server is not reached, is marked `X-Moqui-Offline: unreachable`; an answer from the store is marked
 `X-Moqui-Offline: 1`. How the schemes work around Chromium's handling of their HTML is in
-[Mobile-Desktop](../../plans/Mobile-Desktop.md#one-transport-seam).
+[Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#one-transport-seam).
 
 **Commands.** The main window has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
 app window has the sockets, the outbox and the drafts of its own account, and `open_in_shell`. Tauri counts the app's
@@ -591,7 +591,7 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 - MD5: a queued message change is not shown in the stored rows until its push or the feed brings it (the screen
   shows it as waiting). Compose's saves while online send no `baseStamp`, so a draft edited online in two places is
   the last save's; only a queued send carries it. A chat message's files are uploaded by the page before it is queued,
-  not in chunks by the host ([Mobile-Desktop §6](../../plans/Mobile-Desktop.md#6-offline-behavior-and-data-ownership)).
+  not in chunks by the host ([Mobile-Desktop §6](../../plans/archive/Mobile-Desktop.md#6-offline-behavior-and-data-ownership)).
 
 ## Tests
 

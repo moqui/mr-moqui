@@ -13,7 +13,7 @@
  */
 
 //! The chat pushes of an account's `/notws`, which the host holds for its pages (`sockets.rs`), written into its store
-//! too (plans/Mobile-Desktop.md §6, MD4), so what came while the app ran is there offline. The frames are those
+//! too (plans/archive/Mobile-Desktop.md §6, MD4), so what came while the app ran is there offline. The frames are those
 //! `ChatServices.xml` documents ("The pushes"):
 //!
 //! - `chatRoom:<id>`, kind `event`: a new event. A message (or a pin, or another event the timeline lists) is kept and

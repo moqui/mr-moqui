@@ -1,7 +1,7 @@
 # moqui-client
 
 The client of a remote MR Moqui server, for the desktop app's client mode and the mobile app (configuration 3 of
-[Mobile-Desktop](../../plans/Mobile-Desktop.md), MD3 and MD4; how the desktop app uses it is
+[Mobile-Desktop](../../plans/archive/Mobile-Desktop.md), MD3 and MD4; how the desktop app uses it is
 [docs/ui/Desktop-Client.md](../../docs/ui/Desktop-Client.md)). It has no Tauri, no framework and no async API (reqwest's blocking
 client, so callers run on a plain thread), and builds for Android as well as the desktops. TLS is checked against the
 OS trust store; on Android that needs the app to bundle `rustls-platform-verifier`'s Android component (its Maven

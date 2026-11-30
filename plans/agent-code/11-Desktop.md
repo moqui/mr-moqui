@@ -3,7 +3,7 @@
 Part of [Agent Code](README.md). T3 sources: `t3:apps/desktop/src/**`, `t3:packages/contracts/src/ipc.ts`
 (`DesktopBridge`, `DesktopPreviewBridge`, `LocalApi`), `t3:packages/ssh/src/**`, `t3:scripts/build-desktop-artifact.ts`,
 `t3:docs/internals/remote.md`. MR Moqui sources: `crates/moqui-desktop/README.md`,
-[docs/ui/Desktop-Client.md](../../docs/ui/Desktop-Client.md), [plans/Mobile-Desktop.md](../Mobile-Desktop.md).
+[docs/ui/Desktop-Client.md](../../docs/ui/Desktop-Client.md), [plans/archive/Mobile-Desktop.md](../archive/Mobile-Desktop.md).
 
 The desktop app is the existing Tauri 3 app on CEF (`crates/moqui-desktop`). Agent Code adds no second desktop app.
 All new desktop code goes in `crates/moqui-desktop/src/code/`, one file per area, as T3 has one file per area in

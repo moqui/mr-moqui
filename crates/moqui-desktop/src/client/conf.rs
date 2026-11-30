@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The client's settings, `<client-conf>` of the Moqui XML conf (plans/Mobile-Desktop.md §6, MD4), so each build
+//! The client's settings, `<client-conf>` of the Moqui XML conf (plans/archive/Mobile-Desktop.md §6, MD4), so each build
 //! embeds its own in its runtime conf. The client mode starts no node, so the conf is read here as the framework would
 //! merge it, without booting one: `MoquiDefaultConf.xml`, each component's `MoquiConf.xml` in load order, then the
 //! runtime conf (`moqui_core::context::merge_component_confs`). It is read once, when first asked for, off the main

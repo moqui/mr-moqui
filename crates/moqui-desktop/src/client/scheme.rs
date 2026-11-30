@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app schemes of the client (plans/Mobile-Desktop.md §4 "One transport seam"), answered by
+//! The app schemes of the client (plans/archive/Mobile-Desktop.md §4 "One transport seam"), answered by
 //! `moqui_client_tauri::scheme` on a worker thread: the shell's files, and the rest forwarded to the account's server
 //! with its key, kept in the store and answered from it offline. What only the desktop does is its hook: an attachment
 //! or a large file a window opens is saved by the host, streamed (`crate::download`), as the body is whole as CEF

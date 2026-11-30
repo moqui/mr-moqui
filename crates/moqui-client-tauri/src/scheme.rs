@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app schemes of the client (plans/Mobile-Desktop.md §4 "One transport seam"). The webview calls a handler on the
+//! The app schemes of the client (plans/archive/Mobile-Desktop.md §4 "One transport seam"). The webview calls a handler on the
 //! main thread; each request goes to a worker thread ([`run`]), which reads the shell's file or forwards the request
 //! to the account's server with its key (`moqui_client::proxy`), and answers from there ([`answer`]). The body is
 //! whole, as the runtimes take it; what an app does with an answer before the page has it (the desktop saves an

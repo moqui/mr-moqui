@@ -13,7 +13,7 @@
  */
 
 //! The server's answers kept in an account's store and answered from it when the server cannot be reached
-//! (plans/Mobile-Desktop.md §6, MD4: "the scheme handler answers the existing JSON transitions from the store"), so the
+//! (plans/archive/Mobile-Desktop.md §6, MD4: "the scheme handler answers the existing JSON transitions from the store"), so the
 //! shared screens work offline without a fork. The host's scheme (the desktop app's `client/scheme.rs`) and the mirror
 //! (`sync::mirror`) write through [`keep`]; the scheme answers through [`answer`].
 //!

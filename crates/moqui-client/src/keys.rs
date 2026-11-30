@@ -14,7 +14,7 @@
 
 //! Where a device's login keys are kept, one per account id. The host supplies the OS key store (Keychain, Secret
 //! Service); [`FileKeyStore`] is the fallback where there is none, a file its owner alone can read, as
-//! `moqui tui --server` keeps its key (plans/Mobile-Desktop.md §4, "Remote applications and authentication").
+//! `moqui tui --server` keeps its key (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication").
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

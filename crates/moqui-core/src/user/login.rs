@@ -1112,7 +1112,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     if !key_scope.is_empty() {
         session::set_scoped_key(Some(hashed.clone()));
     }
-    // a device's key shows when it was last used, in the user's device list (plans/Mobile-Desktop.md, MD3)
+    // a device's key shows when it was last used, in the user's device list (plans/archive/Mobile-Desktop.md, MD3)
     if !text_field(&row, "deviceName").is_empty() {
         note_key_used(&facade, &row, &hashed);
     }
@@ -1382,7 +1382,7 @@ pub fn get_login_key(expire_hours: Option<f64>) -> Result<String, Error> {
 
 /// A new login key for one device of the logged-in user, named `device` in the user's device list
 /// (`get#UserDeviceKeys`) and good for the conf's `login-key/@device-expire-hours`. The desktop and mobile clients sign
-/// in with it (plans/Mobile-Desktop.md §4, "Remote applications and authentication"); revoking it signs that device
+/// in with it (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication"); revoking it signs that device
 /// out.
 ///
 /// # Errors
@@ -1517,7 +1517,7 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         .eq("userId", Value::string(&user_id))
         .update_all([("thruDate".to_string(), now_value())])?;
     if updated > 0 {
-        // a device signing out gets no more pushes (plans/Mobile-Desktop.md §5, native push), and the location shares
+        // a device signing out gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
@@ -1529,7 +1529,7 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
 const RENEW_GRACE_MILLIS: i64 = 10 * 60 * 1000;
 
 /// A new key for the logged-in user's device whose key is `key` (as the client holds it), with the same `deviceName`
-/// and a full `login-key/@device-expire-hours`; the old key ends a few minutes later (plans/Mobile-Desktop.md §4,
+/// and a full `login-key/@device-expire-hours`; the old key ends a few minutes later (plans/archive/Mobile-Desktop.md §4,
 /// "Remote applications and authentication"). The new key and its `thruDate` in milliseconds, or `None` when `key` is
 /// not one of the user's unexpired device keys.
 ///
@@ -1565,7 +1565,7 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
     old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
     old.update(&facade)?;
-    // the device's push registration goes with it to the new key (plans/Mobile-Desktop.md §5, native push)
+    // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
     let renewed_hash = password::hash_login_key(&renewed)?;
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)

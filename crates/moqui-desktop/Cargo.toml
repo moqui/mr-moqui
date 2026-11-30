@@ -1,4 +1,4 @@
-# The desktop app: a node in the app's own process, shown in a Tauri window (plans/Mobile-Desktop.md, configuration 2).
+# The desktop app: a node in the app's own process, shown in a Tauri window (plans/archive/Mobile-Desktop.md, configuration 2).
 # Not a workspace member: Tauri and CEF stay out of the server builds and `cargo test --workspace`. `./moq desktop`
 # generates target/moqui-app first, which links the framework and the component crates.
 
@@ -34,7 +34,7 @@ moqui-app = { path = "../../target/moqui-app", default-features = false }
 moqui-host = { path = "../moqui-host", default-features = false }
 # age: the backup key and the sealed backups (src/backup_key.rs, SEC-CLI-114)
 moqui-lib = { path = "../moqui-lib", features = ["age"] }
-# The client of a remote server (src/client/, plans/Mobile-Desktop.md configuration 3): accounts, sign-in, the proxy and
+# The client of a remote server (src/client/, plans/archive/Mobile-Desktop.md configuration 3): accounts, sign-in, the proxy and
 # the sockets.
 moqui-client = { path = "../moqui-client" }
 # The client's Tauri glue the mobile app shares: the shell's commands, the outbox and drafts commands, the schemes' answer.

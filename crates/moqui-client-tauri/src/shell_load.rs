@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The nonce of the shell's current load (plans/Mobile-Desktop.md "Remote applications and authentication"): the host
+//! The nonce of the shell's current load (plans/archive/Mobile-Desktop.md "Remote applications and authentication"): the host
 //! makes one as the shell's own page finishes loading in its window and hands it to that document
 //! ([`nonce_script`]), and a shell command is taken only with it ([`crate::ShellHost::is_shell_page`]). Any other
 //! document the window comes to show, a `data:` or `blob:` one or a page that took the shell's place, never has it, so

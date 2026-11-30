@@ -51,7 +51,7 @@
     <acme directory-url="https://acme-v02.api.letsencrypt.org/directory" directory-ca="" account-key="CHANGEME"
             challenge-port="443"/>
 
-    <!-- A client that keeps data offline (plans/Mobile-Desktop.md MD5, docs/ui/Desktop-Client.md): mail-change-keep-days,
+    <!-- A client that keeps data offline (plans/archive/Mobile-Desktop.md MD5, docs/ui/Desktop-Client.md): mail-change-keep-days,
         how long a user's mail change log is kept (an older cursor, or one not read for that long, reads its folders again);
         request-keep-days, how long a request made by its clientRef is answered as a duplicate when sent again;
         upload-expire-hours, how long a file sent in chunks waits for its next chunk or to be taken; upload-min-chunk-bytes,
@@ -140,7 +140,7 @@
         the push services see: a mailto: or https: URL, which a production instance should set to its operator's address.
         max-subscriptions is the most browser subscriptions one user keeps active (0: no cap); a new one past it disables
         the longest unregistered, since each is a post to a host the browser names on every message.
-        fcm: native push to the mobile apps (FCM's HTTP v1 API; plans/Mobile-Desktop.md §5): service-account is a
+        fcm: native push to the mobile apps (FCM's HTTP v1 API; plans/archive/Mobile-Desktop.md §5): service-account is a
         Firebase project's service account key, its JSON file's path or the JSON itself, a secret kept like the others
         (moqui_conf__push__fcm__service_account in the environment or runtime/.env; not generated). project-id is the
         Firebase project, by default the key's project_id. Unset, nothing goes to FCM and the log says so once. base-url
@@ -1646,7 +1646,7 @@
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30"/>
 
-    <!-- The desktop and mobile apps as clients of a server (plans/Mobile-Desktop.md §6, MD4): what they keep of an
+    <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's
         own device, shared for a hot desk or point of sale); choose has the sign-in ask. The server does not read it. -->
     <client-conf device-mode="choose" mirror-days="90" prefetch-rooms="20" prefetch-mail="100" store-max-mb="512"

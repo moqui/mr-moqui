@@ -854,7 +854,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A device a user gets pushes on, by provider (pushProviderEnumId). PushWeb: a browser's Web Push
             subscription (the Push API's PushSubscription). A browser has one endpoint; storing it for another user moves
             it, so pushes never cross an account switch. Logout deletes it. PushFcm: a native app's Firebase Cloud
-            Messaging registration (register#PushDevice, plans/Mobile-Desktop.md §5), its token in endpoint, tied to the
+            Messaging registration (register#PushDevice, plans/archive/Mobile-Desktop.md §5), its token in endpoint, tied to the
             device key it was registered with (loginKey): revoking the key deletes it, renewing the key moves it to the new
             key, and one whose key has ended is deleted at the next push. Either one the push service answers as gone
             (Web Push 404 or 410, FCM UNREGISTERED or INVALID_ARGUMENT), or one that fails repeatedly, gets a disabledDate

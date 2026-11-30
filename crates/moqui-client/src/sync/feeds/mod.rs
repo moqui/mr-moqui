@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's changes feeds folded into an account's store (plans/Mobile-Desktop.md §6, MD5; the contracts are
+//! The server's changes feeds folded into an account's store (plans/archive/Mobile-Desktop.md §6, MD5; the contracts are
 //! docs/ui/Desktop-Client.md "The server's sync contracts"), for a server at `clientApi` 4. Each feed is read after the
 //! cursor the store keeps (`Store::sync_cursor`), page by page, and the cursor moves on once a page is folded:
 //!

@@ -50,7 +50,7 @@ mod cluster {
 
     /// The file beside `postmaster.pid` that names the process owning the postmaster, and the image of it ([`Owner`]):
     /// the one that started it, or took over one whose owner was gone. A postmaster outlives a node that was killed,
-    /// and the next node takes it over rather than leaving it running for good (plans/Mobile-Desktop.md, configuration
+    /// and the next node takes it over rather than leaving it running for good (plans/archive/Mobile-Desktop.md, configuration
     /// 1); so does the image a restart's exec starts in the same process.
     const OWNER_FILE: &str = "moqui-owner.pid";
 

@@ -13,7 +13,7 @@
  */
 
 //! The desktop app: an MR Moqui node in the app's own process, shown in a Tauri window on Chromium (CEF)
-//! (plans/Mobile-Desktop.md, configuration 2, first stage). The window opens on a splash page, then goes to the node's
+//! (plans/archive/Mobile-Desktop.md, configuration 2, first stage). The window opens on a splash page, then goes to the node's
 //! `/qapps` on its loopback port, a browser session on the node's own origin as on the web. Closing the window hides it
 //! to the tray; quitting stops the node and its Postgres before the process ends.
 //!

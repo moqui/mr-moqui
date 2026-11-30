@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node in the app's process (plans/Mobile-Desktop.md, configuration 2): booted on a thread of its own with
+//! The node in the app's process (plans/archive/Mobile-Desktop.md, configuration 2): booted on a thread of its own with
 //! [`moqui_host::start_embedded_with`], with no port (the window reaches it in process, [`super::scheme`]) or, when
 //! the user opens them, listening on a loopback HTTP port too; stopped when the app quits, which stops the embedded
 //! Postgres. A restart the node asks for (`moqui_core::devtools::restart`) restarts the app.

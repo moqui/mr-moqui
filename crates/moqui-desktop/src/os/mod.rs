@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's OS integration (plans/Mobile-Desktop.md §4 configuration 1, "Desktop features" and "First run"): one
+//! The app's OS integration (plans/archive/Mobile-Desktop.md §4 configuration 1, "Desktop features" and "First run"): one
 //! instance per user ([`instance`]), start at login ([`autostart`]), the `mailto:`, `tel:` and `sip:` handler
 //! ([`links`], [`handlers`]) and the attach wizard on the first run ([`first_run`]). `lib.rs` calls the entry points
 //! here from the app's events; the state they share is in this module, since a later launch can arrive before Tauri

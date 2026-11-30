@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Clippy, with warnings denied, for Android (aarch64-linux-android for phones, x86_64-linux-android for the emulator),
 # on the client crate, the client glue the apps share (crates/moqui-client-tauri) and the mobile app
-# (plans/Mobile-Desktop.md §5, MD6): moqui-client, which has no Tauri, no
+# (plans/archive/Mobile-Desktop.md §5, MD6): moqui-client, which has no Tauri, no
 # framework and no async API, so the client host keeps building for the mobile app, and crates/moqui-mobile, the Tauri
 # app that links it. Their TLS (rustls on aws-lc, and rustls-platform-verifier) compiles C with the NDK's clang, so
 # this needs:

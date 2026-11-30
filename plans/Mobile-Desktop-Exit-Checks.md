@@ -1,9 +1,12 @@
 # Mobile-Desktop exit checks
 
-The checks on installed apps that close MD1 to MD6 of [Mobile-Desktop](Mobile-Desktop.md) (§8, "Exit evidence"). They
-are run by hand on real machines, not in the test suites: several take a sleep, a second machine or minutes of
-waiting. Each says what to set up, what to do, and what to record. Record the results in §8 of the plan (a line per
-check: date, OS and version, app version, pass or what failed), and file what fails as a fix.
+The checks on installed apps that close MD1 to MD6 of the archived [Mobile-Desktop](archive/Mobile-Desktop.md) (§8,
+"Exit evidence"), listed in [Testing-Needed](Testing-Needed.md#desktop-and-mobile-apps-for-v010). They are run by hand
+on real machines, not in the test suites: several take a sleep, a second machine or minutes of waiting. Each says what
+to set up, what to do, and what to record. Record the results here, under [Results](#results) (a line per check: date,
+OS and version, app version, pass or what failed), file what fails as a fix in
+[Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and take the row out of Testing-Needed when its
+milestone's checks all pass.
 
 Build the bundles with `./moq desktop build` (signed and with updates when their variables are set,
 [Build-Test](../docs/Build-Test.md#desktop-app)) and install them as a user would: the `.dmg` on macOS, the `.deb` or the
@@ -298,6 +301,14 @@ says "as on desktop", run that check of MD4 or MD5 on the phone and record it th
     the app's memory (`adb shell dumpsys meminfo org.moqui.mobile`, TOTAL PSS) at idle and after ten minutes of chat,
     mail and a call. Also an hour in the background with a ring: the battery use (Settings, Battery).
     - Record: the times and sizes, with the phone's model and Android and WebView versions.
+
+## Results
+
+The runs of the MD1 to MD6 checks above, a line each: the milestone and check, the date, the OS (or phone, Android and
+WebView) and its version, the app version, and pass or what failed. None has run yet.
+
+| Check | Date | Platform | App version | Result |
+|---|---|---|---|---|
 
 ## The browser terminal: the apps and the edge node
 

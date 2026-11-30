@@ -7,7 +7,7 @@ plugins {
     id("rust")
 }
 
-// Firebase Cloud Messaging (native push, plans/Mobile-Desktop.md MD6 MT2) only when the Firebase project's
+// Firebase Cloud Messaging (native push, plans/archive/Mobile-Desktop.md MD6 MT2) only when the Firebase project's
 // google-services.json is here: its plugin, its library and src/fcm (PushService) are then in the build. Without it
 // the app builds and runs with push off (Push.kt asks for FcmPush by name), and no Firebase class is in it.
 val fcm = file("google-services.json").exists()

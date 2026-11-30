@@ -134,6 +134,30 @@ the plan's [Later row](Edge-Node2.md#5-phases): a PASS read cache on the edge no
 queued items, media cascading between a local node and the edge node, the voicemail fallback following rules and
 schedules, QUIC and DANE.
 
+## Desktop and mobile apps
+
+From [Mobile-Desktop](archive/Mobile-Desktop.md), archived 2026-11-30, with MD1 to MD6 built. What is open for the first
+release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and the exit checks in
+[Testing-Needed](Testing-Needed.md#desktop-and-mobile-apps-for-v010). After it:
+
+- **iOS** (MD7): MT1 and MT2 again, with PushKit, CallKit and APNs (the server's push has FCM only, `service/fcm.rs`),
+  and the Keychain for the device keys; offline map packages and live location sharing with it (see [Maps](#maps)).
+  Check WKWebView's media permissions and `RTCRtpScriptTransform` for encrypted calls
+  ([§5](archive/Mobile-Desktop.md#5-calls-rust-and-mobile)).
+- **A selected local runtime in the client** (MD7): packaged definitions and services run through `moqui-core` in the
+  client on a local database, beside the server that stays the system of record, for a small real workflow with
+  authorization and verified transaction behavior; the browser host's SQLite savepoints are not `requires-new`
+  ([§4, Later](archive/Mobile-Desktop.md#later-a-selected-local-runtime-in-the-client), [§6](archive/Mobile-Desktop.md#6-offline-behavior-and-data-ownership)).
+  The wasm browser host's login flow is in Remaining-Work.
+- **A Rust native audio client**: str0m, Opus and `sframe` as the SFU uses them, with capture and playback (AAudio or
+  Oboe on Android), for calls without the WebView (a ring answered with no page) and where a WebView has no WebRTC.
+- **Android Telecom**: self-managed `ConnectionService` calls are deprecated at API 36 in favor of the `CallControl` API
+  (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
+  speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
+- **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
+- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android track](archive/Mobile-Desktop.md#android-track-md6)).
+  Reopen it only if the phone's checks find one.
+
 ## Services and ports
 
 [Runtime-Config](archive/Runtime-Config.md) (RC0 to RC11 built, archived 2026-11-28) left these, by design or out of its
@@ -296,7 +320,7 @@ Binary request/response and WebSocket document subscriptions using FlatBuffers `
 Replace `seed`, `seed-initial`, `install`, `demo` with explicit ownership and sensitivity: seed (code-owned), configuration, secrets (deployment references only), transactions (PII needs fake replacements or exclusion), and a dev export that filters sensitive fields. Reuses the existing loader/writer and component ordering. Status: idea list; needs design before work.
 
 ## Cross-platform usability ([Usability.md](proposals/Usability.md), 15 lines)
-Keep business behavior in `moqui-core`; platform hosts supply processes, storage, networking and lifecycle; desktop (native, webview or browser), embedded/POS, and browser-local WASM (built, see [Wasm](archive/Wasm.md)) with remote or local-only operation. Native-widget rendering would need a backend separate from the HTML/Vue macros. Status: direction only; the concrete desktop and mobile plan is [Mobile-Desktop](Mobile-Desktop.md).
+Keep business behavior in `moqui-core`; platform hosts supply processes, storage, networking and lifecycle; desktop (native, webview or browser), embedded/POS, and browser-local WASM (built, see [Wasm](archive/Wasm.md)) with remote or local-only operation. Native-widget rendering would need a backend separate from the HTML/Vue macros. Status: direction only; the desktop and Android apps are built ([Mobile-Desktop](archive/Mobile-Desktop.md), archived), and what comes after them is under [Desktop and mobile apps](#desktop-and-mobile-apps).
 
 ## Non-SQL entity datasources (no document yet)
 Java serves a `<datasource object-factory="...">` group from a store that is not SQL: `ElasticDatasourceFactory` (Elastic or OpenSearch, about 1,200 lines in `org.moqui.impl.entity.elastic`) for the `logging` group, and `OrientDatasourceFactory`, which Java's own conf leaves commented out and which is not planned here. Today the `DatasourceFactory` trait and registry ([`crates/moqui-entity/src/entity/datasource.rs`](../crates/moqui-entity/src/entity/datasource.rs)) open only a SQL `EntityGroup` (a driver and a dialect), and a datasource whose factory is not registered is logged and its entities use the `transactional` group. An Elastic store would also need a non-SQL route through find, count, iterator and value writes, built on the existing `search` client. Low priority: in Java only `TestNoSqlEntity` uses `group="logging"` by default (moving `ArtifactHit` there is commented out), and a second SQL database for a group already works through `inline-jdbc`. Status: proposal only.

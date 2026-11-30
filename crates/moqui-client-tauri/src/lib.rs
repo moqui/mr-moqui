@@ -13,7 +13,7 @@
  */
 
 //! The Tauri glue of the client of a remote server that the desktop app (on CEF) and the mobile app (on wry) share
-//! (plans/Mobile-Desktop.md §4 configuration 3, MD3, MD4 and MD6): what needs Tauri but no webview runtime and no
+//! (plans/archive/Mobile-Desktop.md §4 configuration 3, MD3, MD4 and MD6): what needs Tauri but no webview runtime and no
 //! window layout. Tauri 3 runs its apps on a type-erased runtime (`tauri::DynRuntime`), so these commands and handlers
 //! are the same for both apps.
 //!
@@ -101,7 +101,7 @@ pub trait ShellHost: Send + Sync {
     /// Whether `webview` shows the shell now and may call the shell's commands. The desktop's capabilities grant them to
     /// the main window only, which shows only the shell; the mobile app's one webview shows a server's app too, so it
     /// checks the page and the `nonce` the command carries, the one the host handed the shell's current load
-    /// (plans/Mobile-Desktop.md "Remote applications and authentication").
+    /// (plans/archive/Mobile-Desktop.md "Remote applications and authentication").
     fn is_shell_page(&self, webview: &Webview, nonce: Option<&str>) -> bool {
         let _ = (webview, nonce);
         true

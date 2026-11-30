@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The desktop client's shell (plans/Mobile-Desktop.md §4, configuration 3): bundled with the app, so it opens with no
+// The desktop client's shell (plans/archive/Mobile-Desktop.md §4, configuration 3): bundled with the app, so it opens with no
 // network. The host (src/client/, window.moquiDesktop) keeps the accounts and their device keys; this page asks it which
 // account is current and either signs in (Shell/SignIn) or shows the account's shell (Shell/Root). Requests go through
 // the host's app scheme to the account's server with its key, so the page holds no credential, sends no cookie and needs

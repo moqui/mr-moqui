@@ -3,7 +3,7 @@
 The desktop app: an MR Moqui node on this computer, shown in a [Tauri](https://tauri.app) 3 (alpha) window on Chromium
 ([CEF](https://bitbucket.org/chromiumembedded/cef), through `tauri-runtime-cef`) on every desktop OS. It is
 configuration 1 (the `moqui` binary as a sidecar, MD1) and configuration 2 (the node in the app's process with no port,
-MD2) in [Mobile-Desktop](../../plans/Mobile-Desktop.md), in one app with a switch at run time, or with no node a client of
+MD2) in [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md), in one app with a switch at run time, or with no node a client of
 a remote server (configuration 3, MD3 and MD4).
 
 - The node in process has no port: the window reaches it through the app scheme `moqui-node`

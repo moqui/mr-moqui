@@ -652,7 +652,7 @@ and they keep going when the network gets bad or changes.
 | Codecs | Opus with in-band FEC; RED is off (`enable_opus(true, false)`, `sfu/mod.rs:542`) and DTX is not set. VP8 with RTX by str0m's default. Phase 5: RED on, DTX asked by the page (§8.3 item 8) |
 | E2EE | SFrame, per room or per call link, set at the start and never lowered |
 | Start from a chat | The room header and the compact menu offer Voice call and Video call. A direct call invites the other person. A group call invites eligible members on this server, subject to their call and notification settings (§8.3 item 1). |
-| Ring on Android | FCM high-priority `ring` to `CallManager`; self-managed Android Telecom call (`CallConnectionService`), incoming only; CallStyle notification; full-screen ring over the lock screen; Decline with no WebView ([Mobile-Client](../../docs/ui/Mobile-Client.md)). This is MT2 of [Mobile-Desktop](../Mobile-Desktop.md), built |
+| Ring on Android | FCM high-priority `ring` to `CallManager`; self-managed Android Telecom call (`CallConnectionService`), incoming only; CallStyle notification; full-screen ring over the lock screen; Decline with no WebView ([Mobile-Client](../../docs/ui/Mobile-Client.md)). This is MT2 of [Mobile-Desktop](Mobile-Desktop.md), built |
 | Media on Android | The WebView's WebRTC (`WebrootCall.js`). A native audio client is a later item (Mobile-Desktop, MT3's record) |
 | Reconnect | A closed socket keeps its leg for 30 s (`RECONNECT_GRACE_MS`, `Calls.js:45`). When the connection fails the page joins again (`WebrootCall.js:613`); it does not restart ICE. The media server takes a leg's new offer. Phase 5: 60 s, and an ICE restart before a join (§8.3 items 10, 11) |
 | TURN | Embedded TURN server over UDP, TCP, TLS, and TLS on 443 ([TURN](../../docs/interfaces/TURN.md)). Built; not checked live |
@@ -850,7 +850,7 @@ Status (phase 9, 2026-11-17):
   `androidx.core.telecom` (Core-Telecom) has no managed or call-provider account: its `CallsManager` makes only
   self-managed calls, so the dialer's path cannot be built on it. Moving the self-managed calls to Core-Telecom alone
   would be a rewrite of the calls' Telecom part (`CallConnectionService`, `CallAudio`, the hold), with nothing a user
-  sees. Android deprecates the self-managed `ConnectionService` at API 36 ([Mobile-Desktop](../Mobile-Desktop.md)), but it
+  sees. Android deprecates the self-managed `ConnectionService` at API 36 ([Mobile-Desktop](Mobile-Desktop.md)), but it
   still works there; that move is later work, its own phase, when a target SDK needs it.
 
 ### 9.2 Done when

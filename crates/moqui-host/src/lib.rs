@@ -629,7 +629,7 @@ pub fn start_server(
 /// port, `webapp-list/webapp[webroot]@http-listen-enabled` and `@http-listen-port`, `@http-bind`,
 /// `cluster-member@https-port` and the rest; plans/archive/Runtime-Config.md §3.2), the embedded cluster in `db/embedded`, and
 /// the framework from `MOQUI_FRAMEWORK` or beside the runtime. For a program that hosts the node itself, such as the desktop app
-/// (plans/Mobile-Desktop.md, configuration 2). Drop the returned server to stop it and the postmaster.
+/// (plans/archive/Mobile-Desktop.md, configuration 2). Drop the returned server to stop it and the postmaster.
 ///
 /// # Errors
 ///
@@ -639,7 +639,7 @@ pub fn start_embedded(runtime_dir: &std::path::Path) -> Result<Server, moqui_lib
 }
 
 /// [`start_embedded`], with `ports` false for a node with no HTTP or cluster port at all: the host reaches it in
-/// process only ([`Server::in_process`]), as the desktop app's window does (plans/Mobile-Desktop.md, configuration 2).
+/// process only ([`Server::in_process`]), as the desktop app's window does (plans/archive/Mobile-Desktop.md, configuration 2).
 /// The other listeners (SSH, SMTP, calls) open only as their properties ask, as on any node.
 ///
 /// # Errors

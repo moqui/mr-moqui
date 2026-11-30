@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where the client keeps its device keys (plans/Mobile-Desktop.md §4, "Remote applications and authentication"): the
+//! Where the client keeps its device keys (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication"): the
 //! OS key store (the macOS Keychain, the Secret Service on Linux), one entry per account under the app's identifier.
 //! Where there is none (a Linux desktop with no Secret Service running), a file in the app's config directory that
 //! only the user can read, as `moqui tui --server` keeps its key; the shell says so.

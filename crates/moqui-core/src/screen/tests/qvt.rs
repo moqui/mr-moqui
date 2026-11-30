@@ -790,7 +790,7 @@ fn a_qvt_render_error_is_logged_and_written_in_its_place() {
 }
 
 /// The desktop client's bundled screens (`crates/moqui-desktop/shell/bundled-screens.txt`) as they are now, precompiled
-/// (`js/bundled-screens.js` there, plans/Mobile-Desktop.md MD3): the file is made again and compared. `UPDATE_GOLDEN=1`
+/// (`js/bundled-screens.js` there, plans/archive/Mobile-Desktop.md MD3): the file is made again and compared. `UPDATE_GOLDEN=1`
 /// writes it. Like the render file, it has no `with` and no eval, so the shell runs under a CSP without `unsafe-eval`.
 #[test]
 fn bundled_screens_are_precompiled() {

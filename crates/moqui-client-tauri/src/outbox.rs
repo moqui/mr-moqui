@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The commands of the host-owned outbox and drafts (plans/Mobile-Desktop.md §6, MD4), the page's `moquiDesktop.outbox`
+//! The commands of the host-owned outbox and drafts (plans/archive/Mobile-Desktop.md §6, MD4), the page's `moquiDesktop.outbox`
 //! (WebrootChat.js and Compose.qvue): the operations, their checks and limits, the drafts and their files are
 //! `moqui_client::sync::outbox`, kept in the account's store and sent by the host (`moqui_client::sync::flush`), also
 //! while no page shows them. The commands answer for the account of the calling page (`ClientHost::page_account`): the

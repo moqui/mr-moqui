@@ -1236,7 +1236,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="EmailUserChange" package="moqui.basic.email" use="transactional" cache="never">
-        <description>A change of a mail thread a user reaches, for the user's change cursor (plans/Mobile-Desktop.md MD5):
+        <description>A change of a mail thread a user reaches, for the user's change cursor (plans/archive/Mobile-Desktop.md MD5):
             written for each user with an EmailUserState by the EmailMessage and EmailMessageLabel rules (Email.eecas.xml),
             so the sync's arrivals, flag scans, moves and expunges, local actions, sends and drafts all land here. A row is
             pending (changeSeq empty) until the user's next read numbers it (assign#MailChanges), which keeps one row per
@@ -1518,7 +1518,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========================================================= -->
-    <!-- moqui.basic.client: what a client that queues requests offline relies on (plans/Mobile-Desktop.md MD5) -->
+    <!-- moqui.basic.client: what a client that queues requests offline relies on (plans/archive/Mobile-Desktop.md MD5) -->
     <!-- ========================================================= -->
 
     <entity entity-name="ClientRequestRef" package="moqui.basic.client" use="transactional" cache="never">

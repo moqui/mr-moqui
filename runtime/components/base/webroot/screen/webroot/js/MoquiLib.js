@@ -349,7 +349,7 @@
         appRootPath: "",
         // What browser storage keys of a server's data are put under (scopedKey): none on the web, where the page's origin is
         // the server's; in the desktop client, whose pages of every server and account share the app's origin, the account
-        // (window.moquiDesktop.storageScope, plans/Mobile-Desktop.md §6), read at each use. A string here is used instead.
+        // (window.moquiDesktop.storageScope, plans/archive/Mobile-Desktop.md §6), read at each use. A string here is used instead.
         storageScope: null,
         scopedKey(key) {
             const host = root.moquiDesktop;
@@ -635,7 +635,7 @@
         downloadData: (data, filename, type) => moqui.saveBlob(filename, new root.Blob([data], { type })),
 
         // Save a blob as a file named name: through the host when one defines window.moquiDesktop with saveFile (an app
-        // around the page, plans/Mobile-Desktop.md), else a download link.
+        // around the page, plans/archive/Mobile-Desktop.md), else a download link.
         saveBlob: (name, blob) => {
             const host = root.moquiDesktop;
             if (host && host.saveFile) return host.saveFile({ name, blob });

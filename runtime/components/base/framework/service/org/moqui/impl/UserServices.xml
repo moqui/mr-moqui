@@ -1443,7 +1443,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="UserDeviceKeys" type="rust" location="moqui_core::service::user_keys::get_device_keys">
         <description>The current user's devices signed in by key: the desktop and mobile clients, each a UserLoginKey made
-            by the REST login with createLoginKey and deviceName (plans/Mobile-Desktop.md, MD3). Unexpired ones, most
+            by the REST login with createLoginKey and deviceName (plans/archive/Mobile-Desktop.md, MD3). Unexpired ones, most
             recently used first: loginKey (the stored hash, which names the device for revoke), deviceName, fromDate,
             lastUsedDate, thruDate, and current (the device of this request's login_key header).</description>
         <out-parameters><parameter name="deviceList" type="List"/></out-parameters>

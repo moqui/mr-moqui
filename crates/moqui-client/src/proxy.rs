@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A page's request forwarded to the server (plans/Mobile-Desktop.md §4, "One transport seam"). The page is on the
+//! A page's request forwarded to the server (plans/archive/Mobile-Desktop.md §4, "One transport seam"). The page is on the
 //! host's app scheme; its request goes to the same path on the account's server with the device key as the
 //! `login_key` header, so the page has one origin, sends no cookies, needs no CSRF token (a header sign-in skips the
 //! check) and never holds the key.

@@ -3,7 +3,7 @@
 Part of [Agent Code](README.md). T3 sources: `t3:apps/mobile/**` (Expo / React Native), `t3:packages/client-runtime`,
 `t3:packages/contracts/src/relay.ts`, `t3:docs/internals/{mobile-navigation,mobile-layout,connection-runtime}.md`,
 `t3:docs/user/{remote-access,mobile-notifications}.md`. MR Moqui sources: `crates/moqui-mobile`,
-[docs/ui/Mobile-Client.md](../../docs/ui/Mobile-Client.md), [plans/Mobile-Desktop.md](../Mobile-Desktop.md).
+[docs/ui/Mobile-Client.md](../../docs/ui/Mobile-Client.md), [plans/archive/Mobile-Desktop.md](../archive/Mobile-Desktop.md).
 
 ## 1. Approach
 

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The client's windows (plans/Mobile-Desktop.md §4, "Remote applications and authentication"): the shell, the main
+//! The client's windows (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication"): the shell, the main
 //! window, on the `moqui-shell` origin with the shell's commands; and an app window (`remote-<n>`) for each server page
 //! opened from it, on the `moqui-app` origin with the sockets, the outbox and the drafts only. Each stays on its origin: a link elsewhere on the web
 //! opens in the system browser. An app window is one account's, named in its storage scope, and closes when the

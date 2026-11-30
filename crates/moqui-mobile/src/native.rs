@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the app's native code asks of Rust without the WebView (plans/Mobile-Desktop.md MD6, MT2): the FCM token to
+//! What the app's native code asks of Rust without the WebView (plans/archive/Mobile-Desktop.md MD6, MT2): the FCM token to
 //! register, which account a ring is for, a ring declined, the one-shot links of an Answer, a Hang up or a number from
 //! the phone's dialer, a headset's hang-up, whether an account is signed in, and a bounded send of the outbox in the
 //! background (`FlushWorker.kt`, WorkManager). A push can start the process with no activity, so no Tauri app: the client ([`core_in`]) is then made here from the client's directory, and the app's setup takes the

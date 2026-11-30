@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The page bridge of the desktop app (src/bridge.rs, plans/Mobile-Desktop.md section 4, configuration 1): the host
+// The page bridge of the desktop app (src/bridge.rs, plans/archive/Mobile-Desktop.md section 4, configuration 1): the host
 // adapter window.moquiDesktop that the webroot client calls when it is there (MoquiLib.js notifyNotification and
 // saveBlob, WebrootVue.qvt.js openLink and the shell's counts and presence, WebrootCall.js the ring). An
 // initialization script of the main window, so it runs on every page the window shows; it defines the adapter only on

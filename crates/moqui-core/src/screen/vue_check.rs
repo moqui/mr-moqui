@@ -251,7 +251,7 @@ fn renders_file(
 }
 
 /// A screen of a `.qvue` file, bundled with a client that has no template compiler and no `unsafe-eval` (the desktop
-/// client's shell, plans/Mobile-Desktop.md §4 "Bundled shell and host contracts"): its name, and its file's text.
+/// client's shell, plans/archive/Mobile-Desktop.md §4 "Bundled shell and host contracts"): its name, and its file's text.
 pub struct BundledQvue<'a> {
     pub name: &'a str,
     pub source: &'a str,

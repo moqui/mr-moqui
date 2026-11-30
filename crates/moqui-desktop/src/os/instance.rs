@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! One instance per user (plans/Mobile-Desktop.md §4 configuration 1). Chromium's process singleton already keeps a
+//! One instance per user (plans/archive/Mobile-Desktop.md §4 configuration 1). Chromium's process singleton already keeps a
 //! second app from running, but tauri-runtime-cef passes only a deep link on to the first and drops a plain second
 //! launch (`on_already_running_app_relaunch`, a TODO there), so a second launch would do nothing. So the first
 //! instance listens on a socket in the app config directory, before Tauri and CEF start; a later launch sends it its

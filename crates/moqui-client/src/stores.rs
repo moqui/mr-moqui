@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The accounts' stores ([`crate::store`], plans/Mobile-Desktop.md §6, MD4): one per account, opened when first
+//! The accounts' stores ([`crate::store`], plans/archive/Mobile-Desktop.md §6, MD4): one per account, opened when first
 //! used and kept open. Each is behind a lock of its own, held only while the store is read or written, never across a
 //! request to the server.
 //!

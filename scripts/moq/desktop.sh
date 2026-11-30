@@ -773,7 +773,7 @@ help_desktop() {
     cat <<'EOF'
 Runs (dev, the default) or bundles (build) the desktop app in crates/moqui-desktop: Tauri 3 (alpha)
 on Chromium (CEF). The node runs in the app's own process, or as the moqui binary in a child process
-(the sidecar) with MOQUI_DESKTOP_NODE=sidecar or the tray's node item (plans/Mobile-Desktop.md,
+(the sidecar) with MOQUI_DESKTOP_NODE=sidecar or the tray's node item (plans/archive/Mobile-Desktop.md,
 configurations 1 and 2). With MOQUI_DESKTOP_NODE=client, or the tray's client item, there is no node:
 the app is a client of a remote server, with its bundled shell in crates/moqui-desktop/shell
 (configuration 3), whose files build stages in the bundle too. dev's sidecar is target/release/moqui, else target/debug/moqui (./moq build);
@@ -810,7 +810,7 @@ EOF
 help_android() {
     cat <<'EOF'
 The Android app in crates/moqui-mobile: Tauri on Android's WebView (the wry runtime), with the
-client crate (plans/Mobile-Desktop.md, MD6). Commands:
+client crate (plans/archive/Mobile-Desktop.md, MD6). Commands:
 
     emulator   Start the emulator (the AVD in MOQUI_ANDROID_AVD, default moqui-36) and wait for
                it to boot: in a hidden window, or shown with --window (with no display,

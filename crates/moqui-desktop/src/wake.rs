@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The computer waking from sleep (plans/Mobile-Desktop.md section 4, configuration 1, Sleep and network changes).
+//! The computer waking from sleep (plans/archive/Mobile-Desktop.md section 4, configuration 1, Sleep and network changes).
 //! Tauri tells a desktop app nothing of it (its `Suspended` and `Resumed` window events are mobile only, and
 //! `RunEvent::Resumed` is the event loop's), so a thread wakes every [`TICK`] and compares the wall clock with the
 //! monotonic one, which stands still while the computer sleeps (macOS and Linux). A gap of more than [`SLEEP_GAP`]

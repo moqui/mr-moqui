@@ -481,7 +481,7 @@ fn wrong_codes_count_as_failed_logins_and_disable_the_account() {
     assert_eq!(response.status, 401, "{}", response.body_text());
 }
 
-/// A desktop or mobile client (plans/Mobile-Desktop.md, MD3): the REST login with `createLoginKey` and `deviceName`
+/// A desktop or mobile client (plans/archive/Mobile-Desktop.md, MD3): the REST login with `createLoginKey` and `deviceName`
 /// makes that device's key, the user's device list shows it, `logout` with `revokeLoginKey` ends the key it signed in
 /// with, and `revoke#UserDeviceKey` signs another device out.
 #[test]
@@ -554,7 +554,7 @@ fn a_device_signs_in_by_key_is_listed_and_signs_out_by_revoking_its_key() {
     flow.as_user(None, || assert!(crate::user::login_user_key(&phone).is_err()));
 }
 
-/// A device renews its key before it runs out (plans/Mobile-Desktop.md §4): the new key has the device's name and a
+/// A device renews its key before it runs out (plans/archive/Mobile-Desktop.md §4): the new key has the device's name and a
 /// full lifetime, the old one still signs in for the grace minutes, and a key that is not a device's is not renewed.
 #[test]
 fn a_device_renews_its_key_with_the_same_name_and_the_old_key_ends_soon() {

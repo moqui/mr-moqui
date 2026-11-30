@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `mailto:`, `tel:` and `sip:` links the OS hands the app, as pages of the node (plans/Mobile-Desktop.md §4
+//! The `mailto:`, `tel:` and `sip:` links the OS hands the app, as pages of the node (plans/archive/Mobile-Desktop.md §4
 //! configuration 1): a mail link opens the Comms app's Compose filled in, a call link its Dialer with the number. The
 //! Comms app is the one under `comms@app-root` (`/qapps/BasicComms`, or `/qapps/Comms` with BOSS), as the node's own
 //! links use.

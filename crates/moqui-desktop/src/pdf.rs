@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The PDF engine of the node in process, on the app's own Chromium (plans/Mobile-Desktop.md §4 configuration 1,
+//! The PDF engine of the node in process, on the app's own Chromium (plans/archive/Mobile-Desktop.md §4 configuration 1,
 //! "PDF"): a hidden window that is never shown, driven over the DevTools Protocol through CEF
 //! (`tauri_runtime_cef::WebviewCefExt`), with the server's own page sequence (`moqui_host::pdf::print_page` and
 //! `preview_page`), so a PDF, a PNG and a preview come out as the headless Chromium makes them. Installed only where

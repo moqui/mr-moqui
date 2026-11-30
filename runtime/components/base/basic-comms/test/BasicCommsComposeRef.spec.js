@@ -1,4 +1,4 @@
-// Compose retried by the client's own reference (clientRef; plans/Mobile-Desktop.md MD4): a client that queued mail offline
+// Compose retried by the client's own reference (clientRef; plans/archive/Mobile-Desktop.md MD4): a client that queued mail offline
 // saves, uploads and sends it again after a lost answer, and the server keeps one draft, attaches a file once and sends once
 // (org.moqui.comms.ComposeServices over EmailClientServices.save#Draft). A ref only ever finds the user's own messages. The
 // same through run#Operation, which hands a user IronStone serves to its ComposeServices when mr-boss is installed.

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Downloads the host saves itself (plans/Mobile-Desktop.md §4, "One transport seam"). An app scheme's answer is
+//! Downloads the host saves itself (plans/archive/Mobile-Desktop.md §4, "One transport seam"). An app scheme's answer is
 //! whole (Tauri's responder takes a body, which CEF reads from memory), and a download Chromium takes from a scheme is
 //! asked for again, so an attachment or a large file the window opens would be held in memory twice. Instead the
 //! scheme answers the window 204, which leaves its page as it is, and the host asks where to save with the save dialog,

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The client's state while the app runs as a client of a server, for any host (plans/Mobile-Desktop.md §4
+//! The client's state while the app runs as a client of a server, for any host (plans/archive/Mobile-Desktop.md §4
 //! configuration 3, MD3 and MD4): the accounts and their keys, their stores, the conf, the mirror, the outbox's sender,
 //! the proxy and the pages' sockets. The host (the desktop app on Tauri, later the mobile app) holds a [`Client`] in an
 //! `Arc` and gives it a [`ClientHost`] for what only it can do: know which account a page shows, tell its pages, and

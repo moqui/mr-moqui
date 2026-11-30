@@ -41,7 +41,7 @@ members = [
     "crates/moqui-browser",
     "crates/moqui",
     "crates/moqui-tui",
-    # The client of a remote server for the desktop app's client mode (plans/Mobile-Desktop.md, MD3); no Tauri.
+    # The client of a remote server for the desktop app's client mode (plans/archive/Mobile-Desktop.md, MD3); no Tauri.
     "crates/moqui-client",
     # The framework's dev components, linked by crates/moqui under devtools; see crates/moqui/src/main.rs.
     "runtime/components/dev/dev-aide",

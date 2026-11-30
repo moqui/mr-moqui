@@ -25,7 +25,7 @@
  * sends and decrypts what it receives in an RTCRtpScriptTransform worker; a browser that cannot is refused, with a notice,
  * and never joins without encryption.
  *
- * The desktop client's main window (its shell, plans/Mobile-Desktop.md §4) shows the comms app's Call and Dialer screens
+ * The desktop client's main window (its shell, plans/archive/Mobile-Desktop.md §4) shows the comms app's Call and Dialer screens
  * with these components, precompiled (WebrootCall.render.js, loaded with this file), and owns the calls, with the crypto
  * device of the encrypted ones: an app window rings silently and opens a call it answers, joins, returns to or starts in
  * the main window (moquiDesktop.openInShell), and never ends the main window's call. While the server is out of reach

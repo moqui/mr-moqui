@@ -24,7 +24,7 @@
 //!   subscription and posts it to its push service with a VAPID token. An endpoint answered 404 or 410 is disabled; one
 //!   that fails [`MAX_FAILURES`] times in a row too. Each endpoint fails on its own, logged by subscription id.
 //!
-//! - `register#PushDevice` and `unregister#PushDevice` keep a native app's FCM registration (plans/Mobile-Desktop.md §5,
+//! - `register#PushDevice` and `unregister#PushDevice` keep a native app's FCM registration (plans/archive/Mobile-Desktop.md §5,
 //!   "Native push") in the same entity, as provider `PushFcm`, or its UnifiedPush distributor endpoint (`PushUnified`,
 //!   plans/archive/Comms-Messaging.md §7.4), tied to the device key the request signed in with, with the app's push keys: the
 //!   key's revoke deletes it ([`forget_device_key`]), its renewal moves it ([`move_device_key`]), and one whose key has

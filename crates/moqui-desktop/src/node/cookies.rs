@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node's cookies, kept by the host for the window (plans/Mobile-Desktop.md §4 configuration 2): the window's pages
+//! The node's cookies, kept by the host for the window (plans/archive/Mobile-Desktop.md §4 configuration 2): the window's pages
 //! are on the app scheme in process, where the host forwards each request to the node's router, so the host plays the
 //! browser's part for the node's session and visitor cookies. The node signs the window's user in with its own login
 //! page and session, as on the web (the CSRF token, `/termws`, a person's approvals), and the page never sees the cookie:

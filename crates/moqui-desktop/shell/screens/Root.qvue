@@ -11,7 +11,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The desktop client's shell for a signed-in account (js/shell.js, plans/Mobile-Desktop.md §4 configuration 3): the
+<!-- The desktop client's shell for a signed-in account (js/shell.js, plans/archive/Mobile-Desktop.md §4 configuration 3): the
     server's apps from its shellData, each opening in a window of its own (the server's page through the host); the account
     menu (switch, add, the account's apps and devices to sign out, the notification check of this device with its fixes and
     a test notification through the server, plans/archive/Comms-Messaging.md §7.6, sign out, with what waits unsent listed first); the counts

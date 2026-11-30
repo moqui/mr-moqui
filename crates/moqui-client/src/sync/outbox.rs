@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The host-owned outbox and drafts (plans/Mobile-Desktop.md §6, MD4): what a page sends while offline is kept in the
+//! The host-owned outbox and drafts (plans/archive/Mobile-Desktop.md §6, MD4): what a page sends while offline is kept in the
 //! account's store ([`crate::store`] outbox) and sent by the host ([`super::flush`]), also while no window shows
 //! it; what the user writes is kept there as a draft, with the files attached to it. The host's commands (the desktop
 //! app's `outbox_add` and the rest, the page's `moquiDesktop.outbox`) call these for the calling page's account.

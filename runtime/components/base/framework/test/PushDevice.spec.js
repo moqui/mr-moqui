@@ -1,6 +1,6 @@
 // Native push registrations (org.moqui.ui.NotificationServices register#PushDevice, unregister#PushDevice, the
 // /qapps/registerClientPush and unregisterClientPush transitions; service/web_push.rs and service/fcm.rs;
-// plans/Mobile-Desktop.md §5): only a request signed in by a device key registers, the registration is tied to that key
+// plans/archive/Mobile-Desktop.md §5): only a request signed in by a device key registers, the registration is tied to that key
 // (revoking the key deletes it, renewing moves it, an ended key's goes at the next push), and send#WebPush sends it to
 // FCM as a data message, a ring with high priority, disabling a token FCM answers UNREGISTERED; an app's push keys seal
 // its notifications (no title in clear text), and a UnifiedPush endpoint registers with keys and https only.

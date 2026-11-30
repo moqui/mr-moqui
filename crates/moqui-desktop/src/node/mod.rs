@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's node, in one of two modes compiled into the one app (plans/Mobile-Desktop.md, configurations 1 and 2): in
+//! The app's node, in one of two modes compiled into the one app (plans/archive/Mobile-Desktop.md, configurations 1 and 2): in
 //! the app's own process ([`in_process`], the default), or the `moqui` binary as a supervised child ([`sidecar`]).
 //! Both tell the app the same [`Event`]s, and stop the node and its Postgres when the app quits. The sidecar listens on
 //! a loopback port; the node in process has no port unless the user opens them (the tray's ports item, [`PORTS_FILE`]),
@@ -48,7 +48,7 @@ pub(crate) enum Mode {
     InProcess,
     /// The `moqui` binary, a child of the app.
     Sidecar,
-    /// No node here: a client of a remote server (`src/client/`, plans/Mobile-Desktop.md configuration 3).
+    /// No node here: a client of a remote server (`src/client/`, plans/archive/Mobile-Desktop.md configuration 3).
     Client,
 }
 

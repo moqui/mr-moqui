@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The node as the `moqui` binary in a child process of the app (plans/Mobile-Desktop.md, configuration 1). The app
+//! The node as the `moqui` binary in a child process of the app (plans/archive/Mobile-Desktop.md, configuration 1). The app
 //! starts it on the runtime with the loopback listen properties, takes it as started at its `Listening on` line once
 //! `/health` answers ready, and stops it by closing its stdin (`moqui_stop_on_stdin_close`), then with SIGTERM, then a
 //! kill. The app ending closes that pipe too, so the node never outlives it. A restart the node asks for replaces the

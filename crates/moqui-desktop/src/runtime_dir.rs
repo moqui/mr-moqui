@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where the node's runtime directory is (plans/Mobile-Desktop.md, configuration 2). `MOQUI_RUNTIME` when set; in a
+//! Where the node's runtime directory is (plans/archive/Mobile-Desktop.md, configuration 2). `MOQUI_RUNTIME` when set; in a
 //! development run this repository's `runtime`; then a runtime found as `moqui` finds one (`runtime` in the working
 //! directory, or beside or around the executable, or the AppImage file); else the bundled runtime, in the app data
 //! directory, whose read-only parts (the components and the conf) are links into the app's resources, so an app upgrade

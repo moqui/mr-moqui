@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The server's sockets held by the host for a page (plans/Mobile-Desktop.md §4, "One transport seam"). A page on the
+//! The server's sockets held by the host for a page (plans/archive/Mobile-Desktop.md §4, "One transport seam"). A page on the
 //! app scheme cannot open a WebSocket through it, and a page's WebSocket cannot send the `login_key` header, so the
 //! host opens `/notws` (or `/callws`) with the device key on a thread of its own, hands the page each text frame and
 //! sends the page's. A dropped socket connects again, waiting longer each time up to a minute with jitter

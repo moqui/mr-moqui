@@ -12,7 +12,7 @@ second machine ([Dogfood](Dogfood.md)), the live Qwen 3.8 and 8B evaluation runs
 anchors ([LLM-A2A-Assist2](LLM-A2A-Assist2.md#3-the-constitution)), the sealed start's TPM reboot `SealedStart` and the other unbuilt
 phases' checks ([Sealed-Secrets](Sealed-Secrets.md)), relevance and cover density on a real corpus
 ([Performance](Performance.md)), the screen walks of the `ui-review-*` plans, and the browser terminal hand checks
-([Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md)). Open work that is not testing is in
+([Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md#the-browser-terminal-the-apps-and-the-edge-node)). Open work that is not testing is in
 [Remaining-Work](Remaining-Work.md) (for v0.1.0), [Comms-Messaging2](Comms-Messaging2.md) and
 [Future-Plans](Future-Plans.md) (after it).
 
@@ -134,6 +134,22 @@ number or a media host; RCS also needs a vetted brand and a carrier launch. For 
 | Business RCS | Twilio and Sinch, built against fakes only: a brand agent's messages each way, the fallback text and a reply to it, suggestion chips and rich cards and carousels, read receipts and typing in, the RCS labels, and the facts the guide lists as not confirmed. Needs a vetted brand and a carrier launch with the provider | Comms-Messaging phases 10 and 13; [RCS, Not confirmed](../docs/interfaces/RCS.md#not-confirmed) |
 | GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
 | Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
+
+### Desktop and mobile apps, for v0.1.0
+
+The exit checks of MD1 to MD6 (the archived [Mobile-Desktop](archive/Mobile-Desktop.md)), run by hand on installed apps
+and a phone; none has run yet. Each check, its setup and what to record is in
+[Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md), where the results are recorded. Guides
+[Desktop-Client](../docs/ui/Desktop-Client.md), [Mobile-Client](../docs/ui/Mobile-Client.md); open work in
+[Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps).
+
+| Area | Item | Source |
+|---|---|---|
+| Desktop, the node (MD1, MD2) | On a clean macOS and Linux machine, from the bundles, in process and as the sidecar: first run, no port, pairing with an edge node and with an all-in-one node, mail across a sleep, a call with media on the edge, mail and call links, a large download, PDF on the app's CEF, backup and restore, an upgrade that keeps the data, quit and crash, startup and memory; then Linux from the `.deb` and the AppImage (14 checks) | [Exit-Checks, MD1 and MD2](Mobile-Desktop-Exit-Checks.md#md1-and-md2-the-node-on-this-computer) |
+| Desktop, the client (MD3) | Against a remote server with BOSS: the shell offline, a second factor and SSO, revocation, key renewal, a newer server, account switching, links and downloads, capability boundaries, camera and microphone, calls in the main window (10 checks) | [Exit-Checks, MD3](Mobile-Desktop-Exit-Checks.md#md3-the-client-of-a-remote-server) |
+| Desktop, offline data (MD4) | Personal and shared sign-in, an offline restart, queued sends, a reopened draft, Discard, sign-out by mode, the outbox moved from an MD3 build, an encrypted room offline, the mirror's bounds, the store cap (10 checks) | [Exit-Checks, MD4](Mobile-Desktop-Exit-Checks.md#md4-offline-data-and-bundled-comms) |
+| Desktop, sync (MD5) | Through a relay that drops answers: lost answers, a restart mid-queue, duplicate events, revocation, one bad item, a draft conflict, a thread state conflict, a resumable upload across a restart, the feeds after a long offline (9 checks) | [Exit-Checks, MD5](Mobile-Desktop-Exit-Checks.md#md5-reliable-synchronization) |
+| Android (MD6) | On a phone (Android 14+, WebView 141+) with a Firebase project: install from the APK and the AAB, the offline shell, password and SSO sign-in, MD4's and MD5's checks on the phone, process death mid-queue and the background send, account switch, a ring on a locked phone (answer, decline, ring ended, Doze), Bluetooth and speaker routing, an encrypted call, a network change mid-call, revocation, an upgrade keeping the data, startup, memory and battery (13 checks). MT5 confirms the mobile host from them | [Exit-Checks, MD6](Mobile-Desktop-Exit-Checks.md#md6-the-android-app) |
 
 ### Apps
 

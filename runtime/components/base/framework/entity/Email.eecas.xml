@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The mail change cursor (EmailClientServices.get#MailChanges, plans/Mobile-Desktop.md MD5): each write of a mail
+<!-- The mail change cursor (EmailClientServices.get#MailChanges, plans/archive/Mobile-Desktop.md MD5): each write of a mail
     client message (one with an account) that changes what a client shows, wherever it comes from (the IMAP and POP3 sync,
     hosted delivery, an import, a send, a draft, an action in the Inbox), notes a change of its thread for the users of its
     account who keep a cursor (note#MessageChange). A message with no account (a template's send) is skipped at once,

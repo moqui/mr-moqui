@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! SSO for an installed app (plans/Mobile-Desktop.md §4 "Remote applications and authentication", RFC 8252): the
+//! SSO for an installed app (plans/archive/Mobile-Desktop.md §4 "Remote applications and authentication", RFC 8252): the
 //! desktop or mobile client opens the system browser at `/sso/appLogin` with a PKCE challenge, its `state`, its
 //! registered redirect URI and its name; the browser signs in at the identity provider as `/sso/login` does, and the
 //! callback marks this app sign-in done by that user. `/sso/appCode` then asks the user in the browser to let the app

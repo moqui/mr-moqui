@@ -22,7 +22,7 @@
 //! `database-backup@dir` is the archive directory when the call names no `backupDir`, and
 //! `database-backup@scheduled` (`true` or `false`) sets the seed job `backup_EmbeddedDatabase_daily` running or
 //! paused at boot ([`apply_schedule_property`]). Unset, neither changes anything; the desktop app sets both
-//! (plans/Mobile-Desktop.md section 4, configuration 1, Backups). A third, `database-backup@recipient`, an age
+//! (plans/archive/Mobile-Desktop.md section 4, configuration 1, Backups). A third, `database-backup@recipient`, an age
 //! recipient, seals each dump to it as it is written (`<name>.dump.age`); the desktop app sets it to the public key of
 //! the backup key it keeps (plans/archive/Security-Review.md SEC-CLI-114). An encrypted mirror seals such a dump again, to its
 //! own recipient, so its copy needs both keys: with this set, the mirror need not encrypt.

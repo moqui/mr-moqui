@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Device keys renewed before they run out (plans/Mobile-Desktop.md §4, "Remote applications and authentication"): when
+//! Device keys renewed before they run out (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication"): when
 //! the client starts and every few hours, each account signed in here whose key has less than a third of its life left
 //! takes a new one (`/qapps/renewClientDevice`), and its pages' sockets open again with it. The server ends the old key
 //! a few minutes later, so requests already sent with it still pass.

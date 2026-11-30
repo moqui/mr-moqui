@@ -1,4 +1,4 @@
-# The mobile app (plans/Mobile-Desktop.md, MD6): the client of a remote server on Android's WebView, on the client crate
+# The mobile app (plans/archive/Mobile-Desktop.md, MD6): the client of a remote server on Android's WebView, on the client crate
 # and the Tauri glue it shares with the desktop app. Not a workspace member, as crates/moqui-desktop: Tauri stays out of
 # the server builds and `cargo test --workspace`. `./moq android` runs the Tauri CLI here (see README.md).
 

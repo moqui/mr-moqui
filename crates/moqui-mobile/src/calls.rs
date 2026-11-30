@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The incoming call on a locked phone (plans/Mobile-Desktop.md MD6, MT2), the part that is Rust's: the native code
+//! The incoming call on a locked phone (plans/archive/Mobile-Desktop.md MD6, MT2), the part that is Rust's: the native code
 //! (`gen/android/.../CallManager.kt`) shows the ring and the WebView carries the media.
 //!
 //! - **Which account.** The server's push names the registration it went to (`pushId`, the `subscriptionId` its

@@ -13,7 +13,7 @@
  */
 
 //! The page bridge: the few native commands the node's pages may call, and the downloads of the window
-//! (plans/Mobile-Desktop.md section 4, configuration 1: "notifications, the tray badge and presence, opening external
+//! (plans/archive/Mobile-Desktop.md section 4, configuration 1: "notifications, the tray badge and presence, opening external
 //! links, and saving files").
 //!
 //! `bridge.js`, an initialization script of the main window, defines `window.moquiDesktop` over Tauri's invoke on the

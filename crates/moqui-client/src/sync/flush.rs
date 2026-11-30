@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The outbox sent by the host (plans/Mobile-Desktop.md §6, MD4; `outbox.rs`): a plain thread, as `renewal.rs` and
+//! The outbox sent by the host (plans/archive/Mobile-Desktop.md §6, MD4; `outbox.rs`): a plain thread, as `renewal.rs` and
 //! `mirror.rs`, that takes the due operations of every account signed in here (`Store::outbox_claim`, which keeps the
 //! order per target) and sends them through the proxy with the account's key, so they go while no window shows them,
 //! and for an account that is not the current one.

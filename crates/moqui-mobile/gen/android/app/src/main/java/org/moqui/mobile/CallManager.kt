@@ -21,7 +21,7 @@ import android.webkit.WebView
 import java.lang.ref.WeakReference
 
 /**
- * The incoming call on a locked phone (plans/Mobile-Desktop.md MD6, MT2): a ring from the server's push (FCM, or the
+ * The incoming call on a locked phone (plans/archive/Mobile-Desktop.md MD6, MT2): a ring from the server's push (FCM, or the
  * debug build's injection) shown by native code, with no WebView, and the call's media in the WebView once answered.
  *
  * - A ring is for the account its push names (`pushId`, [Native.ringAccount]); one that is no account's here is

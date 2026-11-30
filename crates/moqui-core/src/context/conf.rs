@@ -431,7 +431,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "seal",
         // certificates by ACME (plans/Edge-Node2.md §4.8)
         "acme",
-        // the offline clients' logs and uploads (plans/Mobile-Desktop.md MD5)
+        // the offline clients' logs and uploads (plans/archive/Mobile-Desktop.md MD5)
         "client-sync",
         // the hosts the server's pages may reach through a client app (docs/ui/Mobile-Client.md)
         "client-pages",
@@ -469,7 +469,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         // the dev tools (plans/archive/design-dev-aide.md 16): the file watcher, and the dev-aide component's settings
         "dev-reload",
         "dev-aide",
-        // a client's settings (plans/Mobile-Desktop.md §6, MD4): read by the desktop and mobile apps, not the server
+        // a client's settings (plans/archive/Mobile-Desktop.md §6, MD4): read by the desktop and mobile apps, not the server
         "client-conf",
         // attested deploys and the gate (docs/tools/Component-Deploy.md): a runtime conf's allow entries replace the
         // default's (none)

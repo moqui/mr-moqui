@@ -530,7 +530,7 @@ sccache outside `./moq` too, set `RUSTC_WRAPPER=sccache` in the shell.
 
 `./moq desktop` runs, and `./moq desktop build` bundles, the desktop app in `crates/moqui-desktop`: a node, or a client of a
 remote server, in a Tauri 3 (alpha) window on Chromium (CEF). It is not a workspace member, so the server builds need none of this. What it is and
-how it runs are in its [README](../crates/moqui-desktop/README.md) and [Mobile-Desktop](../plans/Mobile-Desktop.md).
+how it runs are in its [README](../crates/moqui-desktop/README.md) and [Mobile-Desktop](../plans/archive/Mobile-Desktop.md).
 
 Prerequisites, beyond those of the server build:
 
@@ -726,7 +726,7 @@ In the Play Console, once:
   (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made
   (`allowBackup` off).
 - **Remote code:** the app shows the user's server's screens in its WebView; whether that is fine under Play's device
-  and network abuse policy is a decision for the release ([Mobile-Desktop §9](../plans/Mobile-Desktop.md), Android,
+  and network abuse policy is a decision for the release ([Mobile-Desktop §9](../plans/archive/Mobile-Desktop.md), Android,
   open).
 
 ## The moq script
