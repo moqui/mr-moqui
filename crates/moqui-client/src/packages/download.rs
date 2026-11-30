@@ -427,6 +427,15 @@ impl Run<'_> {
     }
 
     /// One range from `have`, appended to the part file: the part's length after it.
+    /// The bytes here so far of `total`, as the job's state.
+    fn progress(&self, done: u64, total: u64) {
+        self.job.set(Status::Downloading {
+            revision: self.revision,
+            done,
+            total,
+        });
+    }
+
     fn fetch(
         &self,
         path: &str,
@@ -456,8 +465,10 @@ impl Run<'_> {
                 if start != have || total != size || end < start || end >= size {
                     return Err(self.failed("SERVER", "The server sent another range than the one asked", true));
                 }
-                let written = append(part, answer.body, end - start + 1)
-                    .map_err(|err| self.failed("OFFLINE", format!("The download was cut off: {err}"), true))?;
+                let written = append(part, answer.body, end - start + 1, &mut |written| {
+                    self.progress(have + written, size)
+                })
+                .map_err(|err| self.failed("OFFLINE", format!("The download was cut off: {err}"), true))?;
                 if written == 0 {
                     return Err(self.failed("SERVER", "The server's range was empty", true));
                 }
@@ -478,7 +489,7 @@ impl Run<'_> {
                     });
                 }
                 let _ = std::fs::remove_file(part);
-                let written = append(part, answer.body, size)
+                let written = append(part, answer.body, size, &mut |written| self.progress(written, size))
                     .map_err(|err| self.failed("OFFLINE", format!("The download was cut off: {err}"), true))?;
                 if written < size {
                     return Err(self.failed("SERVER", "The server's whole answer was cut short", true));
@@ -657,7 +668,14 @@ fn create_below(target: &Path, relative: &Path) -> std::io::Result<()> {
 
 /// Append at most `limit` bytes of `body` to the part file: the bytes written. On a cut, what came before it stays in
 /// the part, so the next run goes on from there, and the cut is the error (the run ends, to be tried again).
-fn append(part: &Path, body: Box<dyn Read + Send>, limit: u64) -> Result<u64, String> {
+/// `body`, at most `limit` bytes of it, appended to the part file; `progress` is told the bytes written so far after each
+/// write, so the download's state moves within a range and not only at its end.
+pub(crate) fn append(
+    part: &Path,
+    body: Box<dyn Read + Send>,
+    limit: u64,
+    progress: &mut dyn FnMut(u64),
+) -> Result<u64, String> {
     let mut file = private_file(part, true).map_err(|err| err.to_string())?;
     let mut taken = body.take(limit);
     let mut buffer = vec![0u8; 64 * 1024];
@@ -674,6 +692,7 @@ fn append(part: &Path, body: Box<dyn Read + Send>, limit: u64) -> Result<u64, St
         };
         file.write_all(&buffer[..read]).map_err(|err| err.to_string())?;
         written += read as u64;
+        progress(written);
     }
     file.flush().map_err(|err| err.to_string())?;
     Ok(written)
