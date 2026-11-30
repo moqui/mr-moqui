@@ -43,5 +43,6 @@ in `[[ ]]`, then `--- ok` or `--- error` and why. Use the paths, labels and ids 
 ## Errors
 - `--- error no element named "Svae"; did you mean: Save (button)?`: use the name it suggests.
 - `message error ...` after a save: the form's validation; fix the field it names and press again.
-- A permission error is the answer about permission: tell the user, do not look for another way in.
+- A permission error is the answer about permission: tell the user, do not look for another way in. `discover` with the
+  job's words says which screens are usable and what would grant the others.
 - The same call failing the same way twice: stop and tell the user what failed.

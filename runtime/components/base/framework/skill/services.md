@@ -15,4 +15,5 @@ runs one as the user with `name` and `parameters`.
 - Read the result, not only `ok`: the ids it returns are the ones to use next, and its messages say what happened.
 - A `create#Entity` style service writes the row alone, without the checks, status and related records a screen's
   button makes. Prefer the screen, or a named service a skill gives, for anything the user does on a screen.
-- A service missing from `find_tools` is not offered to you: say so, do not guess its name.
+- A service missing from `find_tools` is not offered to you, or the user may not run it: `discover` with `what` services
+  says which, and what would grant it. Do not guess its name.

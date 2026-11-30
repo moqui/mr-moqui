@@ -208,7 +208,29 @@ fn full_tail(headless: bool) -> TailSpec {
         editor: None,
         skills: vec!["create-user-account".to_string()],
         headless,
+        off: Vec::new(),
     }
+}
+
+#[test]
+fn the_tail_names_what_the_user_turned_off_for_agents_and_counts_the_rest() {
+    let none = build_tail(&TailSpec {
+        page: Some(("/apps/x".to_string(), "X".to_string())),
+        ..TailSpec::default()
+    });
+    assert!(!none.contains("off for agents"), "{none}");
+    let off: Vec<String> = (0..8).map(|n| format!("permission P{n}")).collect();
+    let tail = build_tail(&TailSpec {
+        off: [vec!["tool remember".to_string()], off].concat(),
+        ..TailSpec::default()
+    });
+    assert!(
+        tail.contains(
+            "off for agents in Assist settings: tool remember, permission P0, permission P1, permission P2, \
+             permission P3, permission P4 (+3 more)"
+        ),
+        "{tail}"
+    );
 }
 
 #[test]

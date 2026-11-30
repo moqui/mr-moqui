@@ -68,6 +68,8 @@ pub mod caps {
     /// A form in the tail, its fields, and how many forms.
     pub const TAIL_FORMS: usize = 3;
     pub const TAIL_FORM_FIELDS: usize = 8;
+    /// The items turned off for agents the tail names; past them it counts.
+    pub const TAIL_OFF: usize = 6;
     /// One value from the browser in the tail (a title, a label, an id).
     pub const TAIL_VALUE: usize = 80;
     /// A placeholder's value.
@@ -849,6 +851,9 @@ pub struct TailSpec {
     pub skills: Vec<String>,
     /// No page beside the conversation: only the time and the skills.
     pub headless: bool,
+    /// What the user turned off for agents in Assist settings (a drawer or terminal turn), as `kind name` items such as
+    /// `tool remember` or `permission ORDER_APPROVE`; none is no line.
+    pub off: Vec<String>,
 }
 
 /// The `<context>` block of a user message: one line per part that is there, capped at [`caps::TAIL`] characters by
@@ -972,6 +977,19 @@ pub fn build_tail(spec: &TailSpec) -> String {
             }
             lines.push((line, 6));
         }
+    }
+    if !spec.off.is_empty() {
+        let shown: Vec<String> = spec.off.iter().take(caps::TAIL_OFF).map(|item| value(item)).collect();
+        let more = spec.off.len().saturating_sub(shown.len());
+        let more = if more > 0 {
+            format!(" (+{more} more)")
+        } else {
+            String::new()
+        };
+        lines.push((
+            format!("off for agents in Assist settings: {}{more}", shown.join(", ")),
+            7,
+        ));
     }
     if !spec.skills.is_empty() {
         let skills: Vec<String> = spec.skills.iter().take(5).map(|skill| value(skill)).collect();

@@ -126,6 +126,34 @@ search index (a DataDocument that indexes the text is found by `search`), a `sec
 (mark the include's section in the including screen), and a find parameter of an opted-out field given in a `screen`
 `go` path's query. Routing to a local model in place of none is not built.
 
+## Turning things off for agents
+
+A user may turn off, for agents, any tool, any permission they hold and any artifact group they are authorized through:
+the drawer's Settings dialog and the terminal's Settings overlay, over `GET/POST settings`. A row of
+`moqui.agent.AgentUserWithhold` (`userId`, `withholdTypeEnumId` `AWT_TOOL|AWT_PERMISSION|AWT_ARTIFACT_GROUP`,
+`withholdId`) is one item turned off, for every agent, until the user turns it back on. `AgentUse` cannot be turned off
+(Assist would end), `EXTERNAL_USER` is never listed (it restricts), and a group the user's groups are only denied is shown
+read-only: a deny is never turned off.
+
+- **Where it applies.** Runs on the drawer and the terminal (`run::narrow`), and work started from them: their parallel
+  reads, sims and previews, the agent's screen session (its renders and the page synced in from the browser), the canvas
+  reads and writes, async and queued service calls (the narrowing travels with the `AgentOrigin`, and in a stored
+  `queuedCall` as `agentWithheld`), and a run started from such a run, or a message queued into one, for the same user
+  (`AgentRun.narrowUserId`). MCP, A2A, chat and job runs of their own keep the user's full authority.
+- **How it narrows** (`moqui_core::user::withhold`). A step loads the user's rows each time, so a change applies from the
+  next step. In a narrowed session the user's authorization records of an artifact group turned off are dropped (a deny
+  is kept, and a record with an authorization service counts only when it answers deny), and each check is decided twice,
+  narrowed and as without the narrowing: it permits only when both do, a frame inherits only when both would, and its
+  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission` and every core
+  check). Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
+  "the user turned off … for agents in Assist settings".
+- **Tools.** A conversation's tools are fixed when its prompt is first built: the tools turned off then are left out of
+  its list (`AgentConversation.toolsWithheld`), and a tool turned off later is refused when called (`tool_off`), as is a
+  waiting call of it the user approves. A service or remote tool of the lazy catalog turned off is refused at once
+  (`RefusalKind::TurnedOff`). A tool turned back on comes back in the next conversation.
+- **What the agent is told.** The drawer prompt says the user can turn things off and that what is off is off; the
+  `discover` tool marks a result `off` and names the item; refusals name it.
+
 ## The calls
 
 ### `GET bootstrap`
@@ -434,6 +462,32 @@ the frame form's `textParameter` field once the form is there (the text waits in
 URL, where access logs would keep it), and offers a `requiresRecord` one only on a record. "Send as message" and "Log as note" are
 an application's (BOSS's), so the framework names no screen of theirs.
 
+### `GET settings`, `POST settings`
+
+The Settings dialog's lists ([Turning things off for agents](#turning-things-off-for-agents)). `GET`: `agentId` (the
+default agent by default) and `surface` (`drawer`, the default, or `tui`), for which tools are listed. An agent the
+user may not use on that surface is 404.
+
+```json
+{"agentId": "assist", "surface": "drawer", "surfaces": ["drawer", "tui"],
+ "general": {"memory": {"preference": true}, "canvasExternal": false, "surfaces": ["drawer", "tui"]},
+ "off": {"tools": 1, "permissions": 0, "authorizations": 2},
+ "tools": [{"name": "run_tool", "kind": "builtin|service|remote|other", "classification": "READ", "description": "…",
+            "on": true}],
+ "permissions": [{"id": "ORDER_APPROVE", "description": "…", "bundle": {"userGroupId", "appName", "description", "kind"},
+                  "groups": [{"userGroupId", "description"}], "on": true, "locked": true, "why": "…"}],
+ "authorizations": [{"artifactGroupId": "SALES_APP", "description": "…",
+                     "typesActions": [{"type": "AUTHZT_ALLOW", "action": "AUTHZA_ALL", "userGroupId"}],
+                     "groups": [...], "members": [{"artifactType", "artifactName", "pattern", "inherit"}],
+                     "on": false, "deny": false}]}
+```
+
+An item turned off that the user no longer holds stays listed with `on: false` and a `why`, so it can be turned back
+on. `POST`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list or its JSON text, at most 500), `on`, and
+`agentId`/`surface` as for `GET`; it answers the lists again. Turning off something the user does not hold, `AgentUse`
+or a deny-only group is 400; turning on deletes the caller's own row. The General tab's memory gate and "Other sites"
+use the `memory` call and the `ASSIST_CANVAS_EXTERNAL` preference.
+
 ### `GET mentions`
 
 The `@` pickers: `kind` and `q`.
@@ -669,7 +723,7 @@ teleport that is off while docked (Undocked, below). It is
 default, 320–720 by the handle on its left edge (kept as `localStorage` `ASSIST_WIDTH`), the full width below 600 px; it
 pushes the page from 1440 px and overlays it below. Inside: the header (agent picker when there are several, which starts
 a new conversation; the tier unless the agent fixes it; New, History, Tasks with the badge, a menu with Follow on this
-page, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
+page, Settings, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
 `m-assist-card`s and `m-assist-composer`, or `m-assist-history` or `m-assist-tasks`.
 
 **Undocked** (plans/archive/Terminal-Fancy.md §10.5, the floats of [Qvt-Client](../ui/Qvt-Client.md#floats)). Undock
@@ -863,6 +917,11 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   "Remembered: … [Forget]" (`[data-assist-remembered=<id>]`, action `remembered-forget`), a `lesson.proposed` one "Lesson
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
+- **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
+  tabs General (Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
+  shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
+  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle).
 - **Panes**: Memory (the memories with add, edit and forget, "Assist may remember what I ask" with "only for this
   conversation", and the user's lessons with their status and Delete for a proposed one) and My skills (open and edit,
   retire, share for review), from the header menu, which also toggles the permanent memory gate.
@@ -888,7 +947,11 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `[data-assist-lesson-id][data-status]`); `#m-assist-skills-pane`, `#m-assist-skill-editor`, `#m-assist-skill-save`
   (actions `skill-share|skill-retire|skill-save|skill-back`, `[data-assist-skill-errors]`, `[data-assist-skill-saved]`);
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
-  `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`. These run in
+  `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
+  `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
+  `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
@@ -1239,7 +1302,16 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   the server has it, capped at 1,200 characters.
 - **Authority.** The calls run without artifact authorization (no app's screens cover them, as the shell and chat
   transitions do) and check the user, `AgentUse` and ownership themselves; the run's tools run as the user, with the
-  user's own permissions, under the agent's policy (plan 4.3).
+  user's own permissions less what the user turned off for agents, under the agent's policy (plan 4.3). What renders a
+  screen or reads the apps for the user inside a call (the canvas read and write, the prompts' shell providers) does so
+  with authorization on, as the user.
+- **Discovery.** `discover` (`tools/discover.rs`, every surface and MCP) answers "what can you do?" with no text (the
+  apps, the tools on, what writes wait for, what is turned off, the user's capability bundles) and otherwise lists
+  screens, actions, services or REST operations for a text, each `ready`, `approval`, `off`, `agent` (the agent may not),
+  `needs` (with the artifact group that would grant it) or `not_offered`, the usable first. Its checks are asked, not
+  used: no failure row, tarpit hit or artifact hit; screens come from a cached index of the agent's root
+  (`moqui_core::screen::index`) and REST operations from `service::rest_operations`. `find_tools` says how many more
+  matched that need a permission or are off, and `data` and `screen` refusals name what would grant a path.
 - **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
   prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
   calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool
