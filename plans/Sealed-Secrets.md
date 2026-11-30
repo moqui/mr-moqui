@@ -1,14 +1,13 @@
 # Sealed Secrets
 
-Status 2026-11-30: S0 to S5, S9, S10 (the [review packet](../docs/security/Review-Packet.md); the review itself is
-not done), S11, S12, S13 and S15 (the tabletop run is not done) are built, with
-[Vault-Instances](archive/Vault-Instances.md) ([Run-Deploy, Sealed start](../docs/Run-Deploy.md)). Built in part: S6
-(zones and the PASS client secret as a digest; PASS's mTLS with a pinned key is not), S7 (the one check, the lock that
-stops only guesses and credential scope for sealed permissions; the factor table read by the paths, scope beyond sealed
-permissions, machine peers on the core and the `SignInPaths` matrix are not), S8a (`GitRepository.localPath` not yet)
-and S14 (every keyring key, the Keys screen, the SSH host key and DKIM rolls; the edge link keys, the chat store key
-and the cluster certificate are not). S8b and S8c go to [Future-Plans](Future-Plans.md). `SealedStart` (a TPM reboot)
-is written and not run here.
+Status 2026-11-30: built, but for what [Future-Plans, Stored secrets](Future-Plans.md#stored-secrets) lists (S8b, S8c,
+PASS's mTLS, the edge link, chat store and cluster certificate rotations, a coordinated `rotate-root` across members,
+and the rest of the sign-in core and memory work), with [Vault-Instances](archive/Vault-Instances.md)
+([Run-Deploy, Sealed start](../docs/Run-Deploy.md)). Left for v0.1.0: the outside review of the
+[review packet](../docs/security/Review-Packet.md) (S10) and a tabletop run of the
+[incident runbook](../docs/security/Incident-Response.md) (S15) ([Remaining-Work](Remaining-Work.md)); the checks to
+run, `SealedStart` (a TPM reboot) among them, are in [Testing-Needed](Testing-Needed.md#stored-secrets). The choices
+the build made are rows of [§6](#6-decisions).
 Before: 2026-11-20, S3, S4 and S11 built. 2026-11-14, plan; nothing built. Reviewed 2026-11-15 against the code in the security review: the facts of §1,
 §2 and §3.11 are corrected, the design changed in §3.1 to §3.8, §3.10 and §3.12 (each change is a row of
 [§6](#6-decisions)), and what is left to decide is in [Open points](#open-points-from-the-security-review). The threat
@@ -651,11 +650,23 @@ need nothing else. S5 follows S4 (secret handles). S13's decrypt log follows S5 
 | What the root key wraps before S1 (§3.1) | `seal.json` holds the root key wrapped by the method and by a recovery key whose shares are issued; the bootstrap secrets (the datasource and embedded Postgres passwords, `entity-facade@crypt-pass` and `-old`, the edge member key) under a key derived from the root key; and one data key for `SecretValue`, wrapped by the root key | The user's choice of S3, S4 and S11 without S1, Nov 19, 2026: the field key still comes from `entity-facade@crypt-pass`, so that pass is a bootstrap secret |
 | A first start with no `seal.json` (§3.3) | A purpose other than `production` makes the `dev` seal by itself. A production instance waits sealed for `moqui operator init`, unless `seal@method` names an automatic method: then it makes its seal and keeps the recovery shares in memory until `moqui operator init --take-shares` reads them once, with an alert until then | The user's answer, Nov 19, 2026 |
 | Scripts and secrets (§3.1, §3.6) | `System.getProperty` refuses a secret name; a host member compares in constant time | Any script could read any secret property, and the lint reads only Rust. |
+| Field keys (§3.1, open point) | A subkey for each entity and field, HKDF of the field data key with `field:<entity>.<field>` | No extra storage; one leaked subkey opens one field |
+| The blind index key (§3.2) | HKDF of each field key version with `field-index:<entity>.<field>`, not a keyring purpose of its own | A field-key rotation then moves the index with it, and a lookup computes it under every version held |
+| `idValue` and `publishToken` (§3.2, open point) | The blind index, as written; a find by value decrypts each row found and compares it | A copied index finds nothing |
+| The keyring's wrap (§3.1) | Rows are wrapped under a keyring key that `seal.json` keeps under the root key | `rekey` and `rotate-root` carry the keyring key without rewrapping rows |
+| Signing keys' floor (§3.11) | Each signing purpose has a floor generation, kept in `seal.json` and bound in the newest row; an emergency or reset raises it | A database writer cannot bring back a refused or expired key |
+| Rotation in a cluster (§3.4) | A new version is pending until every live member has loaded it; an emergency is active at once and every member re-reads | No member writes or signs under a version another cannot read |
+| Canonical username (§3.6, open point) | NFKC, trim and case fold, not PRECIS | The crate was in the workspace; the PRECIS profile differs only at the edges |
+| The audit HMAC key (§3.10) | HKDF of the field key's active version with `audit` | No keyring purpose for it yet ([Future-Plans](Future-Plans.md#stored-secrets)) |
+| `SamlFlow`'s fields (open point) | Kept and rewrapped like any other | Nothing special to maintain |
+| S8b, S8c, PASS's mTLS, the edge and chat and cluster certificate rotations, a coordinated `rotate-root` | Moved to [Future-Plans](Future-Plans.md#stored-secrets), with the Conf editor and attested-deploy open points | Each was larger than its phase was sized |
 
 ## Open points from the security review
 
-The review of 2026-11-15 found these. Each would change a recorded choice or has options with real trade-offs, so the
-design above stays as written until they are decided.
+The review of 2026-11-15 found these. Those decided since are rows of [§6](#6-decisions) (Nov 30): the canonical
+form, a key for each field, `idValue` and `SamlFlow`; the deploy approval and the Conf editor went to Future-Plans with
+S8b and S8c; machine access moved onto the keyring (S1); the manager's and a managed instance's link key stay as
+written, their limits stated.
 
 | Point | What the review found | Options |
 |---|---|---|
