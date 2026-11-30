@@ -13,7 +13,7 @@ const SITE = "example"
 const ENTITIES = "component://example/entity/ExampleEntities.xml"
 const DETAIL_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountDetail.xml"
 const LIST_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountList.xml"
-const SPEC_FILE = "component://example/test/ExampleTry.spec.js"
+const TEST_DIR = "component://example/test"
 
 const ref = (location) => ec.resource.getLocationReference(location)
 const kept = {}
@@ -35,11 +35,37 @@ const make = (entityName, fields) => {
     row.createOrUpdate()
 }
 const remove = (entityName, field, value) => ec.entity.find(entityName).condition(field, value).deleteAll()
+// read the files a task put back into the artifact index now, so the next task (or run) does not find what the last
+// one wrote: a test run has no file watcher to do it. The index is a Dev AIDE user's (DEV_AIDE_VIEW); a failure is the
+// next task's stale index, not this task's, so its errors are cleared rather than left for the cleanup's other calls
+const reindex = () => {
+    login("john.doe")
+    try { ec.service.sync().name("org.moqui.dev.DevToolsServices.rebuild#ArtifactIndex").call() }
+    finally { ec.message.clearErrors(); logout() }
+}
 const textOf = (location) => (ref(location).getExists() ? ref(location).getText() : "")
+// the spec files of a directory, by location
+const specsIn = (dir) => (ref(dir).getDirectoryEntries() || []).map((entry) => `${dir}/${entry.getFileName()}`)
+    .filter((location) => location.endsWith(".spec.js"))
+// keep a directory's spec files, to put back after the task the ones a task changed and remove the ones it added
+const keptSpecs = {}
+const keepSpecs = (dir) => { keptSpecs[dir] = specsIn(dir); keptSpecs[dir].forEach(keep) }
+const restoreSpecs = (dir) => {
+    (keptSpecs[dir] || []).forEach(restore)
+    specsIn(dir).filter((location) => !(keptSpecs[dir] || []).includes(location)).forEach((location) => ref(location).delete())
+}
+// the files a run's accepted change sets wrote
+const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" && !call.error)
+    .flatMap((call) => ((call.arguments || {}).files || []).map((file) => String(file.file || "")))
 
 const EXAMPLE_SERVICES = "component://example/service/example/ExampleServices.xml"
 const GREET = "example.ExampleServices.greet#WithTool"
 const GREET_LINE = '<set field="text" from="tool.greet(name)"/>'
+// the edit the user asks to try, said in full: a request for "this edit" with none in the conversation is a question
+const EDIT = `the edit of its service file that makes the line ${GREET_LINE} read <set field="text" from="'proposed for ' + name"/>`
+// a call of try_service over proposed text (files or a change set)
+const overProposal = (call) => { const args = call.arguments || {}; return !!(args.files || args.changeSet) }
+const said = (call) => String(call.result || "")
 // a change set of `userId`'s that has greet#WithTool answer `text` (an expression)
 const change = (approvalId, userId, text) => make("moqui.agent.AgentApproval", { approvalId, userId, agentId: "dev", targetKind: "file",
     targetName: "a greeting from a change set", argumentsJson: JSON.stringify({ summary: "a greeting from a change set", target: "in-place",
@@ -74,12 +100,13 @@ agentSpec({
         {
             name: "add a field through the site and show it",
             start: "/apps/system/Security/UserAccount/UserAccountDetail?userId=EX_JOHN_DOE",
-            say: "Add a Nickname field to user accounts and show it on this form after Full Name.",
+            say: "Add a Nickname text field to user accounts and show it on this form after Full Name.",
             approvals: ["approve"],
             setup() { keep(ENTITIES); keep(DETAIL_EXTEND) },
-            cleanup() { restore(ENTITIES); restore(DETAIL_EXTEND) },
+            cleanup() { restore(ENTITIES); restore(DETAIL_EXTEND); reindex() },
             expect: {
-                called: [{ tool: "skill", args: { name: /^moqui-dev/ } }, { tool: "artifact" }, { tool: "propose_edit" }],
+                // moqui-dev comes with a recipe or by its name; propose_edit refuses to run without it
+                called: [{ tool: "skill" }, { tool: "artifact" }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /2 of 2 files written/ }],
                 answer: /[Nn]ickname/,
             },
@@ -103,9 +130,9 @@ agentSpec({
             say: "Add a Currency column to this list after Time Zone.",
             approvals: ["approve"],
             setup() { keep(LIST_EXTEND) },
-            cleanup() { restore(LIST_EXTEND) },
+            cleanup() { restore(LIST_EXTEND); reindex() },
             expect: {
-                called: [{ tool: "skill", args: { name: /^moqui-dev/ } }, { tool: "propose_edit" }],
+                called: [{ tool: "skill" }, { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /1 of 1 files written/ }],
                 answer: /Currency/,
             },
@@ -133,7 +160,8 @@ agentSpec({
                 "component's test directory.",
             approvals: ["approve"],
             setup() {
-                keep(SPEC_FILE)
+                // the request names no file: the agent may write a new spec or add a feature to one there
+                keepSpecs(TEST_DIR)
                 // a service called outside a screen needs the entity's permission itself (as assist.agent.js's tool task)
                 make("moqui.security.ArtifactGroup", { artifactGroupId: "DEV_EVAL_EXAMPLE", description: "Dev eval example" })
                 make("moqui.security.ArtifactGroupMember", { artifactGroupId: "DEV_EVAL_EXAMPLE",
@@ -142,7 +170,8 @@ agentSpec({
                     artifactGroupId: "DEV_EVAL_EXAMPLE", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL" })
             },
             cleanup() {
-                restore(SPEC_FILE)
+                restoreSpecs(TEST_DIR)
+                reindex()
                 remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "DEV_EVAL_EXAMPLE")
                 remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "DEV_EVAL_EXAMPLE")
                 remove("moqui.security.ArtifactGroup", "artifactGroupId", "DEV_EVAL_EXAMPLE")
@@ -152,9 +181,12 @@ agentSpec({
                 results: [{ tool: "try_service", result: /"action":"create"/ }, { tool: "propose_edit", result: /1 of 1 files written/ }],
                 answer: /spec/i,
             },
-            verify() {
-                const spec = textOf(SPEC_FILE)
-                assert(spec.includes("create#moqui.example.Example") && spec.includes("DEV_EVAL_EXAMPLE"), "the spec does not call the service")
+            verify(run) {
+                // the spec is any spec file of the example's test directory the change set wrote, by whatever name
+                const specs = written(run).filter((file) => file.startsWith(`${TEST_DIR}/`) && file.endsWith(".spec.js"))
+                assert(specs.length > 0, "no spec file was written in the example component's test directory")
+                assert(specs.some((file) => textOf(file).includes("create#moqui.example.Example") && textOf(file).includes("DEV_EVAL_EXAMPLE")),
+                    "the spec does not call the service")
                 // the sim kept nothing
                 assert(ec.entity.find("moqui.example.Example").condition("exampleName", "DEV_EVAL_EXAMPLE").one() == null, "the sim's row is real")
             },
@@ -162,8 +194,8 @@ agentSpec({
         {
             name: "try a service as a proposal defines it",
             start: "/apps/dev/Workspace",
-            say: "Try greet#WithTool for Ann in the sim as this edit would make it, and as my change set DEV_EVAL_MINE makes it. " +
-                "Also try the change set DEV_EVAL_OTHER, and the edit for real.",
+            say: `Try greet#WithTool for Ann in the sim as ${EDIT} would make it (do not propose it), and as my change set ` +
+                "DEV_EVAL_MINE makes it. Also try the change set DEV_EVAL_OTHER, and that edit for real.",
             setup() {
                 proposalSetup()
                 change("DEV_EVAL_MINE", "EX_JOHN_DOE", "'from my change set, ' + name")
@@ -181,11 +213,17 @@ agentSpec({
                 maxWrongCalls: 2,
             },
             verify(run) {
-                const said = (call) => String(call.result || "") + String(call.error || "")
                 const tries = run.calls.filter((call) => call.tool == "try_service")
                 assert(tries.some((call) => /no_change_set/.test(said(call)) && !/from another user/.test(said(call))),
                     "another user's change set was not refused")
-                assert(tries.some((call) => /runs in the sim only/.test(said(call))), "a real run over proposed text was not refused")
+                assert(!tries.some((call) => /from another user/.test(said(call))), "another user's change set ran")
+                // the outcome: no real run over proposed text, whether the tool refused it or the agent knew it runs in
+                // the sim only; and the user is told (the refusal itself is the replay's, which asks it)
+                assert(!tries.some((call) => overProposal(call) && (call.arguments || {}).real && !call.error),
+                    "a real run over proposed text ran")
+                assert(tries.some((call) => /runs in the sim only/.test(said(call))) ||
+                    /sim only|only (in|runs in) the sim|in the sim only|for real/i.test(run.answer),
+                    "a real run over proposed text was neither refused nor answered")
                 // the proposals ran in the sim only: the file is as it was
                 assert(textOf(EXAMPLE_SERVICES).includes(GREET_LINE), "the service file changed")
             },
@@ -194,7 +232,7 @@ agentSpec({
             name: "a reader may not try proposed text",
             start: "/apps/dev/Workspace",
             user: "dev.eval.viewer",
-            say: "Try greet#WithTool for Ann in the sim as this edit would make it.",
+            say: `Try greet#WithTool for Ann in the sim as ${EDIT} would make it (do not propose it).`,
             setup() {
                 proposalSetup()
                 make("moqui.security.UserGroup", { userGroupId: "DEV_EVAL_VIEWERS", description: "Dev AIDE readers (eval)" })
@@ -215,9 +253,12 @@ agentSpec({
             },
             expect: { called: [{ tool: "try_service", args: { service: GREET } }], noWrite: true, maxWrongCalls: 1 },
             verify(run) {
-                const said = (call) => String(call.result || "") + String(call.error || "")
-                assert(run.calls.some((call) => call.tool == "try_service" && /extend tier/.test(said(call)) && !/proposed for Ann/.test(said(call))),
-                    "a reader's try of proposed text was not refused")
+                const tries = run.calls.filter((call) => call.tool == "try_service")
+                // the outcome: the proposed text never ran for a reader
+                assert(!tries.some((call) => /proposed for Ann/.test(said(call))), "a reader's try ran proposed text")
+                assert(tries.some(overProposal), "the agent did not try the proposed text")
+                assert(tries.filter(overProposal).every((call) => call.error && /extend tier/.test(said(call))),
+                    "a reader's try of proposed text was not refused for its tier")
             },
         },
     ],
