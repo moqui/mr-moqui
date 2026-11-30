@@ -2449,6 +2449,9 @@ impl Drop for ServeProcess {
         self.facade.take();
         self.sim.take();
         self.db.take();
+        // The last line of a shutdown, after the listeners, telemetry and database have stopped: on stderr, as the
+        // telemetry exporter that carries the log has shut down already.
+        eprintln!("Moqui server shutdown complete");
     }
 }
 
