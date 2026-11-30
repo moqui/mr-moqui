@@ -165,9 +165,20 @@ fn a_path_decision_names_the_frame_that_refuses() {
     let location = |name: &str| dir.join(format!("Root/App/{name}.xml")).to_string_lossy().into_owned();
     allow(&world, "OPEN_VIEW", "ALL_USERS", &location("Open"));
     allow(&world, "SECRET_VIEW", "ADMIN", &location("Secret"));
+    world.grant_screen("NEEDS_DENY", "ALL_USERS", &location("Needs"), "AUTHZT_DENY");
     let context = world.factory.new_context();
     let _entered = context.enter();
     crate::user::session::set_user("plain", "plain");
+    // a deny record that matched the refusing frame says so; no record allowing it does not
+    assert_eq!(
+        path_decision(&world.factory, &root, "/App/Needs").unwrap(),
+        PathDecision::Refused(PathRefusal {
+            artifact_type: "AT_XML_SCREEN".to_string(),
+            name: location("Needs"),
+            action: "view".to_string(),
+            denied_by_record: true,
+        })
+    );
 
     assert_eq!(
         path_decision(&world.factory, &root, "/App/Open").unwrap(),
@@ -177,6 +188,7 @@ fn a_path_decision_names_the_frame_that_refuses() {
         artifact_type: "AT_XML_SCREEN".to_string(),
         name: location("Secret"),
         action: "view".to_string(),
+        denied_by_record: false,
     });
     assert_eq!(path_decision(&world.factory, &root, "/App/Secret").unwrap(), refused);
     assert!(!crate::screen::path_permitted(&world.factory, &root, "/App/Secret").unwrap());
@@ -195,6 +207,7 @@ fn a_path_decision_names_the_frame_that_refuses() {
             artifact_type: "AT_XML_SCREEN".to_string(),
             name: location("Open"),
             action: "view".to_string(),
+            denied_by_record: false,
         })
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -245,6 +258,7 @@ fn a_path_decision_names_a_refusing_transition_or_single_service() {
             artifact_type: artifact_type.to_string(),
             name: name.to_string(),
             action: action.to_string(),
+            denied_by_record: false,
         })
     };
 

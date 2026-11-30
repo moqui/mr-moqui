@@ -52,18 +52,17 @@ impl Default for ScreenTool {
         let mut spec = ToolSpec::new(
             NAME,
             "Use the apps as the user: open a screen, fill fields, press buttons, links and rows. Steps run in order go, \
-             set, find, do; with none it looks again. The answer is the screen as text, the focused element in [[ ]], \
-             then --- ok or --- error and why. A press that \
-             writes waits for the user's approval. To filter a list: do Find, set its find fields, do Find; a dialog's \
-             fields are set after do on its button.",
+             set, find, do; none looks again. Answers the screen as text (focus in [[ ]]), then --- ok or --- error and \
+             why. A write waits for approval. To filter: do Find, set its fields, do Find; set a dialog's fields after \
+             do on its button.",
             object(&[
                 Property::optional("go", "string", "A screen path, with ?query"),
                 Property::optional("set", "object", "{element: value}; an element is its label, id or #n"),
                 Property::optional("find", "string", "Text to move to"),
-                Property::optional("do", "string", "The element to press: a button, link, list row or menu"),
+                Property::optional("do", "string", "A button, link, list row or menu to press"),
                 Property::optional("key", "string", "Keys (Enter, F10) when no element fits"),
                 Property::optional("elements", "boolean", "Add the list of elements"),
-                Property::optional("rows", "integer", "Screen rows, default 30, at most 100"),
+                Property::optional("rows", "integer", "Rows, 30 default, 100 max"),
             ]),
             Classification::Read,
         )
@@ -256,19 +255,16 @@ fn held_write(
             }
         }
     }
-    // the gate held the write before the transition's own permission check: the user's permission is checked here
-    match moqui_core::screen::path_permitted(factory, &screen::root_screen(factory), &path) {
-        Ok(true) => {}
-        Ok(false) => {
+    // the gate held the write before the transition's own permission check: the user's permission is checked here,
+    // and a refusal says what the user turned off in Assist settings or what would grant it
+    match super::discover::path_access(factory, &screen::root_screen(factory), &path) {
+        Ok(super::discover::Access::Permitted) => {}
+        Ok(access) => return refused(answer, &not_allowed(&transition, &access)),
+        Err(error) => {
             return refused(
                 answer,
-                &format!(
-                    "the user is not allowed to run {transition}; that is the answer about permission, and nothing                      was saved"
-                ),
+                &format!("{transition} could not be checked ({error}), so nothing was saved"),
             )
-        }
-        Err(error) => {
-            return refused(answer, &format!("{transition} could not be checked ({error}), so nothing was saved"))
         }
     }
     let request = approval_request(answer, write);
@@ -286,6 +282,25 @@ fn held_write(
                 None => refused(answer, "the approval could not be read, so nothing was saved"),
             }
         }
+    }
+}
+
+/// Why a held write the user may not run saved nothing: what they turned off for agents in Assist settings, or what
+/// would grant it.
+fn not_allowed(transition: &str, access: &super::discover::Access) -> String {
+    use super::discover::Access;
+    match access {
+        Access::Off(what) => format!(
+            "the user turned off {what} for agents in Assist settings, so nothing was saved; tell the user they can \
+             turn it back on there"
+        ),
+        Access::Needs(grants) if !grants.is_empty() => format!(
+            "the user is not allowed to run {transition} ({grants} would grant it); that is the answer about \
+             permission, and nothing was saved"
+        ),
+        _ => format!(
+            "the user is not allowed to run {transition}; that is the answer about permission, and nothing was saved"
+        ),
     }
 }
 
@@ -378,7 +393,8 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                 &serde_json::to_value(&conflicts).unwrap_or(Json::Null),
             );
             return ToolOutcome::text(format!(
-                "The record changed after {transition} was proposed, so nothing was saved: {}. Read the screen again                  and propose the write anew if it is still wanted.",
+                "The record changed after {transition} was proposed, so nothing was saved: {}. Read the screen again \
+                 and propose the write anew if it is still wanted.",
                 changed.join(", ")
             ));
         }

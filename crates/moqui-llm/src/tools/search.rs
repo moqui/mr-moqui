@@ -46,7 +46,7 @@ impl Default for Search {
         schema["properties"]["groups"]["items"] = serde_json::json!({"type": "string"});
         Self(ToolSpec::new(
             "search",
-            "Find records, people, messages, screens, actions and saved finds the user may open, as the search box does. At most 5 hits a group.",
+            "Find records, people, messages, screens, actions and saved finds the user may open, as the search box does; 5 hits a group.",
             schema,
             Classification::Read,
         ))

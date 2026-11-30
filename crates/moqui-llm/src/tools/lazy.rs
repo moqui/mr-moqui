@@ -50,7 +50,7 @@ const RUN: &str = "run_tool";
 /// The most names one `describe_tools` call describes.
 const DESCRIBE_MAX: usize = 8;
 
-fn facade() -> Result<EntityFacade, ToolError> {
+pub(crate) fn facade() -> Result<EntityFacade, ToolError> {
     ExecutionContext::with_current(|ec| ec.factory().entity())
         .flatten()
         .ok_or_else(|| ToolError::new("unavailable", "The tool catalog is not available on this server."))
@@ -58,7 +58,7 @@ fn facade() -> Result<EntityFacade, ToolError> {
 
 /// The agent's tool policy. One that cannot be read refuses the call: with no rules every tool but the destructive
 /// ones would be offered, and a `never` rule or a READ cap would be gone.
-fn policy_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<ToolPolicy, ToolError> {
+pub(crate) fn policy_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<ToolPolicy, ToolError> {
     crate::run::quietly(|| ToolPolicy::load(facade, &ctx.agent.agent_id)).map_err(|error| {
         tracing::error!(
             "the tool policy of agent {} could not be read: {error}",
@@ -72,7 +72,7 @@ fn policy_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<ToolPolicy,
 }
 
 /// The catalog of the run the call belongs to.
-fn catalog_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<Catalog, ToolError> {
+pub(crate) fn catalog_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<Catalog, ToolError> {
     let policy = policy_of(ctx, facade)?;
     // the MCP server offers its own exposures (`exposeMcp`), the other surfaces the assistant's
     Ok(if ctx.surface == crate::prompt::Surface::Mcp {
@@ -118,8 +118,8 @@ impl Default for FindTools {
     fn default() -> Self {
         Self(ToolSpec::new(
             FIND,
-            "Find services and connected tools by words when no screen does the job. Up to 8 names, each with one \
-             line and read or write.",
+            "Find services and connected tools by words when no screen does the job: up to 8, each with a line and \
+             read or write.",
             object(&[Property::required("text", "string", "A few words for the job")]),
             Classification::Read,
         ))
@@ -150,17 +150,30 @@ impl AgentTool for FindTools {
     }
 }
 
-/// The answer of `find_tools`: the matches the user may run, one line each, and what to do next.
+/// The answer of `find_tools`: the matches the user may run, one line each, and what to do next; and how many more
+/// matched that the agent or the user may not run (a permission, a setting turned off), which `discover` names.
 pub fn find_text(catalog: &Catalog, text: &str) -> String {
     let runnable = catalog.names().len();
-    if runnable == 0 {
-        return "No services or connected tools are offered to this agent. Do the job on a screen.".to_string();
-    }
     let (found, total) = catalog.find(text);
-    if found.is_empty() {
-        return format!(
-            "No tool matches \"{text}\" among the {runnable} in the catalog. Try other words, or do the job on a screen."
+    let hidden = super::discover::matching_entries(catalog, text)
+        .len()
+        .saturating_sub(total);
+    let closing = (hidden > 0).then(|| {
+        format!("{hidden} more matched but need a permission or are off: discover what=services text=\"{text}\" says which.")
+    });
+    let with_closing = |line: String| match &closing {
+        Some(closing) => format!("{line}\n{closing}"),
+        None => line,
+    };
+    if runnable == 0 {
+        return with_closing(
+            "No services or connected tools are offered to this agent. Do the job on a screen.".to_string(),
         );
+    }
+    if found.is_empty() {
+        return with_closing(format!(
+            "No tool matches \"{text}\" among the {runnable} in the catalog. Try other words, or do the job on a screen."
+        ));
     }
     let mut lines = Vec::with_capacity(found.len() + 2);
     lines.push(if total > found.len() {
@@ -170,6 +183,7 @@ pub fn find_text(catalog: &Catalog, text: &str) -> String {
     });
     lines.extend(found.iter().map(|entry| entry.line()));
     lines.push("Next: describe_tools with every name you need, then run_tool.".to_string());
+    lines.extend(closing);
     lines.join("\n")
 }
 
@@ -181,7 +195,7 @@ impl Default for DescribeTools {
     fn default() -> Self {
         Self(ToolSpec::new(
             DESCRIBE,
-            "Parameters and results of tools; pass every name you need in one call.",
+            "Parameters and results of tools; pass every name in one call.",
             object(&[Property::required(
                 "names",
                 "array",
@@ -303,11 +317,14 @@ pub fn describe_text(catalog: &Catalog, facade: &EntityFacade, names: &[String])
         }
         seen.push(&entry.name);
         if !entry.allowed || !entry.user_may_run() {
-            let why = entry
-                .refusal
-                .clone()
-                .unwrap_or_else(|| "the user is not allowed to run it".to_string());
-            blocks.push(format!("{}: not available: {why}.", entry.name));
+            // why, as discover says it: turned off in Assist settings, the agent may not, or what would grant it
+            let (status, why) = super::discover::entry_status(entry);
+            let why = if why.is_empty() {
+                "the user is not allowed to run it".to_string()
+            } else {
+                why
+            };
+            blocks.push(format!("{}: not available ({}): {why}.", entry.name, status.word()));
             continue;
         }
         let mut lines = vec![format!(
@@ -384,8 +401,8 @@ impl Default for RunTool {
     fn default() -> Self {
         let mut spec = ToolSpec::new(
             RUN,
-            "Run a tool as the user. A read runs now; a write waits for the user's approval. Use a name from \
-             find_tools, describe_tools or a skill. Read result, not just ok.",
+            "Run a tool as the user: a read runs now, a write waits for approval. Names come from find_tools or a \
+             skill. Read result, not just ok.",
             object(&[
                 Property::required("name", "string", "The tool name"),
                 Property::optional("parameters", "object", "Its parameters, as describe_tools lists them"),
