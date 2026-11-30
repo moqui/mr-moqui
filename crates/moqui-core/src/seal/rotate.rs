@@ -24,6 +24,26 @@ use zeroize::Zeroizing;
 use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, RootKey, SealFile};
 use crate::context::Error;
 
+/// Why a `rotate-root` is refused on a member of a cluster with other live members (`peers`), unless `force`d
+/// (plans/Sealed-Secrets.md §3.3): each member's `seal.json` holds the same root key, wrapped under that member's own
+/// method, and a new root made here would be this member's alone. A coordinated rotation across members (each one
+/// unsealed, rewrapping the new root under its own method and acknowledging before every member switches) is not
+/// built; until it is, the root is rotated on a cluster by restoring each member from a new recovery bundle (Run-Deploy,
+/// Cluster). `None` when it may go on.
+#[must_use]
+pub fn cluster_refusal(peers: &[String], force: bool) -> Option<Error> {
+    if peers.is_empty() || force {
+        return None;
+    }
+    Some(Error::new(format!(
+        "this server is a member of a cluster with other live members ({}), whose seal.json files hold the same root \
+         key: a new root made here would be this member's alone. Rotate the root on one member, export its recovery \
+         bundle and restore each other member from it (Run-Deploy, Cluster), or rotate-root --force to rotate this \
+         member's alone",
+        peers.join(", ")
+    )))
+}
+
 /// What `rekey` changes to.
 pub struct Rekey {
     /// The recovery shares, at least the threshold.

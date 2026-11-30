@@ -1108,3 +1108,14 @@ fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
     assert_eq!(opened, moqui_entity::entity::field_rw::DECRYPT_FAILED);
     assert_eq!(read(&boss), "a card number of the system of record");
 }
+
+/// A `rotate-root` on a member of a cluster with other live members is refused, naming them, unless forced; a lone
+/// server's goes on (plans/Sealed-Secrets.md §3.3).
+#[test]
+fn rotate_root_is_refused_on_a_cluster_member_unless_forced() {
+    let peers = vec!["m2".to_string(), "m3".to_string()];
+    let refused = rotate::cluster_refusal(&peers, false).unwrap();
+    assert!(refused.message().contains("m2, m3"), "{refused}");
+    assert!(rotate::cluster_refusal(&peers, true).is_none());
+    assert!(rotate::cluster_refusal(&[], false).is_none());
+}

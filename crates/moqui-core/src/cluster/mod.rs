@@ -560,6 +560,9 @@ pub fn apply_remote(facade: &EntityFacade, topic: &str, message: &TopicMessage) 
             Some(factory) => crate::listeners::receive(&factory, &message.body),
             None => tracing::error!("a listener change from the cluster was not applied: this member has no factory"),
         }
+    } else if topic == notify::KEYRING_RELOAD {
+        // another member rotated, promoted or refused a key: every key held here is read again (§3.4)
+        crate::seal::keyring::reload_notice();
     } else if !notify::TOPICS.contains(&topic) {
         return Err(Error::new(format!("unknown topic {topic}")));
     }
@@ -616,6 +619,8 @@ fn apply_invalidation(facade: &EntityFacade, body: &serde_json::Value) -> Result
 ///
 /// When the entity caches cannot be cleared.
 pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &EntityFacade) -> Result<(), Error> {
+    // a keyring notice lost in the gap: the keys held here are read again (plans/Sealed-Secrets.md §3.4)
+    crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
     if let Some(factory) = factory {
         // an edge cluster member's host table and what it built from the replicated copies (plans/Edge-Node2.md §4.6)
@@ -707,6 +712,30 @@ pub fn is_live_cluster_member(
     Ok(live_cluster_members(factory, facade)?
         .iter()
         .any(|member| member.instance_id == instance_id))
+}
+
+/// The instance ids of the other live members of `facade`'s cluster (live by their rows and of this member's material),
+/// which a keyring rotation waits for (plans/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
+/// read, none, logged.
+pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
+    let Some(state) = linked_state(facade) else {
+        return Vec::new();
+    };
+    let Some(factory) = lock(&state.factory).upgrade() else {
+        return Vec::new();
+    };
+    let own = state.instance_id();
+    match live_cluster_members(&factory, facade) {
+        Ok(members) => members
+            .into_iter()
+            .map(|member| member.instance_id)
+            .filter(|id| *id != own)
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, "the live cluster members were not read");
+            Vec::new()
+        }
+    }
 }
 
 /// Whether this factory's cluster has other live members, as the heartbeat last read them (in memory, no database read).
@@ -1333,6 +1362,17 @@ pub fn heartbeat(factory: &ExecutionContextFactory) {
     refresh_peers(&state, factory);
     warn_loopback_peers(&state, factory);
     request_resync(&state);
+    // the keyring across members (plans/Sealed-Secrets.md §3.4): this member's loads of pending versions, and those
+    // every live member loaded made active
+    if let Some(keeper) = factory.seal_keeper() {
+        match live_cluster_members(factory, &facade) {
+            Ok(members) => {
+                let live: Vec<String> = members.into_iter().map(|member| member.instance_id).collect();
+                crate::seal::keyring::cluster_beat(&keeper, &facade, &instance_id, &live);
+            }
+            Err(err) => tracing::warn!("the keyring step of the heartbeat was skipped: {err}"),
+        }
+    }
 }
 
 /// Start a send pass for the peers that may have missed an invalidation, with nothing else queued, so they get their

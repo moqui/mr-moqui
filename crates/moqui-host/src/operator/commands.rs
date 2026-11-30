@@ -224,6 +224,20 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
         }
         "rotate-root" => {
+            // the root key every member's seal.json holds: not rotated on one member alone unless forced (§3.3)
+            if let Some(facade) = database(keeper) {
+                let peers = moqui_core::cluster::live_peer_ids(&facade);
+                if let Some(refused) = moqui_core::seal::rotate::cluster_refusal(&peers, request.force) {
+                    return Err(refused);
+                }
+                if !peers.is_empty() {
+                    tracing::warn!(
+                        "Alert: rotate-root forced on a member of a cluster: this member's root key now differs from \
+                         that of {}",
+                        peers.join(", ")
+                    );
+                }
+            }
             let issued = keeper.rotate_root(RotateRoot {
                 shares: request.shares,
                 passphrase: request.passphrase,
@@ -279,7 +293,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let purpose = request
                 .name
                 .filter(|purpose| !purpose.trim().is_empty())
-                .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
+                .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency] [--force]"))?;
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
             let purpose = purpose.trim();
@@ -290,7 +304,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             };
             let in_emergency = if emergency { " in an emergency" } else { "" };
             let mut answer = if purpose == "all" {
-                let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
+                let rotated = moqui_core::seal::keyring::rotate_all_with(keeper, &facade, emergency, request.force)?;
                 let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
                 let done: Vec<_> = done.into_iter().filter_map(Result::ok).collect();
                 let failed: Vec<_> = failed.into_iter().filter_map(Result::err).collect();
@@ -303,7 +317,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 // answered whole, so the client names each purpose rotated and each one that failed
                 json!({"ok": true, "rotated": done, "failed": failed})
             } else {
-                match moqui_core::seal::keyring::rotate(keeper, &facade, purpose, emergency) {
+                match moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force) {
                     Ok(rotated) => {
                         audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
                         json!({"ok": true, "rotated": [rotated]})

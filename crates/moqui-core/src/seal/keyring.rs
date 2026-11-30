@@ -49,9 +49,12 @@ pub const ACTIVE: &str = "active";
 pub const DECRYPT_ONLY: &str = "decrypt-only";
 /// A version no value uses, kept until the next backup.
 pub const RETIRED: &str = "retired";
-/// A version made but not yet used, until every live member has loaded it (a cluster's rotation, §3.4). Never written
-/// under and never read under; a rotation here makes the new version active at once.
+/// A version a rotation made on a member of a cluster, waiting until every live member has loaded it (§3.4): it
+/// decrypts and verifies on every member that loaded it, and nothing is written or signed under it until it is active
+/// ([`promote_ready`]). A rotation on a server with no live peers makes the new version active at once.
 pub const PENDING: &str = "pending";
+/// The entity of the members' acknowledgements of a pending version: one row for each member and version.
+pub const ACK_ENTITY: &str = "moqui.security.SecretKeyringAck";
 
 /// The purpose of the vault's machine-access key (plans/archive/Vault-Instances.md §3.8).
 pub const VAULT_MACHINE: &str = "vault-machine";
@@ -464,7 +467,9 @@ impl Version {
     #[must_use]
     pub fn is_usable(&self, now: i64) -> bool {
         match self.state.as_str() {
-            ACTIVE => true,
+            // a pending version decrypts and verifies, so a member that already writes under it after its promotion is
+            // read by one that has not heard of the promotion yet
+            ACTIVE | PENDING => true,
             DECRYPT_ONLY => self.verify_until.is_none_or(|until| now < until),
             _ => false,
         }
@@ -582,6 +587,30 @@ fn create_version(
     floor: Option<u64>,
     replace_unopened: bool,
 ) -> Result<bool, Error> {
+    create_version_in(
+        keyring_key,
+        facade,
+        purpose,
+        generation,
+        previous_until,
+        floor,
+        replace_unopened,
+        ACTIVE,
+    )
+}
+
+/// [`create_version`] in `state`: [`ACTIVE`], or [`PENDING`] for a cluster's rotation.
+#[allow(clippy::too_many_arguments)]
+fn create_version_in(
+    keyring_key: &Key32,
+    facade: &EntityFacade,
+    purpose: &str,
+    generation: u64,
+    previous_until: Option<i64>,
+    floor: Option<u64>,
+    replace_unopened: bool,
+    state: &str,
+) -> Result<bool, Error> {
     if facade.sim_active() {
         return Err(Error::new(format!(
             "the keyring's {purpose} key is not made in a simulation: it is made at the server's first real use"
@@ -625,7 +654,7 @@ fn create_version(
             row.set("keyId", Value::string(id.as_str()));
             row.set("purpose", Value::string(purpose));
             row.set("generation", Value::I64(stored_generation));
-            row.set("state", Value::string(ACTIVE));
+            row.set("state", Value::string(state));
             row.set("verifyUntilMillis", Value::Null);
             row.set("previousUntilMillis", previous_until.map_or(Value::Null, Value::I64));
             row.set(
@@ -636,7 +665,7 @@ fn create_version(
             );
             row.set(
                 "wrappedKey",
-                Value::string(wrap_row(keyring_key, &id, purpose, ACTIVE, generation, until, &key)),
+                Value::string(wrap_row(keyring_key, &id, purpose, state, generation, until, &key)),
             );
             row.set("createdDate", Value::Timestamp(jiff::Timestamp::now()));
             row.create_or_update(facade)?;
@@ -810,13 +839,27 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
             "no active {name} key of the keyring opens under this server's seal"
         )));
     };
-    if first.state != ACTIVE {
-        return Err(refused(format!(
-            "the keyring's newest {name} key that opens, {}, is {}, not active: no active {name} key of the \
-             keyring opens under this server's seal",
-            first.key_id, first.state
-        )));
-    }
+    // the version written and signed under: the newest, or with a rotation pending (§3.4) the newest active below it
+    let current_id = match first.state.as_str() {
+        ACTIVE => first.key_id.clone(),
+        PENDING => match opened.iter().find(|version| version.state == ACTIVE) {
+            Some(current) => current.key_id.clone(),
+            None => {
+                return Err(refused(format!(
+                    "the keyring's newest {name} key that opens, {}, is pending, and no active {name} key opens \
+                     below it",
+                    first.key_id
+                )))
+            }
+        },
+        _ => {
+            return Err(refused(format!(
+                "the keyring's newest {name} key that opens, {}, is {}, not active: no active {name} key of the \
+                 keyring opens under this server's seal",
+                first.key_id, first.state
+            )))
+        }
+    };
     let now = now_millis();
     let previous_until = first.previous_until;
     let newest_id = first.key_id.clone();
@@ -839,8 +882,14 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
             kept
         });
     }
-    for version in opened.iter_mut().skip(1) {
-        if version.state == ACTIVE {
+    let Some(current) = opened.iter().position(|version| version.key_id == current_id) else {
+        return Err(refused(format!(
+            "the keyring's active {name} key {current_id} is below the floor, generation {floor}: no active {name} \
+             key of the keyring opens under this server's seal"
+        )));
+    };
+    for (index, version) in opened.iter_mut().enumerate().skip(1) {
+        if version.state == ACTIVE && index != current {
             tracing::error!(
                 "Alert: the keyring's {name} key {} is active below the newest, {newest_id} (put back by a writer of \
                  the database, or left by a rotation that did not finish): it only {}",
@@ -854,12 +903,17 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
             version.state = DECRYPT_ONLY.to_string();
             version.verify_until = None;
         }
-        if def.kind != Kind::Encryption {
+        if def.kind != Kind::Encryption && index != current {
             // no longer than the newest version says; a newest that says nothing (made with no version before it)
             // leaves none verifying
             let bound = previous_until.unwrap_or(now);
             version.verify_until = Some(version.verify_until.map_or(bound, |own| own.min(bound)));
         }
+    }
+    if current > 0 {
+        // the active version first, as every user of the list takes it (to write and sign under), then the pending one
+        let active = opened.remove(current);
+        opened.insert(0, active);
     }
     let usable: Vec<Version> = opened.into_iter().filter(|version| version.is_usable(now)).collect();
     let legacy = def.kind != Kind::Encryption && floor <= 1 && usable.iter().any(|version| version.generation == 1);
@@ -938,8 +992,9 @@ pub fn set_rewrap_starter(starter: RewrapStarter) {
     *REWRAP.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(starter);
 }
 
-/// What a rotation made: the new version's id, the versions it left verifying or decrypting, and whether the rewrap
-/// was started.
+/// What a rotation made: the new version's id, the versions it left verifying or decrypting, whether the rewrap was
+/// started, and on a member of a cluster whether the new version waits for the other live members (`pending`) and
+/// which.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Rotated {
     pub purpose: String,
@@ -948,34 +1003,107 @@ pub struct Rotated {
     pub previous: Vec<String>,
     #[serde(rename = "rewrapStarted")]
     pub rewrap_started: bool,
+    /// The new version is pending: it becomes active once every member in `waiting_for` has loaded it (§3.4).
+    pub pending: bool,
+    #[serde(rename = "waitingFor")]
+    pub waiting_for: Vec<String>,
 }
 
 /// Rotate `purpose` (`moqui operator rotate`, plans/Sealed-Secrets.md §3.11): a new version above every generation,
-/// active at once, recorded in `seal.json`; the version that was active only decrypts (an encryption key, until the
-/// rewrap moves its values) or only verifies for the purpose's lifetime (a signing key). With `emergency` a previous
-/// signing version verifies nothing from now on, nor does the key from the conf. The new version binds until when the
-/// ones before it verify, so one a writer of the database puts back as it was before the rotation verifies no longer.
-/// The first version is made first when the purpose has none.
+/// recorded in `seal.json`; the version that was active only decrypts (an encryption key, until the rewrap moves its
+/// values) or only verifies for the purpose's lifetime (a signing key). With `emergency` a previous signing version
+/// verifies nothing from now on, nor does the key from the conf. The new version binds until when the ones before it
+/// verify, so one a writer of the database puts back as it was before the rotation verifies no longer. The first
+/// version is made first when the purpose has none.
 ///
-/// A member of a cluster that has not read the new version yet still writes under the one before, which decrypts and
-/// verifies everywhere, and reads the keyring again within [`RELOAD`] (the `pending` state, a version that waits for
-/// every member, is not used yet): after an emergency rotation that member still accepts the refused version until
-/// then.
+/// On a member of a cluster with other live members ([`crate::cluster::live_peer_ids`]) the new version is made
+/// [`PENDING`] and becomes active once every live member has loaded it ([`promote_ready`], run by each member's
+/// heartbeat, §3.4); every member is told to read the keyring again at once. An emergency rotation is active at once
+/// everywhere: the refused version stops verifying on each member as it gets the notice, not a [`RELOAD`] later.
 ///
 /// # Errors
 ///
-/// An unknown purpose, sealed, or the keyring cannot be read or written.
+/// An unknown purpose, sealed, a rotation of the purpose already pending, or the keyring cannot be read or written.
 pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: bool) -> Result<Rotated, Error> {
+    rotate_with(keeper, facade, name, emergency, false)
+}
+
+/// [`rotate`], with `force`: a pending rotation of the purpose becomes active now, without waiting for the members
+/// that have not loaded it (recorded as such), and a new one is made active at once.
+///
+/// # Errors
+///
+/// As [`rotate`].
+pub fn rotate_with(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    name: &str,
+    emergency: bool,
+    force: bool,
+) -> Result<Rotated, Error> {
+    let peers = crate::cluster::live_peer_ids(facade);
+    rotate_among(keeper, facade, name, emergency, force, &peers)
+}
+
+/// [`rotate_with`] among `peers`, the other live members of the cluster (none: active at once).
+pub(crate) fn rotate_among(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    name: &str,
+    emergency: bool,
+    force: bool,
+    peers: &[String],
+) -> Result<Rotated, Error> {
     let def = purpose(name)?;
     // the purpose's versions as they are, its first made if it has none; refused as any use is
     let held = versions(keeper, facade, name)?;
+    let keyring = keeper.keyring()?;
+    let read = read_versions(&keyring.key, facade, name)?;
+    if let Some(pending) = read.opened.iter().find(|version| version.state == PENDING) {
+        if !(force || emergency) {
+            let waiting = waiting_members(facade, &pending.key_id, peers);
+            return Err(Error::new(format!(
+                "the rotation of {name} to {} is pending, waiting for {}: wait for it, or rotate {name} --force to make \
+                 it active now",
+                pending.key_id,
+                if waiting.is_empty() {
+                    "the next heartbeat".to_string()
+                } else {
+                    waiting.join(", ")
+                }
+            )));
+        }
+        if !emergency {
+            // forced: the pending version is active now, whoever has not loaded it
+            let waiting = waiting_members(facade, &pending.key_id, peers);
+            tracing::warn!(
+                "Alert: the rotation of {name} to {} is made active by force, before {} loaded it",
+                pending.key_id,
+                if waiting.is_empty() {
+                    "every member".to_string()
+                } else {
+                    waiting.join(", ")
+                }
+            );
+            let pending = pending.clone();
+            return promote(keeper, facade, name, &pending, &read.opened).map(|previous| {
+                let rewrap_started = activated(keeper, facade, name, &pending.key_id, false, true);
+                Rotated {
+                    purpose: name.to_string(),
+                    key_id: pending.key_id.clone(),
+                    previous,
+                    rewrap_started,
+                    pending: false,
+                    waiting_for: Vec::new(),
+                }
+            });
+        }
+    }
     if name == FIELD {
         // the writes under the version that stops being active, counted before it does
         flush_write_counts(keeper, facade);
     }
-    let keyring = keeper.keyring()?;
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
-    let read = read_versions(&keyring.key, facade, name)?;
     let generation = read.newest().max(recorded).saturating_add(1);
     let verify_until = match def.kind {
         Kind::Encryption => None,
@@ -997,7 +1125,10 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
                 .max(keyring.floors.get(name).copied().unwrap_or(0)),
         ),
     };
-    if !create_version(&keyring.key, facade, name, generation, verify_until, floor, true)? {
+    // a cluster's rotation waits for every live member (§3.4); an emergency, a forced one or a lone server's does not
+    let wait = !emergency && !force && !peers.is_empty();
+    let state = if wait { PENDING } else { ACTIVE };
+    if !create_version_in(&keyring.key, facade, name, generation, verify_until, floor, true, state)? {
         return Err(Error::new(format!(
             "the {name} key of generation {generation} was not made; try again"
         )));
@@ -1006,9 +1137,79 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
     if let Some(floor) = floor {
         keeper.note_keyring_floor(name, floor)?;
     }
+    let id = key_id(name, generation);
+    if wait {
+        // this member has it; the others are told to read the keyring again, load it and say so
+        acknowledge_version(facade, &id, &own_instance_id(facade));
+        changed();
+        forget_cached(keeper);
+        notify_members(facade, name);
+        tracing::warn!(
+            "The keyring's {name} key was rotated: {id} is pending until {} loaded it",
+            peers.join(", ")
+        );
+        crate::security_events::note(crate::security_events::ROTATION, &format!("{name} to {id} (pending)"));
+        return Ok(Rotated {
+            purpose: name.to_string(),
+            key_id: id,
+            previous: Vec::new(),
+            rewrap_started: false,
+            pending: true,
+            waiting_for: peers.to_vec(),
+        });
+    }
+    let previous = demote_before(keeper, facade, name, generation, emergency, verify_until, &read.opened);
+    if emergency && name == XMPP_UPLOAD {
+        revoke_derived_uploads(facade);
+    }
+    let rewrap_started = activated(keeper, facade, name, &id, emergency, force);
+    tracing::warn!(
+        "The keyring's {name} key was rotated{}: {id} is active, {} left to {}",
+        if emergency { " in an emergency" } else { "" },
+        if previous.is_empty() {
+            "none".to_string()
+        } else {
+            previous.join(", ")
+        },
+        match def.kind {
+            Kind::Encryption => "decrypt only",
+            Kind::Signing { .. } if emergency => "verify nothing",
+            Kind::Signing { .. } => "verify for its lifetime",
+        }
+    );
+    Ok(Rotated {
+        purpose: name.to_string(),
+        key_id: id,
+        previous,
+        rewrap_started,
+        pending: false,
+        waiting_for: Vec::new(),
+    })
+}
+
+/// Leave the versions before `generation` that were active (and after an emergency, a signing key's that still
+/// verified) only decrypting or verifying, each in a transaction of its own; one that fails is logged and the others go
+/// on. Returns the ids demoted.
+fn demote_before(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    name: &str,
+    generation: u64,
+    emergency: bool,
+    verify_until: Option<i64>,
+    opened: &[Version],
+) -> Vec<String> {
+    let Ok(def) = purpose(name) else {
+        return Vec::new();
+    };
+    let Ok(keyring) = keeper.keyring() else {
+        return Vec::new();
+    };
     let mut previous = Vec::new();
-    for version in read.opened.iter().filter(|version| version.generation < generation) {
+    for version in opened.iter().filter(|version| version.generation < generation) {
+        // a version left pending below the new one (an emergency during a cluster's rotation) is never made active
         let demote = version.is_active()
+            || version.state == PENDING
             || (emergency && version.state == DECRYPT_ONLY && matches!(def.kind, Kind::Signing { .. }));
         if !demote {
             continue;
@@ -1027,16 +1228,22 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
             Err(err) => tracing::error!(error = %err, "the keyring's {name} key {} was not demoted", version.key_id),
         }
     }
+    previous
+}
+
+/// What follows a version becoming active, here and on every member: the held keys read again, the other members told
+/// to read the keyring at once, the rewrap started for an encryption key, the members' acknowledgements of it dropped,
+/// and the security event. Returns whether the rewrap started.
+fn activated(keeper: &Keeper, facade: &EntityFacade, name: &str, id: &str, emergency: bool, forced: bool) -> bool {
     changed();
     if name == FIELD {
         facade.clear_field_keys();
     }
     forget_cached(keeper);
-    if emergency && name == XMPP_UPLOAD {
-        revoke_derived_uploads(facade);
-    }
+    notify_members(facade, name);
+    drop_acknowledgements(facade, id);
     let mut rewrap_started = false;
-    if def.kind == Kind::Encryption {
+    if purpose(name).is_ok_and(|def| def.kind == Kind::Encryption) {
         let starter = REWRAP.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         match starter {
             Some(starter) => match starter(facade, name) {
@@ -1051,40 +1258,294 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
                 Err(err) => tracing::error!(error = %err, "the rewrap after rotating {name} did not start"),
             },
             None => tracing::warn!(
-                "no rewrap job: the {name} values stay under the versions before {}, which still decrypt",
-                key_id(name, generation)
+                "no rewrap job: the {name} values stay under the versions before {id}, which still decrypt"
             ),
         }
     }
-    tracing::warn!(
-        "The keyring's {name} key was rotated{}: {} is active, {} left to {}",
-        if emergency { " in an emergency" } else { "" },
-        key_id(name, generation),
-        if previous.is_empty() {
-            "none".to_string()
-        } else {
-            previous.join(", ")
-        },
-        match def.kind {
-            Kind::Encryption => "decrypt only",
-            Kind::Signing { .. } if emergency => "verify nothing",
-            Kind::Signing { .. } => "verify for its lifetime",
-        }
-    );
     crate::security_events::note(
         crate::security_events::ROTATION,
         &format!(
-            "{name} to {}{}",
-            key_id(name, generation),
-            if emergency { " (emergency)" } else { "" }
+            "{name} to {id}{}{}",
+            if emergency { " (emergency)" } else { "" },
+            if forced { " (forced)" } else { "" }
         ),
     );
-    Ok(Rotated {
-        purpose: name.to_string(),
-        key_id: key_id(name, generation),
-        previous,
-        rewrap_started,
+    rewrap_started
+}
+
+/// Make the pending `version` of `name` active, and the versions that were active before it only decrypt or verify
+/// for the purpose's lifetime. The row is read again under a lock in its own transaction: when another member promoted
+/// it first, nothing is done and `Ok(vec![])` with nothing demoted. Returns the ids demoted.
+fn promote(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    name: &str,
+    version: &Version,
+    opened: &[Version],
+) -> Result<Vec<String>, Error> {
+    let def = purpose(name)?;
+    let keyring = keeper.keyring()?;
+    let promoted = facade
+        .transactions_for(ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let Some(mut row) = facade
+                .find(ENTITY)?
+                .eq("keyId", Value::string(version.key_id.as_str()))
+                .use_cache(false)
+                .for_update(true)
+                .one()?
+            else {
+                return Ok(false);
+            };
+            if text(&row, "state") != PENDING {
+                return Ok(false);
+            }
+            row.set("state", Value::string(ACTIVE));
+            row.set(
+                "wrappedKey",
+                Value::string(wrap_row(
+                    &keyring.key,
+                    &version.key_id,
+                    name,
+                    ACTIVE,
+                    version.generation,
+                    Until {
+                        verify: None,
+                        previous: version.previous_until,
+                        floor: version.floor,
+                    },
+                    &version.key,
+                )),
+            );
+            row.update(facade)?;
+            Ok(true)
+        })?;
+    if !promoted {
+        return Ok(Vec::new());
+    }
+    let verify_until = match def.kind {
+        Kind::Encryption => None,
+        Kind::Signing { lifetime } => {
+            Some(now_millis().saturating_add(i64::try_from(lifetime.as_millis()).unwrap_or(i64::MAX)))
+        }
+    };
+    Ok(demote_before(
+        keeper,
+        facade,
+        name,
+        version.generation,
+        false,
+        verify_until,
+        opened,
+    ))
+}
+
+/// This member's instance id in `facade`'s cluster (empty with no cluster).
+fn own_instance_id(facade: &EntityFacade) -> String {
+    crate::cluster::linked_instance_id(facade).unwrap_or_default()
+}
+
+/// Tell the other members of `facade`'s cluster to read the keyring again now ([`reload_notice`]). Nothing with no
+/// cluster; a notice that cannot be sent is logged, and the members read it within [`RELOAD`] or at their heartbeat.
+fn notify_members(facade: &EntityFacade, name: &str) {
+    if !crate::cluster::is_linked(facade) {
+        return;
+    }
+    let sent = crate::cluster::prepare_message(serde_json::json!({"purpose": name}))
+        .and_then(|message| crate::cluster::publish(facade, crate::notify::KEYRING_RELOAD, &message));
+    if let Err(err) = sent {
+        tracing::error!(error = %err, "the other members were not told the {name} key changed");
+    }
+}
+
+/// A member's notice that the keyring changed (a rotation, a promotion, an emergency; [`crate::notify::KEYRING_RELOAD`])
+/// or a cluster recovery: every key held from the keyring here is read again at its next use, so a version refused in
+/// an emergency stops verifying at once.
+pub fn reload_notice() {
+    changed();
+}
+
+/// Record that `instance_id` loaded the version `key_id`; a write that fails is logged (the next heartbeat tries again).
+fn acknowledge_version(facade: &EntityFacade, key_id: &str, instance_id: &str) {
+    if instance_id.is_empty() {
+        return;
+    }
+    let made = unchecked(|| {
+        let mut row = facade.make_value(ACK_ENTITY)?;
+        row.set("keyId", Value::string(key_id));
+        row.set("instanceId", Value::string(instance_id));
+        row.set("ackDate", Value::Timestamp(jiff::Timestamp::now()));
+        row.create_or_update(facade)?;
+        Ok(())
+    });
+    if let Err(err) = made {
+        tracing::warn!(error = %err, "the load of {key_id} by {instance_id} was not recorded");
+    }
+}
+
+/// The members that acknowledged `key_id`.
+fn acknowledged(facade: &EntityFacade, key_id: &str) -> Vec<String> {
+    unchecked(|| {
+        Ok(facade
+            .find(ACK_ENTITY)?
+            .eq("keyId", Value::string(key_id))
+            .use_cache(false)
+            .list()?)
     })
+    .map(|rows| rows.iter().map(|row| text(row, "instanceId")).collect())
+    .unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "the loads of {key_id} were not read");
+        Vec::new()
+    })
+}
+
+/// The members of `members` that have not acknowledged `key_id`.
+fn waiting_members(facade: &EntityFacade, key_id: &str, members: &[String]) -> Vec<String> {
+    let acked = acknowledged(facade, key_id);
+    members
+        .iter()
+        .filter(|member| !acked.contains(member))
+        .cloned()
+        .collect()
+}
+
+/// Drop the acknowledgements of `key_id`, once it is active; one that cannot be deleted is logged.
+fn drop_acknowledgements(facade: &EntityFacade, key_id: &str) {
+    let dropped = unchecked(|| {
+        for row in facade
+            .find(ACK_ENTITY)?
+            .eq("keyId", Value::string(key_id))
+            .use_cache(false)
+            .list()?
+            .iter()
+        {
+            row.clone().delete(facade)?;
+        }
+        Ok(())
+    });
+    if let Err(err) = dropped {
+        tracing::warn!(error = %err, "the loads of {key_id} were not cleared");
+    }
+}
+
+/// How long a pending version waits for every live member before each heartbeat names those it waits for.
+pub const PENDING_WARN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// When each pending version was last named as waiting, so the warning comes once per [`PENDING_WARN`].
+static WARNED: std::sync::Mutex<BTreeMap<String, std::time::Instant>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The active and pending key ids of each purpose the database holds, from the rows' plain columns: what a heartbeat
+/// compares with what it saw last.
+static SEEN: std::sync::Mutex<BTreeMap<std::path::PathBuf, BTreeMap<String, String>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// One member's keyring step of the cluster heartbeat (§3.4), each part failure tolerant:
+///
+/// 1. the keyring rows changed since the last heartbeat (another member rotated, promoted or reset, and its notice did
+///    not come): every key held here is read again before the next write ([`reload_notice`]);
+/// 2. each pending version this member opens is acknowledged as loaded by `instance_id`;
+/// 3. each pending version every member of `live` (this one among them) acknowledged becomes active; one that waits
+///    past [`PENDING_WARN`] names the members it waits for.
+pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, live: &[String]) {
+    if keeper.is_ephemeral() || !keeper.is_unsealed() || facade.sim_active() {
+        return;
+    }
+    let rows = match unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?)) {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(error = %err, "the keyring was not read at the heartbeat");
+            return;
+        }
+    };
+    let mut now_seen: BTreeMap<String, String> = BTreeMap::new();
+    let mut pending: Vec<(String, String, Option<jiff::Timestamp>)> = Vec::new();
+    for row in rows.iter() {
+        let state = text(row, "state");
+        if state == ACTIVE || state == PENDING {
+            let entry = now_seen.entry(text(row, "purpose")).or_default();
+            entry.push_str(&text(row, "keyId"));
+            entry.push(' ');
+        }
+        if state == PENDING {
+            let created = match row.get("createdDate") {
+                Some(Value::Timestamp(at)) => Some(*at),
+                _ => None,
+            };
+            pending.push((text(row, "purpose"), text(row, "keyId"), created));
+        }
+    }
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = seen.entry(keeper.path().to_path_buf()).or_default();
+        if *held != now_seen {
+            if !held.is_empty() {
+                reload_notice();
+            }
+            *held = now_seen;
+        }
+    }
+    for (name, id, created) in pending {
+        let versions = match versions(keeper, facade, &name) {
+            Ok(versions) => versions,
+            Err(err) => {
+                tracing::warn!(error = %err, "the pending {name} key {id} was not loaded here");
+                continue;
+            }
+        };
+        let Some(version) = versions.iter().find(|version| version.key_id == id).cloned() else {
+            tracing::warn!("the pending {name} key {id} does not open here");
+            continue;
+        };
+        if !acknowledged(facade, &id).iter().any(|member| member == instance_id) {
+            // loaded: what this member verifies and decrypts with from now holds it
+            reload_notice();
+            acknowledge_version(facade, &id, instance_id);
+        }
+        let waiting = waiting_members(facade, &id, live);
+        if waiting.is_empty() {
+            let opened = match keeper
+                .keyring()
+                .and_then(|keyring| read_versions(&keyring.key, facade, &name))
+            {
+                Ok(read) => read.opened,
+                Err(err) => {
+                    tracing::warn!(error = %err, "the pending {name} key {id} was not made active");
+                    continue;
+                }
+            };
+            match promote(keeper, facade, &name, &version, &opened) {
+                Ok(previous) => {
+                    activated(keeper, facade, &name, &id, false, false);
+                    tracing::warn!(
+                        "The keyring's {name} key {id} is active: every live member loaded it{}",
+                        if previous.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; {} left to only decrypt or verify", previous.join(", "))
+                        }
+                    );
+                }
+                Err(err) => tracing::warn!(error = %err, "the pending {name} key {id} was not made active"),
+            }
+        } else if created.is_some_and(|created| {
+            jiff::Timestamp::now()
+                .as_millisecond()
+                .saturating_sub(created.as_millisecond())
+                > i64::try_from(PENDING_WARN.as_millis()).unwrap_or(i64::MAX)
+        }) {
+            let mut warned = WARNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let due = warned.get(&id).is_none_or(|at| at.elapsed() >= PENDING_WARN);
+            if due {
+                warned.insert(id.clone(), std::time::Instant::now());
+                tracing::warn!(
+                    "Alert: the rotation of {name} to {id} is still pending: {} have not loaded it (moqui operator \
+                     rotate {name} --force makes it active without them)",
+                    waiting.join(", ")
+                );
+            }
+        }
+    }
 }
 
 /// After an emergency rotation of `xmpp-upload`: delete the XMPP file rows whose token was derived from the key
@@ -1132,13 +1593,27 @@ pub fn rotate_all(
     facade: &EntityFacade,
     emergency: bool,
 ) -> Result<Vec<Result<Rotated, String>>, Error> {
+    rotate_all_with(keeper, facade, emergency, false)
+}
+
+/// [`rotate_all`] with `force` ([`rotate_with`]).
+///
+/// # Errors
+///
+/// Sealed, or the keyring cannot be read.
+pub fn rotate_all_with(
+    keeper: &Keeper,
+    facade: &EntityFacade,
+    emergency: bool,
+    force: bool,
+) -> Result<Vec<Result<Rotated, String>>, Error> {
     let held = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
     let mut out = Vec::new();
     for def in PURPOSES {
         if !held.iter().any(|row| text(row, "purpose") == def.name) {
             continue;
         }
-        out.push(rotate(keeper, facade, def.name, emergency).map_err(|err| {
+        out.push(rotate_with(keeper, facade, def.name, emergency, force).map_err(|err| {
             tracing::error!(error = %err, "the keyring's {} key was not rotated", def.name);
             format!("{}: {}", def.name, err.message())
         }));
@@ -1516,6 +1991,16 @@ pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_jso
             })
         })
         .collect();
+    // a pending version names the live members that have not loaded it yet (§3.4)
+    if out.iter().any(|row| row["state"] == PENDING) {
+        let mut live = crate::cluster::live_peer_ids(facade);
+        live.push(own_instance_id(facade));
+        live.retain(|member| !member.is_empty());
+        for row in out.iter_mut().filter(|row| row["state"] == PENDING) {
+            let id = row["keyId"].as_str().unwrap_or_default().to_string();
+            row["waitingFor"] = serde_json::json!(waiting_members(facade, &id, &live));
+        }
+    }
     out.sort_by(|a, b| {
         (a["purpose"].as_str(), a["generation"].as_u64()).cmp(&(b["purpose"].as_str(), b["generation"].as_u64()))
     });

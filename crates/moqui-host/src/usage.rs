@@ -838,8 +838,10 @@ moqui operator <command> [--socket PATH]
     seal                     Drop every key from memory now and close the listeners
     rekey --method M         Wrap the root key under another method (or new input), with the recovery
                              shares; the root key and the recovery shares stay
-    rotate-root              A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
-                             switched in one rename, with the recovery shares
+    rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
+                             switched in one rename, with the recovery shares. Refused on a member of a cluster with
+                             other live members (each member's seal.json holds the same root key); --force rotates
+                             this member's alone, whose root then differs from the others'
     export-seal FILE         Write the recovery bundle (seal.json, the database identity), mode 0600: it goes
                              with the offline backups; a restore needs it and the recovery shares
     init --from FILE         Restore a recovery bundle on a clean runtime; then unseal --recovery, and rekey
@@ -853,12 +855,14 @@ moqui operator <command> [--socket PATH]
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
     secret list              The kept secrets' names, kinds (bootstrap or value) and generations
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
-    rotate PURPOSE|all [--emergency]
+    rotate PURPOSE|all [--emergency] [--force]
                              A new version of a keyring purpose (field, vault-machine, session, pass-handle,
                              email-view, server-grant, bounce-tag, mcp-state; all: each the database holds), active at
-                             once. The version before only decrypts (an encryption key, until the rewrap moves its
-                             values) or only verifies for the purpose's lifetime (a signing key); --emergency makes a
-                             previous signing key verify nothing from now on
+                             once; on a member of a cluster pending until every live member loaded it, which their
+                             heartbeats see. The version before only decrypts (an encryption key, until the rewrap
+                             moves its values) or only verifies for the purpose's lifetime (a signing key);
+                             --emergency makes a previous signing key verify nothing from now on, on every member at
+                             once; --force makes a pending rotation active without the members that have not loaded it
     ssh-host-key status|next|switch
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
@@ -1262,8 +1266,8 @@ pub fn command_usage(command: &str) -> Error {
         "conf" => "moqui conf env [--names] [text]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M | rotate-root | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | rekey --method M | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH]"
         }
