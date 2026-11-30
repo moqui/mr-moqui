@@ -487,6 +487,8 @@ impl AgentTool for RunTool {
                 if let Err(error) = set_write_rule(ctx, entry) {
                     return error.outcome();
                 }
+                // turned off since: whatever the tool's resume reads of its approval now, its write never begins
+                ctx.approvals.turned_off |= entry.refusal_kind() == Some(catalog::RefusalKind::TurnedOff);
                 let empty = json!({});
                 let parameters = args.get("parameters").unwrap_or(&empty);
                 return run_add_on(tool.as_ref(), entry, ctx, parameters, Some(input));

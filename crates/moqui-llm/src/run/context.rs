@@ -305,6 +305,9 @@ pub struct Approvals<'a> {
     pub write_rule: ToolRule,
     /// Minutes an approval waits for its decision (the conf's `approval-ttl-minutes`).
     pub ttl_minutes: u32,
+    /// The user turned this call's tool off for agents in Assist settings: an approved write of it never begins
+    /// ([`crate::approval::begin`] fails the approval), whatever the approval said when its call resumed.
+    pub turned_off: bool,
     _run: PhantomData<&'a ()>,
 }
 
@@ -318,8 +321,15 @@ impl Approvals<'_> {
                 ..ToolRule::default()
             },
             ttl_minutes: 30,
+            turned_off: false,
             _run: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn with_turned_off(mut self, turned_off: bool) -> Self {
+        self.turned_off = turned_off;
+        self
     }
 
     #[must_use]

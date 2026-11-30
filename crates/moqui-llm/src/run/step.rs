@@ -345,6 +345,23 @@ impl OpenInput {
     }
 }
 
+/// Whether `run`, as a step loaded it, was not narrowed and now is (a message or an answer from a narrowed context marked
+/// it meanwhile, [`super::narrow::mark_queued`]), with such input open: the step must not fold it in un-narrowed.
+///
+/// # Errors
+///
+/// Returns an error when the run cannot be read.
+pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[OpenInput]) -> Result<bool, Error> {
+    if run.narrow_user_id.is_some()
+        || !inputs
+            .iter()
+            .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
+    {
+        return Ok(false);
+    }
+    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| now.narrow_user_id.is_some()))
+}
+
 /// The run's input not taken yet, oldest first.
 pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<OpenInput>, Error> {
     let rows = facade
@@ -1132,6 +1149,10 @@ impl Turn {
         let run_id = self.run.run_id.clone();
         // the input that came meanwhile: an answer resumes a paused call, a message is folded in
         let mut inputs = quietly(|| open_inputs(&facade, &run_id))?;
+        // input from a narrowed context marked the run after this step loaded it: a fresh step takes it, narrowed
+        if quietly(|| narrowed_since(&facade, &self.run, &inputs))? {
+            return Ok(Next::Continue);
+        }
         let open: Vec<StoredCall> = quietly(|| last_calls(&facade, &run_id))?
             .into_iter()
             .filter(StoredCall::is_open)
@@ -2569,6 +2590,7 @@ impl Turn {
         };
         Approvals::new(write_rule.mode, can_ask)
             .with_write_rule(write_rule)
+            .with_turned_off(self.tool_off(&spec.name))
             .with_ttl_minutes(crate::facade(&self.factory).conf().limits.approval_ttl_minutes)
     }
 

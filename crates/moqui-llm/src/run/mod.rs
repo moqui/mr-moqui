@@ -1195,7 +1195,12 @@ pub fn submit_input(
             }
         }
         in_tx(&facade, || {
-            add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)
+            add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)?;
+            // input from a narrowed context drives the run no wider than a run it starts
+            if let Some(narrowed) = narrow::started_narrowed(&facade, user_id) {
+                narrow::mark_queued(&facade, run_id, &narrowed)?;
+            }
+            Ok(())
         })?;
         // a run waiting for an approval or a hand-off goes on only with its decision or the user's save; a message
         // meanwhile waits for the step after it

@@ -657,3 +657,75 @@ fn run_tool_of_a_service_turned_off_answers_tool_off() {
         "{result}"
     );
 }
+
+#[test]
+fn input_submitted_from_a_narrowed_session_narrows_the_run() {
+    let bed = bed("submitted", "", "");
+    let _entered = bed.ctx.enter();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "s1".to_string(),
+                    name: "test_read".to_string(),
+                    arguments: json!({"key": "narrow-submitted", "waitMs": 1500}).to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("Done."),
+            fake::Reply::text("Done again."),
+        ],
+    );
+    let job = start_run(&bed.factory, &request(Surface::Job, None)).unwrap();
+    let scope = withhold::scoped_withheld(Some(Arc::new(withhold::load_withheld(USER).unwrap())));
+    crate::run::submit_input(&bed.factory, &job.run_id, USER, "message", "And this", None).unwrap();
+    drop(scope);
+    let run = load_run(&bed.facade, &job.run_id).unwrap().unwrap();
+    assert_eq!(run.narrow_user_id.as_deref(), Some(USER));
+    assert!(wait_for(&bed.factory, &job.run_id, WAIT).is_ok());
+}
+
+#[test]
+fn a_step_does_not_fold_in_input_whose_run_was_narrowed_after_it_loaded() {
+    let bed = bed("since", "", "");
+    let _entered = bed.ctx.enter();
+    let (_, _, _) = turn(&bed, &request(Surface::Job, None), &[("si1", "narrow_probe")]);
+    let run_id = bed
+        .facade
+        .find(RUN)
+        .unwrap()
+        .eq("userId", Value::string(USER))
+        .one()
+        .unwrap()
+        .and_then(|row| crate::text_of(&row, "runId"))
+        .unwrap();
+    // as the step loaded it, then marked by a message queued from a narrowed context
+    let loaded = load_run(&bed.facade, &run_id).unwrap().unwrap();
+    assert_eq!(loaded.narrow_user_id, None);
+    mark_queued(&bed.facade, &run_id, USER).unwrap();
+    let input = |kind: &str| crate::run::step::OpenInput {
+        input_id: "I1".to_string(),
+        kind: kind.to_string(),
+        text: "more".to_string(),
+        data: None,
+        client_message_id: None,
+    };
+    let since = |run: &crate::run::RunRow, kind: &str| {
+        crate::run::step::narrowed_since(&bed.facade, run, &[input(kind)]).unwrap()
+    };
+    assert!(since(&loaded, "message"), "a message is not folded in un-narrowed");
+    assert!(since(&loaded, "answer"));
+    assert!(!since(&loaded, "remote"), "a remote reply is not the user's");
+    let fresh = load_run(&bed.facade, &run_id).unwrap().unwrap();
+    assert!(
+        !since(&fresh, "message"),
+        "a fresh step loads the narrowing and goes on"
+    );
+}
