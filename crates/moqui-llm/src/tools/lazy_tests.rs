@@ -411,7 +411,10 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     let found = find_text(&catalog, "change enumeration");
     let lines: Vec<&str> = found.lines().collect();
     assert_eq!(lines[1], "enum_update (write): Change an enumeration", "{found}");
-    assert!(found.ends_with("then run_tool."), "{found}");
+    assert!(
+        found.contains("then run_tool.\n1 more matched but need a permission or are off"),
+        "{found}"
+    );
     // a DESTRUCTIVE tool needs a rule that allows it
     assert!(
         !catalog.get("enum_delete").unwrap().allowed && !found.contains("enum_delete"),
@@ -1235,6 +1238,13 @@ fn find_ranks_only_what_the_user_may_run() {
     assert_eq!(total, names.len(), "the total counts only what may run");
     let text = find_text(&catalog, "enumeration");
     assert!(!text.contains("ghost") && !text.contains("showing"), "{text}");
+    // what was left out is counted, for discover to name: the ghosts and enum_delete, which the agent may not run
+    assert!(
+        text.ends_with(
+            "\n9 more matched but need a permission or are off: discover what=services text=\"enumeration\" says which."
+        ),
+        "{text}"
+    );
 }
 
 /// Phase 13.14 (plan 7.5): a service's lessons (the approved ones and the user's own) come with `describe_tools` and

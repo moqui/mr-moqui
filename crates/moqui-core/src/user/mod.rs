@@ -34,12 +34,13 @@ pub use setup::{initial_admin_allowed, initial_admin_local, log_initial_admin_se
 pub use system::as_system;
 pub(crate) use system::system_scope_allowed;
 
-pub use authz::{authorize, authorize_own, authorize_own_unrecorded, context_entered, group_permits, permitted_own};
+pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond};
 pub(crate) use authz::{
-    denied, entity_permitted, is_authz_entity, is_permitted, note_entity_write, AuthInfo, Permit, RegisteredAuthz,
-    StackAuthz,
+    denied, denied_by_record, entity_permitted, is_authz_entity, is_permitted, note_entity_write, AuthInfo, Permit,
+    RegisteredAuthz, StackAuthz,
 };
+pub use authz::{group_permits, permitted_own};
 #[cfg(test)]
 pub(crate) use factor::totp_code_now;
 pub use factor::{

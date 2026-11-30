@@ -171,27 +171,32 @@ fn menu_entry(
 /// Whether the user may view a screen: a screen that requires authentication needs a user and
 /// an authorization record. Without an execution context nothing is permitted.
 pub(in crate::screen) fn screen_permitted(def: &ScreenDef) -> bool {
+    screen_check(def).is_ok()
+}
+
+/// [`screen_permitted`], with the refusal: the push's error, or one of its own for a screen that wants a login and has
+/// no user, or no execution context.
+pub(in crate::screen) fn screen_check(def: &ScreenDef) -> Result<(), crate::context::Error> {
     let required = def.authentication == crate::screen::definition::Authentication::Required;
     if required && user::current_username().ok().flatten().is_none() {
-        return false;
+        return Err(crate::context::Error::of_kind(
+            crate::context::ErrorKind::AuthenticationRequired,
+            "the screen requires a login",
+        ));
     }
     ExecutionContext::with_current(|ec| {
-        match ec.push_checked(
+        ec.push_checked(
             "AT_XML_SCREEN",
             &def.location,
             "view",
             Authz::required_if(required),
             Tarpit::Skip,
             None,
-        ) {
-            Ok(()) => {
-                // A check, not an access: Java's isPermitted, which is not counted as a hit.
-                ec.untrack_hit();
-                let _ = ec.pop();
-                true
-            }
-            Err(_) => false,
-        }
+        )?;
+        // A check, not an access: Java's isPermitted, which is not counted as a hit.
+        ec.untrack_hit();
+        let _ = ec.pop();
+        Ok(())
     })
-    .unwrap_or(false)
+    .unwrap_or_else(|| Err(crate::context::Error::new("no execution context is entered")))
 }

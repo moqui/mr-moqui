@@ -46,10 +46,10 @@ impl Default for WriteUi {
     fn default() -> Self {
         let mut spec = ToolSpec::new(
             "write_ui",
-            "Show a generated view in the drawer: a chart, a dashboard, a batch confirm, several lists. Load skill openui-lang first; it has the language.",
+            "Show a generated view in the drawer: a chart, a dashboard, a batch confirm, several lists. Load skill openui-lang first.",
             object(&[
                 Property::optional("kind", "string", "openui"),
-                Property::optional("title", "string", "Title"),
+                Property::optional("title", "string", ""),
                 Property::optional("program", "string", "Whole program"),
                 Property::optional("patch", "string", "Changed statements only"),
                 Property::optional("run", "string", "Mutation to run; asks approval"),

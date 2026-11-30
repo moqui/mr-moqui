@@ -45,11 +45,8 @@ impl Default for Ask {
             Property::required("question", "string", ""),
             Property::optional("options", "array", "2 to 4 short answers, recommended first"),
             Property::optional("multi", "boolean", "More than one may be chosen"),
-            Property::optional(
-                "fields",
-                "array",
-                "A form instead: names or {name, label, type, required, options, search}",
-            ),
+            // the items' schema lists a field's keys
+            Property::optional("fields", "array", "A form instead of options"),
         ]);
         schema["properties"]["options"]["items"] = json!({"type": "string"});
         schema["properties"]["fields"]["items"] = json!({
@@ -67,7 +64,7 @@ impl Default for Ask {
             may_pause: true,
             ..ToolSpec::new(
                 "ask",
-                "Ask the user before you go on: 2 to 4 short options (they may also type an answer), or a few fields to fill. Your last action in the turn.",
+                "Ask the user before you go on: 2 to 4 short options (or a typed answer), or a few fields to fill. Your last action in the turn.",
                 schema,
                 Classification::Read,
             )

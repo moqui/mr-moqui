@@ -36,6 +36,7 @@ pub mod catalog;
 pub mod data;
 pub mod dates;
 pub mod delegate;
+pub mod discover;
 pub mod format;
 pub mod lazy;
 pub mod mcp_client;

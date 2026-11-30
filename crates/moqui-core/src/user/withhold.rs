@@ -442,6 +442,9 @@ pub struct ArtifactGroupRef {
     pub description: String,
     pub user_groups: Vec<String>,
     pub conditional: bool,
+    /// A matching member passes the grant to the artifacts under it (`inheritAuthz`): only such a group grants what is
+    /// below the artifact it names.
+    pub inherits: bool,
 }
 
 /// The artifact groups that would grant `action` on an artifact: those with a member of `artifact_type` whose name is
@@ -462,8 +465,8 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
             .eq("artifactTypeEnumId", Value::string(artifact_type))
             .use_cache(true)
             .list()?;
-        // each matching group, and whether a matching member of it has no filterMap
-        let mut candidates: BTreeMap<String, bool> = BTreeMap::new();
+        // each matching group: whether a matching member of it has no filterMap, and whether one inherits
+        let mut candidates: BTreeMap<String, (bool, bool)> = BTreeMap::new();
         for member in members.values() {
             let pattern = text(member, "artifactName");
             let matches = if text(member, "nameIsPattern") == "Y" {
@@ -476,12 +479,16 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
             };
             if matches {
                 let unconditional = text(member, "filterMap").is_empty();
-                let entry = candidates.entry(text(member, "artifactGroupId")).or_insert(false);
-                *entry |= unconditional;
+                let inherits = text(member, "inheritAuthz") == "Y";
+                let entry = candidates
+                    .entry(text(member, "artifactGroupId"))
+                    .or_insert((false, false));
+                entry.0 |= unconditional;
+                entry.1 |= inherits;
             }
         }
         let mut found = Vec::new();
-        for (artifact_group_id, member_unconditional) in candidates {
+        for (artifact_group_id, (member_unconditional, inherits)) in candidates {
             if artifact_group_id.is_empty() {
                 continue;
             }
@@ -522,6 +529,7 @@ pub fn granting_groups(artifact_type: &str, name: &str, action: &str) -> Result<
                 artifact_group_id,
                 user_groups: user_groups.into_iter().collect(),
                 conditional: !(member_unconditional && record_unconditional),
+                inherits,
             });
         }
         Ok(found)
