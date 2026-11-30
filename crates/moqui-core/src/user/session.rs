@@ -313,6 +313,9 @@ pub(crate) struct Memory {
     /// The stored (hashed) key of a key made for one service alone (`UserLoginKey.scope`) this context's user signed in
     /// with, for this request only, as `login_key_kind`: the one key such a request may end.
     scoped_key: Option<String>,
+    /// This context's user signed in by an app password, for this request only, as `login_key_kind`: a credential the
+    /// sealed permissions refuse ([`narrow_credential`], plans/Sealed-Secrets.md §3.6).
+    app_password: bool,
 }
 
 /// The identity of the bound web session under a request that runs as someone the session never holds: a shared
@@ -813,6 +816,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
+        session.app_password = false;
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });
@@ -1674,6 +1678,7 @@ pub fn set_user(user_id: &str, username: &str) {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
+        session.app_password = false;
         mark_column(session, Column::UserId);
     });
 }
@@ -1720,6 +1725,25 @@ pub fn login_key_kind() -> Option<super::login::LoginKeyKind> {
     with_session(|session| session.login_key_kind)
 }
 
+/// Note that this context's user just signed in by an app password.
+pub(crate) fn set_app_password_login(app_password: bool) {
+    with_session(|session| session.app_password = app_password);
+}
+
+/// Whether this context's user signed in, in this request, by a credential with a narrow scope (plans/Sealed-Secrets.md
+/// §3.6 "Credential scope"): an app password, an access token or a key made for one service. Such a sign-in is refused
+/// the sealed permissions ([`super::signin_core::sealed_permission_allowed`]); a device's key and a login key of a
+/// signed-in session are not narrow ([`super::signin_core::SCOPE_EXCEPTIONS`]).
+pub fn narrow_credential() -> bool {
+    with_session(|session| {
+        session.app_password
+            || matches!(
+                session.login_key_kind,
+                Some(super::login::LoginKeyKind::Token | super::login::LoginKeyKind::Scoped)
+            )
+    })
+}
+
 pub(crate) fn set_anonymous(anonymous: bool) {
     with_session(|session| session.anonymous = anonymous);
 }
@@ -1752,6 +1776,7 @@ pub fn clear_login() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
+        session.app_password = false;
         mark_column(session, Column::UserId);
     });
 }
@@ -1854,6 +1879,7 @@ pub(crate) fn release_scoped_hold() {
             session.login_key_kind = None;
             session.login_key_id = None;
             session.scoped_key = None;
+            session.app_password = false;
             if let Some(kept) = hold.kept {
                 session.csrf_token = kept.csrf_token;
                 session.locale = kept.locale;
@@ -2286,6 +2312,7 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
+        session.app_password = false;
         project_known(session);
         session.bound_id = Some(id.to_string());
         session.factory = Some(Arc::clone(factory));
@@ -2759,6 +2786,7 @@ fn clear_bind() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
+        session.app_password = false;
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });

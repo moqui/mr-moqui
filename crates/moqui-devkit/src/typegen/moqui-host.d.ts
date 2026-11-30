@@ -934,9 +934,9 @@ interface MoquiUserFacade {
     checkCountedCode(userId: string | null, code: string | null): string | null;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
     countFailedLogin(userId: string): void;
-    /** Whether the account of username may sign in now, read as the sign-in gate reads it (not disabled for good, not in a lock window, not past its end date, not a display account, no password change owed); changes nothing. For a protocol that checks its own credential. */
+    /** Whether the account of username may sign in now, read as the sign-in core reads it for a credential that is not the password (not disabled for good, not past its end date, not a display account, no password change owed; a lock window of the password does not stop it); changes nothing. For a protocol that checks its own credential. */
     accountMaySignIn(username: string): boolean;
-    /** Whether the account of username is open now: not disabled for good, not in a lock window, not past its end date; changes nothing. For a device with its own credential (a SIP phone), which a pending password change, an expired password or a display account does not stop. */
+    /** Whether the account of username is open now: not disabled for good, not past its end date (a lock window of the password does not stop it); changes nothing. For a device with its own credential (a SIP phone), which a pending password change, an expired password or a display account does not stop. */
     accountOpen(username: string): boolean;
     /** The username's canonical form (Unicode NFKC, trimmed, case folded): the form every sign-in finds the account by, and that no two accounts share (UserAccount.canonicalUsername). */
     canonicalUsername(username: string): string;

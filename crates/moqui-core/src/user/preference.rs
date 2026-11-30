@@ -209,6 +209,13 @@ pub fn has_permission(user_permission_id: &str) -> Result<bool, Error> {
     let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
+    // a request signed in by an app password, an access token or a key made for one service holds no sealed permission
+    // (plans/Sealed-Secrets.md §3.6 "Credential scope"): a stolen one acts only within its scope
+    if !super::signin_core::sealed_permission_allowed(user_permission_id)
+        && crate::service::sealed_permissions().contains(user_permission_id)
+    {
+        return Ok(false);
+    }
     user_has_permission(&user_id, user_permission_id)
 }
 

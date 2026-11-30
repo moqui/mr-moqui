@@ -619,18 +619,19 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
 /// ([`crate::user::count_failed_login`]).
-/// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in gate reads it (not
-/// disabled for good, not in a lock window, not past its end date, not a display account, no password change owed),
-/// changing nothing ([`crate::user::account_may_sign_in`]); for a protocol that checks its own credential (XMPP, SIP)
-/// and must read the lock and the end date the core's way (Sealed-Secrets §3.6).
+/// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in core reads it for a
+/// credential that is not the password (not disabled for good, not past its end date, not a display account, no
+/// password change owed; a lock window of the password does not stop it), changing nothing
+/// ([`crate::user::account_may_sign_in`]); for a protocol that checks its own credential (XMPP) and must read the
+/// disable and the end date the core's way (Sealed-Secrets §3.6).
 fn account_may_sign_in(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::account_may_sign_in(call.text_or_empty(0).trim())
         .map(Ret::from)
         .map_err(|err| user_error(&err))
 }
 
-/// `ec.user.accountOpen(username)`: whether the account is open now (not disabled for good, not in a lock window, not
-/// past its end date), changing nothing ([`crate::user::account_open`]); for a device that signs in with its own
+/// `ec.user.accountOpen(username)`: whether the account is open now (not disabled for good, not past its end date; a
+/// lock window of the password does not stop it), changing nothing ([`crate::user::account_open`]); for a device that signs in with its own
 /// credential (a SIP phone), which a pending password change or a display account do not stop.
 fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::account_open(call.text_or_empty(0).trim())

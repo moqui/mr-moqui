@@ -165,8 +165,8 @@ feature("a session ends when its account passes its terminate date", {
         const after = as(null, "check#Credential", check)
         const account = as(null, "get#Account", {username: username(C)})
         terminate(null)
-        // Sealed-Secrets §3.6: a lock window is read as the sign-in gate reads it (disabledDateTime plus disable-minutes),
-        // not as over the moment disabledDateTime passed
+        // Sealed-Secrets §3.6: a lock window stops guesses of the account's password, not its app passwords; an account
+        // disabled for good is refused
         const lock = (fields) => sys(() => {
             const row = ec.entity.find("moqui.security.UserAccount").condition("userId", C).one()
             row.setFields(fields, true, null, null)
@@ -175,16 +175,21 @@ feature("a session ends when its account passes its terminate date", {
         lock({disabled: "Y", disabledDateTime: new Date(Date.now() - 1000)})
         const locked = as(null, "get#Account", {username: username(C)})
         const lockedCheck = as(null, "check#Credential", check)
+        lock({disabledDateTime: null})
+        const disabled = as(null, "get#Account", {username: username(C)})
+        const disabledCheck = as(null, "check#Credential", check)
         lock({disabled: "N", disabledDateTime: null})
-        return {appPasswordId, before, after, account, locked, lockedCheck, open: as(null, "get#Account", {username: username(C)})}
+        return {appPasswordId, before, after, account, locked, lockedCheck, disabled, disabledCheck, open: as(null, "get#Account", {username: username(C)})}
     },
-    then({appPasswordId, before, after, account, locked, lockedCheck, open}) {
+    then({appPasswordId, before, after, account, locked, lockedCheck, disabled, disabledCheck, open}) {
         !!appPasswordId
         before.valid == true
         after.valid == false
         account.canLogin == false
-        locked.canLogin == false
-        lockedCheck.valid == false
+        locked.canLogin == true
+        lockedCheck.valid == true
+        disabled.canLogin == false
+        disabledCheck.valid == false
         open.canLogin == true
     }
 })
