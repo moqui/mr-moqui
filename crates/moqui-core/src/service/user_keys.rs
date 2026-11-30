@@ -493,8 +493,8 @@ fn scram_fields(facade: &EntityFacade, user_id: &str, password: &str, row: &mut 
 }
 
 /// `org.moqui.chat.XmppServices.get#ScramCredentials` (internal): the salt, iteration count and verifiers of a user's
-/// active app passwords that have them, for SCRAM sign-in; nothing for an unknown user, a disabled one, or one with
-/// no such password.
+/// active app passwords that have them, for SCRAM sign-in; nothing for an unknown user, one the sign-in gate stops
+/// ([`crate::user::account_may_sign_in`]), or one with no such password.
 fn get_scram_credentials(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -510,7 +510,8 @@ fn get_scram_credentials(
     else {
         return Ok(BTreeMap::new());
     };
-    if account.get("disabled").map(to_plain_string).as_deref() == Some("Y") {
+    // the lock, a disable for good and the end date as the sign-in gate reads them (Sealed-Secrets §3.6)
+    if !crate::user::account_may_sign_in(&username).map_err(|err| LibError::new(err.message()))? {
         return Ok(BTreeMap::new());
     }
     let user_id = account.get("userId").map(to_plain_string).unwrap_or_default();

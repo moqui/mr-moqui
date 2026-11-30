@@ -48,6 +48,7 @@ impl Keeper {
             tracing::warn!("The recovery bundle of a dev seal holds the root key in the clear");
         }
         // a member's own edge key stays with that member: a member restored from this bundle makes its own (S4)
+        let keyring_id = seal.keyring.as_ref().map(|keyring| keyring.id.clone());
         let mut seal = seal.clone();
         seal.bootstrap.remove(super::secrets::EDGE_MEMBER_KEY);
         let seal: Value =
@@ -58,8 +59,8 @@ impl Keeper {
             "created": jiff::Timestamp::now().to_string(),
             "seal": seal,
             "database": self.conf().database_identity,
-            // the keyring's id once S1 builds it (plans/Sealed-Secrets.md §3.1)
-            "keyring_id": Value::Null,
+            // names the keyring whose rows the database holds (plans/Sealed-Secrets.md §3.1)
+            "keyring_id": keyring_id,
         });
         serde_json::to_string_pretty(&bundle).map_err(|err| Error::new(format!("the bundle does not serialize: {err}")))
     }

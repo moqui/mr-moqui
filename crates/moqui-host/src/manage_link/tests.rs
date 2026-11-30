@@ -74,6 +74,10 @@ impl Managed for Fake {
         self.ran.fetch_add(1, Ordering::SeqCst);
         Ok("bundle".to_string())
     }
+    fn surface_report(&self) -> Result<String, String> {
+        self.ran.fetch_add(1, Ordering::SeqCst);
+        Ok(r#"{"package":"lite"}"#.to_string())
+    }
     fn store_bundle(&self, _values: &Values) -> Result<(), String> {
         Ok(())
     }
@@ -184,9 +188,9 @@ fn a_command_not_on_the_list_is_refused_on_the_instance() {
     assert_eq!(fake.ran.load(Ordering::SeqCst), 0);
     // no command name outside the list parses either, so a service cannot name an arbitrary one
     assert_eq!(CommandKind::parse("run-service"), None);
-    // the surface report is a slot until S12
+    // the surface report is the role report (S12), unsealed only
     let reply = run(&fake, &link, command(Body::SurfaceReport(Default::default())));
-    assert!(!reply.ok && reply.error.contains("not built"), "{reply:?}");
+    assert!(reply.ok && reply.text.contains("\"package\""), "{reply:?}");
 }
 
 #[test]

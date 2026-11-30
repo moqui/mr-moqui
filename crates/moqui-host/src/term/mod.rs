@@ -294,7 +294,8 @@ pub(crate) struct Start {
     pub size: watch::Receiver<(u16, u16)>,
     /// For the log: what and from where, such as `SSH apps from 127.0.0.1:50122`.
     pub label: String,
-    /// The client's address, which a login in the dialog checks `ipAllowed` against; empty checks nothing.
+    /// The client's address, which a login in the dialog checks `ipAllowed` against; with none, an account held to one is
+    /// refused.
     pub client_ip: String,
     /// The session's place in [`Sessions`].
     pub admission: Admission,

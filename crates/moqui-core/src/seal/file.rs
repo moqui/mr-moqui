@@ -60,6 +60,25 @@ pub struct SealFile {
     /// The data key of `SecretValue` rows, wrapped by the root key (S4 uses it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_value_key: Option<SealedValue>,
+    /// The keyring's part of the seal (S1, `super::keyring`): its id, the key its rows are wrapped under, and the
+    /// newest generation of each purpose's data key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring: Option<KeyringSeal>,
+}
+
+/// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are
+/// `moqui.security.SecretKeyring` rows in the database, each wrapped under `key` with its purpose, state and generation
+/// as associated data; `generations` is the newest generation of each purpose, so a row dropped from the database, or
+/// put back to an earlier one, is seen.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeyringSeal {
+    /// Names the keyring, so a recovery bundle and a database are matched.
+    pub id: String,
+    /// The key the keyring rows are wrapped under, wrapped by the root key.
+    pub key: SealedValue,
+    /// The newest generation of each purpose's data key, by purpose.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub generations: BTreeMap<String, u64>,
 }
 
 impl std::fmt::Debug for SealFile {

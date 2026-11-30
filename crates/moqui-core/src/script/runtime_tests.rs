@@ -644,6 +644,23 @@ fn a_script_reads_no_secret_property() -> Result<(), Error> {
     Ok(())
 }
 
+/// Sealed-Secrets §3.6: `System.secretEquals` compares two texts in constant time; false when either is null or empty,
+/// so a script that checks a secret it holds (a SIP digest response) needs no `===` on it.
+#[test]
+fn a_script_compares_a_secret_with_secret_equals() -> Result<(), Error> {
+    clear_context_stack();
+    let seen = eval_value(
+        "[System.secretEquals('abc123', 'abc123'), !System.secretEquals('abc123', 'abc124'), \
+         !System.secretEquals('abc', 'abc123'), !System.secretEquals('', ''), !System.secretEquals(null, 'x'), \
+         !System.secretEquals('x', undefined)].map(String).join()",
+    );
+    assert_eq!(
+        moqui_lib::object::to_plain_string(&seen?),
+        "true,true,true,true,true,true"
+    );
+    Ok(())
+}
+
 /// S4: a name the seal's store keeps (a SecretValue an operator put) is a secret to `System.getProperty`, even when a
 /// process property of that name is set.
 #[test]

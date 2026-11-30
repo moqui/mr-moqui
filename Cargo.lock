@@ -4882,6 +4882,7 @@ dependencies = [
  "md-5",
  "moqui-db",
  "moqui-lib",
+ "moqui-vault",
  "pbkdf2 0.13.0",
  "serde",
  "serde_json",

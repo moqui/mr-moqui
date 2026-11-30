@@ -232,13 +232,14 @@ struct RecConn {
 impl DbConnection for RecConn {
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         let mut tape = self.tape.lock().unwrap_or_else(|err| err.into_inner());
+        // the first row's (H1's) stored password: a v2 value is bound to its row, so another row's does not open as H1's
         if let Some(stored) = params.iter().find_map(|value| {
             value
                 .as_str()
-                .filter(|text| text.starts_with(':') && *text != "TestEntityFieldValue")
+                .filter(|text| text.starts_with("v2:"))
                 .map(str::to_string)
         }) {
-            tape.password = Some(stored);
+            tape.password.get_or_insert(stored);
         }
         if tape.fail.as_deref().is_some_and(|fail| sql.contains(fail)) {
             return Err(Error::new(format!("refused: {sql}")));
@@ -434,15 +435,16 @@ fn locale_defaults_to_en_and_crypt_stays_unset() {
     assert!(alts.is_empty());
 }
 
-/// An empty `crypt-pass` leaves field encryption off with no error, so `encrypt="true"` fields are then written as
-/// plaintext. Startup fills `entity-facade@crypt-pass` when it is the `CHANGEME` default, not when it is set empty.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
+/// An empty `crypt-pass` is refused while an entity has an `encrypt="true"` field, naming the field, so those fields
+/// are never written as plaintext (plans/Sealed-Secrets.md S9). Startup fills `entity-facade@crypt-pass` when it is
+/// the `CHANGEME` default, not when it is set empty.
 #[test]
-fn known_gap_an_empty_crypt_pass_turns_field_encryption_off() {
+fn an_empty_crypt_pass_is_refused_while_an_entity_has_an_encrypted_field() {
     let facade = open_fake();
     let empty = MNode::parse_text("conf", r#"<entity-facade crypt-pass=""/>"#).unwrap();
-    facade.crypt_from_conf(&empty).unwrap();
+    let refused = facade.crypt_from_conf(&empty).unwrap_err().to_string();
+    assert!(refused.contains("crypt-pass is empty"), "{refused}");
+    assert!(refused.contains("encrypt=\"true\""), "{refused}");
     assert!(facade.crypt().is_none());
     let set = MNode::parse_text(
         "conf",
@@ -473,6 +475,43 @@ fn a_decrypt_alt_takes_the_facade_pass_or_the_old_one() {
     assert_eq!(primary.pass, "current");
     let passes: Vec<&str> = alts.iter().map(|alt| alt.pass.as_str()).collect();
     assert_eq!(passes, ["current", "before", "own"]);
+}
+
+/// A `decrypt-alt` still at the public `CHANGEME` sentinel is left out (plans/Sealed-Secrets.md S1), so a value a writer
+/// of the database sealed under that public pass reads as the failed placeholder, not as valid (was
+/// `known_gap_a_value_sealed_under_the_public_default_pass_is_read_as_valid`). One whose pass is the crypt pass itself,
+/// as a development install's default, is kept.
+#[test]
+fn a_decrypt_alt_at_the_public_sentinel_is_left_out() {
+    let facade = open_fake();
+    let conf = MNode::parse_text(
+        "conf",
+        r#"<entity-facade crypt-pass="generated-pass" crypt-pass-old="MoquiDefaultPassword:CHANGEME" crypt-salt="20201202" crypt-iter="10">
+            <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES"/>
+            <decrypt-alt crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128" old="true"/>
+        </entity-facade>"#,
+    )
+    .unwrap();
+    facade.crypt_from_conf(&conf).unwrap();
+    let (primary, alts) = facade.crypt().unwrap();
+    let passes: Vec<&str> = alts.iter().map(|alt| alt.pass.as_str()).collect();
+    assert_eq!(passes, ["generated-pass"]);
+    let public = CryptConfig {
+        pass: "MoquiDefaultPassword:CHANGEME".to_string(),
+        ..primary.clone()
+    };
+    let planted = crate::entity::crypto::encrypt("attacker-chosen", &public).unwrap();
+    assert!(crate::entity::crypto::decrypt_with_alts(&planted, &primary, &alts).is_err());
+
+    let development = MNode::parse_text(
+        "conf",
+        r#"<entity-facade crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME" crypt-salt="20201202" crypt-iter="10">
+            <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES" old="true"/>
+        </entity-facade>"#,
+    )
+    .unwrap();
+    facade.crypt_from_conf(&development).unwrap();
+    assert_eq!(facade.crypt().unwrap().1.len(), 1);
 }
 
 #[test]
@@ -520,8 +559,8 @@ fn try_insert_seals_the_password_before_sql() {
         .collect();
     assert_eq!(upserts.len(), 2, "{:?}", recorded.sql);
     let stored = recorded.password.clone().unwrap_or_default();
-    assert!(stored.starts_with(':'), "{stored}");
-    assert_ne!(stored, "TestEntityFieldValue");
+    assert!(stored.starts_with("v2:"), "{stored}");
+    assert!(!stored.contains("TestEntityFieldValue"), "{stored}");
     drop(recorded);
     let found = facade
         .find("moqui.database.DatabaseConnection")

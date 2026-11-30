@@ -134,9 +134,10 @@ pub(crate) async fn upgrade(
     };
     let factory = Arc::clone(&state.factory);
     let lookup_id = session_id.clone();
+    let client = site.client_text();
     let loaded = tokio::task::spawn_blocking(move || -> Result<Option<(String, String)>, CoreError> {
         let user_id = match key {
-            Some(key) => crate::notws::key_user(Arc::clone(&factory), key)?.0,
+            Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?.0,
             None => session_user(Arc::clone(&factory), lookup_id)?,
         };
         let Some(user_id) = user_id else {

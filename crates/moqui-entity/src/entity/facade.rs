@@ -28,7 +28,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use moqui_lib::sync::{lock, read, write};
 
-use super::crypto::CryptConfig;
+use super::crypto::{pass_field_key, CryptConfig, FieldKeys};
 use super::find::EntityFind;
 use super::load_feed::EcaIndex;
 use super::query_rest;
@@ -194,6 +194,11 @@ pub(crate) struct Inner {
     pub(crate) db_ready: AtomicBool,
     locale: RwLock<String>,
     crypt: RwLock<Option<(CryptConfig, Vec<CryptConfig>)>>,
+    /// Where the field data keys come from when a keyring holds them ([`FieldKeySource`]); none gives the keys of the
+    /// crypt pass.
+    field_key_source: RwLock<Option<Arc<dyn FieldKeySource>>>,
+    /// The field data keys loaded, until the crypt pass or the source changes or the source says they are gone.
+    field_keys: RwLock<Option<Arc<FieldKeys>>>,
     /// `entity-facade` `crypt-read-plain`: stored text of an encrypted field that is not ciphertext reads as its value.
     crypt_read_plain: AtomicBool,
     sim_tx: RwLock<Option<TransactionManager>>,
@@ -373,6 +378,8 @@ impl EntityFacade {
                 db_ready: AtomicBool::new(false),
                 locale: RwLock::new("en".to_string()),
                 crypt: RwLock::new(None),
+                field_key_source: RwLock::new(None),
+                field_keys: RwLock::new(None),
                 crypt_read_plain: AtomicBool::new(false),
                 sim_starter: Mutex::new(None),
                 sim_tx: RwLock::new(None),
@@ -535,13 +542,87 @@ impl EntityFacade {
     pub fn set_crypt(&self, primary: CryptConfig, alts: Vec<CryptConfig>) {
         let mut slot = write(&self.inner.crypt);
         *slot = Some((primary, alts));
+        drop(slot);
+        self.clear_field_keys();
+    }
+
+    /// Take the field data keys from `source` (a keyring under the seal, plans/Sealed-Secrets.md §3.1) from now on.
+    pub fn set_field_key_source(&self, source: Arc<dyn FieldKeySource>) {
+        *write(&self.inner.field_key_source) = Some(source);
+        self.clear_field_keys();
+    }
+
+    /// Whether a key source is set ([`Self::set_field_key_source`]).
+    pub fn has_field_key_source(&self) -> bool {
+        read(&self.inner.field_key_source).is_some()
+    }
+
+    /// Drop the field data keys loaded, so the next encrypt or decrypt loads them again (a seal, a rotation).
+    pub fn clear_field_keys(&self) {
+        *write(&self.inner.field_keys) = None;
+    }
+
+    /// The field data keys: the key source's when one is set and gives keys, else the crypt pass's, with each
+    /// alternate's pass as a version that only decrypts. `None` when no crypt pass is set and no source gives keys,
+    /// which leaves field encryption off.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot give its keys (sealed, a keyring row that does not open), or the crypt pass was refused.
+    pub fn field_keys(&self) -> Result<Option<Arc<FieldKeys>>, Error> {
+        let source = read(&self.inner.field_key_source).clone();
+        let held = read(&self.inner.field_keys).clone();
+        if let Some(held) = held {
+            match &source {
+                Some(source) if !source.still_held() => self.clear_field_keys(),
+                _ => return Ok(Some(held)),
+            }
+        }
+        let pass_keys = self.pass_field_keys()?;
+        let loaded = match source {
+            Some(source) => match source.field_keys(self, &pass_keys)? {
+                Some(keys) => Some(keys),
+                None => keys_of(pass_keys)?,
+            },
+            None => keys_of(pass_keys)?,
+        };
+        let Some(keys) = loaded else {
+            return Ok(None);
+        };
+        let keys = Arc::new(keys);
+        *write(&self.inner.field_keys) = Some(Arc::clone(&keys));
+        Ok(Some(keys))
+    }
+
+    /// The field data key of the crypt pass and of each alternate's pass, the crypt pass first; none with no crypt pass.
+    /// A refused crypt pass is an error.
+    fn pass_field_keys(&self) -> Result<Vec<(String, moqui_vault::keys::Key32)>, Error> {
+        let Some((primary, alts)) = self.crypt() else {
+            return Ok(Vec::new());
+        };
+        let mut out = vec![pass_field_key(&primary.pass)?];
+        for alt in &alts {
+            if let Ok(key) = pass_field_key(&alt.pass) {
+                if !out.iter().any(|(id, _)| *id == key.0) {
+                    out.push(key);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Install the cipher from `entity-facade` and its `decrypt-alt` children, and `crypt-read-plain`. A `decrypt-alt`
     /// with no `crypt-pass` takes the `entity-facade`'s, and one with `old="true"` its `crypt-pass-old`
     /// (plans/archive/Conf-Paths.md §6.6); one whose pass is empty is left out.
     ///
-    /// Attributes expand through [`moqui_lib::env`]. An empty `crypt-pass` leaves encryption off.
+    /// Attributes expand through [`moqui_lib::env`]. An empty `crypt-pass` is refused while an entity has an
+    /// `encrypt="true"` field, since those fields would be stored as plaintext (plans/Sealed-Secrets.md S9); with no
+    /// such field it leaves encryption off.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the first encrypted field when `crypt-pass` is empty, and when a cipher's settings
+    /// cannot be read.
     pub fn crypt_from_conf(&self, conf: &MNode) -> Result<(), Error> {
         let facade = if conf.has_name("entity-facade") {
             conf.clone()
@@ -553,7 +634,13 @@ impl EntityFacade {
         self.set_crypt_read_plain(read_plain.trim() == "true");
         let pass = facade.attribute("crypt-pass").unwrap_or_default();
         if pass.is_empty() {
-            return Ok(());
+            return match self.first_encrypted_field() {
+                Some(field) => Err(Error::new(format!(
+                    "entity-facade@crypt-pass is empty while {field} has encrypt=\"true\": its values would be stored \
+                     as plaintext; leave crypt-pass at CHANGEME for a generated pass, or set one"
+                ))),
+                None => Ok(()),
+            };
         }
         let old_pass = facade.attribute("crypt-pass-old").unwrap_or_default();
         let primary = crypt_config_from(&facade, pass.clone())?;
@@ -567,10 +654,34 @@ impl EntityFacade {
             if alt_pass.is_empty() {
                 continue;
             }
+            // An alternate still at the public sentinel decrypts nothing a real install wrote, and would read as valid a
+            // value a writer of the database sealed under that public pass (plans/Sealed-Secrets.md S1); one that is the
+            // crypt pass itself (a development install's) is kept.
+            if alt_pass.ends_with("CHANGEME") && alt_pass != pass {
+                tracing::debug!("decrypt-alt left out: its pass is the public CHANGEME sentinel");
+                continue;
+            }
             alts.push(crypt_config_from(&child, alt_pass)?);
         }
         self.set_crypt(primary, alts);
         Ok(())
+    }
+
+    /// `entity.field` of the first `encrypt="true"` field of an entity (not a view) in the model, if any.
+    fn first_encrypted_field(&self) -> Option<String> {
+        self.with_model(|model| {
+            model
+                .entities()
+                .iter()
+                .filter(|entity| !entity.is_view)
+                .find_map(|entity| {
+                    entity
+                        .fields
+                        .iter()
+                        .find(|field| field.encrypt)
+                        .map(|field| format!("{}.{}", entity.full_name, field.name))
+                })
+        })
     }
 
     pub fn crypt(&self) -> Option<(CryptConfig, Vec<CryptConfig>)> {
@@ -1013,6 +1124,38 @@ fn load_entity_files(
         }
     }
     files
+}
+
+/// Where an entity facade takes its field data keys from when a keyring holds them (plans/Sealed-Secrets.md §3.1): the
+/// framework's seal sets one ([`EntityFacade::set_field_key_source`]).
+pub trait FieldKeySource: Send + Sync {
+    /// The field data keys, given the keys of the crypt pass and its alternates (`pass_keys`, the crypt pass first) to
+    /// keep as versions that only decrypt. `None` leaves the facade on the crypt pass's keys (no keyring here).
+    ///
+    /// # Errors
+    ///
+    /// The keyring cannot be read or opened (sealed, a row that does not open).
+    fn field_keys(
+        &self,
+        facade: &EntityFacade,
+        pass_keys: &[(String, moqui_vault::keys::Key32)],
+    ) -> Result<Option<FieldKeys>, Error>;
+
+    /// Whether keys this source gave are still to be used: false once the server is sealed.
+    fn still_held(&self) -> bool;
+}
+
+/// The crypt pass's keys as field keys, the first the one written under; none when there are none.
+fn keys_of(pass_keys: Vec<(String, moqui_vault::keys::Key32)>) -> Result<Option<FieldKeys>, Error> {
+    let mut iter = pass_keys.into_iter();
+    let Some((id, key)) = iter.next() else {
+        return Ok(None);
+    };
+    let mut keys = FieldKeys::new(id, key)?;
+    for (id, key) in iter {
+        keys.add_decrypt_only(id, key)?;
+    }
+    Ok(Some(keys))
 }
 
 fn crypt_config_from(node: &MNode, pass: String) -> Result<CryptConfig, Error> {

@@ -5,7 +5,8 @@
     https://github.com/moqui/moqui-framework/blob/master/framework/src/main/resources/MoquiDefaultConf.xml -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
 
-    <!-- for load test turn off tarpit -->
+    <!-- for load test turn off tarpit: a production instance refuses to start so (plans/Sealed-Secrets.md 3.8), so
+        run it with moqui_conf__instance__purpose=test; a moqui test or test-client server is a test run and takes it -->
     <artifact-execution-facade>
         <artifact-execution type="AT_XML_SCREEN" tarpit-enabled="false"/>
         <artifact-execution type="AT_XML_SCREEN_TRANS" tarpit-enabled="false"/>

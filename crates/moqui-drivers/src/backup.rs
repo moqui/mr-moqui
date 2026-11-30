@@ -575,8 +575,10 @@ fn read_sidecar(dir: &Path) -> (String, Option<String>) {
 }
 
 fn backup_directory(request: &BackupRequest, runtime: &Path, targets: &[ToolTarget]) -> Result<PathBuf, Error> {
+    // a relative directory (a job's name under db/backup, a relative conf value) is under the runtime directory
     let raw = match &request.backup_dir {
-        Some(path) => path.clone(),
+        Some(path) if path.is_absolute() => path.clone(),
+        Some(path) => runtime.join(path),
         None => runtime.join("db").join("backup"),
     };
     let resolved = resolve_path(&raw)?;

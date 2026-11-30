@@ -21,6 +21,21 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <script><![CDATA[
                 const edw = ec.entity.makeDataWriter()
+                // the place on the server a file or directory output writes: a name under runtime/export, never a path of
+                // its own (plans/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
+                const exportPlace = (name) => {
+                    const text = String(name || '').trim()
+                    const plain = text !== '' && !text.startsWith('/') && !text.includes('\\') && !text.includes('\0') &&
+                        text.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+                    if (!plain) {
+                        ec.message.addError(ec.l10n.localize('The path is a name under runtime/export, such as monthly/orders.xml, not a path of its own'))
+                        return null
+                    }
+                    const marker = ec.resource.getLocationReference('runtime://export/' + text + '.dir-marker')
+                    marker.putText('')
+                    marker.delete()
+                    return ec.factory.getRuntimePath() + '/export/' + text
+                }
 
                 // handle entityNames
                 if (!context.entityNames) {
@@ -69,10 +84,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if(fileType == 'CSV') edw.tableColumnNames(useTableColumnNames == 'Yes' ? true : false)
 
                 noResponse = false
-                if (context.output == "file") {
-                    edw.file(path)
-                } else if (context.output == "dir") {
-                    edw.directory(path)
+                if (context.output == "file" || context.output == "dir") {
+                    const place = exportPlace(path)
+                    if (place == null) return
+                    if (context.output == "file") edw.file(place)
+                    else edw.directory(place)
                 } else if (context.output == "browser") {
                     // The data writer has no writer(Writer): it answers the text, which is sent as a download
                     const stamp = ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd_HHmm')
@@ -148,16 +164,34 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
+            // the place on the server a file or directory output writes: a name under runtime/export, never a path of
+            // its own (plans/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
+            const exportPlace = (name) => {
+                const text = String(name || '').trim()
+                const plain = text !== '' && !text.startsWith('/') && !text.includes('\\') && !text.includes('\0') &&
+                    text.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+                if (!plain) {
+                    ec.message.addError(ec.l10n.localize('The path is a name under runtime/export, such as monthly/orders.xml, not a path of its own'))
+                    return null
+                }
+                const marker = ec.resource.getLocationReference('runtime://export/' + text + '.dir-marker')
+                marker.putText('')
+                marker.delete()
+                return ec.factory.getRuntimePath() + '/export/' + text
+            }
+
             fromUpdateStamp = fromUpdateStamp ? ec.l10n.parseTimestamp(fromUpdateStamp, null) : null
             thruUpdateStamp = thruUpdateStamp ? ec.l10n.parseTimestamp(thruUpdateStamp, null) : null
 
             const dataDocumentIdList = (typeof dataDocumentIds === 'string') ? [dataDocumentIds] : dataDocumentIds
             noResponse = false
+            const place = (context.output == "file" || context.output == "dir") ? exportPlace(path) : null
+            if ((context.output == "file" || context.output == "dir") && place == null) return
             if (context.output == "file") {
-                edd.writeDocumentsToFile(String(path), dataDocumentIdList, null,
+                edd.writeDocumentsToFile(place, dataDocumentIdList, null,
                         fromUpdateStamp, thruUpdateStamp, prettyPrint)
             } else if (context.output == "dir") {
-                edd.writeDocumentsToDirectory(String(path), dataDocumentIdList, null,
+                edd.writeDocumentsToDirectory(place, dataDocumentIdList, null,
                         fromUpdateStamp, thruUpdateStamp, prettyPrint)
             } else {
                 const response = ec.web.response
@@ -208,7 +242,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="browser" text="Out to Browser"/>
                     </radio></default-field>
                 </field>
-                <field name="path"><default-field><text-line size="80"/></default-field></field>
+                <field name="path"><default-field title="Name under runtime/export"><text-line size="80"/></default-field></field>
 
                 <field name="submitButton"><default-field title="Export"><submit/></default-field></field>
             </form-single>
@@ -230,7 +264,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 <field name="prettyPrint"><default-field title=""><check><option key="true" text="Pretty Print JSON?"/></check></default-field></field>
 
-                <field name="path"><default-field><text-line size="80"/></default-field></field>
+                <field name="path"><default-field title="Name under runtime/export"><text-line size="80"/></default-field></field>
                 <field name="output">
                     <default-field><radio no-current-selected-key="file">
                         <option key="file" text="Single File"/>

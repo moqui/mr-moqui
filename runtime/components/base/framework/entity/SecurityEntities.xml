@@ -1131,4 +1131,21 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sealedValue" type="text-very-long"/>
     </entity>
 
+    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never">
+        <description>A data key of this server's keyring (plans/Sealed-Secrets.md §3.1, S1): one version of one
+            purpose's key, such as "field" for the encrypted entity fields. The key is wrapped with AES-256-GCM under the
+            keyring key, which seal.json keeps wrapped by the root key, with the key id, purpose, state and generation as
+            associated data: a row whose state or purpose a writer of the database changes does not open, and seal.json
+            names the newest generation of each purpose, so a row dropped or put back is seen. A state is active (new
+            values are written under it), decrypt-only (until the rewrap moves every value off it) or retired. Opened only
+            by the server's own code (moqui_core::seal::keyring); a find gives ciphertext.</description>
+        <field name="keyId" type="id" is-pk="true"/>
+        <field name="purpose" type="id"/>
+        <field name="generation" type="number-integer"/>
+        <field name="state" type="id"/>
+        <field name="wrappedKey" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="retiredDate" type="date-time"/>
+    </entity>
+
 </entities>

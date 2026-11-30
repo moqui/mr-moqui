@@ -163,8 +163,14 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        // `surface` is plans/Sealed-Secrets.md S12's name for the list of what the server opens
-        ["listeners" | "surface"] => {
+        ["surface"] => {
+            let answer = call(&socket, json!({"command": "surface"}))?;
+            for line in surface_lines(&answer["surface"]) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        ["listeners"] => {
             let answer = call(&socket, json!({"command": "listeners"}))?;
             for line in listener_lines(&answer["listeners"]) {
                 println!("{line}");
@@ -283,6 +289,87 @@ fn listener_lines(rows: &Value) -> Vec<String> {
         for service in row["subServiceList"].as_array().into_iter().flatten() {
             lines.push(service_line(service));
         }
+    }
+    lines
+}
+
+/// The role report as `moqui operator surface` prints it (plans/Sealed-Secrets.md §3.9 item 6): the build's package
+/// and features and what it leaves out, the listeners as `listeners` prints them, the integrations, the key files on
+/// disk, the secrets `runtime/.env` sets (names only) and the accounts in privileged groups, each section saying
+/// "none" when empty, then any part that could not be read.
+fn surface_lines(report: &Value) -> Vec<String> {
+    let names = |field: &str| -> Vec<String> {
+        report[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text_of)
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    let joined = |items: Vec<String>| {
+        if items.is_empty() {
+            "none".to_string()
+        } else {
+            items.join(", ")
+        }
+    };
+    let mut lines = vec![
+        format!("Build: {}", text_of(&report["package"])),
+        format!("Features: {}", joined(names("features"))),
+        format!("Not built: {}", joined(names("notBuilt"))),
+        String::new(),
+        "Listeners:".to_string(),
+    ];
+    lines.extend(
+        listener_lines(&report["listeners"])
+            .into_iter()
+            .map(|line| format!("  {line}")),
+    );
+    let mut section = |title: &str, rows: Vec<String>| {
+        lines.push(String::new());
+        lines.push(format!("{title}:"));
+        if rows.is_empty() {
+            lines.push("  none".to_string());
+        }
+        lines.extend(rows.into_iter().map(|row| format!("  {row}")));
+    };
+    let rows = |field: &str, line: &dyn Fn(&Value) -> String| -> Vec<String> {
+        report[field].as_array().into_iter().flatten().map(line).collect()
+    };
+    section(
+        "Integrations",
+        rows("integrations", &|row| {
+            format!(
+                "{:<20} {:<8} {}",
+                text_of(&row["name"]),
+                text_of(&row["state"]),
+                text_of(&row["detail"])
+            )
+            .trim_end()
+            .to_string()
+        }),
+    );
+    section(
+        "Key files on disk (a secret belongs in the seal's store: moqui operator secret put)",
+        rows("keyFiles", &|row| {
+            format!("{}  {}", text_of(&row["path"]), text_of(&row["what"]))
+        }),
+    );
+    section("Secrets set in runtime/.env (names only)", names("envSecrets"));
+    section(
+        "Accounts in privileged groups",
+        rows("privilegedAccounts", &|row| {
+            format!(
+                "{:<20} {} ({})",
+                text_of(&row["userGroupId"]),
+                text_of(&row["username"]),
+                text_of(&row["userId"])
+            )
+        }),
+    );
+    for error in names("errors") {
+        lines.push(format!("Not read: {error}"));
     }
     lines
 }

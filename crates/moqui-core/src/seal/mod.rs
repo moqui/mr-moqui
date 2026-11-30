@@ -44,6 +44,7 @@ use crate::context::Error;
 mod bootstrap;
 pub mod export;
 pub mod file;
+pub mod keyring;
 pub mod methods;
 mod recovery;
 pub mod rotate;
@@ -225,6 +226,12 @@ static TEST_RUN: AtomicBool = AtomicBool::new(false);
 /// production boot with no seal does (plans/Sealed-Secrets.md S4). Never set by a server or a production tool.
 pub fn set_test_run() {
     TEST_RUN.store(true, Ordering::SeqCst);
+}
+
+/// Whether this process is a test run ([`set_test_run`]): its runtimes are not production ones, whatever their purpose.
+#[must_use]
+pub fn test_run() -> bool {
+    TEST_RUN.load(Ordering::SeqCst)
 }
 
 /// The root key: 256 random bits, in memory only while unsealed, cleared when dropped. `Debug` shows nothing of it.
@@ -975,6 +982,8 @@ impl Keeper {
                 1,
                 &moqui_vault::keys::Key32::random(&mut moqui_vault::rng::OsRng),
             )),
+            // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
+            keyring: Some(keyring::initial(&root)),
         };
         if !file::stage(&self.path, &seal)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one

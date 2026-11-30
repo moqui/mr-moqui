@@ -97,7 +97,7 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         const before = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl}
         const out = as(users.operator, () => ({
-            dir: attempt(setParameter(JOB, "backupDir", "/srv/www/static")),
+            dir: attempt(setParameter(JOB, "backupDir", "static")),
             mirror: attempt(setParameter(JOB, "systemMessageRemoteId", "SPEC_TAKER")),
             remote: attempt(updateRemote({sendUrl: "sftp://taker.example.net/backups", username: "taker"})),
             // the mirror's path is its message type's sendPath: neither the remote's type nor that path is changed
@@ -118,7 +118,10 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.afterOperator = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl,
             dir: one(PARAMETER, {jobName: JOB, parameterName: "backupDir"})}
-        out.holder = as(users.holder, () => attempt(setParameter(JOB, "backupDir", "/var/moqui/backup-spec")))
+        // a path of its own is refused to a holder too: an absolute directory comes from the conf only (Sealed-Secrets §3.7)
+        out.holderPath = as(users.holder, () => attempt(setParameter(JOB, "backupDir", "/var/moqui/backup-spec")))
+        out.holderUp = as(users.holder, () => attempt(setParameter(JOB, "backupDir", "../../srv/www")))
+        out.holder = as(users.holder, () => attempt(setParameter(JOB, "backupDir", "backup-spec")))
         out.holderDir = one(PARAMETER, {jobName: JOB, parameterName: "backupDir"})?.parameterValue
         out.before = before
         return out
@@ -135,7 +138,9 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.afterOperator.mirror == out.before.mirror
         out.afterOperator.sendUrl == out.before.sendUrl
         out.afterOperator.dir == null
+        out.holderPath.includes("not a path")
+        out.holderUp.includes("not a path")
         out.holder == ""
-        out.holderDir == "/var/moqui/backup-spec"
+        out.holderDir == "backup-spec"
     },
 })

@@ -82,6 +82,7 @@ pub(super) static USER: HostClass = HostClass {
             check_counted_code
         ),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
+        method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
         method!("ec.user", "takeFactorCode", [Text, OptValue], None, take_factor_code),
         method!(
             "ec.user",
@@ -616,6 +617,16 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
 /// ([`crate::user::count_failed_login`]).
+/// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in gate reads it (not
+/// disabled for good, not in a lock window, not past its end date, not a display account, no password change owed),
+/// changing nothing ([`crate::user::account_may_sign_in`]); for a protocol that checks its own credential (XMPP, SIP)
+/// and must read the lock and the end date the core's way (Sealed-Secrets §3.6).
+fn account_may_sign_in(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::account_may_sign_in(call.text_or_empty(0).trim())
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::count_failed_login(&call.text_or_empty(0))
         .map(|()| Ret::Undefined)

@@ -355,10 +355,11 @@ pub(crate) async fn upgrade(
                 Ok(hash) => hash,
                 Err(_) => return plain(401, "unauthorized"),
             };
+            let client = site.client_text();
             (
                 "login-key".to_string(),
                 Credential::LoginKeyHash(hashed),
-                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key)).await),
+                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &client)).await),
             )
         }
     };
@@ -401,6 +402,12 @@ impl RequestSite {
     #[cfg(feature = "rtc")]
     pub(crate) fn client(&self) -> Option<std::net::IpAddr> {
         self.1
+    }
+
+    /// The client's address as text, empty when the request has none: what a login by key checks `ipAllowed` against
+    /// ([`key_user`]).
+    pub(crate) fn client_text(&self) -> String {
+        self.1.map(|client| client.to_string()).unwrap_or_default()
     }
 
     pub(crate) fn record_auth_failure(&self, state: &HttpState) {
@@ -485,22 +492,26 @@ pub(crate) fn session_user(
     }
 }
 
-/// The user of a login key, or none for a key that is unknown, expired or revoked.
+/// The user of a login key from the client at `client` (empty when the request has no address), or none for a key
+/// that is unknown, expired or revoked, or an account the sign-in refuses there (`ipAllowed`).
 pub(crate) fn key_user(
     factory: Arc<ExecutionContextFactory>,
     key: String,
+    client: String,
 ) -> Result<(Option<String>, bool), CoreError> {
     let owner = Arc::clone(&factory);
-    let rx = factory.request_pool().try_submit(owner, move || key_login(&key))?;
+    let rx = factory.request_pool().try_submit(owner, move || key_login(&key, &client))?;
     match rx.recv() {
         Ok(result) => result,
         Err(_) => Err(CoreError::new("request worker stopped")),
     }
 }
 
-/// On a request worker: log in with `key`; the user, and whether the attempt counts as an authentication failure.
-pub(crate) fn key_login(key: &str) -> Result<(Option<String>, bool), CoreError> {
-    let login = moqui_core::user::login_user_key(key);
+/// On a request worker: log in with `key` from the client at `client`, which the account's `ipAllowed` is checked
+/// against (a key's sign-in with no address is refused for an account held to one, Sealed-Secrets §3.6); the user,
+/// and whether the attempt counts as an authentication failure.
+pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool), CoreError> {
+    let login = moqui_core::user::with_client_ip(client, || moqui_core::user::login_user_key(key));
     let failed = moqui_core::web::take_auth_failure();
     let user = if login.is_ok() {
         moqui_core::user::current_user_id()?.filter(|id| !id.is_empty())

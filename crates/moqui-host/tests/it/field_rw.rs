@@ -82,9 +82,12 @@ fn encrypt_audit_and_localized_reads() {
     host.set("accessToken", Value::string("TestEntityFieldValue"));
     host.create(&facade).unwrap();
     assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
+    // written in the v2 format, bound to its row (plans/Sealed-Secrets.md §3.2); Java's format still reads
     let stored = stored_password(&facade);
-    assert!(stored.contains(':'), "{stored}");
-    assert_eq!(stored, ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=");
+    assert!(stored.starts_with("v2:"), "{stored}");
+    assert!(!stored.contains("TestEntityFieldValue"), "{stored}");
+    set_password(&facade, ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=");
+    assert_eq!(password_of(&facade).as_deref(), Some("TestEntityFieldValue"));
 
     // Stored text that is not ciphertext reads as itself only while crypt-read-plain is on, for a migration (SEC-DAT-10).
     let failed = moqui_core::entity::field_rw::DECRYPT_FAILED;

@@ -255,8 +255,11 @@ fn an_after_entity_eca_rule_gets_the_original_value_of_an_update() {
     );
 }
 
+/// A field found by value (`index="blind"`, as PartyIdentification.idValue) is found by its plain value; a condition
+/// that compares any other encrypted field with a value is refused, as its v2 value has a random nonce
+/// (plans/Sealed-Secrets.md §3.2).
 #[test]
-fn a_find_condition_on_an_encrypted_field_matches_the_stored_value() {
+fn a_find_condition_on_an_encrypted_field_finds_a_blind_index_field_and_refuses_another() {
     clear_context_stack();
     let facade = crate::testing::open();
     facade.set_crypt(
@@ -271,21 +274,26 @@ fn a_find_condition_on_an_encrypted_field_matches_the_stored_value() {
     let context = ExecutionContextFactory::test_context();
     context.factory().set_entity(facade.clone());
     let _entered = context.enter();
-    // PartyIdentification-style lookups: the stored value is encrypted, the condition value is plain text
     run_script(
-        r#"const host = ec.entity.makeValue("moqui.database.DatabaseConnection");
-        host.connectionId = "H1";
-        host.password = "Secret";
-        host.create();"#,
+        r#"const held = ec.entity.makeValue("moqui.test.TestSecret");
+        held.fooId = "H1";
+        held.secretText = "Secret";
+        held.lookupToken = "Token";
+        held.create();"#,
     )
     .unwrap();
-    holds(r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "Secret").list().length === 1"#);
+    holds(r#"ec.entity.find("moqui.test.TestSecret").condition("lookupToken", "Token").list().length === 1"#);
     holds(
-        r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "in", ["Secret", "Other"]).list().length === 1"#,
+        r#"ec.entity.find("moqui.test.TestSecret").condition("lookupToken", "in", ["Token", "Other"]).list().length === 1"#,
     );
-    holds(r#"ec.entity.find("moqui.database.DatabaseConnection").condition("password", "Other").list().length === 0"#);
-    holds(
-        r#"ec.entity.find("moqui.database.DatabaseConnection").condition("connectionId", "H1").one().password === "Secret""#,
+    holds(r#"ec.entity.find("moqui.test.TestSecret").condition("lookupToken", "Other").list().length === 0"#);
+    holds(r#"ec.entity.find("moqui.test.TestSecret").condition("fooId", "H1").one().secretText === "Secret""#);
+    let refused = run_script(r#"ec.entity.find("moqui.test.TestSecret").condition("secretText", "Secret").list()"#);
+    let err = refused.unwrap_err();
+    assert!(
+        err.message()
+            .contains("field secretText of entity moqui.test.TestSecret is encrypted"),
+        "{err}"
     );
 }
 

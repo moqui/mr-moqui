@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{encrypt_in, raw_read, RawReadGuard};
+use super::{raw_read, ConditionSeal, EncryptedField, RawReadGuard};
 use moqui_db::sql::Condition;
 use moqui_lib::object::Value;
 
@@ -83,36 +83,87 @@ fn create_or_update_audits_the_create_and_the_update() {
     assert!(values.contains(&(Some("bob"), Some("bob2"))), "{values:?}");
 }
 
-/// As Java's `FieldInfo`, every bound value of an encrypted field is sealed, whatever the operator.
-#[test]
-fn every_bound_value_of_an_encrypted_field_is_sealed() {
-    let config = crate::entity::crypto::CryptConfig {
+fn legacy_config() -> crate::entity::crypto::CryptConfig {
+    crate::entity::crypto::CryptConfig {
         pass: "MoquiDefaultPassword:CHANGEME".to_string(),
         salt: "20201202".to_string(),
         iterations: 10,
         algorithm: "PBEWithHmacSHA256AndAES_128".to_string(),
-    };
+    }
+}
+
+fn encrypted(name: &str, blind_index: bool) -> EncryptedField<'_> {
+    EncryptedField {
+        name,
+        entity: "test.Entity",
+        field: name,
+        pk_names: vec!["id"],
+        blind_index,
+    }
+}
+
+/// A field found by value (`index="blind"`) is compared with its stored form, which until the blind index is Java's
+/// deterministic one, whatever the operator; another field's condition is left alone.
+#[test]
+fn a_blind_index_field_is_compared_with_its_stored_form() {
+    let config = legacy_config();
     let sealed = Value::string(crate::entity::crypto::encrypt("v", &config).unwrap());
     let plain = || Value::string("v");
+    let fields = [encrypted("token", true)];
+    let context = ConditionSeal {
+        entity: "test.Entity",
+        fields: &fields,
+        config: Some(&config),
+    };
     let condition = Condition::and(vec![
-        Condition::Like("secret".into(), plain()),
-        Condition::Between("secret".into(), plain(), plain()),
-        Condition::IgnoreCase(Box::new(Condition::Greater("secret".into(), plain()))),
+        Condition::Equals("token".into(), plain()),
+        Condition::In("token".into(), vec![plain()]),
+        Condition::IgnoreCase(Box::new(Condition::Equals("token".into(), plain()))),
         Condition::Equals("other".into(), plain()),
     ]);
-    let Condition::And(list) = encrypt_in(&["secret"], &config, condition).unwrap() else {
+    let Condition::And(list) = context.apply(condition).unwrap() else {
         panic!("an and");
     };
-    assert_eq!(list[0], Condition::Like("secret".into(), sealed.clone()));
-    assert_eq!(
-        list[1],
-        Condition::Between("secret".into(), sealed.clone(), sealed.clone())
-    );
+    assert_eq!(list[0], Condition::Equals("token".into(), sealed.clone()));
+    assert_eq!(list[1], Condition::In("token".into(), vec![sealed.clone()]));
     assert_eq!(
         list[2],
-        Condition::IgnoreCase(Box::new(Condition::Greater("secret".into(), sealed)))
+        Condition::IgnoreCase(Box::new(Condition::Equals("token".into(), sealed)))
     );
     assert_eq!(list[3], Condition::Equals("other".into(), plain()));
+}
+
+/// A v2 value's random nonce leaves nothing to compare: a condition that compares another encrypted field with a value
+/// is refused, naming the field, whatever the operator, and a comparison with null is kept (plans/Sealed-Secrets.md
+/// §3.2).
+#[test]
+fn a_condition_comparing_an_encrypted_field_with_a_value_is_refused() {
+    let config = legacy_config();
+    let fields = [encrypted("secret", false)];
+    let context = ConditionSeal {
+        entity: "test.Entity",
+        fields: &fields,
+        config: Some(&config),
+    };
+    for condition in [
+        Condition::Equals("secret".into(), Value::string("v")),
+        Condition::Like("secret".into(), Value::string("v%")),
+        Condition::In("secret".into(), vec![Value::string("v")]),
+        Condition::Not(Box::new(Condition::Between(
+            "secret".into(),
+            Value::string("a"),
+            Value::string("b"),
+        ))),
+    ] {
+        let err = context.apply(condition).unwrap_err();
+        assert!(
+            err.message()
+                .contains("field secret of entity test.Entity is encrypted"),
+            "{err}"
+        );
+    }
+    let null = Condition::Equals("secret".into(), Value::Null);
+    assert_eq!(context.apply(null.clone()).unwrap(), null);
 }
 
 #[test]
@@ -186,4 +237,112 @@ fn audit_text_of_a_date_is_iso_text() {
     // the text reads back as the same instant
     let parsed = moqui_lib::object::parse_timestamp("2026-01-02T15:04:05.007Z", &jiff::tz::TimeZone::system());
     assert_eq!(parsed, Some(stamp));
+}
+
+fn secret_facade() -> EntityFacade {
+    let facade = crate::testing::open();
+    facade.set_crypt(legacy_config(), Vec::new());
+    for (id, secret) in [("F1", "secret one"), ("F2", "secret two")] {
+        let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+        foo.set("fooId", Value::string(id));
+        foo.set("fooText", Value::string(format!("text of {id}")));
+        foo.create(&facade).unwrap();
+        let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+        held.set("fooId", Value::string(id));
+        held.set("secretText", Value::string(secret));
+        held.create(&facade).unwrap();
+    }
+    facade
+}
+
+fn stored_secret(facade: &EntityFacade, id: &str) -> String {
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    let rows = crate::entity::exec::query_tx(
+        &tx,
+        "SELECT \"secret_text\" FROM \"test_secret\" WHERE \"foo_id\" = ?",
+        &[Value::string(id)],
+    )
+    .unwrap();
+    rows[0].columns[0].1.as_str().unwrap().to_string()
+}
+
+/// A find that selects only an encrypted field reads the primary key its v2 value is bound to as well, decrypts, and
+/// leaves the key out of the row; so does a view whose member's key is the field it is joined on (§4 S1, a partial
+/// select and a view alias of an encrypted field decrypt).
+#[test]
+fn a_partial_select_and_a_view_alias_of_an_encrypted_field_decrypt() {
+    let facade = secret_facade();
+    assert!(stored_secret(&facade, "F1").starts_with("v2:"));
+    let partial = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .select_field("secretText")
+        .list()
+        .unwrap();
+    let texts: Vec<Option<&str>> = partial
+        .iter()
+        .map(|row| row.get("secretText").and_then(Value::as_str))
+        .collect();
+    assert_eq!(texts.len(), 2);
+    assert!(
+        texts.contains(&Some("secret one")) && texts.contains(&Some("secret two")),
+        "{texts:?}"
+    );
+    assert!(partial.iter().all(|row| row.get("fooId").is_none()));
+
+    let view = facade
+        .find("moqui.test.FooAndSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F2"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(view.get("secretText").and_then(Value::as_str), Some("secret two"));
+    let view_partial = facade
+        .find("moqui.test.FooAndSecret")
+        .unwrap()
+        .eq("fooText", Value::string("text of F1"))
+        .select_field("secretText")
+        .list()
+        .unwrap();
+    assert_eq!(view_partial.len(), 1);
+    let row = view_partial.get(0).unwrap();
+    assert_eq!(row.get("secretText").and_then(Value::as_str), Some("secret one"));
+    assert!(row.get("fooId").is_none());
+
+    let err = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .select_field("secretText")
+        .distinct(true)
+        .list()
+        .unwrap_err();
+    assert!(err.message().contains("cannot read an encrypted field"), "{err}");
+}
+
+/// A v2 value copied by a writer of the database into another row does not open there: the read gives the failed
+/// placeholder, which a write refuses (§4 S1, a swapped ciphertext fails).
+#[test]
+fn a_ciphertext_swapped_into_another_row_does_not_open() {
+    let facade = secret_facade();
+    let other = stored_secret(&facade, "F2");
+    let tx = facade.transactions_for("moqui.test.TestSecret").unwrap();
+    crate::entity::exec::execute_tx(
+        &tx,
+        "UPDATE \"test_secret\" SET \"secret_text\" = ? WHERE \"foo_id\" = ?",
+        &[Value::string(other), Value::string("F1")],
+    )
+    .unwrap();
+    let read = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.get("secretText").and_then(Value::as_str),
+        Some(super::DECRYPT_FAILED)
+    );
 }

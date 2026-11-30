@@ -127,6 +127,13 @@ pub struct FieldAlias {
     pub expr: AliasExpr,
     pub is_pk: bool,
     pub encrypt: bool,
+    /// The member field's `index="blind"`, once the view is completed.
+    pub blind_index: bool,
+    /// For an encrypted column alias, the aliases of this view that hold its member entity's primary key, in that
+    /// entity's definition order: a `v2` value is bound to it (plans/Sealed-Secrets.md §3.2). Found among the aliases of
+    /// the member itself or of a field it is joined on; empty when the view has none, and then such a value does not
+    /// open. Set when the view is completed.
+    pub encrypt_key: Vec<String>,
     /// The member field's `ai-opt-out`, once the view is completed.
     pub ai_opt_out: bool,
     pub enable_localization: bool,
@@ -405,6 +412,7 @@ impl EntityModel {
         self.resolve_members(view)?;
         self.expand_alias_alls(view)?;
         self.derive_aliases(view)?;
+        self.find_encrypt_keys(view);
         if view.group.is_none() {
             if let Some(first) = view.member_entities.first() {
                 view.group = self.entity(&first.entity_name)?.group.clone();
@@ -547,6 +555,7 @@ impl EntityModel {
                 }
                 alias.is_pk = source.is_pk;
                 alias.encrypt = source.encrypt;
+                alias.blind_index = source.blind_index;
                 alias.ai_opt_out = source.ai_opt_out;
                 alias.enable_localization = source.enable_localization;
                 alias.member_entity = Some(member.full_name.clone());
@@ -562,11 +571,117 @@ impl EntityModel {
     }
 }
 
+impl EntityModel {
+    /// [`FieldAlias::encrypt_key`] of each encrypted column alias of `view`.
+    fn find_encrypt_keys(&self, view: &mut EntityDefinition) {
+        let mut found: Vec<(usize, Vec<String>)> = Vec::new();
+        for (index, alias) in view.aliases.iter().enumerate() {
+            if !alias.encrypt || alias.expr != AliasExpr::Column || alias.function.is_some() {
+                continue;
+            }
+            let (Some(entity_alias), Some(member_name)) =
+                (alias.entity_alias.as_deref(), alias.member_entity.as_deref())
+            else {
+                continue;
+            };
+            let Ok(member) = self.entity(member_name) else {
+                continue;
+            };
+            // a view member's value is bound to the entity under it, which this view cannot name
+            if member.is_view {
+                continue;
+            }
+            let key: Option<Vec<String>> = member
+                .pk_field_names()
+                .into_iter()
+                .map(|pk| self.alias_of_joined(view, entity_alias, pk))
+                .collect();
+            found.push((index, key.unwrap_or_default()));
+        }
+        for (index, key) in found {
+            view.aliases[index].encrypt_key = key;
+        }
+    }
+}
+
+impl EntityModel {
+    /// The column alias of `view` that reads `field` of the member `entity_alias`, or of a field it is joined on with
+    /// equal values whenever the member has a row: the member's own join from another member, or another member joined
+    /// from it that is not optional. Followed through joins, each member field once.
+    fn alias_of_joined(&self, view: &EntityDefinition, entity_alias: &str, field: &str) -> Option<String> {
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut queue: Vec<(String, String)> = vec![(entity_alias.to_string(), field.to_string())];
+        while let Some((member_alias, field_name)) = queue.pop() {
+            if seen.contains(&(member_alias.clone(), field_name.clone())) {
+                continue;
+            }
+            if let Some(alias) = view.aliases.iter().find(|alias| {
+                alias.expr == AliasExpr::Column
+                    && alias.function.is_none()
+                    && alias.entity_alias.as_deref() == Some(member_alias.as_str())
+                    && alias.field_name() == field_name
+            }) {
+                return Some(alias.name.clone());
+            }
+            seen.push((member_alias.clone(), field_name.clone()));
+            for member in &view.member_entities {
+                for (from_field, member_field) in self.join_pairs(member) {
+                    // this member joined from another on the field: that one's field holds the same value
+                    if member.entity_alias == member_alias && member_field == field_name {
+                        if let Some(from) = member.join_from_alias.as_deref() {
+                            queue.push((from.to_string(), from_field.clone()));
+                        }
+                    }
+                    // another member joined from this one on the field, always there with it
+                    if member.join_from_alias.as_deref() == Some(member_alias.as_str())
+                        && from_field == field_name
+                        && !member.join_optional
+                    {
+                        queue.push((member.entity_alias.clone(), member_field));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// A member's join as (join-from field, member field) pairs, with the fallback the SQL join takes: a `related`
+    /// that is not a member field is the member's single primary key when there is one key map (as Java's
+    /// `appendJoinConditions`).
+    fn join_pairs(&self, member: &MemberEntity) -> Vec<(String, String)> {
+        let entity = self.entity(&member.entity_name).ok();
+        let fallback_pk = entity.and_then(
+            |entity| match (entity.pk_field_names().as_slice(), member.key_map.len()) {
+                (&[pk], 1) => Some(pk.to_string()),
+                _ => None,
+            },
+        );
+        member
+            .key_map
+            .iter()
+            .map(|key| {
+                let mut related = key
+                    .related
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| key.field_name.clone());
+                if let (Some(pk), Some(entity)) = (fallback_pk.as_ref(), entity) {
+                    if !entity.has_field(&related) {
+                        related.clone_from(pk);
+                    }
+                }
+                (key.field_name.clone(), related)
+            })
+            .collect()
+    }
+}
+
 /// The parts of a field or alias that a view alias copies.
 pub(super) struct SourceField {
     pub field_type: Option<String>,
     pub is_pk: bool,
     pub encrypt: bool,
+    pub blind_index: bool,
     pub ai_opt_out: bool,
     pub enable_localization: bool,
 }

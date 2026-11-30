@@ -51,6 +51,8 @@ pub struct FieldDefinition {
     pub java_type: String,
     pub is_pk: bool,
     pub encrypt: bool,
+    /// `index="blind"` on an encrypted field: it is found by value (plans/Sealed-Secrets.md §3.2, Blind index).
+    pub blind_index: bool,
     /// `ai-opt-out`: the field's text reaches no model tool (Assist's data reads, `propose#AiFieldValue`, an
     /// approval's record; design-people PE-21).
     pub ai_opt_out: bool,
@@ -247,6 +249,7 @@ impl EntityDefinition {
                 field_type: alias.field_type.clone(),
                 is_pk: alias.is_pk,
                 encrypt: alias.encrypt,
+                blind_index: alias.blind_index,
                 ai_opt_out: alias.ai_opt_out,
                 enable_localization: alias.enable_localization,
             })
@@ -255,6 +258,7 @@ impl EntityDefinition {
                 field_type: Some(field.field_type.clone()),
                 is_pk: field.is_pk,
                 encrypt: field.encrypt,
+                blind_index: field.blind_index,
                 ai_opt_out: field.ai_opt_out,
                 enable_localization: field.enable_localization,
             })
@@ -982,6 +986,7 @@ fn parse_fields(
             java_type: String::new(),
             is_pk: is_true(&child, "is-pk"),
             encrypt: is_true(&child, "encrypt"),
+            blind_index: child.attribute_is("index", "blind"),
             ai_opt_out: is_true(&child, "ai-opt-out"),
             enable_audit_log: optional_attr(&child, "enable-audit-log").or_else(|| entity_audit.map(str::to_string)),
             enable_localization: is_true(&child, "enable-localization"),
