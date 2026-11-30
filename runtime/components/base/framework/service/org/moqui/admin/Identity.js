@@ -629,6 +629,189 @@ function revokeOwnAccess(p) {
     return {revokedCounts: counts, failedKinds: failed}
 }
 
+// ===== revoke#AllAccess (plans/Sealed-Secrets.md §3.12, S15) =====
+// Containment in an incident: every credential of every account ended at once, and the jobs and agent triggers paused.
+// The kinds: sessions (every server; each account's hasLoggedOut set; the caller's own other visits too, the session
+// that asks kept so its operator can go on), loginKeys (access tokens, device and sign-in keys), appPasswords (XMPP's
+// sign-in too), sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared devices), passDelegations (PASS's
+// delegated sessions), ciTokens (CI runner, runner pool registration and job tokens), ingestKeys (Monitor), shareLinks
+// (file share links and chat invite links), callLinks (call links and guests), agents (every trigger paused with its
+// job, open runs asked to cancel) and jobs (every service job paused; their names are answered, to resume after).
+const allAccessKinds = [
+    "sessions",
+    "loginKeys",
+    "appPasswords",
+    "sshKeys",
+    "sipDevices",
+    "fastTokens",
+    "deviceCredentials",
+    "passDelegations",
+    "ciTokens",
+    "ingestKeys",
+    "shareLinks",
+    "callLinks",
+    "agents",
+    "jobs"
+]
+
+// Each row of entity that live() holds open gets the fields of set; one that cannot be written is logged and the
+// rest go on. The number ended.
+function endRows(entity, live, set) {
+    let ended = 0
+    for (const row of rows(entity, {})) {
+        if (!live(row)) continue
+        try {
+            for (const [field, value] of Object.entries(set)) row.set(field, value)
+            row.update()
+            ended++
+        } catch (error) {
+            ec.logger.error("revoke#AllAccess: a row of " + entity + " was not ended: " + error.message)
+        }
+    }
+    return ended
+}
+
+function endEverywhere(kind, me, pausedJobNames) {
+    const now = ec.user.nowTimestamp
+    const open = field => row => (ms(row[field]) ?? Infinity) > nowMs()
+    const unset = field => row => !row[field]
+    if (kind === "sessions") {
+        let ended = 0
+        const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
+        for (const userId of users) {
+            if (userId === me) continue
+            try {
+                ended += Number(UserSecurityChecks.endUserSessions(userId, null))
+            } catch (error) {
+                ec.logger.error("revoke#AllAccess: the sessions of " + userId + " were not ended: " + error.message)
+            }
+        }
+        // the caller's own other visits; the one asking is kept
+        const others = rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId)
+        if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
+        endRows(ACCOUNT, row => row.userId !== me && row.hasLoggedOut !== "Y", {hasLoggedOut: "Y"})
+        return ended
+    }
+    if (kind === "loginKeys") {
+        let ended = 0
+        for (const row of rows(LOGIN_KEY, {}).filter(open("thruDate"))) {
+            try {
+                row.set("thruDate", now)
+                row.update()
+                stopKeyShares(row.loginKey, row.userId)
+                ended++
+            } catch (error) {
+                ec.logger.error("revoke#AllAccess: a login key of " + row.userId + " was not ended: " + error.message)
+            }
+        }
+        return ended
+    }
+    if (kind === "appPasswords") return endRows(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
+    if (kind === "sshKeys") return endRows(SSH_KEY, open("thruDate"), {thruDate: now})
+    if (kind === "sipDevices") {
+        let ended = 0
+        const users = new Set(rows(SIP_DEVICE, {}).filter(unset("revokedDate")).map(row => row.userId).filter(Boolean))
+        for (const userId of users) {
+            try {
+                const out = ec.resource
+                    .script("component://framework/service/org/moqui/call/SipDevices.js")
+                    .execute("revokeUserDevices", {userId, sipDeviceId: null})
+                ended += Number(out.revokedCount || 0)
+            } catch (error) {
+                ec.logger.error("revoke#AllAccess: the phones of " + userId + " were not revoked: " + error.message)
+            }
+        }
+        return ended
+    }
+    if (kind === "fastTokens") return endRows("moqui.xmpp.XmppFastToken", open("expireDate"), {expireDate: now})
+    if (kind === "deviceCredentials")
+        return endRows("moqui.security.DeviceCredential", unset("revokedDate"), {revokedDate: now, revokedByUserId: me})
+    if (kind === "passDelegations")
+        return endRows("moqui.security.public.DelegatedSession", unset("revokedAt"), {revokedAt: now})
+    if (kind === "ciTokens")
+        return (
+            endRows("moqui.resource.GitRunner", row => !!row.tokenHash && open("tokenExpireDate")(row), {tokenExpireDate: now}) +
+            endRows(
+                "moqui.resource.GitRunnerPool",
+                row => !!row.registrationTokenHash && open("registrationTokenExpireDate")(row),
+                {registrationTokenExpireDate: now}
+            ) +
+            endRows("moqui.resource.GitJobRun", row => !!row.tokenHash && open("tokenExpireDate")(row), {tokenExpireDate: now})
+        )
+    if (kind === "ingestKeys") return endRows("moqui.monitor.IngestKey", row => row.revoked !== "Y", {revoked: "Y"})
+    if (kind === "shareLinks")
+        return (
+            endRows("moqui.resource.ResourceShare", row => !!row.linkTokenHash && !row.revokedDate, {revokedDate: now}) +
+            endRows("moqui.chat.ChatInviteLink", unset("revokedDate"), {revokedDate: now, revokedByUserId: me})
+        )
+    if (kind === "callLinks")
+        return (
+            endRows("moqui.call.CallLink", unset("revokedDate"), {revokedDate: now}) +
+            endRows("moqui.call.CallGuest", unset("revokedDate"), {revokedDate: now})
+        )
+    if (kind === "agents") {
+        let ended = endRows("moqui.agent.AgentTrigger", row => row.paused !== "Y", {paused: "Y"})
+        ended += endRows(
+            "moqui.agent.AgentRun",
+            row =>
+                ["AgrSubmitted", "AgrWorking", "AgrInputRequired", "AgrAuthRequired"].includes(row.statusId) &&
+                row.cancelRequested !== "Y",
+            {cancelRequested: "Y"}
+        )
+        return ended
+    }
+    if (kind === "jobs") {
+        let ended = 0
+        for (const job of rows("moqui.service.job.ServiceJob", {}).filter(row => row.paused !== "Y")) {
+            try {
+                job.set("paused", "Y")
+                job.update()
+                pausedJobNames.push(job.jobName)
+                ended++
+            } catch (error) {
+                ec.logger.error("revoke#AllAccess: job " + job.jobName + " was not paused: " + error.message)
+            }
+        }
+        return ended
+    }
+    throw new Error("Unknown access kind " + kind)
+}
+
+// revoke#AllAccess: needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the caller's sign-in in the
+// last five minutes (require#RecentAuth). Each kind on its own: one that fails is named and the others still end. One
+// audit row (the counts, never a credential), and a security event for the alert outside the server.
+function revokeAllAccess(p) {
+    const me = signedInUser()
+    for (const permission of [IDENTITY_MANAGE, "ADMIN_IDENTITY_GLOBAL"])
+        if (!ec.user.hasPermission(permission)) throw new Error(permission + " is required")
+    const recent = ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent
+    if (!recent) return {revokedCounts: {}, failedKinds: [], pausedJobNames: [], reasonCode: "reauthRequired"}
+    const kinds = Array.from(p.kindList || allAccessKinds)
+        .map(text)
+        .filter(kind => allAccessKinds.includes(kind))
+    const counts = {}
+    const failed = []
+    const pausedJobNames = []
+    for (const kind of kinds) {
+        try {
+            counts[kind] = endEverywhere(kind, me, pausedJobNames)
+        } catch (error) {
+            ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)
+            failed.push(kind)
+        }
+    }
+    const summary =
+        (
+            Object.entries(counts)
+                .map(([kind, count]) => kind + ": " + count)
+                .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
+        ).slice(0, 255) || "Nothing to revoke"
+    accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
+    UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
+    ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
+    return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
+}
+
 // check#AdministrationPath: for a caller who reads access or identities; the answer is a reason, never an error.
 function checkPath(p) {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to check the administration path"))
@@ -644,7 +827,15 @@ function checkPath(p) {
     })
 }
 
-const operations = {checkPath, findSessions, revokeSessions, accountCredentials, revokeAccountAccess, revokeOwnAccess}
+const operations = {
+    checkPath,
+    findSessions,
+    revokeSessions,
+    accountCredentials,
+    revokeAccountAccess,
+    revokeOwnAccess,
+    revokeAllAccess
+}
 ;({
     administrationPath,
     heldBeyond,

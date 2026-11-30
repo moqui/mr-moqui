@@ -67,13 +67,18 @@ pub(crate) fn assert_privileged_group_membership(facade: &EntityFacade, user_gro
     if user_group_id.is_empty() {
         return Ok(());
     }
-    if authz_disabled() {
-        return Ok(());
-    }
     if !privileged_groups().contains(user_group_id) {
         return Ok(());
     }
-    if without_authz(|| user_in_group(facade, user_group_id))? {
+    if authz_disabled() || without_authz(|| user_in_group(facade, user_group_id))? {
+        // a member of a privileged group added, changed or ended: an alert outside the server (Sealed-Secrets §3.12),
+        // not for a seed or install load's own rows
+        if !crate::entity::load_feed::seed_load_running() {
+            crate::security_events::note(
+                crate::security_events::PRIVILEGED_MEMBER,
+                &format!("a membership of the privileged group {user_group_id} is written"),
+            );
+        }
         return Ok(());
     }
     Err(crate::context::Error::of_kind(

@@ -16,6 +16,7 @@
 //! artifact authorization.
 
 mod authz;
+pub mod canonical;
 pub mod device;
 mod factor;
 mod filter;

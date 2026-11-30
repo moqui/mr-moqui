@@ -1,0 +1,71 @@
+# Incident response
+
+The runbook for a suspected compromise of an MR Moqui server: what to have ready before, and what to do during and
+after, by what was compromised. The design is [Sealed-Secrets §3.12](../../plans/Sealed-Secrets.md#312-incident-response);
+what each zone's compromise gives an attacker is its [§1](../../plans/Sealed-Secrets.md#1-deployment-zones). This page has
+not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Needed.md)).
+
+## Before an incident
+
+1. **Who decides and who acts.** Name the person who decides to contain (seal, stop, revoke) and the people who act,
+   and how to reach them outside MR Moqui: a phone list or a chat the server does not host.
+2. **Offline copies.** Keep, off the host and away from its credentials:
+   - the database backups and each one's recovery bundle (`moqui operator export-seal`, [Run-Deploy, Sealed
+     start](../Run-Deploy.md));
+   - the recovery shares, each with its own holder (never two in one place);
+   - the key inventory ([Attack-Surface-Data, Secret inventory](Attack-Surface-Data.md)) and this runbook, printed.
+3. **Alerts to a channel outside the server.** A compromised server can stop sending alerts, but it cannot take back
+   what it already sent. Copy the shipped alert rules and give each copy an email or webhook contact point that
+   delivers outside the server (System › Monitor › Alerts; [Monitoring](../tools/Monitoring.md)):
+   - `security-events`: any security event in the last five minutes, by kind
+     (`moqui.security.events`, `crates/moqui-core/src/security_events.rs`);
+   - `security-signin-failures`: failed sign-ins of one account, by any path that counts one, above ten in five
+     minutes (`moqui.security.signin_failures`).
+
+   The events counted now are a membership written in a privileged group, a component deploy or update, a
+   `revoke#AllAccess`, and failed sign-ins. A seal, an unseal, a key rotation and an accepted keyring reset write their
+   own warning lines (`Alert:` in the log) and are to be counted the same way; a decrypt-log rate above normal waits
+   for the decrypt log ([Sealed-Secrets](../../plans/Sealed-Secrets.md) S13). The counters need telemetry on; without
+   it each event is still a warning on the `moqui::security::event` log target.
+
+## During an incident
+
+1. **Contain.** Stop the attacker's access before looking further:
+   - `moqui operator seal` drops every key from memory and closes the listeners; or stop the service.
+   - Once unsealed again, or on a server that must keep serving: `org.moqui.admin.IdentityServices.revoke#AllAccess`
+     (ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, with a sign-in in the last five minutes) ends every
+     session, login, API and device key, app password, SSH key, SIP device, XMPP FAST token, shared-device credential,
+     PASS delegation, CI runner, pool and job token, Monitor ingest key, share and chat invite link, and call link and
+     guest, and pauses every agent trigger and service job. It answers the jobs it paused, to resume after. It leaves
+     account passwords and second factors: an attacker who knows a password signs in again, so reset those of the
+     accounts the incident touched. `revoke#AccountAccess` does the same for one account.
+2. **Preserve.** Take a disk snapshot, and copy the logs (and the decrypt log, once there is one) off the host,
+   before anything changes. Do not clean a compromised host: it is evidence.
+3. **Scope.** Which secrets were read, and by whom, in the window: the audit log (`org.moqui.admin.AuditServices.find#Changes`), the access
+   review (`AccessServices.get#GrantReview`), each account's credentials (`IdentityServices.get#AccountCredentials`),
+   and the security events above.
+4. **Rotate, by what was compromised:**
+   - **BOSS process (the server's memory or root on it):** `moqui operator rotate-root` first, since the attacker may
+     hold the old root key; then `moqui operator rotate all --emergency` (every keyring key: the previous signing keys
+     are refused at once, the encryption keys decrypt only until the rewrap moves the values); then every external
+     credential at its provider (OAuth clients, SMTP, API keys, FCM), each put back with `moqui operator secret put`.
+   - **BOSS disk or backup only:** no secret, but only for a disk or backup made since the secrets left `.env`
+     (Sealed-Secrets S4). An older snapshot or backup, or a copy of an old `.env`, holds the keys of its time: rotate
+     every key and credential it held.
+   - **PASS or an edge node only:** that zone's own keys and the PASS client credential. BOSS keys are not there.
+   - **A manager:** `rotate-root` on the manager, then a `rekey` of each managed instance onto a new transit key, then
+     every operational vault item that was leased or under machine access in the window, at its source (the vault
+     events name them). The manager also saw the root key of each instance that unsealed by `transit` in the window,
+     and each recovery bundle that came: with a backup of such an instance it reads every row, so that instance runs
+     `rotate-root` and rotates every key too.
+5. **Recover** on a clean host from a known-good binary and a backup made before the compromise, with its recovery
+   bundle and the recovery shares (the old host's TPM is not needed). Resume the jobs `revoke#AllAccess` paused once
+   the cause is closed.
+6. **Notify** the users and the authorities the law names, within its deadline (72 hours under the GDPR, from when the
+   breach is known).
+
+## After an incident
+
+7. **Learn.** A written review: the cause, how it was found, what each step above took. Add a test for the hole (a
+   regression test, or a proof in `test/proofs/`), and change the threat model in
+   [Attack-Surface-Data](Attack-Surface-Data.md#threat-model-stored-secrets) where it was wrong.

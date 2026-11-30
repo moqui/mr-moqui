@@ -1,0 +1,65 @@
+{
+  "id": "security-signin-failures",
+  "type": "alert",
+  "title": "Failed sign-ins of one account",
+  "body": {
+    "folder": "Security",
+    "description": "Fires when one account has more than 10 failed sign-ins in 5 minutes, by any path that counts one toward its lock (moqui.security.signin_failures, by moqui.user.id; docs/security/Incident-Response.md). Save a copy, set the threshold, and give it an email or webhook contact point outside this server.",
+    "query": {
+      "datasetId": "otel_metrics",
+      "from": "now-5m",
+      "thru": "now",
+      "queryString": "name:\"moqui.security.signin_failures\"",
+      "aggregations": [
+        {
+          "id": "event",
+          "type": "terms",
+          "role": "split-rows",
+          "params": {
+            "field": "moqui.user.id",
+            "size": 200
+          }
+        },
+        {
+          "id": "value",
+          "type": "sum",
+          "role": "metric",
+          "params": {
+            "field": "sum"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "type": "organize",
+          "hide": [
+            "count"
+          ]
+        }
+      ]
+    },
+    "field": "value",
+    "reduce": "last",
+    "condition": {
+      "type": "above",
+      "threshold": 10
+    },
+    "intervalSeconds": 60,
+    "pendingSeconds": 0,
+    "keepFiringSeconds": 0,
+    "labels": {
+      "team": "security",
+      "severity": "minor"
+    },
+    "contactPoints": [
+      {
+        "id": "administrators",
+        "type": "notification",
+        "topic": "ReportAlert",
+        "userGroupId": "ADMIN",
+        "groupWaitSeconds": 0,
+        "repeatSeconds": 3600
+      }
+    ]
+  }
+}

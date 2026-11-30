@@ -438,6 +438,13 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
         cluster_ok: database,
     };
     let report = load::load_shared(factory, name, mode, data_types, shared);
+    if report.status != "failed" {
+        // an alert to a channel outside the server (plans/Sealed-Secrets.md §3.12)
+        moqui_core::security_events::note(
+            moqui_core::security_events::DEPLOY,
+            &format!("component {name} deployed at {}", text(&row, "commitId")),
+        );
+    }
     if report.status == "failed" {
         if let Err(err) = std::fs::rename(&location, &staged) {
             tracing::error!("Could not put the staged files of {name} back after a failed deploy: {err}");
@@ -673,6 +680,10 @@ pub fn update_at(
         report.problems.push(err);
     } else {
         report.status = "deployed".to_string();
+        moqui_core::security_events::note(
+            moqui_core::security_events::DEPLOY,
+            &format!("component {name} updated from {} to {}", preview.from, preview.to),
+        );
     }
     report.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     record_update(factory, name, &preview.to, &report);
