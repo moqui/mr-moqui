@@ -162,17 +162,28 @@ impl AgentTool for ScreenTool {
                         events.append(&mut retried.follow);
                         retried
                     }
-                    other => {
-                        let why = match other {
-                            Err(error) => format!("the find opened, and setting it failed: {error}"),
-                            Ok(_) => "the find opened, and pressing Find would write, so nothing ran".to_string(),
-                        };
+                    // the find's values set and its press held: the session stands where the retried answer says
+                    Ok(mut retried) => {
+                        events.append(&mut retried.follow);
                         ScreenAnswer {
                             ok: false,
-                            text: replace_outcome(&opened.text, &format!("--- error {why}")),
+                            text: replace_outcome(
+                                &opened.text,
+                                "--- error the find opened, and pressing Find would write, so nothing ran",
+                            ),
+                            state: retried.state,
                             ..opened
                         }
                     }
+                    // the screen session failed: no answer says where it stands, so the opened one's state is kept
+                    Err(error) => ScreenAnswer {
+                        ok: false,
+                        text: replace_outcome(
+                            &opened.text,
+                            &format!("--- error the find opened, and then the screen session failed: {error}"),
+                        ),
+                        ..opened
+                    },
                 };
                 answer.follow = events;
             }
@@ -182,12 +193,13 @@ impl AgentTool for ScreenTool {
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
         }
         let conversation_id = handle.conversation_id.clone();
-        // the unchanged press said back last, read before this answer's state takes its place
-        let said_unchanged = answer
-            .held
-            .as_ref()
-            .filter(|write| unchanged_candidate(write))
-            .and_then(|_| said_unchanged(&factory, &conversation_id));
+        // the unchanged press said back last, read before this answer's state takes its place; `None` when it could
+        // not be read, and then the press goes on to its approval
+        let said_unchanged = if answer.held.as_ref().is_some_and(unchanged_candidate) {
+            said_unchanged(&factory, &conversation_id)
+        } else {
+            Some(None)
+        };
         keep_state(ctx, &factory, &conversation_id, &answer.state);
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
@@ -197,7 +209,7 @@ impl AgentTool for ScreenTool {
             emit_follow(ctx, &answer.follow, stamp.as_ref());
         }
         match answer.held.take() {
-            Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged.as_deref()),
+            Some(write) => held_write(ctx, &factory, &answer, &write, said_unchanged),
             None => ToolOutcome::Done(ToolResult {
                 text: answer.text.clone(),
                 data: Some(json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters})),
@@ -232,13 +244,19 @@ impl AgentTool for ScreenTool {
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a
-/// call with no run only for its own user. A state with no path (a write run with no session) is not kept.
-fn keep_state(ctx: &TurnContext<'_>, factory: &ExecutionContextFactory, conversation_id: &str, state: &ScreenState) {
+/// call with no run only for its own user. A state with no path (a write run with no session) is not kept. Answers
+/// whether it was stored.
+fn keep_state(
+    ctx: &TurnContext<'_>,
+    factory: &ExecutionContextFactory,
+    conversation_id: &str,
+    state: &ScreenState,
+) -> bool {
     if state.path.is_empty() {
-        return;
+        return false;
     }
     let Some(facade) = factory.entity() else {
-        return;
+        return false;
     };
     let writer = match ctx.run {
         Some(run) => StateWriter::Run {
@@ -247,8 +265,12 @@ fn keep_state(ctx: &TurnContext<'_>, factory: &ExecutionContextFactory, conversa
         },
         None => StateWriter::Owner(&ctx.user.user_id),
     };
-    if let Err(error) = screen::store_state(&facade, conversation_id, writer, state) {
-        tracing::error!("the screen state of conversation {conversation_id} was not kept: {error}");
+    match screen::store_state(&facade, conversation_id, writer, state) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!("the screen state of conversation {conversation_id} was not kept: {error}");
+            false
+        }
     }
 }
 
@@ -278,7 +300,7 @@ fn held_write(
     factory: &ExecutionContextFactory,
     answer: &ScreenAnswer,
     write: &PendingWrite,
-    said_unchanged: Option<&str>,
+    said_unchanged: Option<Option<String>>,
 ) -> ToolOutcome {
     let transition = write.transition().to_string();
     let location = write.held["screenLocation"].as_str().unwrap_or_default().to_string();
@@ -319,19 +341,23 @@ fn held_write(
     }
     // a press of a record's edit form that shows no change would save the record as it was, and ask the user to
     // approve nothing: said once, so the agent sets what it means to change; the same press again goes on. The mark is
-    // kept with the conversation's screen state, so another node or a rebuilt session reads it
+    // kept with the conversation's screen state, so another node or a rebuilt session reads it. It fails open: a mark
+    // that could not be read or stored is no say-back, or a save as it is would never reach its approval
     let caller = ctx
         .run
         .map_or_else(|| ctx.user.user_id.clone(), |run| run.run_id.clone());
-    if let Some(key) = say_back_unchanged(write, &caller, said_unchanged) {
-        if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
+    if let Some(key) = said_unchanged.and_then(|earlier| say_back_unchanged(write, &caller, earlier.as_deref())) {
+        let conversation_id = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone());
+        let stored = conversation_id.is_some_and(|conversation_id| {
             let state = ScreenState {
                 said_unchanged: Some(key),
                 ..answer.state.clone()
             };
-            keep_state(ctx, factory, &conversation_id, &state);
+            keep_state(ctx, factory, &conversation_id, &state)
+        });
+        if stored {
+            return refused(answer, &unchanged(&transition, &write.prefilled));
         }
-        return refused(answer, &unchanged(&transition, &write.prefilled));
     }
     let request = approval_request(answer, write);
     match approval::request(ctx, &request) {
@@ -353,7 +379,7 @@ fn held_write(
 
 /// Whether a held write could be an unchanged press of a record's edit form: a form that came filled, an update
 /// transition by its name (`update…`, `store…`, `edit…`; an action such as a test or a send is never one), no change
-/// the session saw, and no password or file field changed (those the session does not show, only flags).
+/// the session saw, and no password field changed (the session flags one, never shows it).
 fn unchanged_candidate(write: &PendingWrite) -> bool {
     let transition = write.transition().to_ascii_lowercase();
     write.changes.is_empty()
@@ -364,11 +390,21 @@ fn unchanged_candidate(write: &PendingWrite) -> bool {
             .any(|verb| transition.starts_with(verb))
 }
 
-/// The key of an unchanged press: the caller (a run, else a user), the transition and the form it posted. Not the
-/// request's hash, which a time default or a rebuilt session changes.
+/// The key of an unchanged press: the caller (a run, else a user), the transition, the form it posted and the screen's
+/// parameters (the record). Not the request's hash, which a time default or a rebuilt session changes.
 fn unchanged_key(caller: &str, write: &PendingWrite) -> String {
     let location = write.held["screenLocation"].as_str().unwrap_or_default();
-    format!("{caller} {location}#{} {}", write.transition(), write.form)
+    let parameters: Vec<String> = write
+        .parameters
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    format!(
+        "{caller} {location}#{} {} {}",
+        write.transition(),
+        write.form,
+        parameters.join("&")
+    )
 }
 
 /// The key to say an unchanged press back with, or `None` to go on: not a candidate, or the same press said back
@@ -382,10 +418,10 @@ fn say_back_unchanged(write: &PendingWrite, caller: &str, said_unchanged: Option
 }
 
 /// The unchanged press the screen tool said back last in the conversation, from its kept screen state.
-fn said_unchanged(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<String> {
+fn said_unchanged(factory: &ExecutionContextFactory, conversation_id: &str) -> Option<Option<String>> {
     let facade = factory.entity()?;
     match screen::load_state(&facade, conversation_id) {
-        Ok(state) => state.and_then(|state| state.said_unchanged),
+        Ok(state) => Some(state.and_then(|state| state.said_unchanged)),
         Err(error) => {
             tracing::error!("the screen state of conversation {conversation_id} could not be read: {error}");
             None
@@ -845,8 +881,8 @@ mod tests {
     }
 
     /// An unchanged press of a record's edit form is said back once, keyed by caller, transition and form (not the
-    /// request's hash), and goes on the second time; a changed password or file, an action transition, a form that
-    /// came empty or a change the session saw goes on at once.
+    /// request's hash, with the record's parameters), and goes on the second time; a changed password, an action
+    /// transition, a form that came empty or a change the session saw goes on at once.
     #[test]
     fn an_unchanged_edit_form_press_is_said_back_once() {
         let write = PendingWrite {
@@ -854,12 +890,21 @@ mod tests {
             args_hash: "h1".to_string(),
             form: "UserGroupForm".to_string(),
             prefilled: vec!["Description".to_string()],
+            parameters: std::collections::BTreeMap::from([("userGroupId".to_string(), "G1".to_string())]),
             ..PendingWrite::default()
         };
         let key = say_back_unchanged(&write, "run-1", None).expect("said back the first time");
         assert_eq!(
             key,
-            "run-1 component://tools/screen/G.xml#updateUserGroup UserGroupForm"
+            "run-1 component://tools/screen/G.xml#updateUserGroup UserGroupForm userGroupId=G1"
+        );
+        let other_record = PendingWrite {
+            parameters: std::collections::BTreeMap::from([("userGroupId".to_string(), "G2".to_string())]),
+            ..write.clone()
+        };
+        assert!(
+            say_back_unchanged(&other_record, "run-1", Some(&key)).is_some(),
+            "another record's press is its own"
         );
         assert_eq!(
             say_back_unchanged(&write, "run-1", Some(&key)),

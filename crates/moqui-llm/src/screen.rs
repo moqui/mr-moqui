@@ -248,8 +248,8 @@ pub struct PendingWrite {
     /// for any other form.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prefilled: Vec<String>,
-    /// A password or file field of its form was changed: `changes` leaves those out, and their values are never
-    /// carried, only this flag.
+    /// A password field of its form was changed: `changes` leaves passwords out, and their values are never carried,
+    /// only this flag. (A form with a file field has no `prefilled`, as the session does not see a file chosen.)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_changes: bool,
 }

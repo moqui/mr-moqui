@@ -174,13 +174,15 @@ pub fn score(index: &SkillIndex, skill: &Skill, text: &str, page: Option<&str>) 
     let mut named_hits = 0;
     for word in &content {
         let forms = word_forms(word);
-        // a one-word alias only: a phrase alias ("user group") is a phrase, and its words one by one ("user") would
-        // match skills the phrase is not about
+        // the word's component aliases of one word: a phrase alias ("user group" of group) widens no single word, as
+        // its words one by one ("user") would match skills the phrase is not about
         let widened: Vec<String> = index
             .alias_words(word)
             .iter()
-            .filter(|alias| words(alias).len() == 1)
-            .flat_map(|alias| words(alias))
+            .filter_map(|alias| match words(alias).as_slice() {
+                [one] => Some(one.clone()),
+                _ => None,
+            })
             .filter(|alias| !is_stop(alias))
             .collect();
         if any_hit(&forms, &named) {

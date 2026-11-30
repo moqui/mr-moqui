@@ -810,7 +810,9 @@ fn prefilled(session: &moqui_tui::Session, form: &str) -> Vec<String> {
         .iter()
         .filter(|field| matches!(field.widget, Widget::Submit { .. }))
         .count();
-    if info.selection.is_some() || submits != 1 {
+    // a file field's choice is not seen by the session, so a form with one may have changed: never an unchanged edit
+    let files = fields.iter().any(|field| matches!(field.widget, Widget::File { .. }));
+    if info.selection.is_some() || submits != 1 || files {
         return Vec::new();
     }
     fields
@@ -830,8 +832,9 @@ fn prefilled(session: &moqui_tui::Session, form: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a password or file field of the form was changed: the changed fields leave those out, so this says only
-/// that one was, never what it holds.
+/// Whether a password field of the form was changed: the changed fields leave passwords out, so this says only that
+/// one was, never what it holds. (A file field keeps no value the session could compare; a form with one is never a
+/// record's edit form, [`prefilled`].)
 fn hidden_changes(session: &moqui_tui::Session, form: &str) -> bool {
     let index = session.index();
     let Some(info) = form_of(session, form) else {
@@ -840,7 +843,7 @@ fn hidden_changes(session: &moqui_tui::Session, form: &str) -> bool {
     info.fields
         .iter()
         .filter_map(|id| index.fields.get(id))
-        .filter(|field| matches!(field.widget, Widget::Password {} | Widget::File { .. }))
+        .filter(|field| matches!(field.widget, Widget::Password {}))
         .flat_map(moqui_tui::field_keys)
         .any(|key| session.is_dirty(&key))
 }
@@ -872,6 +875,10 @@ mod tests {
                 {"t":"field","id":"Mail.to","name":"to","title":"To","w":{"kind":"textLine","value":"a@b.c"}},
                 {"t":"field","id":"Mail.send","name":"send","title":"Send","w":{"kind":"submit","text":"Send"}},
                 {"t":"field","id":"Mail.receive","name":"receive","title":"Receive","w":{"kind":"submit","text":"Receive"}}]},
+              {"t":"form","id":"Upload","name":"Upload","domId":"Upload","writes":true,"transitionUrl":"/edit/updateFile","c":[
+                {"t":"field","id":"Upload.title","name":"title","title":"Title","w":{"kind":"textLine","value":"Old"}},
+                {"t":"field","id":"Upload.file","name":"file","title":"File","w":{"kind":"file"}},
+                {"t":"field","id":"Upload.go","name":"go","title":"Save","w":{"kind":"submit","text":"Save"}}]},
               {"t":"form","id":"Empty","name":"Empty","domId":"Empty","writes":true,"transitionUrl":"/edit/create","c":[
                 {"t":"field","id":"Empty.name","name":"name","title":"Name","w":{"kind":"textLine","value":""}},
                 {"t":"field","id":"Empty.go","name":"go","title":"Create","w":{"kind":"submit","text":"Create"}}]}]}"#,
@@ -881,6 +888,10 @@ mod tests {
         assert_eq!(prefilled(&session, "EditThing"), ["Description"]);
         assert!(prefilled(&session, "Mail").is_empty(), "two submits: an action form");
         assert!(prefilled(&session, "Empty").is_empty(), "nothing came filled");
+        assert!(
+            prefilled(&session, "Upload").is_empty(),
+            "a file chosen is not seen: never unchanged"
+        );
         assert!(prefilled(&session, "").is_empty() && prefilled(&session, "Nope").is_empty());
         assert!(!hidden_changes(&session, "EditThing"));
         let secret = moqui_tui::field_keys(&session.index().fields["EditThing.secret"]);

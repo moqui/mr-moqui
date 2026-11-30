@@ -16,7 +16,8 @@
 //! from the webroot's `shellSearch` transition (`sri.getShellSearch`, the `palette-source` services of the apps the
 //! user may open, each in its app's context); Screens and Actions come from the shell data (the menus to depth two and
 //! the palette actions) ranked with Java's browse weights: a title word 80, the screen's name 40, a parent's title 10,
-//! the whole text in the title +200, a component alias of a word half of its weight ([`SkillIndex::alias_words`]), and
+//! the whole text in the title, as written or word for word with a plural for a singular, +200, a component alias of
+//! a word half of its weight ([`SkillIndex::alias_words`]), and
 //! a component's phrase alias of the whole text ("user groups") every word and +190 on the screen its term titles,
 //! just below a title that holds the text itself.
 //! The answer is one line a hit, at most `limit` (5, up to 10) a group, with a `more:` line where a group has more.
@@ -351,10 +352,20 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
             score += weight;
         }
     }
-    if entry.title.to_lowercase().contains(phrase) {
+    // the text in the title as written, or word for word with a plural for a singular ("work orders" in Work Order)
+    if entry.title.to_lowercase().contains(phrase) || title_holds_query(&title_words, query) {
         score += 200;
     }
     (matched, score)
+}
+
+/// Whether a run of the title's words is the query word for word, each the same or the plural of the other.
+fn title_holds_query(title_words: &[String], query: &[String]) -> bool {
+    !query.is_empty()
+        && query.len() <= title_words.len()
+        && title_words
+            .windows(query.len())
+            .any(|run| run.iter().zip(query).all(|(title, word)| same_or_plural(word, title)))
 }
 
 /// The weight of a screen whose title a phrase alias of the whole text names: just below the text in its title (+200).
@@ -548,6 +559,16 @@ mod tests {
                 && same_or_plural("groups", "group")
                 && same_or_plural("entry", "entries")
         );
+        // the text in another form in a title outranks the alias: "work orders" is Work Order before Repair Order
+        let singular = vec![
+            entry("Repair Order", "Maintenance", "/apps/Maintenance/RepairOrder"),
+            entry("Work Order", "Manufacturing", "/apps/Manufacturing/WorkOrder"),
+        ];
+        let hits = rank(&singular, "work orders", &index);
+        assert_eq!(hits[0].path, "/apps/Manufacturing/WorkOrder", "{hits:?}");
+        assert_eq!(hits[1].path, "/apps/Maintenance/RepairOrder", "{hits:?}");
+        assert!(title_holds_query(&words("Open Work Order list"), &words("work orders")));
+        assert!(!title_holds_query(&words("Work Listing"), &words("work list")));
     }
 
     #[test]
