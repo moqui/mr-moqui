@@ -746,3 +746,26 @@ fn with_encryption_off_a_whole_envelope_is_refused() {
     plain.set("secretText", Value::string("v2:only looks like it"));
     plain.create(&facade).unwrap();
 }
+
+/// With no field key (a pass the framework refused, as a boot with no seal holds before `moqui operator init`), a row
+/// that gives no encrypted value writes: the keys are asked for only to seal a value, as before the v2 format (the
+/// browser build's seed data); one that gives a value is refused with the refusal's reason.
+#[test]
+fn a_row_with_no_encrypted_value_writes_with_no_field_key() {
+    let facade = crate::testing::open();
+    let mut refused = legacy_config();
+    refused.pass = format!(
+        "{}no field key on this boot",
+        crate::entity::crypto::REFUSED_PASS_PREFIX
+    );
+    facade.set_crypt(refused, Vec::new());
+    let mut plain = facade.make_value("moqui.test.TestSecret").unwrap();
+    plain.set("fooId", Value::string("NOKEY1"));
+    plain.create(&facade).unwrap();
+
+    let mut secret = facade.make_value("moqui.test.TestSecret").unwrap();
+    secret.set("fooId", Value::string("NOKEY2"));
+    secret.set("secretText", Value::string("s"));
+    let err = secret.create(&facade).unwrap_err();
+    assert!(err.message().contains("no field key on this boot"), "{err}");
+}

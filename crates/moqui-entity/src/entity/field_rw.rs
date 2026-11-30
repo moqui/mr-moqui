@@ -210,6 +210,23 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
     for field in entity.fields.iter().filter(|field| field.blind_index) {
         values.remove(blind_index_name(&field.name).as_str());
     }
+    // the keys are asked for only when an encrypted field has a value to seal: a row that gives none (seed data of a
+    // boot with no field key, as the browser build's before `moqui operator init`) writes with no key at all
+    let mut given = false;
+    for field in entity.fields.iter().filter(|field| field.encrypt) {
+        if take_string(entity, &field.name, &values)?.is_some() {
+            given = true;
+            break;
+        }
+    }
+    if !given {
+        for field in entity.fields.iter().filter(|field| field.blind_index) {
+            if values.contains_key(field.name.as_str()) {
+                values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::Null);
+            }
+        }
+        return Ok(values);
+    }
     let Some(keys) = facade.field_keys()? else {
         // field encryption off: a value is stored as it is given, but a whole `v2` envelope (a backup or replica of a
         // server that encrypts) is refused, naming the field, never kept as if its ciphertext were the value
