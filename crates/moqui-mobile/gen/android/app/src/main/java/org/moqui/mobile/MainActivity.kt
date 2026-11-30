@@ -310,10 +310,21 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  /** A call or a page's video wants the small window when the user leaves the app. */
+  private fun pipWanted(): Boolean = CallManager.pipWanted() || MediaPlayback.pipWanted()
+
   private fun pipParams(): android.app.PictureInPictureParams {
-    val builder = android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(3, 4)).setActions(pipActions())
+    val builder = android.app.PictureInPictureParams.Builder()
+    if (!CallManager.pipWanted() && MediaPlayback.pipWanted()) {
+      // a page's video: its own shape (media.rs keeps it in Android's limits), no call buttons
+      val aspect = MediaPlayback.state.aspect.takeIf { it > 0 } ?: (16.0 / 9.0)
+      builder.setAspectRatio(android.util.Rational((aspect * 1000).toInt(), 1000)).setActions(emptyList())
+    } else {
+      builder.setAspectRatio(android.util.Rational(3, 4)).setActions(pipActions())
+    }
     // Android 12+: the system takes the app to picture-in-picture by itself when the user leaves it in a video call
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(CallManager.pipWanted())
+    // or while a video plays
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(pipWanted())
     return builder.build()
   }
 
@@ -325,8 +336,10 @@ class MainActivity : TauriActivity() {
     } catch (err: Exception) {
       Log.d(CallManager.TAG, "No picture-in-picture: ${err.message}")
     }
-    // the small window goes with the last joined call, not when the only call goes on hold
-    if (isInPictureInPictureMode && !CallRules.pipStays(CallManager.calls().count { it.joined })) moveTaskToBack(false)
+    // the small window goes with the last joined call, not when the only call goes on hold, nor while a video shows
+    if (isInPictureInPictureMode && !MediaPlayback.state.video && !CallRules.pipStays(CallManager.calls().count { it.joined })) {
+      moveTaskToBack(false)
+    }
   }
 
   private fun enterPip(): Boolean = try {
@@ -336,16 +349,19 @@ class MainActivity : TauriActivity() {
     false
   }
 
-  /** Before Android 12: the user leaves the app (Home, Recents) during a video call: it goes to picture-in-picture. */
+  /** Before Android 12: the user leaves the app (Home, Recents) during a video call or a video: it goes to
+   *  picture-in-picture. */
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && CallManager.pipWanted()) enterPip()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipWanted()) enterPip()
   }
 
   /** In or out of picture-in-picture: the call screen shows only the video while in it (`moqui.call.setHostPip`). */
   override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     Native.tellPage("pip", isInPictureInPictureMode.toString())
+    // a page's video shows only the video in the small window (its `moquiDesktop.media.on` listener)
+    if (MediaPlayback.active) MediaPlayback.tellPage(if (isInPictureInPictureMode) "pipenter" else "pipexit")
   }
 
   /** Show over the lock screen and turn the screen on (a call), or not (the call is over). */

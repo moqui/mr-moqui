@@ -330,7 +330,8 @@
         });
         // the page's media in the background (src/media.rs): a media notification with play and pause and a
         // foreground service while it plays, so the audio goes on with the app in the background or the screen off.
-        // The notification's buttons come back to the listeners of on(fn): {action, position}.
+        // The notification's buttons come back to the listeners of on(fn): {action, position}. A video (video: true,
+        // aspect: width / height) goes to picture-in-picture when the user leaves the app: pipenter and pipexit.
         const mediaListeners = [];
         Object.defineProperty(window, "__moquiMediaAction", { configurable: false, writable: false,
             value: (event) => {
@@ -344,7 +345,7 @@
             return { title: text(info.title), artist: text(info.artist), artworkUrl: text(info.artworkUrl),
                 playing: typeof info.playing === "boolean" ? info.playing : null, position: number(info.position),
                 duration: number(info.duration), rate: number(info.rate), hasNext: info.hasNext === true,
-                hasPrevious: info.hasPrevious === true };
+                hasPrevious: info.hasPrevious === true, video: info.video === true, aspect: number(info.aspect) };
         };
         const media = Object.freeze({
             start: (info) => invoke("media_session", { action: "start", info: mediaInfo(info) }),

@@ -15,13 +15,18 @@
 //! A server page's media in the background (`moquiDesktop.media`): a page that plays audio or video tells the app
 //! what plays, and the app keeps it playing when the app goes to the background or the screen turns off.
 //!
-//! - `start({title, artist, artworkUrl, playing, position, duration, rate, hasNext, hasPrevious})`: the app starts its foreground service
+//! - `start({title, artist, artworkUrl, playing, position, duration, rate, hasNext, hasPrevious, video, aspect})`: the app starts its foreground service
 //!   of type mediaPlayback (`MediaPlayback.kt`), with a media notification and a MediaSession;
 //! - `update({...})`: the same fields, for the notification and the session (play or pause, the place);
 //! - `stop()`: the service and the notification go.
 //!
 //! `hasNext` and `hasPrevious`: the page plays a list (a queue), so the notification and the session show Next and
 //! Previous, which go back to the page as `nexttrack` and `previoustrack`.
+//!
+//! `video` and `aspect` (width / height): the page shows a video, not only its sound. While such media plays, the
+//! app goes to picture-in-picture when the user leaves it (Home, Recents), in a window of that aspect, clamped to
+//! [`ASPECT_MIN`]..=[`ASPECT_MAX`] (Android's limits). The page hears `pipenter` and `pipexit`, so it can show only
+//! the video in the small window.
 //!
 //! The notification's and the session's buttons (play, pause, seek, stop, next, previous) go back to the page as
 //! `moquiDesktop.media.on(fn)` events. While the service runs, the activity does not pause the webview.
@@ -56,6 +61,9 @@ pub(crate) const ACTIONS: &[&str] = &["start", "update", "stop"];
 pub(crate) const TEXT_MAX: usize = 200;
 /// The most characters of the artwork's URL.
 pub(crate) const URL_MAX: usize = 2048;
+/// The narrowest and the widest picture-in-picture window Android allows (width / height).
+pub(crate) const ASPECT_MIN: f64 = 1.0 / 2.39;
+pub(crate) const ASPECT_MAX: f64 = 2.39;
 
 /// What the page tells of its media, as it gives it.
 #[derive(Debug, Default, Deserialize)]
@@ -70,6 +78,8 @@ pub(crate) struct MediaInfo {
     pub rate: Option<f64>,
     pub has_next: Option<bool>,
     pub has_previous: Option<bool>,
+    pub video: Option<bool>,
+    pub aspect: Option<f64>,
 }
 
 /// What the native code gets (`MediaPlayback.fromPage`), checked.
@@ -98,6 +108,12 @@ pub(crate) struct MediaState {
     /// the page plays a list and has an item before this one
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_previous: bool,
+    /// a video shows (picture-in-picture when the user leaves the app)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
+    /// the video's width / height, in [`ASPECT_MIN`]..=[`ASPECT_MAX`]; only with `video`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<f64>,
 }
 
 /// The action, if it is one of [`ACTIONS`].
@@ -151,6 +167,11 @@ pub(crate) fn state(info: &MediaInfo) -> MediaState {
         rate: amount(info.rate, 16.0).filter(|r| *r > 0.0),
         has_next: info.has_next.unwrap_or(false),
         has_previous: info.has_previous.unwrap_or(false),
+        video: info.video.unwrap_or(false),
+        aspect: info
+            .aspect
+            .filter(|a| a.is_finite() && *a > 0.0 && info.video.unwrap_or(false))
+            .map(|a| a.clamp(ASPECT_MIN, ASPECT_MAX)),
     }
 }
 
@@ -166,6 +187,8 @@ pub(crate) fn action_script(what: &str, position: Option<f64>) -> Option<String>
         "seekbackward",
         "nexttrack",
         "previoustrack",
+        "pipenter",
+        "pipexit",
     ];
     if !PAGE_ACTIONS.contains(&what) {
         return None;

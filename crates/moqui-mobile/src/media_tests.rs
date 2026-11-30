@@ -130,6 +130,44 @@ fn a_list_gives_next_and_previous_only_when_the_page_says_so() {
 }
 
 #[test]
+fn a_video_gives_its_aspect_clamped_and_only_with_video() {
+    let wide = state(&MediaInfo {
+        video: Some(true),
+        aspect: Some(16.0 / 9.0),
+        ..Default::default()
+    });
+    assert!(wide.video);
+    assert_eq!(wide.aspect, Some(16.0 / 9.0));
+    let json = serde_json::to_string(&wide).unwrap();
+    assert!(json.contains(r#""video":true"#) && json.contains(r#""aspect":1.7"#));
+    // a Short: 9:16 is in the limits; a strip is clamped; a bad number is dropped
+    let narrow = |a: f64| {
+        state(&MediaInfo {
+            video: Some(true),
+            aspect: Some(a),
+            ..Default::default()
+        })
+        .aspect
+    };
+    assert_eq!(narrow(9.0 / 16.0), Some(9.0 / 16.0));
+    assert_eq!(narrow(10.0), Some(super::ASPECT_MAX));
+    assert_eq!(narrow(0.1), Some(super::ASPECT_MIN));
+    assert_eq!(narrow(f64::NAN), None);
+    // sound only: no aspect, and nothing in the JSON
+    let sound = state(&MediaInfo {
+        aspect: Some(1.5),
+        ..Default::default()
+    });
+    assert!(!sound.video && sound.aspect.is_none());
+    assert_eq!(serde_json::to_string(&sound).unwrap(), "{}");
+    // the page hears the small window come and go
+    assert!(action_script("pipenter", None)
+        .unwrap()
+        .contains(r#""action":"pipenter""#));
+    assert!(action_script("pipexit", None).is_some());
+}
+
+#[test]
 fn relay_ranges_are_bounded() {
     use super::{bounded_range, Range, RELAY_CHUNK};
     let start = Range::From(0, RELAY_CHUNK - 1);

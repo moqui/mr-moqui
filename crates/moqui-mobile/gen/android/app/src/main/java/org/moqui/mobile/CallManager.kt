@@ -605,7 +605,7 @@ object CallManager {
         appScreen = activity?.let { WeakReference(it) }
     }
 
-    /** The app's activity, while it is there (a question the phone book asks). */
+    /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
 
     private fun closeRingScreen() {
