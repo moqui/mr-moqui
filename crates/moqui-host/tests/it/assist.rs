@@ -1957,7 +1957,9 @@ const SETTINGS_DATA: &str = r#"
     <moqui.security.UserPermission userPermissionId="AST_SET_PERM" description="Settings test permission"/>
     <moqui.security.UserGroupPermission userGroupId="AST_AGENT_USERS" userPermissionId="AST_SET_PERM" fromDate="1265184000000"/>
     <moqui.security.ArtifactGroup artifactGroupId="AST_SET_VIEW" description="Settings test view"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://webroot/screen/webroot/apps/AppList.xml"
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://tools/screen/System.xml"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="N"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://tools/screen/System/Access.xml"
         artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AST_SET_ALLOW" userGroupId="AST_AGENT_USERS" artifactGroupId="AST_SET_VIEW"
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
@@ -1966,6 +1968,7 @@ const SETTINGS_DATA: &str = r#"
         authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.agent.AgentConversation conversationId="AST_SET_CONV" userId="AST_ANN" agentId="assist" surfaceEnumId="AgsfDrawer"
         statusId="AgcActive"/>
+    <moqui.agent.AgentDefinition agentId="tui-only" agentName="Terminal" featureId="assist" surfaces="tui"/>
 </entity-facade-xml>"#;
 
 fn find<'a>(list: &'a Json, key: &str, id: &str) -> &'a Json {
@@ -2035,6 +2038,14 @@ fn the_drawer_settings_over_http_on_postgres() {
         json!({"tools": 0, "permissions": 0, "authorizations": 0})
     );
 
+    // the canvas read proxy, from the user's own request with nothing turned off, checks the user's authorization
+    // inside the drawer call: a screen ann is authorized for reads, one she is not is refused
+    let groups = "path=/apps/system/Access/Groups";
+    let (status, read) = ann.get("read", groups);
+    assert_eq!(status, 200, "{read}");
+    let (status, refused) = ann.get("read", "path=/apps/system/Cache/CacheList");
+    assert_eq!(status, 403, "{refused}");
+
     // each turned off, as ann's own rows
     let (status, changed) = ann.post(
         "settings",
@@ -2064,6 +2075,10 @@ fn the_drawer_settings_over_http_on_postgres() {
             ("AWT_TOOL".to_string(), tool.clone()),
         ]
     );
+
+    // a drawer read is narrowed now: the authorization ann turned off no longer reads
+    let (status, refused) = ann.get("read", groups);
+    assert_eq!(status, 403, "{refused}");
 
     // refused: AgentUse is locked, a deny is read-only, and what ann does not hold cannot be turned off
     for (kind, id) in [
@@ -2104,6 +2119,18 @@ fn the_drawer_settings_over_http_on_postgres() {
         withheld_rows(&factory, "EX_JOHN_DOE"),
         [("AWT_TOOL".to_string(), tool.clone())]
     );
+
+    // a terminal-only agent's tools are listed for the terminal
+    let (status, tui) = ann.get("settings", "surface=tui&agentId=tui-only");
+    assert_eq!(status, 200, "{tui}");
+    assert_eq!(
+        (tui["agentId"].as_str(), tui["surface"].as_str()),
+        (Some("tui-only"), Some("tui")),
+        "{tui}"
+    );
+    assert!(!tui["tools"].as_array().unwrap().is_empty(), "{tui}");
+    let (status, _) = ann.get("settings", "agentId=tui-only");
+    assert_eq!(status, 404, "not a drawer agent");
 
     // back on: ann's row goes
     let (status, changed) = ann.post(

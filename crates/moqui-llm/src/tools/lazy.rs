@@ -439,6 +439,24 @@ impl AgentTool for RunTool {
         };
         if let Some(entry) = catalog.get(&name) {
             if let Target::AddOn(tool) = &entry.target {
+                // refused since the call paused (turned off by the user, or no longer this agent's): nothing runs
+                if !entry.allowed {
+                    let why = entry
+                        .refusal
+                        .clone()
+                        .unwrap_or_else(|| "this agent may no longer run it".to_string());
+                    return match approval::for_call(ctx) {
+                        Ok(Some(view)) => refuse_approved(ctx, &view, &entry.name, &why),
+                        _ => ToolError::new(
+                            "not_allowed",
+                            format!(
+                                "{} cannot be run now: {why}, so nothing ran. Tell the user.",
+                                entry.name
+                            ),
+                        )
+                        .outcome(),
+                    };
+                }
                 if let Err(error) = set_write_rule(ctx, entry) {
                     return error.outcome();
                 }
@@ -586,6 +604,9 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
         return Err(unknown(name, &catalog));
     };
     if !entry.allowed {
+        if entry.refusal_kind() == Some(catalog::RefusalKind::TurnedOff) {
+            return Err(super::tool_off(&entry.name));
+        }
         let why = entry.refusal.clone().unwrap_or_default();
         return Err(ToolError::new(
             "not_allowed",

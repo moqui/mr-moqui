@@ -50,7 +50,35 @@ pub fn for_surface(surface: Surface, user_id: &str) -> Result<Option<Arc<Withhel
     Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
-/// The narrowing of the run `run_id` ([`for_surface`] of its surface and acting user); none for no such run.
+/// The narrowing of a run: [`for_surface`] of its surface and acting user, joined with the settings of the user of
+/// the narrowed session it was started from (`AgentRun.narrowUserId`), on any surface.
+///
+/// # Errors
+///
+/// As [`for_surface`].
+pub fn for_run(run: &super::RunRow) -> Result<Option<Arc<Withheld>>, Error> {
+    let own = for_surface(run.surface, run.acting_user())?;
+    let Some(narrow_user) = run.narrow_user_id.as_deref().filter(|user| !user.is_empty()) else {
+        return Ok(own);
+    };
+    let mut joined = own.map(|own| (*own).clone()).unwrap_or_default();
+    let started = withhold::load_withheld(narrow_user)?;
+    joined.permissions.extend(started.permissions);
+    joined.artifact_groups.extend(started.artifact_groups);
+    joined.tools.extend(started.tools);
+    Ok((!joined.is_empty()).then(|| Arc::new(joined)))
+}
+
+/// The user of the current session when it is narrowed: a run started now is narrowed by their settings too.
+pub fn started_narrowed() -> Option<String> {
+    withhold::withheld()?;
+    moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|user| !user.is_empty())
+}
+
+/// The narrowing of the run `run_id` ([`for_run`]); none for no such run.
 ///
 /// # Errors
 ///
@@ -59,7 +87,7 @@ pub fn of_run(facade: &EntityFacade, run_id: &str) -> Result<Option<Arc<Withheld
     let Some(run) = super::quietly(|| super::load_run(facade, run_id))? else {
         return Ok(None);
     };
-    for_surface(run.surface, run.acting_user())
+    for_run(&run)
 }
 
 /// The narrowing of a conversation's work that the browser asks for (its canvas's reads and writes): [`for_surface`]

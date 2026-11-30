@@ -1459,6 +1459,13 @@
             const on = (rows || []).filter((row) => row.on !== false).length;
             return { on, off: (rows || []).length - on };
         },
+        // the most ids one POST settings takes (the server's limit); more go in calls of this many
+        SETTINGS_MAX_IDS: 500,
+        settingsChunks(ids, size) {
+            const out = [];
+            for (let at = 0; at < (ids || []).length; at += size) out.push(ids.slice(at, at + size));
+            return out;
+        },
         // POST settings: one id or several (bulk), on or off
         settingsParams(list, ids, on, agentId) {
             const of = assist.SETTINGS_LISTS[list];
@@ -1536,7 +1543,8 @@
         attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", data: null, filter: { tools: "", permissions: "", authorizations: "" } },
+        settings: { open: false, tab: "tools", loading: false, error: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+            seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
 
@@ -2771,32 +2779,56 @@
             S().settings.error = "";
             return assist.loadSettings();
         },
+        // GET settings: only the newest read is taken, and none while a change is in flight (its answer or a read after
+        // it says what the server has); a server without the call, or with the agents off, takes the item away
         loadSettings() {
             const settings = S().settings;
+            const seq = ++settings.seq;
             settings.loading = true;
             return assist.call("settings", { agentId: S().convo.agentId || S().agentId }).then((json) => {
+                if (seq !== settings.seq || settings.posting > 0) return null;
                 settings.loading = false;
                 settings.data = json;
                 return json;
             }, (err) => {
+                if (seq !== settings.seq) return null;
                 settings.loading = false;
-                if (assist.turnOff("settings", err)) settings.open = false; else settings.error = err.errors;
+                if (err.status === 501 || (err.json && err.json.code === "disabled")) {
+                    S().off = Object.assign({}, S().off, { settings: true });
+                    settings.open = false;
+                } else settings.error = err.errors;
                 return null;
             });
         },
-        // turn rows of a list on or off: shown at once, posted, and put back with the reason when the server refuses
+        // turn rows of a list on or off: shown at once, posted (at most SETTINGS_MAX_IDS a call), and put back with the
+        // reason when the server refuses. A change's answer is taken when it was the only one in flight; after changes at
+        // once, the lists are read again when the last is answered, so an answer that came out of order is never shown.
         setSettings(list, ids, on) {
             const settings = S().settings;
-            const params = assist.settingsParams(list, ids, on, settings.data && settings.data.agentId);
-            if (!params || !settings.data) return Promise.resolve(false);
+            if (!settings.data || !ids || !ids.length) return Promise.resolve(false);
+            const chunks = assist.settingsChunks(ids, assist.SETTINGS_MAX_IDS);
+            if (chunks.length > 1) return Promise.all(chunks.map((chunk) => assist.setSettings(list, chunk, on))).then((done) => done.every(Boolean));
+            const params = assist.settingsParams(list, ids, on, settings.data.agentId);
+            if (!params) return Promise.resolve(false);
             const before = assist.settingsMark(settings.data, list, ids, on);
             settings.error = "";
+            settings.seq++;
+            settings.posting++;
+            if (settings.posting > 1) settings.raced = true;
+            const settled = () => {
+                settings.posting--;
+                if (settings.posting > 0 || !settings.raced) return false;
+                settings.raced = false;
+                assist.loadSettings();
+                return true;
+            };
             return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
-                settings.data = json;
+                if (!settled() && settings.posting === 0) settings.data = json;
                 return true;
             }, (err) => {
                 assist.settingsRestore(settings.data, list, before);
                 settings.error = assist.labels.settingsFailed + (err.errors ? ": " + err.errors : "");
+                settled();
                 return false;
             }));
         },

@@ -491,13 +491,20 @@ fn settings_answer(data_on: bool) -> Value {
 fn settings_from_the_pane_list_filter_and_turn_off() {
     let (mut view, link, _) = asked("");
     link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
-    let off = params(&[("kind", "tool"), ("id", "data"), ("on", "false"), ("agentId", "assist")]);
+    let off = params(&[
+        ("kind", "tool"),
+        ("id", "data"),
+        ("on", "false"),
+        ("agentId", "assist"),
+        ("surface", "tui"),
+    ]);
     link.answer_json("/assist/settings", off.clone(), settings_answer(false));
     // F10 › Settings reads the lists for the pane's agent and opens on the tools
     press(&mut view, Key::F(10));
     assert!(view.screen_text(100, 40).contains("Settings"));
     press(&mut view, Key::Char('s'));
-    assert_eq!(assist_calls(&link, "settings")[0], params(&[("agentId", "assist")]));
+    let read = params(&[("agentId", "assist"), ("surface", "tui")]);
+    assert_eq!(assist_calls(&link, "settings")[0], read);
     let text = view.screen_text(100, 40);
     for shown in [
         "Assist settings",
@@ -509,9 +516,12 @@ fn settings_from_the_pane_list_filter_and_turn_off() {
     ] {
         assert!(text.contains(shown), "{shown}: {text}");
     }
-    // Space turns the tool off: posted, and shown as the server has it
+    // Space turns the tool off: posted, then the lists read again and shown as the server has them
+    link.answer_json("/assist/settings", read.clone(), settings_answer(false));
     press(&mut view, Key::Char(' '));
-    assert_eq!(assist_calls(&link, "settings").last().unwrap(), &off);
+    let calls = assist_calls(&link, "settings");
+    assert_eq!(calls[calls.len() - 2], off);
+    assert_eq!(calls[calls.len() - 1], read);
     let text = view.screen_text(100, 40);
     assert!(text.contains("> [ ] data") && text.contains("Tools (1 off)"), "{text}");
     // the permissions, filtered by what is typed; AgentUse is locked and posts nothing
@@ -547,4 +557,37 @@ fn settings_from_the_pane_list_filter_and_turn_off() {
     );
     press(&mut view, Key::Escape);
     assert!(!view.screen_text(100, 40).contains("Assist settings"));
+}
+
+/// Quick toggles of several rows each go to the server at once, none replacing another that waits.
+#[test]
+fn quick_settings_toggles_all_post() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_answer(true));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    // the keys alone, with no answer in between: data off, then screen off
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    view.key(&KeyPress::plain(Key::Down));
+    view.key(&KeyPress::plain(Key::Char(' ')));
+    let text = view.screen_text(100, 40);
+    assert!(text.contains("[ ] data") && text.contains("> [ ] screen"), "{text}");
+    let posted: Vec<(String, String)> = view
+        .session_mut()
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request.call {
+            LinkCall::Json { url, parameters, .. } if url == "/assist/settings" && parameters.contains_key("kind") => {
+                Some((parameters["id"].clone(), parameters["on"].clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        posted,
+        [
+            ("data".to_string(), "false".to_string()),
+            ("screen".to_string(), "false".to_string())
+        ]
+    );
 }

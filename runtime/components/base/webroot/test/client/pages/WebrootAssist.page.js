@@ -940,4 +940,7 @@ test("Assist settings: a list filtered by every word, counted, and its rows turn
     assist.settingsRestore(data, "permissions", before);
     assert.deepEqual(permissions.map((row) => row.on), [true, true, false]);
     assert.ok(assist.labels.settings && assist.labels.settingsNote.indexOf("MCP, A2A and chat agents keep your full access") > 0);
+    // more ids than one call takes go in calls of at most that many
+    const many = Array.from({ length: 1201 }, (_, at) => "T" + at);
+    assert.deepEqual(assist.settingsChunks(many, assist.SETTINGS_MAX_IDS).map((chunk) => chunk.length), [500, 500, 201]);
 });

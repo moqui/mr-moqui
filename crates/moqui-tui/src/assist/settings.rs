@@ -78,6 +78,8 @@ pub struct Settings {
     pub filters: [String; 4],
     pub at: usize,
     pub loading: bool,
+    /// Changes posted and not answered yet: the lists are read again when the last is.
+    pub posting: usize,
 }
 
 fn text(value: &Value, name: &str) -> String {
@@ -316,6 +318,7 @@ impl Settings {
             ("kind".to_string(), tab.kind.to_string()),
             ("id".to_string(), id),
             ("on".to_string(), on),
+            ("surface".to_string(), "tui".to_string()),
         ]);
         if !self.agent_id.is_empty() {
             params.insert("agentId".to_string(), self.agent_id.clone());

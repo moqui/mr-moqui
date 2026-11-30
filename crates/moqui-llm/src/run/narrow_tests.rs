@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the user turned off for agents, in a run: a drawer run is narrowed and a job run is not, the parallel reads
-//! are narrowed as the step is, a conversation keeps the tool list it started with, a tool turned off since is
-//! refused (`tool_off`), and the catalog refuses a service tool turned off.
+//! What the user turned off for agents, in a run: a drawer or terminal run is narrowed and a job or MCP run is not,
+//! a run started from a narrowed session is narrowed whatever its surface, the parallel reads are narrowed as the step
+//! is, a conversation keeps the tool list it started with, a tool turned off since is refused (`tool_off`), also when
+//! its approved call resumes, and the catalog refuses a service or add-on tool turned off.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use serde_json::{json, Value as Json};
 
 use super::*;
 use crate::provider::fake::{self, Step};
-use crate::run::{start_run, wait_for, RunState, StartRequest};
+use crate::run::{load_run, start_run, wait_for, RunState, StartRequest, RUN};
 use crate::tools::schema::{object, Property};
 use crate::tools::{catalog, AgentTool, Classification, ClientCaps, ToolOutcome, ToolPolicy, ToolSpec};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -67,6 +68,44 @@ impl AgentTool for NarrowProbe {
 }
 
 crate::submit_tool!(NarrowProbe);
+
+/// A lazy add-on tool that asks for its approval, as `save_skill` may: reached through `run_tool`.
+struct NarrowLazy(ToolSpec);
+
+impl Default for NarrowLazy {
+    fn default() -> Self {
+        let mut spec = ToolSpec::new(
+            "narrow_lazy",
+            "Writes a test value after the user approves.",
+            object(&[Property::required("key", "string", "")]),
+            Classification::Write,
+        )
+        .needs(&[PROBE_CAP]);
+        spec.lazy = true;
+        Self(spec)
+    }
+}
+
+impl AgentTool for NarrowLazy {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn call(&self, ctx: &mut crate::run::context::TurnContext<'_>, args: Json) -> ToolOutcome {
+        crate::tools::tests::approval_call(ctx, args)
+    }
+
+    fn resume(
+        &self,
+        ctx: &mut crate::run::context::TurnContext<'_>,
+        _args: Json,
+        _input: &crate::tools::ToolInput,
+    ) -> ToolOutcome {
+        crate::tools::tests::approval_resume(ctx)
+    }
+}
+
+crate::submit_tool!(NarrowLazy);
 
 struct Bed {
     ctx: ExecutionContext,
@@ -324,4 +363,175 @@ fn the_catalog_refuses_a_service_tool_turned_off() {
     assert!(crate::tools::tool_off("x")
         .to_text()
         .starts_with("{\"error\":\"tool_off\""));
+}
+
+#[test]
+fn a_terminal_run_is_narrowed_and_an_mcp_run_is_not() {
+    let bed = bed("tui", "", "");
+    let _entered = bed.ctx.enter();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    let (_, tui, _) = turn(&bed, &request(Surface::Tui, None), &[("nt1", "narrow_probe")]);
+    assert_eq!(tui, ["narrowed=true holds=false"]);
+    // an MCP run is driven by the MCP server with the user's full authority: its row narrows nothing
+    let started = start_run(&bed.factory, &request(Surface::Job, None)).unwrap();
+    let mut run = load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    run.surface = Surface::Mcp;
+    assert!(for_run(&run).unwrap().is_none());
+    run.surface = Surface::Tui;
+    assert!(for_run(&run).unwrap().is_some());
+    assert!(wait_for(&bed.factory, &started.run_id, WAIT).is_ok());
+}
+
+#[test]
+fn a_run_started_from_a_narrowed_session_is_narrowed_on_any_surface() {
+    let bed = bed("started", "", "");
+    let _entered = bed.ctx.enter();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    let narrowing = Arc::new(withhold::load_withheld(USER).unwrap());
+    let (_, plain, _) = turn(&bed, &request(Surface::Job, None), &[("ns1", "narrow_probe")]);
+    assert_eq!(
+        plain,
+        ["narrowed=false holds=true"],
+        "a job run from a session not narrowed"
+    );
+    let scope = withhold::scoped_withheld(Some(narrowing));
+    let (_, carried, _) = turn(&bed, &request(Surface::Job, None), &[("ns2", "narrow_probe")]);
+    drop(scope);
+    assert_eq!(
+        carried,
+        ["narrowed=true holds=false"],
+        "a job run started from a narrowed session"
+    );
+    let runs = bed
+        .facade
+        .find(RUN)
+        .unwrap()
+        .eq("narrowUserId", Value::string(USER))
+        .list()
+        .unwrap();
+    assert_eq!(runs.values().len(), 1);
+}
+
+/// A run whose model calls `tool` with `args` and is paused for its approval: the run and the approval.
+fn paused(bed: &Bed, tool: &str, args: Json) -> (String, String) {
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "a1".to_string(),
+                    name: tool.to_string(),
+                    arguments: args.to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let started = start_run(&bed.factory, &request(Surface::Drawer, None)).unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let run = load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    (started.run_id, run.pause_ref.unwrap())
+}
+
+/// Approve `approval_id` as the user, wait for the run, and answer the approval's status and the last tool result.
+fn approved(bed: &Bed, run_id: &str, approval_id: &str) -> (crate::approval::ApprovalStatus, String) {
+    crate::approval::decide(
+        &bed.factory,
+        approval_id,
+        &crate::approval::Decider::scripted(USER, crate::approval::Channel::Drawer),
+        &crate::approval::Decision::Approve { arguments: None },
+    )
+    .unwrap();
+    assert_eq!(wait_for(&bed.factory, run_id, WAIT).unwrap(), RunState::Completed);
+    let status = crate::approval::load(&bed.facade, approval_id).unwrap().unwrap().status;
+    let sent = fake::requests(&bed.endpoint);
+    let result = sent[sent.len() - 1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default().to_string())
+        .unwrap_or_default();
+    (status, result)
+}
+
+#[test]
+fn an_approved_call_of_a_tool_turned_off_since_runs_nothing_and_its_approval_fails() {
+    let bed = bed("resumed", "", "");
+    let _entered = bed.ctx.enter();
+    let (run_id, approval_id) = paused(&bed, "test_approve", json!({"key": "narrow-resumed"}));
+    withhold(&bed, AWT_TOOL, "test_approve");
+    let (status, result) = approved(&bed, &run_id, &approval_id);
+    assert!(result.contains("\"tool_off\""), "{result}");
+    assert_eq!(status, crate::approval::ApprovalStatus::Failed);
+    assert!(crate::tools::tests::calls("narrow-resumed").is_empty(), "nothing ran");
+}
+
+#[test]
+fn an_approved_add_on_call_turned_off_since_runs_nothing_and_its_approval_fails() {
+    let bed = bed("addon", "", "");
+    let _entered = bed.ctx.enter();
+    let args = json!({"name": "narrow_lazy", "parameters": {"key": "narrow-addon"}});
+    let (run_id, approval_id) = paused(&bed, "run_tool", args);
+    withhold(&bed, AWT_TOOL, "narrow_lazy");
+    let (status, result) = approved(&bed, &run_id, &approval_id);
+    assert!(
+        result.contains("turned it off for agents in Assist settings"),
+        "{result}"
+    );
+    assert_eq!(status, crate::approval::ApprovalStatus::Failed);
+    assert!(crate::tools::tests::calls("narrow-addon").is_empty(), "nothing ran");
+}
+
+#[test]
+fn run_tool_of_a_service_turned_off_answers_tool_off() {
+    let bed = bed("runtool", "", "");
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        catalog::EXPOSURE,
+        &[
+            ("toolName", "narrow_service"),
+            ("serviceName", "org.moqui.impl.BasicServices.find#Enumeration"),
+            ("title", "Find enumerations"),
+            ("lockVersion", "1"),
+        ],
+    );
+    withhold(&bed, AWT_TOOL, "narrow_service");
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "rt1".to_string(),
+                    name: "run_tool".to_string(),
+                    arguments: json!({"name": "narrow_service", "parameters": {}}).to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let started = start_run(&bed.factory, &request(Surface::Drawer, None)).unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    let sent = fake::requests(&bed.endpoint);
+    let result = sent[sent.len() - 1]["messages"].to_string();
+    assert!(
+        result.contains("tool_off") && result.contains("Do not work around it"),
+        "{result}"
+    );
 }

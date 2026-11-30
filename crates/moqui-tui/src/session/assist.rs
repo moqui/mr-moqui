@@ -464,9 +464,22 @@ impl Session {
             Key::PageUp => settings.move_by(-10),
             Key::PageDown => settings.move_by(10),
             Key::Backspace => settings.type_filter(None),
+            // each row's change on a lane of its own, so quick toggles of several rows all go; the lists are read again
+            // once none is in flight
             Key::Char(' ') => match settings.toggle() {
-                Some(("memory", params)) => self.assist_call("memory:settings", "memory", "post", params),
-                Some((call, params)) => self.assist_call("settings:post", call, "post", params),
+                Some(("memory", params)) => {
+                    settings.posting += 1;
+                    self.assist_call("memory:settings", "memory", "post", params);
+                }
+                Some((call, params)) => {
+                    settings.posting += 1;
+                    let lane = format!(
+                        "settings:post:{}:{}",
+                        params.get("kind").map_or("", String::as_str),
+                        params.get("id").map_or("", String::as_str)
+                    );
+                    self.assist_call(&lane, call, "post", params);
+                }
                 None => self.set_message("This one cannot be turned off.".to_string(), false),
             },
             Key::Char(ch) if press.is_plain() && !settings.tab().kind.is_empty() => settings.type_filter(Some(*ch)),
@@ -486,20 +499,37 @@ impl Session {
         } else {
             self.assist.agent_id.clone()
         };
-        let mut params = BTreeMap::new();
+        let mut params = BTreeMap::from([("surface".to_string(), "tui".to_string())]);
         if !agent.is_empty() {
             params.insert("agentId".to_string(), agent);
         }
         self.assist_call("settings", "settings", "get", params);
     }
 
-    /// The settings answered: into the overlay when it is open.
+    /// The settings overlay, when it is open.
+    fn settings_overlay(&mut self) -> Option<&mut Settings> {
+        self.overlays.iter_mut().rev().find_map(|overlay| match overlay {
+            Overlay::AssistSettings(settings) => Some(settings.as_mut()),
+            _ => None,
+        })
+    }
+
+    /// The lists `GET settings` answered: into the overlay, unless a change is still in flight (its read follows).
     fn take_settings(&mut self, value: &Value) {
-        for overlay in self.overlays.iter_mut().rev() {
-            if let Overlay::AssistSettings(settings) = overlay {
-                settings.take(value);
-                return;
-            }
+        if let Some(settings) = self.settings_overlay().filter(|settings| settings.posting == 0) {
+            settings.take(value);
+        }
+    }
+
+    /// A change answered (or refused): once none is in flight, the lists are read again, as the server has them after
+    /// all of them.
+    fn settings_posted(&mut self) {
+        let Some(settings) = self.settings_overlay() else {
+            return;
+        };
+        settings.posting = settings.posting.saturating_sub(1);
+        if settings.posting == 0 {
+            self.read_settings();
         }
     }
 
@@ -633,10 +663,10 @@ impl Session {
                 } else if lane == "events" {
                     // The poll goes on: one failed read is not the end of the run.
                     self.poll_later();
-                } else if lane == "settings:post" || lane == "memory:settings" {
+                } else if lane.starts_with("settings:post") || lane == "memory:settings" {
                     // the change shown at once goes back as the server has it
                     self.set_message(format!("Not changed: {error}"), true);
-                    self.read_settings();
+                    self.settings_posted();
                 } else {
                     self.set_message(error, true);
                 }
@@ -722,8 +752,9 @@ impl Session {
                     .collect();
                 self.open_menu("Conversations", items);
             }
+            "settings" if lane.starts_with("settings:post") => self.settings_posted(),
             "settings" => self.take_settings(&value),
-            "memory" if lane == "memory:settings" => self.read_settings(),
+            "memory" if lane == "memory:settings" => self.settings_posted(),
             "tasks" => {
                 let items = value
                     .get("waiting")

@@ -425,3 +425,49 @@ test("Settings: opened from the menu, its tabs, a toggle posted and put back on 
         await settle();
     }
 });
+
+test("Settings: two changes answered out of order, then the lists read again; a 404 keeps the item, a 501 takes it away", async () => {
+    const lists = (dataOn, screenOn) => ({ agentId: "assist", general: { surfaces: ["drawer", "tui"] }, permissions: [], authorizations: [],
+        tools: [{ name: "data", kind: "builtin", on: dataOn }, { name: "screen", kind: "builtin", on: screenOn }], off: {} });
+    const posts = [];
+    let reads = 0;
+    let server = lists(true, true);
+    const call = assist.call;
+    assist.call = (name, params, method) => {
+        if (name !== "settings") return call(name, params, method);
+        if (method !== "POST") { reads++; return Promise.resolve(JSON.parse(JSON.stringify(server))); }
+        return new Promise((resolve) => posts.push({ params, resolve }));
+    };
+    try {
+        s.settings.tab = "tools";
+        await assist.openSettings();
+        await settle();
+        assist.setSettings("tools", ["data"], false);
+        assist.setSettings("tools", ["screen"], false);
+        assert.deepEqual(posts.map((post) => post.params.id), ["data", "screen"], "both posted at once");
+        // the second answers first, with only its own change; then the first, with only its own
+        posts[1].resolve(lists(true, false));
+        await settle();
+        assert.deepEqual(s.settings.data.tools.map((row) => row.on), [false, false], "no answer shown while another is in flight");
+        server = lists(false, false);
+        const before = reads;
+        posts[0].resolve(lists(false, true));
+        await settle();
+        assert.equal(reads, before + 1, "read again after the last answer");
+        assert.deepEqual(s.settings.data.tools.map((row) => row.on), [false, false]);
+        // a 404 is shown, not taken as a server without the call; a 501 takes the item away
+        assist.call = () => Promise.reject({ status: 404, json: { code: "not_found" }, errors: "there is no agent x" });
+        await assist.loadSettings();
+        assert.equal(s.off.settings, undefined);
+        assert.equal(s.settings.error, "there is no agent x");
+        assist.call = () => Promise.reject({ status: 501, json: { code: "not_available" }, errors: "no" });
+        await assist.loadSettings();
+        assert.equal(s.off.settings, true);
+    } finally {
+        assist.call = call;
+        s.off = Object.assign({}, s.off, { settings: false });
+        s.settings.open = false;
+        s.settings.error = "";
+        await settle();
+    }
+});

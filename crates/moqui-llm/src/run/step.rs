@@ -870,7 +870,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     login(&user)?;
     // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
     // full authority (plans: assist agent security granularity, phase 2)
-    let withheld = narrow::for_surface(run.surface, &user.user_id)?;
+    let withheld = narrow::for_run(&run)?;
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: run.agent_id.clone(),
@@ -2176,8 +2176,12 @@ impl Turn {
                     let input = resume_input(inputs, approval.as_ref()).map(|at| inputs.remove(at));
                     let outcome = match (&offered, &input) {
                         (Some(offered), Some(input)) if self.take_input(call, input)? => {
-                            let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
-                            self.invoke(call, offered, args, Some(&input.tool_input()))
+                            if self.tool_off(&call.name) {
+                                self.refuse_off(call, offered, approval.as_ref())
+                            } else {
+                                let args = tools::repair::repair(&call.arguments, &offered.tool.spec().parameters).args;
+                                self.invoke(call, offered, args, Some(&input.tool_input()))
+                            }
                         }
                         (None, _) => ToolOutcome::Failed(format!("There is no tool named {} now.", call.name)),
                         _ => ToolOutcome::Failed("No answer came for this call.".to_string()),
@@ -2565,6 +2569,31 @@ impl Turn {
 
     /// Call (or resume) one tool on this thread, a READ under the read fence.
     fn invoke(&mut self, call: &StoredCall, offered: &Offered, args: Json, input: Option<&ToolInput>) -> ToolOutcome {
+        self.in_context(call, offered, |ctx| invoke(offered.tool.as_ref(), ctx, args, input))
+    }
+
+    /// A resumed call of a tool the user turned off for agents since it paused (`tool_off`): nothing runs, and its
+    /// approval, when the user approved it, fails (through Executing) so its card says so.
+    fn refuse_off(
+        &mut self,
+        call: &StoredCall,
+        offered: &Offered,
+        approval: Option<&crate::approval::ApprovalView>,
+    ) -> ToolOutcome {
+        let refusal = tools::tool_off(&call.name);
+        if let Some(view) = approval {
+            self.in_context(call, offered, |mut ctx| {
+                if let Ok(grant) = crate::approval::begin(&mut ctx, &view.approval_id, &view.args) {
+                    let why = json!({"error": refusal.instruction});
+                    crate::approval::finish(&mut ctx, &grant.approval_id, false, &why);
+                }
+            });
+        }
+        refusal.outcome()
+    }
+
+    /// `body` with the context of a call of `offered`.
+    fn in_context<R>(&mut self, call: &StoredCall, offered: &Offered, body: impl FnOnce(TurnContext<'_>) -> R) -> R {
         let reference = call.reference();
         let can_ask = self.run.caps.has(caps::APPROVAL_INLINE) || self.run.caps.has(caps::APPROVAL_LINK);
         let approvals = self.approvals(offered, can_ask);
@@ -2587,7 +2616,7 @@ impl Turn {
             },
             call: &reference,
         };
-        invoke(offered.tool.as_ref(), ctx, args, input)
+        body(ctx)
     }
 
     /// Independent reads, each on a thread of its own in a context logged in as the user; their events and spending

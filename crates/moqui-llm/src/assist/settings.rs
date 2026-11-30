@@ -84,15 +84,17 @@ pub(super) fn settings(caller: &Caller, params: &Params) -> Answer {
     }
 }
 
-/// `GET settings`: `agentId` (the drawer's default agent when not given) chooses whose tools are listed.
+/// `GET settings`: `surface` (`drawer`, the default, or `tui`) and `agentId` (that surface's default agent when not
+/// given) choose whose tools are listed, with that surface's tools.
 pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
-    let agent = chosen_agent(caller, params)?;
+    let chosen = chosen_agent(caller, params)?;
     let withheld = withhold::load_withheld(&caller.user_id)?;
-    answer(caller, agent.as_ref(), &withheld)
+    answer(caller, &chosen, &withheld)
 }
 
 /// `POST settings`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list, or JSON text of one), `on`
-/// (true removes the user's rows, false adds them), `agentId` as for the read. Answers the lists as the read does.
+/// (true removes the user's rows, false adds them), `surface` and `agentId` as for the read. Answers the lists as the
+/// read does. Two changes at once both hold: a row another call made meanwhile is taken as made.
 pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
     let kind = params
         .text("kind")
@@ -103,10 +105,9 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
         .flag("on")
         .ok_or_else(|| DrawerError::invalid("on (true or false) is required"))?;
     let ids = ids_of(params)?;
-    let agent = chosen_agent(caller, params)?;
-    let withheld = withhold::load_withheld(&caller.user_id)?;
+    let chosen = chosen_agent(caller, params)?;
     if !on {
-        let holdable = holdable(caller, kind, agent.as_ref())?;
+        let holdable = holdable(caller, kind, &chosen)?;
         for id in &ids {
             if kind == Kind::Permission && id == LOCKED_PERMISSION {
                 return Err(DrawerError::invalid(format!(
@@ -122,24 +123,34 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
             }
         }
     }
-    let current = match kind {
-        Kind::Tool => &withheld.tools,
-        Kind::Permission => &withheld.permissions,
-        Kind::Authz => &withheld.artifact_groups,
-    };
+    // a row is looked for in the transaction that writes it; a create that lost to another call's is tried once more,
+    // when that call's row is there to see
+    let written = write_rows(caller, kind, &ids, on);
+    if let Err(error) = written {
+        tracing::info!("the Assist settings of {} are written again: {error}", caller.user_id);
+        write_rows(caller, kind, &ids, on)?;
+    }
+    let withheld = withhold::load_withheld(&caller.user_id)?;
+    answer(caller, &chosen, &withheld)
+}
+
+/// Add (off) or remove (on) the caller's rows of `kind` for `ids`, in one transaction.
+fn write_rows(caller: &Caller, kind: Kind, ids: &[String], on: bool) -> Result<(), moqui_lib::error::Error> {
     let facade = &caller.facade;
     quietly(|| {
         run::in_tx(facade, || {
-            for id in &ids {
-                if on {
-                    facade
+            for id in ids {
+                let rows = || -> Result<_, moqui_lib::error::Error> {
+                    Ok(facade
                         .find(WITHHOLD_ENTITY)?
                         .eq("userId", Value::string(&caller.user_id))
                         .eq("withholdTypeEnumId", Value::string(kind.type_enum_id()))
                         .eq("withholdId", Value::string(id))
-                        .disable_authz()
-                        .delete_all()?;
-                } else if !current.contains(id) {
+                        .disable_authz())
+                };
+                if on {
+                    rows()?.delete_all()?;
+                } else if rows()?.one()?.is_none() {
                     let mut row = facade.make_value(WITHHOLD_ENTITY)?;
                     row.set("userId", Value::string(&caller.user_id));
                     row.set("withholdTypeEnumId", Value::string(kind.type_enum_id()));
@@ -149,9 +160,7 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
             }
             Ok(())
         })
-    })?;
-    let withheld = withhold::load_withheld(&caller.user_id)?;
-    answer(caller, agent.as_ref(), &withheld)
+    })
 }
 
 /// `id`, else `ids`: at least one, at most [`MAX_IDS`], each trimmed and not empty.
@@ -179,29 +188,43 @@ fn ids_of(params: &Params) -> Result<Vec<String>, DrawerError> {
     Ok(ids)
 }
 
-/// The agent whose tools are listed: `agentId`, one of the drawer's agents, else the drawer's default (`assist`, else
-/// the first); none when the drawer has no agent.
-fn chosen_agent(caller: &Caller, params: &Params) -> Result<Option<AgentDef>, DrawerError> {
-    let agents = super::read::drawer_agents(&caller.facade)?;
-    match params.text("agentId") {
-        Some(wanted) => agents
-            .into_iter()
-            .map(|(agent, _)| agent)
-            .find(|agent| agent.agent_id == wanted)
-            .map(Some)
-            .ok_or_else(|| DrawerError::not_found("agent", &wanted)),
-        None => Ok(agents
+/// Whose tools are listed, and on which surface.
+struct Chosen {
+    agent: Option<AgentDef>,
+    surface: Surface,
+}
+
+/// The agent whose tools are listed: `agentId`, one of the agents serving `surface` (the drawer, or `tui` from the
+/// terminal), else that surface's default (`assist`, else the first); none when no agent serves it.
+fn chosen_agent(caller: &Caller, params: &Params) -> Result<Chosen, DrawerError> {
+    let surface = match params.text("surface") {
+        None => Surface::Drawer,
+        Some(text) => Surface::parse(&text)
+            .filter(|surface| SURFACES.contains(surface))
+            .ok_or_else(|| DrawerError::invalid("surface is drawer or tui"))?,
+    };
+    let agents = super::read::surface_agents(&caller.facade, surface)?;
+    let agent = match params.text("agentId") {
+        Some(wanted) => Some(
+            agents
+                .into_iter()
+                .map(|(agent, _)| agent)
+                .find(|agent| agent.agent_id == wanted)
+                .ok_or_else(|| DrawerError::not_found("agent", &wanted))?,
+        ),
+        None => agents
             .iter()
             .find(|(agent, _)| agent.agent_id == "assist")
             .or_else(|| agents.first())
-            .map(|(agent, _)| agent.clone())),
-    }
+            .map(|(agent, _)| agent.clone()),
+    };
+    Ok(Chosen { agent, surface })
 }
 
 /// The ids of `kind` the user may turn off now.
-fn holdable(caller: &Caller, kind: Kind, agent: Option<&AgentDef>) -> Result<BTreeSet<String>, DrawerError> {
+fn holdable(caller: &Caller, kind: Kind, chosen: &Chosen) -> Result<BTreeSet<String>, DrawerError> {
     Ok(match kind {
-        Kind::Tool => tool_rows(caller, agent)?.into_iter().map(|tool| tool.name).collect(),
+        Kind::Tool => tool_rows(caller, chosen)?.into_iter().map(|tool| tool.name).collect(),
         Kind::Permission => withhold::held_permissions(&caller.user_id)?
             .into_iter()
             .map(|held| held.id)
@@ -223,16 +246,16 @@ struct ToolRow {
     description: String,
 }
 
-/// The tools of `agent` on the drawer, by name: the built-in tools it is offered before the user's set is left out, and
+/// The tools of the chosen agent on its surface, by name: the built-in tools it is offered before the user's set is left out, and
 /// the catalog's tools it and the user may run, read as the user on a context of its own (the request's frames and its
 /// disabled authorization would answer every check).
-fn tool_rows(caller: &Caller, agent: Option<&AgentDef>) -> Result<Vec<ToolRow>, DrawerError> {
-    let Some(agent) = agent else {
+fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerError> {
+    let Some(agent) = &chosen.agent else {
         return Ok(Vec::new());
     };
     let facade = &caller.facade;
     let policy = quietly(|| ToolPolicy::load(facade, &agent.agent_id))?;
-    let mut caps = ClientCaps::for_surface(Surface::Drawer);
+    let mut caps = ClientCaps::for_surface(chosen.surface);
     if crate::screen::installed() {
         caps = caps.with([tools::caps::SCREEN]);
     }
@@ -297,10 +320,10 @@ fn first_line(text: &str) -> String {
 }
 
 /// The settings answer: `{agentId, surfaces, general, tools, permissions, authorizations, off}`.
-fn answer(caller: &Caller, agent: Option<&AgentDef>, withheld: &Withheld) -> Answer {
+fn answer(caller: &Caller, chosen: &Chosen, withheld: &Withheld) -> Answer {
     let llm = crate::facade(&caller.factory);
     let surfaces: Vec<&str> = SURFACES.iter().map(|surface| surface.as_str()).collect();
-    let mut tools: Vec<Json> = tool_rows(caller, agent)?
+    let mut tools: Vec<Json> = tool_rows(caller, chosen)?
         .into_iter()
         .map(|tool| {
             json!({"name": tool.name, "kind": tool.kind, "classification": tool.classification,
@@ -368,7 +391,8 @@ fn answer(caller: &Caller, agent: Option<&AgentDef>, withheld: &Withheld) -> Ans
     }
     let off = |rows: &[Json]| rows.iter().filter(|row| row["on"] == json!(false)).count();
     Ok(json!({
-        "agentId": agent.map(|agent| agent.agent_id.clone()),
+        "agentId": chosen.agent.as_ref().map(|agent| agent.agent_id.clone()),
+        "surface": chosen.surface.as_str(),
         "surfaces": surfaces,
         "general": {
             "memory": {"preference": crate::memory::preference(&caller.user_id, llm.conf().assist.memory_default)},

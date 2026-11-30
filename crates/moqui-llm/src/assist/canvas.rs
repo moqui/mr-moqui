@@ -75,23 +75,17 @@ fn narrowing(
     Ok(run::narrow::of_conversation(Some(&surface), &caller.user_id)?)
 }
 
-/// `body` as the user narrowed by `withheld`, on a context of its own (the request's has its frames already), or here
-/// when nothing is withheld.
+/// `body` as the user, narrowed by `withheld` when given, on a context of its own with authorization on and nothing on
+/// its artifact stack. The drawer call runs with authorization disabled (`call#Drawer` from its transition), with the
+/// request's frames on the stack, so a render there would check nothing the user may do: every canvas read and write
+/// renders here instead, narrowed or not.
 fn narrowed<T: Send>(
     caller: &Caller,
     withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
     body: impl FnOnce() -> T + Send,
 ) -> Result<T, DrawerError> {
-    let Some(withheld) = withheld else {
-        return Ok(body());
-    };
     let username = run::narrow::username_of(&caller.facade, &caller.user_id)?;
-    Ok(run::narrow::on_own_context(
-        &caller.factory,
-        &username,
-        Some(withheld),
-        body,
-    )?)
+    Ok(run::narrow::on_own_context(&caller.factory, &username, withheld, body)?)
 }
 
 /// The version the call is about (required) must be the canvas's current one.
