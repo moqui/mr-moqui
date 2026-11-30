@@ -16,7 +16,10 @@
 //! from the webroot's `shellSearch` transition (`sri.getShellSearch`, the `palette-source` services of the apps the
 //! user may open, each in its app's context); Screens and Actions come from the shell data (the menus to depth two and
 //! the palette actions) ranked with Java's browse weights: a title word 80, the screen's name 40, a parent's title 10,
-//! the whole text in the title +200, a component alias of a word half of its weight ([`SkillIndex::alias_words`]).
+//! the whole text in the title, as written or word for word with a plural for a singular, +200, a component alias of
+//! a word half of its weight ([`SkillIndex::alias_words`]), and
+//! a component's phrase alias of the whole text ("user groups") every word and +190 on the screen its term titles,
+//! just below a title that holds the text itself.
 //! The answer is one line a hit, at most `limit` (5, up to 10) a group, with a `more:` line where a group has more.
 
 use std::collections::BTreeMap;
@@ -323,6 +326,10 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
         .unwrap_or_default()
         .to_lowercase();
     let trail = entry.trail.to_lowercase();
+    if titled_by_phrase_alias(&title_words, query, index) {
+        // just below the text itself in the title (every word's 80 and +200)
+        return (query.len(), 80 * i64::try_from(query.len()).unwrap_or(1) + ALIAS_TITLE);
+    }
     let mut matched = 0;
     let mut score = 0;
     for word in query {
@@ -345,10 +352,58 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
             score += weight;
         }
     }
-    if entry.title.to_lowercase().contains(phrase) {
+    // the text in the title as written, or word for word with a plural for a singular ("work orders" in Work Order)
+    if entry.title.to_lowercase().contains(phrase) || title_holds_query(&title_words, query) {
         score += 200;
     }
     (matched, score)
+}
+
+/// Whether a run of the title's words is the query word for word, each the same or the plural of the other.
+fn title_holds_query(title_words: &[String], query: &[String]) -> bool {
+    !query.is_empty()
+        && query.len() <= title_words.len()
+        && title_words
+            .windows(query.len())
+            .any(|run| run.iter().zip(query).all(|(title, word)| same_or_plural(word, title)))
+}
+
+/// The weight of a screen whose title a phrase alias of the whole text names: just below the text in its title (+200).
+const ALIAS_TITLE: i64 = 190;
+
+/// Whether a phrase alias of the whole query names the entry's title: with `"group": ["user group"]` in a component's
+/// aliases, "user groups" is the screen titled Groups (not Feature groups), as if its title held every word. One way
+/// only: the query is an alias and the title is its term, never the other way ("group" does not find a screen titled
+/// User group by this). The query is tried as written and with each word stemmed; the title matches the term word for
+/// word, a plural as its singular and nothing looser ("list" is not "Listing").
+fn titled_by_phrase_alias(title_words: &[String], query: &[String], index: &SkillIndex) -> bool {
+    if query.len() < 2 || title_words.is_empty() {
+        return false;
+    }
+    let stemmed: Vec<String> = query
+        .iter()
+        .map(|word| word_forms(word).pop().unwrap_or_else(|| word.clone()))
+        .collect();
+    let phrases = [query.join(" "), stemmed.join(" ")];
+    index
+        .aliases
+        .iter()
+        .filter(|(_, aliases)| aliases.iter().any(|alias| phrases.contains(alias)))
+        .any(|(term, _)| {
+            let term = words(term);
+            term.len() == title_words.len()
+                && term
+                    .iter()
+                    .zip(title_words)
+                    .all(|(term, title)| same_or_plural(term, title))
+        })
+}
+
+/// The same word, or one the plural of the other (`group`, `groups`; `entry`, `entries`).
+fn same_or_plural(left: &str, right: &str) -> bool {
+    let plural_of =
+        |plural: &str, single: &str| plural.ends_with('s') && word_forms(plural).iter().any(|form| form == single);
+    left == right || plural_of(left, right) || plural_of(right, left)
 }
 
 crate::submit_tool!(Search);
@@ -429,6 +484,91 @@ mod tests {
             "/apps/sales/Party",
             "an alias of the stem"
         );
+    }
+
+    #[test]
+    /// A phrase alias of the whole text names the screen its term titles: "user groups" is Groups, ahead of the other
+    /// screens with "groups" in their titles, which it still finds by that word.
+    fn a_phrase_alias_of_the_text_finds_the_screen_its_term_titles() {
+        let entries = vec![
+            entry("Feature Groups", "Catalog", "/apps/marble/Catalog/FeatureGroup"),
+            entry("Users", "Admin", "/apps/Admin/Users"),
+            entry("Groups", "System › Access", "/apps/system/Access/Groups"),
+            entry(
+                "Artifact groups",
+                "System › Access",
+                "/apps/system/Access/ArtifactGroups",
+            ),
+        ];
+        let mut index = SkillIndex::default();
+        assert!(
+            rank(&entries, "user groups", &index).is_empty(),
+            "no title has both words"
+        );
+        index
+            .aliases
+            .insert("group".to_string(), vec!["user group".to_string()]);
+        let hits = rank(&entries, "user groups", &index);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/apps/system/Access/Groups");
+        assert_eq!(
+            rank(&entries, "user group", &index)[0].path,
+            "/apps/system/Access/Groups"
+        );
+        assert_eq!(rank(&entries, "groups", &index).len(), 3, "one word is no phrase");
+    }
+
+    /// The alias goes one way (the text is an alias, the title its term), weighs just below the text in a title, and
+    /// a plural is the only looser form: the term as the text does not find the alias's title.
+    #[test]
+    fn a_phrase_alias_goes_one_way_and_below_the_text_itself() {
+        let entries = vec![
+            entry("Job Card", "Maintenance", "/apps/Maintenance/JobCard"),
+            entry("Repair Order", "Maintenance", "/apps/Maintenance/RepairOrder"),
+            entry("Work Orders", "Manufacturing", "/apps/Manufacturing/WorkOrders"),
+            entry("Listing", "Commerce", "/apps/Commerce/Listing"),
+        ];
+        let mut index = SkillIndex::default();
+        index
+            .aliases
+            .insert("work order".to_string(), vec!["job card".to_string()]);
+        index
+            .aliases
+            .insert("repair order".to_string(), vec!["work order".to_string()]);
+        index
+            .aliases
+            .insert("listing".to_string(), vec!["price list".to_string()]);
+        let hits = rank(&entries, "work order", &index);
+        assert_eq!(
+            hits[0].path, "/apps/Manufacturing/WorkOrders",
+            "the text itself first: {hits:?}"
+        );
+        assert_eq!(
+            hits[1].path, "/apps/Maintenance/RepairOrder",
+            "then the term of its alias: {hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|hit| hit.title == "Job Card"),
+            "never the reverse: {hits:?}"
+        );
+        assert!(rank(&entries, "price lists", &index)
+            .iter()
+            .any(|hit| hit.title == "Listing"));
+        assert!(
+            !same_or_plural("list", "listing")
+                && same_or_plural("groups", "group")
+                && same_or_plural("entry", "entries")
+        );
+        // the text in another form in a title outranks the alias: "work orders" is Work Order before Repair Order
+        let singular = vec![
+            entry("Repair Order", "Maintenance", "/apps/Maintenance/RepairOrder"),
+            entry("Work Order", "Manufacturing", "/apps/Manufacturing/WorkOrder"),
+        ];
+        let hits = rank(&singular, "work orders", &index);
+        assert_eq!(hits[0].path, "/apps/Manufacturing/WorkOrder", "{hits:?}");
+        assert_eq!(hits[1].path, "/apps/Maintenance/RepairOrder", "{hits:?}");
+        assert!(title_holds_query(&words("Open Work Order list"), &words("work orders")));
+        assert!(!title_holds_query(&words("Work Listing"), &words("work list")));
     }
 
     #[test]

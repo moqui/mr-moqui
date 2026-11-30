@@ -48,3 +48,29 @@ fn a_script_writes_data_only_under_export_or_the_snapshot_directory() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A link a writer put under runtime/export does not carry a write out of it: a directory link to elsewhere and a file
+/// link are refused, and no directory is made through the link (plans/Sealed-Secrets.md §3.7).
+#[cfg(unix)]
+#[test]
+fn a_link_under_export_does_not_carry_a_write_out_of_it() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("moqui-write-link-{}-{nanos}", std::process::id()));
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("export/out")).unwrap();
+    std::os::unix::fs::symlink(outside.join("file.xml"), dir.join("export/file.xml")).unwrap();
+
+    assert!(script_write_place(&dir, "out/x.xml").is_err());
+    assert!(script_write_place(&dir, "out/deeper/x.xml").is_err());
+    assert!(!outside.join("deeper").exists(), "no directory is made through the link");
+    assert!(script_write_place(&dir, "file.xml").is_err());
+    let absolute = dir.join("export/out/y.xml");
+    assert!(script_write_place(&dir, &absolute.display().to_string()).is_err());
+    // a plain name beside them still goes
+    assert!(script_write_place(&dir, "plain/z.xml").is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1784,7 +1784,7 @@ const SCRIPT_WRITE_ROOTS: [&str; 2] = ["export", "db/snapshot"];
 /// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen and the snapshot service give it. Anything else, a
 /// form's or a row's path of its own, is refused, so no script writes where the next load or the web root reads.
 pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Result<std::path::PathBuf, HostError> {
-    use moqui_lib::write_root::name_under;
+    use moqui_lib::write_root::{name_under, resolved_under};
     let refused = |why: String| {
         HostError::message(format!(
             "A data export is written to a name under runtime/export: {why}"
@@ -1792,7 +1792,11 @@ pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Resul
     };
     let text = path.trim();
     if !text.starts_with('/') && !std::path::Path::new(text).is_absolute() {
-        let place = name_under(&runtime.join("export"), text).map_err(refused)?;
+        let root = runtime.join("export");
+        let place = name_under(&root, text).map_err(refused)?;
+        std::fs::create_dir_all(&root).map_err(|err| refused(format!("{}: {err}", root.display())))?;
+        // before the parents are made: they would be made through a link that leaves the root
+        resolved_under(&root, &place).map_err(refused)?;
         if let Some(parent) = place.parent() {
             std::fs::create_dir_all(parent).map_err(|err| refused(format!("{}: {err}", parent.display())))?;
         }
@@ -1810,7 +1814,11 @@ pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Resul
         for base in [runtime.join(root), absolute(runtime.join(root))] {
             if let Ok(rest) = given.strip_prefix(&base) {
                 let rest = rest.to_string_lossy();
-                return name_under(&base, &rest).map_err(refused);
+                let place = name_under(&base, &rest).map_err(refused)?;
+                if base.exists() {
+                    resolved_under(&base, &place).map_err(refused)?;
+                }
+                return Ok(place);
             }
         }
     }

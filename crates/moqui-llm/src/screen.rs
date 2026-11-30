@@ -93,6 +93,10 @@ pub struct ScreenState {
     pub parameters: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, BTreeMap<String, String>>,
+    /// The press of an unchanged edit form the screen tool said back once (`run location#transition form`): the same
+    /// press again goes on to its approval. Kept with the conversation, so another node or a rebuilt session reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_unchanged: Option<String>,
 }
 
 impl ScreenState {
@@ -239,6 +243,15 @@ pub struct PendingWrite {
     /// The fields whose values the agent changed: the original against the proposed.
     #[serde(default)]
     pub changes: Vec<FieldChange>,
+    /// The labels of its form's text fields that came filled when the form is a record's edit form (one submit, no
+    /// row selection): with no `changes` and no `hidden_changes`, the press would save the record as it was. Empty
+    /// for any other form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prefilled: Vec<String>,
+    /// A password field of its form was changed: `changes` leaves passwords out, and their values are never carried,
+    /// only this flag. (A form with a file field has no `prefilled`, as the session does not see a file chosen.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_changes: bool,
 }
 
 impl PendingWrite {
@@ -598,6 +611,7 @@ pub fn sync_in(
             path: state.path.clone(),
             parameters: state.parameters.clone(),
             values,
+            said_unchanged: None,
         },
     )?;
     Ok(Vec::new())
@@ -689,6 +703,7 @@ mod tests {
                 "EditForm".to_string(),
                 BTreeMap::from([("name".to_string(), "Ann".to_string())]),
             )]),
+            said_unchanged: None,
         };
         let text = serde_json::to_string(&state).unwrap();
         assert_eq!(serde_json::from_str::<ScreenState>(&text).unwrap(), state);

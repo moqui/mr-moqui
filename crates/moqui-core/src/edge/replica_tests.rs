@@ -355,3 +355,29 @@ fn the_edge_node_takes_only_the_sets_and_entities_of_its_conf_in_batches_a_sende
     let refused = batch_refused(&sets, &batch("e1", 0, 1, false, vec![large]));
     assert!(refused.is_some_and(|why| why.contains("at most 65536 bytes")));
 }
+
+/// A replicated record carries only the fields its set lists: an encrypted field that is not on the list is neither
+/// sent nor read (plans/Sealed-Secrets.md §3.10); one that is listed is sent to be sealed again on the edge node.
+#[test]
+fn an_encrypted_field_not_on_the_sets_list_is_not_sent() {
+    let (_ctx, facade) = open();
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("R1"));
+    foo.create(&facade).unwrap();
+    let mut secret = facade.make_value("moqui.test.TestSecret").unwrap();
+    secret.set("fooId", Value::string("R1"));
+    secret.set("secretText", Value::string("not for the edge"));
+    secret.create(&facade).unwrap();
+    let row = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("R1"))
+        .one()
+        .unwrap()
+        .unwrap();
+    let sent = fields_json(&row, &["fooId".to_string()]);
+    assert!(
+        !sent.contains("secretText") && !sent.contains("not for the edge"),
+        "{sent}"
+    );
+}

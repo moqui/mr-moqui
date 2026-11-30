@@ -783,7 +783,7 @@ fn readable_artifact(
         return Ok(None);
     };
     match read_artifact(facade, &id, flag(parameters, "includeHidden"))? {
-        ArtifactRead::Found(artifact, blobs, info) => Ok(Some((artifact, blobs, info))),
+        ArtifactRead::Found(artifact, blobs, info) => Ok(Some((*artifact, blobs, info))),
         ArtifactRead::NotFound => {
             add_error("no such artifact");
             Ok(None)
@@ -797,8 +797,9 @@ fn readable_artifact(
 
 /// What a reader of an artifact or report finds ([`read_artifact`]).
 pub(crate) enum ArtifactRead {
+    /// Boxed: the row and the blob store are large beside the other answers.
     Found(
-        EntityValue,
+        Box<EntityValue>,
         moqui_core::resource::blob::BlobStore,
         moqui_core::resource::blob::BlobInfo,
     ),
@@ -820,7 +821,7 @@ pub(crate) fn read_artifact(
         return Ok(ArtifactRead::NotFound);
     };
     Ok(match super::artifact::content(facade, &artifact)? {
-        Some((blobs, info)) => ArtifactRead::Found(artifact, blobs, info),
+        Some((blobs, info)) => ArtifactRead::Found(Box::new(artifact), blobs, info),
         None => ArtifactRead::ContentGone,
     })
 }

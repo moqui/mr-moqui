@@ -491,15 +491,19 @@ impl DbConnection for MemConn {
         Ok(())
     }
 
-    fn savepoint(&mut self, _name: &str) -> Result<(), Error> {
+    // savepoints are recorded on the tape, and otherwise kept by no one: a rolled-back statement here changed nothing
+    fn savepoint(&mut self, name: &str) -> Result<(), Error> {
+        self.tape_note(&format!("SAVEPOINT {name}"));
         Ok(())
     }
 
-    fn rollback_to_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+    fn rollback_to_savepoint(&mut self, name: &str) -> Result<(), Error> {
+        self.tape_note(&format!("ROLLBACK TO SAVEPOINT {name}"));
         Ok(())
     }
 
-    fn release_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+    fn release_savepoint(&mut self, name: &str) -> Result<(), Error> {
+        self.tape_note(&format!("RELEASE SAVEPOINT {name}"));
         Ok(())
     }
 
@@ -509,6 +513,12 @@ impl DbConnection for MemConn {
 }
 
 impl MemConn {
+    fn tape_note(&self, sql: &str) {
+        if let Some(tape) = &self.tape {
+            lock(tape).push(sql.to_string());
+        }
+    }
+
     /// One waited round trip: the statements sent before it are answered too, and the first of them that failed is
     /// reported.
     fn wait(&mut self) -> Result<(), Error> {

@@ -362,8 +362,14 @@ fn old_plain(facade: &EntityFacade, entity: &str, field: &str, stored: &str, v2_
     }
 }
 
-/// Write each row's new values if its stored values are still the ones read; one transaction for the page. Gives the
-/// rows written and those another writer changed meanwhile.
+/// The savepoint each row of a page is written under.
+const ROW_SAVEPOINT: &str = "moqui_rewrap_row";
+
+/// Write each row's new values if its stored values are still the ones read; one transaction for the page, each row
+/// under a savepoint of its own, so a row whose write fails is rolled back alone and the page's other rows are kept (on
+/// Postgres a failed statement would otherwise abort the transaction, and its commit roll back the rows counted
+/// written). Gives the rows written and those another writer changed meanwhile or that failed; a page whose commit
+/// fails gives an error, and its rows are counted by no one.
 fn write_page(
     facade: &EntityFacade,
     entity_name: &str,
@@ -391,18 +397,25 @@ fn write_page(
             sql::update(entity, dialect, &columns, Some(&condition))
         })?;
         let params: Vec<Value> = set.values().cloned().chain(statement.params.iter().cloned()).collect();
+        tx.with_connection(|conn| conn.savepoint(ROW_SAVEPOINT))?;
         match execute_tx(&tx, &statement.sql, &params) {
-            Ok(0) => {
-                lost += 1;
-                tracing::info!(
-                    "rewrap: {entity_name} row {} changed meanwhile; left to its writer",
-                    pk_text(pk_names, &row)
-                );
+            Ok(changed) => {
+                tx.with_connection(|conn| conn.release_savepoint(ROW_SAVEPOINT))?;
+                if changed == 0 {
+                    lost += 1;
+                    tracing::info!(
+                        "rewrap: {entity_name} row {} changed meanwhile; left to its writer",
+                        pk_text(pk_names, &row)
+                    );
+                } else {
+                    written += 1;
+                }
             }
-            Ok(_) => written += 1,
             Err(err) => {
                 lost += 1;
                 tracing::error!(error = %err, "rewrap: {entity_name} row {} not written", pk_text(pk_names, &row));
+                // the row's write alone is undone; a rollback that fails leaves the page's transaction unusable
+                tx.with_connection(|conn| conn.rollback_to_savepoint(ROW_SAVEPOINT))?;
             }
         }
     }

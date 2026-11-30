@@ -496,10 +496,8 @@ fn a_decrypt_alt_at_the_public_sentinel_is_left_out() {
     let (primary, alts) = facade.crypt().unwrap();
     let passes: Vec<&str> = alts.iter().map(|alt| alt.pass.as_str()).collect();
     assert_eq!(passes, ["generated-pass"]);
-    let public = CryptConfig {
-        pass: "MoquiDefaultPassword:CHANGEME".to_string(),
-        ..primary.clone()
-    };
+    let mut public = primary.clone();
+    public.pass = "MoquiDefaultPassword:CHANGEME".to_string();
     let planted = crate::entity::crypto::encrypt("attacker-chosen", &public).unwrap();
     assert!(crate::entity::crypto::decrypt_with_alts(&planted, &primary, &alts).is_err());
 
@@ -1527,8 +1525,10 @@ fn generic_reads_leave_out_restricted_related_rows_and_answer_encrypted_fields_a
         !text.contains("key-hash") && !text.contains("currentPassword") && !text.contains("sync-secret"),
         "{text}"
     );
+    // a full backup holds every record and field, but an encrypted field only as its stored v2 text, never its
+    // plaintext (plans/Sealed-Secrets.md §3.10): with no field key here, it is left out
     let text = export(&["moqui.security.UserLoginKey", "moqui.entity.sync.EntitySync"], true);
-    assert!(text.contains("key-hash") && text.contains("sync-secret"), "{text}");
+    assert!(text.contains("key-hash") && !text.contains("sync-secret"), "{text}");
 }
 
 /// As Java's `getPlainValueMap`, a REST find of a view-entity gives its alias values, and the primary key aliases

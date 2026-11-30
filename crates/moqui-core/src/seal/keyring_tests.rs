@@ -133,15 +133,17 @@ fn a_changed_or_dropped_keyring_row_is_refused() {
     put_secret(&facade, "D1", "kept under field.1");
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
 
-    // the state changed to decrypt-only by a writer: its wrap no longer opens, so the newest that opens is older than
-    // the record
+    // the state changed to decrypt-only by a writer: its wrap no longer opens, so no key opens while values remain
     let mut row = field_rows(&facade).get(0).unwrap().clone();
     row.set("state", Value::string(DECRYPT_ONLY));
     row.update(&facade).unwrap();
     facade.clear_field_keys();
     changed();
     let err = facade.field_keys().unwrap_err();
-    assert!(err.message().contains("a key row was dropped"), "{err}");
+    assert!(
+        err.message().contains("no field key of the keyring that opens"),
+        "{err}"
+    );
 
     // the row dropped while a value written under it remains: refused, and no key is made in its place
     row.delete(&facade).unwrap();
@@ -153,7 +155,8 @@ fn a_changed_or_dropped_keyring_row_is_refused() {
 }
 
 /// A new or cleaned database under a kept seal (`./moq clean-dev` keeps seal.json) holds no key row and no value
-/// written under one: the field key is made again and recorded, and the server goes on.
+/// written under one: the field key is made again above the generation recorded (never below it), the v2-only marks of
+/// the database it replaced go, and the server goes on.
 #[test]
 fn a_clean_database_under_a_kept_seal_makes_the_field_key_again() {
     let scratch = Scratch::new();
@@ -161,6 +164,7 @@ fn a_clean_database_under_a_kept_seal_makes_the_field_key_again() {
     let first = crate::testing::open();
     install(&first, Arc::clone(&keeper));
     put_secret(&first, "C1", "in the first database");
+    keeper.mark_v2_only("moqui.test.TestSecret").unwrap();
     assert_eq!(
         keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
         Some(&1)
@@ -173,8 +177,163 @@ fn a_clean_database_under_a_kept_seal_makes_the_field_key_again() {
     assert_eq!(field_rows(&clean).len(), 1);
     assert_eq!(
         keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
-        Some(&1)
+        Some(&2)
     );
+    assert_eq!(clean.field_keys().unwrap().unwrap().active_id(), "field.2");
+    assert!(!keeper.is_v2_only("moqui.test.TestSecret"));
+}
+
+/// A row of the keyring as it is now, to put back later as a writer of the database would.
+fn snapshot(facade: &EntityFacade, key_id: &str) -> crate::entity::EntityValue {
+    facade
+        .find(ENTITY)
+        .unwrap()
+        .eq("keyId", Value::string(key_id))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap()
+}
+
+fn rows_of(facade: &EntityFacade, purpose: &str) -> crate::entity::EntityList {
+    facade
+        .find(ENTITY)
+        .unwrap()
+        .eq("purpose", Value::string(purpose))
+        .use_cache(false)
+        .list()
+        .unwrap()
+}
+
+/// A writer of the database who deletes a signing purpose's rows, so the server makes its key again, then puts back
+/// the rows of a key refused in an emergency, gets nothing: the key is made above the generation recorded (which is
+/// never lowered), the rows put back are older than it and verify nothing, and the key from the conf verifies nothing
+/// after the reset (plans/Sealed-Secrets.md §3.2).
+#[test]
+fn a_signing_purpose_reset_never_lowers_the_record_and_old_rows_put_back_verify_nothing() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Ok(zeroize::Zeroizing::new(vec![7_u8; 32]));
+    let first = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert!(first.verifying_key(None).is_some());
+    let leaked = snapshot(&facade, "session.1");
+    rotate(&keeper, &facade, SESSION, true).unwrap();
+    let leaked_two = snapshot(&facade, "session.2");
+    rotate(&keeper, &facade, SESSION, true).unwrap();
+
+    for row in rows_of(&facade, SESSION).iter() {
+        row.clone().delete(&facade).unwrap();
+    }
+    changed();
+    let reset = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(reset.generation(), Some(4));
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(SESSION),
+        Some(&4)
+    );
+
+    leaked.create(&facade).unwrap();
+    leaked_two.create(&facade).unwrap();
+    changed();
+    let after = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
+    assert_eq!(after.generation(), Some(4));
+    assert!(after.verifying_key(Some(1)).is_none());
+    assert!(after.verifying_key(Some(2)).is_none());
+    assert!(
+        after.verifying_key(None).is_none(),
+        "the key from the conf verifies nothing after a reset"
+    );
+}
+
+/// An emergency rotation holds against a writer of the database who puts the refused version's row back as it was
+/// while active: the new version binds until when the ones before it verify (now), so the row put back verifies nothing.
+#[test]
+fn an_old_active_row_put_back_after_an_emergency_rotation_verifies_nothing() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    let active_one = snapshot(&facade, "pass-handle.1");
+    rotate(&keeper, &facade, PASS_HANDLE, true).unwrap();
+    active_one.create_or_update(&facade).unwrap();
+    changed();
+    let keys = signing_keys_of(&keeper, &facade, PASS_HANDLE, "label", legacy).unwrap();
+    assert_eq!(keys.generation(), Some(2));
+    assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// A rotation whose demote of the version before did not happen (here: the demoted row put back as active) leaves that
+/// version only verifying as the new one allows, not active and not forever.
+#[test]
+fn an_active_version_below_the_newest_only_verifies_for_the_window_the_newest_binds() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    let legacy = || Err(Error::new("none"));
+    signing_keys_of(&keeper, &facade, BOUNCE_TAG, "label", legacy).unwrap();
+    let active_one = snapshot(&facade, "bounce-tag.1");
+    rotate(&keeper, &facade, BOUNCE_TAG, false).unwrap();
+    active_one.create_or_update(&facade).unwrap();
+    changed();
+    let versions = versions(&keeper, &facade, BOUNCE_TAG).unwrap();
+    assert_eq!(versions[0].key_id, "bounce-tag.2");
+    let one = versions.iter().find(|version| version.generation == 1).unwrap();
+    assert_eq!(one.state, DECRYPT_ONLY);
+    assert!(one
+        .verify_until
+        .is_some_and(|until| until <= versions[0].previous_until.unwrap()));
+}
+
+/// A junk row at the largest generation a row holds does not stop a rotation or a reset: rows that do not open push
+/// no generation past the one recorded, and a generation past what a row holds is refused, not clamped.
+#[test]
+fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.1");
+    let mut junk = facade.make_value(ENTITY).unwrap();
+    junk.set("keyId", Value::string(format!("field.{}", i64::MAX).as_str()));
+    junk.set("purpose", Value::string(FIELD));
+    junk.set("generation", Value::I64(i64::MAX));
+    junk.set("state", Value::string(ACTIVE));
+    junk.set("wrappedKey", Value::string("AAAA"));
+    junk.create(&facade).unwrap();
+    // and a junk row at the id the next rotation makes, which is replaced
+    let mut squat = facade.make_value(ENTITY).unwrap();
+    squat.set("keyId", Value::string("field.2"));
+    squat.set("purpose", Value::string(FIELD));
+    squat.set("generation", Value::I64(2));
+    squat.set("state", Value::string(DECRYPT_ONLY));
+    squat.set("wrappedKey", Value::string("AAAA"));
+    squat.create(&facade).unwrap();
+
+    assert_eq!(rotate(&keeper, &facade, FIELD, false).unwrap().key_id, "field.2");
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.3");
+    assert_eq!(
+        keeper.seal_file().unwrap().keyring.unwrap().generations.get(FIELD),
+        Some(&3)
+    );
+    let keyring = keeper.keyring().unwrap();
+    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, true).is_err());
+}
+
+/// A rotation says the rewrap started only when the registered starter started one: the vault's machine access has no
+/// rewrap job (its items move at their next use).
+#[test]
+fn rotate_reports_a_rewrap_only_when_one_started() {
+    set_rewrap_starter(Arc::new(|_: &EntityFacade, purpose: &str| Ok(purpose == FIELD)));
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    facade.field_keys().unwrap();
+    assert!(rotate(&keeper, &facade, FIELD, false).unwrap().rewrap_started);
+    assert!(!rotate(&keeper, &facade, VAULT_MACHINE, false).unwrap().rewrap_started);
 }
 
 /// A row a writer of the database adds that does not open moves nothing: the active key stays, seal.json keeps its
@@ -230,7 +389,7 @@ fn the_newest_version_that_opens_must_be_active() {
             FIELD,
             DECRYPT_ONLY,
             2,
-            None,
+            Until::default(),
             &Key32::random(&mut OsRng),
         )),
     );
@@ -430,4 +589,19 @@ fn a_verify_time_changed_in_the_database_does_not_open() {
     changed();
     let keys = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
     assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// A seal drops the facade's field keys at once, not at the next use of an encrypted field (§3.5).
+#[test]
+fn a_seal_drops_the_field_keys_at_once() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let keys = facade.field_keys().unwrap().unwrap();
+    let held = Arc::downgrade(&keys);
+    drop(keys);
+    assert!(held.upgrade().is_some(), "the facade holds its keys while unsealed");
+    keeper.seal();
+    assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
 }

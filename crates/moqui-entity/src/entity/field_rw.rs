@@ -277,7 +277,7 @@ pub const DECRYPT_FAILED: &str = "_DECRYPT_FAILED_";
 
 /// The text of each of `names` in `values`, in order, as the associated data of a `v2` value holds them; `None` when
 /// one is missing or null.
-fn pk_texts<S: AsRef<str>>(names: &[S], values: &FieldMap) -> Option<Vec<String>> {
+pub(crate) fn pk_texts<S: AsRef<str>>(names: &[S], values: &FieldMap) -> Option<Vec<String>> {
     if names.is_empty() {
         return None;
     }

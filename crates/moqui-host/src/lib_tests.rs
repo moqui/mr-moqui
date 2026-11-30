@@ -428,7 +428,8 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// (the workspace crates less the browser, desktop and mobile clients, and the dev components), not counting tests,
 /// `unsafe` code is in exactly the files listed here, as many times each, and each site says why it holds in a
 /// `// SAFETY:` comment just above it: detaching the process and the systemd clock (`libc` calls), `moqui test`'s
-/// effective uid, the embedded Postgres handle's one drop, the MySQL driver's connection, a leaked box its streaming
+/// effective uid, the root key's page locked out of swap (`mlock`, Linux), the embedded Postgres handle's one drop, the
+/// MySQL driver's connection, a leaked box its streaming
 /// result borrows and that only `Drop` frees, and the operator socket's inherited descriptor (sealed start); and the
 /// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
 /// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
@@ -437,6 +438,7 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 #[test]
 fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
     let listed: std::collections::BTreeMap<&str, usize> = [
+        ("crates/moqui-core/src/seal/memory.rs", 1),
         ("crates/moqui-drivers/src/embedded.rs", 1),
         ("crates/moqui-drivers/src/mysql.rs", 4),
         ("crates/moqui-host/src/detach.rs", 3),

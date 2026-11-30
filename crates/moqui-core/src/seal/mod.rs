@@ -45,6 +45,7 @@ mod bootstrap;
 pub mod export;
 pub mod file;
 pub mod keyring;
+pub mod memory;
 pub mod methods;
 mod recovery;
 pub mod rotate;
@@ -236,7 +237,7 @@ pub fn test_run() -> bool {
 }
 
 /// The root key: 256 random bits, in memory only while unsealed, cleared when dropped. `Debug` shows nothing of it.
-pub struct RootKey(Zeroizing<[u8; 32]>);
+pub struct RootKey(Box<Zeroizing<[u8; 32]>>);
 
 impl RootKey {
     /// A new random key.
@@ -245,8 +246,10 @@ impl RootKey {
     ///
     /// The system has no random bytes.
     pub fn random() -> Result<Self, Error> {
-        let mut key = Zeroizing::new([0_u8; 32]);
-        getrandom::fill(key.as_mut()).map_err(|err| Error::new(format!("no random bytes for a root key: {err}")))?;
+        let mut key = Box::new(Zeroizing::new([0_u8; 32]));
+        getrandom::fill(key.as_mut().as_mut())
+            .map_err(|err| Error::new(format!("no random bytes for a root key: {err}")))?;
+        memory::lock_pages(key.as_ref().as_ref());
         Ok(Self(key))
     }
 
@@ -259,7 +262,9 @@ impl RootKey {
         let array: [u8; 32] = bytes
             .try_into()
             .map_err(|_| Error::new(format!("a root key is 32 bytes, not {}", bytes.len())))?;
-        Ok(Self(Zeroizing::new(array)))
+        let key = Box::new(Zeroizing::new(array));
+        memory::lock_pages(key.as_ref().as_ref());
+        Ok(Self(key))
     }
 
     /// The key's bytes, for a method that wraps it.
@@ -1081,6 +1086,7 @@ impl Keeper {
         }
         self.unsealed.store(true, Ordering::SeqCst);
         self.changed.notify_all();
+        crate::security_events::note(crate::security_events::UNSEAL, "the root key is open");
     }
 
     /// One unseal step: an automatic method's unseal, a passphrase, or a share.
@@ -1263,6 +1269,10 @@ impl Keeper {
             inner.entering = None;
             inner.operator_sealed = true;
             was_ephemeral = inner.ephemeral;
+            crate::security_events::note(
+                crate::security_events::SEAL,
+                "the root key and the opened secrets are dropped",
+            );
             inner.ephemeral = false;
             if inner.held_shares.take().is_some() {
                 tracing::error!(
