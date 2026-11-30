@@ -479,8 +479,9 @@ fn the_code_exchange_checks_state_pkce_scope_nonce_and_address() {
         .map(|record| to_plain_string(&record[1]))
         .expect("the server row");
     assert!(!stored.is_empty() && !stored.contains(&refresh), "{stored}");
+    assert!(stored.starts_with("v2:"), "{stored}");
     assert_eq!(
-        moqui_core::entity::crypto::decrypt(&stored, &facade.crypt().unwrap().0).unwrap(),
+        field(&one(&facade, SERVER, "emailServerId", &server_id), "oauthRefreshToken"),
         refresh
     );
 
@@ -939,8 +940,9 @@ fn the_access_token_is_stored_for_the_other_servers_of_a_cluster() {
         .map(|record| to_plain_string(&record[1]))
         .expect("the stored token");
     assert!(!stored.is_empty() && !stored.contains(&first), "{stored}");
+    assert!(stored.starts_with("v2:"), "{stored}");
     assert_eq!(
-        moqui_core::entity::crypto::decrypt(&stored, &facade.crypt().unwrap().0).unwrap(),
+        field(&one(&facade, TOKEN, "emailServerId", &server_id), "accessToken"),
         first
     );
 
