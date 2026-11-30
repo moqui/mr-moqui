@@ -577,6 +577,17 @@ impl ScreenLintReport {
 ///
 /// Returns an error when a directory cannot be read or an XML file does not parse.
 pub fn lint_screens(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
+    // the whole walk on one check's thread, sized for the largest unit a check reads: each file's checks run there,
+    // inline, and share its parser and the actions generator's engine; when it is busy or does not start, here
+    match untrusted::run(untrusted::MAX_CHECKED, untrusted::MAX_CHECKED, || {
+        lint_screens_here(roots)
+    }) {
+        untrusted::Bounded::Done(report) => report,
+        _ => lint_screens_here(roots),
+    }
+}
+
+fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
     let mut paths = Vec::new();
     for root in roots {
         collect(root, false, &mut paths)?;
@@ -984,22 +995,49 @@ fn scan_widgets(node: &MNode, names: &HashSet<String>, opaque: &HashSet<String>,
 }
 
 fn check_generated(node: &MNode, file: &mut FileReport) {
-    if let Some(why) = untrusted_actions(node, &actions_xml(node), file) {
+    let xml = actions_xml(node);
+    if let Some(why) = untrusted_actions(node, &xml, file) {
         let mut worst = (node.clone(), why);
-        narrow(node, &mut worst);
+        // a large block is named whole: each narrowing check generates and parses its subtree again
+        let mut budget = if xml.len() > NARROW_MAX_BYTES {
+            0
+        } else {
+            NARROW_CHECKS.min(NARROW_BYTES / xml.len().max(1))
+        };
+        narrow(node, &mut worst, &mut budget);
         file.generated_errors
             .push((worst.0.line(), format!("{} {}", worst.0.name(), worst.1)));
     }
 }
 
-/// The deepest descendant that fails by itself, so the report names an element and not a whole block.
-fn narrow(node: &MNode, worst: &mut (MNode, String)) {
-    for child in node.child_iter() {
-        if let Err(err) = generated_ok(&child) {
-            *worst = (child.clone(), err.to_string());
-            narrow(&child, worst);
-            return;
+/// How many descendants [`narrow`] checks at most: each check generates and parses its subtree again, so a block nested
+/// deep around a large script would otherwise be read once for each level.
+const NARROW_CHECKS: usize = 32;
+
+/// The largest block [`narrow`] looks into; a larger one is named whole.
+const NARROW_MAX_BYTES: usize = 64 * 1024;
+
+/// About how much of a block's XML [`narrow`] checks again in all: fewer checks for a larger block.
+const NARROW_BYTES: usize = 256 * 1024;
+
+/// The deepest descendant that fails by itself, so the report names an element and not a whole block; at most `budget`
+/// descendants are checked, and the deepest found by then is named.
+fn narrow(node: &MNode, worst: &mut (MNode, String), budget: &mut usize) {
+    let mut current = node.clone();
+    'down: loop {
+        let children: Vec<MNode> = current.child_iter().collect();
+        for child in children {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            if let Err(err) = generated_ok(&child) {
+                *worst = (child.clone(), err.to_string());
+                current = child;
+                continue 'down;
+            }
         }
+        return;
     }
 }
 

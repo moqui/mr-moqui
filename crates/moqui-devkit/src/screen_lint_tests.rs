@@ -443,3 +443,24 @@ fn templates_and_screen_extends_are_scanned() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A large script with an error, nested deep in `if`s, is named after at most NARROW_CHECKS more checks, not one for each
+/// level (each check generates and parses the subtree again).
+#[test]
+fn a_deep_block_is_narrowed_within_a_budget() {
+    let levels = 100;
+    let body = format!("{}let x = ;", "let a = 1;\n".repeat(10_000));
+    let text = format!(
+        "<screen>\n<actions>{}<script>{body}</script>{}</actions>\n</screen>\n",
+        "<if condition=\"true\">".repeat(levels),
+        "</if>".repeat(levels)
+    );
+    let started = std::time::Instant::now();
+    let file = super::lint_screen_text(std::path::Path::new("Deep.xml"), &text)
+        .unwrap()
+        .expect("a screen");
+    let took = started.elapsed();
+    assert!(!file.generated_errors.is_empty(), "{:?}", file.unchecked);
+    // unbounded, each level was checked again (250 levels of a 200 KB script took minutes)
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
