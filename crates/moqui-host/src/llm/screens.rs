@@ -84,8 +84,11 @@ impl AgentLink {
     }
 
     /// The options of the next requests: as the agent of `run_id`, fenced; a level or a transition under `gate`, a
-    /// lookup with the gate open, so its transition runs fenced.
+    /// lookup with the gate open, so its transition runs fenced. They are narrowed as the calling context is: a drawer
+    /// or terminal run's step carries what its user turned off for agents; the user's own request (the drawer's
+    /// sync-in to the page the user is on) carries nothing.
     fn gate(&self, agent_id: &str, run_id: Option<&str>, gate: TransitionGate) {
+        self.link.set_withheld(moqui_core::user::withhold::withheld());
         let origin = RenderOrigin::Agent {
             agent_id: agent_id.to_string(),
             run_id: run_id.map(str::to_string),

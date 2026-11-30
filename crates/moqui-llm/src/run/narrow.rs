@@ -1,0 +1,130 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What a user turned off for agents in Assist settings, applied to the work of a run (plans: assist agent security
+//! granularity, phase 2; the core side is `moqui_core::user::withhold`).
+//!
+//! Only the drawer and the terminal are narrowed ([`narrows`]): an MCP, A2A, chat or job run keeps the user's full
+//! authority, as the user chose. A step sets the narrowing with its origin right after its login; the work of the run
+//! that does not run on the step's own context takes it along: the parallel reads (on contexts of their own), the sim
+//! runs of a preview, the canvas reads and writes of a drawer conversation that the browser asks for
+//! ([`on_own_context`]), and the screen session's renders (the host's `AgentLink` reads it from the calling thread).
+
+use std::sync::Arc;
+
+use moqui_lib::error::Error;
+use moqui_lib::object::Value;
+
+use crate::prompt::Surface;
+use moqui_core::context::{framework_thread, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
+use moqui_core::user::withhold::{self, Withheld};
+
+/// Whether a run on `surface` is narrowed by its user's Assist settings: the drawer and the terminal.
+pub fn narrows(surface: Surface) -> bool {
+    matches!(surface, Surface::Drawer | Surface::Tui)
+}
+
+/// The narrowing of a run of `user_id` on `surface`: the user's withheld items on the drawer and the terminal, none
+/// elsewhere or when the user turned nothing off.
+///
+/// # Errors
+///
+/// Returns an error when the user's rows cannot be read: the run must not go on with the user's full authority.
+pub fn for_surface(surface: Surface, user_id: &str) -> Result<Option<Arc<Withheld>>, Error> {
+    if !narrows(surface) {
+        return Ok(None);
+    }
+    let withheld = withhold::load_withheld(user_id)?;
+    Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
+}
+
+/// The narrowing of the run `run_id` ([`for_surface`] of its surface and acting user); none for no such run.
+///
+/// # Errors
+///
+/// As [`for_surface`], and when the run cannot be read.
+pub fn of_run(facade: &EntityFacade, run_id: &str) -> Result<Option<Arc<Withheld>>, Error> {
+    let Some(run) = super::quietly(|| super::load_run(facade, run_id))? else {
+        return Ok(None);
+    };
+    for_surface(run.surface, run.acting_user())
+}
+
+/// The narrowing of a conversation's work that the browser asks for (its canvas's reads and writes): [`for_surface`]
+/// of its surface and user.
+///
+/// # Errors
+///
+/// As [`for_surface`].
+pub fn of_conversation(surface_enum_id: Option<&str>, user_id: &str) -> Result<Option<Arc<Withheld>>, Error> {
+    match surface_enum_id.and_then(Surface::parse) {
+        Some(surface) => for_surface(surface, user_id),
+        None => Ok(None),
+    }
+}
+
+/// Run `body` as `username` on a context of its own, with nothing on its artifact stack and authorization on, on a
+/// thread of its own, narrowed by `withheld` when given: for work of a narrowed conversation that a browser request
+/// asks for, whose own context has the request's frames on its artifact stack already (a narrowing set over them would
+/// not reach what they decided), and for a check of what the user may do outside the request's frames.
+///
+/// # Errors
+///
+/// Returns an error when the user cannot be logged in, or the thread failed.
+pub fn on_own_context<T: Send>(
+    factory: &Arc<ExecutionContextFactory>,
+    username: &str,
+    withheld: Option<Arc<Withheld>>,
+    body: impl FnOnce() -> T + Send,
+) -> Result<T, Error> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(framework_thread(|| {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                {
+                    let _authz = context.disable_authz();
+                    moqui_core::user::internal_login_user(username).map_err(|error| Error::new(error.to_string()))?;
+                }
+                if withheld.is_some() {
+                    withhold::set_withheld(withheld);
+                }
+                Ok(body())
+            }))
+            .join()
+            .unwrap_or_else(|_| Err(Error::new("the narrowed work failed unexpectedly")))
+    })
+}
+
+/// The username of `user_id`, read with authorization disabled.
+///
+/// # Errors
+///
+/// Returns an error when the account cannot be read or has no username.
+pub fn username_of(facade: &EntityFacade, user_id: &str) -> Result<String, Error> {
+    super::quietly(|| {
+        facade
+            .find("moqui.security.UserAccount")?
+            .eq("userId", Value::string(user_id))
+            .disable_authz()
+            .one()
+    })?
+    .and_then(|row| crate::text_of(&row, "username"))
+    .ok_or_else(|| Error::new(format!("the user {user_id} has no username")))
+}
+
+#[cfg(test)]
+#[path = "narrow_tests.rs"]
+mod tests;

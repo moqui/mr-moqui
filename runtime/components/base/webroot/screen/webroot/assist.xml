@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     do. The run's events stream from the host route /assist/runs/{runId}/events. The canvas calls (canvasState, canvasAction,
     canvasAdjust, canvasProblems) and read, the one read proxy of the canvases, are llm/assist/canvas.rs; the calls of
     phase 13.14 (queued, attachments, attachment, transcribe, textAction, memories, memory, skills, skill, events) are
-    llm/assist/extras.rs and files.rs. -->
+    llm/assist/extras.rs and files.rs; settings, a GET and a POST, is llm/assist/settings.rs. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-include="false">
 
@@ -84,6 +84,10 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="archive" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'archive').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="summarize" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'summarize').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="retry" method="post" begin-transaction="false">
@@ -181,6 +185,15 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="events" method="get" read-only="true" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'events').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- What the user turned off for agents in Assist settings (llm/assist/settings.rs): the GET reads it, the POST changes it. -->
+    <transition name="settings" method="get" read-only="true" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'settings').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="settings" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'settings').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="canvasState" method="post" begin-transaction="false">

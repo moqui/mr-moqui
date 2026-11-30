@@ -31,6 +31,7 @@ pub mod events;
 pub mod external;
 pub mod hub;
 pub mod lease;
+pub mod narrow;
 pub mod observe;
 pub mod pool;
 pub mod state;

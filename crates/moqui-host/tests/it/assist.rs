@@ -1950,3 +1950,180 @@ fn transcription_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
     });
     (port, heard)
 }
+
+/// What ann holds to turn off in Assist settings besides `AgentUse`: a permission, an authorization through an
+/// artifact group, and a group her groups are only denied; and a drawer conversation of hers.
+const SETTINGS_DATA: &str = r#"
+    <moqui.security.UserPermission userPermissionId="AST_SET_PERM" description="Settings test permission"/>
+    <moqui.security.UserGroupPermission userGroupId="AST_AGENT_USERS" userPermissionId="AST_SET_PERM" fromDate="1265184000000"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_SET_VIEW" description="Settings test view"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AST_SET_VIEW" artifactName="component://webroot/screen/webroot/apps/AppList.xml"
+        artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_SET_ALLOW" userGroupId="AST_AGENT_USERS" artifactGroupId="AST_SET_VIEW"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AST_SET_DENY" description="Settings test deny"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AST_SET_DENIED" userGroupId="AST_AGENT_USERS" artifactGroupId="AST_SET_DENY"
+        authzTypeEnumId="AUTHZT_DENY" authzActionEnumId="AUTHZA_ALL"/>
+    <moqui.agent.AgentConversation conversationId="AST_SET_CONV" userId="AST_ANN" agentId="assist" surfaceEnumId="AgsfDrawer"
+        statusId="AgcActive"/>
+</entity-facade-xml>"#;
+
+fn find<'a>(list: &'a Json, key: &str, id: &str) -> &'a Json {
+    list.as_array()
+        .and_then(|rows| rows.iter().find(|row| row[key] == id))
+        .unwrap_or_else(|| panic!("no {id} in {list}"))
+}
+
+fn withheld_rows(factory: &Arc<ExecutionContextFactory>, user_id: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = rows(factory, "moqui.agent.AgentUserWithhold", "userId", user_id)
+        .iter()
+        .map(|row| (field(row, "withholdTypeEnumId"), field(row, "withholdId")))
+        .collect();
+    out.sort();
+    out
+}
+
+/// `GET settings` and `POST settings`: what ann holds, each turned off and back on as her own rows only; `AgentUse`
+/// locked, a deny read-only, an id she does not hold refused; and `summarize`, reachable over its transition.
+#[test]
+fn the_drawer_settings_over_http_on_postgres() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let data = DATA.replace("</entity-facade-xml>", SETTINGS_DATA);
+    let gate = start_with_data("assist-settings", &data);
+    let factory = Arc::clone(gate.server.factory());
+    let address = gate.server.address();
+    let ann = Client::sign_in(address, "ann.assist");
+    let john = Client::sign_in(address, "john.doe");
+
+    let (status, settings) = ann.get("settings", "");
+    assert_eq!(status, 200, "{settings}");
+    assert_eq!(settings["agentId"], "assist", "{settings}");
+    assert_eq!(settings["general"]["surfaces"], json!(["drawer", "tui"]), "{settings}");
+    assert_eq!(settings["general"]["memory"]["preference"], true, "{settings}");
+    let agent_use = find(&settings["permissions"], "id", "AgentUse");
+    assert_eq!(
+        (agent_use["on"].as_bool(), agent_use["locked"].as_bool()),
+        (Some(true), Some(true)),
+        "{agent_use}"
+    );
+    let perm = find(&settings["permissions"], "id", "AST_SET_PERM");
+    assert_eq!(perm["on"], true, "{perm}");
+    assert_eq!(perm["groups"][0]["userGroupId"], "AST_AGENT_USERS", "{perm}");
+    assert!(
+        !settings["permissions"].to_string().contains("EXTERNAL_USER"),
+        "a restriction is never listed: {settings}"
+    );
+    let view = find(&settings["authorizations"], "artifactGroupId", "AST_SET_VIEW");
+    assert_eq!(
+        (view["on"].as_bool(), view["deny"].as_bool()),
+        (Some(true), None),
+        "{view}"
+    );
+    assert_eq!(view["members"][0]["artifactType"], "AT_XML_SCREEN", "{view}");
+    let deny = find(&settings["authorizations"], "artifactGroupId", "AST_SET_DENY");
+    assert_eq!(deny["deny"], true, "{deny}");
+    let tools = settings["tools"].as_array().unwrap();
+    assert!(
+        tools.iter().any(|tool| tool["kind"] == "builtin") && tools.iter().all(|tool| tool["on"] == true),
+        "{settings}"
+    );
+    let tool = str_of(&tools[0]["name"]);
+    assert_eq!(
+        settings["off"],
+        json!({"tools": 0, "permissions": 0, "authorizations": 0})
+    );
+
+    // each turned off, as ann's own rows
+    let (status, changed) = ann.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": false}),
+    );
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        find(&changed["permissions"], "id", "AST_SET_PERM")["on"],
+        false,
+        "{changed}"
+    );
+    let ids = json!(["AST_SET_VIEW"]).to_string();
+    let (status, changed) = ann.post_form("settings", &[("kind", "authz"), ("ids", &ids), ("on", "false")]);
+    assert_eq!(status, 200, "{changed}");
+    let (status, changed) = ann.post("settings", &json!({"kind": "tool", "ids": [tool], "on": false}));
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        changed["off"],
+        json!({"tools": 1, "permissions": 1, "authorizations": 1}),
+        "{changed}"
+    );
+    assert_eq!(
+        withheld_rows(&factory, "AST_ANN"),
+        [
+            ("AWT_ARTIFACT_GROUP".to_string(), "AST_SET_VIEW".to_string()),
+            ("AWT_PERMISSION".to_string(), "AST_SET_PERM".to_string()),
+            ("AWT_TOOL".to_string(), tool.clone()),
+        ]
+    );
+
+    // refused: AgentUse is locked, a deny is read-only, and what ann does not hold cannot be turned off
+    for (kind, id) in [
+        ("permission", "AgentUse"),
+        ("authz", "AST_SET_DENY"),
+        ("permission", "AgentAdmin"),
+        ("permission", "EXTERNAL_USER"),
+        ("authz", "ASSIST_TEST"),
+        ("tool", "no_such_tool"),
+    ] {
+        let (status, refused) = ann.post("settings", &json!({"kind": kind, "id": id, "on": false}));
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{kind} {id}: {refused}"
+        );
+    }
+    let (status, refused) = ann.post("settings", &json!({"kind": "group", "id": "x", "on": false}));
+    assert_eq!(status, 400, "{refused}");
+
+    // john's settings are his own: his changes leave ann's rows as they are
+    let (status, his) = john.get("settings", "");
+    assert_eq!(status, 200, "{his}");
+    assert_eq!(his["off"]["permissions"], 0, "{his}");
+    let (status, his) = john.post("settings", &json!({"kind": "tool", "id": tool, "on": false}));
+    assert_eq!(status, 200, "{his}");
+    let (status, _) = john.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": true}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        withheld_rows(&factory, "AST_ANN").len(),
+        3,
+        "john's calls never touch ann's rows"
+    );
+    assert_eq!(
+        withheld_rows(&factory, "EX_JOHN_DOE"),
+        [("AWT_TOOL".to_string(), tool.clone())]
+    );
+
+    // back on: ann's row goes
+    let (status, changed) = ann.post(
+        "settings",
+        &json!({"kind": "permission", "id": "AST_SET_PERM", "on": true}),
+    );
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!(
+        find(&changed["permissions"], "id", "AST_SET_PERM")["on"],
+        true,
+        "{changed}"
+    );
+    assert_eq!(withheld_rows(&factory, "AST_ANN").len(), 2);
+    let (status, _) = ann.get("settings", "agentId=no_such_agent");
+    assert_eq!(status, 404);
+
+    // summarize answers over its transition
+    let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!(status, 200, "{summarize}");
+    assert_eq!(summarize["summarizeNext"], true, "{summarize}");
+    let (status, _) = john.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!(status, 404, "another user's conversation is not found");
+}

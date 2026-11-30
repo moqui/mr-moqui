@@ -60,6 +60,40 @@ fn canvas_of(caller: &Caller, params: &Params) -> Result<Canvas, DrawerError> {
     Ok(canvas)
 }
 
+/// What the user turned off for agents, for the canvas work of the conversation `conversation_id` (a drawer or
+/// terminal conversation, and a read with none is the drawer's) that the browser asks for: the agent wrote the canvas,
+/// so its reads and its writes are as narrowed as the agent's own ([`crate::run::narrow`]).
+fn narrowing(
+    caller: &Caller,
+    conversation_id: Option<&str>,
+) -> Result<Option<Arc<moqui_core::user::withhold::Withheld>>, DrawerError> {
+    let surface = match conversation_id {
+        Some(id) => text_of(&caller.conversation(id)?, "surfaceEnumId"),
+        None => None,
+    };
+    let surface = surface.unwrap_or_else(|| crate::prompt::Surface::Drawer.enum_id().to_string());
+    Ok(run::narrow::of_conversation(Some(&surface), &caller.user_id)?)
+}
+
+/// `body` as the user narrowed by `withheld`, on a context of its own (the request's has its frames already), or here
+/// when nothing is withheld.
+fn narrowed<T: Send>(
+    caller: &Caller,
+    withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+    body: impl FnOnce() -> T + Send,
+) -> Result<T, DrawerError> {
+    let Some(withheld) = withheld else {
+        return Ok(body());
+    };
+    let username = run::narrow::username_of(&caller.facade, &caller.user_id)?;
+    Ok(run::narrow::on_own_context(
+        &caller.factory,
+        &username,
+        Some(withheld),
+        body,
+    )?)
+}
+
 /// The version the call is about (required) must be the canvas's current one.
 fn current_version(canvas: &Canvas, params: &Params) -> Result<(), DrawerError> {
     let version = params
@@ -342,7 +376,10 @@ fn mutation(caller: &Caller, params: &Params, canvas: &Canvas) -> Answer {
     };
     let state = Json::Object(values.clone());
     let agent = agent_of(caller, canvas)?;
-    let held = match ui::write::hold(&caller.factory, &agent, None, canvas, &statement, Some(&state)) {
+    let withheld = narrowing(caller, Some(&canvas.conversation_id))?;
+    let held = match narrowed(caller, withheld.clone(), || {
+        ui::write::hold(&caller.factory, &agent, None, canvas, &statement, Some(&state))
+    })? {
         Ok(held) => held,
         Err(why) => return Ok(json!({"ok": false, "error": why})),
     };
@@ -362,7 +399,9 @@ fn mutation(caller: &Caller, params: &Params, canvas: &Canvas) -> Answer {
         ui::write::record_click(&caller.facade, &caller.user_id, &agent_id, locked, &held)
     })?;
     let approval_id = approval_id.map_err(DrawerError::from)?;
-    let executed = ui::write::execute(&caller.factory, &agent_id, None, &approval_id, &held);
+    let executed = narrowed(caller, withheld, || {
+        ui::write::execute(&caller.factory, &agent_id, None, &approval_id, &held)
+    })?;
     if let Err(error) = quietly(|| {
         run::in_tx(&caller.facade, || {
             ui::write::settle(&caller.facade, &approval_id, &executed)
@@ -545,10 +584,12 @@ pub(super) fn canvas_problems(caller: &Caller, params: &Params) -> Answer {
 pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
     let path = params.required("path")?;
     // a .qvue screen canvas reads with its program standing at its location (F14), so its own transitions answer
-    let mut overlay = None;
+    let mut overlay_of = None;
+    let mut conversation_id = params.text("conversationId");
     let agent = match params.text("artifactId") {
         Some(_) => {
             let canvas = canvas_of(caller, params)?;
+            conversation_id = Some(canvas.conversation_id.clone());
             if canvas.dialect == "vue-sfc" || canvas.dialect == "qvue-screen" {
                 // a Vue SFC canvas reads only the paths its program declared (its <reads> block), and not at all while
                 // the user lets it reach other sites, since an image of another site could carry a read's data out
@@ -571,7 +612,7 @@ pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
                     )));
                 }
                 if canvas.dialect == "qvue-screen" {
-                    overlay = crate::ui::screen_xml::canvas_overlay(&caller.factory, &canvas.artifact_id);
+                    overlay_of = Some(canvas.artifact_id.clone());
                 }
             }
             agent_of(caller, &canvas)?
@@ -586,12 +627,16 @@ pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
         }
     };
     let request = proxy::request_of(&path, params.text("list"), params.json("query").as_ref());
-    let answer = match overlay {
-        Some(overlay) => moqui_core::screen::overlay::with(overlay, || {
-            proxy::read(&caller.factory, &caller.user_id, &agent, &request)
-        }),
-        None => proxy::read(&caller.factory, &caller.user_id, &agent, &request),
-    };
+    let withheld = narrowing(caller, conversation_id.as_deref())?;
+    // the overlay is made where the read runs: it stays on its thread
+    let answer = narrowed(caller, withheld, || {
+        match overlay_of.and_then(|artifact_id| crate::ui::screen_xml::canvas_overlay(&caller.factory, &artifact_id)) {
+            Some(overlay) => moqui_core::screen::overlay::with(overlay, || {
+                proxy::read(&caller.factory, &caller.user_id, &agent, &request)
+            }),
+            None => proxy::read(&caller.factory, &caller.user_id, &agent, &request),
+        }
+    })?;
     answer.map_err(|error| match error.status {
         400 => DrawerError::invalid(error.message),
         403 => DrawerError::refused(error.message),

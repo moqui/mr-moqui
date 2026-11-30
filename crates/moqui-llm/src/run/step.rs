@@ -28,7 +28,7 @@
 //! it, the rest one at a time. A call that pauses moves the run to InputRequired or AuthRequired and ends the step; a
 //! reply with no calls completes the run; otherwise the next step job is queued.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -41,9 +41,9 @@ use serde_json::{json, Value as Json};
 
 use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
-    engine, held, in_cache_tx, in_tx, lease, load_run, now_millis, pool, quietly, stamp, transition, AgentDef, Budget,
-    Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION, RUN,
-    TOOL_CALL,
+    engine, held, in_cache_tx, in_tx, lease, load_run, narrow, now_millis, pool, quietly, stamp, transition, AgentDef,
+    Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
+    RUN, TOOL_CALL,
 };
 use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
@@ -58,6 +58,7 @@ use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade, EntityValue};
+use moqui_core::user::withhold::Withheld;
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
 const DEFAULT_RESULT_CAP: usize = 8000;
@@ -793,6 +794,12 @@ struct Turn {
     user: UserRef,
     agent: AgentDef,
     offered: Vec<Offered>,
+    /// The tools the conversation's list leaves out: those the user had turned off when it started
+    /// (`AgentConversation.toolsWithheld`).
+    tools_off: BTreeSet<String>,
+    /// What the user turned off for agents, on a drawer or terminal run: set on the step's session, and on the contexts
+    /// of its parallel reads.
+    withheld: Option<Arc<Withheld>>,
     /// The agent's tool policy, for what it says of a tool's writes.
     policy: ToolPolicy,
     budget: Budget,
@@ -861,11 +868,14 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     }
     let user = quietly(|| user_ref(&facade, run.acting_user()))?;
     login(&user)?;
+    // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
+    // full authority (plans: assist agent security granularity, phase 2)
+    let withheld = narrow::for_surface(run.surface, &user.user_id)?;
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
-            withheld: None,
+            withheld: withheld.clone(),
         }));
     });
     let Some(agent) = quietly(|| AgentDef::load(&facade, &run.agent_id))? else {
@@ -890,7 +900,16 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let variant = target.model.behavior.prompt_variant;
     let policy = quietly(|| ToolPolicy::load(&facade, &agent.agent_id))?;
-    let offered = tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &[]);
+    // the tools turned off when the conversation started stay out of its list, so the list never changes; one turned
+    // off since is refused when called (`tool_off`)
+    let tools_off = match quietly(|| prompt::frozen_tools_withheld(&facade, &run.conversation_id))? {
+        Some(snapshot) => snapshot,
+        None => withheld.as_ref().map(|held| held.tools.clone()).unwrap_or_default(),
+    };
+    let offered = tools::without(
+        tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &[]),
+        &tools_off,
+    );
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let budget = Budget {
         caps: run.limits.clone(),
@@ -920,6 +939,8 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         user,
         agent,
         offered,
+        tools_off,
+        withheld,
         policy,
         budget,
         sink,
@@ -1322,7 +1343,8 @@ impl Turn {
                 .constitution
                 .as_ref()
                 .map(crate::constitution::snapshot::RunConstitution::key);
-            prompt::freeze(facade, &conversation_id, &tools, constitution_key.as_deref(), || {
+            let (off, key) = (&self.tools_off, constitution_key.as_deref());
+            prompt::freeze_with(facade, &conversation_id, &tools, off, key, || {
                 let mut catalog = self.catalog(&tools, &history, tail.as_deref());
                 if let Some(size) = target
                     .model
@@ -2316,6 +2338,9 @@ impl Turn {
     /// The checks before a call: the tool is offered, the run and the tool have calls left, the arguments fit.
     /// `planned` are the calls of the batch prepared before this one, by tool, not counted yet.
     fn prepare(&self, call: &StoredCall, planned: &HashMap<String, u32>) -> Result<(Offered, Json), String> {
+        if self.tool_off(&call.name) {
+            return Err(tools::tool_off(&call.name).to_text());
+        }
         let Some(offered) = self
             .offered
             .iter()
@@ -2374,6 +2399,12 @@ impl Turn {
         )
         .ignored(repaired.ignored.clone())
         .to_text())
+    }
+
+    /// Whether the user turned `name` off for agents: when the conversation started, or since (on a drawer or terminal
+    /// run).
+    fn tool_off(&self, name: &str) -> bool {
+        self.tools_off.contains(name) || self.withheld.as_ref().is_some_and(|held| held.tools.contains(name))
     }
 
     /// The schema-constrained repair of arguments the deterministic repair could not fit (plan 7.9, after Twenty): one
@@ -2582,7 +2613,7 @@ impl Turn {
                                 context.set_agent_origin(Some(AgentOrigin {
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),
-                                    withheld: None,
+                                    withheld: this.withheld.clone(),
                                 }));
                                 let reference = call.reference();
                                 let ctx = TurnContext {
