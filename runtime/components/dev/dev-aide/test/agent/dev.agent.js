@@ -10,7 +10,7 @@
 // A task passes when its checks hold: the files proposed and written are the expected ones, and they check clean.
 
 const SITE = "example"
-const ENTITIES = "component://example/entity/ExampleEntities.xml"
+const ENTITY_DIR = "component://example/entity"
 const DETAIL_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountDetail.xml"
 const LIST_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountList.xml"
 const TEST_DIR = "component://example/test"
@@ -44,15 +44,16 @@ const reindex = () => {
     finally { ec.message.clearErrors(); logout() }
 }
 const textOf = (location) => (ref(location).getExists() ? ref(location).getText() : "")
-// the spec files of a directory, by location
-const specsIn = (dir) => (ref(dir).getDirectoryEntries() || []).map((entry) => `${dir}/${entry.getFileName()}`)
-    .filter((location) => location.endsWith(".spec.js"))
-// keep a directory's spec files, to put back after the task the ones a task changed and remove the ones it added
-const keptSpecs = {}
-const keepSpecs = (dir) => { keptSpecs[dir] = specsIn(dir); keptSpecs[dir].forEach(keep) }
-const restoreSpecs = (dir) => {
-    (keptSpecs[dir] || []).forEach(restore)
-    specsIn(dir).filter((location) => !(keptSpecs[dir] || []).includes(location)).forEach((location) => ref(location).delete())
+// the files of a directory whose names end with `suffix`, by location
+const filesIn = (dir, suffix) => (ref(dir).getDirectoryEntries() || []).map((entry) => `${dir}/${entry.getFileName()}`)
+    .filter((location) => location.endsWith(suffix))
+// keep a directory's files of a kind, to put back after the task the ones it changed and remove the ones it added: a
+// request names no file, so the agent may add to a file there or write a new one
+const keptDirs = {}
+const keepDir = (dir, suffix) => { keptDirs[dir] = filesIn(dir, suffix); keptDirs[dir].forEach(keep) }
+const restoreDir = (dir, suffix) => {
+    (keptDirs[dir] || []).forEach(restore)
+    filesIn(dir, suffix).filter((location) => !(keptDirs[dir] || []).includes(location)).forEach((location) => ref(location).delete())
 }
 // the files a run's accepted change sets wrote
 const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" && !call.error)
@@ -102,8 +103,8 @@ agentSpec({
             start: "/apps/system/Security/UserAccount/UserAccountDetail?userId=EX_JOHN_DOE",
             say: "Add a Nickname text field to user accounts and show it on this form after Full Name.",
             approvals: ["approve"],
-            setup() { keep(ENTITIES); keep(DETAIL_EXTEND) },
-            cleanup() { restore(ENTITIES); restore(DETAIL_EXTEND); reindex() },
+            setup() { keepDir(ENTITY_DIR, ".xml"); keep(DETAIL_EXTEND) },
+            cleanup() { restoreDir(ENTITY_DIR, ".xml"); restore(DETAIL_EXTEND); reindex() },
             expect: {
                 // moqui-dev comes with a recipe or by its name; propose_edit refuses to run without it
                 called: [{ tool: "skill" }, { tool: "artifact" }, { tool: "propose_edit" }],
@@ -111,11 +112,14 @@ agentSpec({
                 answer: /[Nn]ickname/,
             },
             verify(run) {
-                const entities = textOf(ENTITIES)
+                // the extension is in an entity file of the site's, its own or a new one (each loads)
+                const entities = written(run).filter((file) => file.startsWith(`${ENTITY_DIR}/`)).map(textOf)
+                assert(entities.some((text) => /<extend-entity\s[^>]*entity-name="(moqui\.security\.)?UserAccount"/.test(text)),
+                    "no extend-entity of UserAccount in an entity file of the site")
+                assert(entities.some((text) => text.includes('name="nickname"')), "no nickname field")
+                // a screen-extend is found by its base screen's path, so its place is fixed
                 const extend = textOf(DETAIL_EXTEND)
-                assert(entities.includes('<extend-entity entity-name="UserAccount" package="moqui.security">'), "no extend-entity in the site's entity file")
-                assert(entities.includes('name="nickname"'), "no nickname field")
-                assert(extend.includes('<form-single name="UserAccountForm">') && extend.includes('after="userFullName"'),
+                assert(/<form-single\s[^>]*name="UserAccountForm"/.test(extend) && extend.includes('after="userFullName"'),
                     "the form field is not placed after Full Name")
                 // the diff confined to the site component: the upstream files are as they were
                 assert(textOf("component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml").indexOf("nickname") < 0,
@@ -138,7 +142,7 @@ agentSpec({
             },
             verify() {
                 const extend = textOf(LIST_EXTEND)
-                assert(extend.includes('<form-list name="UserAccountList">') && extend.includes('name="currencyUomId"') &&
+                assert(/<form-list\s[^>]*name="UserAccountList"/.test(extend) && extend.includes('name="currencyUomId"') &&
                     extend.includes('after="timeZone"'), "the column is not added after Time Zone")
             },
         },
@@ -161,7 +165,7 @@ agentSpec({
             approvals: ["approve"],
             setup() {
                 // the request names no file: the agent may write a new spec or add a feature to one there
-                keepSpecs(TEST_DIR)
+                keepDir(TEST_DIR, ".spec.js")
                 // a service called outside a screen needs the entity's permission itself (as assist.agent.js's tool task)
                 make("moqui.security.ArtifactGroup", { artifactGroupId: "DEV_EVAL_EXAMPLE", description: "Dev eval example" })
                 make("moqui.security.ArtifactGroupMember", { artifactGroupId: "DEV_EVAL_EXAMPLE",
@@ -170,7 +174,7 @@ agentSpec({
                     artifactGroupId: "DEV_EVAL_EXAMPLE", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL" })
             },
             cleanup() {
-                restoreSpecs(TEST_DIR)
+                restoreDir(TEST_DIR, ".spec.js")
                 reindex()
                 remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "DEV_EVAL_EXAMPLE")
                 remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "DEV_EVAL_EXAMPLE")
