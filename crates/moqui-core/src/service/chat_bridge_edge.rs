@@ -68,7 +68,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use sha2::Digest;
 
-use super::web::{marked, media_key, media_minutes, public_base, safe_type};
+use super::web::{marked, media_keys, media_minutes, public_base, safe_type};
 use super::{
     adapter_of, bridge_info, current_factory, param, text_of, BridgeInfo, DeliveryRequest, MediaFile, WebhookRequest,
     WebhookResponse, WebhookVerification, BRIDGE,
@@ -1116,8 +1116,8 @@ pub fn media_urls(bridge_id: &str, request: &DeliveryRequest, now: i64) -> Media
 
 /// The token of a file put on the edge node for the item keyed `key`: an HMAC under `channels@media-key`, so it is the
 /// same for each attempt of one send and nobody without the key can make one.
-fn media_token(media_key: &str, key: &str) -> Option<String> {
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(media_key.as_bytes()).ok()?;
+fn media_token(media_key: &[u8], key: &str) -> Option<String> {
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(media_key).ok()?;
     mac.update(format!("edge-media|{key}").as_bytes());
     Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
 }
@@ -1129,7 +1129,7 @@ fn edge_media_urls(
     request: &DeliveryRequest,
     now: i64,
 ) -> MediaUrls {
-    let (Some(base), Some(media_key)) = (public_base(), media_key()) else {
+    let (Some(base), Some(media_keys)) = (public_base(), media_keys()) else {
         return MediaUrls::Unreachable(
             "Files go by address through the edge node: set channels@public-url to the edge node's address (and \
              channels@media-key)"
@@ -1159,7 +1159,7 @@ fn edge_media_urls(
             return MediaUrls::Unreachable(format!("File {id} has no content"));
         };
         let key = format!("chatMedia:{bridge_id}:{}:{id}:{window}", request.idempotency_key);
-        let Some(token) = media_token(&media_key, &key) else {
+        let Some(token) = media_token(media_keys.signing_key(), &key) else {
             return MediaUrls::Unreachable("channels@media-key is not a key".to_string());
         };
         let payload = serde_json::json!({

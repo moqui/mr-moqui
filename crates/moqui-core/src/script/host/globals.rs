@@ -984,11 +984,26 @@ fn secret_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "secretCodeHash does not take {name}"
         ))));
     }
-    let secret = crate::context::conf_env::setting(&name);
-    if secret.is_empty() || secret.ends_with("CHANGEME") {
+    // the keyring's xmpp-upload purpose (plans/Sealed-Secrets.md §3.11), so a rotation changes the tokens made after
+    // it; with no keyring the conf attribute, as before. A token names its file by the hash of a row it made, so the
+    // tokens of the version before keep working.
+    let keys = crate::seal::keyring::signing_keys(crate::seal::keyring::XMPP_UPLOAD, "xmpp-upload-token", || {
+        crate::context::conf_env::secret_set(&name)
+            .map(|secret| zeroize::Zeroizing::new(secret.as_bytes().to_vec()))
+            .ok_or_else(|| crate::context::Error::new(format!("{name} is not set")))
+    });
+    let Ok(keys) = keys else {
         return Ok(None::<String>.into());
-    }
-    let hash = crate::user::single_use_hash(&format!("{secret}{}", call.opt_text(1).unwrap_or_default()))
+    };
+    let secret = match keys.generation() {
+        // the conf's text, as the digest was made before the keyring
+        None => zeroize::Zeroizing::new(String::from_utf8_lossy(keys.signing_key()).into_owned()),
+        Some(_) => zeroize::Zeroizing::new(base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            keys.signing_key(),
+        )),
+    };
+    let hash = crate::user::single_use_hash(&format!("{}{}", secret.as_str(), call.opt_text(1).unwrap_or_default()))
         .map_err(|err| lib(moqui_lib::error::Error::new(err.message())))?;
     Ok(hash.into())
 }

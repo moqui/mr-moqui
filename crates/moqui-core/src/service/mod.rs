@@ -92,6 +92,7 @@ pub mod spreadsheet;
 mod sso;
 mod sso_app;
 mod system_sync;
+pub mod keys;
 mod tools;
 mod user_keys;
 pub mod util;

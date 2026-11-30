@@ -90,10 +90,10 @@ fn a_malformed_queued_webhook_is_refused() {
 
 #[test]
 fn a_file_token_is_the_same_for_one_send_and_no_other() {
-    let one = media_token("key-1", "chatMedia:SMS1:d1:a1:7").unwrap();
-    assert_eq!(media_token("key-1", "chatMedia:SMS1:d1:a1:7").unwrap(), one);
-    assert_ne!(media_token("key-1", "chatMedia:SMS1:d1:a1:8").unwrap(), one);
-    assert_ne!(media_token("key-2", "chatMedia:SMS1:d1:a1:7").unwrap(), one);
+    let one = media_token(b"key-1", "chatMedia:SMS1:d1:a1:7").unwrap();
+    assert_eq!(media_token(b"key-1", "chatMedia:SMS1:d1:a1:7").unwrap(), one);
+    assert_ne!(media_token(b"key-1", "chatMedia:SMS1:d1:a1:8").unwrap(), one);
+    assert_ne!(media_token(b"key-2", "chatMedia:SMS1:d1:a1:7").unwrap(), one);
     assert_eq!(one.len(), 43, "base64url of 32 bytes: {one}");
     assert!(one
         .bytes()

@@ -724,7 +724,14 @@ pub fn verify_attestation(
 ) -> Result<moqui_git::ci::attest::Attestation, String> {
     use moqui_git::ci::attest::{self, Refusal};
     let conf = super::gate::conf(factory);
-    let attestation = match attest::verify(conf.secret.as_str(), text, signature, now, conf.max_age_millis) {
+    // the secret, else the one before it while the source changes to the new one (§3.11)
+    let verified = match attest::verify(conf.secret.as_str(), text, signature, now, conf.max_age_millis) {
+        Err(Refusal::Signature | Refusal::NoSecret) if !conf.previous_secret.is_empty() => {
+            attest::verify(conf.previous_secret.as_str(), text, signature, now, conf.max_age_millis)
+        }
+        verified => verified,
+    };
+    let attestation = match verified {
         Ok(attestation) => attestation,
         Err(refusal @ (Refusal::NoSecret | Refusal::Signature)) => {
             moqui_core::web::note_auth_failure();

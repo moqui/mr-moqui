@@ -281,18 +281,34 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .ok_or_else(|| Error::new("name the purpose: rotate <purpose>|all [--emergency]"))?;
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
-            if purpose.trim() == "all" {
+            let mut answer = if purpose.trim() == "all" {
                 let rotated = moqui_core::seal::keyring::rotate_all(keeper, &facade, emergency)?;
                 let (done, failed): (Vec<_>, Vec<_>) = rotated.into_iter().partition(Result::is_ok);
                 // answered whole, so the client names each purpose rotated and each one that failed
-                return Ok(json!({
+                json!({
                     "ok": true,
                     "rotated": done.into_iter().filter_map(Result::ok).collect::<Vec<_>>(),
                     "failed": failed.into_iter().filter_map(Result::err).collect::<Vec<_>>(),
-                }));
+                })
+            } else {
+                let rotated = moqui_core::seal::keyring::rotate(keeper, &facade, purpose.trim(), emergency)?;
+                json!({"ok": true, "rotated": [rotated]})
+            };
+            if emergency {
+                // every session ends, and the operator is told what to change at the providers (§3.11)
+                answer["external"] = json!(moqui_core::service::keys::conf_secrets(
+                    moqui_core::context::conf_schema::Secret::Kept
+                ));
+                match serving(keeper)
+                    .and_then(|factory| moqui_core::user::session::end_every_session(&factory, &facade))
+                {
+                    Ok((_, sessions)) => answer["sessionsEnded"] = json!(sessions),
+                    Err(err) => {
+                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation")
+                    }
+                }
             }
-            let rotated = moqui_core::seal::keyring::rotate(keeper, &facade, purpose.trim(), emergency)?;
-            Ok(json!({"ok": true, "rotated": [rotated]}))
+            Ok(answer)
         }
         "keyring-reset" => {
             let purpose = request

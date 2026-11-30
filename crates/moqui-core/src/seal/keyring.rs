@@ -67,6 +67,13 @@ pub const SERVER_GRANT: &str = "server-grant";
 pub const BOUNCE_TAG: &str = "bounce-tag";
 /// The purpose of the MCP server's `requestState`.
 pub const MCP_STATE: &str = "mcp-state";
+/// The purpose of Git LFS action tokens (`git-server@lfs-token-key` before the keyring).
+pub const LFS_TOKEN: &str = "lfs-token";
+/// The purpose of the addresses a chat bridge's network fetches a message's files at (`channels@media-key` before the
+/// keyring).
+pub const CHANNELS_MEDIA: &str = "channels-media";
+/// The purpose of the XMPP download tokens of chat files (`xmpp-server/upload@secret` before the keyring).
+pub const XMPP_UPLOAD: &str = "xmpp-upload";
 
 /// How a purpose's previous versions retire (plans/Sealed-Secrets.md §3.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +148,30 @@ pub const PURPOSES: &[Purpose] = &[
             lifetime: std::time::Duration::from_secs(DAY),
         },
         protects: "the MCP server's requestState of a write waiting for approval",
+    },
+    Purpose {
+        name: LFS_TOKEN,
+        kind: Kind::Signing {
+            // a token of git-lfs-authenticate lives an hour
+            lifetime: std::time::Duration::from_secs(2 * 60 * 60),
+        },
+        protects: "Git LFS action tokens (an hour at most)",
+    },
+    Purpose {
+        name: CHANNELS_MEDIA,
+        kind: Kind::Signing {
+            // channels@media-minutes is at most seven days
+            lifetime: std::time::Duration::from_secs(7 * DAY),
+        },
+        protects: "the addresses a chat bridge's network fetches a message's files at",
+    },
+    Purpose {
+        name: XMPP_UPLOAD,
+        kind: Kind::Signing {
+            // a token names its file by the hash of a row it made, so a rotation changes only the tokens made after it
+            lifetime: std::time::Duration::from_secs(DAY),
+        },
+        protects: "the XMPP download addresses of chat files (each kept as the hash of its row)",
     },
 ];
 
@@ -938,6 +969,10 @@ pub fn rotate(keeper: &Keeper, facade: &EntityFacade, name: &str, emergency: boo
     let def = purpose(name)?;
     // the purpose's versions as they are, its first made if it has none; refused as any use is
     let held = versions(keeper, facade, name)?;
+    if name == FIELD {
+        // the writes under the version that stops being active, counted before it does
+        flush_write_counts(facade);
+    }
     let keyring = keeper.keyring()?;
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
     let read = read_versions(&keyring.key, facade, name)?;
@@ -1351,13 +1386,56 @@ pub fn sealing_keys(name: &str, label: &str) -> Result<Option<Vec<(String, Key32
     ))
 }
 
-/// The keyring's versions for the Keys screen and `moqui operator`: each row of each purpose, its state, generation
-/// and dates, never a key.
+/// Add the field values sealed since the last time ([`crate::entity::crypto::take_write_counts`]) to their key rows'
+/// `writeCount`, each in a transaction of its own: a count that cannot be added is logged and kept for the next time
+/// (failure tolerance). A key id of no keyring row (the crypt pass's) is dropped. Run as the keys are read again
+/// ([`RELOAD`]), before a rotation, and for the Keys screen.
+pub fn flush_write_counts(facade: &EntityFacade) {
+    let kept = add_write_counts(facade, crate::entity::crypto::take_write_counts());
+    if !kept.is_empty() {
+        crate::entity::crypto::restore_write_counts(kept);
+    }
+}
+
+/// Add `counts` to their key rows' `writeCount`; the ones that could not be added.
+fn add_write_counts(facade: &EntityFacade, counts: Vec<(String, u64)>) -> Vec<(String, u64)> {
+    let mut kept = Vec::new();
+    for (key_id, count) in counts {
+        let added = facade.transactions_for(ENTITY).and_then(|tx| {
+            tx.run(TransactionAttribute::ForceNew, None, || {
+                let _authz = (moqui_entity::hooks::get().disable_authz)();
+                let Some(mut row) = facade
+                    .find(ENTITY)?
+                    .eq("keyId", Value::string(key_id.as_str()))
+                    .use_cache(false)
+                    .one()?
+                else {
+                    return Ok(());
+                };
+                let held: i64 = text(&row, "writeCount").trim().parse().unwrap_or(0);
+                row.set(
+                    "writeCount",
+                    Value::I64(held.saturating_add(i64::try_from(count).unwrap_or(i64::MAX))),
+                );
+                row.update(facade)
+            })
+        });
+        if let Err(err) = added {
+            tracing::warn!(error = %err, "the write count of the key {key_id} was not added; it is kept for the next time");
+            kept.push((key_id, count));
+        }
+    }
+    kept
+}
+
+/// The keyring's versions for the Keys screen and `moqui operator`: each row of each purpose, its state, generation,
+/// dates and write count, never a key.
 ///
 /// # Errors
 ///
 /// The rows cannot be read.
 pub fn inventory(facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error> {
+    flush_write_counts(facade);
     let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
     let mut out: Vec<serde_json::Value> = rows
         .iter()
@@ -1368,7 +1446,12 @@ pub fn inventory(facade: &EntityFacade) -> Result<Vec<serde_json::Value>, Error>
                 "generation": text(row, "generation").trim().parse::<u64>().unwrap_or(0),
                 "state": text(row, "state"),
                 "createdDate": text(row, "createdDate"),
+                "createdMillis": match row.get("createdDate") {
+                    Some(Value::Timestamp(at)) => Some(at.as_millisecond()),
+                    _ => None,
+                },
                 "verifyUntilMillis": text(row, "verifyUntilMillis").trim().parse::<i64>().ok(),
+                "writeCount": text(row, "writeCount").trim().parse::<u64>().unwrap_or(0),
             })
         })
         .collect();
@@ -1471,6 +1554,7 @@ impl KeyringSource {
         if let Some(message) = self.held_refusal() {
             return Err(Error::new(message));
         }
+        flush_write_counts(facade);
         let versions = match versions(&self.keeper, facade, FIELD) {
             Ok(versions) => {
                 self.hold_refusal(None);

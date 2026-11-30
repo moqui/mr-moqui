@@ -1165,6 +1165,10 @@ along with this software (see the LICENSE.md file). If not, see
                 version after an emergency rotation or a reset, else the oldest still verifying at the rotation). Part of
                 the wrap's associated data; seal.json keeps it too, never lowered, so a version below it that a writer of
                 the database puts back verifies nothing.</description></field>
+        <field name="writeCount" type="number-integer">
+            <description>For a version of an encryption key: about how many values were sealed under it (added from
+                each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
+                well before the nonce limit of a random 96-bit nonce (plans/Sealed-Secrets.md §6).</description></field>
     </entity>
 
 </entities>

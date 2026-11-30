@@ -37,6 +37,9 @@ pub struct GateConf {
     /// `attestation-secret`, its handle: the conf's, else the one `moqui operator secret put` keeps in the seal's store
     /// (plans/Sealed-Secrets.md S4); empty takes no attested deploy.
     pub(crate) secret: zeroize::Zeroizing<String>,
+    /// `attestation-secret-previous`, by its handle as the secret is: still taken while the source changes to the new
+    /// secret (plans/Sealed-Secrets.md §3.11); empty takes only the secret.
+    pub(crate) previous_secret: zeroize::Zeroizing<String>,
     /// `max-age-seconds`, in milliseconds.
     pub max_age_millis: i64,
     /// This server's public base URLs an attestation's audience must be one of: `public-urls`, else the webroot
@@ -52,6 +55,7 @@ impl std::fmt::Debug for GateConf {
         f.debug_struct("GateConf")
             .field("require_passed_run", &self.require_passed_run)
             .field("has_secret", &!self.secret.is_empty())
+            .field("has_previous_secret", &!self.previous_secret.is_empty())
             .field("max_age_millis", &self.max_age_millis)
             .field("public_urls", &self.public_urls)
             .field("allows", &self.allows)
@@ -79,7 +83,8 @@ impl GateConf {
         }
         Self {
             require_passed_run: setting("require-passed-run") == "true",
-            secret: attestation_secret(factory),
+            secret: attestation_secret(factory, "component-deploy@attestation-secret"),
+            previous_secret: attestation_secret(factory, "component-deploy@attestation-secret-previous"),
             max_age_millis: max_age.max(1).saturating_mul(1000),
             public_urls,
             allows: allows(&factory.conf_text()),
@@ -97,11 +102,11 @@ impl GateConf {
     }
 }
 
-/// `component-deploy@attestation-secret` by its handle ([`ExecutionContextFactory::secret`]): the merged conf's when it
-/// sets one, else the seal's store, where `moqui operator secret put` keeps it. Empty when neither has it, or the
-/// placeholder; a store that cannot be read is logged and leaves it empty, so no attested deploy is taken.
-fn attestation_secret(factory: &ExecutionContextFactory) -> zeroize::Zeroizing<String> {
-    let selector = "component-deploy@attestation-secret";
+/// `selector` (`component-deploy@attestation-secret` or its `-previous`) by its handle
+/// ([`ExecutionContextFactory::secret`]): the merged conf's when it sets one, else the seal's store, where `moqui
+/// operator secret put` keeps it. Empty when neither has it, or the placeholder; a store that cannot be read is logged
+/// and leaves it empty, so no attested deploy is taken under it.
+fn attestation_secret(factory: &ExecutionContextFactory, selector: &str) -> zeroize::Zeroizing<String> {
     let secret = factory.secret(selector).unwrap_or_else(|err| {
         tracing::error!("{selector} could not be read: {err}");
         None
