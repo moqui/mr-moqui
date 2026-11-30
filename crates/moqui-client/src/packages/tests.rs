@@ -1314,3 +1314,25 @@ fn a_swap_removes_the_copies_left_aside() {
     assert_eq!(left, ["2"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A range is written with its progress told as it goes: a package smaller than [`RANGE_LEN`] (one range) showed 0 bytes
+/// until it was done, and a large one moved by 4 MiB at a time (found on the Android emulator, "Downloading: 1 KB of
+/// 894 KB" at a quarter of a package).
+#[test]
+fn a_ranges_progress_is_told_as_it_is_written() {
+    let dir = dir("progress");
+    std::fs::create_dir_all(&dir).unwrap();
+    let part = dir.join("1.zip.part");
+    let body: Vec<u8> = (0..300_000u32).map(|n| n as u8).collect();
+    let mut told = Vec::new();
+    let written = download::append(&part, Box::new(Cursor::new(body.clone())), 250_000, &mut |done| {
+        told.push(done)
+    })
+    .unwrap();
+    assert_eq!(written, 250_000, "no more than the range's length");
+    assert!(told.len() > 2, "told more than once within the range: {told:?}");
+    assert!(told.windows(2).all(|w| w[0] < w[1]), "rising: {told:?}");
+    assert_eq!(told.last(), Some(&250_000));
+    assert_eq!(std::fs::read(&part).unwrap(), body[..250_000]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

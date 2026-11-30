@@ -1754,6 +1754,10 @@
             if (state.stage.callLegId!==frame.stage.callLegId || state.stage.kind!==frame.stage.kind || state.stage.inkEpoch!==frame.stage.inkEpoch ||
                 (state.stage.inkMode && frame.stage.inkMode==="off")) call.clearInk();
             state.stageRevision = frame.revision;
+            // a stage change moves the call's revision and pushes no new view: the call's actions (add, transfer, hold,
+            // merge) send the view's revision, which the server would refuse as stale until the next view came
+            const view = state.calls[state.current];
+            if (view && frame.revision > Number(view.revision || 0)) view.revision = frame.revision;
             const old=state.stage;
             state.stage = frame.stage;
             // the one taken over is told who took the stage (a host's Stop is no take over: the stage is then empty)
