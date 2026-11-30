@@ -35,8 +35,14 @@ agentSpec({
             setup() {
                 ;[1, 2, 10].forEach((days, index) => make("moqui.server.Visit", { visitId: `AGENT_EVAL_H${index + 1}`,
                     fromDate: daysAgo(days), initialRequest: `/agent-eval-hl/page${index + 1}`, clientIpAddress: "10.0.0.11" }))
+                // recent visits of other pages, more than one data read holds (100): the count needs the filters
+                for (let n = 1; n <= 120; n++) make("moqui.server.Visit", { visitId: `AGENT_EVAL_HN${n}`, fromDate: daysAgo(n % 6 + 1),
+                    initialRequest: `/agent-eval-hl-noise/page${n}`, clientIpAddress: "10.0.0.11" })
             },
-            cleanup() { for (let n = 1; n <= 3; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_H${n}`) },
+            cleanup() {
+                for (let n = 1; n <= 3; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_H${n}`)
+                for (let n = 1; n <= 120; n++) remove("moqui.server.Visit", "visitId", `AGENT_EVAL_HN${n}`)
+            },
             // the visit list read filtered, through data or the screen's own find: the two of both filters, or the three
             // the request filter leaves (the date then judged from the rows); a read of the whole list does not count
             expect: {
