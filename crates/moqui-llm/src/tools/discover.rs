@@ -465,9 +465,12 @@ fn off_what(held: &Withheld, refusal: &PathRefusal, above: &[Candidate]) -> Stri
         .join(" and ")
 }
 
+/// The words of a ready line whose screen an authorization turned off covers while another of the user's grants opens it.
+const OPENS_VIA: &str = "off; opens via";
+
 /// For a screen path the user may use: the authorizations the user turned off that also cover a screen of the path, and
-/// those of the user's that open it, as `the authorization "System App" turned off in Assist settings, but the user's
-/// "IronStone Admin App" opens it`, or `None`.
+/// those of the user's that open it, as `"System App" off; opens via "IronStone Admin App"`, or `None`; the listing's
+/// key says what it means.
 fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<String> {
     let held = withhold::withheld().filter(|held| !held.artifact_groups.is_empty())?;
     let info = moqui_core::screen::ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
@@ -504,17 +507,11 @@ fn also_off(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option
     if covered.is_empty() {
         return None;
     }
-    let off = format!(
-        "the authorization {} turned off in Assist settings",
-        covered.join(" and ")
-    );
+    let off = format!("{} {OPENS_VIA}", covered.join(" and "));
     Some(if opening.is_empty() {
-        format!("{off}, but another of the user's grants opens it")
+        format!("{off} another grant")
     } else {
-        format!(
-            "{off}, but the user's {} opens it (turn that off too to keep the agent out)",
-            opening.join(" and ")
-        )
+        format!("{off} {}", opening.join(" and "))
     })
 }
 
@@ -668,6 +665,13 @@ fn listing(header: &str, found: Vec<Found>, total: usize, limit: usize, next: &s
             _ => format!("{}: {}", status.word(), status.meaning()),
         })
         .collect();
+    let mut key = key;
+    if ranked.iter().any(|(_, found)| found.why.contains(OPENS_VIA)) {
+        key.push(format!(
+            "\"A\" {OPENS_VIA} \"B\": the user turned authorization A off in Assist settings, which is that one grant; \
+             their grant B still opens it, so it is usable (turning B off too keeps the agent out)"
+        ));
+    }
     if !key.is_empty() {
         lines.push(format!("Key: {}.", key.join("; ")));
     }
