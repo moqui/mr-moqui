@@ -25,8 +25,6 @@ mod eca;
 mod feed;
 mod json;
 mod loader;
-#[cfg(test)]
-pub(crate) use loader::check_carried_ciphertext;
 mod locations;
 mod pull;
 mod xml;

@@ -235,10 +235,19 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
             field: &field.name,
             pk,
         };
-        // A value as a read left it ([`seal_read`]), written back to the row it was read from: it opens here, so it
-        // is kept as it is stored (plans/Sealed-Secrets.md §3.5); a copy into another row does not open, and is sealed
-        // again as text, which the value's own reads never hand to a write.
+        // A value as a read left it ([`seal_read`]), written back to the row it was read from, or a backup's or a
+        // replica's stored text loaded on its own row: it opens here, so it is kept as it is stored
+        // (plans/Sealed-Secrets.md §3.5, §3.10). A whole envelope that does not open (another keyring's, or one moved to
+        // another row) is refused, naming the field, never sealed again as if its text were the value; the value's
+        // own reads never hand one to a write.
         let kept = is_v2(&plain).then(|| counted_open(&keys, &ad, &plain).ok()).flatten();
+        if kept.is_none() && crate::entity::crypto::looks_sealed(&plain) {
+            return Err(Error::new(format!(
+                "{}.{} is given as ciphertext that does not open under this server's keyring for this record (a \
+                 backup or replica of another keyring, or a value moved to another record): it is not written",
+                entity.full_name, field.name
+            )));
+        }
         if field.blind_index {
             let index = blind_index(&keys, &entity.full_name, &field.name, kept.as_deref().unwrap_or(&plain));
             values.insert(Arc::from(blind_index_name(&field.name).as_str()), Value::string(index));

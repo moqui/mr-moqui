@@ -332,3 +332,22 @@ fn known_gap_des_ciphertext_still_decrypts_through_the_alternates() {
     );
     assert_eq!(encrypt(PLAIN, &des_config()).unwrap(), DES_STORED);
 }
+
+/// Only a whole `v2` envelope counts as sealed: a caller's text that only starts with `v2:` is a value like any other
+/// (plans/Sealed-Secrets.md §3.10).
+#[test]
+fn only_a_whole_envelope_looks_sealed() {
+    let keys = field_keys();
+    let pk = ["R1".to_string()];
+    let stored = seal_v2(&keys, &ad("moqui.test.TestSecret", "secretText", &pk), "plain");
+    assert!(super::looks_sealed(&stored), "{stored}");
+    for text in [
+        "v2:",
+        "v2:hello",
+        "v2:field.1:short:body",
+        "v2:a b:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA",
+        "plain",
+    ] {
+        assert!(!super::looks_sealed(text), "{text}");
+    }
+}

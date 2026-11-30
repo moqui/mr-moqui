@@ -88,6 +88,9 @@ impl DataFileType {
     }
 }
 
+/// The keyring's entity, written first in a full backup.
+pub(crate) const KEYRING_ENTITY: &str = "moqui.security.SecretKeyring";
+
 /// A data writer: the Java builder's settings, then one of the write methods.
 #[derive(Clone)]
 pub struct EntityDataWriter {
@@ -231,7 +234,7 @@ impl EntityDataWriter {
 
     fn active_names(&self) -> Vec<String> {
         let mut refused = Vec::new();
-        let names = self
+        let mut names: Vec<String> = self
             .entity_names
             .iter()
             .filter(|name| !self.skip_entity_names.contains(name))
@@ -249,6 +252,14 @@ impl EntityDataWriter {
                 "Not written without a full backup (ADMIN_BACKUP_DOWNLOAD): {}",
                 refused.join(", ")
             ));
+        }
+        // a full backup carries the keyring's rows first, so a restore holds the keys before the values written under them
+        // (plans/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
+        if self.full {
+            if let Some(at) = names.iter().position(|name| name == KEYRING_ENTITY) {
+                let keyring = names.remove(at);
+                names.insert(0, keyring);
+            }
         }
         names
     }

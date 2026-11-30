@@ -468,6 +468,31 @@ pub fn is_v2(stored: &str) -> bool {
     stored.starts_with(V2_PREFIX)
 }
 
+/// Whether `text` is a whole `v2` envelope as [`seal_v2`] writes one: `v2:<key id>:` then a 96-bit nonce
+/// and at least a tag, both base64url. A value a caller gives that only starts with `v2:` is not one, so it is sealed as
+/// text; one that is, and does not open for its row, is refused rather than sealed again (plans/Sealed-Secrets.md §3.10).
+#[must_use]
+pub fn looks_sealed(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix(V2_PREFIX) else {
+        return false;
+    };
+    let mut parts = rest.splitn(3, ':');
+    let (Some(id), Some(nonce), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    // a keyring version (`field.2`) or a crypt pass's (`p` and hex)
+    let key_id = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_');
+    key_id
+        && URL_SAFE_NO_PAD
+            .decode(nonce)
+            .is_ok_and(|nonce| nonce.len() == aead::NONCE_LEN)
+        && URL_SAFE_NO_PAD.decode(body).is_ok_and(|body| body.len() >= 16)
+}
+
 /// `plain` sealed as `v2:<keyId>:<nonce>:<ciphertext and tag>` under the active key: AES-256-GCM with a random 96-bit
 /// nonce and `ad` as associated data.
 #[must_use]
