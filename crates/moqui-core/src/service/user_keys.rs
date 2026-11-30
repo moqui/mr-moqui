@@ -74,6 +74,8 @@ pub(in crate::service) fn register(
     rust_service!(map, revoke_held_key)?;
     rust_service!(map, get_scram_credentials)?;
     rust_service!(map, check_plain_password)?;
+    rust_service!(map, find_username_collisions)?;
+    rust_service!(map, fill_canonical_usernames)?;
     Ok(())
 }
 
@@ -503,11 +505,8 @@ fn get_scram_credentials(
         return Ok(BTreeMap::new());
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let Some(account) = facade
-        .find("moqui.security.UserAccount")?
-        .eq("username", Value::string(&username))
-        .one()?
-    else {
+    // by the username's canonical form, as every sign-in (plans/Sealed-Secrets.md §3.6)
+    let Some(account) = crate::user::canonical::find_account(facade, &username, false).map_err(LibError::from)? else {
         return Ok(BTreeMap::new());
     };
     // the lock, a disable for good and the end date as the sign-in gate reads them (Sealed-Secrets §3.6)
@@ -807,6 +806,62 @@ fn revoke_held_key(
     }
     let revoked = crate::user::revoke_login_key(&key)?;
     Ok(out([("revoked", Value::Bool(revoked))]))
+}
+
+/// `org.moqui.admin.IdentityServices.find#UsernameCollisions`: the accounts whose usernames give one canonical form
+/// (plans/Sealed-Secrets.md §3.6, S7b), by form. Each such account signs in by its exact username until an
+/// administrator renames all but one of them; with none, every sign-in finds its account by the canonical form. Needs
+/// ADMIN_IDENTITY_VIEW.
+fn find_username_collisions(
+    _parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    if !crate::user::has_permission("ADMIN_IDENTITY_VIEW").map_err(LibError::from)? {
+        return Err(LibError::new("ADMIN_IDENTITY_VIEW is required"));
+    }
+    let groups = crate::user::canonical::collisions(facade).map_err(LibError::from)?;
+    let count = groups.len();
+    let list = groups
+        .into_iter()
+        .map(|(form, accounts)| {
+            let mut group = moqui_lib::object::ValueMap::default();
+            group.insert("canonicalUsername".to_string(), Value::string(form));
+            let accounts = accounts
+                .into_iter()
+                .map(|(user_id, username)| {
+                    let mut account = moqui_lib::object::ValueMap::default();
+                    account.insert("userId".to_string(), Value::string(user_id));
+                    account.insert("username".to_string(), Value::string(username));
+                    Value::Map(account)
+                })
+                .collect();
+            group.insert("accountList".to_string(), Value::List(accounts));
+            Value::Map(group)
+        })
+        .collect();
+    Ok(out([
+        ("collisionList", Value::List(list)),
+        ("collisionCount", Value::I64(i64::try_from(count).unwrap_or(i64::MAX))),
+    ]))
+}
+
+/// `org.moqui.admin.IdentityServices.fill#CanonicalUsernames`: give each account loaded before the canonical form was
+/// kept its form, where no other account has it (an account not filled so gets it at its next sign-in). Failure
+/// tolerant: an account that cannot be written is logged and counted. Needs ADMIN_IDENTITY_MANAGE.
+fn fill_canonical_usernames(
+    _parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    if !crate::user::has_permission("ADMIN_IDENTITY_MANAGE").map_err(LibError::from)? {
+        return Err(LibError::new("ADMIN_IDENTITY_MANAGE is required"));
+    }
+    let report = crate::user::canonical::fill(facade);
+    let count = |n: usize| Value::I64(i64::try_from(n).unwrap_or(i64::MAX));
+    Ok(out([
+        ("filledCount", count(report.filled)),
+        ("collidingCount", count(report.colliding)),
+        ("failedCount", count(report.failed)),
+    ]))
 }
 
 #[cfg(test)]

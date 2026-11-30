@@ -1000,7 +1000,9 @@ pub fn credential_user(
         {
             let user_id = text_field(&row, "userId");
             let owner = find_user_id(&facade, &user_id)?;
-            if owner.is_some_and(|account| text_field(&account, "username").eq_ignore_ascii_case(username.trim())) {
+            if owner
+                .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), &username))
+            {
                 return Ok(Some(user_id));
             }
         }
@@ -1291,7 +1293,7 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     };
     let account_username = text_field(&account, "username");
     // another user's app password: not a login of this row's user, so nothing is recorded
-    if !account_username.eq_ignore_ascii_case(username.trim()) {
+    if !super::canonical::same_username(&account_username, username) {
         return Err(refused_credential());
     }
     recorded_login(&account_username, false)?;
@@ -1347,7 +1349,9 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;
             if field_millis(&row, "revokedDate").is_some()
                 || !scope_allows(&row, Some(XMPP_SCOPE))
-                || !owner.is_some_and(|account| text_field(&account, "username").eq_ignore_ascii_case(username.trim()))
+                || !owner.is_some_and(|account| {
+                    super::canonical::same_username(&text_field(&account, "username"), username)
+                })
             {
                 return Err(Error::new(INVALID_LOGIN));
             }
@@ -2574,20 +2578,15 @@ fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The account of a username a client gave, by its canonical form (plans/Sealed-Secrets.md §3.6, S7b): the lookup of
+/// every sign-in, before the lockout count, so `Bob` and `bob` are one account and one count.
 fn find_username(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
-    Ok(facade
-        .find(USER_ACCOUNT)?
-        .eq("username", Value::string(username))
-        .one()?)
+    super::canonical::find_account(facade, username, false)
 }
 
 /// [`find_username`] through the entity cache.
 fn find_username_cached(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
-    Ok(facade
-        .find(USER_ACCOUNT)?
-        .eq("username", Value::string(username))
-        .use_cache(true)
-        .one()?)
+    super::canonical::find_account(facade, username, true)
 }
 
 fn find_user_id(facade: &EntityFacade, user_id: &str) -> Result<Option<EntityValue>, Error> {

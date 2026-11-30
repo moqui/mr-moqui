@@ -84,6 +84,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
         method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
         method!("ec.user", "accountOpen", [Text], None, account_open),
+        method!("ec.user", "canonicalUsername", [Text], None, leaf, canonical_username),
         method!("ec.user", "takeFactorCode", [Text, OptValue], None, take_factor_code),
         method!(
             "ec.user",
@@ -635,6 +636,14 @@ fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::account_open(call.text_or_empty(0).trim())
         .map(Ret::from)
         .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.canonicalUsername(username)`: the username's canonical form, which every sign-in finds the account by
+/// (`crate::user::canonical`, plans/Sealed-Secrets.md §3.6).
+fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(Ret::from(crate::user::canonical::canonical_username(
+        &call.text_or_empty(0),
+    )))
 }
 
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {

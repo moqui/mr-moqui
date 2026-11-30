@@ -133,6 +133,28 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAccountAccess', context))</script></actions>
     </service>
+    <service verb="find" noun="UsernameCollisions" type="rust" location="moqui_core::service::user_keys::find_username_collisions"
+            allow-remote="false">
+        <description>The accounts whose usernames give one canonical form (Unicode NFKC, trimmed, case folded;
+            plans/Sealed-Secrets.md §3.6), by form: data loaded before the form was kept. Every sign-in finds an account by
+            its canonical form; an account of such a group keeps none and signs in by its exact username until an
+            administrator renames all but one of the group. Needs ADMIN_IDENTITY_VIEW.</description>
+        <out-parameters>
+            <parameter name="collisionList" type="List"><description>Each with canonicalUsername and accountList (userId,
+                username)</description></parameter>
+            <parameter name="collisionCount" type="Integer"/>
+        </out-parameters>
+    </service>
+    <service verb="fill" noun="CanonicalUsernames" type="rust" location="moqui_core::service::user_keys::fill_canonical_usernames"
+            allow-remote="false">
+        <description>Give each account loaded before the canonical form was kept its form, where no other account has it
+            (one not filled so gets it at its next sign-in); the accounts of a colliding form keep none. Failure tolerant:
+            an account that cannot be written is logged and counted. Needs ADMIN_IDENTITY_MANAGE.</description>
+        <out-parameters>
+            <parameter name="filledCount" type="Integer"/><parameter name="collidingCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+        </out-parameters>
+    </service>
     <service verb="revoke" noun="OwnAccess" allow-remote="false">
         <description>The account Security page's "sign out everywhere and end my keys and app passwords" (SEC-WEB-06): the
             caller's own sessions on every server end, the current one included (the account's hasLoggedOut is set, so it

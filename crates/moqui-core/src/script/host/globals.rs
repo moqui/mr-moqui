@@ -105,7 +105,8 @@ const GLOBALS_JS: &str = concat!(
         redeemDeviceCode: hidden.redeemDeviceCode,
         displayAccountRefusal: hidden.displayAccountRefusal,
         currentDevice: hidden.currentDevice,
-        seedLoadRunning: hidden.seedLoadRunning
+        seedLoadRunning: hidden.seedLoadRunning,
+        assertUsernameFree: hidden.assertUsernameFree
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
     collection.getMapArrayListValues = hidden.getMapArrayListValues;
@@ -568,6 +569,13 @@ pub(crate) static SHIM: Shim = Shim {
             display_account_refusal
         ),
         method!("UserSecurityChecks", "currentDevice", [], None, current_device),
+        method!(
+            "UserSecurityChecks",
+            "assertUsernameFree",
+            [OptValue, OptValue],
+            None,
+            assert_username_free
+        ),
     ]],
 };
 
@@ -735,6 +743,16 @@ fn display_account_refusal(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let refusal = crate::user::device::display_account_refusal(&super::entity_facade()?, &id_text(call, 0))
         .map_err(|err| HostError::Message(err.message().to_string()))?;
     Ok(Ret::from(refusal.map_or(Value::Null, Value::String)))
+}
+
+/// `UserSecurityChecks.assertUsernameFree(username, userId)`, `Security.eecas.xml`'s check before a write of an
+/// account's username: the username's canonical form to store, or null for a name that collides during a seed or
+/// install load (`crate::user::canonical::claim`). A name whose form another account has throws, so the write fails.
+fn assert_username_free(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let username = id_text(call, 0);
+    let form = crate::user::canonical::claim(&super::entity_facade()?, &id_text(call, 1), &username)
+        .map_err(|err| HostError::Message(err.message().to_string()))?;
+    Ok(Ret::from(form.map_or(Value::Null, Value::String)))
 }
 
 /// `UserSecurityChecks.currentDevice()`: `{deviceId, routeGroupId}` when the request under way is a shared device's,

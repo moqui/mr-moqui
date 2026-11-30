@@ -261,7 +261,7 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 
 - Which transitions call a service guarded by `require#RecentAuth` inside a disabled-authorization scope, where the rule does not ask, was not traced (callers are in `UserServices.xml`, `Identity.js`, `user_keys.rs`, mr-mantle `Lifecycle.js`, mr-boss `UserDetail.xml`).
 - Which OAuth 2 providers answer a repeated authorization without a prompt was not tested.
-- Whether a database with a case-insensitive collation makes the `username` lookups of `internal_login` and the SSO account sync match another account's name was not checked.
+- Whether a database with a case-insensitive collation makes the SSO account sync's `username` lookup match another account's name was not checked. The sign-in paths find an account by its canonical form (`user/canonical.rs`, S7b), which no two accounts share.
 - Which application services (mr-boss, Mantle) close an account with `disabled` alone and which set `terminateDate` was not traced.
 - The Login as transition (`tools/screen/System/Security/UserAccount/UserAccountDetail.xml`) was not read: whether it changes the session id was not traced.
 - How DAV treats a password login that waits for a second factor (`dav/mod.rs`) was not read.

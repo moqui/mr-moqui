@@ -777,11 +777,8 @@ fn permissions_of(factory: &ExecutionContextFactory, username: &str) -> Result<O
     let facade = factory
         .entity()
         .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    let Some(account) = facade
-        .find("moqui.security.UserAccount")?
-        .eq("username", Value::string(username))
-        .one()?
-    else {
+    // by the username's canonical form, as every sign-in (plans/Sealed-Secrets.md §3.6)
+    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
         return Ok(None);
     };
     let user_id = account
@@ -1691,11 +1688,8 @@ fn key_belongs_to(factory: &ExecutionContextFactory, fingerprint: &str, username
     let facade = factory
         .entity()
         .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    let Some(account) = facade
-        .find("moqui.security.UserAccount")?
-        .eq("username", Value::string(username))
-        .one()?
-    else {
+    // by the username's canonical form, as every sign-in (plans/Sealed-Secrets.md §3.6)
+    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
         return Ok(false);
     };
     let user_id = account

@@ -32,10 +32,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Sign-in (internal) ========== -->
 
     <service verb="get" noun="Account" authenticate="false" allow-remote="false">
-        <description>Internal: the account of a username (compared without case) and whether it may sign in, as the sign-in
-            gate reads it (ec.user.accountMaySignIn: not disabled for good, not in a lock window, not past its
-            terminateDate); none when two accounts' usernames differ only by
-            case, which would be one JID.</description>
+        <description>Internal: the account of a username (by its canonical form, as every sign-in: NFKC, trimmed, case
+            folded; plans/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
+            (ec.user.accountMaySignIn: not disabled for good, not in a lock window, not past its terminateDate); none
+            when two accounts' usernames give one form (data loaded before the form was kept), which would be one JID.</description>
         <in-parameters><parameter name="username" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="userId"/><parameter name="username"/><parameter name="displayName"/>
@@ -44,13 +44,17 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             canLogin = false
             const name = String(username || '').trim()
-            // a JID's localpart is in lower case; the username may not be. Two accounts whose usernames differ only by
-            // case would be one JID, so neither is found here (SEC-COM-100)
-            const alike = Array.from(ec.entity.find('moqui.security.UserAccount')
+            const form = ec.user.canonicalUsername(name)
+            // a JID's localpart is in lower case; the username may not be. The account that holds the name's canonical
+            // form is the JID's; accounts loaded before the form was kept whose names give one form would be one JID,
+            // so none of them is found here (SEC-COM-100)
+            let alike = Array.from(ec.entity.find('moqui.security.UserAccount').condition('canonicalUsername', form)
+                    .disableAuthz().limit(5).list())
+            if (!alike.length) alike = Array.from(ec.entity.find('moqui.security.UserAccount')
                     .condition(ec.entity.conditionFactory.makeCondition('username', 'equals', name).ignoreCase())
-                    .disableAuthz().limit(5).list()).filter((row) => String(row.username).trim().toLowerCase() === name.toLowerCase())
+                    .disableAuthz().limit(5).list()).filter((row) => ec.user.canonicalUsername(String(row.username)) === form)
             if (alike.length > 1) {
-                ec.logger.warn(`XMPP: ${alike.length} accounts have the username ${name} but for case, one JID; none signs in over XMPP`)
+                ec.logger.warn(`XMPP: ${alike.length} accounts give the username ${name} one form, one JID; none signs in over XMPP`)
                 return
             }
             const account = alike[0]

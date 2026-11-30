@@ -1,0 +1,325 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Canonical usernames (plans/Sealed-Secrets.md §3.6, S7b): one form of a username for every sign-in path, so `Bob`,
+//! `bob ` and `ｂｏｂ` are one account and no two accounts have one form.
+//!
+//! The form is Unicode NFKC, trimmed, then case folded (Rust's lowercase mapping), and NFKC again, since a lowercase
+//! mapping may leave text that is not in NFKC. `UserAccount.canonicalUsername` holds it, unique; the
+//! `UserAccountCanonicalUsername` rule (`Security.eecas.xml`) sets it on every write of a username and refuses a name
+//! whose form another account has. Accounts loaded before the rule whose names give one form (data from before S7b, a
+//! seed or install load) keep no form: they are found by their exact username, as before, until an administrator
+//! renames all but one of them ([`collisions`]); the server starts either way, since a visitor who registers a name
+//! must never be able to stop it.
+
+use std::collections::BTreeMap;
+
+use moqui_db::sql::Condition;
+use moqui_lib::object::{to_plain_string, Value};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::context::{Error, ExecutionContext};
+use crate::entity::{EntityFacade, EntityValue};
+
+const USER_ACCOUNT: &str = "moqui.security.UserAccount";
+/// The column that holds the canonical form.
+pub const CANONICAL: &str = "canonicalUsername";
+
+/// The canonical form of a username: NFKC, trimmed, case folded.
+#[must_use]
+pub fn canonical_username(raw: &str) -> String {
+    let folded = raw.trim().nfkc().collect::<String>().to_lowercase();
+    folded.nfkc().collect::<String>().trim().to_string()
+}
+
+/// Whether two usernames have one canonical form: the compare of a username a client gave with an account's.
+#[must_use]
+pub fn same_username(left: &str, right: &str) -> bool {
+    canonical_username(left) == canonical_username(right)
+}
+
+/// The account of `username`: the one whose canonical form it has, else the one of exactly that username (an account
+/// of a colliding name keeps no form, and is found only so). Through the entity cache when `cached`.
+///
+/// # Errors
+///
+/// The account cannot be read.
+pub fn find_account(facade: &EntityFacade, username: &str, cached: bool) -> Result<Option<EntityValue>, Error> {
+    let canonical = canonical_username(username);
+    if !canonical.is_empty() {
+        let found = facade
+            .find(USER_ACCOUNT)?
+            .eq(CANONICAL, Value::string(&canonical))
+            .use_cache(cached)
+            .one()?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    let found = facade
+        .find(USER_ACCOUNT)?
+        .eq("username", Value::string(username))
+        .use_cache(cached)
+        .one()?;
+    if let Some(account) = found.as_ref().filter(|account| text(account, CANONICAL).is_empty()) {
+        adopt(facade, account);
+    }
+    Ok(found)
+}
+
+/// Give an account found by its exact username, which has no canonical form yet (data from before the rule), its form
+/// when no other account has it: its next sign-in then finds it by the form. One that collides keeps none. Tolerant:
+/// what cannot be read or written is logged, and the sign-in goes on.
+fn adopt(facade: &EntityFacade, account: &EntityValue) {
+    let user_id = text(account, "userId");
+    let canonical = canonical_username(&text(account, "username"));
+    if canonical.is_empty() {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let adopted = others_with_form(facade, &canonical, &user_id).and_then(|others| {
+        if others.is_empty() {
+            set_form(facade, &user_id, Some(&canonical)).map(|()| true)
+        } else {
+            Ok(false)
+        }
+    });
+    match adopted {
+        Ok(true) => tracing::debug!("Usernames: account {user_id} was given its canonical form at its sign-in"),
+        Ok(false) => {}
+        Err(err) => tracing::warn!("Usernames: the canonical form of account {user_id} was not set: {err}"),
+    }
+}
+
+/// The accounts other than `user_id` whose username gives `canonical`: those that hold the form, and those that hold
+/// none (loaded before the rule, or colliding) whose name gives it.
+fn others_with_form(facade: &EntityFacade, canonical: &str, user_id: &str) -> Result<Vec<EntityValue>, Error> {
+    let mut others: Vec<EntityValue> = facade
+        .find(USER_ACCOUNT)?
+        .eq(CANONICAL, Value::string(canonical))
+        .use_cache(false)
+        .list()?
+        .iter()
+        .filter(|row| text(row, "userId") != user_id)
+        .cloned()
+        .collect();
+    others.extend(
+        facade
+            .find(USER_ACCOUNT)?
+            .condition(Condition::is_null(CANONICAL))
+            .use_cache(false)
+            .list()?
+            .iter()
+            .filter(|row| text(row, "userId") != user_id && canonical_username(&text(row, "username")) == canonical)
+            .cloned(),
+    );
+    Ok(others)
+}
+
+/// The rule's check of a write of `username` for the account `user_id` (empty on a create whose id is not made yet):
+/// the canonical form to store, or none when the name collides with another account's during a seed or install load,
+/// which is kept as data from before the rule is: every account of that form then keeps no form, so each is found by
+/// its exact username. Outside such a load a name whose form another account has is refused.
+///
+/// # Errors
+///
+/// Another account has the name's canonical form, or the accounts cannot be read or written.
+pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Option<String>, Error> {
+    let canonical = canonical_username(username);
+    if canonical.is_empty() {
+        return Ok(None);
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let others = others_with_form(facade, &canonical, user_id)?;
+    if others.is_empty() {
+        return Ok(Some(canonical));
+    }
+    if !crate::entity::load_feed::seed_load_running() {
+        return Err(Error::new(format!(
+            "The username {username} is taken: another account has it, in another case or form"
+        )));
+    }
+    tracing::warn!(
+        "Usernames: {username} gives the form of {} other account(s) ({}): none of them keeps a canonical form, so \
+         each signs in by its exact username until all but one are renamed",
+        others.len(),
+        others
+            .iter()
+            .map(|row| text(row, "username"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    for other in others.iter().filter(|row| !text(row, CANONICAL).is_empty()) {
+        clear_form(facade, &text(other, "userId"))?;
+    }
+    Ok(None)
+}
+
+/// What [`fill`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FillReport {
+    /// Accounts given their canonical form.
+    pub filled: usize,
+    /// Accounts left with none: their name gives another account's form.
+    pub colliding: usize,
+    /// Accounts that could not be read or written (logged).
+    pub failed: usize,
+}
+
+/// Give each account that has no canonical form its form, where no other account has it: data from before the rule
+/// (`IdentityServices.fill#CanonicalUsernames`; an account not filled so gets its form at its next sign-in). An account whose form another has keeps none, and so does the other. Failure tolerant:
+/// one account that cannot be written is logged and the rest go on.
+pub fn fill(facade: &EntityFacade) -> FillReport {
+    let mut report = FillReport::default();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let unfilled = match facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.condition(Condition::is_null(CANONICAL)).use_cache(false).list())
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            // a database with no account table yet (a facade opened before its first load) has nothing to fill
+            tracing::debug!("Usernames: the accounts with no canonical form were not read: {err}");
+            return report;
+        }
+    };
+    // the unfilled accounts by form, to find the ones that collide among themselves
+    let mut by_form: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for row in unfilled.iter() {
+        let username = text(row, "username");
+        let canonical = canonical_username(&username);
+        if !canonical.is_empty() {
+            by_form
+                .entry(canonical)
+                .or_default()
+                .push((text(row, "userId"), username));
+        }
+    }
+    for (canonical, accounts) in by_form {
+        let holders = match facade
+            .find(USER_ACCOUNT)
+            .and_then(|find| find.eq(CANONICAL, Value::string(&canonical)).use_cache(false).list())
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::error!("Usernames: the accounts of the form {canonical} were not read: {err}");
+                report.failed += accounts.len();
+                continue;
+            }
+        };
+        if accounts.len() == 1 && holders.is_empty() {
+            match set_form(facade, &accounts[0].0, Some(&canonical)) {
+                Ok(()) => report.filled += 1,
+                Err(err) => {
+                    tracing::error!("Usernames: the canonical form of {} was not set: {err}", accounts[0].1);
+                    report.failed += 1;
+                }
+            }
+            continue;
+        }
+        // a collision: every account of the form keeps none
+        report.colliding += accounts.len() + holders.len();
+        for holder in holders.iter() {
+            if let Err(err) = clear_form(facade, &text(holder, "userId")) {
+                tracing::error!(
+                    "Usernames: the canonical form of {} was not cleared: {err}",
+                    text(holder, "username")
+                );
+                report.failed += 1;
+            }
+        }
+        tracing::warn!(
+            "Usernames: {} accounts give the form {canonical} ({}): each signs in by its exact username until all but \
+             one are renamed",
+            accounts.len() + holders.len(),
+            accounts
+                .iter()
+                .map(|(_, username)| username.clone())
+                .chain(holders.iter().map(|row| text(row, "username")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if report.filled > 0 || report.colliding > 0 {
+        tracing::info!(
+            "Usernames: {} accounts given their canonical form, {} left without one (a colliding name)",
+            report.filled,
+            report.colliding
+        );
+    }
+    report
+}
+
+/// The accounts whose usernames give one canonical form, by form: each group signs in by exact username until all but
+/// one of its accounts are renamed. Empty when the core's lookup by canonical form serves every account.
+///
+/// # Errors
+///
+/// The accounts cannot be read.
+pub fn collisions(facade: &EntityFacade) -> Result<BTreeMap<String, Vec<(String, String)>>, Error> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let mut by_form: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for row in facade
+        .find(USER_ACCOUNT)?
+        .condition(Condition::is_null(CANONICAL))
+        .use_cache(false)
+        .list()?
+        .iter()
+    {
+        let username = text(row, "username");
+        let canonical = canonical_username(&username);
+        if !canonical.is_empty() {
+            by_form
+                .entry(canonical)
+                .or_default()
+                .push((text(row, "userId"), username));
+        }
+    }
+    let mut groups = BTreeMap::new();
+    for (canonical, mut accounts) in by_form {
+        for holder in facade
+            .find(USER_ACCOUNT)?
+            .eq(CANONICAL, Value::string(&canonical))
+            .use_cache(false)
+            .list()?
+            .iter()
+        {
+            accounts.push((text(holder, "userId"), text(holder, "username")));
+        }
+        if accounts.len() > 1 {
+            groups.insert(canonical, accounts);
+        }
+    }
+    Ok(groups)
+}
+
+fn set_form(facade: &EntityFacade, user_id: &str, canonical: Option<&str>) -> Result<(), Error> {
+    let mut value = facade.make_value(USER_ACCOUNT)?;
+    value.set("userId", Value::string(user_id));
+    value.set(CANONICAL, canonical.map_or(Value::Null, Value::string));
+    value.update(facade)?;
+    Ok(())
+}
+
+fn clear_form(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+    set_form(facade, user_id, None)
+}
+
+fn text(row: &EntityValue, name: &str) -> String {
+    row.get(name).map(to_plain_string).unwrap_or_default()
+}
+
+#[cfg(test)]
+#[path = "canonical_tests.rs"]
+mod tests;
