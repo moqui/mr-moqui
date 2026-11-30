@@ -78,6 +78,10 @@ aes-gcm = { workspace = true, optional = true }
 # seal credential file must not belong to (seal/methods/mod.rs).
 rustix = { workspace = true, features = ["fs", "process"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# mm: mlock of the root key's page (seal/memory.rs, plans/Sealed-Secrets.md §3.5). No crate is added.
+rustix = { workspace = true, features = ["mm"] }
+
 # Default on. The browser build (crates/moqui-browser, plans/archive/Wasm.md) turns them all off so no
 # socket, TLS (aws-lc), or blocking-HTTP code is linked. The packages (docs/Build-Test.md) pick them through moqui-host.
 # A service of a feature left out is still registered and reports that the feature is not built into this host.

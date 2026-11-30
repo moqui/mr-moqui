@@ -56,6 +56,14 @@ pub struct CryptConfig {
     pub algorithm: String,
 }
 
+/// The pass phrase is cleared when the config drops (plans/Sealed-Secrets.md §3.5): a facade's crypt pass and every copy
+/// of it leave no plain text behind in freed memory.
+impl Drop for CryptConfig {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.pass);
+    }
+}
+
 /// Leaves out the pass phrase.
 impl std::fmt::Debug for CryptConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

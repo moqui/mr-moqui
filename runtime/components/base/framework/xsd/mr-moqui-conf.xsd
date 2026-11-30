@@ -2313,6 +2313,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="unseal-max-delay-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>The
                 longest wait after wrong passphrases or shares; it doubles from one second. Read from the conf files
                 only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="drain-seconds" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>After
+                a seal, how long the requests, jobs and background work that were running have to end once the listeners
+                and jobs stop; work still running then holds what it decrypted, so the process ends with a failure status
+                (75) and its unit's Restart=on-failure starts it again, sealed (plans/Sealed-Secrets.md §3.5). Read from
+                the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="kms-provider" type="xs:string"><xs:annotation><xs:documentation>The kms method's cloud:
                 aws, gcp or azure. The kms and transit settings say where the root key is sent and whose credential goes
                 with it, so they are read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>

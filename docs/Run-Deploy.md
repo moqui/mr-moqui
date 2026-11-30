@@ -1633,9 +1633,15 @@ is refused when it is entered: `seal.json` keeps a salted hash of each.
 once unsealed and listening. A failed automatic unseal leaves it sealed and ready with `STATUS=sealed: auto-unseal
 failed`, for the recovery shares. `seal` stops the listeners, the jobs and the embedded Postgres and says
 `STATUS=sealed` (not stopping), and the process waits sealed for `unseal`, even with an automatic method: the file
-`db/sealed-by-operator` keeps a restart, or a reboot, sealed until `unseal` too. A signal while sealed, or after the
-unseal and before the listener opens, ends the process. The unit takes the socket from `moqui-operator.socket` and sets
-`LimitCORE=0`. The server logs an error when it runs as root, since every child of it would be root too.
+`db/sealed-by-operator` keeps a restart, or a reboot, sealed until `unseal` too. The keys go at once, the field keys
+and the entity list caches with them; the requests, jobs and background work that were running then have
+`seal@drain-seconds` (30 by default, read from the conf files only) to end once the listeners and jobs stop. Work
+still running then holds what it decrypted, so the process ends with status 75, and the unit's `Restart=on-failure`
+starts it again, sealed by that file. A signal while sealed, or after the unseal and before the listener opens, ends
+the process. The unit takes the socket from `moqui-operator.socket` and sets `LimitCORE=0`; the server also turns core
+dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
+read its memory) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
+server logs an error when it runs as root, since every child of it would be root too.
 
 #### Where secrets live
 

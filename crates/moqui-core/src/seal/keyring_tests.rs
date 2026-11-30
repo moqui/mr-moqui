@@ -140,7 +140,10 @@ fn a_changed_or_dropped_keyring_row_is_refused() {
     facade.clear_field_keys();
     changed();
     let err = facade.field_keys().unwrap_err();
-    assert!(err.message().contains("no field key of the keyring that opens"), "{err}");
+    assert!(
+        err.message().contains("no field key of the keyring that opens"),
+        "{err}"
+    );
 
     // the row dropped while a value written under it remains: refused, and no key is made in its place
     row.delete(&facade).unwrap();
@@ -586,4 +589,19 @@ fn a_verify_time_changed_in_the_database_does_not_open() {
     changed();
     let keys = signing_keys_of(&keeper, &facade, SESSION, "label", legacy).unwrap();
     assert!(keys.verifying_key(Some(1)).is_none());
+}
+
+/// A seal drops the facade's field keys at once, not at the next use of an encrypted field (§3.5).
+#[test]
+fn a_seal_drops_the_field_keys_at_once() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let keys = facade.field_keys().unwrap().unwrap();
+    let held = Arc::downgrade(&keys);
+    drop(keys);
+    assert!(held.upgrade().is_some(), "the facade holds its keys while unsealed");
+    keeper.seal();
+    assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
 }

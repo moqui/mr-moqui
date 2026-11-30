@@ -1336,6 +1336,9 @@ pub struct KeyringSource {
     /// [`RELOAD`], so a version another member of a cluster made is read, and at once after a change here.
     loaded: std::sync::Mutex<Option<std::time::Instant>>,
     loaded_changes: std::sync::atomic::AtomicU64,
+    /// Drops the facade's field keys and its list caches at once when the keeper is sealed (§3.5), not at the next
+    /// use; held as long as the source, and through a weak handle, so it keeps the facade from nothing.
+    seal_watch: std::sync::Mutex<Option<super::SealWatch>>,
 }
 
 /// How long the keys a facade holds are kept before the keyring is read again: a rotation on another member of a
@@ -1361,6 +1364,7 @@ impl KeyringSource {
             refusal: std::sync::Mutex::new(None),
             loaded: std::sync::Mutex::new(None),
             loaded_changes: std::sync::atomic::AtomicU64::new(CHANGES.load(std::sync::atomic::Ordering::SeqCst)),
+            seal_watch: std::sync::Mutex::new(None),
         }
     }
 
@@ -1440,9 +1444,24 @@ impl KeyringSource {
     }
 }
 
-/// Have `facade` take its field keys from `keeper`'s keyring.
+/// Have `facade` take its field keys from `keeper`'s keyring, and drop them, with the list caches whose rows hold
+/// decrypted values, as soon as the keeper is sealed.
 pub fn install(facade: &EntityFacade, keeper: Arc<Keeper>) {
-    facade.set_field_key_source(Arc::new(KeyringSource::new(keeper)));
+    let source = Arc::new(KeyringSource::new(Arc::clone(&keeper)));
+    let weak = facade.downgrade();
+    let watch = keeper.on_seal(Arc::new(move || {
+        if let Some(facade) = weak.upgrade() {
+            facade.clear_field_keys();
+            if let Err(err) = crate::entity::cache::clear_all_list_caches(&facade) {
+                tracing::warn!(error = %err, "the entity list caches were not cleared at the seal");
+            }
+        }
+    }));
+    *source
+        .seal_watch
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watch);
+    facade.set_field_key_source(source);
 }
 
 #[cfg(test)]

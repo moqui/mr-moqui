@@ -496,10 +496,8 @@ fn a_decrypt_alt_at_the_public_sentinel_is_left_out() {
     let (primary, alts) = facade.crypt().unwrap();
     let passes: Vec<&str> = alts.iter().map(|alt| alt.pass.as_str()).collect();
     assert_eq!(passes, ["generated-pass"]);
-    let public = CryptConfig {
-        pass: "MoquiDefaultPassword:CHANGEME".to_string(),
-        ..primary.clone()
-    };
+    let mut public = primary.clone();
+    public.pass = "MoquiDefaultPassword:CHANGEME".to_string();
     let planted = crate::entity::crypto::encrypt("attacker-chosen", &public).unwrap();
     assert!(crate::entity::crypto::decrypt_with_alts(&planted, &primary, &alts).is_err());
 

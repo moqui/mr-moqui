@@ -33,7 +33,7 @@ pub use peer::{set_operator_gid_for_tests, set_service_uid_for_tests};
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub use server::require_gate;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
-pub(crate) use server::{hook, sealed_now, stop_on_seal};
+pub(crate) use server::{drain_limit, hook, sealed_now, stop_on_seal};
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub(crate) use socket::{set_serving, stop_asked};
 
@@ -71,6 +71,15 @@ mod server {
         ));
     }
 
+    /// `seal@drain-seconds` as the gate last read it from the conf files, in seconds ([`drain_limit`]).
+    static DRAIN_SECONDS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(moqui_core::seal::memory::DRAIN_DEFAULT.as_secs());
+
+    /// How long the work running at a seal has to end before the process ends ([`moqui_core::seal::memory::drain`]).
+    pub(crate) fn drain_limit() -> std::time::Duration {
+        std::time::Duration::from_secs(DRAIN_SECONDS.load(Ordering::SeqCst))
+    }
+
     /// The unseal hook of a server boot, when the gate is on.
     pub(crate) fn hook() -> Option<UnsealHook> {
         GATE.load(Ordering::SeqCst).then(|| Arc::new(gate) as UnsealHook)
@@ -85,6 +94,10 @@ mod server {
             );
         }
         let keeper = request.keeper()?;
+        DRAIN_SECONDS.store(
+            moqui_core::seal::memory::drain_limit(request.conf, request.overrides).as_secs(),
+            Ordering::SeqCst,
+        );
         let path = super::socket::serve(request.runtime_dir, &keeper.conf().socket, Arc::clone(&keeper))?;
         {
             let mut watches = moqui_lib::sync::lock(&WATCHES);

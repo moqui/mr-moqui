@@ -34,6 +34,7 @@
         authorities its HTTPS is checked against, and transit-token, the file (or systemd:NAME) holding its token. The
         kms and transit settings are read from the conf files only, as socket is. -->
     <seal method="" socket="" shares="5" threshold="3" systemd-creds-command="" unseal-max-delay-seconds="300"
+            drain-seconds="30"
             kms-provider="" kms-key="" kms-region="" kms-endpoint="" kms-token-endpoint="" kms-credentials=""
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
