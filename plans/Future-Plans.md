@@ -51,13 +51,21 @@ is left, by stream; the designs are in the archived plan and the interface guide
   different nodes; revoking an XMPP user's TURN credential.
 
 **Messaging** (from [Comms-Messaging](archive/Comms-Messaging.md), archived 2026-11-29 with its phases 0 to 22 built).
-The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the Signal
-and iMessage adapters, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a phone and with live providers are in
+The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the
+iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a phone and with live providers are in
 [Testing-Needed](Testing-Needed.md#comms-on-a-phone). After them:
+- **Signal adapter** ([its §13.3](archive/Comms-Messaging.md#133-per-network)): a linked device, as Signal Desktop
+  is, through `signal-cli` (GPL-3, Java) in daemon mode over JSON-RPC; an adapter `signal.rs` with a bridge type
+  `CbtSignal`, each Signal chat and group a room of the bridge's owner, behind a cargo feature and marked experimental;
+  a call shows "open Signal". The server decrypts and stores bridged messages, and the room says so ("Your server can
+  read them"); Signal can change its protocol or unlink a device idle for a few weeks. Left out of Comms-Messaging2 on
+  2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](Comms-Messaging2.md#7-decisions)):
+  MR Moqui does not bundle `signal-cli`, the operator installs and runs it as a service at an address the bridge names,
+  and a System screen shows its health.
 - **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14
   catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
-  user's own history again. Each idempotent on an outside id. The SIM, Signal and iMessage backfills come with their
-  pieces in Comms-Messaging2.
+  user's own history again. Each idempotent on an outside id. The SIM and iMessage backfills come with their pieces in
+  Comms-Messaging2, Signal's with its adapter.
 - **Encrypted polls and events together**: answers as encrypted messages, counted on the devices; until then an
   encrypted room has neither (decided 2026-11-18). Needs its design.
 - **GIF search**, once a provider is chosen (stickers are local only, decided 2026-11-17).

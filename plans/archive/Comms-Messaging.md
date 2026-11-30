@@ -2,10 +2,10 @@
 
 > Archived 2026-11-29: phases 0 to 22 are built (§18.3, 2026-11-16 to 18); the header, the parts table and §17 below
 > predate phases 10 to 22 and say "designed" for what was then built. The phases' follow-ups, the SIM texts, the
-> default phone app, the Android contacts sync and the Signal and iMessage adapters are in
-> [Comms-Messaging2](../Comms-Messaging2.md); the checks on a real phone (§18.4) and with live providers in
-> [Testing-Needed](../Testing-Needed.md#comms-on-a-phone); history imports, encrypted polls and events, GIF search,
-> personal RCS and what the phases left out in [Future-Plans](../Future-Plans.md#comms). §1 is the state of
+> default phone app, the Android contacts sync and the iMessage adapter are in [Comms-Messaging2](../Comms-Messaging2.md);
+> the checks on a real phone (§18.4) and with live providers in [Testing-Needed](../Testing-Needed.md#comms-on-a-phone);
+> the Signal adapter, history imports, encrypted polls and events, GIF search, personal RCS and what the phases left out
+> in [Future-Plans](../Future-Plans.md#comms). §1 is the state of
 > 2026-11-16, its file lines with it. Guide [Comms](../../docs/tools/Comms.md).
 
 Plan, 2026-11-16; revised the same day against the source and the

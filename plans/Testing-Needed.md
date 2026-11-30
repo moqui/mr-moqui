@@ -97,7 +97,7 @@ Plan [Maps](archive/Maps.md) (archived 2026-11-26); guide [Maps](../docs/tools/M
 The messaging app's checks on a real Android phone, from the archived plan
 [Comms-Messaging §18.4](archive/Comms-Messaging.md#184-checks-on-a-real-phone), where each phase's entry says what it
 built. A browser at phone width or the emulator cannot show them. The checks that need a live SMS number or provider
-are under [Comms, after v0.1.0](#comms). Guides [Mobile-Client](../docs/ui/Mobile-Client.md) and
+are in the next section. Guides [Mobile-Client](../docs/ui/Mobile-Client.md) and
 [Comms](../docs/tools/Comms.md); the walk helpers are in the [android-checks skill](../.agents/skills/android-checks/SKILL.md).
 
 | Area | Item | Source |
@@ -119,6 +119,21 @@ are under [Comms, after v0.1.0](#comms). Guides [Mobile-Client](../docs/ui/Mobil
 | Location and stickers | The location permission's question at the first Use my current location, its fix and accuracy indoors and out, Deny and then Enter it; Open in maps hands `geo:` to the maps app (with a label, and an address only); the sticker sheet at the phone's width | phase 20 |
 | Screen security, codes, photos | A screenshot and a screen recording blocked in an encrypted room, allowed after it closes; Everywhere covers the splash and the account list after a restart, and the recents thumbnail is blank; together with a view-once photo open. A text with a code: Copy code in the notification puts it on the clipboard (the keyboard hides it as sensitive), the lock screen shows "A code from …", and delete after 24 h removes it. A photo from the camera sent compressed (its size, and its GPS gone) and as the original; a photo into a phone room fitted under the MMS limit | phase 21 |
 | People across networks | The network sheet in the composer and the person card at the phone's width: a person with Moqui chat and SMS has one card, the network button moves a draft to SMS and says it is not encrypted, and a start opens the encrypted direct room | phase 22 |
+
+### Comms with live providers
+
+The adapters built against fake providers, from the archived [Comms-Messaging](archive/Comms-Messaging.md) (its §9,
+§18.4 and phases 10, 13, 14 and 18), and the call network checks that need a real network. Each needs an account, a
+number or a media host; RCS also needs a vetted brand and a carrier launch. For v0.1.0 (decided 2026-11-30,
+[Comms-Messaging2 §7](Comms-Messaging2.md#7-decisions)).
+
+| Area | Item | Source |
+|---|---|---|
+| SMS providers | On a real number with each provider, Telnyx, Twilio and Sinch (none is tested live): a text, an MMS, a group text (Telnyx 8 recipients, Twilio 9, Sinch none), a call in and out on the trunk, voicemail in the number's room, a text with the app closed shown as a notification and answered from it. A group MMS between three real phones: one room, a reply all of them get, each one's receipt. Stickers as MMS (PNG, GIF and an animated WebP). Twilio Lookup v2's line type for the spam filter. Only the user starts a test that calls or texts a real number; porting the number and 10DLC are the user's steps | [Comms-Messaging §9](archive/Comms-Messaging.md#9-the-users-own-phone-number), §18.4 phases 9, 11 and 20; [SMS](../docs/interfaces/SMS.md) |
+| Text members | A text member of a room on Telnyx and on Twilio: the welcome text, a message each way with the sender's name, a photo, two text members' replies reaching each other, HELP and STOP | Comms-Messaging §18.4 phase 18 |
+| Business RCS | Twilio and Sinch, built against fakes only: a brand agent's messages each way, the fallback text and a reply to it, suggestion chips and rich cards and carousels, read receipts and typing in, the RCS labels, and the facts the guide lists as not confirmed. Needs a vetted brand and a carrier launch with the provider | Comms-Messaging phases 10 and 13; [RCS, Not confirmed](../docs/interfaces/RCS.md#not-confirmed) |
+| GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
+| Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
 
 ### Apps
 
@@ -209,16 +224,11 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 The tests use fakes, loopback and headless Chromium; these need a deployment, a provider's consent or real devices
 ([Comms-Framework §7.4](archive/Comms-Framework.md#74-built) "Left for later"). TURN on a real host, the UDP-blocked
 path, captions through an edge node and the Recordings player with real media are in Edge-Node2 and
-[ui-review-basic-comms](ui-review-basic-comms.md). The messaging app's checks on a phone are under
-[Comms on a phone](#comms-on-a-phone).
+[ui-review-basic-comms](ui-review-basic-comms.md). The messaging app's checks on a phone and with live providers are
+for v0.1.0, under [Comms on a phone](#comms-on-a-phone) and [Comms with live providers](#comms-with-live-providers).
 
 | Area | Item | Source |
 |---|---|---|
-| SMS providers | On a real number with each provider, Telnyx, Twilio and Sinch (none is tested live): a text, an MMS, a group text (Telnyx 8 recipients, Twilio 9, Sinch none), a call in and out on the trunk, voicemail in the number's room, a text with the app closed shown as a notification and answered from it. A group MMS between three real phones: one room, a reply all of them get, each one's receipt. Stickers as MMS (PNG, GIF and an animated WebP). Twilio Lookup v2's line type for the spam filter. Only the user starts a test that calls or texts a real number; porting the number and 10DLC are the user's steps | [Comms-Messaging §9](archive/Comms-Messaging.md#9-the-users-own-phone-number), §18.4 phases 9, 11 and 20; [SMS](../docs/interfaces/SMS.md) |
-| Text members | A text member of a room on Telnyx and on Twilio: the welcome text, a message each way with the sender's name, a photo, two text members' replies reaching each other, HELP and STOP | Comms-Messaging §18.4 phase 18 |
-| Business RCS | Twilio and Sinch, built against fakes only: a brand agent's messages each way, the fallback text and a reply to it, suggestion chips and rich cards and carousels, read receipts and typing in, the RCS labels, and the facts the guide lists as not confirmed. Needs a vetted brand and a carrier launch with the provider | Comms-Messaging phases 10 and 13; [RCS, Not confirmed](../docs/interfaces/RCS.md#not-confirmed) |
-| GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
-| Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
 | Phone | Telnyx OPTIONS pings, simultaneous ring and `Privacy: id`; an emergency call | [Comms-Framework §7.4](archive/Comms-Framework.md#74-built) |
 | Network | Hairpin NAT; cascading media nodes between two hosts | same |
 | Clients | Element against the key endpoints; the XMPP apps Monal, Dino and Gajim (Conversations through the tunnel is in Edge-Node2); the XEP-0479 compliance tester; a push reaching an app server; Firefox and Safari for encrypted chat and calls | same |

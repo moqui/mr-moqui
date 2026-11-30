@@ -1,6 +1,6 @@
 # Comms Messaging 2
 
-Status 2026-11-29: plan; nothing here is built. The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
+Status 2026-11-30: plan; nothing here is built. The questions it asked are decided (§7, 2026-11-30). The first plan, [Comms-Messaging](archive/Comms-Messaging.md), is
 archived with its phases 0 to 22 built (2026-11-16 to 18): the phone layout, notifications, E2EE labels and E2EE by
 default, calls, reactions and details, the user's own number, business RCS and its rich features, block and spam,
 GroupMe, scheduled send, disappearing messages, invite links, text members of a room, events, stickers and location,
@@ -9,16 +9,15 @@ the decisions made; the guides are [Comms](../docs/tools/Comms.md), [Mobile-Clie
 [Chat-Bridges](../docs/interfaces/Chat-Bridges.md), [SMS](../docs/interfaces/SMS.md), [RCS](../docs/interfaces/RCS.md)
 and [GroupMe](../docs/interfaces/GroupMe.md).
 
-This plan carries what that plan left: the small follow-ups its phases named (§1), and the five pieces of its §17 that
-are next: the phone's SIM texts (§2), the default phone app (§3), the Android contacts sync (§4), and the Signal and
-iMessage adapters (§5, §6). Each of §2 to §6 needs a design before it is built. The checks on a real phone and with
-live providers are in [Testing-Needed](Testing-Needed.md#comms-on-a-phone); the rest of §17 (history imports,
+This plan carries what that plan left: the small follow-ups its phases named (§1), and the four pieces of its §17 that
+are next: the phone's SIM texts (§2), the default phone app (§3), the Android contacts sync (§4) and the iMessage
+adapter (§5). Each of §2 to §5 needs a design before it is built. The checks on a real phone and with live providers
+are in [Testing-Needed](Testing-Needed.md#comms-on-a-phone); the rest of §17 (the Signal adapter, history imports,
 encrypted polls and events, GIF search, personal RCS, the "Left out" lists) is in [Future-Plans](Future-Plans.md#comms).
 
 Contents: [1 follow-ups](#1-follow-ups) · [2 SIM texts](#2-the-phones-sim-texts-sim-sms) ·
 [3 default phone app](#3-the-default-phone-app-sim-dialer) · [4 contacts sync](#4-android-contacts-sync) ·
-[5 Signal](#5-signal-adapter) · [6 iMessage](#6-imessage-adapter) · [7 order](#7-order) ·
-[8 open questions](#8-open-questions)
+[5 iMessage](#5-imessage-adapter) · [6 order](#6-order) · [7 decisions](#7-decisions)
 
 ## 1. Follow-ups
 
@@ -49,7 +48,7 @@ client and server part.
 |---|---|---|
 | The SDK forwarding room keys to a verified device that has no key backup | `basic-comms/test/client/CryptoFlow.spec.js` | phase 12 |
 | A GroupMe direct conversation's person (`ext:`) has no server spec of its own | `basic-comms/test/BasicCommsPeople.spec.js` | phase 22 |
-| Browser walks of what has none: Send later, its bar and list, Remind me and Activity's reminders (not added to `ShellSync`: the basic-comms client suite was at 11.4 s of 12 s); the invite dialogs and the join page; Add by phone number; the spam rail's chip, banner and menus. Each goes in acceptance, or in the regression suite if the budget allows (§8 Q12) | `basic-comms/test/client/`, `test/acceptance/client/` | phases 11, 15, 17, 18 |
+| Browser walks of what has none: Send later, its bar and list, Remind me and Activity's reminders (not added to `ShellSync`: the basic-comms client suite was at 11.4 s of 12 s); the invite dialogs and the join page; Add by phone number; the spam rail's chip, banner and menus. They go in acceptance (§7) | `basic-comms/test/acceptance/client/` | phases 11, 15, 17, 18 |
 
 ## 2. The phone's SIM texts (`sim-sms`)
 
@@ -59,22 +58,25 @@ The app becomes Android's default SMS app for the phone's own SIM, as an optiona
 **Decided** (archived §10, §19.1):
 - A cargo feature `sim-sms` in `moqui-mobile` turns on an optional crate `tauri-plugin-sim-sms`, whose Android library
   is merged only with the feature, so the default APK asks for no SMS permission. Release builds make the default APK
-  and one with `sim-sms`.
+  and one "phone" APK with `sim-sms` and `sim-dialer` (§3), a direct download only, not on Google Play (§7).
 - The plugin has what the default SMS role needs: an `SMS_DELIVER` receiver, a `WAP_PUSH_DELIVER` receiver for MMS, the
   `RESPOND_VIA_MESSAGE` service, and the `sms:`, `smsto:`, `mms:` and `mmsto:` links.
 - SIM texts stay on the phone by default. A per-user switch, off by default, syncs SIM threads to the server as rooms,
   so they show on the desktop and the web; the switch says synced texts are stored on the server. Both are in the
   first version.
+- Taking the role: before Android's role dialog the app says that RCS chats on this SIM fall back to SMS and MMS while
+  MR Moqui is the default SMS app, and come back if Google Messages is made the default again; the user chooses (§7).
+- MMS through Android's own `SmsManager.sendMultimediaMessage` and `downloadMultimediaMessage`, which do the carrier
+  and APN part; the plugin encodes and decodes the MMS PDUs itself, with no outside library (§7).
 - The SIM and a Google Messages for Web bridge (if one is ever built, [Future-Plans](Future-Plans.md#comms)) never
   serve the same number.
 
 **Design needed:**
-- MMS send and receive: the PDU encoding, the APN and the download of MMS content.
+- MMS: the PDU encoder and decoder (the parts a text, pictures and a group need), and where the content is kept.
 - A synced SIM thread: its room and bridge types (the phone is the bridge), how a text sent from the desktop goes out
   through the phone (a push and the Rust outbox), and what the room shows while the phone is off.
 - How SIM threads and server rooms show together in the list, and a person who has both a SIM thread and a room on the
   user's number at the provider (phase 22's person card is the place).
-- What becomes of RCS: an app that takes the default SMS role turns RCS off in Google Messages for that SIM (§8 Q1).
 - Reading the phone's existing messages once into the synced rooms (archived §15), with an outside id per message so
   it can run again.
 
@@ -106,7 +108,7 @@ voicemail; the Blocked list (phase 11).
 
 **Build:** a cargo feature `sim-dialer` with its Android parts in an optional plugin crate, like `sim-sms`. The default
 APK has no `CALL_PHONE`, `READ_CALL_LOG` or `ANSWER_PHONE_CALLS`; Google Play allows the call log only for the default
-phone app, so it is in this build only. `sim-sms` and `sim-dialer` can ship as one "phone" APK (§8 Q4). Android
+phone app, so it is in this build only. `sim-sms` and `sim-dialer` ship as one "phone" APK, a direct download (§7). Android
 deprecates the self-managed `ConnectionService` at API 36 and `androidx.core.telecom` has no managed account (archived
 §9 status); the design says which Telecom path each part uses.
 
@@ -129,10 +131,11 @@ today.
 
 **New:**
 - The sync adapter in the default APK: `READ_CONTACTS` and `WRITE_CONTACTS` asked at first use with a reason; the
-  account made per signed-in MR Moqui account, its credential the account's own (no app password typed); shared books
-  read only on the phone.
+  account made per signed-in MR Moqui account, with an app password the app makes for it when the account is added
+  (nothing typed; it shows in the user's app passwords and is revoked there on its own); shared books read only on the
+  phone (§7).
 - Caller names and photos for SIM, provider and Moqui calls and texts from the synced contacts.
-- A server without mr-mantle keeps no contacts: what the adapter offers there (§8 Q6).
+- The sync needs mr-mantle: a server without it keeps no contacts, and the app does not offer the account there (§7).
 
 **Done when:** a contact made or changed in Android's Contacts under the MR Moqui account shows on the server; one
 changed on the server shows on the phone within a minute; a call and a text from it show its name and photo.
@@ -140,39 +143,18 @@ changed on the server shows on the phone within a minute; a call and a text from
 Size: medium to large. Files: new Kotlin (`ContactsSyncAdapter`, its service and authenticator XML), `moqui-mobile`
 (`lib.rs`, `commands.rs`), `moqui-dav` for anything the adapter needs of the CardDAV server.
 
-## 5. Signal adapter
-
-A linked device, as Signal Desktop is, through `signal-cli`. From the archived plan's §13.2 and §13.3.
-
-- **The sidecar.** `signal-cli` (GPL-3, Java) runs as its own process in daemon mode; the adapter speaks its JSON-RPC.
-  Messages, groups, reactions, replies, attachments, edits, deletes and read receipts. It links from a phone with a
-  Signal account.
-- **The adapter** `crates/moqui-channels/src/signal.rs`, a bridge type `CbtSignal`: each Signal chat and group is a room
-  of the bridge's owner, as GroupMe's are; a Signal call shows "Signal call, open Signal" (`signal-cli` carries no
-  calls). Behind a cargo feature, off by default (`moqui-channels` has none yet), with a System screen that starts and
-  watches the sidecar.
-- **The label.** "Signal messages are end-to-end encrypted until they reach your server. Your server can read them."
-  The server stores plaintext (§8 Q8).
-- **Risks.** An unofficial client; Signal can change its protocol; a linked device that does not connect for a few
-  weeks is unlinked (the status says so before then). A legal check of shipping a GPL sidecar beside MR Moqui.
-- **History.** What Signal transfers when linking, through `signal-cli`'s backfill, is the one import here; other
-  imports are in Future-Plans.
-
-**Done when:** a text, a photo and a reaction each way with a real person on Signal, in a direct chat and a group, and
-the room shows the Signal label.
-
-Size: large. Files: `moqui-channels` (`signal.rs`, `Cargo.toml`), `ChatEntities.xml`, `ChatBridgeServices.xml`,
-Settings › Chat, a System screen, a new `docs/interfaces/Signal.md`.
-
-## 6. iMessage adapter
+## 5. iMessage adapter
 
 Apple has no API. A Mac that stays on, signed in to the user's Apple ID, runs BlueBubbles Server; the adapter talks to
 its REST API and event socket. From the archived plan's §13.3.
 
 - **The adapter** `crates/moqui-channels/src/bluebubbles.rs`, a bridge type `CbtIMessage`: messages, attachments, read
   state and group chats. Tapbacks, edits, unsend and typing need BlueBubbles' Private API, which needs System
-  Integrity Protection turned off on the Mac (§8 Q11). Tapbacks map to reactions. Behind a cargo feature, off by
-  default.
+  Integrity Protection turned off on the Mac. They are turned on when the Mac's BlueBubbles reports its Private API,
+  and the basic API serves the rest (§7). Tapbacks map to reactions. Behind a cargo feature, off by default
+  (`moqui-channels` has none yet).
+- **BlueBubbles' address** is a bridge setting, so the Mac is wherever the operator has it; a System screen shows its
+  health (§7).
 - **Risks.** Apple can block an Apple ID for unusual volume; the Mac and the server both read every message.
 - **Without a Mac** iPhone users get SMS and MMS from the user's number, as today.
 - **History.** BlueBubbles' backfill in pages of 1,000 when the bridge is made.
@@ -183,46 +165,30 @@ shows the iMessage label.
 Size: large. Files: `moqui-channels` (`bluebubbles.rs`, `Cargo.toml`), `ChatEntities.xml`, `ChatBridgeServices.xml`,
 Settings › Chat, a new `docs/interfaces/iMessage.md`.
 
-## 7. Order
+## 6. Order
 
-The follow-ups (§1) as they come up, many of them from the phone checks in Testing-Needed. Then the archived plan's
-order, which has the user stop using one app at a time:
+The follow-ups (§1) as they come up, many of them from the phone checks in Testing-Needed. Then, decided 2026-11-30:
 1. Contacts sync (§4): the default APK, no new permission class, useful on every phone.
-2. The default phone app (§3) and the SIM texts (§2), one "phone" build.
-3. The Signal adapter (§5).
-4. The iMessage adapter (§6), when a Mac can stay on.
+2. The default phone app (§3) and the SIM texts (§2), one "phone" APK.
+3. The iMessage adapter (§5).
 
-Each of §2 to §6 starts with its design, written into this plan and checked against the code, then the build.
+Each of §2 to §5 starts with its design, written into this plan and checked against the code, then the build.
 
-## 8. Open questions
+## 7. Decisions
 
-From the archived plan's §19.3 and §19.4 and from writing this plan. The answers go in this section, dated.
+The questions this plan asked, from the archived plan's §19.3 and §19.4 and from writing it, answered 2026-11-30.
 
-**SIM texts and the phone app**
-1. When the app takes the default SMS role, Google Messages stops doing RCS for that SIM. Should the app warn and turn
-   RCS off, or should a phone keep Google Messages as the default and use only a hand-off (archived §19.4 Q8)?
-2. Are `sim-sms` and `sim-dialer` wanted for the next batch at all, given that the user's own number moves to a provider
-   (§13.4 choice A)? They serve a phone that keeps its SIM line.
-3. MMS on the SIM: write the PDU encoding and the download in the plugin, or use an existing Android MMS library
-   (its license to be checked)?
-4. One "phone" APK with both features, or one APK per feature? Is it published on Google Play (each role's
-   permissions need Play's declaration and review), or only as a direct download?
-
-**Contacts sync**
-5. The Android account's credential: the signed-in account's own key, or an app password made for it?
-6. On a server without mr-mantle, does the framework get a small personal contact book of its own for the adapter, or
-   does the adapter need mr-mantle?
-
-**Signal and iMessage**
-7. Is the Signal adapter worth an unofficial client, given that Signal can unlink it or change the protocol?
-8. Do you accept that the server can read and stores bridged Signal messages? The alternative is to keep the Signal
-   app for those chats.
-9. The sidecars (`signal-cli`, which needs a Java runtime, and BlueBubbles on its Mac): on the same server, or on a
-   separate machine? Started and watched by MR Moqui from a System screen, or run by the operator as a service?
-10. Shipping a GPL-3 sidecar beside MR Moqui: who makes the legal check, and is that a blocker for building it?
-11. iMessage: is there a Mac that can stay on, for development and for use? Support BlueBubbles' Private API (tapbacks,
-    edits, typing; System Integrity Protection off), or only the basic API?
-
-**Tests**
-12. The browser walks of §1: in acceptance, or in the basic-comms regression client suite with its budget (12 s)
-    raised?
+| Question | Decided |
+|---|---|
+| Are `sim-sms` and `sim-dialer` in the next batch, though they serve only a phone that keeps its SIM line? | Yes, both: many users keep their carrier SIM, and these make the app their one messaging and phone app |
+| The default SMS role turns off Google Messages' RCS on that SIM (archived §19.4 Q8) | The app warns before the role dialog (RCS chats fall back to SMS and MMS, and return with Google Messages as the default), and the user chooses |
+| MMS on the SIM | Android's `SmsManager` MMS calls for the carrier part, and the plugin's own PDU code; no outside library |
+| How the phone builds ship | One "phone" APK with both features beside the default APK, a direct download only (F-Droid later); not on Google Play |
+| The contacts sync's credential for CardDAV | An app password the app makes when the account is added, listed and revocable among the user's app passwords |
+| The contacts sync on a server without mr-mantle | It needs mr-mantle; without it the account is not offered. Nothing new in the framework |
+| The Signal adapter (an unofficial client; plaintext on the server) | Not in this batch: moved to [Future-Plans](Future-Plans.md#comms) |
+| Where a bridge's sidecar runs, and who runs it | The operator's choice: its address is a bridge setting (the same server or another machine), the operator runs it as a service, and a System screen shows its health |
+| A GPL-3 sidecar (`signal-cli`) | MR Moqui does not bundle it; the operator installs it, as the docs say; recorded in License-Review when the adapter is built. Not a blocker |
+| iMessage: BlueBubbles' Private API (System Integrity Protection off) | The basic API, with the Private API's tapbacks, edits, unsend and typing turned on when the Mac reports it |
+| The browser walks of §1 | Acceptance; the basic-comms regression budget stays |
+| The live-provider checks | For v0.1.0, with the checks on a phone ([Testing-Needed](Testing-Needed.md#comms-with-live-providers)) |
