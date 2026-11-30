@@ -706,13 +706,9 @@ fn a_cached_value_does_not_open_once_the_keys_are_gone() {
         .unwrap()
         .unwrap();
     assert_eq!(found.get("secretText").and_then(Value::as_str), Some("secret two"));
-    facade.set_crypt(
-        crate::entity::crypto::CryptConfig {
-            pass: "another pass".into(),
-            ..legacy_config()
-        },
-        Vec::new(),
-    );
+    let mut another = legacy_config();
+    another.pass = "another pass".into();
+    facade.set_crypt(another, Vec::new());
     facade.clear_field_keys();
     let cached = facade
         .find("moqui.test.TestSecret")

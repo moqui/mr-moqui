@@ -224,6 +224,18 @@ pub struct EntityFacade {
     pub(crate) inner: Arc<Inner>,
 }
 
+/// [`EntityFacade::downgrade`].
+#[derive(Clone)]
+pub struct WeakEntityFacade(std::sync::Weak<Inner>);
+
+impl WeakEntityFacade {
+    /// The facade, while it lives.
+    #[must_use]
+    pub fn upgrade(&self) -> Option<EntityFacade> {
+        self.0.upgrade().map(|inner| EntityFacade { inner })
+    }
+}
+
 impl EntityFacade {
     /// Open the framework model over one driver. Every name in `groups` shares one transaction
     /// manager; the first is the default group. Reads `conf/MoquiDefaultConf.xml` for the
@@ -792,6 +804,13 @@ impl EntityFacade {
     pub fn identity(&self) -> std::sync::Weak<dyn Any + Send + Sync> {
         let inner: Arc<dyn Any + Send + Sync> = self.inner.clone();
         Arc::downgrade(&inner)
+    }
+
+    /// A handle that does not keep the facade alive: for a callback the facade's own state holds (a seal's watch),
+    /// which would otherwise keep it from ever being freed.
+    #[must_use]
+    pub fn downgrade(&self) -> WeakEntityFacade {
+        WeakEntityFacade(Arc::downgrade(&self.inner))
     }
 
     /// Transaction manager of the default group, for work not tied to one entity (Java's transaction facade).

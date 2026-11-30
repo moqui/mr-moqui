@@ -432,7 +432,7 @@ fn write_records(
             xml.push_str(&crate::entity::query_rest::guarded_xml_element(
                 facade,
                 entity_name,
-                value.fields(),
+                &crate::entity::query_rest::ciphertext_fields(facade, &value),
                 levels,
                 crate::entity::query_rest::RecordGuard::Replica,
             )?);
@@ -445,7 +445,7 @@ fn write_records(
         xml.push_str(&crate::entity::query_rest::guarded_xml_element(
             facade,
             entity_name,
-            value.fields(),
+            &crate::entity::query_rest::ciphertext_fields(facade, &value),
             levels,
             crate::entity::query_rest::RecordGuard::Replica,
         )?);

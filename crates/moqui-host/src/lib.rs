@@ -268,6 +268,8 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
         } else {
             logging::install();
         }
+        // no core dump, and on Linux not readable by another process of the user (plans/Sealed-Secrets.md §3.5)
+        moqui_core::seal::memory::harden_process();
         // the binary's server starts sealed (plans/Sealed-Secrets.md §3.3): its boot opens the operator socket first;
         // with no Unix socket, a production server starts only with its seal
         #[cfg(unix)]
@@ -299,6 +301,9 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
             } else {
                 println!("Listening on {}", server.listening());
             }
+            // the server's state, which each request, job and background task that ran holds: after a seal it must
+            // be let go of, with the decrypted values that work read (§3.5)
+            let held = std::sync::Arc::downgrade(server.factory());
             server.wait();
             // a signal while a restart's or a seal's shutdown ran asked the process to stop: it does, rather than boot
             // again as if nothing had been asked
@@ -312,6 +317,22 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
             // `moqui operator seal` stopped the server, even if an unseal followed at once: the process stays, and boots
             // again through the gate (§3.5)
             if systemd_notify::take_sealed_stop() {
+                #[cfg(unix)]
+                let limit = operator::drain_limit();
+                #[cfg(not(unix))]
+                let limit = moqui_core::seal::memory::DRAIN_DEFAULT;
+                match moqui_core::seal::memory::drain(&held, limit, std::time::Duration::from_millis(100)) {
+                    moqui_core::seal::memory::AfterSeal::StaySealed => {}
+                    moqui_core::seal::memory::AfterSeal::Exit(left) => {
+                        tracing::error!(
+                            "Alert: sealed, but {left} holders of the server's state still ran {}s after its listeners \
+                             and jobs stopped (seal@drain-seconds): the process ends, with the decrypted values that \
+                             work holds, and starts again sealed under its unit's Restart=on-failure",
+                            limit.as_secs()
+                        );
+                        std::process::exit(moqui_core::seal::memory::EXIT_SEALED_BUSY);
+                    }
+                }
                 tracing::warn!("Sealed: no listener is open until `moqui operator unseal`");
                 continue;
             }

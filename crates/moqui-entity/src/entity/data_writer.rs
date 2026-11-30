@@ -206,10 +206,11 @@ impl EntityDataWriter {
         self
     }
 
-    /// Every entity and every field: a full backup, for a caller that holds the sealed `ADMIN_BACKUP_DOWNLOAD`. Without
+    /// Every entity and every field: a full backup, for a caller that holds the sealed `ADMIN_BACKUP_DOWNLOAD`, each
+    /// encrypted field as its stored ciphertext, which only this keyring opens (plans/Sealed-Secrets.md §3.10). Without
     /// it the entities generic access does not read (identity-admin, secret-config, audit, a view over one) are not
     /// written, and neither are the password and encrypted fields of the others (plans/archive/Security-Review-Medium.md
-    /// SEC-TLS-05).
+    /// SEC-TLS-05). No encrypted field is decrypted to write either.
     pub fn full(&mut self, full: bool) -> &mut Self {
         self.full = full;
         self
@@ -217,7 +218,7 @@ impl EntityDataWriter {
 
     fn guard(&self) -> RecordGuard {
         if self.full {
-            RecordGuard::Full
+            RecordGuard::Backup
         } else {
             RecordGuard::File
         }
@@ -498,7 +499,8 @@ impl EntityDataWriter {
             let mut rows = Vec::new();
             let mut count = 0_u64;
             while let Some(value) = cursor.next_value()? {
-                rows.push(value.fields().clone());
+                // never opened: a full backup carries the ciphertext, a file leaves the field out
+                rows.push(super::query_rest::ciphertext_fields(&self.facade, &value));
                 if !held && rows.len() >= CHUNK {
                     count += self.write_rows(&full_name, &rows, master, out)?;
                     rows.clear();

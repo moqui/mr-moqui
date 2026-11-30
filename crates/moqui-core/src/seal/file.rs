@@ -83,6 +83,12 @@ pub struct KeyringSeal {
     /// The newest generation of each purpose's data key, by purpose.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generations: BTreeMap<String, u64>,
+    /// The signing purposes whose key from the conf, from before the keyring, still verifies a value with no key id
+    /// while the purpose's first version does: marked when that first version is made, and dropped at a reset or an
+    /// emergency rotation of the purpose. `None` in a seal written before the mark, where the rule is the first
+    /// version's alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy: Option<std::collections::BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for SealFile {

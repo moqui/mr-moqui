@@ -360,3 +360,37 @@ fn a_run_started_inside_a_transaction_waits_for_its_commit() {
     };
     assert!(!text(&row, "startTime").is_empty(), "the run ended with no start");
 }
+
+/// A queued or scheduled call's parameters are stored in the database in clear, so a parameter under a secret's name
+/// with a value is refused (plans/Sealed-Secrets.md §3.10); an empty one, and names that only contain such a word, are
+/// not.
+#[test]
+fn a_stored_call_refuses_a_parameter_that_holds_a_secret() {
+    for name in [
+        "password",
+        "newPassword",
+        "clientSecret",
+        "privateKey",
+        "apiKey",
+        "smtp_password",
+        "passphrase",
+    ] {
+        assert!(super::secret_parameter_name(name), "{name}");
+    }
+    for name in [
+        "requirePasswordChange",
+        "passwordHint",
+        "secretName",
+        "keyword",
+        "orderId",
+    ] {
+        assert!(!super::secret_parameter_name(name), "{name}");
+    }
+    let mut parameters = std::collections::BTreeMap::new();
+    parameters.insert("orderId".to_string(), moqui_lib::object::Value::string("O1"));
+    parameters.insert("newPassword".to_string(), moqui_lib::object::Value::string(""));
+    assert!(super::refuse_secret_named("job x", &parameters).is_ok());
+    parameters.insert("newPassword".to_string(), moqui_lib::object::Value::string("hunter2"));
+    let err = super::refuse_secret_named("job x", &parameters).unwrap_err();
+    assert!(err.message().contains("newPassword"), "{err}");
+}
