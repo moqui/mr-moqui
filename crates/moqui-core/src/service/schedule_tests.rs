@@ -766,6 +766,49 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     hold.open();
 }
 
+/// A stored call whose narrowing does not read is refused (user/withhold.rs: never run with more than its caller had),
+/// and its job paused so the pass does not try it again.
+#[test]
+fn a_stored_call_that_does_not_read_is_refused_and_paused() {
+    let world = jobs_world(1, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let job_name = format!("{}UNREADABLE", super::super::jobs::QUEUE_PREFIX);
+    create(
+        &world.facade,
+        "moqui.service.job.ServiceJob",
+        &[
+            ("jobName", &job_name),
+            ("serviceName", "mark#Row"),
+            ("paused", "N"),
+            (
+                "queuedCall",
+                r#"{"parameters":{"note":"never"},"agentId":"assist","agentWithheld":"G1"}"#,
+            ),
+        ],
+    );
+    let pools = world.ctx.factory().service_pools();
+    pools.tick();
+    let job = world
+        .facade
+        .find("moqui.service.job.ServiceJob")
+        .unwrap()
+        .eq("jobName", Value::string(&job_name))
+        .one()
+        .unwrap()
+        .expect("kept to look at");
+    assert_eq!(text(&job, "paused"), "Y");
+    assert_eq!(pools.tick().jobs_run, 0, "not tried again");
+    let never = world
+        .facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string("never"))
+        .one()
+        .unwrap();
+    assert!(never.is_none(), "the call did not run");
+}
+
 /// An async call of a narrowed run (user/withhold.rs) on a pool worker thread runs narrowed: the permission the user
 /// turned off is not held there either.
 #[test]

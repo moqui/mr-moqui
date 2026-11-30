@@ -96,17 +96,22 @@ impl Withheld {
 ///   context the caller makes itself (a parallel tool call) is narrowed by setting the same origin on it, with the
 ///   narrowing, after its login.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
-    let stacked = ExecutionContext::with_current(|ec| ec.artifact_stack_frames().len()).unwrap_or(0);
+    ExecutionContext::with_current(|ec| narrow_context(ec, withheld));
+}
+
+/// [`set_withheld`] on `context`, which [`ExecutionContext::set_agent_origin`] shares: an error is logged when frames
+/// are already on its artifact stack, and an empty narrowing is none.
+pub(crate) fn narrow_context(context: &ExecutionContext, withheld: Option<Arc<Withheld>>) {
+    let stacked = context.artifact_stack_frames().len();
     if stacked > 0 && withheld.is_some() {
         tracing::error!(
             frames = stacked,
             "the agent narrowing is set with frames on the artifact stack; they keep the authorization they had"
         );
     }
-    with_session(|session| {
-        session.authz.withheld = withheld.filter(|held| !held.is_empty());
-        session.authz.checks = None;
-    });
+    let mut session = context.session();
+    session.authz.withheld = withheld.filter(|held| !held.is_empty());
+    session.authz.checks = None;
 }
 
 /// The narrowing [`set_withheld`] put on this context's session, if any.
@@ -119,26 +124,42 @@ pub fn withheld() -> Option<Arc<Withheld>> {
 pub fn scoped_withheld(withheld: Option<Arc<Withheld>>) -> WithheldGuard {
     let previous = self::withheld();
     set_withheld(withheld);
+    let context = ExecutionContext::with_current(ExecutionContext::handle);
+    let depth = context
+        .as_ref()
+        .map_or(0, |context| context.artifact_stack_frames().len());
     WithheldGuard {
         previous,
-        context: ExecutionContext::with_current(ExecutionContext::handle),
+        context,
+        depth,
     }
 }
 
-/// Puts back the session's narrowing when dropped ([`scoped_withheld`]).
+/// Puts back the session's narrowing when dropped ([`scoped_withheld`]). Drop it where it was made: frames pushed in
+/// the scope and still on the stack keep the authorization of the scope's narrowing (an error is logged).
 #[must_use = "the narrowing is put back when the guard drops"]
 pub struct WithheldGuard {
     previous: Option<Arc<Withheld>>,
     context: Option<ExecutionContext>,
+    depth: usize,
 }
 
 impl Drop for WithheldGuard {
     fn drop(&mut self) {
-        if let Some(context) = &self.context {
-            let mut session = context.session();
-            session.authz.withheld = self.previous.take();
-            session.authz.checks = None;
+        let Some(context) = &self.context else {
+            return;
+        };
+        let stacked = context.artifact_stack_frames().len();
+        if stacked > self.depth {
+            tracing::error!(
+                frames = stacked,
+                at_scope = self.depth,
+                "the agent narrowing's scope ends with frames of the scope on the artifact stack; they keep its authorization"
+            );
         }
+        let mut session = context.session();
+        session.authz.withheld = self.previous.take();
+        session.authz.checks = None;
     }
 }
 

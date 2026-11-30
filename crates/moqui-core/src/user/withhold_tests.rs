@@ -818,6 +818,16 @@ fn set_agent_origin_sets_the_narrowing_it_carries() {
         Some(perms(&["P1"])),
         "an origin without a narrowing leaves it"
     );
+    world.context.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "assist".to_string(),
+        run_id: None,
+        withheld: Some(Arc::new(Withheld::default())),
+    }));
+    assert_eq!(
+        withheld(),
+        Some(perms(&["P1"])),
+        "an empty narrowing (a user who turned nothing off) leaves it too"
+    );
     world.context.set_agent_origin(None);
     world
         .context

@@ -1371,14 +1371,16 @@ impl ExecutionContext {
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
-    /// context's session too, so call this after the context's login (a login as another user drops it); an origin
-    /// without one, and `None`, leave the session's narrowing as it is ([`crate::user::withhold::scoped_withheld`]
-    /// lifts it). An origin that carries only a narrowing ([`AgentOrigin::narrowing_only`]) is not kept as an origin.
+    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (a
+    /// login as another user drops it) and with nothing on the artifact stack (a frame already there keeps the
+    /// authorization it was decided with; it is set anyway and an error logged). An origin without a narrowing, one
+    /// whose narrowing is empty (a user who turned nothing off), and `None` leave the session's narrowing as it is
+    /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing
+    /// ([`AgentOrigin::narrowing_only`]) is not kept as an origin.
     pub fn set_agent_origin(&self, origin: Option<AgentOrigin>) {
-        if let Some(withheld) = origin.as_ref().and_then(|origin| origin.withheld.clone()) {
-            let mut session = self.session();
-            session.authz.withheld = Some(withheld).filter(|held| !held.is_empty());
-            session.authz.checks = None;
+        let withheld = origin.as_ref().and_then(|origin| origin.withheld.clone());
+        if let Some(withheld) = withheld.filter(|held| !held.is_empty()) {
+            crate::user::withhold::narrow_context(self, Some(withheld));
         }
         *self.state.agent_origin.borrow_mut() = origin.filter(|origin| !origin.is_narrowing_only());
     }

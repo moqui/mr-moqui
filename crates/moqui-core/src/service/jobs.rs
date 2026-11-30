@@ -628,8 +628,12 @@ fn dispatch(
     }
     let queued = job_name.starts_with(QUEUE_PREFIX);
     let stored_call = field_text(job, "queuedCall");
+    // a stored call that does not read never will: the job is paused below, not tried again on every pass
+    let mut unreadable = false;
     let submitted = if queued && !stored_call.is_empty() {
-        QueuedCall::parse(&stored_call).map(|call| (call.parameters, call.user_name, call.origin, call.rules))
+        QueuedCall::parse(&stored_call)
+            .inspect_err(|_| unreadable = true)
+            .map(|call| (call.parameters, call.user_name, call.origin, call.rules))
     } else {
         job_parameters(facade, &job_name).map(|mut parameters| {
             let (user_name, origin) = if queued {
@@ -683,6 +687,9 @@ fn dispatch(
                 ("endTime", now_stamp.clone()),
             ],
         );
+        if unreadable {
+            pause_unreadable(facade, &job_name);
+        }
         return Ok(true);
     }
     tracing::info!(job = %job_name, run = %run_id, "submitted job");
@@ -1431,6 +1438,22 @@ fn finish_records(
         Ok(())
     })?;
     Ok(())
+}
+
+/// Pause a queued job whose stored call does not read, as a job past its repeat count is paused: kept to look at, and
+/// not submitted again.
+fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
+    let outcome = (|| -> Result<(), Error> {
+        let mut paused = facade.make_value(SERVICE_JOB)?;
+        paused.set("jobName", Value::string(job_name));
+        paused.set("paused", Value::string("Y"));
+        paused.update(facade)?;
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => tracing::error!(job = job_name, "a queued call that does not read is paused"),
+        Err(err) => tracing::error!(job = job_name, error = %err, "could not pause a queued call that does not read"),
+    }
 }
 
 fn delete_queued(facade: &EntityFacade, job_name: &str) {
