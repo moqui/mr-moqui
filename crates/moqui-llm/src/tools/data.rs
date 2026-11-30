@@ -257,14 +257,16 @@ fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(Strin
     };
     for (field, value) in filters {
         // a find parameter's name as the key (`fromDate_from`, `fromDate_thru`) is a bound of its field's range, not a
-        // field of its own that the list would leave out
+        // field of its own that the list would leave out. Its date phrase is judged and shown by the key, which names a
+        // bound whatever its field is called (`validFrom_from`). A null or empty bound is no bound: as a field of its
+        // own it became `fromDate_from_op=empty`, a parameter no list reads, so it filtered nothing then either
         if let Some((base, end)) = range_bound_key(field).filter(|_| !matches!(value, Json::Object(_) | Json::Array(_)))
         {
             let text = plain(value);
             if text.trim().is_empty() {
                 continue;
             }
-            let bound = date(base, text.trim(), end);
+            let bound = date(field, text.trim(), end);
             tests.push((
                 base.to_string(),
                 if end { Test::Thru(bound) } else { Test::From(bound) },
@@ -1217,6 +1219,18 @@ mod tests {
                 .iter()
                 .any(|(key, _)| key.starts_with("fromDate_from_") || key.starts_with("fromDate_thru_")),
             "{parameters:?}"
+        );
+        // a phrase on a bound of a field whose name is no date name resolves by the key
+        let phrase = json!({"validFrom_from": "yesterday", "validFrom_thru": null});
+        let (tests, resolved) = tests_of(phrase.as_object().unwrap(), &now);
+        let parameters = find_parameters(&tests);
+        assert_eq!(
+            parameters,
+            [("validFrom_from".to_string(), "2026-10-20 00:00".to_string())]
+        );
+        assert_eq!(
+            resolved.get("validFrom_from").map(String::as_str),
+            Some("2026-10-20 00:00")
         );
         assert_eq!(range_bound_key("fromDate_from"), Some(("fromDate", false)));
         assert_eq!(range_bound_key("fromDate_thru"), Some(("fromDate", true)));
