@@ -279,7 +279,7 @@ fn the_main_window_is_told_whether_the_user_sees_it() {
     assert!(SCRIPT.contains("windowSeen: () =>") && SCRIPT.contains("window.__moquiWindowFocused"));
 }
 
-// plans/Comms-Messaging.md §7.5: a room's tag of an account is one notification, replaced and removed by it; another
+// plans/archive/Comms-Messaging.md §7.5: a room's tag of an account is one notification, replaced and removed by it; another
 // account's room of the same id is another (a review finding)
 #[test]
 fn a_tag_is_one_notification_id_per_account() {

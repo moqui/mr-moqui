@@ -22,7 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The phone's dialer and contacts through the app on a device (plans/Comms-Messaging.md §9.1, §9.2; instrumented, run on
+ * The phone's dialer and contacts through the app on a device (plans/archive/Comms-Messaging.md §9.1, §9.2; instrumented, run on
  * request on the emulator, as docs/ui/Mobile-Client.md#tests says): the calling account is registered and taken away,
  * off until the user turns it on; a number dialed with it is handed to the app by a link with a nonce only, Telecom's
  * own call cancelled; a number the app does not call fails; the contacts give names and search results.

@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Settings, Calls (plans/archive/Comms-Framework.md §5.5): the microphone, camera and speaker a call uses, a ringtone, and whether a
     call starts muted or with the camera off. These are kept in this browser only (each device has its own), by the page's
     call store (webroot js/WebrootCall.js); the component is Calls.qvue next to this file. Always relay my calls is kept on
-    the server for the user (org.moqui.call.CallServices.set#CallPreferences; plans/Comms-Messaging.md §8.3 item 15): it
+    the server for the user (org.moqui.call.CallServices.set#CallPreferences; plans/archive/Comms-Messaging.md §8.3 item 15): it
     keeps their one-to-one calls on the media server, off the direct path. In the terminal there are no devices: the
     twin says so. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"

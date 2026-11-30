@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The transitions of a room's text members in Chat (plans/Comms-Messaging.md §18.3 phase 18;
+<!-- The transitions of a room's text members in Chat (plans/archive/Comms-Messaging.md §18.3 phase 18;
     org.moqui.call.SmsRoomServices), each included by name in Chat.xml: textMembers, textMemberChoices, addTextMember and
     renameTextMember (taking one out is removeMember with its chatActorId). A refusal is an answer with its reasonCode and
     the errors. -->

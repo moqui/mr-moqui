@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Invite links and join requests (plans/Comms-Messaging.md §18.3 phase 17; docs/tools/Comms.md "Invite links"): the services
+// Invite links and join requests (plans/archive/Comms-Messaging.md §18.3 phase 17; docs/tools/Comms.md "Invite links"): the services
 // of org.moqui.chat.ChatInviteServices.
 //
 // - A link (ChatInviteLink) is /join/<token>, the token route "join" of basic-comms. A private room's moderators and owners

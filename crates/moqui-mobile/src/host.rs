@@ -490,7 +490,7 @@ impl MobileHost {
         log::info!("moqui-mobile: the room {room} opens in the shell");
     }
 
-    /// A number the phone's dialer handed over (plans/Comms-Messaging.md §9.1): filled in on the Dialer of the account
+    /// A number the phone's dialer handed over (plans/archive/Comms-Messaging.md §9.1): filled in on the Dialer of the account
     /// that calls ([`crate::dial::DialAccounts::choose`]), where the user presses Call; nothing is placed by itself. The
     /// current account when it can call (or none can: its Dialer says why), the one that can when only one can (made
     /// current), else the current one's Dialer asks which ([`Self::dial_choice`]). Not on the main thread.

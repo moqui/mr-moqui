@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emergencyLocationId" type="id"/>
         <field name="description" type="text-medium"/>
         <field name="roomTextsEnabled" type="text-indicator"><description>Y: the number may carry the text members of rooms
-            (plans/Comms-Messaging.md §18.3 phase 18, org.moqui.call.SmsRoomServices): one room per outside number on it,
+            (plans/archive/Comms-Messaging.md §18.3 phase 18, org.moqui.call.SmsRoomServices): one room per outside number on it,
             and that number's texts to it go to the room while it is a member; empty: no</description></field>
         <relationship type="one" related="moqui.call.VoiceTrunk" short-alias="trunk"/>
         <relationship type="one" title="PhoneNumberRoute" related="moqui.basic.Enumeration" short-alias="routeType">
@@ -479,7 +479,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallerList" package="moqui.call" use="configuration" cache="never">
         <description>A user's list of callers for their selective rules (forward, reject, accept). listTypeEnumId CltBlocked
-            is the user's one Blocked list (plans/Comms-Messaging.md §18.3 phase 11): made on the first block, named by its
+            is the user's one Blocked list (plans/archive/Comms-Messaging.md §18.3 phase 11): made on the first block, named by its
             type, never renamed, deleted or named by a rule; its callers are refused before every rule and its numbers'
             texts are kept out of the user's sight (Spam &amp; blocked). Empty: a list of the user's own.</description>
         <field name="callerListId" type="id" is-pk="true"/>
@@ -829,7 +829,7 @@ along with this software (see the LICENSE.md file). If not, see
             user, count here and not against smsSystemMaxPerDay, so they never use up what sign-in codes need; a user's
             promotional text counts here too, beside the user's limits</description></field>
         <field name="smsSpamFilter" type="text-indicator"><description>N turns the spam filter of texts from outside
-            numbers off for everyone (SmsSpamServices, plans/Comms-Messaging.md §18.3 phase 11); on when empty</description></field>
+            numbers off for everyone (SmsSpamServices, plans/archive/Comms-Messaging.md §18.3 phase 11); on when empty</description></field>
         <field name="smsSpamThreshold" type="number-integer"><description>The score at which a text is spam (100 when
             empty): the sum of the weights of the SmsSpamRule rows it matches</description></field>
         <field name="smsSpamLookup" type="text-indicator"><description>Y: a first text from an unknown number may ask the
@@ -839,14 +839,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="smsSpamLookupMaxPerDay" type="number-integer"><description>Lookups a day at most (100 when empty),
             counted in SmsSendCount as lookup</description></field>
         <field name="smsRoomMaxMembers" type="number-integer"><description>Text members a room has at most (10 when empty;
-            plans/Comms-Messaging.md §18.3 phase 18)</description></field>
+            plans/archive/Comms-Messaging.md §18.3 phase 18)</description></field>
         <field name="smsRoomMaxPerDay" type="number-integer"><description>Texts a room sends its text members a day (500 when
             empty), counted in SmsSendCount as room:chatRoomId and in all</description></field>
         <field name="smsRoomAddsPerDay" type="number-integer"><description>Text members one user adds a day (20 when empty),
             counted as roomAdds:userId</description></field>
     </extend-entity>
     <entity entity-name="SmsSpamRule" package="moqui.call" use="configuration" cache="never">
-        <description>A rule of the spam filter of texts from outside numbers (plans/Comms-Messaging.md §18.3 phase 11): a
+        <description>A rule of the spam filter of texts from outside numbers (plans/archive/Comms-Messaging.md §18.3 phase 11): a
             text's score is the sum of the weights of the rules it matches, spam at VoicePolicy.smsSpamThreshold. The kinds
             (ruleTypeEnumId): SsrFirstContact (the first text of a new conversation from a number nobody here knows),
             SsrLink (any link), SsrLinkHost (a link to the host pattern, exactly or under a leading *.), SsrKeyword (the
@@ -915,7 +915,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
     <extend-entity entity-name="ChatRoomBridge" package="moqui.chat">
-        <field name="notSpamDate" type="date-time"><description>A member said Not spam (plans/Comms-Messaging.md §18.3 phase 11):
+        <field name="notSpamDate" type="date-time"><description>A member said Not spam (plans/archive/Comms-Messaging.md §18.3 phase 11):
             the conversation is never judged spam again (SmsSpamServices judge#SmsText); a block still applies</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatBridgeDelivery" package="moqui.chat">
@@ -923,15 +923,15 @@ along with this software (see the LICENSE.md file). If not, see
             delivered, read (RCS), failed or unconfirmed (C4-SMS)</description></field>
         <field name="receiptDate" type="date-time"/>
         <field name="recipientReceipts" type="text-medium"><description>A group text's receipts, one a recipient: JSON of
-            number to sent, delivered, failed or unconfirmed (plans/Comms-Messaging.md §9); receiptStatus is then theirs
+            number to sent, delivered, failed or unconfirmed (plans/archive/Comms-Messaging.md §9); receiptStatus is then theirs
             together, failed only when every recipient failed</description></field>
         <field name="deliveryPath" type="text-short"><description>An RCS bridge's: the way the message went, rcs, sms or
             mms (the fallback from our number), from the provider's answer or report (ChatBridgeServices.note#DeliveryPath;
-            plans/Comms-Messaging.md §16); empty until known, and on an SMS bridge</description></field>
+            plans/archive/Comms-Messaging.md §16); empty until known, and on an SMS bridge</description></field>
         <field name="providerContentId" type="text-short"><description>A content the adapter made at its network for this
             send (an RCS bridge's Twilio Content resource of a rich message, HX...), until it is deleted: by the message's
             final receipt, else by the daily sweep after 2 days (ChatBridgeServices.note#DeliveryContent,
-            clean#ProviderContent; plans/Comms-Messaging.md §18.3 phase 13)</description></field>
+            clean#ProviderContent; plans/archive/Comms-Messaging.md §18.3 phase 13)</description></field>
         <field name="providerContentTries" type="number-integer"><description>The sweeps that could not delete
             providerContentId; at 5 it is let go</description></field>
         <field name="deliveryNote" type="text-short"><description>What the adapter changed of the send: richRefused (the

@@ -377,7 +377,7 @@ function receiveEdge(p) {
 /**
  * C4-SMS: a message left on a call in a number pair's room is shown there too, as an event of the call (CetCall, action
  * voicemail) that names it; its audio stays the box's, for the box's readers only. A failure is logged. The room, when the
- * event is in it: its members' devices get the chat push of it (plans/Comms-Messaging.md §7.2 rule 6).
+ * event is in it: its members' devices get the chat push of it (plans/archive/Comms-Messaging.md §7.2 rule 6).
  */
 function roomNote(voicemail) {
   const session = voicemail.callSessionId ? one(SESSION, { callSessionId: voicemail.callSessionId }) : null

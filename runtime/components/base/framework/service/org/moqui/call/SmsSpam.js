@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The spam filter of texts from outside numbers, and the blocks that keep a text out of sight (plans/Comms-Messaging.md
+// The spam filter of texts from outside numbers, and the blocks that keep a text out of sight (plans/archive/Comms-Messaging.md
 // §18.3 phase 11; docs/interfaces/SMS.md "Blocked numbers and spam"): the services of org.moqui.call.SmsSpamServices.
 //
 // A text Sms.js receive takes in is judged first (judge, in a transaction of its own), and what comes out is a filter for

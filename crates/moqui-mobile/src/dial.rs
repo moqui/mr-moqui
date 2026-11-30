@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The phone's dialer and Contacts calling through the app (plans/Comms-Messaging.md §9.1), the part that is Rust's:
+//! The phone's dialer and Contacts calling through the app (plans/archive/Comms-Messaging.md §9.1), the part that is Rust's:
 //! the native code (`gen/android/.../DialAccount.kt`) has a managed `tel:` calling account, registered while an
 //! account signed in here has a number to call from ([`DialAccounts`]), and hands each number dialed with it to the app.
 //!

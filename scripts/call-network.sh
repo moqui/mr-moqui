@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 #
-# The calls' browser suite on shaped networks (plans/Comms-Messaging.md §8.4; basic-comms
+# The calls' browser suite on shaped networks (plans/archive/Comms-Messaging.md §8.4; basic-comms
 # test/acceptance/client/CallNetwork.spec.js). It needs root, through sudo from the user's own account, with ip, tc,
 # iptables and python3:
 #

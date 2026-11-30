@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The app's calls in Telecom on a device (plans/Comms-Messaging.md §8.3 items 5 and 7; instrumented, run on request on
+ * The app's calls in Telecom on a device (plans/archive/Comms-Messaging.md §8.3 items 5 and 7; instrumented, run on request on
  * the emulator, as docs/ui/Mobile-Client.md#tests says): a call the page joins by itself becomes a self-managed Telecom
  * call; the page's `held` holds it and `joined` resumes it; its audio goes to the earpiece for voice and the speaker for
  * video, and the page's choice moves it; leaving ends it.

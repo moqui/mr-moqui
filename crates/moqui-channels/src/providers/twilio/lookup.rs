@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Twilio Lookup v2 for the spam filter (plans/Comms-Messaging.md §18.3 phase 11; docs/interfaces/SMS.md "Spam"):
+//! Twilio Lookup v2 for the spam filter (plans/archive/Comms-Messaging.md §18.3 phase 11; docs/interfaces/SMS.md "Spam"):
 //! `GET {lookupsBaseUrl}/v2/PhoneNumbers/{number}?Fields=line_type_intelligence` with the API's Basic auth, a paid
 //! request the framework makes only when the answer can change a verdict (`SmsSpam.js`). The line type keeps Twilio's
 //! names (`mobile`, `landline`, `fixedVoip`, `nonFixedVoip`, `tollFree`, ...) and the carrier its name. Not yet tested

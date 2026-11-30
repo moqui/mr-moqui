@@ -6,7 +6,7 @@
 // both keys and the others get theirs. Recording the call is refused. The third leaves: the others rotate their keys, and
 // the new keys go only to the two still in it. Chromium's fake camera and microphone stand in for devices; needs a binary
 // with the rtc feature (the suite's --serve server sets media-server@port). Then an encrypted voice call (phase 4 of
-// plans/Comms-Messaging.md): audio only, and video turned on in the call, under the same keys, as a prompt on the other side.
+// plans/archive/Comms-Messaging.md): audio only, and video turned on in the call, under the same keys, as a prompt on the other side.
 // Run: ./moq accept basic-comms --spec EncryptedCallFlow
 const PASSWORD = "CallsClient1!!"
 let caller = null
@@ -132,7 +132,7 @@ feature("an encrypted call: media both ways under SFrame, a third joiner gets th
     }
 })
 
-// The call's flow (plans/Comms-Messaging.md §8.3 items 1 and 3, phase 4): an encrypted call started for voice sends audio
+// The call's flow (plans/archive/Comms-Messaging.md §8.3 items 1 and 3, phase 4): an encrypted call started for voice sends audio
 // only; video turned on in the call goes through the same SFrame keys, and the other side is asked, not called again.
 feature("an encrypted voice call starts with audio only, and video turned on in it is SFrame-encrypted and reaches the other side as a prompt", {
     when() {

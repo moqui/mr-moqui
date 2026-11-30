@@ -201,7 +201,7 @@ feature("selective reject, accept and forward read the caller's number against t
     }
 })
 
-// plans/Comms-Messaging.md §18.3 phase 11: the one Blocked list, made on the first block
+// plans/archive/Comms-Messaging.md §18.3 phase 11: the one Blocked list, made on the first block
 feature("the Blocked list refuses a caller before every rule, and stays the one Blocked list", {
     when() {
         const blocked = as(A, "block#PhoneNumber", {phoneNumber: "(555) 777-0191"})

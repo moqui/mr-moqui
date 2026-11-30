@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Scheduled sends and message reminders in chat (plans/Comms-Messaging.md §18.3 phase 15): the services of
+// Scheduled sends and message reminders in chat (plans/archive/Comms-Messaging.md §18.3 phase 15): the services of
 // org.moqui.chat.ChatScheduleServices. The entities are framework/entity/ChatScheduleEntities.xml.
 //
 // - A scheduled message of a plain, phone or bridged room is held by the server (ChatScheduledMessage with its body) and

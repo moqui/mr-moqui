@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chat push worker (plans/Comms-Messaging.md §7.2, §7.3; phase 2 steps 2b to 2d, the server side of 2h), on the
+//! The chat push worker (plans/archive/Comms-Messaging.md §7.2, §7.3; phase 2 steps 2b to 2d, the server side of 2h), on the
 //! pattern of the bridge delivery worker ([`super::chat_bridge`]). The services are
 //! `framework/service/org/moqui/chat/ChatPushServices.xml`, whose notes give the rules.
 //!
@@ -38,7 +38,7 @@
 //!   unless a newer push of the room is unread there. A device that moves to another user drops what waits for it
 //!   ([`forget_device_pushes`]). `ack#Push` (the app or the service worker showed a push) keeps the device's acked
 //!   count.
-//! - `queue#ReminderPush` (plans/Comms-Messaging.md phase 15, §7.2 rule 9): a reminder the user set, one `PokReminder`
+//! - `queue#ReminderPush` (plans/archive/Comms-Messaging.md phase 15, §7.2 rule 9): a reminder the user set, one `PokReminder`
 //!   row a device ([`queue_reminder`]), sent as a `notification` push: not dropped by a read marker nor closed by a
 //!   room's clear, with a collapse key of its own; held during do not disturb as messages are.
 
@@ -586,7 +586,7 @@ struct Content {
     external: bool,
     /// A disappearing message's time (`expireDate`, phase 16): no snippet, and no push after it.
     expires: Option<i64>,
-    /// An incoming text's one-time code (`content.otp.code`, plans/Comms-Messaging.md §18.3 phase 21), for the
+    /// An incoming text's one-time code (`content.otp.code`, plans/archive/Comms-Messaging.md §18.3 phase 21), for the
     /// notification's Copy: in the payload only where the push may carry the message's words (rule 5).
     otp: Option<String>,
 }
@@ -711,7 +711,7 @@ impl Content {
         })
     }
 
-    /// The payload of a message push (plans/Comms-Messaging.md §7.2 rule 5): the room, the sender's name and, when
+    /// The payload of a message push (plans/archive/Comms-Messaging.md §7.2 rule 5): the room, the sender's name and, when
     /// `preview` and the room is plain, a snippet; `count` messages merged, the newest's; for a call's event, `call`.
     /// `title` is a fallback built from these fields (title_of), `tag` the room's, which a device's notification of the
     /// room is replaced and closed by.
@@ -767,7 +767,7 @@ fn level_of(member: &EntityValue) -> Level {
 /// the sender and the agents (in a direct room also one who left), by level, not one who read it; a user it mentions
 /// who is not a member (a public or record room); for a call's event, a missed call's users or a voicemail's room
 /// (each member whose level is not None, as a mention would). Never a member whose room is out of their sight (Spam &
-/// blocked: `filterEnumId`), nor a user who blocked a local sender (`ChatUserBlock`; plans/Comms-Messaging.md phase 11).
+/// blocked: `filterEnumId`), nor a user who blocked a local sender (`ChatUserBlock`; plans/archive/Comms-Messaging.md phase 11).
 fn recipients(
     facade: &EntityFacade,
     room: &EntityValue,
@@ -1964,7 +1964,7 @@ const TEST_ROOM: &str = "_test";
 /// The least time between two test pushes to a device (`send#TestPush`), in milliseconds.
 const TEST_EVERY_MS: i64 = 10_000;
 
-/// Queue a test notification to each of `subscriptions` of `user` (plans/Comms-Messaging.md §7.6, the check screen):
+/// Queue a test notification to each of `subscriptions` of `user` (plans/archive/Comms-Messaging.md §7.6, the check screen):
 /// the same outbox, encryption and send as a message, with the payload `{kind: test, title, sentDate}`. Out: each
 /// push's id, which the device acknowledges it with.
 pub(crate) fn queue_test(
@@ -2093,7 +2093,7 @@ fn send_test_push(
     out(ids)
 }
 
-// ---- reminders (plans/Comms-Messaging.md phase 15) ----
+// ---- reminders (plans/archive/Comms-Messaging.md phase 15) ----
 
 /// What the collapse key of a reminder of message `seq` of `room_id` is made over, in place of the room.
 pub fn reminder_collapse_room(room_id: &str, seq: i64) -> String {

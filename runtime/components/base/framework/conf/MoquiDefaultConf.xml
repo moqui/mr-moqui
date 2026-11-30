@@ -66,7 +66,7 @@
         DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
     <client-pages web-hosts="" media-hosts=""/>
 
-    <!-- Chat (docs/interfaces/Chat-Keys.md, plans/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
+    <!-- Chat (docs/interfaces/Chat-Keys.md, plans/archive/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
         of the browsers' crypto devices (@user:name); set it before the first device, as a change makes every device new
         (the Matrix client API, C6a, needs it to be the domain). to-device-retention-days: how long a to-device message
         waits for a device that does not acknowledge it. store-key-secret: the platform secret each device's browser-store

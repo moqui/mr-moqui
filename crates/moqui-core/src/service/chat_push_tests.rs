@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chat push rules (plans/Comms-Messaging.md §7.2, §7.6) through `send#Message`, `react#Message`, `mark#Read` and
+//! The chat push rules (plans/archive/Comms-Messaging.md §7.2, §7.6) through `send#Message`, `react#Message`, `mark#Read` and
 //! `run#ChatPush` on a simulated clock, with a recording transport ([`set_transport`]) in place of the push services:
 //! the room levels (mute as Mentions, an edit's new mention, a reply and a thread reply), a reaction that never pushes,
 //! read on another device (no push, a clear), do not disturb held and sent as one summary, no push for a rolled-back
@@ -1244,7 +1244,7 @@ fn the_payload_is_encrypted_to_each_device() {
     assert_eq!(said["senderName"], "Alice");
 }
 
-/// A disappearing message (plans/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
+/// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
 /// encrypted room's, and is not sent after the message's own time.
 #[test]
 fn a_disappearing_message_pushes_no_text_and_ends_with_it() {
@@ -1275,7 +1275,7 @@ fn a_disappearing_message_pushes_no_text_and_ends_with_it() {
     assert!(ends <= expires, "{ends} past {expires}");
 }
 
-/// A text's one-time code (plans/Comms-Messaging.md §18.3 phase 21, §7.2 rule 10) is in its push for the
+/// A text's one-time code (plans/archive/Comms-Messaging.md §18.3 phase 21, §7.2 rule 10) is in its push for the
 /// notification's Copy, only where the push carries the message's words: none with previews off.
 #[test]
 fn a_one_time_code_is_in_the_push_only_with_previews() {
@@ -1871,7 +1871,7 @@ fn a_merged_push_keeps_the_longer_time_to_live() {
     assert!(ends > bed.now + 27 * DAY, "the ordinary message's 4 weeks: {ends}");
 }
 
-/// Rule 9 (plans/Comms-Messaging.md phase 15): a reminder pushes to each device of its user though they read past the
+/// Rule 9 (plans/archive/Comms-Messaging.md phase 15): a reminder pushes to each device of its user though they read past the
 /// message, as a notification with its own tag and collapse key, and a read's clear leaves it; during do not disturb it
 /// is held and goes when it ends; with previews off it says only that a message is due.
 #[test]

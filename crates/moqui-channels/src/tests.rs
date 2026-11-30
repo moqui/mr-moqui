@@ -1023,7 +1023,7 @@ fn mms_comes_in_and_goes_out_within_the_limits() {
     assert_eq!(bed.delivery(&room, seq).0, "CdsAccepted");
 
     // over the bridge's limits (3 files, 2000 bytes in all): the files refused before the provider, the words sent
-    // alone in their place (plans/Comms-Messaging.md §18.3 phase 20)
+    // alone in their place (plans/archive/Comms-Messaging.md §18.3 phase 20)
     let many: Vec<String> = (0..4).map(|i| bed.upload(&room, &format!("f{i}.png"), 10)).collect();
     let too_many = bed.send(&room, "Many", &many);
     let large = bed.upload(&room, "big.png", 2500);
@@ -1690,7 +1690,7 @@ fn a_provider_request_is_never_sent_in_clear_text_whatever_started() {
     assert!(!unreached.message().contains("https only"), "{unreached}");
 }
 
-/// plans/Comms-Messaging.md §9, group texts: a group MMS that comes in (our number among its `to` and `cc`) is one room
+/// plans/archive/Comms-Messaging.md §9, group texts: a group MMS that comes in (our number among its `to` and `cc`) is one room
 /// for that set of outside numbers, the same room whoever writes and in whatever order; a reply goes out as one group
 /// MMS to every number; Text a number with several numbers opens that room; a group with a number a text to would be
 /// refused is refused whole, before the provider, and not counted.

@@ -1,4 +1,4 @@
-// The direct path in two browsers (plans/Comms-Messaging.md §8.3 item 15, phase 5; docs/interfaces/WebRTC.md "The direct
+// The direct path in two browsers (plans/archive/Comms-Messaging.md §8.3 item 15, phase 5; docs/interfaces/WebRTC.md "The direct
 // path"): john.doe calls calls.client.b one to one, and the two pages connect peer to peer, signaled with rtc peer frames
 // through the call's media node, with media both ways. Ringing calls.client.c in moves the call to the media server: both
 // pages join it there and the media flows again. A page that moves on its own takes the other along, and a page that

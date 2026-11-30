@@ -1,4 +1,4 @@
-// Scheduled sends and message reminders (plans/Comms-Messaging.md §18.3 phase 15; ChatSchedule.js,
+// Scheduled sends and message reminders (plans/archive/Comms-Messaging.md §18.3 phase 15; ChatSchedule.js,
 // ChatScheduleServices): a message the server holds and sends at its time as its sender, through send#Message, with the
 // rules of the send time (a member, not archived, not blocked; a bridge's delivery); an encrypted room's, held by the
 // sender's own device, which claims and reports it; reminders that keep no text and come back as an Activity row and a

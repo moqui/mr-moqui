@@ -46,7 +46,7 @@
 //!   the message: [`crate::sms::Receipt::opt_signal`]), answered with empty TwiML, on an edge node too. Files are fetched
 //!   with the API's Basic auth. With no `authToken` a queued request waits ([`SmsProvider::can_verify`]).
 //!
-//! Its encryption is `None` (plans/Comms-Messaging.md §6.3): the API is reached over TLS, but Twilio, the carriers and
+//! Its encryption is `None` (plans/archive/Comms-Messaging.md §6.3): the API is reached over TLS, but Twilio, the carriers and
 //! the phone network read every text.
 //!
 //! The same provider is also the `rcs-twilio` adapter's ([`Twilio::rcs`]): business RCS through an RCS sender in a

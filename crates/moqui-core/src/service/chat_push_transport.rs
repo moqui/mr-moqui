@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! How a chat push leaves the server (plans/Comms-Messaging.md §7.3): the [`PushTransport`] the worker
+//! How a chat push leaves the server (plans/archive/Comms-Messaging.md §7.3): the [`PushTransport`] the worker
 //! ([`super`]) sends through, the push services on a server ([`Network`]: FCM's HTTP v1 API and a Web Push POST) or a
 //! test's stand-in ([`set_transport`]), and what an answer means ([`Sent`]).
 

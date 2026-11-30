@@ -1251,7 +1251,7 @@ fn unread_and_mention_counts_follow_the_read_marker_and_the_notification_level()
     );
     let mentions_only = counts("unc");
     assert_eq!(out_number(&mentions_only, "total"), 1);
-    // the level each room notifies at, which the apps' socket notifications follow (plans/Comms-Messaging.md §7.5)
+    // the level each room notifies at, which the apps' socket notifications follow (plans/archive/Comms-Messaging.md §7.5)
     assert_eq!(field(&out_map(&mentions_only, "levelMap"), &chat), "mentions");
     assert_eq!(out_number(&counts("unc"), "unread"), 0);
     ok(

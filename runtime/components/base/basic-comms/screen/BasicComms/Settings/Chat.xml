@@ -21,8 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     framework fetches none); when the user shows as away
     (CHAT_AUTO_AWAY_MINUTES, which the framework's presence reads); the do not disturb hours (apply#DndHours puts an online user
     on do not disturb in them) and the people whose calls still ring then (CHAT_DND_ALLOWED, store#DndAllowed, read by the
-    framework's filter#RingUsers, plans/Comms-Messaging.md §7.2 rule 4); the people the user blocked in chat, with Unblock and
-    Block someone (org.moqui.chat.ChatBlockServices, plans/Comms-Messaging.md §18.3 phase 11); and the status presets (CHAT_STATUS_PRESETS) the Chat rail's status menu and the account menu's
+    framework's filter#RingUsers, plans/archive/Comms-Messaging.md §7.2 rule 4); the people the user blocked in chat, with Unblock and
+    Block someone (org.moqui.chat.ChatBlockServices, plans/archive/Comms-Messaging.md §18.3 phase 11); and the status presets (CHAT_STATUS_PRESETS) the Chat rail's status menu and the account menu's
     status dialog offer (Use sets one now). The Chat screens read these when they open. GroupMe: the user's own GroupMe
     account as a bridge (org.moqui.chat.GroupMeServices get#MyGroupMe, connect#MyGroupMe, disconnect#MyGroupMe;
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
-    <!-- screen security and one-time codes (plans/Comms-Messaging.md §18.3 phase 21) -->
+    <!-- screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21) -->
     <transition-include name="savePrivacy" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
     <transition name="savePreferences">
         <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, typing:typing,

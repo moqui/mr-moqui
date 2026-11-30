@@ -311,7 +311,7 @@ feature("an outsider sending the same reaction, Create from or File on record to
     }
 })
 
-// E2EE by default (plans/Comms-Messaging.md §6.5): Chat's create#ChatRoom with no encrypted makes a direct room (one person
+// E2EE by default (plans/archive/Comms-Messaging.md §6.5): Chat's create#ChatRoom with no encrypted makes a direct room (one person
 // or several) and a private room encrypted when the user and every member have a crypto device in use, plain otherwise; a
 // direct room answers the encrypted room of these people first, then the plain one there is (which keeps opening though
 // everyone now has a device), and encrypted true (Start an encrypted chat) makes the encrypted one beside it. A public room is

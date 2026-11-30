@@ -220,7 +220,7 @@ fn get_external_users(
     ]))
 }
 
-/// `ChatInviteServices.get#RefusedUsersAs` (plans/Comms-Messaging.md §18.3 phase 17): `get#RefusedUsers` of `userIdList`
+/// `ChatInviteServices.get#RefusedUsersAs` (plans/archive/Comms-Messaging.md §18.3 phase 17): `get#RefusedUsers` of `userIdList`
 /// asked as `userId` (an invite link's maker), with authorization on, so a joiner the maker could not add (an app's
 /// chat-target provider, an external maker's reach, `blocks`) is refused as `add#Member` refuses them. Every user is
 /// refused when `userId` has no account or the question fails: a refusal is never lost to an error.

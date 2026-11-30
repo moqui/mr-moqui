@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// One person across networks (plans/Comms-Messaging.md §11.1, §18.3 phase 22): the services of
+// One person across networks (plans/archive/Comms-Messaging.md §11.1, §18.3 phase 22): the services of
 // org.moqui.chat.ChatPeopleServices, and mailPeople for find#DirectChatMail.
 //
 // A person is one user's grouping of the addresses they reach someone by: user:userId (a user of this server), tel:+E.164
@@ -352,7 +352,7 @@ function addressOf(person, key, externalOf) {
   return { addressKey: key, kind, label: value }
 }
 
-/** The person's ways, in order, the best first and marked (plans/Comms-Messaging.md §18.3 phase 22). */
+/** The person's ways, in order, the best first and marked (plans/archive/Comms-Messaging.md §18.3 phase 22). */
 function waysOf(person, context) {
   if (person.userId && context.blockedUsers.has(person.userId)) return { ways: [], best: null, blocked: true }
   const usable = (way) => !way.blocked && !way.reasonCode

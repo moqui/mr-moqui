@@ -1,4 +1,4 @@
-// One person across networks (plans/Comms-Messaging.md §11.1, §18.3 phase 22): org.moqui.chat.ChatPeopleServices, as
+// One person across networks (plans/archive/Comms-Messaging.md §11.1, §18.3 phase 22): org.moqui.chat.ChatPeopleServices, as
 // Chat's transitions call them. A user's people come from their rooms (a direct room of two, a phone room of one number),
 // their own merges, splits and names, and the contacts hook (test/service/.../PeopleTestServices.xml, named by
 // chat@contact-service in test/MoquiConf.xml), asked only about their rooms' addresses; a person who is a user shows no

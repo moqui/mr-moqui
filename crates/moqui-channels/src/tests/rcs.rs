@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Business RCS (plans/Comms-Messaging.md §16 RCS phase 1, docs/interfaces/RCS.md): the `rcs-twilio` and `rcs-sinch`
+//! Business RCS (plans/archive/Comms-Messaging.md §16 RCS phase 1, docs/interfaces/RCS.md): the `rcs-twilio` and `rcs-sinch`
 //! adapters on the SMS test bed (`crate::tests`), a bridge of type `CbtRcs`, against a fake Twilio and a fake Sinch:
 //! each send's fields with and without the fallback and with a file; the path a message went, from the send and from
 //! the reports, never back from the fallback to RCS; RCS messages, places and tapped suggestions in, to the home
@@ -1377,7 +1377,7 @@ fn sinch_rcs_rich_messages_go_as_choice_card_and_carousel_messages_with_our_fall
     assert_eq!(bed.delivery(&room, seq).4, "read");
 }
 
-/// An incoming text's one-time code (plans/Comms-Messaging.md §18.3 phase 21) is kept on its message (`content.otp`), by
+/// An incoming text's one-time code (plans/archive/Comms-Messaging.md §18.3 phase 21) is kept on its message (`content.otp`), by
 /// Sms.js after the text is taken in; a text with no code keeps none.
 #[test]
 fn an_incoming_texts_one_time_code_is_kept_on_its_message() {
@@ -1410,7 +1410,7 @@ fn an_incoming_texts_one_time_code_is_kept_on_its_message() {
     assert!(!contents[1].contains("otp"), "{contents:?}");
 }
 
-/// alice sends a place (ChatLocationServices.send#Location, plans/Comms-Messaging.md §18.3 phase 20): its eventSeq.
+/// alice sends a place (ChatLocationServices.send#Location, plans/archive/Comms-Messaging.md §18.3 phase 20): its eventSeq.
 fn send_place(room: &str, place: Json) -> i64 {
     login("alice");
     let out = ok(

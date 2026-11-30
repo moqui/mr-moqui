@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Sticker packs (plans/Comms-Messaging.md §18.3 phase 20): the services of org.moqui.chat.ChatStickerServices. The server's
+// Sticker packs (plans/archive/Comms-Messaging.md §18.3 phase 20): the services of org.moqui.chat.ChatStickerServices. The server's
 // packs (no owner) are kept by a holder of ChatStickerAdmin and offered to every chat user; a user's own are theirs alone.
 // A sticker is a PNG, WebP or GIF picture (animated ones too) stored as content under chat/stickers@root, at most
 // chat/stickers@max-bytes: its type is read from its bytes (whatever the name or the browser said), its sides (at most

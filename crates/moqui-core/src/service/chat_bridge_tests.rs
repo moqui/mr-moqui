@@ -1323,7 +1323,7 @@ fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing
     assert_eq!(bed.b.typed().len(), 2, "past the window it goes again");
 }
 
-/// The spam filter's number lookup (plans/Comms-Messaging.md §18.3 phase 11): a bridge whose adapter has none, and a
+/// The spam filter's number lookup (plans/archive/Comms-Messaging.md §18.3 phase 11): a bridge whose adapter has none, and a
 /// bridge not found, answer notSupported, never an error, so the text it judges goes on.
 #[test]
 fn a_bridge_with_no_number_lookup_answers_not_supported() {
@@ -1339,7 +1339,7 @@ fn a_bridge_with_no_number_lookup_answers_not_supported() {
 }
 
 /// A message whose files the adapter refuses (too large for a text, too many, none taken) goes as its words alone when
-/// it has some (a sticker's "Sticker 👍", plans/Comms-Messaging.md §18.3 phase 20); another failure, or no words, stays.
+/// it has some (a sticker's "Sticker 👍", plans/archive/Comms-Messaging.md §18.3 phase 20); another failure, or no words, stays.
 #[test]
 fn a_refused_file_goes_as_the_messages_words() {
     let request = super::DeliveryRequest {

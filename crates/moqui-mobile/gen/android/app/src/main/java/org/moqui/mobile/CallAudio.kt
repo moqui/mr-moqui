@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * The call's audio route through Telecom (plans/Comms-Messaging.md §8.2 During, §8.3 item 5): the WebView plays the
+ * The call's audio route through Telecom (plans/archive/Comms-Messaging.md §8.2 During, §8.3 item 5): the WebView plays the
  * call's media, and Telecom routes the phone's audio for its call ([CallConnection]). Each call has its own state (its
  * routes, its route, whether the user chose one), so a second ring does not reset the call the app is in; only the
  * call the app is in now ([CallManager.activeConnection]) is routed, told to the page and given the screen off at the

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The GroupMe bridge (plans/Comms-Messaging.md §18.3 phase 14, docs/interfaces/GroupMe.md): a ChatBridge of type
+<!-- The GroupMe bridge (plans/archive/Comms-Messaging.md §18.3 phase 14, docs/interfaces/GroupMe.md): a ChatBridge of type
     CbtGroupMe whose adapter, crates/moqui-channels/src/groupme, holds the push connection to GroupMe. The logic is
     GroupMe.js beside this file. ensure#Room, receive#Likes and check#Bridge are internal (the adapter and store#Bridge);
     get#MyGroupMe, connect#MyGroupMe and disconnect#MyGroupMe are the current user's own bridge (Settings, Chat), unless

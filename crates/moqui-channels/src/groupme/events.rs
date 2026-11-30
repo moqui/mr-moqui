@@ -13,7 +13,7 @@
  */
 
 //! What comes in from GroupMe, from the push channel or the catch-up, as the bridge layer's input
-//! (plans/Comms-Messaging.md §18.3 phase 14, "In"):
+//! (plans/archive/Comms-Messaging.md §18.3 phase 14, "In"):
 //!
 //! - a message (`line.create`, `direct_message.create`, a caught-up one) is a message of the GroupMe person into the
 //!   room of its group, Topic or conversation (`GroupMeServices.ensure#Room` first), one `ingest#Event` batch

@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// One-time codes and screen security (plans/Comms-Messaging.md §18.3 phase 21): the services of
+// One-time codes and screen security (plans/archive/Comms-Messaging.md §18.3 phase 21): the services of
 // org.moqui.chat.ChatPrivacyServices. A code is found only in an incoming text from outside (SMS, MMS, RCS: Sms.js
 // receive), never in chat between users: a 4 to 8 digit candidate near a keyword (chat@otp-keywords), with phone numbers,
 // prices, dates, times, years and links left out, and two candidates as near taken as none. The message keeps it as

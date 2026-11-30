@@ -1,4 +1,4 @@
-// View-once media (plans/Comms-Messaging.md §18.3 phase 16; ChatExpiry.js, ChatExpiryServices): what send#Message takes as
+// View-once media (plans/archive/Comms-Messaging.md §18.3 phase 16; ChatExpiry.js, ChatExpiryServices): what send#Message takes as
 // view-once (one photo or video, no text, not in a bridged room); get#Timeline gives no file; open#ViewOnce serves the file in
 // a window to a recipient, never to its sender, and once only; get#Attachment never serves it; the sender's Opened; the file
 // gone once everyone opened it, the message standing; and one nobody opened gone after chat@view-once-days.

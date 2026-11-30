@@ -1,4 +1,4 @@
-// One-time codes and screen security (plans/Comms-Messaging.md §18.3 phase 21; ChatOtp.js, ChatPrivacyServices): a
+// One-time codes and screen security (plans/archive/Comms-Messaging.md §18.3 phase 21; ChatOtp.js, ChatPrivacyServices): a
 // code found in an incoming text and not in a phone number, price, date, time, year or link; kept on the message, and its
 // delete after a day only when every local member asks for it and the code is the text's only one; Keep; the settings and
 // a member's own Block screenshots here. An inbound SMS through Sms.js is moqui-channels' test; the push's code is

@@ -187,7 +187,7 @@ pub const PROVIDER_HOOKS: [&str; 16] = [
     "call-target",
     // whether the current user may find, message or add a user to a chat room (ChatServices get#RefusedUsers)
     "chat-target",
-    // a chat event's calendar entry (ChatCal.js; plans/Comms-Messaging.md §18.3 phase 19)
+    // a chat event's calendar entry (ChatCal.js; plans/archive/Comms-Messaging.md §18.3 phase 19)
     "chat-calendar",
     // the status chips of the shell's app bar for the current user (moqui.shellIndicators, the /shellIndicators
     // transition; Maps' live location, plans/archive/Location-Sharing.md §3.3)

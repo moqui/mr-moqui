@@ -11,10 +11,10 @@ Testing that another open plan already lists as needed stays in that plan: the d
 second machine ([Dogfood](Dogfood.md)), the live Qwen 3.8 and 8B evaluation runs and the Constitution's published
 anchors ([LLM-A2A-Assist2](LLM-A2A-Assist2.md#3-the-constitution)), the sealed start's TPM reboot `SealedStart` and the other unbuilt
 phases' checks ([Sealed-Secrets](Sealed-Secrets.md)), relevance and cover density on a real corpus
-([Performance](Performance.md)), the screen walks of the `ui-review-*` plans, the browser terminal hand checks
-([Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md)), and the Comms live checks that
-[Comms-Messaging](Comms-Messaging.md) lists. Open work that is not testing is in [Remaining-Work](Remaining-Work.md)
-(for v0.1.0) and [Future-Plans](Future-Plans.md) (after it).
+([Performance](Performance.md)), the screen walks of the `ui-review-*` plans, and the browser terminal hand checks
+([Mobile-Desktop-Exit-Checks](Mobile-Desktop-Exit-Checks.md)). Open work that is not testing is in
+[Remaining-Work](Remaining-Work.md) (for v0.1.0), [Comms-Messaging2](Comms-Messaging2.md) and
+[Future-Plans](Future-Plans.md) (after it).
 
 ## Checks to run, for v0.1.0
 
@@ -91,6 +91,34 @@ Plan [Maps](archive/Maps.md) (archived 2026-11-26); guide [Maps](../docs/tools/M
 | Offline maps | On a real Android phone with a real network loss (Wi-Fi or cellular dropping, not `adb reverse`): a download with only-on-Wi-Fi, a resume after a cut mid-download, `PackageDownloadWorker` in the background and after the app is killed, `FlushWorker` sending a place saved offline with the app in the background; shared-device mode wiping packages at sign-out | [Maps-Offline](archive/Maps-Offline.md), `scripts/android-maps-offline.sh` (the emulator walk) |
 | Offline maps | A large package of a real region (hundreds of MB, near the 2 GiB member bound) from a real Protomaps extract and real Overture imports: build and download time, storage, range reads while browsing, address search over a large `overture-addresses.json` on a phone; the desktop client's flow by hand on Linux, Windows and macOS | [Maps-Offline](archive/Maps-Offline.md) |
 | Overture | The memory of `OvertureRegionImport` and `OvertureAddressLookup`, run only on macOS where the status map reports none: run them on Linux | [Maps-Overture §6](archive/Maps-Overture.md#6-tests), [§8.3](archive/Maps-Overture.md#83-tests) |
+
+### Comms on a phone
+
+The messaging app's checks on a real Android phone, from the archived plan
+[Comms-Messaging §18.4](archive/Comms-Messaging.md#184-checks-on-a-real-phone), where each phase's entry says what it
+built. A browser at phone width or the emulator cannot show them. The checks that need a live SMS number or provider
+are under [Comms, after v0.1.0](#comms). Guides [Mobile-Client](../docs/ui/Mobile-Client.md) and
+[Comms](../docs/tools/Comms.md); the walk helpers are in the [android-checks skill](../.agents/skills/android-checks/SKILL.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Phone layout | The keyboard does not cover the composer (with the shell's `adjustResize`); a long press vibrates (the manifest has no `VIBRATE`, so `navigator.vibrate` may do nothing: if so, a host command); the back gesture closes a sheet, then a pane, then the room, and does not leave the app from inside a room; the Attach menu's camera and gallery choosers | §2.3, phase 1 |
+| Notifications | The soak cases of §7.6 on a Pixel and a Samsung: 500 messages each with the app open, in the background, swiped away, in Doze and after a reboot, all shown, 95% within 3 s and all within 30 s; read on the desktop clears the phone's within 5 s; an hour offline gives one notification per room with its count; an encrypted room shows the room and sender only. Reply and Mark read from a notification. UnifiedPush with a real distributor on a phone with no Google Play. The battery check against a maker's own task killer (it finds only Android's optimization) | §7.6, phase 2 |
+| Calls | The rows of §8.2 between two phones and between a phone and the desktop app: a ring on every device within 2 s, audio within 1 s of Answer, from the lock screen; voice to video and back; Move to this device, desktop to phone and back, with no gap; the same in an end-to-end encrypted call on the phone's WebView | §8.2, §8.5, phase 4 |
+| Calls, audio | A voice call on the earpiece with the screen off at the ear; a video call on the speaker; a Bluetooth and a wired headset taking the call at once and giving it back; a Bluetooth headset connected at the call's start; the audio button's choices; Chromium WebRTC's own audio routing against Telecom's | phase 4 |
+| Calls, background | Home during a video call: picture-in-picture with the video only; Home during a voice call: the call goes on with its microphone (and a video call's camera) for minutes with the screen off; the screen at the ear after the app goes to the back and comes back; opening a server page or switching account mid-call ends the native call with the page; a renderer crash mid-call | phase 4 |
+| Calls, second call | A second call while in one rings; Answer holds the first; Swap; the held party hanging up ends the held native call; a car's or watch's hold and mute, what a car or watch shows of a call, and a second call shown answered there once the first is held | phase 4 |
+| Calls, network | Wi-Fi to mobile data and back during a call, with no drop and no user action | §8.2, phase 5 |
+| Voice notes | A voice note recorded and played in the app | phase 7 |
+| Dialer and contacts | The calling account turned on in Calling accounts; a number dialed in the phone's dialer and from Contacts with MR Moqui is filled in on the app's Dialer and placed on Call, also with the app closed and the phone locked; the pick of an account when two can call; `*67`; an emergency number stays on the SIM; what a car or watch shows of the cancelled Telecom call. Names from the phone's contacts on phone rooms and in the new-chat search, the permission's question at the first search, and names after allowing contacts in Android's settings | §9, phase 9 |
+| New device | First sign-in on a new phone: the crypto device made when Chat opens (and how long the module takes to load), Set up this device in an encrypted room, the recovery key typed and pasted; on another new phone, Verify with the desktop by emoji; older messages readable after each. My devices at the phone's width, with the keyboard up and in dark mode. A direct chat started from the phone with a person who has a device is encrypted, with one who has none is plain | §6.5, phase 12 |
+| Send later and reminders | A long press on Send opens Send later (and vibrates); a message scheduled in a plain room arrives at its time with the app closed; one scheduled in an encrypted room goes at its time with the app open, and when the app next opens if it was closed (marked sent late); a reminder's notification at its time with the app closed and during do not disturb (held, then shown). The current APK shows a reminder's title only and opens the app, not the message ([Comms-Messaging2](Comms-Messaging2.md)) | phase 15 |
+| Disappearing and view-once | A view-once photo and video opened in the app: a screenshot and the recents thumbnail are blank while it is open and work again after it closes; a notification of a message in a room with a timer shows no text; a 30-second message gone on the phone and the desktop at the same time, and from the phone's offline store after it slept past its time | phase 16 |
+| Invite links | The join page in a phone's browser: Sign in and back to the page, Join, Ask to join with a note; Share from the invite dialog; the desktop's QR code scanned by the phone's camera; "Open in the MR Moqui app" opening the page in the app's account, with one account and with two | phase 17 |
+| Events | Add to calendar opens the phone's calendar app filled in (time, zone, place; `CalendarIntent.kt`); an event's reminder at its time; an `.ics` from the web imported into the phone's calendar, then imported again after a change, updating the same entry | phase 19 |
+| Location and stickers | The location permission's question at the first Use my current location, its fix and accuracy indoors and out, Deny and then Enter it; Open in maps hands `geo:` to the maps app (with a label, and an address only); the sticker sheet at the phone's width | phase 20 |
+| Screen security, codes, photos | A screenshot and a screen recording blocked in an encrypted room, allowed after it closes; Everywhere covers the splash and the account list after a restart, and the recents thumbnail is blank; together with a view-once photo open. A text with a code: Copy code in the notification puts it on the clipboard (the keyboard hides it as sensitive), the lock screen shows "A code from …", and delete after 24 h removes it. A photo from the camera sent compressed (its size, and its GPS gone) and as the original; a photo into a phone room fitted under the MMS limit | phase 21 |
+| People across networks | The network sheet in the composer and the person card at the phone's width: a person with Moqui chat and SMS has one card, the network button moves a draft to SMS and says it is not encrypted, and a start opens the encrypted direct room | phase 22 |
 
 ### Apps
 
@@ -179,12 +207,18 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 ### Comms
 
 The tests use fakes, loopback and headless Chromium; these need a deployment, a provider's consent or real devices
-([Comms-Framework §7.4](archive/Comms-Framework.md#74-built) "Left for later"). The provider round trips, TURN on a
-real host, the UDP-blocked path, captions through an edge node and the Recordings player with real media are in
-Comms-Messaging, Edge-Node2 and [ui-review-basic-comms](ui-review-basic-comms.md).
+([Comms-Framework §7.4](archive/Comms-Framework.md#74-built) "Left for later"). TURN on a real host, the UDP-blocked
+path, captions through an edge node and the Recordings player with real media are in Edge-Node2 and
+[ui-review-basic-comms](ui-review-basic-comms.md). The messaging app's checks on a phone are under
+[Comms on a phone](#comms-on-a-phone).
 
 | Area | Item | Source |
 |---|---|---|
+| SMS providers | On a real number with each provider, Telnyx, Twilio and Sinch (none is tested live): a text, an MMS, a group text (Telnyx 8 recipients, Twilio 9, Sinch none), a call in and out on the trunk, voicemail in the number's room, a text with the app closed shown as a notification and answered from it. A group MMS between three real phones: one room, a reply all of them get, each one's receipt. Stickers as MMS (PNG, GIF and an animated WebP). Twilio Lookup v2's line type for the spam filter. Only the user starts a test that calls or texts a real number; porting the number and 10DLC are the user's steps | [Comms-Messaging §9](archive/Comms-Messaging.md#9-the-users-own-phone-number), §18.4 phases 9, 11 and 20; [SMS](../docs/interfaces/SMS.md) |
+| Text members | A text member of a room on Telnyx and on Twilio: the welcome text, a message each way with the sender's name, a photo, two text members' replies reaching each other, HELP and STOP | Comms-Messaging §18.4 phase 18 |
+| Business RCS | Twilio and Sinch, built against fakes only: a brand agent's messages each way, the fallback text and a reply to it, suggestion chips and rich cards and carousels, read receipts and typing in, the RCS labels, and the facts the guide lists as not confirmed. Needs a vetted brand and a carrier launch with the provider | Comms-Messaging phases 10 and 13; [RCS, Not confirmed](../docs/interfaces/RCS.md#not-confirmed) |
+| GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
+| Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
 | Phone | Telnyx OPTIONS pings, simultaneous ring and `Privacy: id`; an emergency call | [Comms-Framework §7.4](archive/Comms-Framework.md#74-built) |
 | Network | Hairpin NAT; cascading media nodes between two hosts | same |
 | Clients | Element against the key endpoints; the XMPP apps Monal, Dino and Gajim (Conversations through the tunnel is in Edge-Node2); the XEP-0479 compliance tester; a push reaching an app server; Firefox and Safari for encrypted chat and calls | same |

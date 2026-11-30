@@ -393,7 +393,7 @@ feature("a ring goes to FCM as a high-priority data message, and a token FCM ans
     }
 })
 
-// plans/Comms-Messaging.md §7.2 rule 5, §7.4 (steps 2d, 2h): the app's push keys (here the RFC 8291 example's), a
+// plans/archive/Comms-Messaging.md §7.2 rule 5, §7.4 (steps 2d, 2h): the app's push keys (here the RFC 8291 example's), a
 // notification sealed to them with no readable text through Google (COM-UI-031), and a UnifiedPush endpoint
 const UA_PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
 const AUTH = "BTBZMqHH6r4Tts7J_aSIgg"

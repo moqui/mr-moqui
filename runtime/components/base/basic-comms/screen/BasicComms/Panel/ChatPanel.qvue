@@ -344,7 +344,7 @@ module.exports = {
                         room[pending.field] = pending.value;
                     }
                 }
-                // a phone room's numbers by their names (plans/Comms-Messaging.md §9)
+                // a phone room's numbers by their names (plans/archive/Comms-Messaging.md §9)
                 if (moqui.chat && moqui.chat.nameRooms) moqui.chat.nameRooms(this.rooms);
                 // a person's own name across their rooms (Comms-Messaging §11.1): read once for the page, applied with the names
                 if (moqui.chat && moqui.chat.people && !(moqui.connection && moqui.connection.offline)) moqui.chat.people(this.url('people'));

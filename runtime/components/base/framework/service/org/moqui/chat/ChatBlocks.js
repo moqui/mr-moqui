@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Blocks in chat (plans/Comms-Messaging.md §18.3 phase 11): the services of org.moqui.chat.ChatBlockServices and the
+// Blocks in chat (plans/archive/Comms-Messaging.md §18.3 phase 11): the services of org.moqui.chat.ChatBlockServices and the
 // helpers ChatServices, Calls.js and SmsSpam.js call through ec.resource.script.
 //
 // - A person blocked in chat (ChatUserBlock): their messages are hidden from the user in shared rooms and notify nothing

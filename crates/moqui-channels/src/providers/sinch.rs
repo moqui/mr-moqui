@@ -58,7 +58,7 @@
 //!   Sinch sends none for a STOP texted on SMS, which comes as a text and is the keyword rule's); others are left. Its
 //!   files are kept by Sinch 7 days, and the core fetches them as the text comes in.
 //!
-//! Its encryption is `None` (plans/Comms-Messaging.md §6.3), as every SMS provider's.
+//! Its encryption is `None` (plans/archive/Comms-Messaging.md §6.3), as every SMS provider's.
 //!
 //! The same provider is also the `rcs-sinch` adapter's ([`Sinch::rcs`]): business RCS on the app's `RCS` channel, with
 //! SMS and MMS as its fallback ([`rcs`], docs/interfaces/RCS.md). The `sms-sinch` adapter still leaves an RCS message.
@@ -388,7 +388,7 @@ impl SmsProvider for Sinch {
         } else {
             ("SMS", "SMS_SENDER")
         };
-        // a location message (plans/Comms-Messaging.md §18.3 phase 20): Sinch's location_message on RCS, our words the
+        // a location message (plans/archive/Comms-Messaging.md §18.3 phase 20): Sinch's location_message on RCS, our words the
         // SMS fallback; with no RCS, the words
         let place = out
             .request

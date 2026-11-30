@@ -17,7 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
 
 /**
- * The phone's side of the shell's notification check (plans/Comms-Messaging.md §7.6; `push_check` in src/commands.rs,
+ * The phone's side of the shell's notification check (plans/archive/Comms-Messaging.md §7.6; `push_check` in src/commands.rs,
  * through JNI, src/android.rs): whether notifications are allowed, each channel on, battery optimization off, the
  * full-screen intent of calls allowed (Android 14+), Firebase in the build, the UnifiedPush distributor, the last push
  * received and the ack ids of the recent ones (the test's own is looked for among them), and when the app was last

@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         {{t("This browser's encryption keys cannot be opened. They are kept as they are. To go on, start over with a new device here, then restore older messages from your key backup with your recovery key.")}}
         <template v-slot:action><q-btn flat no-caps color="negative" :label="t('Start over')" class="m-chat-start-over" @click="startOver"></q-btn></template>
     </q-banner>
-    <!-- a new device (plans/Comms-Messaging.md §6.5): set up from the key backup or another device, to read what came before it -->
+    <!-- a new device (plans/archive/Comms-Messaging.md §6.5): set up from the key backup or another device, to read what came before it -->
     <q-banner v-if="setupNeeded" rounded class="m-tonal text-warning m-chat-devices-setup">
         <template v-slot:avatar><q-icon name="sym_o_phonelink_lock"></q-icon></template>
         {{t('Set up this device to read encrypted messages sent before it was added: restore your key backup, or verify it from another of your devices.')}}

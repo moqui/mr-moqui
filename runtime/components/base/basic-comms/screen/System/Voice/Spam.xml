@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Voice, Spam (plans/Comms-Messaging.md §18.3 phase 11; docs/interfaces/SMS.md "Blocked numbers and spam"): the spam
+<!-- Voice, Spam (plans/archive/Comms-Messaging.md §18.3 phase 11; docs/interfaces/SMS.md "Blocked numbers and spam"): the spam
     filter of texts from outside numbers: on or off, its threshold, the provider's paid number lookup (off by default) with
     the days an answer is kept and its limit a day; its rules, each with its weight, whether it is on, and its counts
     (the texts it matched, and the Not spam and Report spam of their rooms), to add, change, turn off and remove; and the

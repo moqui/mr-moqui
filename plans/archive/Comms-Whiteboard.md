@@ -26,7 +26,7 @@ and diagram support, and [Dev-HEMP](../Dev-HEMP.md) depends on it. The plan cove
    link's meeting): tab audio, the choice of surface, rules for who presents, host controls, annotation, presenting a
    Moqui screen by following it instead of by pixels, the desktop app and Android.
 
-It follows [Comms-Messaging](../Comms-Messaging.md) (§8 calls) and the archived
+It follows [Comms-Messaging](Comms-Messaging.md) (§8 calls) and the archived
 [Comms-Framework](Comms-Framework.md) (W2 built screen share), and reuses the co-editing of
 [Revision-Management, Co-editing](../../docs/data/Revision-Management.md#co-editing). In the tables, **Built** means it
 is in the source today, **Partial** names what is missing, and **Planned** means this plan adds it. *Unverified*

@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     rules in order (reject anonymous callers; reject, accept only or forward the callers on a list; forward all calls; when
     busy; when not answered; each to a number, a person, a ring group, voicemail or a refusal, and while a schedule is open or
     closed) and their caller lists; the Blocked numbers (their calls refused, their texts in Spam &amp; blocked) and Filter spam
-    texts (plans/Comms-Messaging.md §18.3 phase 11). All through org.moqui.call.CallHandlingServices, which acts on the signed-in user's own
+    texts (plans/archive/Comms-Messaging.md §18.3 phase 11). All through org.moqui.call.CallHandlingServices, which acts on the signed-in user's own
     rules and lists only, so these transitions run with authorization off as the call transitions do. A section of the
     Phone settings in a file of its own, beside Settings/Phone (voicemail) and Settings/PhoneDevices. The component is
     CallHandling.qvue next to this file; the terminal twin is CallHandlingTui. -->

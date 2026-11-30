@@ -213,7 +213,7 @@ feature("the user search finds active people by name and leaves out disabled and
     }
 })
 
-// plans/Comms-Messaging.md §7.2 rule 4: the people whose calls ring through do not disturb (CHAT_DND_ALLOWED, read by
+// plans/archive/Comms-Messaging.md §7.2 rule 4: the people whose calls ring through do not disturb (CHAT_DND_ALLOWED, read by
 // org.moqui.chat.ChatPushServices.filter#RingUsers), kept beside the hours in Settings, Chat (its qvt render)
 feature("the do not disturb allowed list keeps users, not oneself, and Settings Chat lists them by name", {
     when() {
@@ -252,7 +252,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
     }
 })
 
-// plans/Comms-Messaging.md §7.3, Health: System, Push Health (find#PushHealth, PushHealthAdmin) lists each device with
+// plans/archive/Comms-Messaging.md §7.3, Health: System, Push Health (find#PushHealth, PushHealthAdmin) lists each device with
 // its counts, a device with pushes of the last day not acknowledged first and marked (its qvt render)
 feature("Push Health lists each device with its counts and marks one that acknowledges whose pushes went unacknowledged", {
     when() {

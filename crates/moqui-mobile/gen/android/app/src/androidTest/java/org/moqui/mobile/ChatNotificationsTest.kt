@@ -24,7 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The chat notifications on a device (plans/Comms-Messaging.md §7.6, Android instrumented tests; run on request on
+ * The chat notifications on a device (plans/archive/Comms-Messaging.md §7.6, Android instrumented tests; run on request on
  * the emulator, as docs/ui/Mobile-Client.md#tests says): an opened push (the payload Rust gives, as a fake FCM message
  * would after `Native.openPush`) shows the room's notification with its actions, Reply hands its text to the outbox,
  * a `clear` removes it, and an account's sign-out removes its notifications and shortcuts.

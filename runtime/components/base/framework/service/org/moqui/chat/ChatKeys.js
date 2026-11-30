@@ -1315,7 +1315,7 @@ function peerNames(p) {
   return { nameMap: names }
 }
 
-// ---- E2EE by default (plans/Comms-Messaging.md §6.5) ----
+// ---- E2EE by default (plans/archive/Comms-Messaging.md §6.5) ----
 
 /** Whether a device was verified by its user: signed with the user's self-signing key (a cross-signing signature over it). */
 function verifiedDevice(userId, deviceId) {

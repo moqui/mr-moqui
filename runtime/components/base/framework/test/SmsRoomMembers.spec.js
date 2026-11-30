@@ -1,4 +1,4 @@
-// Text members of a room (plans/Comms-Messaging.md §18.3 phase 18; SmsRoom.js, SmsRoomServices, the hooks in Sms.js and
+// Text members of a room (plans/archive/Comms-Messaging.md §18.3 phase 18; SmsRoom.js, SmsRoomServices, the hooks in Sms.js and
 // ChatServices): who adds one and where; one room per outside number on each of our numbers (noFreeNumber, and the add
 // dialog's choices); the welcome checked in room mode and its count let go when the provider is not reached; a message
 // makes one delivery a text member, an edit or a reaction none, and reactions stay in the room; a member's reply posts as

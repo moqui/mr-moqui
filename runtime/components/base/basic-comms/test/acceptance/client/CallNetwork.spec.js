@@ -1,4 +1,4 @@
-// The calls' browser suite on shaped networks (plans/Comms-Messaging.md §8.4, phase 5): john.doe and calls.client.b in a
+// The calls' browser suite on shaped networks (plans/archive/Comms-Messaging.md §8.4, phase 5): john.doe and calls.client.b in a
 // video call, the profiles of §8.4 applied with tc netem in Linux network namespaces, each on both media paths: through
 // the media server (relay: the callee keeps Always relay my calls on) and peer to peer (direct). Each row checks its §8.4
 // pass line from the pages' getStats: audio concealed (lost and played as filled in), the time to connect or to come

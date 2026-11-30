@@ -373,7 +373,7 @@ fn thread_context(
         ]))
         .condition(moqui_db::sql::Condition::less("eventSeq", Value::I64(before)))
         .eq("eventTypeEnumId", Value::string("CetMessage"))
-        // a disappearing message is never handed to an agent (plans/Comms-Messaging.md §18.3 phase 16)
+        // a disappearing message is never handed to an agent (plans/archive/Comms-Messaging.md §18.3 phase 16)
         .condition(moqui_db::sql::Condition::is_null("expireDate"))
         .order_by("eventSeq", true)
         .limit(i64::try_from(THREAD_MESSAGES).unwrap_or(10))

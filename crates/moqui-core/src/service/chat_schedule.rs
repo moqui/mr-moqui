@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Scheduled sends and reminders in chat (plans/Comms-Messaging.md §18.3 phase 15): `run#AsSender`, the one piece of
+//! Scheduled sends and reminders in chat (plans/archive/Comms-Messaging.md §18.3 phase 15): `run#AsSender`, the one piece of
 //! `ChatScheduleServices` a script cannot do. A job sends a scheduled message, or brings a reminder, as its user at its
 //! time, with the rules of that moment:
 //!

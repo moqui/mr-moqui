@@ -2,7 +2,7 @@
     <string name="app_name">"MR-Moqui"</string>
     <string name="main_activity_title">"MR-Moqui"</string>
 
-    <!-- Notification channels (plans/Comms-Messaging.md §7.4, Channels; ChatNotifications.kt) -->
+    <!-- Notification channels (plans/archive/Comms-Messaging.md §7.4, Channels; ChatNotifications.kt) -->
     <string name="channel_messages">Messages</string>
     <string name="channel_messages_about">New messages in your rooms and direct chats, and the test notification</string>
     <string name="channel_mentions">Mentions</string>

@@ -21,7 +21,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * The app as a calling account of the phone (plans/Comms-Messaging.md §9.1): a managed `tel:` PhoneAccount
+ * The app as a calling account of the phone (plans/archive/Comms-Messaging.md §9.1): a managed `tel:` PhoneAccount
  * (CAPABILITY_CALL_PROVIDER, android.telecom: androidx.core.telecom has no managed account), so the phone's dialer and
  * Contacts can call a number through the app. It is registered while an account signed in here has a number to call from
  * (the shell says so, `call_dial_account` in src/commands.rs), and Android lists it under Calling accounts, where the

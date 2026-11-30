@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Admin: Push health (plans/Comms-Messaging.md §7.3, Health): every user's push devices (browsers, FCM apps, UnifiedPush
+<!-- Admin: Push health (plans/archive/Comms-Messaging.md §7.3, Health): every user's push devices (browsers, FCM apps, UnifiedPush
     distributors) with, for each, its last registration, its last push its push service took, its last acknowledgement and
     its counts (sent, acknowledged, failed, waiting), the devices whose pushes of the last day went unacknowledged first,
     marked; and the totals. org.moqui.ui.NotificationServices.find#PushHealth, which needs the PushHealthAdmin permission.

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Sticker packs in chat (plans/Comms-Messaging.md §18.3 phase 20; org.moqui.chat.ChatStickerServices, ChatSticker.js):
+<!-- Sticker packs in chat (plans/archive/Comms-Messaging.md §18.3 phase 20; org.moqui.chat.ChatStickerServices, ChatSticker.js):
     the server's packs (an administrator's, ChatStickerAdmin) and each user's own, their pictures stored as content
     (chat/stickers@root, dbresource://chat-stickers by default). A sent sticker is a copy of its picture in the room, an
     ordinary ChatAttachment (stickerOf), so removing a pack never breaks a message and a user's pack stays its owner's. No

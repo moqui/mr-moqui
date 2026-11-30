@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="block" noun="PhoneNumber">
         <description>Put a number (made E.164) or a prefix (+ and digits ending in *) on the signed-in user's Blocked list
-            (plans/Comms-Messaging.md §18.3 phase 11; made now when they have none): its calls are refused before every
+            (plans/archive/Comms-Messaging.md §18.3 phase 11; made now when they have none): its calls are refused before every
             rule, and its texts and pair rooms are kept out of the user's sight (Spam &amp; blocked). At most 500.</description>
         <in-parameters>
             <parameter name="phoneNumber" required="true"/>

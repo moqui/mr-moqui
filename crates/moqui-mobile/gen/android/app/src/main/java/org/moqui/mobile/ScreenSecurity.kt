@@ -10,7 +10,7 @@ import java.lang.ref.WeakReference
 
 /**
  * Screen security (`FLAG_SECURE`: no screenshots, no screen recording, a blank recent-apps thumbnail), held per reason
- * (plans/Comms-Messaging.md §18.3 phase 16): `viewOnce` while a view-once photo or video is open; D2g's reasons (the app,
+ * (plans/archive/Comms-Messaging.md §18.3 phase 16): `viewOnce` while a view-once photo or video is open; D2g's reasons (the app,
  * an encrypted room) join the same set. The flag is on while any reason holds it, on the app's window, and is set again
  * when the activity is made again. The page asks through `moquiDesktop.secureScreen` (the `secure_screen` command).
  * Phase 21's reasons are `room:<id>` while such a room is shown and `app:<account>` for the whole app, one an account.

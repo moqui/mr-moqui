@@ -28,7 +28,7 @@
 //! [`crate::outbound::send`], so a spec's HTTP fixtures answer it.
 //!
 //! A notification to a device that gave its push keys is sealed to it ([`device_message`]: `enc`, RFC 8291), so Google
-//! reads no title (plans/Comms-Messaging.md §7.2 rule 5). The chat push outbox ([`super::chat_push`]) keeps its own
+//! reads no title (plans/archive/Comms-Messaging.md §7.2 rule 5). The chat push outbox ([`super::chat_push`]) keeps its own
 //! retries and sends one try at a time ([`Sender::attempt`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -653,7 +653,7 @@ pub(crate) enum Attempt {
 /// its accounts a ring or its end is for; and a ring's `ringSeconds`, how long it rings from now, so the app does not
 /// go by its own clock.
 ///
-/// Nothing readable goes through Google (plans/Comms-Messaging.md §7.2 rule 5, COM-UI-031): to a device that gave its
+/// Nothing readable goes through Google (plans/archive/Comms-Messaging.md §7.2 rule 5, COM-UI-031): to a device that gave its
 /// push keys (`keys`: its public key and auth secret) every field but `kind` and `pushId` is in `enc`, encrypted to the
 /// device (RFC 8291, base64url): a notification's title and link, and a ring's caller and call, which the app opens
 /// before it rings. A device that gave none (an app before its keys) gets a notification's kind, topic and tag only,

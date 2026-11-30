@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The desktop client's shell for a signed-in account (js/shell.js, plans/Mobile-Desktop.md §4 configuration 3): the
     server's apps from its shellData, each opening in a window of its own (the server's page through the host); the account
     menu (switch, add, the account's apps and devices to sign out, the notification check of this device with its fixes and
-    a test notification through the server, plans/Comms-Messaging.md §7.6, sign out, with what waits unsent listed first); the counts
+    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, sign out, with what waits unsent listed first); the counts
     and notifications of the account's /notws, which the host holds; the bundled BasicComms ChatPanel (its room opens in
     place); and the bundled BasicComms Chat, Inbox (Mail), Compose, Calls/Call and Calls/Dialer, shown here as the comms app's
     screens under its root (calls.appRoot), so their transitions go to the server, and to the account's store offline; and
@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section>{{t('Apps and devices')}}</q-item-section>
                         </q-item>
                         <!-- My devices (BasicComms Settings/Devices, bundled): this app's chat crypto device, its key backup and
-                            verification, and Set up this device (plans/Comms-Messaging.md §6.5) -->
+                            verification, and Set up this device (plans/archive/Comms-Messaging.md §6.5) -->
                         <q-item v-if="componentOf('devices')" clickable v-close-popup class="m-shell-crypto-devices" @click="setUrl(commsLink + '/Settings/Devices')">
                             <q-item-section avatar><q-icon name="sym_o_phonelink_lock"></q-icon></q-item-section>
                             <q-item-section>{{t('My devices (encryption)')}}</q-item-section>
@@ -160,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-actions align="right"><q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn></q-card-actions>
         </q-card>
     </q-dialog>
-    <!-- The notification check (plans/Comms-Messaging.md §7.6): what the device says of its notifications (the host's
+    <!-- The notification check (plans/archive/Comms-Messaging.md §7.6): what the device says of its notifications (the host's
         pushCheck), each item with its fix, and a test notification through the server's full push path (pushTest) with
         the time it took to arrive. -->
     <q-dialog v-model="pushBox.open">
@@ -716,7 +716,7 @@ module.exports = {
             left.then(() => host().signOut(forget)).catch((err) => this.failed(err));
         },
         // the user's apps and devices (/qapps/clientDevices), each to sign out; this app's own signs out here too
-        // the notification check (plans/Comms-Messaging.md §7.6): the host's state, read again after a fix
+        // the notification check (plans/archive/Comms-Messaging.md §7.6): the host's state, read again after a fix
         openPushCheck() {
             this.pushBox.open = true;
             this.pushBox.result = '';
@@ -773,7 +773,7 @@ module.exports = {
                 poll();
             }, (err) => { done(''); this.failed(err); });
         },
-        // The phone's dialer through the app (plans/Comms-Messaging.md §9.1; the mobile app's dialAccount): whether this
+        // The phone's dialer through the app (plans/archive/Comms-Messaging.md §9.1; the mobile app's dialAccount): whether this
         // account has a number to call from (its Dialer's caller IDs), so the app's calling account is offered only then.
         // Told again at each load (an account switch loads the shell); an answer that did not come changes nothing.
         tellDialAccount() {

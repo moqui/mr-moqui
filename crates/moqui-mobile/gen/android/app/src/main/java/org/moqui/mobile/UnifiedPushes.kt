@@ -7,7 +7,7 @@ import android.util.Log
 import org.unifiedpush.android.connector.UnifiedPush
 
 /**
- * UnifiedPush on a phone without Google Play (plans/Comms-Messaging.md §7.4): a distributor app (for example ntfy) gives
+ * UnifiedPush on a phone without Google Play (plans/archive/Comms-Messaging.md §7.4): a distributor app (for example ntfy) gives
  * each account an endpoint of its own, which Rust registers with that account's server in place of the FCM token
  * (`Native.unifiedEndpoint`), with the account's own push keys ([RustKeyManager]; [UnifiedPushService] opens the
  * messages with them). The connector's instance, the name the distributor knows an account by, is random and kept in

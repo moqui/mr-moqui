@@ -661,7 +661,7 @@ SIL Open Font License 1.1 (the fonts): the full text is in licenses/OFL-1.1.txt,
     licenseFiles: ['LICENSE'],
   },
   {
-    // The emoji and their names of m-emoji-picker (js/WebrootEmoji.js, plans/Comms-Messaging.md §4): Unicode's emoji by group,
+    // The emoji and their names of m-emoji-picker (js/WebrootEmoji.js, plans/archive/Comms-Messaging.md §4): Unicode's emoji by group,
     // made smaller (the emoji and its name only) and left at Emoji 15.1, which current systems draw. Pinned Nov 17, 2026;
     // 0.9.0 was published Apr 18, 2026.
     id: 'emoji', name: 'unicode-emoji-json', npm: 'unicode-emoji-json', license: 'MIT AND Unicode-3.0',

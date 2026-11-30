@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The chat notification's rules (plans/Comms-Messaging.md §7.4): channels, tags, links, mutes. */
+/** The chat notification's rules (plans/archive/Comms-Messaging.md §7.4): channels, tags, links, mutes. */
 class ChatRulesTest {
     @Test
     fun aPushGoesToTheChannelOfItsKind() {

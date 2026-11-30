@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Disappearing messages and view-once media (plans/Comms-Messaging.md §18.3 phase 16; docs/tools/Comms.md "Disappearing
+<!-- Disappearing messages and view-once media (plans/archive/Comms-Messaging.md §18.3 phase 16; docs/tools/Comms.md "Disappearing
     messages"). The logic is ChatExpiry.js beside this file; ChatServices calls its helpers. A room's timer makes each new
     message go that long after it is sent, for everyone (ChatEvent.expireDate); the expiry worker
     (crates/moqui-core/src/service/chat_expiry.rs) runs expire#DueMessages at the next due time, and the daily

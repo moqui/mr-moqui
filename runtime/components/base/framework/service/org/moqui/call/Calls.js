@@ -43,7 +43,7 @@ const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDev
 const ringSeconds = () => Math.max(10, Number(ec.factory.getConfValue('calls@ring-seconds') || 45))
 /**
  * A leg whose socket closed and did not come back in this long has left: a minute, so a phone that loses its network
- * comes back to the call by itself without a new ring (plans/Comms-Messaging.md §8.3 item 11).
+ * comes back to the call by itself without a new ring (plans/archive/Comms-Messaging.md §8.3 item 11).
  */
 const RECONNECT_GRACE_MS = 60000
 // a browser leg the user put on hold (call waiting, hold#OwnLeg) is kept this long with no socket: the page's socket may
@@ -108,7 +108,7 @@ const truthy = (value) => value === true || ['true', 'y', 'yes', '1'].includes(S
 const KID_SPAN = 65536
 
 /**
- * The direct path (plans/Comms-Messaging.md §8.3 item 15, docs/interfaces/WebRTC.md "The direct path"): the user
+ * The direct path (plans/archive/Comms-Messaging.md §8.3 item 15, docs/interfaces/WebRTC.md "The direct path"): the user
  * preference that keeps a user's calls on the media server, so the other side never sees their network address
  * (Settings, Calls: Always relay my calls), and the property that turns the direct path off for the server.
  */
@@ -228,7 +228,7 @@ function alwaysRelays(userId) {
 
 /**
  * Whether the call's two people send their media to each other directly, peer to peer, before the media server
- * (decided 2026-11-16, plans/Comms-Messaging.md §8.3 item 15): a direct call (a direct room's call of two), every
+ * (decided 2026-11-16, plans/archive/Comms-Messaging.md §8.3 item 15): a direct call (a direct room's call of two), every
  * answered leg a browser's, of two users of this server, neither of whom keeps their calls on the media server, with no
  * recording or captions going on (the media server makes them). A guest, a phone, a third person, either one's Always
  * relay, or moqui_conf__calls__direct_path=false keeps the call on the media server; the pages of a direct call move there when it
@@ -674,7 +674,7 @@ function endSession(session, reason, keepRoom) {
     v5('CallTransfers', 'sessionEnded', { callSessionId: session.callSessionId })
   }
   const duration = seconds(session.answeredDate, now)
-  // who missed it: the room's push of a missed call goes to them (plans/Comms-Messaging.md §7.2 rule 6)
+  // who missed it: the room's push of a missed call goes to them (plans/archive/Comms-Messaging.md §7.2 rule 6)
   const missedBy = rows(USER_LOG, { callSessionId: session.callSessionId, outcomeEnumId: 'CuoMissed' }).map((l) => l.userId).filter((id) => id)
   roomEvent(session, 'ended', { endReason: END_CODES[reason] || null, durationSeconds: duration,
     missedUserIdList: missedBy.length ? missedBy : null })
@@ -1002,7 +1002,7 @@ function start(p) {
     if (known.length !== invitees.length) return refuse('noCallee', 'Choose someone to call')
     // an app's call-target providers may keep the people called to the user's own (the same answer as for no such user)
     if (refusedTargets(invitees).length) return refuse('noCallee', 'Choose someone to call')
-    // one who blocked the caller (plans/Comms-Messaging.md §18.3 phase 11): the same answer as for no such user
+    // one who blocked the caller (plans/archive/Comms-Messaging.md §18.3 phase 11): the same answer as for no such user
     if (withoutBlockers(invitees, me, null).length !== invitees.length) return refuse('noCallee', 'Choose someone to call')
     const room = ec.service.sync().name('org.moqui.chat.ChatServices.create#Room')
       .parameters({ roomTypeEnumId: 'CrtDirect', memberUserIdList: invitees }).call()
@@ -1053,7 +1053,7 @@ function start(p) {
 /** Rings the invitees' tabs, and their devices by Web Push (expiring with the ring). */
 /**
  * userIds less those who blocked the caller: the user fromUserId in chat, or the outside number fromNumber on their
- * Blocked list (plans/Comms-Messaging.md §18.3 phase 11). A failure is logged and everyone rings.
+ * Blocked list (plans/archive/Comms-Messaging.md §18.3 phase 11). A failure is logged and everyone rings.
  */
 function withoutBlockers(userIds, fromUserId, fromNumber) {
   if (!userIds.length || (!fromUserId && !fromNumber)) return userIds
@@ -1079,7 +1079,7 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
   }
   // a native app gets the call too (callSessionId, chatRoomId, fromName, video, expiresAt), to show it as an incoming call:
   // after the commit, so a call that rolls back rings no phone (COM-UI-032), and on do not disturb only from a person on
-  // the user's allowed list or as the same person's (or number's) second call within 3 minutes (plans/Comms-Messaging.md
+  // the user's allowed list or as the same person's (or number's) second call within 3 minutes (plans/archive/Comms-Messaging.md
   // §7.2 rule 4); the desk and soft phones below too. In a transaction of its own: one that fails rings everyone, logged.
   let devices = userIds
   ec.message.pushErrors()
@@ -1365,7 +1365,7 @@ function end(p) {
 }
 
 /**
- * move#Call, "Move to this device" (plans/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
+ * move#Call, "Move to this device" (plans/archive/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
  * tab, takes it to this one. A new browser leg of the same participant joins the call, answered, and names the leg it
  * moves from; that leg (and any other of the user's) leaves only once the new one's media is connected (note#MediaEvent
  * connected, finishMove), so the others hear no gap. An encrypted call is taken only by a browser that can take part, as
@@ -1471,7 +1471,7 @@ function finishMove(callLegId) {
 }
 
 /**
- * hold#OwnLeg, call waiting (plans/Comms-Messaging.md §8.3 item 7): the user puts their own leg in a call on hold to
+ * hold#OwnLeg, call waiting (plans/archive/Comms-Messaging.md §8.3 item 7): the user puts their own leg in a call on hold to
  * answer another, or takes it off (binding the leg again does that too). The leg stays in the call while its page's
  * socket is open, and for half an hour (HELD_KEEP_MS) without one; everyone in the call is told (held, resumed).
  */

@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Call handling (plans/archive/Comms-Framework.md §5.3, §5.5, V3), the component CallHandling.xml serves in the qvue render mode: do
     not disturb, call waiting, the mobile that rings too, Hide my number; the Blocked numbers and Filter spam texts
-    (plans/Comms-Messaging.md §18.3 phase 11); the rules in the order they are read, each with Edit,
+    (plans/archive/Comms-Messaging.md §18.3 phase 11); the rules in the order they are read, each with Edit,
     Off and Remove, and Add a rule (what, for which callers, where to, when); the caller lists with their numbers. -->
 <template><div class="m-call-handling q-pa-sm column q-gutter-md" style="max-width:900px">
     <div class="row items-center">
@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     </div>
     <q-banner v-if="loaded && !phoneActive" dense rounded class="m-tonal">{{t('Phone calls are not available here; these settings apply when calls are enabled.')}}</q-banner>
 
-    <!-- blocked numbers and the spam filter (plans/Comms-Messaging.md §18.3 phase 11) -->
+    <!-- blocked numbers and the spam filter (plans/archive/Comms-Messaging.md §18.3 phase 11) -->
     <q-card flat bordered class="m-call-blocked"><q-card-section class="column q-gutter-sm">
         <div class="text-subtitle1">{{t('Blocked numbers')}}</div>
         <div class="text-caption m-muted">{{t('Their calls are refused, and their texts go to Spam & blocked in Chat without notifying you.')}}</div>

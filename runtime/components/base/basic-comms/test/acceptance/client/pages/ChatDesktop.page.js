@@ -1,5 +1,5 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
-// The desktop gaps of Chat in the bundled shell (ChatDesktop.spec.js; plans/Comms-Messaging.md §3): Shell/Root on a stand-in
+// The desktop gaps of Chat in the bundled shell (ChatDesktop.spec.js; plans/archive/Comms-Messaging.md §3): Shell/Root on a stand-in
 // host and a stand-in server (as ChatDetails.page.js) whose shell data has the comms app with its palette sources and a
 // screen whose title also starts with the letters typed, so the palette opens a room only when the rooms lead. Its
 // shellSearch answers Chat rooms and people as search#PaletteRooms does; its activity answers a mention and a reaction

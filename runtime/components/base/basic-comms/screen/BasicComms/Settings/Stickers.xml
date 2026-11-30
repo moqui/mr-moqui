@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Stickers: the user's own sticker packs (plans/Comms-Messaging.md §18.3 phase 20; org.moqui.chat.ChatStickerServices),
+<!-- Stickers: the user's own sticker packs (plans/archive/Comms-Messaging.md §18.3 phase 20; org.moqui.chat.ChatStickerServices),
     which Chat's sticker picker offers them first: New pack, Add a sticker, Remove, Hide and Delete
     (template/StickerPacks.xml, the same as System, Chat Stickers keeps the server's). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"

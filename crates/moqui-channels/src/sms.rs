@@ -245,7 +245,7 @@ pub enum Refusal {
     Retry,
 }
 
-/// The network a provider's adapter speaks (plans/Comms-Messaging.md §16): SMS and MMS, or business RCS (the brand's
+/// The network a provider's adapter speaks (plans/archive/Comms-Messaging.md §16): SMS and MMS, or business RCS (the brand's
 /// agent, with SMS and MMS from our number as its fallback).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Channel {
@@ -627,7 +627,7 @@ pub trait SmsProvider: Send + Sync + Sized + 'static {
         let _ = (client, config, settings, content_id);
         Ok(())
     }
-    /// The request of the provider's paid number lookup of `number`, for the spam filter (plans/Comms-Messaging.md
+    /// The request of the provider's paid number lookup of `number`, for the spam filter (plans/archive/Comms-Messaging.md
     /// §18.3 phase 11); None, the default, when it has none.
     fn lookup_request(&self, config: &Self::Config, settings: &Settings, number: &str) -> Option<ApiRequest> {
         let _ = (config, settings, number);
@@ -692,7 +692,7 @@ impl<P: SmsProvider> SmsAdapter<P> {
 }
 
 /// Our number and the outside numbers, from a mapping's external room id: a pair's (`ours/theirs`) or a group text's
-/// (`ours/a,b,c`, plans/Comms-Messaging.md §9), at most [`NUMBERS_READ`] of them; a text member's (`ours/theirs#room`,
+/// (`ours/a,b,c`, plans/archive/Comms-Messaging.md §9), at most [`NUMBERS_READ`] of them; a text member's (`ours/theirs#room`,
 /// [`member_of`]) is its pair. None for anything else.
 pub fn numbers_of(external_room_id: &str) -> Option<(String, Vec<String>)> {
     let numbers = external_room_id
@@ -709,7 +709,7 @@ pub fn numbers_of(external_room_id: &str) -> Option<(String, Vec<String>)> {
     (valid(ours) && fits && !theirs.iter().any(|number| number == ours)).then(|| (ours.to_string(), theirs))
 }
 
-/// A text member's mapping (plans/Comms-Messaging.md §18.3 phase 18): our number, theirs and the room, from its external
+/// A text member's mapping (plans/archive/Comms-Messaging.md §18.3 phase 18): our number, theirs and the room, from its external
 /// room id `ours/theirs#chatRoomId`. None for any other mapping.
 pub fn member_of(external_room_id: &str) -> Option<(String, String, String)> {
     let (numbers, room) = external_room_id.split_once('#')?;
@@ -1017,7 +1017,7 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
             idempotent: false,
             sends_per_minute: self.settings(bridge).sends_per_minute,
             // SMS: not even Transport, a text crosses the phone network in the clear, whatever TLS reaches the provider
-            // (plans/Comms-Messaging.md §6.3); business RCS is encrypted in transit only, never end to end (§16.1)
+            // (plans/archive/Comms-Messaging.md §6.3); business RCS is encrypted in transit only, never end to end (§16.1)
             encryption: match self.provider.channel() {
                 Channel::Sms => Encryption::None,
                 Channel::Rcs => Encryption::Transport,
@@ -1070,7 +1070,7 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
         // the day's counts this send holds (check#SmsSend reserve, one a recipient), let go when it does not reach the
         // provider
         let mut reserved: Vec<BTreeMap<String, Value>> = Vec::new();
-        // a room's text member (plans/Comms-Messaging.md §18.3 phase 18): the room sends, whoever wrote, checked in room
+        // a room's text member (plans/archive/Comms-Messaging.md §18.3 phase 18): the room sends, whoever wrote, checked in room
         // mode (the number carries room texts, the pair, the room's and all users' day), and the text names its sender
         let member = in_room && member_of(&request.external_room_id).is_some();
         let shaped;
@@ -1510,7 +1510,7 @@ impl<P: SmsProvider> SmsAdapter<P> {
         }
     }
 
-    /// Where a text an RCS bridge took goes (plans/Comms-Messaging.md §16 step 11): here, unless its number of ours is
+    /// Where a text an RCS bridge took goes (plans/archive/Comms-Messaging.md §16 step 11): here, unless its number of ours is
     /// on another bridge. Then to that bridge only when it is an enabled SMS bridge of the same provider and account
     /// (the payload's, the RCS bridge's and the SMS bridge's account the same), and only inside this bridge's verified
     /// webhook (its mark); else it is left, before anything is kept, and logged.

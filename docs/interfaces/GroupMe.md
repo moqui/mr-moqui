@@ -14,7 +14,7 @@ A GroupMe bridge brings one person's GroupMe account into Chat:
 GroupMe has no end-to-end encryption, and the bridge reads every message to pass it on. The room's label says so: "Not
 end-to-end encrypted. GroupMe has no end-to-end encryption, and the bridge reads messages to pass them on."
 
-The design is [plans/Comms-Messaging.md](../../plans/Comms-Messaging.md) §13.3 and §18.3 phase 14.
+The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messaging.md) §13.3 and §18.3 phase 14.
 
 - **Rust:** `crates/moqui-channels/src/groupme/` (adapter `groupme`): `mod.rs` (the settings, sends, file fetches),
   `api.rs` (the API, the image service and the push server), `push.rs` (the node's coordinator, the leases and the

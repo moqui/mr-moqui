@@ -1,4 +1,4 @@
-// Disappearing messages (plans/Comms-Messaging.md §18.3 phase 16; ChatExpiry.js, ChatExpiryServices): a room's timer, who
+// Disappearing messages (plans/archive/Comms-Messaging.md §18.3 phase 16; ChatExpiry.js, ChatExpiryServices): a room's timer, who
 // sets it and where it is refused (a bridged and a record room, a bridge onto a room with one); a message's expireDate and
 // its edit's and reaction's; and expire#DueMessages, called directly with a clock past the time: the message goes with its
 // mentions, activity, links, the preview cache row no other message links, its thread root's count, the room's last

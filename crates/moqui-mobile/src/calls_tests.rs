@@ -436,7 +436,7 @@ fn the_last_sign_out_forgets_the_fcm_token_and_the_next_sign_ins_token_registers
     assert_eq!(record.registered.get(A).map(String::as_str), Some("9"));
 }
 
-/// plans/Comms-Messaging.md §7.4: each account registers with its own keys, new keys or a UnifiedPush endpoint register
+/// plans/archive/Comms-Messaging.md §7.4: each account registers with its own keys, new keys or a UnifiedPush endpoint register
 /// that account again, and an account not yet registered is one to try again.
 #[test]
 fn each_account_registers_with_its_own_keys_and_endpoint() {
@@ -548,7 +548,7 @@ fn a_room_link_names_a_real_account_and_opens_only_when_this_app_signed_it() {
     assert_eq!(account_id("a/b"), None);
 }
 
-/// plans/Comms-Messaging.md §8.3 items 4, 5 and 7: what the native call tells the call screen, as a script that calls
+/// plans/archive/Comms-Messaging.md §8.3 items 4, 5 and 7: what the native call tells the call screen, as a script that calls
 /// the page's own function only when it has it; a value of the wrong shape tells nothing.
 #[test]
 fn the_native_call_tells_the_page_its_audio_picture_in_picture_and_hold() {

@@ -266,7 +266,7 @@
     };
     const windowSeen = () => !document.hidden;
     // the room the shell shows now (none: no room): its pushes show no notification while the app is in front, and a
-    // room shown clears its notification (plans/Comms-Messaging.md §7.5); with the load's nonce (SEC-CLI-97), and the
+    // room shown clears its notification (plans/archive/Comms-Messaging.md §7.5); with the load's nonce (SEC-CLI-97), and the
     // host forgets the room as the shell's page goes
     const roomShown = (room) => shellAsk("chat_room_shown", { room: room ? String(room) : null }).catch(() => null);
 
@@ -400,7 +400,7 @@
         // the media relay (src/media.rs): the URL a media element of this page plays for a stream on one of the media
         // hosts the account's server publishes, so the app asks the host for bounded ranges (full speed) for it
         const mediaRelay = (url) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || ""));
-        // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/Comms-Messaging.md §7.2 rule 7)
+        // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/archive/Comms-Messaging.md §7.2 rule 7)
         window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
@@ -440,7 +440,7 @@
     }
     window.moquiDesktop = Object.freeze({
         socket, drafts, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
-        // a room read here: its notification goes (plans/Comms-Messaging.md §7.5)
+        // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5)
         notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
         // the account view's notification check (§7.6): the phone's state, a fix of one item, a test through the server;
         // with the load's nonce (SEC-CLI-97)
@@ -490,13 +490,13 @@
         // whether the call screen answers this call by itself: once, for the call the user answered on the phone
         takeAnswer: (callSessionId) => shellAsk("call_take_answer", { callSessionId: String(callSessionId || "") })
             .then((taken) => taken === true, () => false),
-        // the call's audio through Telecom (plans/Comms-Messaging.md §8.3 item 5): {route, routes}, and the speaker
+        // the call's audio through Telecom (plans/archive/Comms-Messaging.md §8.3 item 5): {route, routes}, and the speaker
         // button's choice of a route (earpiece, speaker, wired, bluetooth); changes come by moqui.call.setHostAudio
         callAudio: () => shellAsk("call_audio").catch(() => ({ route: null, routes: [] })),
         callAudioRoute: (route) => shellAsk("call_audio_route", { route: String(route || "") }).catch(() => false),
-        // screen security (Android's FLAG_SECURE) for a reason, while a view-once photo is open (plans/Comms-Messaging.md §18.3
+        // screen security (Android's FLAG_SECURE) for a reason, while a view-once photo is open (plans/archive/Comms-Messaging.md §18.3
         // phase 16): whether it is on now
-        // the phone's calendar app on a new event (plans/Comms-Messaging.md §18.3 phase 19): whether one opened
+        // the phone's calendar app on a new event (plans/archive/Comms-Messaging.md §18.3 phase 19): whether one opened
         calendarInsert: (entry) => shellAsk("calendar_insert", { entry: entry || {} }).then((opened) => opened === true, () => false),
         // the native screen share (plans/archive/MM-Spike.md): the system's consent and the capture (start), the screen leg's
         // offer, the media server's answer and later offers relayed by the page on its own socket, its state, and its end
@@ -510,7 +510,7 @@
         screenStop: () => shellAsk("screen_stop"),
         screenStatus: () => shellAsk("screen_status").then((json) => JSON.parse(json)),
         secureScreen: (reason, on) => shellAsk("secure_screen", { reason: String(reason || ""), on: on === true }).then((held) => held === true, () => false),
-        // the phone's dialer through the app (plans/Comms-Messaging.md §9.1): whether this account has a number to call
+        // the phone's dialer through the app (plans/archive/Comms-Messaging.md §9.1): whether this account has a number to call
         // from (the calling account is registered while one here has); a number waiting for the user's pick of the
         // account that calls it ({number, accounts: [{id, label}]}, or null), and the pick
         dialAccount: (canCall) => shellAsk("call_dial_account", { canCall: canCall === true })

@@ -554,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="lookup" noun="BridgeNumber" type="rust" location="moqui_core::service::chat_bridge::lookup_bridge_number"
             allow-remote="false" transaction="ignore">
-        <description>Internal (SmsSpamServices judge#SmsText, plans/Comms-Messaging.md §18.3 phase 11): what the provider of
+        <description>Internal (SmsSpamServices judge#SmsText, plans/archive/Comms-Messaging.md §18.3 phase 11): what the provider of
             bridge chatBridgeId knows of phoneNumber, through its adapter's number lookup (Twilio Lookup v2's line type; a
             paid request, asked only when the spam filter's lookup is on): lineType (the provider's name: mobile, landline,
             nonFixedVoip, ...), carrierName, callerName; or reasonCode notSupported (no adapter, or one with no lookup) or
@@ -852,7 +852,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="note" noun="DeliveryPath" allow-remote="false" transaction="force-new">
-        <description>Internal (an RCS bridge's adapter, plans/Comms-Messaging.md §16): the way a sent message went, path rcs,
+        <description>Internal (an RCS bridge's adapter, plans/archive/Comms-Messaging.md §16): the way a sent message went, path rcs,
             sms or mms, or fallback (SMS or MMS, which the report does not say: mms when the message has files), kept as
             its delivery's deliveryPath. The delivery is chatBridgeDeliveryId (a send known to go as RCS), else the one of
             remoteEventId on chatBridgeId (a report). A fallback never goes back to RCS: once sms or mms, an rcs changes
@@ -895,7 +895,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="note" noun="DeliveryContent" allow-remote="false" transaction="force-new">
-        <description>Internal (an adapter, plans/Comms-Messaging.md §18.3 phase 13): providerContentId, a content the adapter
+        <description>Internal (an adapter, plans/archive/Comms-Messaging.md §18.3 phase 13): providerContentId, a content the adapter
             made at its network for the send of delivery chatBridgeDeliveryId (a Twilio Content resource of a rich message),
             kept on the delivery before the send, so its final receipt or the daily sweep (clean#ProviderContent) deletes
             it; or deletedContentId, cleared from the delivery of remoteEventId (or chatBridgeDeliveryId) once deleted.
@@ -937,7 +937,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="BridgeTyping" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_typing"
             allow-remote="false" transaction="ignore">
-        <description>Internal (ChatServices.signal#Typing, asynchronously; plans/Comms-Messaging.md §18.3 phase 13): show the
+        <description>Internal (ChatServices.signal#Typing, asynchronously; plans/archive/Comms-Messaging.md §18.3 phase 13): show the
             other side of each outbound bridge of room chatRoomId that a user of ours is typing, where the network has a
             typing indicator (business RCS: ChatBridgeAdapter::typing). At most once in 15 seconds for a room on this node;
             nothing is kept or retried, and a bridge whose indicator fails is logged. nowMillis is a test's clock. Out:
@@ -1117,7 +1117,7 @@ along with this software (see the LICENSE.md file). If not, see
             webhookPublicKey, its webhookToleranceSeconds as webhookToleranceSeconds), inboundToken (its hash is kept; empty keeps the
             old), sendsPerMinute, disabled (Y stops its deliveries and input; N lets the worker start it). The worker is woken.
             The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...), and an RCS bridge has one number,
-            its home number (fallbackFrom or smsSender), never the system's (plans/Comms-Messaging.md §16).
+            its home number (fallbackFrom or smsSender), never the system's (plans/archive/Comms-Messaging.md §16).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
             holds is refused (EdgeClaims.secas.xml, plans/archive/Edge-Node.md §10).</description>
         <in-parameters>
@@ -1173,7 +1173,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('An RCS bridge\'s adapter is rcs-twilio or rcs-sinch')); return }
             if (row.typeEnumId === 'CbtSms' && adapter && !/^sms(-|$)/.test(adapter)) {
                 ec.message.addError(ec.l10n.localize('An SMS bridge\'s adapter is sms, sms-twilio or sms-sinch')); return }
-            // a GroupMe bridge (plans/Comms-Messaging.md §18.3 phase 14): one person's account, its token and owner; one a user
+            // a GroupMe bridge (plans/archive/Comms-Messaging.md §18.3 phase 14): one person's account, its token and owner; one a user
             if (row.typeEnumId === 'CbtGroupMe') {
                 const check = ec.service.sync().name('org.moqui.chat.GroupMeServices.check#Bridge').parameters({chatBridgeId: created ? null : row.chatBridgeId,
                     adapterName: adapter, configJson: row.configJson}).disableAuthz().call() || {}
@@ -1181,7 +1181,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
             }
-            // an RCS bridge (plans/Comms-Messaging.md §16, phase 10): one number, its home number, never the system's
+            // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10): one number, its home number, never the system's
             if (row.typeEnumId === 'CbtRcs' && !created) {
                 const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())
                         .map((number) => number.phoneNumber)
@@ -1239,7 +1239,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!room) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             if (room.roomTypeEnumId === 'CrtDirect') { ec.message.addError(ec.l10n.localize('A direct conversation is not bridged')); return }
             if (room.encrypted === 'Y') { reasonCode = 'encryptedRoom'; ec.message.addError(ec.l10n.localize('An encrypted room is not bridged: the server has no text to send')); return }
-            // disappearing messages cannot be deleted on another network (plans/Comms-Messaging.md §18.3 phase 16)
+            // disappearing messages cannot be deleted on another network (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if ((reasonCode = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('checkBridge', {chatRoomId: chatRoomId}).reasonCode || null)) return
             if (!ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).disableAuthz().one()) { ec.message.addError(`Chat bridge ${chatBridgeId} not found`); return }
             ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).forUpdate(true).disableAuthz().one()

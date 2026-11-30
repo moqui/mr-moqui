@@ -15,7 +15,7 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
 /**
- * The push token's registration, tried again until each account's server answers (plans/Comms-Messaging.md §7.4,
+ * The push token's registration, tried again until each account's server answers (plans/archive/Comms-Messaging.md §7.4,
  * Token): at every start and every new token ([Push]), with the network, backing off from 30 seconds
  * (`Native.registerPending`, src/native.rs register_pending).
  */

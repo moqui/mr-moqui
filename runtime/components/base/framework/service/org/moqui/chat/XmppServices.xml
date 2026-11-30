@@ -306,7 +306,7 @@ along with this software (see the LICENSE.md file). If not, see
             // a sender the user blocked in chat (ChatBlocks.js) is left out, as in get#Timeline
             const hidden = Array.from(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedBy', {userId: ec.user.userId}).userIdList || [])
             const base = () => {
-                // a disappearing message is in no XMPP history, a room's timer on or off (plans/Comms-Messaging.md §18.3 phase 16)
+                // a disappearing message is in no XMPP history, a room's timer on or off (plans/archive/Comms-Messaging.md §18.3 phase 16)
                 let find = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', rooms).condition('eventTypeEnumId', 'CetMessage')
                         .condition('redactedDate', null).condition('expireDate', null).disableAuthz()
                 if (hidden.length) find = find.condition(ec.entity.conditionFactory.makeCondition([ec.entity.conditionFactory.makeCondition('senderUserId', 'is-null', null),
@@ -826,7 +826,7 @@ along with this software (see the LICENSE.md file). If not, see
             const base = String(System.getProperty('xmpp_resolved_upload_url') || '').replace(/\/+$/, '')
             // the secret never reaches the script: System.secretCodeHash keys the digest with it (SEC-SCR-03)
             if (!base || !ec.factory.isConfValueSet('xmpp-server/upload@secret')) return
-            // a view-once photo has no URL: it opens only in MR Moqui (plans/Comms-Messaging.md §18.3 phase 16)
+            // a view-once photo has no URL: it opens only in MR Moqui (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: chatRoomId, eventSeq: eventSeq}).viewOnce) return
             const files = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
                     .orderBy('chatAttachmentId').disableAuthz().list())

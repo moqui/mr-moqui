@@ -19,8 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     the browsers send their keys to); the terminal does not answer one, as it cannot encrypt media. Live captions (W6): whether
     they are on, who turned them on and who transcribes them (CallCaptionServices get#CaptionState), with Turn on and Turn
     off for a person in the call; the lines themselves are the browser's, as they come with the call's media. The
-    network (plans/Comms-Messaging.md phase 5): the quality icon, Reconnecting and the media path (direct or through the
-    server) are the browser's, from its media, so the terminal shows none of them. The call's flow (plans/Comms-Messaging.md
+    network (plans/archive/Comms-Messaging.md phase 5): the quality icon, Reconnecting and the media path (direct or through the
+    server) are the browser's, from its media, so the terminal shows none of them. The call's flow (plans/archive/Comms-Messaging.md
     phase 4): a person on hold (call waiting) shows as On hold; voice to video, picture-in-picture, Move to this device,
     hold and answer and decline with a message are the browser's, as each needs the call's media or (for a message to an
     encrypted room) its encryption, so the terminal has none of them: its Answer, Decline and Leave stay. -->

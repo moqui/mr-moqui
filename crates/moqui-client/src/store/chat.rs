@@ -22,7 +22,7 @@
 //! There is no event type column: an edit, a reaction or a redaction the server pushes is folded by the caller into
 //! the JSON of the event it changes (as `get#Timeline` gives it), and that event written again.
 //!
-//! An event that disappears (plans/Comms-Messaging.md phase 16) has its `expireDate` in `expire_ms`, which every write
+//! An event that disappears (plans/archive/Comms-Messaging.md phase 16) has its `expireDate` in `expire_ms`, which every write
 //! takes from its JSON. It is removed when that time comes ([`Store::expire_chat_events`]) or when the server says it
 //! went ([`Store::expire_room_events`], for its push and its changes feed's marker), with the reply count of its
 //! thread's root and the room's last message set back. The ranges stay as they are: a hole in a stretch held whole is

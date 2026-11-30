@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The GroupMe adapter, `groupme` (plans/Comms-Messaging.md §18.3 phase 14, docs/interfaces/GroupMe.md): one person's
+//! The GroupMe adapter, `groupme` (plans/archive/Comms-Messaging.md §18.3 phase 14, docs/interfaces/GroupMe.md): one person's
 //! GroupMe account, on GroupMe's public API v3 with their access token, as a bridge of type `CbtGroupMe`. Not yet
 //! tested with GroupMe: it is built against a fake GroupMe (`groupme/tests.rs`).
 //!

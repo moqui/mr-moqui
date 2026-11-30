@@ -1,7 +1,15 @@
 # Comms Messaging Plan
 
+> Archived 2026-11-29: phases 0 to 22 are built (§18.3, 2026-11-16 to 18); the header, the parts table and §17 below
+> predate phases 10 to 22 and say "designed" for what was then built. The phases' follow-ups, the SIM texts, the
+> default phone app, the Android contacts sync and the Signal and iMessage adapters are in
+> [Comms-Messaging2](../Comms-Messaging2.md); the checks on a real phone (§18.4) and with live providers in
+> [Testing-Needed](../Testing-Needed.md#comms-on-a-phone); history imports, encrypted polls and events, GIF search,
+> personal RCS and what the phases left out in [Future-Plans](../Future-Plans.md#comms). §1 is the state of
+> 2026-11-16, its file lines with it. Guide [Comms](../../docs/tools/Comms.md).
+
 Plan, 2026-11-16; revised the same day against the source and the
-[BasicComms UI review](ui-review-basic-comms.md) (findings `COM-UI-…`). One plan for the Comms chat as a messaging
+[BasicComms UI review](../ui-review-basic-comms.md) (findings `COM-UI-…`). One plan for the Comms chat as a messaging
 app, for one app for all messaging, and for RCS. Phases 0 to 9 are built (2026-11-17), each reviewed by a separate
 agent and fixed; what waits for real phones is in §18.4, and the user's own steps (the port, 10DLC) in §9. Phase 10 and
 later (§18.3) need a design first. The build order is in §18.
@@ -56,10 +64,10 @@ Parts:
 | Desktop layout | Sidebar with filters (All, Unread, Mentions, Direct, Rooms, Records, Archived), Pinned and Recent groups, unread and mention counts, presence and status, hover toolbar, Up arrow edits. Mod+K is the shell palette, with a `#` Rooms source (web only; the desktop and mobile shell has no palette) |
 | Phone layout (PR #203, phase 1) | The room list fills the home; a Start chat button opens a full-screen picker of people (with several, a name makes a private room) and phone numbers; bubbles with own messages on the right; a one-row composer whose Attach offers the camera, the gallery or a file; a long press (450 ms) or right-click opens the message actions as a sheet; a swipe right on a bubble replies; swipe right pins and swipe left archives a room; a long press on a room opens pin, mute, mark read and archive; Back (`moqui.back`) closes a menu or sheet, then a pane or thread, then the room |
 | Archive | Per member (`archivedEventSeq`) and per room by an owner (`archivedDate`, read-only) |
-| Encrypted chat | Megolm rooms, cross-signing, emoji and QR verification, key backup ([Chat-Keys](../docs/interfaces/Chat-Keys.md)). Opt-in for direct and private rooms when the room is made; never turned on or off later. An encrypted direct room is a separate room from the plain one with the same person. The shell page owns the crypto device, on the desktop and on Android ([Desktop-Client](../docs/ui/Desktop-Client.md#chat-crypto)); on Android its passphrase is sealed by the Android Keystore |
-| Calls | WebRTC with an SFU; SFrame E2EE with `requireE2ee` or the room's `callE2eeRequired`, set at the start and never lowered ([WebRTC](../docs/interfaces/WebRTC.md)). One call button in the room header; it always starts with video |
-| Phone number | SMS and MMS through a provider: Telnyx, Twilio or Sinch ([SMS](../docs/interfaces/SMS.md)); SIP trunks, `place#PhoneCall`, the Dialer, voicemail ([SIP](../docs/interfaces/SIP.md)). One room per outside number holds its texts, calls and voicemail |
-| Mobile push | The server sends FCM data messages of kind `ring`, `ringEnded` and `notification` (every persisted notification). The app shows only the ring (`PushService.kt`, `CallManager.kt`); a `notification` is dropped ([Mobile-Client](../docs/ui/Mobile-Client.md)) |
+| Encrypted chat | Megolm rooms, cross-signing, emoji and QR verification, key backup ([Chat-Keys](../../docs/interfaces/Chat-Keys.md)). Opt-in for direct and private rooms when the room is made; never turned on or off later. An encrypted direct room is a separate room from the plain one with the same person. The shell page owns the crypto device, on the desktop and on Android ([Desktop-Client](../../docs/ui/Desktop-Client.md#chat-crypto)); on Android its passphrase is sealed by the Android Keystore |
+| Calls | WebRTC with an SFU; SFrame E2EE with `requireE2ee` or the room's `callE2eeRequired`, set at the start and never lowered ([WebRTC](../../docs/interfaces/WebRTC.md)). One call button in the room header; it always starts with video |
+| Phone number | SMS and MMS through a provider: Telnyx, Twilio or Sinch ([SMS](../../docs/interfaces/SMS.md)); SIP trunks, `place#PhoneCall`, the Dialer, voicemail ([SIP](../../docs/interfaces/SIP.md)). One room per outside number holds its texts, calls and voicemail |
+| Mobile push | The server sends FCM data messages of kind `ring`, `ringEnded` and `notification` (every persisted notification). The app shows only the ring (`PushService.kt`, `CallManager.kt`); a `notification` is dropped ([Mobile-Client](../../docs/ui/Mobile-Client.md)) |
 | Mobile shell | Bundled `Root.qvue`. Home is `Panel/ChatPanel.qvue` at full size with the `home` prop; the shell header hides while a room is open. A room opens `Chat.qvue`'s `chat-room` in `compact` mode with bubbles |
 | Mail | The Comms Inbox: accounts and identities, folders and labels, threads, To, Cc and Bcc, reply, reply all (with Reply-To) and forward with a copy of the attachments, drafts, undo send, uploads that resume, Save to Files and Attach from Files, saved searches, snooze, Spam and Trash, block and unsubscribe, invitations, text blocks (private or shared with a group), ordered rules with stop, automatic replies with a time window, shared mailboxes with read, send and manage rights, removal of an account with its mail kept, `.eml` and print output. This plan must keep all of it working (COM-UI-019, 022, 024, 029) |
 
@@ -485,13 +493,13 @@ shows the room and sender only. Designed 2026-11-17 as phase 12 (§18.3), with t
 - **Search.** Built in phase 0 (COM-UI-011): the search pane of an encrypted room says so before a query, its field
   disabled. Later, search in memory over the messages the device has decrypted; nothing decrypted is written to disk
   for search. The offline store is plain SQLite and relies on the OS disk encryption
-  ([Desktop-Client](../docs/ui/Desktop-Client.md)).
+  ([Desktop-Client](../../docs/ui/Desktop-Client.md)).
 - **Message text in a phone notification.** Built (phase 2, §7.4): the room and the sender only. The crypto store is
   the WebView's, with one owner, so native code cannot decrypt a push. No hidden WebView and no crypto store in Rust is
   planned for it; revisit only if daily use asks for it.
 - **Android.** The crypto device runs in the Android WebView (the shell page, as on the desktop), its store passphrase
   sealed by the Android Keystore. The check on a real phone is in §18.4 (phase 12), with
-  [Exit checks, MD6](Mobile-Desktop-Exit-Checks.md#md6-the-android-app).
+  [Exit checks, MD6](../Mobile-Desktop-Exit-Checks.md#md6-the-android-app).
 
 **Labels done when:** each state in §6.2 shows on a phone and on a desktop, and the SMS room shows the SMS banner
 (acceptance client spec `ChatLabels`; the call states on the call screen come with phase 4). A regression spec covers rule 4: a call in an encrypted room is encrypted, a phone and a
@@ -514,7 +522,7 @@ too (2026-11-17).
 | Chat socket | Each event goes to members' open pages (`chatRoom:<id>`). Nothing when the app is closed |
 | Mentions | Since phase 2: the framework seeds the `ChatMention` topic (`ChatSetupData.xml`), so `notify#Mention` stores every mention in the list. It is not pushed by `send#WebPush`; the chat push worker pushes it with its message (no double push) |
 | Activity | Since phase 2: `ChatUserActivity` (mention, reply, thread reply, reaction), written by `send#Message`, `edit#Message` and `react#Message` in the message's transaction, removed by a redaction, a reaction taken back and the retention. The feed service (`find#ChatActivity`) is phase 7 |
-| Direct and room messages | Since phase 2: pushed by the chat push worker (`service/chat_push.rs`, `ChatPushServices.xml`): `append#Event` writes a `ChatPushJob` in the transaction; after the commit the worker applies rules 1, 3 and 4 and writes a `PushOutbox` row per device, merged per device and room with a count; a missed call and a voicemail push as messages in their room (rule 6) ([Qvt-Client, Chat push](../docs/ui/Qvt-Client.md#install-and-web-push)) |
+| Direct and room messages | Since phase 2: pushed by the chat push worker (`service/chat_push.rs`, `ChatPushServices.xml`): `append#Event` writes a `ChatPushJob` in the transaction; after the commit the worker applies rules 1, 3 and 4 and writes a `PushOutbox` row per device, merged per device and room with a count; a missed call and a voicemail push as messages in their room (rule 6) ([Qvt-Client, Chat push](../../docs/ui/Qvt-Client.md#install-and-web-push)) |
 | Web Push | Title, link, topic and tag, encrypted to the browser (RFC 8291). Never the body, but Mantle's `ChatMention` title holds up to 120 characters of the message for a user with previews on (since phase 2 that topic is not pushed by `send#WebPush`). Disabled after 404, 410 or 5 failures in a row. A chat push to a browser is the encrypted chat payload, with TTL, `Urgency` and a `Topic` per room, and retries |
 | FCM | Data messages of kind `ring`, `ringEnded` and `notification`, and since phase 2 `chat` and `clear`. Since phase 2 a device gives its push keys at `register#PushDevice` and a `notification` or chat push carries only `{kind, pushId, enc}` (encrypted, COM-UI-031); a device with no keys gets no text. `send#WebPush` tries three times in the request; the chat outbox retries 429 and 5xx with backoff, jitter and `Retry-After`, at most an hour a wait, 12 tries or the 4-week TTL, and deletes a registration FCM says is gone. Since 2e a ring to a keyed device is sealed too, and the app opens `enc` in Rust (`Native.openPush`) and shows a chat push, a `clear` and a test in Kotlin with no WebView (`ChatNotifications.kt`), then acknowledges it. The registration is tied to the device key |
 | UnifiedPush | Since phase 2: `register#PushDevice` with `provider=unifiedpush` keeps a distributor's endpoint (`PushUnified`, keys required); the worker and `send#WebPush` post the same encrypted payload to it as Web Push. The Android app registers an endpoint per account with its distributor (`org.unifiedpush.android:connector`) and opens its messages with that account's own keys |
@@ -640,14 +648,14 @@ and they keep going when the network gets bad or changes.
 
 | Part | What exists |
 |---|---|
-| Media server | `crates/moqui-rtc` on str0m: ICE-lite, DTLS-SRTP, three simulcast layers, TWCC bandwidth estimate, audio before video, audio only below a floor ([WebRTC](../docs/interfaces/WebRTC.md)) |
+| Media server | `crates/moqui-rtc` on str0m: ICE-lite, DTLS-SRTP, three simulcast layers, TWCC bandwidth estimate, audio before video, audio only below a floor ([WebRTC](../../docs/interfaces/WebRTC.md)) |
 | Codecs | Opus with in-band FEC; RED is off (`enable_opus(true, false)`, `sfu/mod.rs:542`) and DTX is not set. VP8 with RTX by str0m's default. Phase 5: RED on, DTX asked by the page (§8.3 item 8) |
 | E2EE | SFrame, per room or per call link, set at the start and never lowered |
 | Start from a chat | The room header and the compact menu offer Voice call and Video call. A direct call invites the other person. A group call invites eligible members on this server, subject to their call and notification settings (§8.3 item 1). |
-| Ring on Android | FCM high-priority `ring` to `CallManager`; self-managed Android Telecom call (`CallConnectionService`), incoming only; CallStyle notification; full-screen ring over the lock screen; Decline with no WebView ([Mobile-Client](../docs/ui/Mobile-Client.md)). This is MT2 of [Mobile-Desktop](Mobile-Desktop.md), built |
+| Ring on Android | FCM high-priority `ring` to `CallManager`; self-managed Android Telecom call (`CallConnectionService`), incoming only; CallStyle notification; full-screen ring over the lock screen; Decline with no WebView ([Mobile-Client](../../docs/ui/Mobile-Client.md)). This is MT2 of [Mobile-Desktop](../Mobile-Desktop.md), built |
 | Media on Android | The WebView's WebRTC (`WebrootCall.js`). A native audio client is a later item (Mobile-Desktop, MT3's record) |
 | Reconnect | A closed socket keeps its leg for 30 s (`RECONNECT_GRACE_MS`, `Calls.js:45`). When the connection fails the page joins again (`WebrootCall.js:613`); it does not restart ICE. The media server takes a leg's new offer. Phase 5: 60 s, and an ICE restart before a join (§8.3 items 10, 11) |
-| TURN | Embedded TURN server over UDP, TCP, TLS, and TLS on 443 ([TURN](../docs/interfaces/TURN.md)). Built; not checked live |
+| TURN | Embedded TURN server over UDP, TCP, TLS, and TLS on 443 ([TURN](../../docs/interfaces/TURN.md)). Built; not checked live |
 | Not checked on a real phone | Bluetooth and speaker routing, two-way audio, encrypted calls on the phone's WebView |
 
 ### 8.2 What "seamless" means
@@ -682,7 +690,7 @@ and they keep going when the network gets bad or changes.
    The other side hears no gap.
 7. Call waiting and decline with a quick text.
 
-Status of items 1 to 7 (phase 4, web part; [WebRTC, The call's flow](../docs/interfaces/WebRTC.md#the-calls-flow)):
+Status of items 1 to 7 (phase 4, web part; [WebRTC, The call's flow](../../docs/interfaces/WebRTC.md#the-calls-flow)):
 
 | # | Status |
 |---|---|
@@ -690,7 +698,7 @@ Status of items 1 to 7 (phase 4, web part; [WebRTC, The call's flow](../docs/int
 | 2 | Built on the web: `m-call-compact`, full screen at a phone's width (big avatar for voice, the video and self view for video, mute, speaker where the browser chooses its output, video, flip, add people, hang up), and the same in the desktop's side panel (`state.panel`); the header shows the call's label from `e2eeLabel`. The Android app's native call screen is later |
 | 3 | Built: `addVideo` and `dropVideo` on the same connection (renegotiation, SFrame on the new sender); the other side gets a prompt |
 | 4 | Built on the desktop web: a Document Picture-in-Picture window (Chrome and Edge, and their automatic one), else the floating LiveCall window. On Android a video call on its call screen goes to picture-in-picture when the user leaves the app (by itself on Android 12+), the screen then showing only the video (phase 4, Android part) |
-| 5 | Built on Android (phase 4): every call in Telecom (a joined one placed as outgoing), its audio through `CallEndpoint` (14+) or the `CallAudioState` routes: the earpiece for voice, the speaker for video, a headset at once, the call screen's audio button choosing; the proximity wake lock for a voice call on the earpiece; the foreground service's microphone and camera types ([Mobile-Client, During a call](../docs/ui/Mobile-Client.md#during-a-call-phase-4)). Not checked on a real phone yet (§18.4) |
+| 5 | Built on Android (phase 4): every call in Telecom (a joined one placed as outgoing), its audio through `CallEndpoint` (14+) or the `CallAudioState` routes: the earpiece for voice, the speaker for video, a headset at once, the call screen's audio button choosing; the proximity wake lock for a voice call on the earpiece; the foreground service's microphone and camera types ([Mobile-Client, During a call](../../docs/ui/Mobile-Client.md#during-a-call-phase-4)). Not checked on a real phone yet (§18.4) |
 | 6 | Built: `move#Call`, a new leg that closes the user's others once its media connected (`note#MediaEvent`); the other side's connection goes on (acceptance `CallFlow`). On the direct path the move first goes to the media server, a short gap. To and from the Android app (phase 4): the page's move, a moved-in call placed in Telecom and a moved-away one ended there |
 | 7 | Built: Hold and answer (`hold#OwnLeg`), End and answer, Swap or Resume, Decline with a message (ready texts or one's own, to the caller's direct room; sealed in an encrypted room). On Android (phase 4): the page's hold is Telecom's hold and Telecom's hold reaches the page; a second ring rings through Telecom, and its Answer on the phone holds the call the page is in first |
 
@@ -716,7 +724,7 @@ Status of items 1 to 7 (phase 4, web part; [WebRTC, The call's flow](../docs/int
     - When a third person joins, the call moves to the media server.
     - SFrame stays on in an encrypted call on either path, so a move keeps the call's keys and its label.
     - Built in phase 5, after the §8.4 tests. The browser suite of §8.4 runs each profile on both paths.
-    - Status: built in phase 5 ([WebRTC, The direct path](../docs/interfaces/WebRTC.md#the-direct-path)). The call's view
+    - Status: built in phase 5 ([WebRTC, The direct path](../../docs/interfaces/WebRTC.md#the-direct-path)). The call's view
       says `direct`; the pages signal through the call's media node (`peer` frames), with STUN from the call's TURN
       servers, and move to the media server when they do not connect in 8 s, or a third person, a recording, captions
       or a screen share comes. "Always relay my calls" is in Settings, Calls (`CALL_ALWAYS_RELAY`). Acceptance
@@ -800,7 +808,7 @@ for a number (§1): texts through the provider's messaging API, calls on standar
 | Item | Today | Work |
 |---|---|---|
 | Port the number | — | A port order with the provider (a portal step by the user, not code). Then add the number in System, Voice: Numbers with the messaging bridge, the trunk and the user's routes |
-| 10DLC | Required for texts from a US local number | The user registers the brand and campaign in the provider's portal ([SMS](../docs/interfaces/SMS.md)) |
+| 10DLC | Required for texts from a US local number | The user registers the brand and campaign in the provider's portal ([SMS](../../docs/interfaces/SMS.md)) |
 | Providers | Telnyx (adapter `sms`), Twilio (`sms-twilio`) and Sinch (`sms-sinch`) built; none tested live with the provider. Sinch has no group texts on its Conversation API; Twilio's group texts use its Conversations API (US/CA) | Others test each provider live first (below) |
 | Checked live | Calls, SMS and MMS are tested with fakes only, for every provider | Test on the real number with the chosen provider: text, MMS, a group text, call in, call out, voicemail. Only the user starts a test that calls or texts a real number |
 | Push for messages | The app shows only the call ring | §7 |
@@ -811,13 +819,13 @@ for a number (§1): texts through the provider's messaging API, calls on standar
 | Phone book | Built (phase 9): the phone's contacts (asked at the first search) and the server's `call-context` | Read Android contacts (asked on first use), on the phone only. Show names on phone rooms. Search contacts in the new-chat picker. On the server, names come from `call-context` where an app gives one (§14.8) |
 
 Status (phase 9, 2026-11-17):
-- **Group texts** ([SMS, Group texts](../docs/interfaces/SMS.md#group-texts)): a group MMS is one room for its set of
+- **Group texts** ([SMS, Group texts](../../docs/interfaces/SMS.md#group-texts)): a group MMS is one room for its set of
   outside numbers (sorted, `<ours>/<a>,<b>,...`), whoever of them writes first; a reply goes out as one group text to
   them all, each number checked and counted as a single text is, each recipient's receipt kept; new group rooms are
   limited a day for one sender and one of our numbers. The most recipients is the bridge's (`Capabilities`, the
   provider's `group_max`): Telnyx 8 (`/v2/messages/group_mms`), Twilio 9 (a Conversation of the room's numbers, at most 10
   participants with ours, US/CA +1 long codes), Sinch none (a group room on a Sinch bridge refuses to send and says why).
-- **Providers** ([SMS](../docs/interfaces/SMS.md)): the SMS adapter is one provider-neutral core
+- **Providers** ([SMS](../../docs/interfaces/SMS.md)): the SMS adapter is one provider-neutral core
   (`crates/moqui-channels/src/sms.rs`, the `SmsProvider` trait: the send rules and limits, refusals, the never-resend
   rule, the webhook's checks, `receive#Sms` and `note#DeliveryReceipt`) with a module per provider in
   `crates/moqui-channels/src/providers/`. Telnyx (adapter `sms`), Twilio (`sms-twilio`: 1:1 texts on the Messages API,
@@ -825,8 +833,8 @@ Status (phase 9, 2026-11-17):
   group texts) are built; none is tested live with the provider, and the user has others test them first. A webhook
   signed with a secret (Twilio, Sinch) is verified on the core node, never on an edge node. Calls stay on SIP through
   the provider's trunk; the voice profiles `VppTwilio` and `VppSinch` are data only, not verified
-  ([SIP](../docs/interfaces/SIP.md)).
-- **The phone's dialer and Contacts** ([Mobile-Client, The phone's dialer and contacts](../docs/ui/Mobile-Client.md#the-phones-dialer-and-contacts)):
+  ([SIP](../../docs/interfaces/SIP.md)).
+- **The phone's dialer and Contacts** ([Mobile-Client, The phone's dialer and contacts](../../docs/ui/Mobile-Client.md#the-phones-dialer-and-contacts)):
   the app registers a managed `tel` calling account while an account signed in on the phone has a number to call
   from. Android lists it under Calling accounts, where only the user turns it on: the app says so in its notification
   check, which opens that screen. A number dialed with it is handed to the app's Dialer and filled in; the user presses
@@ -842,7 +850,7 @@ Status (phase 9, 2026-11-17):
   `androidx.core.telecom` (Core-Telecom) has no managed or call-provider account: its `CallsManager` makes only
   self-managed calls, so the dialer's path cannot be built on it. Moving the self-managed calls to Core-Telecom alone
   would be a rewrite of the calls' Telecom part (`CallConnectionService`, `CallAudio`, the hold), with nothing a user
-  sees. Android deprecates the self-managed `ConnectionService` at API 36 ([Mobile-Desktop](Mobile-Desktop.md)), but it
+  sees. Android deprecates the self-managed `ConnectionService` at API 36 ([Mobile-Desktop](../Mobile-Desktop.md)), but it
   still works there; that move is later work, its own phase, when a target SDK needs it.
 
 ### 9.2 Done when
@@ -907,7 +915,7 @@ Designed 2026-11-17 as phase 22 (§18.3).
 
 ## 12. The protocols MR Moqui keeps
 
-These are built ([Future-Plans, Comms](Future-Plans.md#comms)). The app must keep them working and show them in the one
+These are built ([Future-Plans, Comms](../Future-Plans.md#comms)). The app must keep them working and show them in the one
 inbox.
 
 | Protocol | Who it reaches | E2EE | Notes |
@@ -935,7 +943,7 @@ inbox.
 
 ### 13.2 How bridges plug in
 
-All networks go through the chat bridge layer ([Chat-Bridges](../docs/interfaces/Chat-Bridges.md)): a
+All networks go through the chat bridge layer ([Chat-Bridges](../../docs/interfaces/Chat-Bridges.md)): a
 `ChatBridgeAdapter` (the trait is in `crates/moqui-core/src/service/chat_bridge.rs`; the adapters are in
 `crates/moqui-channels`, which has one today, SMS: a neutral core with a module per provider), one room per outside
 conversation, the bridge chip and the
@@ -1055,7 +1063,7 @@ that adds it. "New" means this plan adds it (§17).
 | Edit and unsend within minutes | Edit, redact | Built |
 | Send later | Scheduled send (§14.2); in an encrypted room by the sender's own device | Designed: phase 15 (§18.3) |
 | Message effects, stickers, GIFs | Sticker packs, local: the server's (an administrator's) and each user's own; PNG, WebP or GIF, animated too; a picker beside the emoji picker; a sticker shows large, and goes to bridges as its picture or as text. GIF search waits for a provider; effects: no | Stickers built: phase 20 (§18.3); GIFs later |
-| Share location, live location | A location message with no map: coordinates or an address, a label, "Open in maps" (`geo:` in the Android app, OpenStreetMap on the web) and Copy; the device's position or a typed place, no geocoding. Bridges get the text with the link; Sinch RCS its location message. Live location is [Location-Sharing](archive/Location-Sharing.md) (LL4 for chat), on the Maps app | Location built: phase 20 (§18.3); live location after Maps |
+| Share location, live location | A location message with no map: coordinates or an address, a label, "Open in maps" (`geo:` in the Android app, OpenStreetMap on the web) and Copy; the device's position or a typed place, no geocoding. Bridges get the text with the link; Sinch RCS its location message. Live location is [Location-Sharing](Location-Sharing.md) (LL4 for chat), on the Maps app | Location built: phase 20 (§18.3); live location after Maps |
 | Check In (tell a contact you arrived) | Later, on live location | Later |
 | FaceTime audio and video, group FaceTime | WebRTC calls | Built; §8 |
 | Handoff of a call between devices | "Move to this device" | §8 |
@@ -1138,7 +1146,7 @@ app's screens and appear in one call log; an emergency number goes to the carrie
 | Feature | Equivalent | Status |
 |---|---|---|
 | Contact list and details | A Contacts screen in the app: name, photo, numbers, emails, and each network the person is on (§11 unified contacts) | New |
-| Contacts synced to the server | The server's CardDAV contact books (Mantle's `ContactDavServices`, [Sync](../docs/interfaces/Sync.md)): personal books read and write, shared books read only | Built on a server with the mr-mantle add-on. The framework alone keeps no contacts: there the Contacts screen shows the phone's own contacts and MR Moqui users only |
+| Contacts synced to the server | The server's CardDAV contact books (Mantle's `ContactDavServices`, [Sync](../../docs/interfaces/Sync.md)): personal books read and write, shared books read only | Built on a server with the mr-mantle add-on. The framework alone keeps no contacts: there the Contacts screen shows the phone's own contacts and MR Moqui users only |
 | Contacts in other Android apps | A built-in Android sync adapter: an Android account "MR Moqui" that syncs the CardDAV books into Android's contact store, both ways. The phone app, the keyboard and the car see them | New |
 | Existing phone contacts | Import once from the phone's other accounts into the personal book, with duplicates merged | New |
 | Caller name and photo | From the synced contacts on the phone, and on the server from the `call-context` provider that an app implements, for SIM, provider and Moqui calls and for texts | New |
@@ -1392,8 +1400,8 @@ These come after phases 0 to 9 of §18, in the order at the end of §18.
 - **Text.** Every new UI text goes through `t()`.
 - **Data model.** New entities and fields need no migration before the first release; a clean load is enough.
 - **Failure tolerance.** A worker that handles independent rows (pushes, devices) logs a failing one and goes on.
-- **Docs.** The phase updates the guides it changes: [Comms](../docs/tools/Comms.md),
-  [Mobile-Client](../docs/ui/Mobile-Client.md), [Desktop-Client](../docs/ui/Desktop-Client.md), the
+- **Docs.** The phase updates the guides it changes: [Comms](../../docs/tools/Comms.md),
+  [Mobile-Client](../../docs/ui/Mobile-Client.md), [Desktop-Client](../../docs/ui/Desktop-Client.md), the
   `docs/interfaces/` page, and the BasicComms README. A new host member goes in the JS reference and
   `moqui-host.d.ts`.
 
@@ -1401,7 +1409,7 @@ These come after phases 0 to 9 of §18, in the order at the end of §18.
 
 #### Phase 0: fixes from the UI review
 
-Done 2026-11-16 in `82affc535` ([review](ui-review-basic-comms.md), COM-R01). Chat defects that the review found,
+Done 2026-11-16 in `82affc535` ([review](../ui-review-basic-comms.md), COM-R01). Chat defects that the review found,
 fixed before new work is built on them. Emoji verification stalled because nothing called `Sas.accept()` on the device
 that did not start the comparison; My devices overflowed because its Quasar `column` wraps.
 
@@ -1453,8 +1461,8 @@ the Settings, Chat list "Calls that ring through" keeps `CHAT_DND_ALLOWED`; Syst
 `screen/System/PushHealth.xml`. The rules are regression tests of `chat_push_tests.rs` on the worker's clock.
 
 The apps are done (2026-11-17): steps 2e to 2h ([Mobile-Client, Chat
-notifications](../docs/ui/Mobile-Client.md#chat-notifications), [Desktop-Client,
-Notifications](../docs/ui/Desktop-Client.md#notifications)). Each account on the phone has a push key pair and auth
+notifications](../../docs/ui/Mobile-Client.md#chat-notifications), [Desktop-Client,
+Notifications](../../docs/ui/Desktop-Client.md#notifications)). Each account on the phone has a push key pair and auth
 secret of its own, sealed by the Keystore (`src/push.rs`), and a push is the account's whose keys open it, so a server
 cannot make one that shows as another account's; Rust opens `enc` and Kotlin shows the chat (`ChatNotifications.kt`);
 a ring to a keyed device is sealed too. UnifiedPush is in the app (`org.unifiedpush.android:connector`, an instance per
@@ -1462,7 +1470,7 @@ account, its messages opened in Rust with the account's same keys, `UnifiedPushS
 the user switches in the check screen). Left: the battery check finds Android's own optimization
 only, not a maker's task killer; a chat push has no sender avatar; UnifiedPush with a real distributor on a phone is
 not tried yet. The desktop's reply notifications, including replies in a thread the user started or wrote in, are
-covered in [the BasicComms P1/P2 dispositions](ui-review-basic-comms.md#com-r02--p1-and-p2-dispositions).
+covered in [the BasicComms P1/P2 dispositions](../ui-review-basic-comms.md#com-r02--p1-and-p2-dispositions).
 
 | Step | Work | Files |
 |---|---|---|
@@ -1483,7 +1491,7 @@ covered in [the BasicComms P1/P2 dispositions](ui-review-basic-comms.md#com-r02-
 
 #### Phase 3: E2EE labels and the call rule
 
-Done 2026-11-17 in `fdd1ab597` ([review](ui-review-basic-comms.md) COM-UI-001, 004, 013).
+Done 2026-11-17 in `fdd1ab597` ([review](../ui-review-basic-comms.md) COM-UI-001, 004, 013).
 
 | Work | Files |
 |---|---|
@@ -1611,7 +1619,7 @@ Planned:
 
 #### Phase 6: message menu, reactions, Info
 
-Done 2026-11-17 in `acc6d1b66` ([review](ui-review-basic-comms.md) COM-UI-008, 034, 035). No server transition was
+Done 2026-11-17 in `acc6d1b66` ([review](../ui-review-basic-comms.md) COM-UI-008, 034, 035). No server transition was
 needed: `timeline?eventSeq=` (get#Timeline, which checks the room) gives the one message with its delivery and the
 members' read markers.
 
@@ -1712,7 +1720,7 @@ Done 2026-11-17.
 Planned:
 
 - The palette source: people, phone rooms, rooms without the prefix in Comms. The palette in the desktop and mobile
-  shell (shared with the [Shared/Gallery review](ui-review-shared-gallery.md), which owns the shell's keys).
+  shell (shared with the [Shared/Gallery review](../ui-review-shared-gallery.md), which owns the shell's keys).
 - The Activity and Threads views on `find#ChatActivity`; folding; the Phone and Bridged groups.
 - The mail line on a person's row (§3), from a new read-only service that finds each person's latest mail thread
   among the user's accounts.
@@ -2202,10 +2210,10 @@ XMPP app's own blocklist (XEP-0191, `XmppBlockedJid`) stays its own.
 - No client spec (the client budget is at 10.3 of 12 s) and no acceptance spec.
 
 **Docs.**
-- [SMS](../docs/interfaces/SMS.md): Blocked numbers and spam, and the lookup.
-- [SIP, Call handling](../docs/interfaces/SIP.md#call-handling): the Blocked list.
-- [Comms](../docs/tools/Comms.md): Block a person; Spam & blocked.
-- [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): `lookup_number`.
+- [SMS](../../docs/interfaces/SMS.md): Blocked numbers and spam, and the lookup.
+- [SIP, Call handling](../../docs/interfaces/SIP.md#call-handling): the Blocked list.
+- [Comms](../../docs/tools/Comms.md): Block a person; Spam & blocked.
+- [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): `lookup_number`.
 - The BasicComms README: System, Voice, Spam.
 
 **Review decisions (2026-11-18).** These replace the text above where they differ.
@@ -2333,10 +2341,10 @@ backup is not in a spec; `moqui-desktop`'s own tests were not run here (the crat
     (`setupStatus` needed before, not after). The client budget (12 s, 8.2–10.5 s measured) is measured after; an
     overrun goes to the user.
   - No acceptance spec: the screen retests of COM-UI-012 and 014 are by hand, recorded in the review.
-- **Docs.** [Chat keys](../docs/interfaces/Chat-Keys.md) (the default, `get#EncryptionDefault`, the device at Chat's
-  opening, set-up, the secrets, the API's `setupStatus`), [Comms](../docs/tools/Comms.md),
-  [Desktop-Client](../docs/ui/Desktop-Client.md#chat-crypto) (My devices bundled; its Known gaps line),
-  [Mobile-Client](../docs/ui/Mobile-Client.md) (first sign-in), the BasicComms README, the review's COM-UI-012 and 014
+- **Docs.** [Chat keys](../../docs/interfaces/Chat-Keys.md) (the default, `get#EncryptionDefault`, the device at Chat's
+  opening, set-up, the secrets, the API's `setupStatus`), [Comms](../../docs/tools/Comms.md),
+  [Desktop-Client](../../docs/ui/Desktop-Client.md#chat-crypto) (My devices bundled; its Known gaps line),
+  [Mobile-Client](../../docs/ui/Mobile-Client.md) (first sign-in), the BasicComms README, the review's COM-UI-012 and 014
   rows.
 - **Done when.** The regression specs above pass within budget; on a real phone, the row of §18.4.
 
@@ -2962,7 +2970,7 @@ So the device that scheduled the message holds it and encrypts it at the send ti
 - **Other devices** of the sender list it, with its time, as "Held on Firefox on Linux". They can Cancel it. Edit and
   Send now are offered only on the holding device.
 - The server's job never sends a held row. It fails one only when its device is revoked (`deviceGone`).
-- **The limits** (said in the dialog and in [Comms](../docs/tools/Comms.md)):
+- **The limits** (said in the dialog and in [Comms](../../docs/tools/Comms.md)):
   - it goes only when that device is open;
   - text only: files, polls and voice notes are sent now;
   - it can be edited only on that device;
@@ -3130,7 +3138,7 @@ messages.
 - Scheduling a forward, poll or voice note.
 - The terminal and XMPP clients.
 - Android's reminder body and its link to the message: the current APK shows the title only, until its next change
-  (§18.4, [Mobile-Client](../docs/ui/Mobile-Client.md)).
+  (§18.4, [Mobile-Client](../../docs/ui/Mobile-Client.md)).
 - A held message sent by the phone app in the background: it goes when Android lets the app's WebView run.
 - Showing in the rail which rooms have scheduled messages.
 
@@ -3179,10 +3187,10 @@ messages.
 - No acceptance spec.
 
 **Docs.**
-- [Comms](../docs/tools/Comms.md): scheduled send and reminders.
-- [Mobile-Client](../docs/ui/Mobile-Client.md): the long press on Send.
-- [Desktop-Client](../docs/ui/Desktop-Client.md): Send's arrow.
-- [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): a scheduled message goes out through the normal path at its
+- [Comms](../../docs/tools/Comms.md): scheduled send and reminders.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md): the long press on Send.
+- [Desktop-Client](../../docs/ui/Desktop-Client.md): Send's arrow.
+- [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): a scheduled message goes out through the normal path at its
   time.
 - The BasicComms README.
 - §7.2 rule 9.
@@ -3398,7 +3406,7 @@ holds:
 | Agents and LLM logs | Not handed |
 | Bridges, XMPP, federation | Refused, or not served |
 | Database backups | An archive made while the message stood keeps it until that archive ages out. A restored archive's past-due messages go at the worker's first round, because `expireDate` is in the row. An encrypted room's archive holds only ciphertext. The timer dialog says this for a room that is not encrypted |
-| Exports | Chat has no export. An administrator's entity export or data transfer holds what stood at that moment (said in [Comms](../docs/tools/Comms.md)) |
+| Exports | Chat has no export. An administrator's entity export or data transfer holds what stood at that moment (said in [Comms](../../docs/tools/Comms.md)) |
 
 **Clients** (`webroot/screen/webroot/js/WebrootChatExpiry.js`, new, loaded after `WebrootChat.js` in `qapps.xml` and the
 desktop shell's `index.html`: `moqui.chat.expiry`)
@@ -3518,11 +3526,11 @@ desktop shell's `index.html`: `moqui.chat.expiry`)
 - No acceptance spec.
 
 **Docs**
-- [Comms](../docs/tools/Comms.md): the timer, view-once, the list of places, backups and exports.
-- [Chat keys](../docs/interfaces/Chat-Keys.md): the backup sessions deleted, and the rotation.
-- [Mobile-Client](../docs/ui/Mobile-Client.md) and [Desktop-Client](../docs/ui/Desktop-Client.md): `secureScreen`,
+- [Comms](../../docs/tools/Comms.md): the timer, view-once, the list of places, backups and exports.
+- [Chat keys](../../docs/interfaces/Chat-Keys.md): the backup sessions deleted, and the rotation.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md) and [Desktop-Client](../../docs/ui/Desktop-Client.md): `secureScreen`,
   the store's sweep and `secure_delete`.
-- [XMPP](../docs/interfaces/XMPP.md): a room with a timer is not served.
+- [XMPP](../../docs/interfaces/XMPP.md): a room with a timer is not served.
 - The headers of `ChatServices.xml` (beside Retention) and `ChatEntities.xml`.
 - The `moqui-client` README (store) and the BasicComms README.
 
@@ -3767,9 +3775,9 @@ Hooks in shared files:
   browser are §18.4 checks.
 
 **Docs.**
-- [Comms](../docs/tools/Comms.md): Invite links and QR codes, Join requests, List in Browse.
-- [Mobile-Client](../docs/ui/Mobile-Client.md): the join link.
-- [Desktop-Client](../docs/ui/Desktop-Client.md): the dialogs in the bundled Chat.
+- [Comms](../../docs/tools/Comms.md): Invite links and QR codes, Join requests, List in Browse.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md): the join link.
+- [Desktop-Client](../../docs/ui/Desktop-Client.md): the dialogs in the bundled Chat.
 - The BasicComms README: the `/join/<token>` route.
 
 **Status (2026-11-18): built** as designed, with these changes:
@@ -4012,11 +4020,11 @@ rather than typed. The desktop app's bundled Chat is the same; offline, Add says
 - No client or acceptance spec. A text member with a real phone is a §18.4 check.
 
 **Docs.**
-- [SMS](../docs/interfaces/SMS.md): Text members of a room (routing, the number's switch, the limits, STOP and HELP,
+- [SMS](../../docs/interfaces/SMS.md): Text members of a room (routing, the number's switch, the limits, STOP and HELP,
   cost).
-- [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): member mappings (`memberChatActorId`, the `#` room id, the echo
+- [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): member mappings (`memberChatActorId`, the `#` room id, the echo
   rule by actor, messages only).
-- [Comms](../docs/tools/Comms.md): Add by phone number.
+- [Comms](../../docs/tools/Comms.md): Add by phone number.
 - The BasicComms README: Numbers' Room texts.
 - §18.4: after phase 18, a text member on a real phone (welcome, a message both ways, a photo, STOP), on Telnyx and on
   Twilio.
@@ -4235,9 +4243,9 @@ terminal; GroupMe's native events; floating times with no zone.
 - No acceptance spec.
 
 **Docs.**
-- [Comms](../docs/tools/Comms.md): events; "Provider hooks" gains `chat-calendar`.
-- [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): an event and its changes as text.
-- [Mobile-Client](../docs/ui/Mobile-Client.md): Add to calendar on Android.
+- [Comms](../../docs/tools/Comms.md): events; "Provider hooks" gains `chat-calendar`.
+- [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): an event and its changes as text.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md): Add to calendar on Android.
 - The BasicComms README.
 - §14.5.
 
@@ -4434,7 +4442,7 @@ There is no map, no geocoding and no outside request.
 - A user pack's pictures go to its owner only. Another member sees the copy, under the room's access.
 - Size and count limits apply, and each copy counts in `chat@attachment-daily-bytes`.
 - In an encrypted room, a sealed file's size may tell the server which sticker it is (stickers are known files): said
-  in [Comms](../docs/tools/Comms.md).
+  in [Comms](../../docs/tools/Comms.md).
 - A location is shared only by the person's act, never in the background, and a device position only with the device's
   permission. Coordinates are kept as sent, rounded to about 10 cm. An address-only location reveals only what the
   person typed.
@@ -4470,10 +4478,10 @@ location attachment outbound (its text goes).
 - No acceptance spec.
 
 **Docs.**
-- [Comms](../docs/tools/Comms.md): stickers, their management, location.
-- [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): stickers and locations across bridges.
-- [RCS](../docs/interfaces/RCS.md): Sinch's location message.
-- [Mobile-Client](../docs/ui/Mobile-Client.md): the location permission.
+- [Comms](../../docs/tools/Comms.md): stickers, their management, location.
+- [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): stickers and locations across bridges.
+- [RCS](../../docs/interfaces/RCS.md): Sinch's location message.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md): the location permission.
 - The BasicComms README, and §14.3.
 
 **Done when.** The regression specs above pass within their budgets; on a real phone, the row of §18.4.
@@ -4487,7 +4495,7 @@ location attachment outbound (its text goes).
   below).
 - *Android*: `geo:` is one of the links `openExternal` hands to the system.
 - *The test kit*: `uploadedFile(name, text, type, binary)` takes a binary file, each character a byte, for the specs'
-  pictures ([JS-Testkit](../docs/dev/JS-Testkit.md)).
+  pictures ([JS-Testkit](../../docs/dev/JS-Testkit.md)).
 - Regression: framework `ChatSticker` (3 features) and `ChatLocation` (1), moqui-channels (a Sinch location message
   and Twilio's words; the inbound place a location message), webroot `WebrootChat` (two features). Left: §18.4's row.
 
@@ -4684,9 +4692,9 @@ entity: a code is in the message's content, and its deletion is phase 16's `expi
 - No acceptance spec.
 
 **Docs.**
-- [Comms](../docs/tools/Comms.md): the three features.
-- [Mobile-Client](../docs/ui/Mobile-Client.md): screen security, the Copy action, the remembered app reason.
-- [SMS](../docs/interfaces/SMS.md): codes and the MMS limit in the composer.
+- [Comms](../../docs/tools/Comms.md): the three features.
+- [Mobile-Client](../../docs/ui/Mobile-Client.md): screen security, the Copy action, the remembered app reason.
+- [SMS](../../docs/interfaces/SMS.md): codes and the MMS limit in the composer.
 - The BasicComms README.
 - §7.2 (the `otp` field).
 
@@ -5042,9 +5050,9 @@ The line shows on each of the person's rooms. The limits stay: 180 days, 300 mes
   - No basic-comms client spec, because its budget is at 10.8 of 12 s. The two components' logic is in the helpers
     above. No acceptance spec.
 - **Docs.**
-  - [Comms](../docs/tools/Comms.md): people across networks, the network button, the card, the hook.
-  - [Chat-Bridges](../docs/interfaces/Chat-Bridges.md): the `ext:` address of a bridge's person.
-  - [Mobile-Client](../docs/ui/Mobile-Client.md) and [Desktop-Client](../docs/ui/Desktop-Client.md): one line each.
+  - [Comms](../../docs/tools/Comms.md): people across networks, the network button, the card, the hook.
+  - [Chat-Bridges](../../docs/interfaces/Chat-Bridges.md): the `ext:` address of a bridge's person.
+  - [Mobile-Client](../../docs/ui/Mobile-Client.md) and [Desktop-Client](../../docs/ui/Desktop-Client.md): one line each.
   - The BasicComms README, and mr-mantle's README: the hook.
 - **Done when.** The regression specs above pass within budget. By hand on the web and a phone width: a person with
   Moqui chat and SMS has one card, the network button moves a draft to SMS and says it is not encrypted, and a start

@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * The emoji picker (plans/Comms-Messaging.md §4): moqui.emoji and <m-emoji-picker @pick="react">.
+ * The emoji picker (plans/archive/Comms-Messaging.md §4): moqui.emoji and <m-emoji-picker @pick="react">.
  *
  * - moqui.emoji.load(): the emoji by group, fetched once from /libs/emoji/emoji.json (unicode-emoji-json, made smaller by
  *   libs/refresh.mjs: {version, groups: [{slug, name, emoji: [[emoji, name]]}]}).

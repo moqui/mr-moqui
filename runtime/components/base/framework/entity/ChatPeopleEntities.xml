@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- One person across networks (plans/Comms-Messaging.md §11.1, phase 22; docs/tools/Comms.md "People across networks"):
+<!-- One person across networks (plans/archive/Comms-Messaging.md §11.1, phase 22; docs/tools/Comms.md "People across networks"):
     a user's own grouping of the addresses they reach a person by. The people are built from the user's rooms, these rows
     and the app's contacts (the contacts hook, ChatPeopleServices.find#ContactPeople); these rows hold only what the user
     changed: a merge, a split, a name. They are the owner's alone: no service reads another user's rows, and nothing in

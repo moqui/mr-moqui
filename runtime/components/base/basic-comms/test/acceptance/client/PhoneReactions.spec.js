@@ -1,4 +1,4 @@
-// Reactions, who reacted and Info by touch on a phone (plans/Comms-Messaging.md §4, "Done when"): the bundled shell at 390 x 844
+// Reactions, who reacted and Info by touch on a phone (plans/archive/Comms-Messaging.md §4, "Done when"): the bundled shell at 390 x 844
 // with a stand-in host and server (pages/PhoneReactions.page.js), driven only by made touch events (a tap is touchstart,
 // touchend and the click a phone sends after it; a long press holds the touch past 450 ms). A long press on a message opens
 // its sheet, where a quick reaction reacts; a long press on the reaction's chip (with the context menu Android's WebView

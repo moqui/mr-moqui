@@ -212,7 +212,7 @@ pub struct SfuConfig {
     pub max_relays_per_room: usize,
     /// The relay links this node may have, all rooms together.
     pub max_relays: usize,
-    /// Whether a leg's audio may carry RED (RFC 2198, plans/Comms-Messaging.md §8.3 item 8): when the leg's offer has
+    /// Whether a leg's audio may carry RED (RFC 2198, plans/archive/Comms-Messaging.md §8.3 item 8): when the leg's offer has
     /// it, its browser sends each Opus frame again in the next packet, and the SFU does the same on what it forwards to
     /// the leg, so a lost packet loses no audio. A frame lost on the way in is recovered here and goes out again. An
     /// end-to-end encrypted call's page leaves RED out of its offers and answers (`WebrootCall.js`), since its
@@ -221,7 +221,7 @@ pub struct SfuConfig {
     /// How long a leg's peer holds its audio back, waiting for an earlier packet that is late, before it forwards what
     /// it has. Audio is never sent again, so a packet lost on the way in held the leg's audio for everyone until 15
     /// packets (300 ms) had come behind it, str0m's default; a packet later than this is dropped, as one lost, and the
-    /// subscribers' browsers conceal it (plans/Comms-Messaging.md §8.4, `network_tests.rs`).
+    /// subscribers' browsers conceal it (plans/archive/Comms-Messaging.md §8.4, `network_tests.rs`).
     pub audio_reorder_wait: Duration,
 }
 

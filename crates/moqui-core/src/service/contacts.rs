@@ -23,7 +23,7 @@
 //! `ChatPeopleServices.find#ContactPeople` asks a second hook the same way (`chat@contact-service`, else the
 //! theme value `STRT_CHAT_CONTACT_SERVICE`): which contacts the user can see have one of a list of addresses (`tel:`,
 //! `email:`, `user:` keys), each with its own addresses, so chat can group one person's rooms across networks
-//! (plans/Comms-Messaging.md §11.1, phase 22). The answer is normalized here: valid keys only, bounded.
+//! (plans/archive/Comms-Messaging.md §11.1, phase 22). The answer is normalized here: valid keys only, bounded.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
@@ -223,7 +223,7 @@ fn filter_contact_addresses(
     }
 }
 
-/// A person's address key as chat writes it (plans/Comms-Messaging.md §11.1): `tel:` a number in E.164, `email:` a mail
+/// A person's address key as chat writes it (plans/archive/Comms-Messaging.md §11.1): `tel:` a number in E.164, `email:` a mail
 /// address in lower case, `user:` a user id. None for anything else: `ext:` is chat's own, never a hook's.
 fn person_key(text: &str) -> Option<String> {
     let (kind, rest) = text.trim().split_once(':')?;

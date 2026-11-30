@@ -34,8 +34,9 @@ is left, by stream; the designs are in the archived plan and the interface guide
   from a calendar, and users' own schedules in the screens; queue skills, priorities, callbacks and reports.
 - **Chat bridges** ([Chat-Bridges](../docs/interfaces/Chat-Bridges.md)): external actors' mentions, read markers, typing
   and presence; native endpoints (C3, C6).
-- **SMS** ([SMS](../docs/interfaces/SMS.md)): group texts; calls through an IVR menu or a queue linked to the number
-  pair's room (who sees the room is a decision to make: the number's routes reach no queue agents).
+- **SMS** ([SMS](../docs/interfaces/SMS.md)): calls through an IVR menu or a queue linked to the number pair's room (who
+  sees the room is a decision to make: the number's routes reach no queue agents). Group texts are built
+  ([Comms-Messaging](archive/Comms-Messaging.md) phase 9).
 - **Encrypted chat** ([Chat-Keys](../docs/interfaces/Chat-Keys.md)): secret storage of the cross-signing keys (a restored
   device is not cross-signed); MSC4268 key bundles for members who join later; Create from on an encrypted message with
   the user's consent; a decrypted file's blob URL freed when its message scrolls out; a recent sign-in check that a
@@ -48,6 +49,57 @@ is left, by stream; the designs are in the archived plan and the interface guide
   updates, IM Advanced XEP-0398, XEP-0153, XEP-0048, XEP-0049 and XEP-0223); MUC configuration, moderation and private
   messages; reactions in the archive; offline delivery outside MAM; XEP-0184 receipts; stanzas between XMPP sessions on
   different nodes; revoking an XMPP user's TURN credential.
+
+**Messaging** (from [Comms-Messaging](archive/Comms-Messaging.md), archived 2026-11-29 with its phases 0 to 22 built).
+The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the Signal
+and iMessage adapters, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a phone and with live providers are in
+[Testing-Needed](Testing-Needed.md#comms-on-a-phone). After them:
+- **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14
+  catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
+  user's own history again. Each idempotent on an outside id. The SIM, Signal and iMessage backfills come with their
+  pieces in Comms-Messaging2.
+- **Encrypted polls and events together**: answers as encrypted messages, counted on the devices; until then an
+  encrypted room has neither (decided 2026-11-18). Needs its design.
+- **GIF search**, once a provider is chosen (stickers are local only, decided 2026-11-17).
+- **Personal RCS** ([§16.4](archive/Comms-Messaging.md#164-phased-plan) RCS phase 3, experimental): a Google Messages
+  for Web bridge, `mautrix-gmessages` behind the Matrix appservice API (C6c above) or a separate AGPL sidecar on
+  `libgm`, with `gmessages.rs` behind a cargo feature, its pairing screen and health. It needs a phone that keeps the
+  number on its SIM with Google Messages (§13.4 choice B or C), the ToS and AGPL risks accepted, and plaintext stored on
+  the server ([§19.4](archive/Comms-Messaging.md#194-open-rcs) Q5 to Q7). Watch items (RCS phase 4): the EU DMA Article
+  6(7) eligibility terms (draft due 2027-02-01), Android 18's Messages APIs, GrapheneOS's RCS client, providers' RBM
+  typing events and onboarding countries.
+- **Business RCS beyond phases 10 and 13**: Telnyx RCS and its capability lookup (optional); the person's typing in;
+  carousels and provider content from the composer; calendar, location and share-location suggestions (Sinch);
+  linking a reply to the card it answers. Taking it live is the operator's decision on §19.4 Q1 to Q4: a brand agent's
+  name rather than the user's number, the vetting and launch fees, the use case, the countries.
+- **Contacts beyond the sync** ([§14.8](archive/Comms-Messaging.md#148-android-contacts-app)): a Contacts screen in the
+  app with each person's networks, a one-time import of the phone's other contacts with duplicates merged, favorites
+  and groups as CardDAV categories, sharing a contact as a vCard message, caller names from `call-context` for every
+  kind of call and text, and writing a phase 22 merge into the app's contacts.
+- **Other networks' questions** ([§19.3](archive/Comms-Messaging.md#193-open-other-networks)): whether a phone keeps a
+  SIM line after the port; stories, if wanted.
+- **What the phases left out**, each listed in its entry of [§18.3](archive/Comms-Messaging.md#183-the-phases):
+  - Encrypted chat: search on the device (in memory over what it decrypted, decided 2026-11-16), dehydrated devices,
+    Matrix secret storage, signing in a new device by QR from another, revoking stale devices, turning a room's
+    encryption on or off (phase 12); a phone notification's text in an encrypted room only if daily use asks for it.
+  - Block and spam: a provider's report API, Telnyx's lookup, learned weights; hiding a blocked number in group texts
+    and rooms; a blocked person's reactions, votes and read markers; calls judged as spam (phase 11).
+  - GroupMe: edits, deletes and replies out; typing, read receipts, polls, events, galleries, other reactions, video and
+    files; the whole roster; OAuth; WebSocket; bots (phase 14).
+  - Scheduled send: recurring messages and reminders, snooze, notes, scheduling a forward, poll or voice note, the
+    terminal and XMPP, the rail's mark (phase 15).
+  - Disappearing messages: a timer from reading, per message, a user default, custom durations; clearing a shown
+    notification; view-once for files and voice notes; scrubbing backups (phase 16).
+  - Invites: guests without an account and sign-up from a link; links in direct, record and phone rooms; an in-app QR
+    scanner; a push for requests; bans; Android App Links (phase 17).
+  - Text members: one short code for many rooms; group MMS to members; edits, reactions and files to them; history for a
+    new member; quiet hours (phase 18).
+  - Events: in encrypted rooms (above), recurring, answers by text, a place limit and waiting list, GroupMe's native
+    events, floating times (phase 19).
+  - Stickers and location: map images and geocoding, saving another's sticker, vector stickers, imported packs,
+    GroupMe's location attachment out (phase 20); Check In is in [Maps](#maps).
+  - One-time codes and photos: Copy on the desktop and the web, codes in mail, autofill, video compression, a
+    remembered Original (phase 21).
 
 **Whiteboards and screen share** (from [Comms-Whiteboard](archive/Comms-Whiteboard.md), archived 2026-11-25; its §9):
 - **Process editing on a board** (its §7): a bound board over a structured model (a HEMP story, a BOSS flow map, a

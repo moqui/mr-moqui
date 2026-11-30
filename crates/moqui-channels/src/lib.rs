@@ -27,7 +27,7 @@
 //!   pair room, then `ingest#Event`) and `ChatBridgeServices.note#DeliveryReceipt` for a delivery receipt.
 //! - [`providers`]: one module a provider. [`providers::telnyx`] is the `sms` adapter's, on the Telnyx Messaging API
 //!   v2; [`providers::sinch`] is `sms-sinch`'s, on the Sinch Conversation API.
-//! - Business RCS (plans/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
+//! - Business RCS (plans/archive/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
 //!   ([`sms::Channel::Rcs`]): `rcs-twilio` ([`providers::twilio::Twilio::rcs`]) and `rcs-sinch`
 //!   ([`providers::sinch::Sinch::rcs`]), bridges of type `CbtRcs`, with SMS and MMS from our number as the fallback and
 //!   each sent message's path (RCS, SMS or MMS) kept on its delivery.

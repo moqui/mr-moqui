@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The GroupMe bridge's services (org.moqui.chat.GroupMeServices; plans/Comms-Messaging.md §18.3 phase 14,
+// The GroupMe bridge's services (org.moqui.chat.GroupMeServices; plans/archive/Comms-Messaging.md §18.3 phase 14,
 // docs/interfaces/GroupMe.md). The adapter is crates/moqui-channels/src/groupme: it holds the push connection to
 // GroupMe and calls these internal operations with authorization off. A GroupMe bridge (ChatBridge typeEnumId
 // CbtGroupMe, adapter groupme) is one person's GroupMe account: its configJson (encrypted) holds the access token and

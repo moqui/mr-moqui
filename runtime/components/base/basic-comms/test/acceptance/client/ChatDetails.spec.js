@@ -1,4 +1,4 @@
-// The room's details tabs and a voice note (plans/Comms-Messaging.md §5, "Done when"; §5.1): on a phone (390 x 844, the
+// The room's details tabs and a voice note (plans/archive/Comms-Messaging.md §5, "Done when"; §5.1): on a phone (390 x 844, the
 // bundled shell's home) and on a desktop (1280 x 800, the bundled Chat), with a stand-in host and server
 // (pages/ChatDetails.page.js) whose lists answer by what the tabs ask. A room with photos, a video, a PDF, a voice note, two
 // links and three reactions: Media shows the photos and the video as a grid, whose viewer swipes from one to the next; Files

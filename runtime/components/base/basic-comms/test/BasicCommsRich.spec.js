@@ -1,4 +1,4 @@
-// Rich messages (plans/Comms-Messaging.md §18.3 phase 13; framework/service/org/moqui/chat/ChatRich.js): a text with
+// Rich messages (plans/archive/Comms-Messaging.md §18.3 phase 13; framework/service/org/moqui/chat/ChatRich.js): a text with
 // buttons and a card are kept as content.rich with their text form as the message's body (what every other client and
 // bridge shows and sends); the limits refuse each by its reason; an encrypted room, a provider's template from a user
 // and an edit are refused; a member taps a reply on another's message (its words and content.postback), not on their

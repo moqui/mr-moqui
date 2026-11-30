@@ -159,7 +159,7 @@ feature("a user who is not in the call is refused what works for john.doe, throu
             state: request(r, "Calls/callState", {callSessionId: callId}, null).json,
             join: post(r, "joinCall", {callSessionId: callId}).json,
             end: post(r, "endCall", {callSessionId: callId}).json,
-            // Move to this device and call waiting's hold (plans/Comms-Messaging.md phase 4)
+            // Move to this device and call waiting's hold (plans/archive/Comms-Messaging.md phase 4)
             move: post(r, "moveCall", {callSessionId: callId}).json,
             hold: post(r, "holdOwnLeg", {callSessionId: callId}).json
         }))

@@ -361,7 +361,7 @@ run until it answers (five tries), so a stop or a failed read loses nothing.
   another change's message read again (`timeline` by `eventSeq`, a thread reply's root too, an event gone removed),
   in order, the room's cursor stopping at the first change not done; past 50 messages, or on a reset, the room's held
   events go and its latest page is read. A room with nothing held only takes its cursor.
-- **Disappearing messages** (plans/Comms-Messaging.md §18.3 phase 16): each held event keeps its `expireDate`
+- **Disappearing messages** (plans/archive/Comms-Messaging.md §18.3 phase 16): each held event keeps its `expireDate`
   (`chat_event.expire_ms`). The store deletes what is due, by the server's clock (learned from its answers' and feed's
   `serverNow`), at each feed run, at each chat push, and before any offline chat answer, which never gives an expired
   event; a kept page that holds one is written again without it. A room's `expired` push and its feed's marker (a change
@@ -460,7 +460,7 @@ The shell owns the account's calls, so each call has one owner of its media.
   wide or more; narrower, the call's screen takes the window), with Open full size for Calls/Call. Picture in picture is
   a Document Picture-in-Picture window where the shell's Chromium gives one (not checked in the shell yet), else the
   small LiveCall window, and Move to this device takes a
-  call from the phone or a browser into the shell, and back from there (plans/Comms-Messaging.md §8.3 items 2, 4 and 6;
+  call from the phone or a browser into the shell, and back from there (plans/archive/Comms-Messaging.md §8.3 items 2, 4 and 6;
   [WebRTC, The call's flow](../interfaces/WebRTC.md#the-calls-flow)).
 
 ### Screen share
@@ -549,7 +549,7 @@ shared device's hint of what is kept, and the sign-out's list of what is unsent.
 ## Notifications
 
 The desktop app gets the chat over the account's `/notws` while it runs, so its notifications are the page's, not
-pushes ([plans/Comms-Messaging.md §7.5](../../plans/Comms-Messaging.md)). A phone's are its pushes (rule 7): its page
+pushes ([plans/archive/Comms-Messaging.md §7.5](../../plans/archive/Comms-Messaging.md)). A phone's are its pushes (rule 7): its page
 leaves them alone (`pushDelivers`) and only tells the host which room shows (`roomShown`).
 
 - **Which messages trigger a notification.** The desktop follows the room's All, Mentions or None setting from
@@ -579,10 +579,10 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 - A shared sign-out does not clear the webview's HTTP cache. The pages' queue of scoped storage to clear is in memory,
   so a page that closes before it runs leaves it to the next one.
 - A kept link that arrives while signed out stays for the next sign-in, which may be another account's.
-- Send later (Send's arrow or a right click; plans/Comms-Messaging.md phase 15) needs a connection: a scheduled message
+- Send later (Send's arrow or a right click; plans/archive/Comms-Messaging.md phase 15) needs a connection: a scheduled message
   is not an outbox operation. An encrypted room's scheduled message, which the device holds, goes only while a Chat
   window of the account is open, and when one next opens if none was (sent late).
-- Invite links, join requests and text members (plans/Comms-Messaging.md phases 17 and 18; `js/WebrootChatJoin.js`,
+- Invite links, join requests and text members (plans/archive/Comms-Messaging.md phases 17 and 18; `js/WebrootChatJoin.js`,
   loaded by the shell's `index.html`) need a connection: their dialogs read the server, and nothing of them is kept.
 - The store's cap keeps no running total of its size: each check measures the rows and files again, a cost that
   grows with the store.

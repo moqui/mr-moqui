@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
             serviceName="org.moqui.call.SipDeviceServices.expire#SipRegistrations" cronExpression="0 0/5 * * * ?" paused="N"
             errorHistoryOnly="Y"/>
 
-    <!-- The spam filter of texts from outside numbers (SmsSpamServices, plans/Comms-Messaging.md §18.3 phase 11): its rules,
+    <!-- The spam filter of texts from outside numbers (SmsSpamServices, plans/archive/Comms-Messaging.md §18.3 phase 11): its rules,
         at the threshold 100 (VoicePolicy.smsSpamThreshold), set in System, Voice, Spam. A first text from an unknown number
         with a shortened link is spam (110), one with a link alone is not (70); a number two people here reported is
         (50 each), or one an admin reported. -->

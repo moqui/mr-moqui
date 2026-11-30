@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Move to this device (plans/Comms-Messaging.md §8.3 item 6): a new leg here, the other device's leaving once it connects -->
+    <!-- Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): a new leg here, the other device's leaving once it connects -->
     <transition name="moveCall">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.move#Call').parameters({callSessionId: callSessionId || '', cryptoDeviceId: (typeof cryptoDeviceId !== 'undefined' && cryptoDeviceId) || null, scriptTransform: typeof scriptTransform !== 'undefined' && scriptTransform != null && scriptTransform !== '' ? String(scriptTransform) === 'true' : null}).requireNewTransaction(true).disableAuthz().call() || {}

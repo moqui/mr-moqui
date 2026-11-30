@@ -1,4 +1,4 @@
-// The lists of a room's details tabs and the Activity feed (plans/Comms-Messaging.md §5.2): a message's links kept for the
+// The lists of a room's details tabs and the Activity feed (plans/archive/Comms-Messaging.md §5.2): a message's links kept for the
 // Links list (ChatEventLink: written on send, replaced on edit, removed by a redaction and the retention), find#RoomLinks,
 // find#RoomFiles's types to keep and to leave out, find#RoomReactions and find#ChatActivity. Each by the one paging rule (a
 // page cut only between messages, a message with more items than limit whole, the cursor and not the count saying there is

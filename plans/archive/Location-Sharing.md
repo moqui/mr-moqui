@@ -18,7 +18,7 @@ From [Maps §8](Maps.md#8-access-publication-and-reliability), mr-home
 ([§1.1](../../runtime/components/addon/mr-home/plan/initial-design.md#11-design-guideline-child-autonomy-enablement-and-safety),
 [§3.9](../../runtime/components/addon/mr-home/plan/initial-design.md#39-maps-places-and-geographic-information) and its
 "Child records and location") and
-[Comms-Messaging](../Comms-Messaging.md) (the location message):
+[Comms-Messaging](Comms-Messaging.md) (the location message):
 
 - **Only by the person's act.** A share starts when its owner starts it, on a device they hold, and nothing else
   starts one: not an administrator, an organizer of a household, a manager, a record or a schedule. No position is
@@ -42,7 +42,7 @@ From [Maps §8](Maps.md#8-access-publication-and-reliability), mr-home
 
 | Piece | Today |
 | --- | --- |
-| A one-shot location | The chat location message (`ChatLocationServices.xml` `send#Location`, `Chat.qvue:1086` `chat-location-card`), sealed in encrypted rooms; live location and Check In left "after Maps" ([Comms-Messaging](../Comms-Messaging.md), the feature table and phase 20's "Left out") |
+| A one-shot location | The chat location message (`ChatLocationServices.xml` `send#Location`, `Chat.qvue:1086` `chat-location-card`), sealed in encrypted rooms; live location and Check In left "after Maps" ([Comms-Messaging](Comms-Messaging.md), the feature table and phase 20's "Left out") |
 | Live push | `/notws` (`moqui-host` `notws.rs`): subscribe by topic, fan-out only to a message's recipient userIds (:827), rechecked sessions; `ec.makeNotificationMessage()` with `directOnly` and `persistOnSend(false)`, sent on commit |
 | Sharing with expiry | `ResourceShare` (users, groups, link tokens by hash, `expireDate`, `revokedDate`); Mantle `ExternalAccessCapability` (a token shown once, scopes, thru date, revocation, failed tries), PASS's guest-link model |
 | Devices | `UserLoginKey` (the apps' device keys, `deviceName`), `WebPushSubscription` (FCM, UnifiedPush, web), `ChatDeviceKey` (per-device curve25519 keys) |

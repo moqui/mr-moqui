@@ -10,9 +10,9 @@ Google's RCS Business Messaging (RBM), resold by Twilio and Sinch.
 - A phone with no RCS gets the message as SMS or MMS from one of our numbers.
 - Business RCS is never end-to-end encrypted. The provider, Google, the carriers and this server can read it.
 - It has no group chats, no edits, no deletes and no reactions.
-- RCS on the user's own personal number is not possible this way ([plan §16](../../plans/Comms-Messaging.md#16-rcs)).
+- RCS on the user's own personal number is not possible this way ([plan §16](../../plans/archive/Comms-Messaging.md#16-rcs)).
 
-The design is [plans/Comms-Messaging.md](../../plans/Comms-Messaging.md) §16 RCS phases 1 and 2, and §18.3 phases 10
+The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messaging.md) §16 RCS phases 1 and 2, and §18.3 phases 10
 and 13. Phase 2 (§18.3 phase 13) adds rich cards and suggestion buttons, read receipts, the typing indicator and the
 RCS labels ([Rich messages](#rich-messages) and below).
 
@@ -48,7 +48,7 @@ RCS labels ([Rich messages](#rich-messages) and below).
   - Every send is checked as a text is (`check#SmsSend`): the grants, the opt-out (STOP), and the day's limits. RCS is
     billed as texts are.
 - **Giving a number to an RCS bridge** makes every text of that number's rooms RCS-first, sent from the brand
-  agent's name and not from the number ([plan §19.4](../../plans/Comms-Messaging.md#194-open-rcs) Q1). A phone with
+  agent's name and not from the number ([plan §19.4](../../plans/archive/Comms-Messaging.md#194-open-rcs) Q1). A phone with
   no RCS still gets them as SMS from the number.
 - **The system's number stays on SMS.** The system's own texts (sign-in codes) go from the system number
   (System, Voice, Fraud). Two refusals keep it on an SMS bridge, both with reason `systemNumber`:
@@ -182,7 +182,7 @@ picture, the first, which is left out (the fallback is then text alone) when it 
 
 ## Locations
 
-A chat location (plans/Comms-Messaging.md §18.3 phase 20) with coordinates goes on Sinch RCS as a `location_message`
+A chat location (plans/archive/Comms-Messaging.md §18.3 phase 20) with coordinates goes on Sinch RCS as a `location_message`
 (`coordinates`, `title` its label or "Location", `label` its address), with its words and map link as the SMS fallback
 (`explicit_channel_omni_message`). Sinch's RCS page says RCS has no location message of its own and that the
 Conversation API sends it as a text with a location choice (read 2026-11-17). An address-only location, and every

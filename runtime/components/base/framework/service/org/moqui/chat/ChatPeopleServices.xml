@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- One person across networks (plans/Comms-Messaging.md §11.1, §18.3 phase 22; docs/tools/Comms.md "People across
+<!-- One person across networks (plans/archive/Comms-Messaging.md §11.1, §18.3 phase 22; docs/tools/Comms.md "People across
     networks"): a user's people, each the addresses they reach someone by (a user of this server, an outside number, a mail
     address, a person on a bridge), with the person's rooms and the ways to reach them, the best first. The logic is
     ChatPeople.js beside this file; find#ContactPeople is the contacts hook (crates/moqui-core/src/service/contacts.rs).

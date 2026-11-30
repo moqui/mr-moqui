@@ -17,7 +17,7 @@
 // The user's own settings (their rules, caller lists, call waiting, mobile, caller-ID blocking, do not disturb) and the
 // admin's ring groups and schedules are here too; admin services need VoiceAdmin.
 //
-// The Blocked list (plans/Comms-Messaging.md §18.3 phase 11): a user's one CallerList of type CltBlocked, made on the
+// The Blocked list (plans/archive/Comms-Messaging.md §18.3 phase 11): a user's one CallerList of type CltBlocked, made on the
 // first block (blockNumber), named by its type, never renamed, deleted or named by a rule. A caller on it is refused
 // before every rule (planUser); Calls.js ring leaves out a user who blocked the caller (blockedUsers); its numbers' pair
 // rooms are out of the user's sight (ChatBlocks.js refilterPhoneRooms) and their texts come in out of sight (SmsSpam.js).

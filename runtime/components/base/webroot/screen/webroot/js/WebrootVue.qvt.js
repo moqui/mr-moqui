@@ -195,7 +195,7 @@
 
     /* ========== back layers ========== */
 
-    // What Back closes (plans/Comms-Messaging.md §2.2): each open layer of the page (a sheet, a details pane, a thread, a
+    // What Back closes (plans/archive/Comms-Messaging.md §2.2): each open layer of the page (a sheet, a details pane, a thread, a
     // room opened in a list) pushes a function that closes it and takes it off when it closes another way. pop() closes,
     // in order: an open Quasar dialog or menu (as Esc does), the top layer whose element is shown (a layer in a hidden
     // tray waits), then the page root's own history (base, the desktop and mobile shell's), and answers whether it closed
@@ -293,7 +293,7 @@
         QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
-        // the whole app's screen security, on or off at once (plans/Comms-Messaging.md §18.3 phase 21; WebrootChat.js)
+        // the whole app's screen security, on or off at once (plans/archive/Comms-Messaging.md §18.3 phase 21; WebrootChat.js)
         CHAT_SCREEN_SECURITY: (value) => { if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(value || "off"); }
     };
     moqui.applyPreference = (key, value) => {

@@ -18,7 +18,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The phone's own contacts (plans/Comms-Messaging.md §9.2, Phone book): the names of outside numbers on phone rooms
+ * The phone's own contacts (plans/archive/Comms-Messaging.md §9.2, Phone book): the names of outside numbers on phone rooms
  * ([names]) and the people the new-chat picker finds as the user types ([search]). Read on the phone only, for the
  * shell's page (`contact_names`, `contacts_search` in src/commands.rs, through JNI): nothing is sent to a server or kept.
  *

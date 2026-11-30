@@ -21,7 +21,7 @@
 //! `hand` and `reaction`, `ended`, the notices `recording` (W5, `rtc/recorder.rs`) and `captions` (W6), which a leg
 //! that joins later gets right after its `joined`, and the captions' lines, `caption` (`rtc/captions.rs`).
 //!
-//! The direct path (plans/Comms-Messaging.md §8.3 item 15): a `join` with `direct` (no offer) binds the leg for a
+//! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a `join` with `direct` (no offer) binds the leg for a
 //! one-to-one call whose media goes peer to peer (`bind#Connection` refuses it, `notDirect`, unless the call is on that
 //! path), and only such a binding sends `peer` frames, which the call's media node passes to the other direct leg.
 //! While a socket carries a call it is pinged every 10 seconds instead of 30 (`notws.rs`).
@@ -463,7 +463,7 @@ fn join(
             ("callLegId".to_string(), Value::string(&leg)),
             ("signalingNodeId".to_string(), Value::string(&own)),
         ]);
-        // the direct path (plans/Comms-Messaging.md §8.3 item 15): bind#Connection refuses it unless the call is on it
+        // the direct path (plans/archive/Comms-Messaging.md §8.3 item 15): bind#Connection refuses it unless the call is on it
         let direct = matches!(who, Who::User(_)) && frame.get("direct").and_then(Json::as_bool) == Some(true);
         if direct {
             parameters.insert("direct".to_string(), Value::string("true"));

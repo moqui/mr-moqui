@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Event messages with RSVP (plans/Comms-Messaging.md §18.3 phase 19): the services of org.moqui.chat.ChatCalServices.
+// Event messages with RSVP (plans/archive/Comms-Messaging.md §18.3 phase 19): the services of org.moqui.chat.ChatCalServices.
 // An event is a message (CetMessage) with content.calEvent {title}; its body is the event in words (fallbackText), so
 // the room list, search, notifications, the terminal, XMPP, SMS and every bridge show it; ChatCalEvent keeps its state and
 // ChatCalAnswer the members' answers, read into the timeline (get#CalEventStates) and pushed as updates, as a poll's are.

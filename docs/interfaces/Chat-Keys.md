@@ -189,7 +189,7 @@ longer is (no shared room, no live call), because a membership ended since `devi
 tracking them.
 
 **Key backup** (`m.megolm_backup.v1.curve25519-aes-sha2`; the server stores `session_data` as the browser made it).
-- **Disappearing messages** (plans/Comms-Messaging.md §18.3 phase 16). When the expiry deletes an encrypted room's
+- **Disappearing messages** (plans/archive/Comms-Messaging.md §18.3 phase 16). When the expiry deletes an encrypted room's
   messages, a backed-up session (room ID `!<chatRoomId>:<chat@server-name>`) that no event of the room still uses
   (`ChatEvent.megolmSessionId`) goes from every user's backup, but only once it can be in use no more: its newest use
   past the room's rotation period (the timer, a week at most) and 10 minutes. Till then it waits (`ChatExpirySession`,
@@ -229,7 +229,7 @@ A direct or private room may be made encrypted (`create#Room` with `encrypted`; 
 turned off. A public or record room is never encrypted (`encryptedRoom`), and an encrypted room stays members only. An
 encrypted direct room is a room of its own beside the plain direct room of the same people.
 
-**Encrypted by default** ([Comms-Messaging §6.5](../../plans/Comms-Messaging.md#65-e2ee-by-default)). Chat's
+**Encrypted by default** ([Comms-Messaging §6.5](../../plans/archive/Comms-Messaging.md#65-e2ee-by-default)). Chat's
 `createDirect` and `createRoom` go through `ChatScreenServices.create#ChatRoom`. With no `encrypted` given:
 - a direct room answers the encrypted direct room of exactly these people when there is one, else the plain one when
   there is one (it keeps opening, though everyone now has a device), else a new room, encrypted when the user and every
@@ -428,7 +428,7 @@ In `moqui.crypto` (the store's tab runs each call; another tab's call is relayed
 | `crossSigningStatus()`, `setupCrossSigning(reset)` | `{hasMaster, hasSelfSigning, hasUserSigning, identity, verified}` |
 | `verifyDevice(userId, deviceId)`, `verification(flowId, action, arg)`, `dismissVerification(flowId)` | Start a verification (its flowId); a step: `accept`, `sas`, `confirm`, `mismatch`, `cancel`, `showQr`, `scanned` (the code's bytes), `qrConfirm`. `state.verifications` lists them with their emoji or QR image |
 
-In `moqui.chat`: `e2eeLabel(room, trust)` (the room's label, [Comms-Messaging §6.2](../../plans/Comms-Messaging.md#62-labels):
+In `moqui.chat`: `e2eeLabel(room, trust)` (the room's label, [Comms-Messaging §6.2](../../plans/archive/Comms-Messaging.md#62-labels):
 `{state, lock, verified, icon, banner, hint, verify, text}`), `trustOf(roomTrust's answer, me)` (`{allVerified, unverified,
 leftOut, people}`), `verifyTarget`, `problemsText`, `leftOutText`, `noteLeftOut` and `leftOutOf(roomId)` (who could not
 read my messages, kept in localStorage per account), `undecryptableText(withheld, senderName)`, `sealMessage(roomId, memberIds, html, files)` (the send parameters `{encryptedJson, mentionUserIds}`),

@@ -209,7 +209,7 @@ function ensurePairRoom(p) {
   const present = new Set(rows(MEMBER, { chatRoomId: room.chatRoomId }).map((m) => m.userId).filter((u) => u))
   const missing = users.filter((userId) => !present.has(userId))
   // the filters of a text that comes in (SmsSpam.js judge: CmfBlocked, CmfSpam): a new member is out of sight from the
-  // start, with no joined push (plans/Comms-Messaging.md §18.3 phase 11)
+  // start, with no joined push (plans/archive/Comms-Messaging.md §18.3 phase 11)
   const filters = p.memberFilterMap && typeof p.memberFilterMap === 'object' ? p.memberFilterMap : {}
   if (missing.length) {
     const actorOf = ec.service.sync().name('org.moqui.chat.ChatServices.get#LocalActors').parameter('userIdList', missing)
@@ -442,7 +442,7 @@ function consented(fromNumber, toNumber) {
  * Internal (the adapter, before the provider; send#SmsMessage): whether a text from fromNumber to toNumber may go now, sent
  * by userId (none: the system). allowed, or reasonCode and message: badNumber, emergency, numberNotGranted, noMessaging,
  * internationalNotEnabled, premiumNotEnabled, optedOut, consentRequired, dailyLimit. Room mode (chatRoomId: a room's text
- * to its text member, plans/Comms-Messaging.md §18.3 phase 18): the room sends, so no user's grant; the number must carry
+ * to its text member, plans/archive/Comms-Messaging.md §18.3 phase 18): the room sends, so no user's grant; the number must carry
  * room texts (roomTextsOff), and it counts in the room's day (room:chatRoomId, smsRoomMaxPerDay) and all users'. inRoom (a
  * user's text in a pair room): refused inRoomByText while the number is a text member of a room on ours.
  */
@@ -656,7 +656,7 @@ function sideStep(what, name, parameters) {
 
 /**
  * A shared place as words: its label or address, and a map link built from its coordinates (never a link it came with),
- * the same words a location sent from here has (ChatLocation.js, plans/Comms-Messaging.md §18.3 phase 20).
+ * the same words a location sent from here has (ChatLocation.js, plans/archive/Comms-Messaging.md §18.3 phase 20).
  */
 function placeText(place) {
   // the receive's own errors set aside while the words are made, and given back after
@@ -746,7 +746,7 @@ function receive(p) {
   if (keyword === 'HELP') sub('org.moqui.call.SmsServices.note#SmsKeyword', { ourNumber: ours, theirNumber: theirs, keyword })
   else if (keyword) sub('org.moqui.call.SmsServices.note#SmsOptSignal', { chatBridgeId: p.chatBridgeId,
     eventId: 'text:' + String(p.messageId), ourNumber: ours, theirNumber: theirs, keyword, originMillis: p.originMillis })
-  // a room's text member (plans/Comms-Messaging.md §18.3 phase 18): a pair text from a number that is one on ours goes to
+  // a room's text member (plans/archive/Comms-Messaging.md §18.3 phase 18): a pair text from a number that is one on ours goes to
   // its room as the member, unjudged (a moderator added it with its consent); STOP takes it out, HELP is answered. A route
   // that fails, or a room that refuses the text, leaves it to the pair room below
   if (!groupNumbers && !threadList) {
@@ -977,7 +977,7 @@ function inMyPhoneRoom(me, number) {
 }
 
 /**
- * The names of outside numbers for the current user (plans/Comms-Messaging.md §9, Phone book): what the call-context
+ * The names of outside numbers for the current user (plans/archive/Comms-Messaging.md §9, Phone book): what the call-context
  * providers of the apps the user may open say of each (ShellServices.call#Providers, as this user, the first contact's
  * name), for the phone rooms' names. Only a number of a phone room the user is in is asked; a number no app knows is
  * left out; past NAMES_PER_HOUR numbers an hour, none (reasonCode rateLimited). Out: nameMap (number to name).

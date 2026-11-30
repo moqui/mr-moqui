@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The GroupMe adapter (plans/Comms-Messaging.md §18.3 phase 14) against a fake GroupMe on loopback: its REST API, its
+//! The GroupMe adapter (plans/archive/Comms-Messaging.md §18.3 phase 14) against a fake GroupMe on loopback: its REST API, its
 //! image service and its push server, on an in-memory facade. The push session is driven a step at a time
 //! ([`Session::step`]), with no thread and no timing. Not GroupMe itself: docs/interfaces/GroupMe.md lists the facts
 //! not confirmed.

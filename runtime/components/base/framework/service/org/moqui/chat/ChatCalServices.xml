@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Event messages with RSVP (plans/Comms-Messaging.md §18.3 phase 19): an event is a message whose body is the event in
+<!-- Event messages with RSVP (plans/archive/Comms-Messaging.md §18.3 phase 19): an event is a message whose body is the event in
     words (so every client, bridge and text shows it) with ChatCalEvent and the members' ChatCalAnswer rows, as a poll is.
     A change or a cancellation posts a message to the room. An answer may ask for a reminder (ChatScheduleServices) and a
     calendar entry: an app's chat-calendar provider (given ids only), else the .ics file. No events in an encrypted room.

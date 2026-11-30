@@ -1,7 +1,7 @@
 // BasicComms texts (plans/archive/Comms-Framework.md §5.6, C4-SMS; docs/interfaces/SMS.md): Calls History's Text a number, in the
 // browser and the terminal, for a user granted a number with messaging; its transition opens the number pair's external
 // room (one room for the pair, the user in it) and refuses a user with no such number the same post; an international
-// number is refused before any room; several numbers open one group text's room, the same in any order (plans/Comms-Messaging.md
+// number is refused before any room; several numbers open one group text's room, the same in any order (plans/archive/Comms-Messaging.md
 // §9), and the apps' call-context names a phone room's numbers (Chat's phoneNames). The provider itself (Telnyx) is the
 // moqui-channels tests' fake: nothing here sends.
 // Run: ./moq test basic-comms --spec BasicCommsTexts
@@ -227,7 +227,7 @@ feature("A phone room's numbers are named by the apps' call-context, as the user
     }
 })
 
-// plans/Comms-Messaging.md §18.3 phase 11: Chat's Block, Unblock, Report spam and Spam & blocked through the transitions; the rules are
+// plans/archive/Comms-Messaging.md §18.3 phase 11: Chat's Block, Unblock, Report spam and Spam & blocked through the transitions; the rules are
 // framework/test/SmsSpam.spec.js's and ChatBlocks.spec.js's
 feature("Chat blocks a phone room's number from its menu, lists it under Spam & blocked, and unblocks it; a stranger reaches none of it", {
     when() {

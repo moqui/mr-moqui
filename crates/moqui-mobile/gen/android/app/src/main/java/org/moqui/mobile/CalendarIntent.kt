@@ -9,7 +9,7 @@ import android.provider.CalendarContract
 import android.util.Log
 
 /**
- * A chat event added to the phone's calendar (plans/Comms-Messaging.md §18.3 phase 19): the calendar app opened on a new
+ * A chat event added to the phone's calendar (plans/archive/Comms-Messaging.md §18.3 phase 19): the calendar app opened on a new
  * event filled in (`ACTION_INSERT`), which the person saves there. The app reads and writes no calendar itself, so it
  * needs no calendar permission. The page asks through `moquiDesktop.calendarInsert` (the `calendar_insert` command).
  */

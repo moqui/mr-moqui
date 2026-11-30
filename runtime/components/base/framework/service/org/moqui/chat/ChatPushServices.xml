@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Chat push (plans/Comms-Messaging.md §7.2, §7.3): a chat message reaches every device of the users who should hear of
+<!-- Chat push (plans/archive/Comms-Messaging.md §7.2, §7.3): a chat message reaches every device of the users who should hear of
     it, after the commit, encrypted to each device. No Java counterpart.
 
     append#Event (ChatServices) writes a ChatPushJob for a message or an edit in its transaction and wakes this node's push
@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="filter" noun="RingUsers" allow-remote="false">
         <description>Internal (Calls.js ring): of userIdList, the users whose devices a call from fromUserId rings
-            (plans/Comms-Messaging.md §7.2 rule 4): everyone not on do not disturb, and on do not disturb a user whose allowed
+            (plans/archive/Comms-Messaging.md §7.2 rule 4): everyone not on do not disturb, and on do not disturb a user whose allowed
             list (the preference CHAT_DND_ALLOWED, userIds joined by commas, in Chat settings beside the hours) has the caller,
             or whom the same caller called in the 3 minutes before (another call than callSessionId): the same user, or for a
             call from an outside number (fromNumber) the same number. The allowed list holds users only, so an outside

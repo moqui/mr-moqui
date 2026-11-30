@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
-    <!-- A call keeps its microphone and camera when the app is left (CallService, plans/Comms-Messaging.md §8.2). -->
+    <!-- A call keeps its microphone and camera when the app is left (CallService, plans/archive/Comms-Messaging.md §8.2). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- The native screen share in a call (ScreenShare.kt): its foreground service holds the projection. -->
@@ -22,15 +22,15 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- The notification check's one-tap fix (PushCheck.kt, plans/Comms-Messaging.md §7.4 Battery): a messaging app
+    <!-- The notification check's one-tap fix (PushCheck.kt, plans/archive/Comms-Messaging.md §7.4 Battery): a messaging app
         whose pushes must arrive asks to be left out of battery optimization, from the user's tap only. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- A network change during a call (Wi-Fi to mobile data, MainActivity's NetworkWatch): the page restarts ICE. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- The phone's contacts (PhoneBook.kt, plans/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
+    <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- The location: a chat location's Use my current location (plans/Comms-Messaging.md §18.3 phase 20), asked at first
+    <!-- The location: a chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20), asked at first
          use by the WebView's geolocation prompt (RustWebChromeClient), and a live location share (plans/archive/Location-Sharing.md
          §3.4), asked with the app's reason before the first share. Read in the background only by LocationShareService, a
          foreground service of type location started from the app in front by the person's Share, with its notification

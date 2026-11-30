@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Scheduled sends and message reminders in chat (plans/Comms-Messaging.md §18.3 phase 15; docs/tools/Comms.md "Send
+<!-- Scheduled sends and message reminders in chat (plans/archive/Comms-Messaging.md §18.3 phase 15; docs/tools/Comms.md "Send
     later and reminders"). The entities are framework/entity/ChatScheduleEntities.xml and the logic is ChatSchedule.js
     beside this file. No Java counterpart.
 

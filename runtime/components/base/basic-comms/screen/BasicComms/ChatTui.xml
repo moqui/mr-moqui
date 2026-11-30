@@ -185,7 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const names = page.userNames || {}
                     eventList = Array.from(page.eventList || []).map((event) => {
                         const files = event.encrypted ? [] : Array.from(event.attachments || []).map((file) => file.fileName || file.name || '').filter((name) => name)
-                        // a message of someone the user blocked (plans/Comms-Messaging.md §18.3 phase 11): its line says so, nothing of it shows
+                        // a message of someone the user blocked (plans/archive/Comms-Messaging.md §18.3 phase 11): its line says so, nothing of it shows
                         let text = event.hidden ? ec.l10n.localize('Hidden: a message from someone you blocked')
                             : event.redacted ? (event.removedLabel || ec.l10n.localize('Message removed'))
                             : event.viewOnce ? ec.l10n.localize('View-once photo: open it in the app')
@@ -194,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (files.length) text = (text ? text + ' ' : '') + '[' + files.join(', ') + ']'
                         if (!text && event.type !== 'message') text = systemText(event, names)
                         if (event.edited) text += ' ' + ec.l10n.localize('(edited)')
-                        // a disappearing message (plans/Comms-Messaging.md §18.3 phase 16): the terminal keeps nothing, and says so
+                        // a disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): the terminal keeps nothing, and says so
                         if (event.expireDate != null) text += ' · ' + ec.l10n.localize('disappears')
                         if (Number(event.threadReplyCount || 0) > 0) text += ' · ' + event.threadReplyCount + ' ' + ec.l10n.localize(event.threadReplyCount == 1 ? 'reply' : 'replies')
                         const delivery = event.delivery || null
@@ -249,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
                             : ec.l10n.localize(STATES[one.state] || one.state)
                         infoList.push({label: repeats(network(one)) && one.bridgeName && one.bridgeName !== network(one) ? network(one) + ' · ' + one.bridgeName : network(one),
                             text: text + (one.error && one.state !== 'accepted' ? ': ' + one.error : '')})
-                        // an RCS bridge's: the way it went (plans/Comms-Messaging.md §16)
+                        // an RCS bridge's: the way it went (plans/archive/Comms-Messaging.md §16)
                         const PATHS = {rcs: 'RCS', sms: 'SMS: the phone did not take RCS', mms: 'MMS: the phone did not take RCS'}
                         if (PATHS[one.path]) say('Sent as', ec.l10n.localize(PATHS[one.path]))
                         // and what can read it, by that way (§16.5)

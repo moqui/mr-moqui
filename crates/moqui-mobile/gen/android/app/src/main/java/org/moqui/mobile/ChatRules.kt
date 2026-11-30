@@ -3,7 +3,7 @@
 package org.moqui.mobile
 
 /**
- * The rules of a chat notification that need no Android (plans/Comms-Messaging.md §7.4), so the JVM tests check them
+ * The rules of a chat notification that need no Android (plans/archive/Comms-Messaging.md §7.4), so the JVM tests check them
  * (app/src/test): the channel a push goes to, a room's tag, the room link a tap opens, and a mute's end.
  */
 object ChatRules {

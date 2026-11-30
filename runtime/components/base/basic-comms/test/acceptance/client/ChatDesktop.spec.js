@@ -1,4 +1,4 @@
-// The desktop gaps of Chat (plans/Comms-Messaging.md §3, "Done when") in the bundled shell of the desktop and mobile app,
+// The desktop gaps of Chat (plans/archive/Comms-Messaging.md §3, "Done when") in the bundled shell of the desktop and mobile app,
 // with a stand-in host and server (pages/ChatDesktop.page.js): Mod+K, two letters and Enter open a room, though a screen
 // starts with the same letters (the comms app's Chat rooms lead the palette), and a person with no direct chat gets an unsaved
 // message, the chat made by its first send;

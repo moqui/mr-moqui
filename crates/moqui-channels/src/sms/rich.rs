@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A rich message's cards and suggestions as a provider sees them (plans/Comms-Messaging.md §18.3 phase 13): the parse of
+//! A rich message's cards and suggestions as a provider sees them (plans/archive/Comms-Messaging.md §18.3 phase 13): the parse of
 //! [`moqui_core::service::chat_bridge::DeliveryRequest::rich`], the event's `content.rich` that `ChatRich.js` checked
 //! and cleaned. An RCS provider sends it in its own form (Twilio's Content, Sinch's card, carousel and choice messages);
 //! every other provider sends the message's fallback (its text) and files, as for any text.

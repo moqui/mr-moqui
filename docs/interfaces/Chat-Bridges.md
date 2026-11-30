@@ -120,7 +120,7 @@ the bridge here: WhatsApp through a bridge) or `EndToEnd` (end to end through th
 nothing says `None`, and so does a bridge with no adapter in the build. `get#BridgeCapabilities` returns it, each bridge
 of `get#RoomBridges` (and so `get#Room`'s `bridges`) has it, and `find#Rooms` gives each room's `bridgeNetworks`
 (`{network, networkName, encryption, outbound}`). A bridged room is never end-to-end encrypted on this server, whatever
-the network does: its label (`moqui.chat.e2eeLabel`, [Comms-Messaging §6.2](../../plans/Comms-Messaging.md#62-labels))
+the network does: its label (`moqui.chat.e2eeLabel`, [Comms-Messaging §6.2](../../plans/archive/Comms-Messaging.md#62-labels))
 is the SMS one for a text; for a room whose bridges all say `NoneByNetwork` (GroupMe), "{network} has no end-to-end
 encryption, and the bridge reads messages to pass them on"; else "the bridge reads messages to pass them on" (`None`
 alone may be an adapter that said nothing). The room
@@ -175,7 +175,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   event goes to every bridge): with echo suppression by the external
   mapping, a relay between two networks does not loop. An edit, reaction or delete goes only where its target went or
   came from; its row depends on the target's delivery (`dependsOnDeliveryId`) for the network's id.
-- **A scheduled message** (plans/Comms-Messaging.md phase 15) is an ordinary message of its sender at its time:
+- **A scheduled message** (plans/archive/Comms-Messaging.md phase 15) is an ordinary message of its sender at its time:
   `ChatScheduleServices.send#DueMessages` sends it through `send#Message` as the sender, so its delivery rows are written
   then, and the adapter's checks (`check#SmsSend`: the destination, the opt-out, the day's limits; its capabilities and
   fallback) are those of that moment. Nothing about a bridge is decided when it is scheduled.
@@ -189,7 +189,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
 - **An event** (phase 19) is a message whose text is the event (its title, its time in its zone, its place and details),
   so every bridge sends that text; its changes and cancellation are messages of their own and go the same way. An answer
   is no message and goes nowhere; an answer by text from another network is not read.
-- <a id="text-members"></a>**Text members** (plans/Comms-Messaging.md §18.3 phase 18, [SMS](SMS.md#text-members-of-a-room)). A
+- <a id="text-members"></a>**Text members** (plans/archive/Comms-Messaging.md §18.3 phase 18, [SMS](SMS.md#text-members-of-a-room)). A
   mapping with `memberChatActorId` is one outside person in a room by text, its external room id
   `<ours>/<theirs>#<chatRoomId>`. It gets a delivery for a message only, and never for its own member's message; the echo
   rule for it is by actor, not by bridge, so one text member's reply reaches the others on the same bridge. Its mappings

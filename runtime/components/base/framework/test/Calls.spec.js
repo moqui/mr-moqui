@@ -289,7 +289,7 @@ feature("a call that rings out is missed", {
     }
 })
 
-// The direct path (plans/Comms-Messaging.md §8.3 item 15): a one-to-one call of two users goes peer to peer; either
+// The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a one-to-one call of two users goes peer to peer; either
 // one's Always relay my calls, or a third person rung in, keeps it on the media server, and a socket that asks for the
 // direct path then is refused.
 feature("a one-to-one call goes direct unless either person always relays or a third person is rung, and a media-server join moves it for good", {
@@ -361,7 +361,7 @@ feature("a leg whose socket did not come back in a minute leaves, and the call e
     }
 })
 
-// Move to this device (plans/Comms-Messaging.md §8.3 item 6): a second leg of the same person, the first leaving only once
+// Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): a second leg of the same person, the first leaving only once
 // the second's media connected; a move that never connects is left and the call goes on. Call waiting (item 7): a user's
 // own leg on hold, and back when it binds again.
 let movedCall = null

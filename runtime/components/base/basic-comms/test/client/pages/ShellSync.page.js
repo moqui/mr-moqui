@@ -1704,7 +1704,7 @@ test("the shell's history: a link forward to a place on the stack is a new entry
     assert.ok(!root.currentParameters.thread);
 });
 
-// plans/Comms-Messaging.md §7.6: the account view's notification check, as the host (the app) answers it
+// plans/archive/Comms-Messaging.md §7.6: the account view's notification check, as the host (the app) answers it
 test("the notification check shows the device's state, a fix for each item that is off, and a test's time to arrive", async () => {
     await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
     let state = { permission: true, channels: { "chat-messages": true, "chat-mentions": false }, batteryOptimized: true, fullScreen: true,
@@ -1759,7 +1759,7 @@ test("the notification check shows the device's state, a fix for each item that 
         state = Object.assign({}, state, { fcm: false, distributor: null });
         await root.readPushCheck();
         // the phone's dialer through the app: offered (and turned on in Android's settings only) to an account with a
-        // number to call from; the contacts' names, asked again on a tap (plans/Comms-Messaging.md §9.1, §9.2)
+        // number to call from; the contacts' names, asked again on a tap (plans/archive/Comms-Messaging.md §9.1, §9.2)
         assert.equal(row("dialAccount"), null, "no calling account: no row");
         state = Object.assign({}, state, { dialAccount: "registered", contacts: false });
         await root.readPushCheck();
@@ -1789,7 +1789,7 @@ test("the notification check shows the device's state, a fix for each item that 
     }
 });
 
-// plans/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
+// plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
 // current one cannot, the user picks which; a leading *67 is Hide my number
 test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number", async () => {

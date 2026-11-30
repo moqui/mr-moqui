@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Invite links and join requests (plans/Comms-Messaging.md §18.3 phase 17; docs/tools/Comms.md "Invite links"): the
+<!-- Invite links and join requests (plans/archive/Comms-Messaging.md §18.3 phase 17; docs/tools/Comms.md "Invite links"): the
     links of a room (ChatInviteLink, /join/<token>), the join requests (ChatJoinRequest) and their queue, and the private rooms
     listed in Browse. The logic is ChatInvites.js beside this file. Each service checks the caller's access in the room
     (get#RoomAccess); check#InviteToken and join#ByInvite take a token instead. -->

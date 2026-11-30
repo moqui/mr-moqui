@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             prefs = {enterSends: flag('CHAT_ENTER_SENDS', true), sounds: flag('CHAT_SOUNDS', true), readReceipts: flag('CHAT_READ_RECEIPTS', true),
                 typing: flag('CHAT_TYPING', true), linkPreviews: flag('CHAT_LINK_PREVIEWS', true), notifyDefault: ['all', 'mentions', 'none'].includes(level) ? level : '', notifyPreview: flag('CHAT_NOTIFY_PREVIEW', true),
                 autoAwayMinutes: minutes > 0 ? minutes : 10, dndFrom: pref('CHAT_DND_FROM'), dndTo: pref('CHAT_DND_TO'), dndAllowed: dndAllowed,
-                // screen security and one-time codes (plans/Comms-Messaging.md §18.3 phase 21; ChatPrivacyServices)
+                // screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21; ChatPrivacyServices)
                 screenSecurity: ['encrypted', 'app'].includes(pref('CHAT_SCREEN_SECURITY')) ? pref('CHAT_SCREEN_SECURITY') : 'off',
                 otpDelete: flag('CHAT_OTP_DELETE', false),
                 statusPresets: presets.filter((item) => item && (item.text || item.emoji)).slice(0, 12).map((item) => ({emoji: String(item.emoji || ''),
@@ -135,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="DndAllowed">
         <description>Add a person to the current user's do not disturb allowed list (action add), or take one off it
             (remove): CHAT_DND_ALLOWED, userIds joined by commas, which the framework's call ring reads
-            (org.moqui.chat.ChatPushServices.filter#RingUsers, plans/Comms-Messaging.md §7.2 rule 4): on do not disturb a
+            (org.moqui.chat.ChatPushServices.filter#RingUsers, plans/archive/Comms-Messaging.md §7.2 rule 4): on do not disturb a
             call from a person on it still rings the user's phones. At most 50 people; oneself is not on it.</description>
         <in-parameters>
             <parameter name="action" required="true"><description>add or remove</description></parameter>
@@ -518,7 +518,7 @@ along with this software (see the LICENSE.md file). If not, see
             with the members of memberUserIdList or the comma list memberUserIds; each member starts at their own default
             notification level (CHAT_NOTIFY_DEFAULT, which create#Room reads). encrypted true makes a direct or private room
             end-to-end encrypted, for good (C7); false makes it plain. Not given, the default (E2EE by default,
-            plans/Comms-Messaging.md §6.5): a direct room answers the encrypted direct room of exactly these people when
+            plans/archive/Comms-Messaging.md §6.5): a direct room answers the encrypted direct room of exactly these people when
             there is one, else the plain one when there is one, else a new room, encrypted when the user and every member
             have a crypto device in use (org.moqui.chat.ChatKeyServices.check#DevicesReady); a private room is encrypted on
             the same rule; a public room never. encrypted out says what the room is.</description>
@@ -986,7 +986,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const map = summaries[row.chatRoomId]
                 const root = map[String(Number(row.eventSeq))] || {}
                 const lastReply = row.threadLastEventSeq != null ? map[String(Number(row.threadLastEventSeq))] || {} : {}
-                // a blocked person's root is left out, and a last reply of theirs shows nothing (plans/Comms-Messaging.md §18.3 phase 11)
+                // a blocked person's root is left out, and a last reply of theirs shows nothing (plans/archive/Comms-Messaging.md §18.3 phase 11)
                 if (hidden.has(row.senderUserId)) continue
                 const lastHidden = hidden.has(row.threadLastUserId)
                 items.push({chatRoomId: row.chatRoomId, roomName: room.roomName ?? null, roomTypeEnumId: room.roomTypeEnumId ?? null,

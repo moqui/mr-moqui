@@ -30,7 +30,7 @@
 //!   (`gen/android/.../CallManager.kt`) with the media in the webview: an Answer's deep link opens the call in the
 //!   shell, a Decline and the push token's registration go to the server from Rust with no webview.
 //! - [`dial`]: the phone's dialer and Contacts calling a number through the app's calling account, which the app's
-//!   Dialer places (plans/Comms-Messaging.md §9.1).
+//!   Dialer places (plans/archive/Comms-Messaging.md §9.1).
 
 #[cfg(target_os = "android")]
 mod android;
@@ -219,7 +219,7 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
         Box::new(shell),
     ));
     app.manage(Arc::clone(&host));
-    // a tap on a page's notification (`notify`): its link in the shell (plans/Comms-Messaging.md §7.5), when the app
+    // a tap on a page's notification (`notify`): its link in the shell (plans/archive/Comms-Messaging.md §7.5), when the app
     // signed it for the current account; the activity is exported, so any app can send a tap's intent (SEC-CLI-88)
     #[cfg(mobile)]
     {
@@ -417,7 +417,7 @@ fn opened_call(app: &AppHandle, link: calls::CallLink) {
 /// A number from the phone's dialer taken before the app's host was made, opened once it is.
 static EARLY_DIAL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// A number the phone's dialer handed over (plans/Comms-Messaging.md §9.1): the Dialer shows it, off the main thread,
+/// A number the phone's dialer handed over (plans/archive/Comms-Messaging.md §9.1): the Dialer shows it, off the main thread,
 /// or it is kept until the host is made.
 fn opened_dial(app: &AppHandle, number: String) {
     match app.try_state::<Arc<MobileHost>>() {
@@ -449,7 +449,7 @@ fn on_event(app: &AppHandle, event: RunEvent) {
                         None => log::info!("A room link before the app was set up: the shell opens as it is"),
                     }
                 } else if join::is_join_link(&url) {
-                    // a room's invite link from its join page (plans/Comms-Messaging.md §18.3 phase 17): only a page of a
+                    // a room's invite link from its join page (plans/archive/Comms-Messaging.md §18.3 phase 17): only a page of a
                     // server the app has an account on opens, where the person presses Join
                     match (join::join_link_of(&url), app.try_state::<Arc<MobileHost>>()) {
                         (Some((host, token)), Some(state)) => {

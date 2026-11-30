@@ -71,7 +71,7 @@ fn the_device_is_named_for_the_phones_model() {
 }
 
 /// Each of the app's own commands in the handler is in build.rs' `COMMANDS` (the app manifest) and allowed in the
-/// capability, so none is refused on the phone (secure_screen, plans/Comms-Messaging.md §18.3 phase 16, was not at
+/// capability, so none is refused on the phone (secure_screen, plans/archive/Comms-Messaging.md §18.3 phase 16, was not at
 /// first).
 #[test]
 fn every_command_of_the_handler_is_in_the_manifest_and_allowed() {

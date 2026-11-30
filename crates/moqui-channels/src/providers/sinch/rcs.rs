@@ -13,7 +13,7 @@
  */
 
 //! Business RCS on the Sinch Conversation API: the `rcs-sinch` adapter's part of [`super`] (docs/interfaces/RCS.md
-//! "Sinch", plans/Comms-Messaging.md §16 RCS phase 1), **not yet tested with Sinch**: the shapes are from its
+//! "Sinch", plans/archive/Comms-Messaging.md §16 RCS phase 1), **not yet tested with Sinch**: the shapes are from its
 //! documentation. A `ChatBridge` of type `CbtRcs` with `adapterName` `rcs-sinch`, on a Conversation API app of its own
 //! with the `RCS` channel (the agent) and the `SMS` channel (and `MMS` for files) set up; its `configJson` has the keys
 //! of an `sms-sinch` bridge, `smsSender` required (the bridge's home number: our number of an RCS message, which names
@@ -28,7 +28,7 @@
 //!   number): our number is `smsSender`. An `OPT_OUT` on the `RCS` channel is a STOP.
 //! - **The path.** A delivery report's `channel_identity.channel` (`RCS`, `SMS`, `MMS`); `SWITCHING_CHANNEL` (RCS
 //!   failed, the next channel is tried) is the fallback's.
-//! - **Rich messages** (plans/Comms-Messaging.md §18.3 phase 13, [`rich_message`]): a text with chips is a
+//! - **Rich messages** (plans/archive/Comms-Messaging.md §18.3 phase 13, [`rich_message`]): a text with chips is a
 //!   `choice_message`, a card a `card_message`, cards a `carousel_message`; a reply a `text_message` choice with its
 //!   `postback_data`, a link a `url_message`, a call a `call_message`. With the fallback, `explicit_channel_omni_message`
 //!   gives the SMS channel our fallback text, or the MMS channel a card of it with the first image

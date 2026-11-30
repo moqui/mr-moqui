@@ -456,7 +456,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('peerNames', context))</script></actions>
     </service>
 
-    <!-- ========== E2EE by default (plans/Comms-Messaging.md §6.5) ========== -->
+    <!-- ========== E2EE by default (plans/archive/Comms-Messaging.md §6.5) ========== -->
 
     <service verb="get" noun="EncryptionDefault">
         <description>One bit for the people of userIdList (at most 50): encrypted, whether a new direct or private room of

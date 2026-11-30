@@ -1352,7 +1352,7 @@ the same caller (a user, or for an outside call the same number) called in the 3
 (`ChatPushServices.filter#RingUsers`; when that check fails, everyone rings, logged).
 
 **Chat push.** A chat message reaches the devices of the members who should hear of it through the chat push worker
-(`service/chat_push.rs`, `org.moqui.chat.ChatPushServices`; [Comms-Messaging](../../plans/Comms-Messaging.md) §7), not
+(`service/chat_push.rs`, `org.moqui.chat.ChatPushServices`; [Comms-Messaging](../../plans/archive/Comms-Messaging.md) §7), not
 `send#WebPush`: `append#Event` writes a `ChatPushJob` in the message's transaction, and after the commit the worker
 applies the room's level (All; Mentions, also for a muted room: the user's mentions, replies and thread replies;
 Nothing), leaves out a user who has read it, holds the pushes of a user on do not disturb until it ends (one summary

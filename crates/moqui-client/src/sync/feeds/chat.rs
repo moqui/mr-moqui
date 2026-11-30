@@ -39,7 +39,7 @@
 //! (it is read again next time). More than [`REREAD_MAX`] messages, or a reset, drops the room's held events and reads
 //! its latest page. A room with no events held only takes its cursor. Only rooms the store holds are read.
 //!
-//! Disappearing messages (plans/Comms-Messaging.md phase 16): a room change with no `eventSeq` and
+//! Disappearing messages (plans/archive/Comms-Messaging.md phase 16): a room change with no `eventSeq` and
 //! `{cause: 'expired', before}` is the room's marker, folded in its order: every held event of the room due by `before`
 //! goes, with its kept pages (`offline::expire_room`). Each run first sweeps what is due by this device's clock
 //! (`offline::sweep_expired`).

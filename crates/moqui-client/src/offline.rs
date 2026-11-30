@@ -35,7 +35,7 @@
 //!   cursor in the server's form, one store's or mr-mantle's several) and `thread` (its kept fields and messages). The
 //!   rest, and these when the rows do not cover the request, come from the kept answer. Nothing kept: none, and the
 //!   scheme answers 502 as before.
-//! - A disappearing message (its `expireDate`, plans/Comms-Messaging.md phase 16) is never answered once due: a chat
+//! - A disappearing message (its `expireDate`, plans/archive/Comms-Messaging.md phase 16) is never answered once due: a chat
 //!   answer sweeps the due rows first ([`sweep_expired`], which drops the room's kept `timeline` and `roomView` answers
 //!   too), and a kept answer is given less its due events. The pushes and the feeds remove what the server says went
 //!   ([`expire_room`]).
@@ -278,7 +278,7 @@ pub fn answer(store: &Store, kind: Kind, bare: &str, query: &str) -> Option<Vec<
     }
 }
 
-// ---- disappearing messages (plans/Comms-Messaging.md phase 16) ----
+// ---- disappearing messages (plans/archive/Comms-Messaging.md phase 16) ----
 
 /// Every kept event due by `now_ms` goes (`Store::expire_chat_events`), with the kept pages of each room it went from.
 /// Gives those rooms; a failure is logged, and the rows are due again next time.

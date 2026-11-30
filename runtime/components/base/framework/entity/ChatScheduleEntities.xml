@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Scheduled sends and message reminders in chat (plans/Comms-Messaging.md §18.3 phase 15;
+<!-- Scheduled sends and message reminders in chat (plans/archive/Comms-Messaging.md §18.3 phase 15;
     org.moqui.chat.ChatScheduleServices, ChatSchedule.js). No Java counterpart; mail's scheduled sends are
     moqui.basic.email.EmailMessage's own (EmailClientServices.send#DueDrafts).
 

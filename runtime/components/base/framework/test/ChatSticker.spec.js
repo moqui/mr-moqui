@@ -1,4 +1,4 @@
-// Sticker packs (plans/Comms-Messaging.md §18.3 phase 20; ChatSticker.js, ChatStickerServices): a user's own packs and the
+// Sticker packs (plans/archive/Comms-Messaging.md §18.3 phase 20; ChatSticker.js, ChatStickerServices): a user's own packs and the
 // server's (a sticker admin's); a picture checked by decoding it, so an SVG or a page in a picture's name is refused; who
 // may see a pack's pictures; a sent sticker a copy of its picture in the room, left out of the room's files, its words for
 // the lists, and kept when its pack is deleted.

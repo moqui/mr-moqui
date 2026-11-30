@@ -63,7 +63,7 @@
  * - thisDeviceId(): the deviceId this browser uses for the signed-in user, without loading anything (null when none).
  * - state: {status: idle, loading, ready or error, deviceId, matrixUserId, error, problem ({reasonCode storeUnreadable,
  *   deviceId}: the store cannot be read)}.
- * - setupStatus(): whether this device reads what was sent before it (plans/Comms-Messaging.md §6.5): {deviceId, backup,
+ * - setupStatus(): whether this device reads what was sent before it (plans/archive/Comms-Messaging.md §6.5): {deviceId, backup,
  *   restored, verified, otherDevices}. A verification with another of this user's devices asks it for the secrets this
  *   device lacks (requestSecrets asks again); a backup key it sends is used when it opens the current backup, and the
  *   backup is restored with it. ensureDevice({automatic: true}) is Chat's, as it opens: a device made so is marked.
@@ -475,7 +475,7 @@
         }
     }
 
-    // options.automatic: Chat asks for the device as it opens (plans/Comms-Messaging.md §6.5); a device made by it is marked
+    // options.automatic: Chat asks for the device as it opens (plans/archive/Comms-Messaging.md §6.5); a device made by it is marked
     // so on the server, where it counts toward the encryption default only once it was used on another day or verified
     function ensureDevice(options) {
         if (elsewhere()) return Promise.reject(elsewhereError());
@@ -945,7 +945,7 @@
             const settings = new sdk.EncryptionSettings();
             settings.historyVisibility = sdk.HistoryVisibility.Shared;
             settings.sharingStrategy = onlyVerified ? sdk.CollectStrategy.onlyTrustedDevices() : sdk.CollectStrategy.allDevices();
-            // a room with disappearing messages (plans/Comms-Messaging.md §18.3 phase 16): a session lasts the timer (a week at
+            // a room with disappearing messages (plans/archive/Comms-Messaging.md §18.3 phase 16): a session lasts the timer (a week at
             // most) or 100 messages, so no key outlives the messages it opens
             const timer = root.moqui && root.moqui.chat && root.moqui.chat.expiry ? root.moqui.chat.expiry.timerOf(chatRoomId) : 0;
             if (timer > 0) {
@@ -1331,7 +1331,7 @@
         return { version, imported, total, failed, current };
     }
 
-    // ---- setting up a new device (plans/Comms-Messaging.md §6.5) ----
+    // ---- setting up a new device (plans/archive/Comms-Messaging.md §6.5) ----
 
     const BACKUP_SECRET = "m.megolm_backup.v1";
     // this device was verified with another of its user's devices here (a user with no cross-signing has no other proof)
@@ -1621,7 +1621,7 @@
         return refreshVerifications();
     }
 
-    // ---- what this device keeps sealed in the browser's storage (plans/Comms-Messaging.md phase 15) ----
+    // ---- what this device keeps sealed in the browser's storage (plans/archive/Comms-Messaging.md phase 15) ----
     // An encrypted room's scheduled message is kept by the device that scheduled it until its time: sealed with AES-GCM
     // under a key derived (HKDF) from the device's store key, which the server gives only to the device's own signed-in
     // user and does not store. Neither the stored draft nor the server alone opens it. The key lives in this page only.

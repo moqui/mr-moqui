@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * Disappearing messages and view-once media in the page (plans/Comms-Messaging.md §18.3 phase 16): moqui.chat.expiry, beside
+ * Disappearing messages and view-once media in the page (plans/archive/Comms-Messaging.md §18.3 phase 16): moqui.chat.expiry, beside
  * the chat store of WebrootChat.js (loaded after it, in qapps.xml and the desktop shell's index.html).
  *
  *   - The room's timer in words: options (the dialog's choices), label, short (the header's chip) and left (the time a

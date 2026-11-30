@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Location messages (plans/Comms-Messaging.md §18.3 phase 20): a message with content.location (coordinates, an address
+<!-- Location messages (plans/archive/Comms-Messaging.md §18.3 phase 20): a message with content.location (coordinates, an address
     or both, a label) whose body is its words and an OpenStreetMap link, so every client, bridge and text shows it. No map,
     no geocoding, no outside request. A live location (plans/archive/Location-Sharing.md §3.5) is a LocationServices share with
     the room's members and a message that carries the share's id, never a position (send#LiveLocation, get#LiveLocation).

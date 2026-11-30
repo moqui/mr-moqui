@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chat expiry worker (plans/Comms-Messaging.md §18.3 phase 16): disappearing messages and view-once media are
+//! The chat expiry worker (plans/archive/Comms-Messaging.md §18.3 phase 16): disappearing messages and view-once media are
 //! deleted at their time, not by a daily job. The rules are in
 //! `framework/service/org/moqui/chat/ChatExpiryServices.xml`; this is only the clock.
 //!

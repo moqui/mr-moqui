@@ -179,7 +179,7 @@ dependencies {
     implementation("androidx.work:work-runtime:2.10.1")
     // the ring's CallStyle notification and the full-screen intent check (CallService.kt)
     implementation("androidx.core:core:1.13.1")
-    // UnifiedPush on a phone without Google Play (plans/Comms-Messaging.md §7.4): a distributor's endpoint per account,
+    // UnifiedPush on a phone without Google Play (plans/archive/Comms-Messaging.md §7.4): a distributor's endpoint per account,
     // its pushes opened with the account's own push keys in Rust (RustKeyManager.kt)
     implementation("org.unifiedpush.android:connector:3.3.5")
     if (fcm) {

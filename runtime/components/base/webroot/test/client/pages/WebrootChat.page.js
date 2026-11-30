@@ -812,7 +812,7 @@ test("the new-chat pickers: one person is a direct chat, several a group (with a
     assert.equal(chat.pickKind(["bob", "cy"]), "group");
     assert.equal(chat.pickKind(["tel:+15552224000"]), "number");
     assert.equal(chat.pickKind(["tel:+15552224000", "bob"]), "mixed");
-    // several numbers: a group text (plans/Comms-Messaging.md §9)
+    // several numbers: a group text (plans/archive/Comms-Messaging.md §9)
     assert.equal(chat.pickKind(["tel:+15552224000", "tel:+15552225000"]), "numbers");
     const posts = [];
     const post = (name, params) => { posts.push({ name, params }); return Promise.resolve({ chatRoomId: "R" + posts.length }); };
@@ -839,7 +839,7 @@ test("the new-chat pickers: one person is a direct chat, several a group (with a
         [{ value: "+15550004000", label: "+15550004000 · Office" }, { value: "+15550004001", label: "+15550004001" }]);
 });
 
-// plans/Comms-Messaging.md §9, Phone book: a phone room's numbers by their names, the phone's contacts first, then the
+// plans/archive/Comms-Messaging.md §9, Phone book: a phone room's numbers by their names, the phone's contacts first, then the
 // apps' call-context; the pickers' extra options from the phone's contacts
 test("a phone room is named by its numbers' names, the phone's contacts first; the picker offers the phone's contacts", async () => {
     const host = window.moquiDesktop;
@@ -893,7 +893,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     }
 });
 
-// plans/Comms-Messaging.md §7.5: the app's notification of a socket event follows the rules of the server's pushes
+// plans/archive/Comms-Messaging.md §7.5: the app's notification of a socket event follows the rules of the server's pushes
 test("the app notifies a message by the room's level, not its own, not on do not disturb or while shown, and no text sealed", () => {
     const message = event({ eventSeq: 9, senderName: "Bob", bodyText: "Lunch\n at noon?", mentions: [] });
     const base = { me: "ann", levels: { R1: "all" }, appRoot: "/qapps/Comms" };
@@ -1142,13 +1142,13 @@ test("Info (Comms-Messaging §4, COM-UI-008): Sent, a bridged message's delivery
         { networkName: "SMS", bridgeName: "Office line", state: "accepted" }, { networkName: "SMS", bridgeName: "Shop line", state: "pending" },
         { networkName: "Matrix", bridgeName: "Matrix bridge", state: "accepted" }] } });
     assert.deepEqual(chat.messageInfo(twice, members, { me: "ann" }).delivered.map((one) => one.name), ["SMS · Office line", "SMS · Shop line", "Matrix"]);
-    // a group text (plans/Comms-Messaging.md §9): each recipient's receipt, one failed while the other got it
+    // a group text (plans/archive/Comms-Messaging.md §9): each recipient's receipt, one failed while the other got it
     const group = event({ eventSeq: 5, sentDate: 1000, senderUserId: "ann", delivery: { state: "accepted", destinations: [
         { networkName: "SMS", state: "accepted", receipt: "delivered", recipients: { "+15552220002": "failed", "+15552220001": "delivered" } }] } });
     lines = chat.messageInfoLines(chat.messageInfo(group, members, { me: "ann" }), when).filter((line) => line.key === "delivered" || line.key === "recipient");
     assert.deepEqual(lines.map((line) => line.label + ": " + line.text), ["SMS: Delivered: the network's receipt says so",
         "+15552220001: Delivered: the network's receipt says so", "+15552220002: Not delivered"]);
-    // an RCS bridge's message (plans/Comms-Messaging.md §16): the way it went; "as SMS" on the bubble only for the fallback
+    // an RCS bridge's message (plans/archive/Comms-Messaging.md §16): the way it went; "as SMS" on the bubble only for the fallback
     const rcs = (path) => event({ eventSeq: 5, sentDate: 1000, senderUserId: "ann", delivery: { state: "accepted", destinations: [
         { networkName: "RCS", state: "accepted", receipt: "delivered", path }] } });
     const sentAs = (path) => chat.messageInfoLines(chat.messageInfo(rcs(path), members, { me: "ann" }), when).filter((line) => line.key === "path").map((line) => line.text);
@@ -1310,7 +1310,7 @@ test("the mail lines are asked once for the page within five minutes, by room; a
     chat.mailCache = null;
 });
 
-// ---- one person across networks (plans/Comms-Messaging.md §11.1, phase 22) ----
+// ---- one person across networks (plans/archive/Comms-Messaging.md §11.1, phase 22) ----
 const personState = () => ({
     personList: [
         { personKey: "p:9", name: "Jane", nameFrom: "mine", userId: null, addresses: [{ addressKey: "tel:+15550001", kind: "tel", label: "+15550001" }],
@@ -1421,7 +1421,7 @@ test("the people are asked once for the page and shared; a change asks again; th
     assert.equal(card.computed.typed.call({ addText: "Jane" }), null);
 });
 
-// Disappearing messages (plans/Comms-Messaging.md §18.3 phase 16; WebrootChatExpiry.js)
+// Disappearing messages (plans/archive/Comms-Messaging.md §18.3 phase 16; WebrootChatExpiry.js)
 test("disappearing messages: the timer in words, the server's clock, what is due, and the page's own expired signal", async () => {
     const expiry = chat.expiry;
     assert.deepEqual(expiry.options().map((option) => option.value), [0, 30, 300, 3600, 28800, 86400, 604800, 2419200]);
@@ -1480,7 +1480,7 @@ test("disappearing messages: the timer in words, the server's clock, what is due
     expiry.resetClock();
 });
 
-// ---- scheduled sends and reminders (plans/Comms-Messaging.md phase 15) ----
+// ---- scheduled sends and reminders (plans/archive/Comms-Messaging.md phase 15) ----
 
 test("the times offered: Remind me in 20 minutes, an hour and tomorrow at 9; Send later's Monday morning only from a Friday or Saturday", () => {
     // a Friday 15:30:20 and a Wednesday 15:30, in the user's zone (UTC here)

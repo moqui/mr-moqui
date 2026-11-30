@@ -1,4 +1,4 @@
-// Event messages with RSVP (plans/Comms-Messaging.md §18.3 phase 19; ChatCal.js, ChatCalServices): an event is a
+// Event messages with RSVP (plans/archive/Comms-Messaging.md §18.3 phase 19; ChatCal.js, ChatCalServices): an event is a
 // message whose body is the event in words (what bridges and texts get), with its rows and the members' answers; a
 // reminder an answer asks for (phase 15's), moved with a change and cancelled with No or a cancellation; changes and a
 // cancellation posted as messages; the .ics file. The clock is pinned with ec.user.setEffectiveTime.

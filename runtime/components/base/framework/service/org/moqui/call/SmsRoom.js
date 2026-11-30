@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Text members of a room (plans/Comms-Messaging.md §18.3 phase 18; docs/interfaces/SMS.md "Text members of a room"): the
+// Text members of a room (plans/archive/Comms-Messaging.md §18.3 phase 18; docs/interfaces/SMS.md "Text members of a room"): the
 // services of org.moqui.call.SmsRoomServices and the helpers Sms.js calls.
 //
 // A moderator of a private room adds an outside number, with the person's consent, on one of their granted numbers that an
@@ -9,7 +9,7 @@
 // room's messages go to it as texts, "Ann: ...", checked in room mode (check#SmsSend chatRoomId), and its replies come back
 // through receive#Sms as the member.
 //
-// One room per outside number on each of our numbers (the user's decision, plans/Comms-Messaging.md §19.1): while a number
+// One room per outside number on each of our numbers (the user's decision, plans/archive/Comms-Messaging.md §19.1): while a number
 // is a text member on ours, all of its texts to ours go to that room, and a send from the pair room of the two is refused
 // (inRoomByText). A further room on a number is refused (noFreeNumber), and the add dialog says why.
 //
@@ -242,7 +242,7 @@ function addTextMember(p) {
 
 /** Why the number of ours is taken for the person: the room they are a text member of on it (archived or not). */
 function takenText(choice) {
-  // one room per outside number on each of our numbers (plans/Comms-Messaging.md §19.1)
+  // one room per outside number on each of our numbers (plans/archive/Comms-Messaging.md §19.1)
   const roomName = choice.takenRoomName || ec.l10n.localize('a room')
   return choice.takenArchived
     ? ec.resource.expand('This person is still a text member of ${roomName}, which is archived, on this number; another number is needed, or take them out of it.', '', { roomName })

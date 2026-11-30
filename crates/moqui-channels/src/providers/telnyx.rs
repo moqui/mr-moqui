@@ -36,7 +36,7 @@
 //!   bridge's replicated copy, so an edge node checks it. `message.received` is a text (a group MMS's numbers in `to`
 //!   and `cc`), `message.sent` and `message.finalized` a receipt; others are left.
 //!
-//! Its encryption is `None` (plans/Comms-Messaging.md §6.3): the API is reached over TLS, but Telnyx, the carriers and
+//! Its encryption is `None` (plans/archive/Comms-Messaging.md §6.3): the API is reached over TLS, but Telnyx, the carriers and
 //! the phone network read every text.
 
 use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};

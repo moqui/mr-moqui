@@ -71,7 +71,7 @@ pub(crate) fn under(path: &str, root: &str) -> bool {
 
 /// The notification id of a page's `tag` (a room's `chat-<id>`, a call's `call-<id>`) for `account`: the same tag of
 /// the same account replaces and removes the same notification, and another account's room of the same id is another
-/// notification (plans/Comms-Messaging.md §7.5). None for no tag: a notification of its own.
+/// notification (plans/archive/Comms-Messaging.md §7.5). None for no tag: a notification of its own.
 pub(crate) fn tag_id(account: Option<&str>, tag: Option<&str>) -> Option<i32> {
     let tag = tag.map(str::trim).filter(|tag| !tag.is_empty())?;
     // FNV-1a, kept positive and clear of the ids Android's own notifications of the app use (below 1000)
@@ -201,7 +201,7 @@ pub(crate) fn notify_clear(app: AppHandle, tag: String) -> Result<(), String> {
 }
 
 /// The room the shell shows now (none: no room): its pushes show no notification while the app is in front, as the
-/// server sends none to a room read (plans/Comms-Messaging.md §7.5). The shell's page only, by its nonce (SEC-CLI-97);
+/// server sends none to a room read (plans/archive/Comms-Messaging.md §7.5). The shell's page only, by its nonce (SEC-CLI-97);
 /// the room the shell left goes with its page (`MobileHost::page_gone`), as a `null` sent while it leaves has no nonce.
 #[tauri::command(async)]
 pub(crate) fn chat_room_shown(
@@ -266,7 +266,7 @@ pub(crate) fn tapped_path<'a>(
     crate::calls::signature_matches(&expected, sig?).then_some(path)
 }
 
-/// The phone's notification state for the shell's check screen (plans/Comms-Messaging.md §7.6): the native code's
+/// The phone's notification state for the shell's check screen (plans/archive/Comms-Messaging.md §7.6): the native code's
 /// (`permission`, `channels`, `batteryOptimized`, `fullScreen`, `lastPushDate`, `lastPushKind`, `fcm`), and whether the
 /// push token is registered with the current account's server (`registered`). The shell's page only, by its nonce
 /// (SEC-CLI-97).
@@ -360,10 +360,10 @@ fn native_state() -> Result<serde_json::Value, String> {
 /// joined), `screen` and `offScreen` (its call screen shown or left: over the lock screen the app shows the call's
 /// screen only), `held` (call waiting put it on hold: its leg stays in the call, and its Telecom call goes on hold;
 /// `joined` again takes it off), and `video` or `voice` (the call's kind now: its default audio route, and
-/// picture-in-picture for video; plans/Comms-Messaging.md §8.3 items 3 to 5).
+/// picture-in-picture for video; plans/archive/Comms-Messaging.md §8.3 items 3 to 5).
 pub(crate) const CALL_STATES: [&str; 7] = ["joined", "left", "screen", "offScreen", "held", "video", "voice"];
 
-/// The call's audio for the shell's speaker button (plans/Comms-Messaging.md §8.3 item 5): `{route, routes}`, the
+/// The call's audio for the shell's speaker button (plans/archive/Comms-Messaging.md §8.3 item 5): `{route, routes}`, the
 /// route in use and the ones Telecom offers (`earpiece`, `speaker`, `wired`, `bluetooth`). The shell's only.
 #[tauri::command(async)]
 pub(crate) fn call_audio(
@@ -384,7 +384,7 @@ pub(crate) fn call_audio(
     Ok(serde_json::json!({ "route": null, "routes": [] }))
 }
 
-/// Screen security for `reason` (`ScreenSecurity.set`, Android's `FLAG_SECURE`; plans/Comms-Messaging.md §18.3 phase 16):
+/// Screen security for `reason` (`ScreenSecurity.set`, Android's `FLAG_SECURE`; plans/archive/Comms-Messaging.md §18.3 phase 16):
 /// whether it is on now. Elsewhere nothing is done and the answer is false. Only for the shell's page.
 #[tauri::command(async)]
 pub(crate) fn secure_screen(
@@ -415,7 +415,7 @@ pub(crate) fn secure_screen(
     }
 }
 
-/// An event the shell asks the phone's calendar app to add (plans/Comms-Messaging.md §18.3 phase 19).
+/// An event the shell asks the phone's calendar app to add (plans/archive/Comms-Messaging.md §18.3 phase 19).
 #[derive(serde::Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct CalendarEntry {
@@ -571,7 +571,7 @@ pub(crate) fn call_take_answer(
 }
 
 /// The shell's word, as it loads for the current account, of whether it has a number to call from (its Dialer's caller
-/// IDs, plans/Comms-Messaging.md §9.1): the app's calling account for the phone's dialer is registered while an account
+/// IDs, plans/archive/Comms-Messaging.md §9.1): the app's calling account for the phone's dialer is registered while an account
 /// here has one, and taken away when none has. The shell's only.
 #[tauri::command(async)]
 pub(crate) fn call_dial_account(
@@ -632,7 +632,7 @@ const CONTACTS_MAX: i32 = 10;
 /// The most numbers named at once.
 const NAMES_MAX: usize = 50;
 
-/// The phone's contacts whose name or number has `term` (plans/Comms-Messaging.md §9.2), for the new-chat picker:
+/// The phone's contacts whose name or number has `term` (plans/archive/Comms-Messaging.md §9.2), for the new-chat picker:
 /// `[{name, number}]`, at most ten. The first search asks for the contacts permission (with its reason); without it,
 /// none. Read on the phone only, for the shell's page; nothing is sent anywhere. The permission's answer is waited for on
 /// Tauri's blocking pool, never a runtime worker.
@@ -762,7 +762,7 @@ pub(crate) fn external_url(text: &str) -> Result<Url, String> {
             }
             Some(_) => Ok(url),
         },
-        // geo: a chat location's Open in maps, for the phone's maps app (plans/Comms-Messaging.md §18.3 phase 20)
+        // geo: a chat location's Open in maps, for the phone's maps app (plans/archive/Comms-Messaging.md §18.3 phase 20)
         "mailto" | "tel" | "sip" | "geo" => Ok(url),
         scheme if app_scheme(scheme) => Ok(url),
         scheme => Err(format!("Not opened outside the app: {scheme}:")),

@@ -107,7 +107,7 @@ pub(crate) fn take_link(nonce: &str, id: &str) -> Option<CallLink> {
         .take(nonce, id, now_ms())
 }
 
-/// The numbers the phone's dialer handed over and not yet taken (plans/Comms-Messaging.md §9.1).
+/// The numbers the phone's dialer handed over and not yet taken (plans/archive/Comms-Messaging.md §9.1).
 static DIALS: Mutex<Option<crate::dial::DialLinks>> = Mutex::new(None);
 
 /// A number the phone's dialer handed the app (`Native.dialLink`): the nonce of its link, or none for no number.
@@ -663,7 +663,7 @@ pub(crate) fn reply_html(text: &str) -> String {
 }
 
 /// Queue an operation of `kind` for `account` in its outbox, as a page would (`moqui_client::sync::outbox`), and wake
-/// the app's sender: the notification's Reply and Mark read (plans/Comms-Messaging.md §7.4, Actions), sent with no
+/// the app's sender: the notification's Reply and Mark read (plans/archive/Comms-Messaging.md §7.4, Actions), sent with no
 /// WebView, offline too (the native code also asks `FlushWorker.kt` to send).
 fn queue_op(dir: &Path, account: &str, kind: &str, payload: &Value) -> Result<(), String> {
     let core = core_in(dir)?;
@@ -728,7 +728,7 @@ pub(crate) fn ack_push(dir: &Path, account: &str, ack_id: &str) {
     }
 }
 
-/// The check screen's test (plans/Comms-Messaging.md §7.6): `account`'s server pushes a test to this device through
+/// The check screen's test (plans/archive/Comms-Messaging.md §7.6): `account`'s server pushes a test to this device through
 /// the full path (`/qapps/testClientPush`). Its answer: `{ackIdList, queuedDate, reasonCode}`.
 pub(crate) fn test_push(core: &Client, account: &str) -> Result<Value, String> {
     let asked = asked(core)

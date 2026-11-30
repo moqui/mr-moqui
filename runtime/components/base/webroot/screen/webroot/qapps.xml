@@ -210,7 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- A test notification to this device through the full push path (send#TestPush; the app's notification check,
-        plans/Comms-Messaging.md §7.6): {ackIdList, queuedDate, reasonCode}. -->
+        plans/archive/Comms-Messaging.md §7.6): {ackIdList, queuedDate, reasonCode}. -->
     <transition name="testClientPush" method="post">
         <parameter name="endpoint"/>
         <actions><script><![CDATA[

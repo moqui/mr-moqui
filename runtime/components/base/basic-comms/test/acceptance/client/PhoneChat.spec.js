@@ -1,4 +1,4 @@
-// The phone's chat (plans/Comms-Messaging.md §2.3): the bundled shell's home at 390 x 844, with a stand-in host and server
+// The phone's chat (plans/archive/Comms-Messaging.md §2.3): the bundled shell's home at 390 x 844, with a stand-in host and server
 // (pages/PhoneChat.page.js, whose server answers Chat's transitions as BasicComms does and textRoom as the SMS pair room
 // does for a user with a number that texts). The room list fills the screen and Start chat opens the full-screen picker;
 // a direct chat with one person, a named group with two and a text to a number start from it; bubbles put the user's own

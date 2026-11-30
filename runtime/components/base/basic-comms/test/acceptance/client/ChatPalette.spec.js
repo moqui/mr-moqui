@@ -1,4 +1,4 @@
-// The quick switcher on the web (plans/Comms-Messaging.md §3, "Done when"): in Comms, Mod+K, two letters and Enter open a
+// The quick switcher on the web (plans/archive/Comms-Messaging.md §3, "Done when"): in Comms, Mod+K, two letters and Enter open a
 // room. The room created for this walk is found by its two-letter prefix through the server's palette
 // (shellSearch, search#PaletteRooms), whose Chat rooms lead while Comms is the current app, with no # prefix. The same
 // walk in the desktop app's shell is ChatDesktop. Comms is the server's comms app (calls.appRoot of the page's config):

@@ -1,4 +1,4 @@
-// A person blocked in chat (plans/Comms-Messaging.md §18.3 phase 11; ChatBlocks.js, ChatBlockServices, the filters in
+// A person blocked in chat (plans/archive/Comms-Messaging.md §18.3 phase 11; ChatBlocks.js, ChatBlockServices, the filters in
 // ChatServices): refused, as a user that does not exist, a direct room with the blocker and adding them to a room; their
 // messages in a shared room hidden from the blocker (the timeline, the links) and counting nothing (unread, mentions,
 // activity); the blocker's direct room with them in Spam & blocked, where it shows everything; Block from the direct

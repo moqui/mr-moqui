@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Rich messages (plans/Comms-Messaging.md §18.3 phase 13, §16 RCS phase 2): the services of
+// Rich messages (plans/archive/Comms-Messaging.md §18.3 phase 13, §16 RCS phase 2): the services of
 // org.moqui.chat.ChatRichServices. A rich message is a message (CetMessage) with content.rich: a text with suggestion
 // chips, a card, or a carousel of cards, each with its suggestions (a reply, a link or a call). Its body and bodyText are
 // the fallback, made here from the rich content (the words, each card's title and description, "label: URL" for a link,

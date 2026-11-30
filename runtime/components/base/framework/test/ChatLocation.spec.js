@@ -1,4 +1,4 @@
-// Location messages (plans/Comms-Messaging.md §18.3 phase 20; ChatLocation.js, ChatLocationServices): a place with its
+// Location messages (plans/archive/Comms-Messaging.md §18.3 phase 20; ChatLocation.js, ChatLocationServices): a place with its
 // coordinates or an address, its words and an OpenStreetMap link (what bridges and texts get), refused when it is not a
 // place or in an encrypted room. The inbound RCS location (Sms.js) is the providers' tests (moqui-channels). A live
 // location (plans/archive/Location-Sharing.md §3.5) is a share with the room's members and a message carrying its id only.

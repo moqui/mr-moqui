@@ -46,7 +46,7 @@ private const val BACK_SCRIPT =
 
 /**
  * A change of the phone's default network during a call (Wi-Fi to mobile data and back) tells the call's page, which
- * restarts ICE on the same connection, so the call goes on with no new join or ring (plans/Comms-Messaging.md §8.3
+ * restarts ICE on the same connection, so the call goes on with no new join or ring (plans/archive/Comms-Messaging.md §8.3
  * item 10; WebrootCall.js `moqui.call.networkChanged`). The first network, the one there at the start, is not a change.
  */
 class NetworkWatch(private val webView: () -> WebView?) : ConnectivityManager.NetworkCallback() {
@@ -201,7 +201,7 @@ class MainActivity : TauriActivity() {
 
   /**
    * The user force-stopped the app since it last said so (Android 11+): no push reached it until now, which it says once
-   * (plans/Comms-Messaging.md §7.4, After reboot and update).
+   * (plans/archive/Comms-Messaging.md §7.4, After reboot and update).
    */
   private fun tellForceStopOnce() {
     val stopped = PushCheck.forceStoppedDate(this)
@@ -292,7 +292,7 @@ class MainActivity : TauriActivity() {
     super.onBackPressed()
   }
 
-  // ---- picture-in-picture (plans/Comms-Messaging.md §8.2 Leave the app, §8.3 item 4) ----
+  // ---- picture-in-picture (plans/archive/Comms-Messaging.md §8.2 Leave the app, §8.3 item 4) ----
 
   /** The window's actions in picture-in-picture: Mute and Hang up the call the app is in. */
   private fun pipActions(): List<android.app.RemoteAction> {
@@ -383,7 +383,7 @@ class MainActivity : TauriActivity() {
           if (isFinishing || isDestroyed) return@post
           prefs.edit().putBoolean("askedForCalls", true).apply()
           Log.i(CallManager.TAG, "Asking for what calls need: $missing")
-          // the reason first (plans/Comms-Messaging.md §7.4, Permissions), then the system's question, asked only from
+          // the reason first (plans/archive/Comms-Messaging.md §7.4, Permissions), then the system's question, asked only from
           // the dialog's buttons. "Not now" leaves out only the notifications: the microphone, whose reason the dialog
           // gave with theirs, is still asked; when the dialog asked for the microphone alone, nothing is. The
           // full-screen intent's question comes after the system's dialog has gone (onRequestPermissionsResult), never

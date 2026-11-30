@@ -22,7 +22,7 @@ import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONObject
 
 /**
- * The chat notifications, shown by the native code with no WebView (plans/Comms-Messaging.md §7.4): the server pushes
+ * The chat notifications, shown by the native code with no WebView (plans/archive/Comms-Messaging.md §7.4): the server pushes
  * each message encrypted to the account's own push keys ([Push.onMessage]: `{kind: chat | clear | test | notification,
  * pushId, enc}` by FCM, or the whole payload by UnifiedPush, [UnifiedPushService]); Rust opens it, and only the account
  * whose keys open it is its (`Native.openPush`, src/push.rs); this shows it: one notification per room of an account
@@ -245,7 +245,7 @@ object ChatNotifications {
                 .build()
         )
         builder.addAction(0, context.getString(R.string.chat_mute_hour), action(context, ChatActionReceiver.MUTE, room0, false))
-        // a text's one-time code (plans/Comms-Messaging.md §18.3 phase 21): Copy code, and secret on a secure lock screen
+        // a text's one-time code (plans/archive/Comms-Messaging.md §18.3 phase 21): Copy code, and secret on a secure lock screen
         // (SEC-CLI-115), which shows nothing of it, so Copy code needs the phone unlocked. Not VISIBILITY_PRIVATE with a
         // public version: Android shows that version only when the user set the lock screen to hide sensitive content,
         // so under its default, all content, the code would show.

@@ -1406,7 +1406,7 @@ fn a_twilio_group_room_takes_the_conversation_twilio_has_of_its_numbers() {
     );
 }
 
-// ---- the number lookup (plans/Comms-Messaging.md §18.3 phase 11) ----
+// ---- the number lookup (plans/archive/Comms-Messaging.md §18.3 phase 11) ----
 
 /// The spam filter's lookup: Lookup v2's line type and carrier on the fake, through the adapter; a number not in
 /// E.164 is never asked; a refusal is an error, so the filter adds nothing.

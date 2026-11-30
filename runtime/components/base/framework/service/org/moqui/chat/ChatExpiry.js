@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Disappearing messages and view-once media (plans/Comms-Messaging.md §18.3 phase 16; docs/tools/Comms.md "Disappearing
+// Disappearing messages and view-once media (plans/archive/Comms-Messaging.md §18.3 phase 16; docs/tools/Comms.md "Disappearing
 // messages"): the services of org.moqui.chat.ChatExpiryServices and the helpers ChatServices calls through
 // ec.resource.script.
 //

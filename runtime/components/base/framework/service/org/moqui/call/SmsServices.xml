@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Text a number: the room of the current user's number fromNumber (one they are granted that has messaging;
             their only one when empty) and toNumber, found or made, with the user in it; several numbers in toNumber
             (comma-separated, at most the number's provider's group maximum: Telnyx 8) are a group text, one room for that set
-            of numbers (plans/Comms-Messaging.md §9, group texts). Refusals carry reasonCode: notSignedIn, badNumber, emergency,
+            of numbers (plans/archive/Comms-Messaging.md §9, group texts). Refusals carry reasonCode: notSignedIn, badNumber, emergency,
             numberNotGranted, noMessaging, internationalNotEnabled, premiumNotEnabled, tooManyNumbers, groupTextsNotSupported
             (the provider carries no group texts).</description>
         <in-parameters>
@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
             the call-context providers of the apps they may open (the first contact's name each gives): nameMap, number to
             name, a number no app knows left out. Only the numbers of phone rooms the user is in are asked, and at most 600
             numbers an hour a user (past that none: reasonCode rateLimited). The phone rooms' names on the server's side
-            (plans/Comms-Messaging.md §9, Phone book); the app puts the phone's own contacts first.</description>
+            (plans/archive/Comms-Messaging.md §9, Phone book); the app puts the phone's own contacts first.</description>
         <in-parameters>
             <parameter name="numbers"/>
             <parameter name="numberList" type="List"/>
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fromNumber" required="true"/>
             <parameter name="toNumber" required="true"/>
             <parameter name="userId"/>
-            <parameter name="chatRoomId"><description>Room mode (plans/Comms-Messaging.md §18.3 phase 18): a room's text to its
+            <parameter name="chatRoomId"><description>Room mode (plans/archive/Comms-Messaging.md §18.3 phase 18): a room's text to its
                 text member, on the moderator who added them: their account, their grant of the number and their destination
                 permissions (adderNotAllowed, internationalNotEnabled, premiumNotEnabled; the room's moderators are told), the
                 number must carry room texts (roomTextsOff); counted in the adder's day, the room's (room:chatRoomId,
@@ -202,7 +202,7 @@ along with this software (see the LICENSE.md file). If not, see
             group's, of the sender and the others. externalThreadId, the provider's conversation the text came in (a Twilio
             Conversation): the room of the bridge's mapping that keeps it (store#MappingThread), whoever writes. metadata, an
             RCS message's place (location: latitude, longitude, label, address) and tapped suggestion (postback), kept on the
-            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/Comms-Messaging.md §16).</description>
+            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="eventId" required="true"/>

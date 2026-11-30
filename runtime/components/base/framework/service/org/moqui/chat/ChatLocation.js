@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Location messages (plans/Comms-Messaging.md §18.3 phase 20): the services of org.moqui.chat.ChatLocationServices. A
+// Location messages (plans/archive/Comms-Messaging.md §18.3 phase 20): the services of org.moqui.chat.ChatLocationServices. A
 // location is a message (CetMessage) with content.location {latitude, longitude, label, address, accuracy, source}: the
 // coordinates or an address or both. There is no map, no geocoding and no outside request. Its body is its words with an
 // OpenStreetMap link (fallbackText), so every client, bridge and text shows it; Sinch RCS sends Sinch's location message

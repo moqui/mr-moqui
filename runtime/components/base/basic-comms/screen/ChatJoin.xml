@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- ChatJoin (plans/Comms-Messaging.md §18.3 phase 17): the page of a room's invite link, /join/<token>: the token-route
+<!-- ChatJoin (plans/archive/Comms-Messaging.md §18.3 phase 17): the page of a room's invite link, /join/<token>: the token-route
     "join" of basic-comms MoquiConf.xml renders it in the public shell after org.moqui.chat.ChatInviteServices.check#InviteToken
     accepted the token, so a link that takes no one never reaches this screen. The component is ChatJoin.qvue next to this
     file: the room's name and member count, then Sign in to join (signed out: the link is kept as the return path in the

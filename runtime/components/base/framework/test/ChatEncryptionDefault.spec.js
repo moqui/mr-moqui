@@ -1,4 +1,4 @@
-// E2EE by default (plans/Comms-Messaging.md §6.5; docs/interfaces/Chat-Keys.md "Encrypted by default"): get#EncryptionDefault
+// E2EE by default (plans/archive/Comms-Messaging.md §6.5; docs/interfaces/Chat-Keys.md "Encrypted by default"): get#EncryptionDefault
 // answers one bit for a set of people, true only when the asker and each of them have a crypto device in use (not revoked,
 // its identity keys uploaded, seen in the last chat@device-active-days); a user without one, with a revoked or keyless
 // device, with one not seen in 90 days, or unknown counts as having none. The answer holds the bit and nothing of the

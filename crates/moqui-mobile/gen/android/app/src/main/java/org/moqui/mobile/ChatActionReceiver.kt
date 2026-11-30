@@ -10,7 +10,7 @@ import android.util.Log
 import androidx.core.app.RemoteInput
 
 /**
- * A chat notification's actions (plans/Comms-Messaging.md §7.4, Actions; [ChatNotifications]): Reply (its inline text)
+ * A chat notification's actions (plans/archive/Comms-Messaging.md §7.4, Actions; [ChatNotifications]): Reply (its inline text)
  * and Mark read go to the account's outbox in Rust (`chat-send`, `chat-read`: `Native.chatReply`, `Native.chatRead`),
  * which sends them with no WebView, offline too ([FlushWorker]); Mute 1 hour mutes the room on this phone. The room's
  * notification goes after each.

@@ -1,4 +1,4 @@
-// Invite links and join requests (plans/Comms-Messaging.md §18.3 phase 17; ChatInvites.js, ChatInviteServices): who makes a
+// Invite links and join requests (plans/archive/Comms-Messaging.md §18.3 phase 17; ChatInvites.js, ChatInviteServices): who makes a
 // link in which room; the token check and its states; a straight join and its event; a link with approval and the
 // moderators' queue (approve through add#Member, deny and the wait after it); a request is a use; a person taken out comes
 // back only by a request; the maker's block answers as not found and a blocking moderator does not see the request; an

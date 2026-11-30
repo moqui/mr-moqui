@@ -859,7 +859,7 @@ along with this software (see the LICENSE.md file). If not, see
             key, and one whose key has ended is deleted at the next push. Either one the push service answers as gone
             (Web Push 404 or 410, FCM UNREGISTERED or INVALID_ARGUMENT), or one that fails repeatedly, gets a disabledDate
             and is not sent to again; the chat push worker deletes an FCM registration FCM answers as gone. PushUnified: a
-            native app's UnifiedPush distributor endpoint (plans/Comms-Messaging.md §7.4, a phone without Google Play),
+            native app's UnifiedPush distributor endpoint (plans/archive/Comms-Messaging.md §7.4, a phone without Google Play),
             registered as an FCM token is and pushed to as Web Push is. A native app gives its push public key and auth
             secret at register#PushDevice, so what is pushed to it is encrypted to it (RFC 8291) on FCM too. The counts
             and dates after failureCount are the device's push health (the System Push Health screen).</description>

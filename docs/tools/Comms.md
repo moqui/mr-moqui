@@ -122,7 +122,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   added to them; an outside person by their contact's addresses and those you added. Mail stays in the Inbox: there are
   no mail-only rows (`find#DirectChatMail` of `org.moqui.comms.ChatScreenServices`, the `mailLines` transition, one query
   for the list).
-- <a id="people-across-networks"></a>**People across networks** (plans/Comms-Messaging.md §11.1, phase 22). Your rooms
+- <a id="people-across-networks"></a>**People across networks** (plans/archive/Comms-Messaging.md §11.1, phase 22). Your rooms
   with one person on different networks are that one person: a direct chat with a user of this server, a phone number's
   SMS and RCS rooms, a GroupMe direct conversation. They are grouped by your own changes and by the contacts you can see
   in the apps (with Mantle: your personal contacts, your books and those shared with you, your organizations'
@@ -237,7 +237,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
   header's Missed calls badge (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
   seeds both, with the tray's Chat and Dialer tabs and the Mail button, and IronStone's theme rows replace them).
-- **Block and spam** (plans/Comms-Messaging.md §18.3 phase 11). The rail's **Spam & blocked** chip lists the rooms out
+- **Block and spam** (plans/archive/Comms-Messaging.md §18.3 phase 11). The rail's **Spam & blocked** chip lists the rooms out
   of your sight: a phone room the spam filter took, and a room you blocked. They notify nothing and count nothing; the
   room opens with a banner in place of the composer: Not spam and Report spam, or Unblock.
   - *A number.* Block in a phone room's menu, or Settings, Call handling, Blocked numbers (a number or a prefix ending
@@ -262,7 +262,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   - *Unblock.* Their messages show again, but the mentions and Activity they made during the block do not come back.
   - *Not covered.* A blocked person's reactions and poll votes still count in the totals; the XMPP blocklist of your
     XMPP app (XEP-0191) is its own.
-- <a id="disappearing-messages"></a>**Disappearing messages and view-once** (plans/Comms-Messaging.md §18.3 phase 16).
+- <a id="disappearing-messages"></a>**Disappearing messages and view-once** (plans/archive/Comms-Messaging.md §18.3 phase 16).
   - *The timer.* A room's menu, its Room settings or the timer chip in its header opens Disappearing messages: Off, 30
     seconds, 5 minutes, 1 hour, 8 hours, 1 day, 1 week or 4 weeks. Any member of a direct chat sets it, and a moderator or
     owner of another room. A new message then goes that long after it is sent, read or not, on the server and on every
@@ -283,7 +283,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     server deletes the file once everyone has opened it, and a view-once message nobody opened goes after 14 days
     (`chat@view-once-days`). While it is open the Android app blocks screenshots and screen recording; a browser and the
     desktop app cannot, and the viewer says so.
-- **Send later and reminders** (plans/Comms-Messaging.md §18.3 phase 15; `org.moqui.chat.ChatScheduleServices`).
+- **Send later and reminders** (plans/archive/Comms-Messaging.md §18.3 phase 15; `org.moqui.chat.ChatScheduleServices`).
   - *Send later.* A long press on Send on a phone, or the arrow beside Send or a right click on it on a desktop, opens
     Send later: in an hour, tomorrow morning or afternoon, Monday morning (on a Friday or Saturday), or a date and time
     you pick (a minute to a year ahead). A line above the composer says what is scheduled in the room ("Scheduled:
@@ -320,7 +320,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     its text: a plain room's notification shows the message's start (unless message previews are off), an encrypted
     room's does not. A reminder of a message deleted since, or of a room you can no longer read, does not come, nor one
     of an account closed or without the app; a sign-in lock only makes it wait.
-- **Events** (plans/Comms-Messaging.md §18.3 phase 19; `org.moqui.chat.ChatCalServices`). The composer's More menu (+)
+- **Events** (plans/archive/Comms-Messaging.md §18.3 phase 19; `org.moqui.chat.ChatCalServices`). The composer's More menu (+)
   has Event: a title, all day or a start and end, the time zone (yours first), a place and details. The event is a card
   in the room: its date, the time in your zone (and the event's own when yours differs), the place (a tap searches
   OpenStreetMap for it), Going, Maybe and No (a tap answers, the same tap takes it back), and how many answered; a tap on
@@ -337,7 +337,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   it. Everyone else (the terminal, XMPP, SMS, bridges, notifications, search) gets the event as text: "Event: Picnic",
   its time in its zone, "Where: …" and the details. An encrypted room has no events, as it has no polls: the server keeps
   the answers and writes the text.
-- **Invite links and join requests** (plans/Comms-Messaging.md §18.3 phase 17; `org.moqui.chat.ChatInviteServices`).
+- **Invite links and join requests** (plans/archive/Comms-Messaging.md §18.3 phase 17; `org.moqui.chat.ChatInviteServices`).
   - *Invite links.* The room menu's Invite links, in a private room for its moderators and owners, in a public room for
     any member (there the link is a shortcut: anyone with an account may join a public room from Browse). A link is
     `https://<server>/join/<token>`, with a label, an end (an hour, a day, a week by default, 30 days, or none) and a number
@@ -362,7 +362,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     after signing in; nothing says why. A moderator who blocked you does not see your request, and their count leaves it
     out; another moderator does. An approval is checked as the approving moderator's add. An outside user of an app
     (`EXTERNAL_USER`) makes no links and gets "not found" for a public room's link. A disabled maker's links take no one.
-- **Text members** (plans/Comms-Messaging.md §18.3 phase 18; `org.moqui.call.SmsRoomServices`;
+- **Text members** (plans/archive/Comms-Messaging.md §18.3 phase 18; `org.moqui.call.SmsRoomServices`;
   [SMS](../interfaces/SMS.md#text-members-of-a-room)). In a private room that is not encrypted and that not every user may read, a moderator's Add by phone
   number (People) adds someone without the app: they get each message as a text, "Ann: …", from one of our numbers
   marked for room texts, and their replies post to the room as them. The dialog asks for the number, their name in this
@@ -378,7 +378,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   Take out are a moderator's. Edits, reactions, deletes and polls stay in the room (the delete confirm says text members
   already got the message), photos go as MMS, and other files as a line. A room with text members cannot get
   disappearing messages, and an encrypted room cannot have text members.
-- **Stickers** (plans/Comms-Messaging.md §18.3 phase 20; `org.moqui.chat.ChatStickerServices`). The sticker button
+- **Stickers** (plans/archive/Comms-Messaging.md §18.3 phase 20; `org.moqui.chat.ChatStickerServices`). The sticker button
   beside the emoji button opens the picker: Recent, then each pack (yours first), and a search by emoji or words; a
   tap sends the sticker, which shows large with no bubble. Your own packs are in Settings, Stickers (a pack, its
   pictures with an emoji and a description each, Hide and Delete); the server's packs, offered to everyone, are in

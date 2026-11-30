@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * Joining a chat room (plans/Comms-Messaging.md §18.3 phases 17 and 18): a room's invite links and their QR codes, the
+ * Joining a chat room (plans/archive/Comms-Messaging.md §18.3 phases 17 and 18): a room's invite links and their QR codes, the
  * moderators' queue of join requests, and a room's text members (outside numbers in the room by text).
  *
  *   - moqui.chat.invites: the pure parts of the links (their expiry and uses as words, a link's state, the membership

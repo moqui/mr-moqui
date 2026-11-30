@@ -1,4 +1,4 @@
-// The join page of a room's invite link (plans/Comms-Messaging.md §18.3 phase 17; screen/ChatJoin.xml, the token-route "join"
+// The join page of a room's invite link (plans/archive/Comms-Messaging.md §18.3 phase 17; screen/ChatJoin.xml, the token-route "join"
 // of MoquiConf.xml): the page in qvue, rendered once; its join transition for a signed-in person, which joins them and
 // answers the room's link; a bad token joins nobody; and signIn keeps the link as the return path after Login. The rules of
 // links and requests are framework/test/ChatInvites.spec.js's.

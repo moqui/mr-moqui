@@ -494,7 +494,7 @@ async fn a_room_message_reaches_the_other_member_and_reflects_with_its_id() {
     );
 }
 
-/// A disappearing message (plans/Comms-Messaging.md §18.3 phase 16) is in no XMPP history, though its room is served
+/// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16) is in no XMPP history, though its room is served
 /// now (its timer turned off), and a room with a timer has no history at all.
 #[tokio::test]
 async fn history_leaves_out_disappearing_messages_and_rooms_with_a_timer() {
@@ -615,7 +615,7 @@ async fn omemo_is_kept_as_it_came_and_moqui_s_encrypted_rooms_are_refused() {
         "{text}"
     );
 
-    // so is a room with disappearing messages (plans/Comms-Messaging.md §18.3 phase 16): an XMPP client keeps what it gets
+    // so is a room with disappearing messages (plans/archive/Comms-Messaging.md §18.3 phase 16): an XMPP client keeps what it gets
     let out = john
         .send(
             "<presence to='x-54494d4544@rooms.moqui.local/john'><x xmlns='http://jabber.org/protocol/muc'/></presence>",

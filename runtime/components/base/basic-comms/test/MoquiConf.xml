@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     logs that it has none, and the specs that need it (requires: ["rtc"]) skip. The BasicCommsTexts spec's call-context
     provider: a test app root (test/screen/TextNamesApp.xml) and its service file. The BasicCommsPeople spec's contacts hook. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
-    <!-- the BasicCommsPeople spec's contacts hook (chat's people, plans/Comms-Messaging.md §11.1) -->
+    <!-- the BasicCommsPeople spec's contacts hook (chat's people, plans/archive/Comms-Messaging.md §11.1) -->
     <chat contact-service="moqui.basiccommstest.PeopleTestServices.find#ContactPeople"/>
     <media-server enabled="true" port="0"/>
     <screen-facade>

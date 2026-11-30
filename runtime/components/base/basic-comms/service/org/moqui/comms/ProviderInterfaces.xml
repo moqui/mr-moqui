@@ -110,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="chat" noun="CalendarEntry" type="interface">
         <description>chat-calendar: a chat event's entry on a calendar (org.moqui.chat.ChatCalServices calls it, each provider
-            in a transaction of its own; plans/Comms-Messaging.md §18.3 phase 19). Only ids and the action are given: the
+            in a transaction of its own; plans/archive/Comms-Messaging.md §18.3 phase 19). Only ids and the action are given: the
             provider reads moqui.chat.ChatCalEvent and the current user's moqui.chat.ChatCalAnswer itself and trusts nothing
             else. action answer: put the current user's entry when they answered going or maybe, change it to the event as
             it is now, or remove the one it put when they answered no or took the answer back. change: bring every entry it

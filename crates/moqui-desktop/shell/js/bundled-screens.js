@@ -182,7 +182,7 @@ module.exports = {
                         room[pending.field] = pending.value;
                     }
                 }
-                // a phone room's numbers by their names (plans/Comms-Messaging.md §9)
+                // a phone room's numbers by their names (plans/archive/Comms-Messaging.md §9)
                 if (moqui.chat && moqui.chat.nameRooms) moqui.chat.nameRooms(this.rooms);
                 // a person's own name across their rooms (Comms-Messaging §11.1): read once for the page, applied with the names
                 if (moqui.chat && moqui.chat.people && !(moqui.connection && moqui.connection.offline)) moqui.chat.people(this.url('people'));
@@ -1656,7 +1656,7 @@ module.exports = {
             left.then(() => host().signOut(forget)).catch((err) => this.failed(err));
         },
         // the user's apps and devices (/qapps/clientDevices), each to sign out; this app's own signs out here too
-        // the notification check (plans/Comms-Messaging.md §7.6): the host's state, read again after a fix
+        // the notification check (plans/archive/Comms-Messaging.md §7.6): the host's state, read again after a fix
         openPushCheck() {
             this.pushBox.open = true;
             this.pushBox.result = '';
@@ -1713,7 +1713,7 @@ module.exports = {
                 poll();
             }, (err) => { done(''); this.failed(err); });
         },
-        // The phone's dialer through the app (plans/Comms-Messaging.md §9.1; the mobile app's dialAccount): whether this
+        // The phone's dialer through the app (plans/archive/Comms-Messaging.md §9.1; the mobile app's dialAccount): whether this
         // account has a number to call from (its Dialer's caller IDs), so the app's calling account is offered only then.
         // Told again at each load (an account switch loads the shell); an answer that did not come changes nothing.
         tellDialAccount() {
@@ -9709,7 +9709,7 @@ module.exports = {
         // New direct message: what is picked (moqui.chat.pickKind), and phone numbers offered when the user has one that texts
         pickKind() { return moqui.chat.pickKind(this.newDirect.userIds); },
         pickParameters() { return { numbers: (this.newDirect.numbers || []).length ? 'true' : '' }; },
-        // the phone's own contacts with a number, as the picker's extra options (the mobile app only; plans/Comms-Messaging.md §9)
+        // the phone's own contacts with a number, as the picker's extra options (the mobile app only; plans/archive/Comms-Messaging.md §9)
         contactOptions() { return (this.newDirect.numbers || []).length && moqui.chat && moqui.chat.contactOptions ? moqui.chat.contactOptions : null; },
         pickHint() {
             const kind = this.pickKind;
@@ -10061,7 +10061,7 @@ module.exports = {
                 this.rooms = json.roomList || [];
                 this.filteredCount = Number(json.filteredCount || 0);
                 if (this.filter === 'spam') this.loadSpam();
-                // a phone room's numbers by their names: the phone's contacts, the apps' call-context (plans/Comms-Messaging.md §9)
+                // a phone room's numbers by their names: the phone's contacts, the apps' call-context (plans/archive/Comms-Messaging.md §9)
                 if (moqui.chat && moqui.chat.nameRooms) moqui.chat.nameRooms(this.rooms);
                 // a person's own name across their rooms (Comms-Messaging §11.1): read once for the page, applied with the names
                 if (moqui.chat && moqui.chat.people && !noConnection()) moqui.chat.people(this.url('people'));

@@ -13,7 +13,7 @@
  */
 
 //! Business RCS on Twilio: the `rcs-twilio` adapter's part of [`super`] (docs/interfaces/RCS.md "Twilio",
-//! plans/Comms-Messaging.md §16 RCS phase 1), **not yet tested with Twilio**: its requests and webhooks are from Twilio's
+//! plans/archive/Comms-Messaging.md §16 RCS phase 1), **not yet tested with Twilio**: its requests and webhooks are from Twilio's
 //! documentation. A `ChatBridge` of type `CbtRcs` with `adapterName` `rcs-twilio`; its `configJson` has the keys of an
 //! `sms-twilio` bridge, and:
 //!
@@ -36,7 +36,7 @@
 //!   `Address`) and a tapped suggestion (`ButtonPayload`; its `Body` is the button's words) are kept on the message.
 //! - **The path.** A status callback's `From` is `rcs:` and the sender's id when the message went as RCS, else the
 //!   number the fallback went from ([`path_of`]); the callbacks name no other field for it.
-//! - **Rich messages** (plans/Comms-Messaging.md §18.3 phase 13, [`send_rich`]). Two calls: a Content made for the send
+//! - **Rich messages** (plans/archive/Comms-Messaging.md §18.3 phase 13, [`send_rich`]). Two calls: a Content made for the send
 //!   (`POST {contentBaseUrl}/v1/Content`: `twilio/card` for a card or a text with chips, `twilio/carousel` for cards, and
 //!   with the fallback `twilio/text` or, with an image, `twilio/media`, the message's own fallback), kept on the
 //!   delivery ([`crate::sms::keep_content`]); then the send with its `ContentSid` in place of `Body` and `MediaUrl`. An

@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
             with commas, so the room of a set of users is found and reused</description></field>
         <field name="retentionDays" type="number-integer"><description>How many days the room keeps its events; empty for
             always. The daily job clean#ChatRetention deletes the older ones.</description></field>
-        <field name="messageTimerSeconds" type="number-integer"><description>Disappearing messages (plans/Comms-Messaging.md
+        <field name="messageTimerSeconds" type="number-integer"><description>Disappearing messages (plans/archive/Comms-Messaging.md
             §18.3 phase 16; ChatExpiryServices): a new message goes this many seconds after it is sent (30 to 2419200, 4
             weeks), on the server and on every device; empty is off. set#RoomTimer sets it.</description></field>
         <field name="createdByUserId" type="id"/>
@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
             users' messages.</description></field>
         <field name="directoryListed" type="text-indicator"><description>Y: a private room its owner lists in Browse, by its
             name, topic and member count, where a user may ask to join it (ChatInviteServices request#Join,
-            plans/Comms-Messaging.md §18.3 phase 17). Its messages stay its members'.</description></field>
+            plans/archive/Comms-Messaging.md §18.3 phase 17). Its messages stay its members'.</description></field>
         <index name="CHAT_ROOM_WIKI_SPACE" unique="true"><index-field name="wikiSpaceId"/></index>
         <relationship type="one-nofk" related="moqui.resource.wiki.WikiSpace" short-alias="boardSpace"/>
         <relationship type="one" title="ChatRoomType" related="moqui.basic.Enumeration" short-alias="type">
@@ -134,13 +134,13 @@ along with this software (see the LICENSE.md file). If not, see
             member's main list while its last message is at or before this event; a newer message brings it back. Empty when
             not archived. (The room's own archive, for all members, is ChatRoom.archivedDate.)</description></field>
         <field name="addedByUserId" type="id"/>
-        <field name="filterEnumId" type="id"><description>The room is out of the member's sight (plans/Comms-Messaging.md
+        <field name="filterEnumId" type="id"><description>The room is out of the member's sight (plans/archive/Comms-Messaging.md
             §18.3 phase 11): CmfSpam (the spam filter took a phone room), CmfBlocked (the member blocked its number or its
             person, or the room). find#Rooms lists it only under its filter spam, it counts and notifies nothing, and no
             event of it is pushed to the member. Empty: in sight.</description></field>
         <field name="filterDate" type="date-time"/>
         <field name="removedByUserId" type="id"><description>Who took the member out (remove#Member by another member): such a
-            person comes back by an invite link only through a join request (plans/Comms-Messaging.md §18.3 phase 17)</description></field>
+            person comes back by an invite link only through a join request (plans/archive/Comms-Messaging.md §18.3 phase 17)</description></field>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one" related="moqui.chat.ChatActor" short-alias="actor"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
@@ -328,7 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_EXPIRY_SESSION_DUE"><index-field name="dueDate"/></index>
     </entity>
     <entity entity-name="ChatViewOnceOpen" package="moqui.chat" use="transactional" cache="never">
-        <description>A recipient's open of a view-once message (plans/Comms-Messaging.md §18.3 phase 16; open#ViewOnce): the
+        <description>A recipient's open of a view-once message (plans/archive/Comms-Messaging.md §18.3 phase 16; open#ViewOnce): the
             file is served to them for 2 minutes after openedDate, at most 3 times (downloadCount). The rows go with the
             message.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
@@ -392,7 +392,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="ChatEventLink" package="moqui.chat" use="transactional" cache="never">
-        <description>A link of a message, so a room's Links list is one find (find#RoomLinks, plans/Comms-Messaging.md §5.2):
+        <description>A link of a message, so a room's Links list is one find (find#RoomLinks, plans/archive/Comms-Messaging.md §5.2):
             written by send#Message (extract#LinkUrls with listed: every http or https link of the body and of a forward's,
             at most 50) and replaced by edit#Message; a redaction and the retention remove them (clear#MessageContent).
             urlHash is the URL's SHA-256, the key of its ChatLinkPreview, which gives the title and site name. None in an
@@ -419,7 +419,7 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
 
     <entity entity-name="ChatUserBlock" package="moqui.chat" use="transactional" cache="never">
-        <description>A person a user blocked in chat (plans/Comms-Messaging.md §18.3 phase 11; ChatBlockServices): their
+        <description>A person a user blocked in chat (plans/archive/Comms-Messaging.md §18.3 phase 11; ChatBlockServices): their
             messages are hidden from the user in shared rooms and notify nothing, their calls do not ring the user, and they
             are refused (as users that do not exist, get#RefusedUsers) a direct room with the user and adding the user to a
             room. At most 500 a user.</description>
@@ -452,7 +452,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
-        <description>A room's invite link, /join/&lt;token&gt; (plans/Comms-Messaging.md §18.3 phase 17,
+        <description>A room's invite link, /join/&lt;token&gt; (plans/archive/Comms-Messaging.md §18.3 phase 17,
             org.moqui.chat.ChatInviteServices): a private room's moderators make them, any member of a public room. The token
             is found by its hash (tokenHash); its text is kept encrypted, so the room's moderators can copy it and show its QR
             code again. A link takes people while it is not revoked, not past expiryDate (empty: never), not used up
@@ -480,7 +480,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="ChatJoinRequest" package="moqui.chat" use="transactional" cache="never">
-        <description>A person's request to join a room (plans/Comms-Messaging.md §18.3 phase 17): from an invite link with
+        <description>A person's request to join a room (plans/archive/Comms-Messaging.md §18.3 phase 17): from an invite link with
             approval (chatInviteLinkId), from a person taken out of the room coming back by a link, or from Browse (a listed
             private room). The room's moderators and owners approve or deny it. A pending request older than 30 days is
             expired.</description>
@@ -718,7 +718,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="syncCursor" type="text-medium"><description>An adapter's catch-up (GroupMe): the network's id of the
             message up to which every message of the room was taken, advanced only past a page taken whole, so a stopped
             catch-up resumes there</description></field>
-        <field name="memberChatActorId" type="id"><description>A text member's mapping (plans/Comms-Messaging.md §18.3 phase
+        <field name="memberChatActorId" type="id"><description>A text member's mapping (plans/archive/Comms-Messaging.md §18.3 phase
             18, org.moqui.call.SmsRoomServices): the external actor of the outside number it is for. Its externalRoomId is
             ours/theirs#chatRoomId. It gets the room's messages only, never its own member's, and is left out of the room's
             bridges and capabilities (get#RoomBridges, check#BridgeSupport).</description></field>
@@ -891,7 +891,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <!-- ========== Activity and push (plans/Comms-Messaging.md §5.2, §7) ==========
+    <!-- ========== Activity and push (plans/archive/Comms-Messaging.md §5.2, §7) ==========
         What a user should hear about (ChatUserActivity: the Mentions level of push and the Activity feed), the push of an
         event to its room's members' devices after the commit (ChatPushJob, then a PushOutbox row per device), worked by
         crates/moqui-core/src/service/chat_push.rs. -->

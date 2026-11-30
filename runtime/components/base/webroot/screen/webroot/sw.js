@@ -75,7 +75,7 @@ self.addEventListener("fetch", event => {
     )
 })
 
-// A chat push's title and body from its fields (plans/Comms-Messaging.md §7.3, Chat push): the room and sender, the
+// A chat push's title and body from its fields (plans/archive/Comms-Messaging.md §7.3, Chat push): the room and sender, the
 // snippet when the server put one in (a plain room, previews on), and how many messages it stands for.
 function chatTitle(data) {
     const sender = data.senderName || ""
@@ -98,7 +98,7 @@ function ack(ackId) {
     }).catch(() => null)
 }
 
-// The notification of a push's payload: {title, options}. A text's one-time code (plans/Comms-Messaging.md §18.3 phase 21)
+// The notification of a push's payload: {title, options}. A text's one-time code (plans/archive/Comms-Messaging.md §18.3 phase 21)
 // adds a Copy action where the browser shows actions; a worker cannot write the clipboard, so the action opens the
 // message with copyCode=1, whose page copies it.
 function notificationOf(data) {

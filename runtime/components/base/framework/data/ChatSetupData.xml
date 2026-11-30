@@ -16,20 +16,20 @@ along with this software (see the LICENSE.md file). If not, see
     health permission, the search document of chat messages and the jobs. -->
 <entity-facade-xml type="seed-initial">
     <!-- A mention in a chat room (org.moqui.chat.ChatServices.notify#Mention), so a server with only the framework stores
-        it in the user's notification list (plans/Comms-Messaging.md §7.3, Topics): roomName, chatRoomId, eventSeq,
+        it in the user's notification list (plans/archive/Comms-Messaging.md §7.3, Topics): roomName, chatRoomId, eventSeq,
         authorUserId, authorName and summary in the message, reason NrMention, the room as its record. Its push goes
         through the chat push worker (chat_push.rs), by the room's notification level, not by this topic's push setting,
         so it is not pushed twice. An app may seed it again with its own values (mr-mantle adds its email). -->
     <moqui.security.user.NotificationTopic topic="ChatMention" inboxEnumId="NinNotifications" description="Mentioned in a Chat Room" typeString="info"
             showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
             titleTemplate="${authorName} mentioned you in ${roomName}${summary ? ': ' + summary : ''}" linkTemplate=""/>
-    <!-- Join requests (plans/Comms-Messaging.md §18.3 phase 17, ChatInviteServices): a new request to a room's moderators
+    <!-- Join requests (plans/archive/Comms-Messaging.md §18.3 phase 17, ChatInviteServices): a new request to a room's moderators
         (roomName, chatRoomId, chatJoinRequestId, requesterName, note), and the decision to the person who asked (its title
         set by the sender). The bell and the room's banner; no push. -->
     <moqui.security.user.NotificationTopic topic="ChatJoinRequest" inboxEnumId="NinNotifications" description="Asks to join a chat room" typeString="info"
             showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
             titleTemplate="${requesterName} asks to join ${roomName}${note ? ': ' + note : ''}" linkTemplate=""/>
-    <!-- A room's text member whose texts stopped for a reason of the moderator who added them (plans/Comms-Messaging.md
+    <!-- A room's text member whose texts stopped for a reason of the moderator who added them (plans/archive/Comms-Messaging.md
         §18.3 phase 18, SmsRoom.js noteAdderProblem): to the room's moderators, once a day for the member. -->
     <moqui.security.user.NotificationTopic topic="ChatTextMember" inboxEnumId="NinNotifications" description="A chat room's text member gets no texts" typeString="warning"
             showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- System, Push Health: every user's push devices with their counts (org.moqui.ui.NotificationServices.find#PushHealth) -->
     <moqui.security.UserPermission userPermissionId="PushHealthAdmin" description="See the push devices of every user and how their pushes go"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PushHealthAdmin" fromDate="0"/>
-    <!-- the server's sticker packs (plans/Comms-Messaging.md §18.3 phase 20) -->
+    <!-- the server's sticker packs (plans/archive/Comms-Messaging.md §18.3 phase 20) -->
     <moqui.security.UserPermission userPermissionId="ChatStickerAdmin" description="Keep the server's chat sticker packs"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ChatStickerAdmin" fromDate="0"/>
 
@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="clean_ChatChanges_daily" description="Remove old chat changes from the users' and rooms' feeds"
             serviceName="org.moqui.chat.ChatServices.clean#ChatChanges" cronExpression="0 50 3 * * ?" paused="N"/>
 
-    <!-- Scheduled sends and reminders (plans/Comms-Messaging.md phase 15; org.moqui.chat.ChatScheduleServices): the messages
+    <!-- Scheduled sends and reminders (plans/archive/Comms-Messaging.md phase 15; org.moqui.chat.ChatScheduleServices): the messages
         the server holds that are due, sent as their senders, and the reminders due, each on its own; the old rows daily. A
         success is not kept: the message or the reminder is the record. -->
     <moqui.service.job.ServiceJob jobName="send_DueChatMessages_frequent" description="Send the scheduled chat messages that are due"

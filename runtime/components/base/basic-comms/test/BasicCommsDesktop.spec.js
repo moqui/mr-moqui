@@ -1,4 +1,4 @@
-// The desktop gaps of Chat (plans/Comms-Messaging.md §3, phase 8), their rules on the server: the palette's Chat rooms
+// The desktop gaps of Chat (plans/archive/Comms-Messaging.md §3, phase 8), their rules on the server: the palette's Chat rooms
 // (search#PaletteRooms: rooms by name, a phone-number room by its digits, and no room the user may not read; the people
 // with no direct chat of their own are search#PalettePeople, each opening Chat with dm), the Threads view
 // (find#ChatThreads: the threads the user started or replied in, across rooms, by cursor), and the mail line on a person's

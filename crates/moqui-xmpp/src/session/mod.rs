@@ -120,7 +120,7 @@ pub(crate) struct RoomMeta {
     pub name: String,
     pub topic: String,
     pub encrypted: bool,
-    /// A room with disappearing messages (plans/Comms-Messaging.md §18.3 phase 16): not served, as an encrypted room.
+    /// A room with disappearing messages (plans/archive/Comms-Messaging.md §18.3 phase 16): not served, as an encrypted room.
     pub disappearing: bool,
     pub bridged: bool,
     pub public: bool,

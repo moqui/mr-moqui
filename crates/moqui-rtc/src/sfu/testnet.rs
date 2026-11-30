@@ -20,7 +20,7 @@
 //! there, and the two SFUs' relay messages go between them with the same latency, as the host's cluster send to one
 //! node carries them. [`Net::link_up`] false cuts the leg node off from the origin, datagrams and messages both.
 //!
-//! The network tests of plans/Comms-Messaging.md §8.4 (`network_tests.rs`) shape each client's link with an
+//! The network tests of plans/archive/Comms-Messaging.md §8.4 (`network_tests.rs`) shape each client's link with an
 //! [`Impairment`] each way ([`Client::up`], [`Client::down`]): random and burst loss, jitter that reorders, a capacity,
 //! extra delay and a cut (an outage). A client may also move: [`Net::rebind`] gives it a new public address behind a
 //! NAT without its knowing, [`Net::move_to`] a new interface (Wi-Fi to mobile data) with an ICE restart, and

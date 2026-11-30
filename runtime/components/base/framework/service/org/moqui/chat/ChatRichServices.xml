@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Rich messages (plans/Comms-Messaging.md §18.3 phase 13, §16 RCS phase 2): a text with suggestion chips, a card or a
+<!-- Rich messages (plans/archive/Comms-Messaging.md §18.3 phase 13, §16 RCS phase 2): a text with suggestion chips, a card or a
     carousel of cards, each with its suggestions (a reply, a link, a call), kept as content.rich on a message whose body is
     the fallback every other client and bridge shows and sends. Business RCS sends the cards themselves (crates/moqui-channels).
     The logic is ChatRich.js beside this file; its notes have the limits.

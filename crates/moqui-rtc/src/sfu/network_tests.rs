@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The network tests of plans/Comms-Messaging.md §8.4 in memory: two clients A and B in a call through the SFU, both
+//! The network tests of plans/archive/Comms-Messaging.md §8.4 in memory: two clients A and B in a call through the SFU, both
 //! publishing audio and simulcast video, with B's link shaped ([`Impairment`]): random and burst loss, jitter with
 //! reordering, slow links, a bandwidth step, outages, a NAT rebinding and a move to a new interface. A client here
 //! sends at a fixed rate (it has no encoder that adapts), so an uplink capacity is left to the browser suite
@@ -271,7 +271,7 @@ fn moved(rebind: bool) -> (Duration, Duration) {
 /// The §8.4 profiles that run in memory, with RED on and off and the SFU's audio hold as it was (15) and as it is now:
 /// printed, for the plan's record of results.
 #[test]
-#[ignore = "measurement: prints the in-memory network profiles of plans/Comms-Messaging.md §8.4"]
+#[ignore = "measurement: prints the in-memory network profiles of plans/archive/Comms-Messaging.md §8.4"]
 fn network_profiles() {
     let profiles: Vec<(&str, (Impairment, Impairment))> = vec![
         ("clean", both(Impairment::default())),

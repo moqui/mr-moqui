@@ -1,5 +1,5 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
-// The E2EE labels in the bundled shell (ChatLabels.spec.js; plans/Comms-Messaging.md §6.2): Shell/Root on a stand-in host and
+// The E2EE labels in the bundled shell (ChatLabels.spec.js; plans/archive/Comms-Messaging.md §6.2): Shell/Root on a stand-in host and
 // a stand-in server (as PhoneChat.page.js) with a room of each state: encrypted with every device verified, encrypted with a
 // device not verified, a plain private room, a plain direct chat, a public channel, a phone number's texts and a room
 // bridged to WhatsApp. The crypto device stands in too: open, with each encrypted room's devices (moqui.crypto.roomTrust).

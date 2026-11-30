@@ -215,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#Attachment').parameter('chatAttachmentId', chatAttachmentId || '').call()
             if (ec.message.hasError()) { ec.web.sendJsonResponse({}); return }
-            // a disappearing message's file is kept in no cache (plans/Comms-Messaging.md §18.3 phase 16)
+            // a disappearing message's file is kept in no cache (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
             // inline: a picture the room shows, or a sound or video its player plays (a voice note); anything else is a download
             ec.web.sendResourceResponse(out.location, String(inline) === 'true'
@@ -431,7 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a file sent in chunks, for upload with its uploadId -->
     <transition-include name="uploadChunk" location="component://basic-comms/template/UploadTransitions.xml"/>
     <transition-include name="uploadStatus" location="component://basic-comms/template/UploadTransitions.xml"/>
-    <!-- scheduled sends and reminders (plans/Comms-Messaging.md phase 15) -->
+    <!-- scheduled sends and reminders (plans/archive/Comms-Messaging.md phase 15) -->
     <transition-include name="chatSchedule" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
     <transition-include name="scheduleMessage" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
     <transition-include name="updateScheduled" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
@@ -461,17 +461,17 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="reportHeld" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
     <transition-include name="setReminder" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
     <transition-include name="cancelReminder" location="component://basic-comms/template/ChatScheduleTransitions.xml"/>
-    <!-- events with RSVP (plans/Comms-Messaging.md §18.3 phase 19) -->
+    <!-- events with RSVP (plans/archive/Comms-Messaging.md §18.3 phase 19) -->
     <transition-include name="calEventFields" location="component://basic-comms/template/ChatCalTransitions.xml"/>
     <transition-include name="createCalEvent" location="component://basic-comms/template/ChatCalTransitions.xml"/>
     <transition-include name="answerCalEvent" location="component://basic-comms/template/ChatCalTransitions.xml"/>
     <transition-include name="updateCalEvent" location="component://basic-comms/template/ChatCalTransitions.xml"/>
     <transition-include name="cancelCalEvent" location="component://basic-comms/template/ChatCalTransitions.xml"/>
     <transition-include name="calEventIcs" location="component://basic-comms/template/ChatCalTransitions.xml"/>
-    <!-- one-time codes and screen security (plans/Comms-Messaging.md §18.3 phase 21) -->
+    <!-- one-time codes and screen security (plans/archive/Comms-Messaging.md §18.3 phase 21) -->
     <transition-include name="keepCode" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
     <transition-include name="roomScreenSecure" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
-    <!-- stickers and locations (plans/Comms-Messaging.md §18.3 phase 20) -->
+    <!-- stickers and locations (plans/archive/Comms-Messaging.md §18.3 phase 20) -->
     <transition-include name="stickerPacks" location="component://basic-comms/template/ChatStickerTransitions.xml"/>
     <transition-include name="stickerImage" location="component://basic-comms/template/ChatStickerTransitions.xml"/>
     <transition-include name="sendSticker" location="component://basic-comms/template/ChatStickerTransitions.xml"/>
@@ -501,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId || '').call()?.canRead
                     && ec.entity.find('moqui.chat.ChatEvent').condition({chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0), encrypted: 'Y'}).count()) {
                 ec.message.addError(ec.l10n.localize('An encrypted message is not read on the server: nothing is made from it')); ec.web.sendJsonResponse({reasonCode: 'encryptedRoom'}); return }
-            // a disappearing or view-once message is not copied into a record (plans/Comms-Messaging.md §18.3 phase 16)
+            // a disappearing or view-once message is not copied into a record (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId || '').call()?.canRead) {
                 const kind = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0)})
                 if (kind.viewOnce || kind.expiring) { ec.message.addError(ec.l10n.localize('A disappearing or view-once message is not copied into a record')); ec.web.sendJsonResponse({reasonCode: 'expiring'}); return } }
@@ -523,7 +523,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId || '').call()?.canRead
                     && ec.entity.find('moqui.chat.ChatEvent').condition({chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0), encrypted: 'Y'}).count()) {
                 ec.message.addError(ec.l10n.localize('An encrypted message is not read on the server: it is not filed on a record')); ec.web.sendJsonResponse({reasonCode: 'encryptedRoom'}); return }
-            // a disappearing or view-once message is not filed on a record (plans/Comms-Messaging.md §18.3 phase 16)
+            // a disappearing or view-once message is not filed on a record (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId || '').call()?.canRead) {
                 const kind = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: chatRoomId || '', eventSeq: Number(eventSeq || 0)})
                 if (kind.viewOnce || kind.expiring) { ec.message.addError(ec.l10n.localize('A disappearing or view-once message is not filed on a record')); ec.web.sendJsonResponse({reasonCode: 'expiring'}); return } }
@@ -548,7 +548,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Rooms and members ========== -->
 
-    <!-- a new room; encrypted true or false as the user chose, else the default (E2EE by default, plans/Comms-Messaging.md §6.5) -->
+    <!-- a new room; encrypted true or false as the user chose, else the default (E2EE by default, plans/archive/Comms-Messaging.md §6.5) -->
     <transition name="createRoom">
         <actions><script><![CDATA[
             const flag = (value) => value === true || value === 'true' || value === 'Y' ? true : value === false || value === 'false' || value === 'N' ? false : null
@@ -594,7 +594,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the names of outside numbers (phone rooms), from the apps' call-context providers as this user
-        (org.moqui.call.SmsServices find#PhoneNames; plans/Comms-Messaging.md §9): {nameMap}, number to name, for
+        (org.moqui.call.SmsServices find#PhoneNames; plans/archive/Comms-Messaging.md §9): {nameMap}, number to name, for
         numbers, comma-separated, at most 50 -->
     <transition name="phoneNames" method="get" read-only="true">
         <actions><script><![CDATA[
@@ -604,7 +604,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- my people across networks (org.moqui.chat.ChatPeopleServices, plans/Comms-Messaging.md §11.1): each with its rooms
+    <!-- my people across networks (org.moqui.chat.ChatPeopleServices, plans/archive/Comms-Messaging.md §11.1): each with its rooms
         and ways, the best first; merge, separate, rename and reset change my own list only -->
     <transition name="people" method="get" read-only="true">
         <actions><script><![CDATA[
@@ -661,7 +661,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Block and spam (plans/Comms-Messaging.md §18.3 phase 11): a room's banner and menu, its Block and Unblock (a number, a
+    <!-- Block and spam (plans/archive/Comms-Messaging.md §18.3 phase 11): a room's banner and menu, its Block and Unblock (a number, a
         person or the conversation), Not spam and Report spam, and a person's Block and Unblock -->
     <transition name="roomBlock" method="get" read-only="true">
         <actions><script><![CDATA[
@@ -831,7 +831,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
 
-    <!-- disappearing messages and view-once media (plans/Comms-Messaging.md §18.3 phase 16; ChatExpiryServices): the room's
+    <!-- disappearing messages and view-once media (plans/archive/Comms-Messaging.md §18.3 phase 16; ChatExpiryServices): the room's
         timer (seconds, 0 for off), a view-once message's open (its file, served by viewOnceFile in the open's window, kept in
         no cache) -->
     <transition name="setRoomTimer">

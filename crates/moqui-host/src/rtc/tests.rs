@@ -179,7 +179,7 @@ fn a_leg_relays_a_burst_and_then_a_few_frames_a_second() {
     assert_eq!((0..100).filter(|_| peer.take(start)).count(), 60);
 }
 
-/// The direct path (plans/Comms-Messaging.md §8.3 item 15): a page's `peer` frame reaches the other page with only its
+/// The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a page's `peer` frame reaches the other page with only its
 /// kind and what that kind carries, named by its sender; an unknown kind, or an offer without its SDP or with one too
 /// long, goes nowhere.
 #[test]

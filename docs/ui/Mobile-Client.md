@@ -231,7 +231,7 @@ answered (plans/Mobile-Desktop.md MD6, MT2; a Rust native audio client is later)
   `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
   `screen` and `offScreen` as its call screen shows and goes, and `held` when call waiting puts it on hold (the native
-  code keeps its call; mapping it to Telecom's hold is the Android part of plans/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while
+  code keeps its call; mapping it to Telecom's hold is the Android part of plans/archive/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while
   the page has the call; one the page has not joined in 30 seconds is given up, and a `ringEnded` (timed out,
   declined, canceled) ends one not yet joined. Over the lock screen the app shows only the call screen of a call
   answered on the ring screen: leaving it (another screen, a server page) shows the lock screen, which asks for the
@@ -314,7 +314,7 @@ setting; Bluetooth and speaker routing; two-way audio; and encrypted calls on a 
 ## During a call (phase 4)
 
 The call's media stays the WebView's; the native code gives it what a phone's own calls have
-([plans/Comms-Messaging.md §8.2, §8.3 items 4 to 7](../../plans/Comms-Messaging.md)). The Kotlin is `CallManager`,
+([plans/archive/Comms-Messaging.md §8.2, §8.3 items 4 to 7](../../plans/archive/Comms-Messaging.md)). The Kotlin is `CallManager`,
 `CallConnectionService`, `CallAudio`, `CallService` and `MainActivity`; the rules are `CallRules` (JVM-tested).
 
 - **Every call is in Telecom.** A call rung here is an incoming self-managed call; one the page joins by itself
@@ -365,7 +365,7 @@ The call's media stays the WebView's; the native code gives it what a phone's ow
   like any joined one, and one moved away from it is left, which ends its Telecom call.
 - **The Telecom library.** These use `android.telecom` directly, and so does the calling account below:
   `androidx.core.telecom` has no managed account, and moving the self-managed calls alone is later work
-  ([plans/Comms-Messaging.md §9.1](../../plans/Comms-Messaging.md)).
+  ([plans/archive/Comms-Messaging.md §9.1](../../plans/archive/Comms-Messaging.md)).
 
 ## Sharing the screen in a call
 
@@ -416,7 +416,7 @@ plans/archive/Comms-Whiteboard.md §3.6, the spike's numbers in plans/archive/MM
 
 ## The phone's dialer and contacts
 
-[plans/Comms-Messaging.md §9](../../plans/Comms-Messaging.md), phase 9. The Kotlin is `DialAccount` and `PhoneBook`;
+[plans/archive/Comms-Messaging.md §9](../../plans/archive/Comms-Messaging.md), phase 9. The Kotlin is `DialAccount` and `PhoneBook`;
 the Rust is `src/dial.rs` and the commands `call_dial_account`, `call_dial_choice`, `call_dial_from`, `contacts_search`
 and `contact_names`.
 
@@ -458,7 +458,7 @@ and `contact_names`.
 ## Chat notifications
 
 The chat's pushes are shown by Kotlin with no WebView, also when the push started the process
-([plans/Comms-Messaging.md §7.4](../../plans/Comms-Messaging.md)). The Kotlin is `Push`, `ChatNotifications`,
+([plans/archive/Comms-Messaging.md §7.4](../../plans/archive/Comms-Messaging.md)). The Kotlin is `Push`, `ChatNotifications`,
 `ChatRules`, `ChatActionReceiver`, `PushCheck`, `RegisterWorker` and, for UnifiedPush, `UnifiedPushes`,
 `UnifiedPushService` and `RustKeyManager`; the Rust is `src/push.rs` and `src/native.rs`.
 
@@ -501,7 +501,7 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   Reply's mutable intent cannot have filled in. A tap opens the room at the message
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
   signed by Rust (`Native.roomLink`, an HMAC with the app's own link key) and another app's opens nothing.
-- **A room's invite link** (plans/Comms-Messaging.md §18.3 phase 17). A link or QR code opens the room's join page in
+- **A room's invite link** (plans/archive/Comms-Messaging.md §18.3 phase 17). A link or QR code opens the room's join page in
   the phone's browser; on Android the page's "Open in the MR Moqui app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
   (a `BROWSABLE` intent filter, `src/join.rs`). A web page makes it, so it is not signed, and it only opens a page: the
   app opens `/join/<token>` in the current account when it is on that host, where the person presses Join. It never
@@ -527,7 +527,7 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   received, a stop since, the calling account for the phone's dialer and the contacts; each item that is off has a Fix that opens its system setting (battery optimization
   asks in place). "Send a test notification" asks the server for one (`/qapps/testClientPush`, `send#TestPush`, once a
   device in 10 seconds) and shows the time its own push took to arrive (its ack id among the recent ones).
-- **Reminders** (plans/Comms-Messaging.md phase 15). A message reminder comes as a `notification` push (topic
+- **Reminders** (plans/archive/Comms-Messaging.md phase 15). A message reminder comes as a `notification` push (topic
   `ChatReminder`, its own tag `chat-reminder-<id>`): this app shows its title ("Reminder: Ann in Team") in the Other
   channel and a tap opens the app, not the message. Its body (the message's start, in a plain room) and the link to the
   message wait for the app's next change.
@@ -547,14 +547,14 @@ adb shell am broadcast -n org.moqui.mobile/.DebugRingReceiver --es kind debugCha
 
 ## Cards and buttons
 
-A message's suggestion buttons (a card's, or a text's chips, plans/Comms-Messaging.md §18.3 phase 13) are one row under
+A message's suggestion buttons (a card's, or a text's chips, plans/archive/Comms-Messaging.md §18.3 phase 13) are one row under
 the bubble that scrolls sideways on a phone, and a card is at most 85 % of the screen's width; a carousel scrolls
 sideways with snap on every width. A call button opens the dialer (`tel:`). The rest is Chat's
 ([Comms](../tools/Comms.md#cards)).
 
 ## Add to calendar
 
-A chat event's Add to calendar (plans/Comms-Messaging.md §18.3 phase 19), with no app that keeps calendars, is
+A chat event's Add to calendar (plans/archive/Comms-Messaging.md §18.3 phase 19), with no app that keeps calendars, is
 `moquiDesktop.calendarInsert({title, start, end, allDay, timeZone, place, description})` (the `calendar_insert` command,
 `CalendarIntent.kt`): the phone's calendar app opens on a new event filled in (`ACTION_INSERT`), and the person saves it
 there, so the app needs no calendar permission. It answers whether a calendar app took it; when none does (or in an APK
@@ -562,7 +562,7 @@ before it), Chat downloads the event's `.ics` file instead.
 
 ## Location and maps
 
-A chat location's Use my current location (plans/Comms-Messaging.md §18.3 phase 20) is the WebView's
+A chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20) is the WebView's
 `navigator.geolocation`: the manifest has `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`, and the patched wry
 `RustWebChromeClient` asks for them at the first use (refused, Chat says how to allow it and offers to enter the place).
 Open in maps hands a `geo:` URI to Android (`moquiDesktop.openExternal`, which takes `geo:` beside http, https, mailto,
@@ -675,7 +675,7 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
 
 `moquiDesktop.secureScreen(reason, on)` (the `secure_screen` command, `ScreenSecurity.kt`) turns Android's `FLAG_SECURE`
 on for a reason, and off once no reason holds it: no screenshot, no screen recording and a blank recent-apps thumbnail.
-Chat's view-once viewer holds `viewOnce` while it is open (plans/Comms-Messaging.md §18.3 phase 16); the reasons are a
+Chat's view-once viewer holds `viewOnce` while it is open (plans/archive/Comms-Messaging.md §18.3 phase 16); the reasons are a
 set, so a screen-security setting of the app or of a room can hold its own. Phase 21's are `room:<chatRoomId>`, held by
 Chat while an encrypted room is shown with Settings, Chat, Privacy on "in encrypted rooms" or the room's own Block
 screenshots here, and `app:<account>` (the page's storage scope), from "everywhere in the app": WebrootChat.js applies it
@@ -687,7 +687,7 @@ the splash and the account list included.
 
 ### One-time codes
 
-A chat push of a text with a one-time code carries `otp {code}` (plans/Comms-Messaging.md §18.3 phase 21, §7.2 rule
+A chat push of a text with a one-time code carries `otp {code}` (plans/archive/Comms-Messaging.md §18.3 phase 21, §7.2 rule
 10). `ChatNotifications.showRoom` then adds Copy code: a `COPY` broadcast to `ChatActionReceiver` with the code in the
 action's data, which puts it on the clipboard (`ClipDescription.EXTRA_IS_SENSITIVE` on Android 13 and later, a "Code
 copied" toast before it). The notification is `VISIBILITY_SECRET`, so a secure lock screen shows nothing of it and Copy

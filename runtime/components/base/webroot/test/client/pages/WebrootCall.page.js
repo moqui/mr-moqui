@@ -1,4 +1,4 @@
-// The call store's rules of a call's flow (js/WebrootCall.js; plans/Comms-Messaging.md §8.3 items 1-7, phase 4), in the
+// The call store's rules of a call's flow (js/WebrootCall.js; plans/archive/Comms-Messaging.md §8.3 items 1-7, phase 4), in the
 // page with no media and no server: where a call shows, the prompt when the other side's video comes or goes, Move to
 // this device's choice and its push, and the quick text of a declined call (an encrypted room's sealed, never plain).
 const call = moqui.call;
@@ -263,7 +263,7 @@ test("call waiting: a refused hold keeps the call and answers nothing; a held le
     }
 });
 
-// plans/Comms-Messaging.md §8.3 items 4, 5 and 7, the mobile app's side: the speaker button chooses the native call's
+// plans/archive/Comms-Messaging.md §8.3 items 4, 5 and 7, the mobile app's side: the speaker button chooses the native call's
 // route, the app's picture-in-picture shows the video only, and Telecom's hold and resume reach the call
 test("the mobile app's native call: its audio routes, picture-in-picture, Telecom's hold, and the held call left", async () => {
     reset();

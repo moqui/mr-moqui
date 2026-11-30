@@ -529,7 +529,7 @@ fn files_thumbnail(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
-/// `makeStickerThumbnail` (plans/Comms-Messaging.md §18.3 phase 20): a sticker's picture checked before it is decoded,
+/// `makeStickerThumbnail` (plans/archive/Comms-Messaging.md §18.3 phase 20): a sticker's picture checked before it is decoded,
 /// so a small file that claims huge sides (a decompression bomb) is refused from its header: its format guessed from its
 /// bytes (PNG, GIF or WebP only, whatever the name or the browser said), its sides at most `maxSide`, then decoded within
 /// [`STICKER_MAX_ALLOC`] and its still thumbnail written to `target`.
@@ -1309,7 +1309,7 @@ mod tests {
         out.into_inner()
     }
 
-    /// A sticker's picture (plans/Comms-Messaging.md §18.3 phase 20): its type from its bytes, its sides from its header
+    /// A sticker's picture (plans/archive/Comms-Messaging.md §18.3 phase 20): its type from its bytes, its sides from its header
     /// before any decode (a tiny PNG claiming 100,000 px a side is refused unread), within the sticker's limits.
     #[cfg(feature = "image")]
     #[test]

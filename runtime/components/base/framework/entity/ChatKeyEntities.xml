@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <field name="lastSeenDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
-        <field name="madeAutomatically" type="text-indicator"><description>Y: made by Chat when it opened (plans/Comms-Messaging.md
+        <field name="madeAutomatically" type="text-indicator"><description>Y: made by Chat when it opened (plans/archive/Comms-Messaging.md
             §6.5), not because the user used encryption. It counts toward the encryption default only once seen on a later day
             than it was made or verified by its user, and the daily cleanup revokes it when never verified and not seen for
             chat@device-auto-expire-days.</description></field>

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The spam filter of texts from outside numbers, and the blocks that keep a text out of sight (plans/Comms-Messaging.md
+<!-- The spam filter of texts from outside numbers, and the blocks that keep a text out of sight (plans/archive/Comms-Messaging.md
     §18.3 phase 11; docs/interfaces/SMS.md "Blocked numbers and spam"). The logic is SmsSpam.js beside this file.
     judge#SmsText and note#SmsJudged are internal (receive#Sms); Not spam, Report spam and the banner's reasons act for a
     current member of the phone room; the filter's settings and rules need VoiceAdmin. -->
@@ -65,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="report" noun="Spam">
-        <description>Report spam, for a current member of phone room chatRoomId (plans/Comms-Messaging.md §18.3 phase 11): a
+        <description>Report spam, for a current member of phone room chatRoomId (plans/archive/Comms-Messaging.md §18.3 phase 11): a
             pair room's number goes on the user's Blocked list (its calls refused too) with the user's spam vote; a group
             text's room is hidden for the user alone, with spam votes only of the numbers of phoneNumberList they picked
             (none by default). In a pair room nobody here ever replied in, the teammates whose filter is on get it in Spam

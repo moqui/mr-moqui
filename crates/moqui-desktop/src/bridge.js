@@ -142,7 +142,7 @@
             const given = options || {};
             return invoke("notify", { title: String(given.title || ""), body: text(given.body), link: absolute(given.link), tag: text(given.tag) });
         },
-        // a room read here: its notification goes (plans/Comms-Messaging.md §7.5), on a node's page as in the shell
+        // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5), on a node's page as in the shell
         notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
         // the shellCounts of the shell, each a number
         setCounts: (counts) => {

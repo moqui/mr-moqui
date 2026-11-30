@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Text members of a room (plans/Comms-Messaging.md §18.3 phase 18; docs/interfaces/SMS.md "Text members of a room"): an
+<!-- Text members of a room (plans/archive/Comms-Messaging.md §18.3 phase 18; docs/interfaces/SMS.md "Text members of a room"): an
     outside number in a private room, by text. The logic is SmsRoom.js beside this file; Sms.js routes their texts
     (receive#Sms) and checks the room's texts (check#SmsSend in room mode); the SMS adapter sends them ("Ann: ...").
     The SECA in SmsRoom.secas.xml ends a member's mapping when remove#Member takes them out. -->

@@ -46,7 +46,7 @@ object CallRules {
     fun ownsLink(linkId: String?, linkNonce: String?, callId: String, callNonce: String?, answered: Boolean): Boolean =
         answered && callNonce != null && linkNonce == callNonce && linkId == callId
 
-    // ---- audio, the screen at the ear, picture-in-picture, the service (plans/Comms-Messaging.md §8.2, §8.3 item 5) ----
+    // ---- audio, the screen at the ear, picture-in-picture, the service (plans/archive/Comms-Messaging.md §8.2, §8.3 item 5) ----
 
     const val EARPIECE = "earpiece"
     const val SPEAKER = "speaker"
@@ -126,7 +126,7 @@ object CallRules {
         return types
     }
 
-    // ---- the phone's dialer and contacts (plans/Comms-Messaging.md §9.1, §9.2; DialAccount, PhoneBook) ----
+    // ---- the phone's dialer and contacts (plans/archive/Comms-Messaging.md §9.1, §9.2; DialAccount, PhoneBook) ----
 
     /** How long a number handed over from the phone's dialer may be taken (Rust's `dial::LINK_MS`). */
     const val DIAL_LINK_MS = 120_000L

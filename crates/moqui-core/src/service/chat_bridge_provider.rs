@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What an adapter does at its network beside the deliveries (plans/Comms-Messaging.md §18.3 phase 13):
+//! What an adapter does at its network beside the deliveries (plans/archive/Comms-Messaging.md §18.3 phase 13):
 //!
 //! - `send#BridgeTyping`: a user of ours types in a room; each outbound bridge of the room whose network has a typing
 //!   indicator shows it to the other side ([`super::ChatBridgeAdapter::typing`]: business RCS). At most once in

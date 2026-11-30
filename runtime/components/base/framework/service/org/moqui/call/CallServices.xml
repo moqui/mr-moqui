@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="move" noun="Call">
-        <description>Move to this device (plans/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
+        <description>Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
             tab, takes it here. A new browser leg of theirs joins the call (movedFromLegId names the leg it moves from), and
             their other legs leave once its media is connected (note#MediaEvent), so the others hear no gap; the pushes are
             moving, then legMoved. notInCall for a user who is not in the call (join#Call is theirs). An end-to-end
@@ -218,7 +218,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="hold" noun="OwnLeg">
-        <description>Call waiting (plans/Comms-Messaging.md §8.3 item 7): the user puts their own leg in a call on hold
+        <description>Call waiting (plans/archive/Comms-Messaging.md §8.3 item 7): the user puts their own leg in a call on hold
             (held true), to answer another call, or takes it off (held false; the leg binding again does that too). The leg
             stays in the call, with no socket too for half an hour; everyone in the call hears held or resumed.</description>
         <in-parameters>

@@ -48,7 +48,7 @@ fn a_push_for_other_keys_or_not_json_is_refused() {
 const ACCOUNT_A: &str = "chat.example.com-0123456789ab";
 const ACCOUNT_B: &str = "chat.example.org-ba9876543210";
 
-/// plans/Comms-Messaging.md §7.4, Device key: each account has its own keys, made once and kept; opening never makes
+/// plans/archive/Comms-Messaging.md §7.4, Device key: each account has its own keys, made once and kept; opening never makes
 /// keys, and keys that were registered and cannot be read now are an error, not replaced.
 #[test]
 fn each_account_has_its_own_keys_made_once_and_never_replaced() {

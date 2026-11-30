@@ -61,7 +61,7 @@ const DEFAULT_POLICY = {
   smsMaxPerUserPerDay: 200, smsMaxPerDay: 2000, smsSystemMaxPerDay: 500, smsSystemNumber: null,
   // the promotional texts one of our numbers sends a day (a campaign's, apart from the system's budget)
   smsMaxPromotionalPerNumber: 1000,
-  // rooms' text members (plans/Comms-Messaging.md §18.3 phase 18): a room's members, its texts a day, a user's adds a day
+  // rooms' text members (plans/archive/Comms-Messaging.md §18.3 phase 18): a room's members, its texts a day, a user's adds a day
   smsRoomMaxMembers: 10, smsRoomMaxPerDay: 500, smsRoomAddsPerDay: 20,
 }
 const TRANSPORT_CODES = { VtrTls: 'tls', VtrTcp: 'tcp', VtrUdp: 'udp' }
@@ -1258,7 +1258,7 @@ function storeNumber(p) {
     return refuse('notFound', 'Ring group not found')
   }
   if (!blank(p.emergencyLocationId) && !one(LOCATION, { emergencyLocationId: p.emergencyLocationId })) return refuse('notFound', 'Emergency location not found')
-  // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/Comms-Messaging.md §16: its texts go RCS first)
+  // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/archive/Comms-Messaging.md §16: its texts go RCS first)
   const bridge = blank(p.messagingBridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: p.messagingBridgeId })
   if (!blank(p.messagingBridgeId) && (!bridge || !['CbtSms', 'CbtRcs'].includes(bridge.typeEnumId))) return refuse('notFound', 'SMS or RCS bridge not found')
   if (bridge && bridge.typeEnumId === 'CbtRcs') {
@@ -1277,7 +1277,7 @@ function storeNumber(p) {
     emergencyLocationId: p.emergencyLocationId || null, description: p.description || null }
   // left as it is when not given (a caller from before C4-SMS)
   if (p.messagingBridgeId !== undefined) fields.messagingBridgeId = blank(p.messagingBridgeId) ? null : p.messagingBridgeId
-  // rooms' text members (plans/Comms-Messaging.md §18.3 phase 18): left as it is when not given
+  // rooms' text members (plans/archive/Comms-Messaging.md §18.3 phase 18): left as it is when not given
   if (p.roomTextsEnabled !== undefined && p.roomTextsEnabled !== null) fields.roomTextsEnabled = flag(p.roomTextsEnabled) === 'Y' ? 'Y' : null
   const row = one(NUMBER, { phoneNumber })
   if (row) {

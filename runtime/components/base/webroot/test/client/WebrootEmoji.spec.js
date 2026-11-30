@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The emoji picker (js/WebrootEmoji.js, plans/Comms-Messaging.md §4), in the page with Vue and Quasar and the vendored emoji
+// The emoji picker (js/WebrootEmoji.js, plans/archive/Comms-Messaging.md §4), in the page with Vue and Quasar and the vendored emoji
 // data (libs/emoji/emoji.json): search by name, the groups as tabs, and the user's recent emoji kept in this browser.
 spec({ server: false, timeout: 60 })
 

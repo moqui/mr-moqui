@@ -112,7 +112,7 @@ const SOCKET_QUEUE: usize = 256;
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// While the socket carries a call, this often instead: a mobile network's NAT that drops a quiet TCP mapping sooner
-/// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/Comms-Messaging.md §8.3 item 13).
+/// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/archive/Comms-Messaging.md §8.3 item 13).
 const PING_IN_CALL: std::time::Duration = std::time::Duration::from_secs(10);
 const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 /// A send to a socket whose client takes nothing for this long fails, and the socket closes, so a blocked write does

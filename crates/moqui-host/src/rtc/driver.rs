@@ -25,7 +25,7 @@
 //! that is lost puts the leg node's legs on the reconnect path (`mediaLost`); one the origin refused sends them back to
 //! the call's node (`note#MediaEvent` `relayRefused`) the same way; one the origin closed (the call ended) ends them.
 //!
-//! The direct path (plans/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
+//! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
 //! `peer` frames go to the room's other direct leg only ([`peer_frame`]), and the room's frames (`mute`, notices) reach it
 //! as any leg's do. Its first `join` with an offer, when the call moves to the media server, makes its SFU peer.
 
@@ -83,7 +83,7 @@ struct LegRoute {
     route: Route,
     /// The leg's frames relayed to the others ([`relayed_frame`]).
     relayed: RelayBucket,
-    /// A leg on the direct path (plans/Comms-Messaging.md §8.3 item 15): its media goes to the other page peer to peer,
+    /// A leg on the direct path (plans/archive/Comms-Messaging.md §8.3 item 15): its media goes to the other page peer to peer,
     /// so it has no SFU peer here, and its `peer` frames ([`peer_frame`]) go to the other direct leg of the room.
     direct: bool,
     peer: RelayBucket,
@@ -1266,7 +1266,7 @@ pub(super) fn newer_generation(held: Option<u64>, generation: u64) -> bool {
     held.is_none_or(|g| g < generation)
 }
 
-/// What of a direct leg's `peer` frame goes to the other page (plans/Comms-Messaging.md §8.3 item 15): its kind, with the
+/// What of a direct leg's `peer` frame goes to the other page (plans/archive/Comms-Messaging.md §8.3 item 15): its kind, with the
 /// SDP of an offer or answer and the line of a candidate, short, and `from` the sender. None for an unknown kind or one
 /// whose SDP or candidate is missing or too long.
 ///

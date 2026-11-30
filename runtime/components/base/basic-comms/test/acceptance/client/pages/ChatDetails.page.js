@@ -1,5 +1,5 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
-// The room's details tabs in the bundled shell (ChatDetails.spec.js; plans/Comms-Messaging.md §5): Shell/Root on a stand-in
+// The room's details tabs in the bundled shell (ChatDetails.spec.js; plans/archive/Comms-Messaging.md §5): Shell/Root on a stand-in
 // host and a stand-in server (as PhoneReactions.page.js) with a room of photos, a video, a PDF, a voice note, two links and
 // three reactions. The server's lists answer by the parameters the tabs send (the types to keep and to leave out, the
 // reactions to me), as find#RoomFiles, find#RoomLinks and find#RoomReactions do, so a tab that asks wrongly shows the wrong

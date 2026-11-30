@@ -328,7 +328,7 @@
                     state.reads[roomId] = Object.assign({}, state.reads[roomId], { [message.userId]: message.lastReadEventSeq });
                     return { kind: "read", chatRoomId: roomId, userId: message.userId, lastReadEventSeq: message.lastReadEventSeq };
                 }
-                // events gone at their time (disappearing messages, plans/Comms-Messaging.md §18.3 phase 16; WebrootChatExpiry.js)
+                // events gone at their time (disappearing messages, plans/archive/Comms-Messaging.md §18.3 phase 16; WebrootChatExpiry.js)
                 if (message.kind === "expired") {
                     return { kind: "expired", chatRoomId: roomId, eventSeqList: Array.isArray(message.eventSeqList) ? message.eventSeqList.map(Number) : [],
                         before: message.before != null ? Number(message.before) : null };
@@ -629,11 +629,11 @@
             chat.emit(done.kind, done);
         },
 
-        // ---- the app's own notifications (plans/Comms-Messaging.md §7.5) ----
+        // ---- the app's own notifications (plans/archive/Comms-Messaging.md §7.5) ----
 
         // A room's notification level as the server keeps it (CnlAll, CnlMentions, CnlNone, or their codes), muted: all,
         // mentions (a muted room) or none; none for a room out of the user's sight (filtered: spam or blocked,
-        // plans/Comms-Messaging.md §18.3 phase 11).
+        // plans/archive/Comms-Messaging.md §18.3 phase 11).
         levelOf(level, muted, filtered) {
             if (filtered) return "none";
             const code = { CnlAll: "all", CnlMentions: "mentions", CnlNone: "none" }[level] || level || "all";
@@ -924,7 +924,7 @@
                 name: file.fileName || null, type: file.contentType || null, size: file.fileSize || null, file: file.info || null }));
             const content = { msgtype: !text && list.length ? "m.file" : "m.text", body: text, format: "org.matrix.custom.html", formatted_body: html || "" };
             if (list.length) content["io.moqui.files"] = list;
-            // a sticker or a place (plans/Comms-Messaging.md phase 20), only in the ciphertext
+            // a sticker or a place (plans/archive/Comms-Messaging.md phase 20), only in the ciphertext
             if (extra && extra.sticker) content["io.moqui.sticker"] = extra.sticker;
             if (extra && extra.location) content["io.moqui.location"] = extra.location;
             return moqui.crypto.encryptRoom(roomId, memberIds, "m.room.message", content).then((encrypted) => ({
@@ -1417,7 +1417,7 @@
         // A picked value is a userId, or a phone number as Chat's searchUsers offers it with numbers=true (tel:<number>).
         isNumberPick(value) { return String(value || "").indexOf("tel:") === 0; },
         // what was picked: none, direct (one person), group (several), number (one phone number), numbers (several: a
-        // group text, plans/Comms-Messaging.md §9), or mixed (numbers with people, which Start refuses: a text goes to
+        // group text, plans/archive/Comms-Messaging.md §9), or mixed (numbers with people, which Start refuses: a text goes to
         // numbers only)
         pickKind(values) {
             const list = (values || []).map((value) => String(value).trim()).filter((value) => value);
@@ -1445,7 +1445,7 @@
             if (kind === "group" && name) return post("createRoom", { roomTypeEnumId: "private", roomName: name, memberUserIds: values.join(",") });
             return post("createDirect", { userIds: values.join(",") });
         },
-        // ---- names of outside numbers (plans/Comms-Messaging.md §9, Phone book) ----
+        // ---- names of outside numbers (plans/archive/Comms-Messaging.md §9, Phone book) ----
         // The numbers of a phone room (CrtExternal, named by its number, or a group text's numbers comma-separated), or
         // none for another room or one whose name is not numbers.
         roomNumbers(room) {
@@ -1522,7 +1522,7 @@
         numberOptions(list) {
             return (list || []).map((number) => ({ value: number.phoneNumber, label: number.phoneNumber + (number.description ? " · " + number.description : "") }));
         },
-        // ---- one person across networks (plans/Comms-Messaging.md §11.1, phase 22) ----
+        // ---- one person across networks (plans/archive/Comms-Messaging.md §11.1, phase 22) ----
         // The people of my rooms (Chat's people transition, ChatPeopleServices.find#ChatPeople: {personList, roomPersonMap}),
         // asked once for the page and shared by Chat and the panel, as mailLines: a request within maxAge (five minutes)
         // answers what the last one did; peopleChanged() (a merge, a split, a name) asks again. A failure keeps nothing.
@@ -1996,7 +1996,7 @@
     });
     moqui.chat = chat;
 
-    // ---- scheduled sends and reminders (plans/Comms-Messaging.md phase 15; org.moqui.chat.ChatScheduleServices) ----
+    // ---- scheduled sends and reminders (plans/archive/Comms-Messaging.md phase 15; org.moqui.chat.ChatScheduleServices) ----
     const MINUTE = 60 * 1000;
     Object.assign(chat, {
         // The times offered, at now (millis), in the user's zone (the one the labels use, moqui.l10n): kind "send" (Send
@@ -2170,7 +2170,7 @@
         if (event && event.key === chat.leftOutKey()) { chat.leftOutTick = (chat.leftOutTick || 0) + 1; chat.emit("leftOut", {}); }
     });
 
-    // ---- events with RSVP (plans/Comms-Messaging.md phase 19; org.moqui.chat.ChatCalServices) ----
+    // ---- events with RSVP (plans/archive/Comms-Messaging.md phase 19; org.moqui.chat.ChatCalServices) ----
     // An event's state is the server's get#CalEventStates: {title, start, end (millis), timeZone, allDay, place, description,
     // revision, cancelled, ended, going, maybe, no, answers {going, maybe, no: [userId]}, mine {answer, remindMinutes} or null}.
     const calWall = (millis, zone) => String(l10n().formatTimestamp(millis, "yyyy-MM-dd HH:mm", zone));
@@ -2256,7 +2256,7 @@
         myAnswer(event) { return event && event.mine ? event.mine.answer || null : null; }
     };
 
-    // ---- stickers and locations (plans/Comms-Messaging.md phase 20; org.moqui.chat.ChatStickerServices, ChatLocationServices) ----
+    // ---- stickers and locations (plans/archive/Comms-Messaging.md phase 20; org.moqui.chat.ChatStickerServices, ChatLocationServices) ----
     const fixed6 = (number) => Number(number).toFixed(6);
     chat.place = {
         // A place from what a person typed or pasted: coordinates ("40.7452, -111.875", or degrees, minutes and seconds
@@ -2670,7 +2670,7 @@
     };
     chat.live.sender = chat.live.makeSender();
 
-    // ---- screen security, one-time codes and photos (plans/Comms-Messaging.md phase 21; org.moqui.chat.ChatPrivacyServices) ----
+    // ---- screen security, one-time codes and photos (plans/archive/Comms-Messaging.md phase 21; org.moqui.chat.ChatPrivacyServices) ----
     chat.screen = {
         // whether a room asks for Android's FLAG_SECURE: the whole app's setting, an encrypted room with "in encrypted
         // rooms", or the member's own switch for the room
@@ -3183,7 +3183,7 @@
             '</q-dialog>'
     };
 
-    // ---- one person across networks (plans/Comms-Messaging.md §11.1, phase 22) ----
+    // ---- one person across networks (plans/archive/Comms-Messaging.md §11.1, phase 22) ----
     // A list of a person's ways (moqui.chat.waysOf): each with its network, where it goes and its E2EE label, the best marked.
     const waysListTemplate =
         '<q-list class="m-chat-ways" style="min-width:260px">' +

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
-"""The network shaper of the calls' browser suite (plans/Comms-Messaging.md §8.4; scripts/call-network.sh starts it).
+"""The network shaper of the calls' browser suite (plans/archive/Comms-Messaging.md §8.4; scripts/call-network.sh starts it).
 
 It listens on 127.0.0.1 in the client namespace and applies a named profile with tc netem (Linux network namespaces,
 root or CAP_NET_ADMIN) to:

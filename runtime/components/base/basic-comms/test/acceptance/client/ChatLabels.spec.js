@@ -1,4 +1,4 @@
-// The E2EE labels (plans/Comms-Messaging.md §6.2, "Labels done when"; COM-UI-001): each state of a room shows on a phone
+// The E2EE labels (plans/archive/Comms-Messaging.md §6.2, "Labels done when"; COM-UI-001): each state of a room shows on a phone
 // (390 x 844, the bundled shell's home) and on a desktop (1280 x 800, the bundled Chat), from moqui.chat.e2eeLabel, with a
 // stand-in host and server (pages/ChatLabels.page.js). The lock is in the header and the room list for an encrypted room
 // only, with a check when every device is verified and Verify in its banner when not; a plain private room and a direct

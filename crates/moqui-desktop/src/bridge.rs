@@ -238,7 +238,7 @@ fn open_in_page(app: &AppHandle, link: &str) {
 
 /// The notification id of a page's `tag` (a room's `chat-<id>`, a call's `call-<id>`) for `account` (the client's
 /// current account; none on a node): the same tag of the same account replaces and removes the same notification, and
-/// another account's room of the same id is another (plans/Comms-Messaging.md §7.5). None for no tag.
+/// another account's room of the same id is another (plans/archive/Comms-Messaging.md §7.5). None for no tag.
 pub(crate) fn tag_id(account: Option<&str>, tag: Option<&str>) -> Option<i32> {
     let tag = tag.map(str::trim).filter(|tag| !tag.is_empty())?;
     let mut hash: u32 = 0x811c_9dc5;
@@ -303,7 +303,7 @@ pub(crate) fn notify_clear(app: AppHandle, tag: String) -> Result<(), String> {
     }
 }
 
-/// The desktop's part of the shell's notification check (plans/Comms-Messaging.md §7.6): whether the platform lets the
+/// The desktop's part of the shell's notification check (plans/archive/Comms-Messaging.md §7.6): whether the platform lets the
 /// app notify. The desktop gets its messages by its socket while it runs, so it has no push token, channels or battery
 /// optimization: `{platform: desktop, permission, socket: true}`.
 #[tauri::command]

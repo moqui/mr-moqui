@@ -26,7 +26,7 @@
 //!
 //! - `register#PushDevice` and `unregister#PushDevice` keep a native app's FCM registration (plans/Mobile-Desktop.md §5,
 //!   "Native push") in the same entity, as provider `PushFcm`, or its UnifiedPush distributor endpoint (`PushUnified`,
-//!   plans/Comms-Messaging.md §7.4), tied to the device key the request signed in with, with the app's push keys: the
+//!   plans/archive/Comms-Messaging.md §7.4), tied to the device key the request signed in with, with the app's push keys: the
 //!   key's revoke deletes it ([`forget_device_key`]), its renewal moves it ([`move_device_key`]), and one whose key has
 //!   ended is deleted at the next push. `send#WebPush` sends to FCM through [`super::fcm`], with a call's ring as a
 //!   high-priority data message and a notification sealed to a device that gave its keys, and to UnifiedPush as a Web
@@ -55,7 +55,7 @@ const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 /// `pushProviderEnumId`: a browser's Web Push subscription, or a native app's FCM registration.
 const PROVIDER_WEB: &str = "PushWeb";
 const PROVIDER_FCM: &str = "PushFcm";
-/// A native app's UnifiedPush distributor endpoint, pushed to as Web Push is (plans/Comms-Messaging.md §7.4).
+/// A native app's UnifiedPush distributor endpoint, pushed to as Web Push is (plans/archive/Comms-Messaging.md §7.4).
 const PROVIDER_UNIFIED: &str = "PushUnified";
 /// The longest FCM token and app id stored, in characters (a token is about 160).
 const MAX_TOKEN: usize = 4096;
@@ -393,7 +393,7 @@ pub(crate) fn request_device_key(facade: &EntityFacade, user_id: &str) -> Result
 
 /// `register#PushDevice`: keep the push registration of the native app this request comes from, for the current user,
 /// tied to the device key the request signed in with: an FCM registration `token` (provider fcm), or a UnifiedPush
-/// distributor's endpoint (provider unifiedpush, `token` the https endpoint; plans/Comms-Messaging.md §7.4), with the
+/// distributor's endpoint (provider unifiedpush, `token` the https endpoint; plans/archive/Comms-Messaging.md §7.4), with the
 /// app's push public key and auth secret (`p256dhKey`, `authSecret`), which every push to it is encrypted with (RFC
 /// 8291; required for UnifiedPush). A token stored before, for this user or another, becomes this registration (enabled
 /// again); an older token of the same device key is replaced. Refused, with an error, for a request not signed in by a
@@ -1090,7 +1090,7 @@ pub(crate) fn live_device_keys(
         .collect())
 }
 
-/// UnifiedPush to each native app's distributor endpoint whose device key is still good (plans/Comms-Messaging.md §7.4,
+/// UnifiedPush to each native app's distributor endpoint whose device key is still good (plans/archive/Comms-Messaging.md §7.4,
 /// step 2h): every field of the FCM data message (a ring with its call, a ring's end), encrypted to the app as a Web
 /// Push is, with the server's VAPID token when it has its key (a distributor may ask for none).
 fn send_unified<'a>(

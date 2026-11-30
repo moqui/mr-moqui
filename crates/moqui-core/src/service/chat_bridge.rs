@@ -122,14 +122,14 @@ pub struct Capabilities {
     pub idempotent: bool,
     /// Sends a node makes to the bridge a minute; 0 for no limit.
     pub sends_per_minute: u32,
-    /// How far the network keeps a message from others: the room's E2EE label comes from it (plans/Comms-Messaging.md
+    /// How far the network keeps a message from others: the room's E2EE label comes from it (plans/archive/Comms-Messaging.md
     /// §6.2, §6.3).
     pub encryption: Encryption,
     /// The most outside numbers a group text has (an SMS provider's group MMS: Telnyx 8); 0 when the network carries no
     /// group texts, and a group room on it then refuses to send (`Sms.js`, the adapter).
     pub group_max: u32,
     /// The most bytes of files one message carries on the network (an SMS provider's MMS limit, `maxMediaBytes`); 0 for
-    /// no limit the adapter knows. The composer fits a compressed photo under it (plans/Comms-Messaging.md §18.3 phase 21).
+    /// no limit the adapter knows. The composer fits a compressed photo under it (plans/archive/Comms-Messaging.md §18.3 phase 21).
     pub media_max_bytes: i64,
 }
 
@@ -227,15 +227,15 @@ pub struct DeliveryRequest {
     /// back).
     pub target_remote_id: Option<String>,
     pub reaction_key: Option<String>,
-    /// A rich message's cards and suggestions (the event's `content.rich`, plans/Comms-Messaging.md §18.3 phase 13), for
+    /// A rich message's cards and suggestions (the event's `content.rich`, plans/archive/Comms-Messaging.md §18.3 phase 13), for
     /// an adapter that sends them (business RCS); `text` and `html` are its fallback, which every other adapter sends.
     pub rich: Option<serde_json::Value>,
     /// A location message's place (the event's `content.location`: `latitude`, `longitude`, `label`, `address`;
-    /// plans/Comms-Messaging.md §18.3 phase 20), for an adapter that sends one (Sinch RCS); `text` is its words with the
+    /// plans/archive/Comms-Messaging.md §18.3 phase 20), for an adapter that sends one (Sinch RCS); `text` is its words with the
     /// map link, which every other adapter sends. Only with both coordinates.
     pub location: Option<serde_json::Value>,
     /// The message's words when its files cannot go (a sticker's "Sticker 👍"; a message's own text): sent alone in
-    /// their place when the adapter refuses the files ([`FILE_REFUSALS`]), plans/Comms-Messaging.md §18.3 phase 20.
+    /// their place when the adapter refuses the files ([`FILE_REFUSALS`]), plans/archive/Comms-Messaging.md §18.3 phase 20.
     pub text_form: Option<String>,
     /// This attempt's number, from 1.
     pub attempt: i64,
@@ -418,7 +418,7 @@ pub trait ChatBridgeAdapter: Send + Sync {
         Ok(Vec::new())
     }
     /// What the network's provider knows of an outside number (a paid number lookup: its line type, carrier and caller
-    /// name), for the spam filter (`ChatBridgeServices.lookup#BridgeNumber`, plans/Comms-Messaging.md §18.3 phase 11).
+    /// name), for the spam filter (`ChatBridgeServices.lookup#BridgeNumber`, plans/archive/Comms-Messaging.md §18.3 phase 11).
     /// `Ok(None)` when the adapter has no lookup, the default.
     ///
     /// # Errors
@@ -1781,7 +1781,7 @@ pub(super) fn sender_name(facade: &EntityFacade, event: &EntityValue) -> Result<
     let Some(actor) = text_of(event, "senderActorId") else {
         return Ok(None);
     };
-    // a room's text member (plans/Comms-Messaging.md §18.3 phase 18): the name the room gave them, the room's alone
+    // a room's text member (plans/archive/Comms-Messaging.md §18.3 phase 18): the name the room gave them, the room's alone
     if let Some(room) = text_of(event, "chatRoomId") {
         let member = facade
             .find(MAPPING)?

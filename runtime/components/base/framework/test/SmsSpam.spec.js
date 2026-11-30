@@ -1,4 +1,4 @@
-// Blocked numbers and the spam filter of texts (plans/Comms-Messaging.md §18.3 phase 11; SmsSpam.js, SmsSpamServices,
+// Blocked numbers and the spam filter of texts (plans/archive/Comms-Messaging.md §18.3 phase 11; SmsSpam.js, SmsSpamServices,
 // CallHandling.js blockNumber, ChatBlocks.js): the rules and the threshold; a spam text kept out of sight for each
 // member whose filter is on (not listed, counting and notifying nothing) while its STOP still applies; a known number,
 // a trusted number and a room we replied in never judged; Not spam back for everyone, Report spam blocking for the

@@ -3,7 +3,7 @@
 Calls in the Comms app go through an SFU (selective forwarding unit) inside the moqui binary. A one-to-one call of two
 users of this server goes peer to peer first, unless either of them keeps their calls on the server
 ([The direct path](#the-direct-path)). The design is [plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md)
-§5.4 and §6, and for bad networks and the direct path [plans/Comms-Messaging.md](../../plans/Comms-Messaging.md) §8. The
+§5.4 and §6, and for bad networks and the direct path [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messaging.md) §8. The
 user guide is [Comms](../tools/Comms.md#calls).
 
 - **Media:** `crates/moqui-rtc`, on [str0m](https://github.com/algesten/str0m) (sans-IO: ICE-lite, DTLS-SRTP, simulcast,
@@ -74,7 +74,7 @@ call's media may be on another member; a frame for media that is off is answered
 
 ## The call's flow
 
-How a call starts and goes on in the page (plans/Comms-Messaging.md §8.3 items 1 to 7, phase 4; the Android parts,
+How a call starts and goes on in the page (plans/archive/Comms-Messaging.md §8.3 items 1 to 7, phase 4; the Android parts,
 items 4's picture-in-picture, 5 and the native call screen, are later). The user guide is
 [Comms, Calls](../tools/Comms.md#calls).
 
@@ -130,7 +130,7 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 
 ## On a bad network
 
-What keeps a call going on a mobile network (plans/Comms-Messaging.md §8.3 items 8 to 14). The in-memory tests that
+What keeps a call going on a mobile network (plans/archive/Comms-Messaging.md §8.3 items 8 to 14). The in-memory tests that
 measured each part, and the browser suite, are under [Tests](#tests).
 
 - **Audio.** Opus carries in-band FEC. RED (RFC 2198) is negotiated when the browser offers it, as current browsers do
@@ -160,7 +160,7 @@ measured each part, and the browser suite, are under [Tests](#tests).
 
 ## The direct path
 
-A one-to-one call of two users of this server goes peer to peer when it can (decided 2026-11-16, plans/Comms-Messaging.md
+A one-to-one call of two users of this server goes peer to peer when it can (decided 2026-11-16, plans/archive/Comms-Messaging.md
 §8.3 item 15). The call's view says so (`direct`, `Calls.js` `directPath`): a direct call (a direct room's call of two),
 every answered leg a browser's, two users of this server, neither of whom has **Always relay my calls** on (Settings,
 Calls; the user preference `CALL_ALWAYS_RELAY`, `get#CallPreferences` and `set#CallPreferences`), no recording or
@@ -290,7 +290,7 @@ as end to end, never as plain.
 
 - **Asking for it.** `start#Call` with `requireE2ee` (New call, End-to-end encrypted); an encrypted room
   (`ChatRoom.encrypted`, a direct one too), for every call of the room and the links made for it, with nothing to ask
-  ([Comms-Messaging §6.1](../../plans/Comms-Messaging.md#61-rules) rule 4); a room whose owner or moderator set
+  ([Comms-Messaging §6.1](../../plans/archive/Comms-Messaging.md#61-rules) rule 4); a room whose owner or moderator set
   `ChatRoom.callE2eeRequired` (`set#RoomCallEncryption`; Room settings in Chat), for every call of the room and the
   links made for it. In an encrypted room the setting shows on and fixed, and `set#RoomCallEncryption` refuses to turn
   it off (`notAllowed`); it refuses a direct room too, whose caller chooses per call in a plain one; a call link with `requireE2ee` (`CallLink.e2eeRequired`), for its meetings. Call back from History
@@ -545,7 +545,7 @@ between the edge node and a local media node is later work.
 
 ### The network tests
 
-Two layers (plans/Comms-Messaging.md §8.4, where the results are kept):
+Two layers (plans/archive/Comms-Messaging.md §8.4, where the results are kept):
 
 - **In memory**, `cargo test -p moqui-rtc --lib sfu::network_tests` (regression, under a second): two clients through
   the SFU on `sfu/testnet.rs`'s simulated network, B's link shaped (random and burst loss, jitter that reorders, a slow

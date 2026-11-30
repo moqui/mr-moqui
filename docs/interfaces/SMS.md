@@ -141,7 +141,7 @@ others: a group that has two of ours is ours, and a group MMS never goes to one 
 
 ## Text members of a room
 
-An outside number in a private chat room by text (plans/Comms-Messaging.md §18.3 phase 18; `SmsRoom.js`,
+An outside number in a private chat room by text (plans/archive/Comms-Messaging.md §18.3 phase 18; `SmsRoom.js`,
 `SmsRoomServices`), as GroupMe's SMS members are: it gets each message of the room as a text, "Ann: …", and its replies
 post to the room as it.
 
@@ -152,7 +152,7 @@ post to the room as it.
   dialog warns when the pair room was active. A moderator or owner of the room adds a member on one of their granted numbers
   that is marked (`add#TextMember`), with their confirmation that the person agreed (`consentDate`), and the person gets
   a welcome text that names the room and the adder and says "Reply STOP to leave".
-- **One room per outside number on each of our numbers** (decided by the user, plans/Comms-Messaging.md §19.1). A text
+- **One room per outside number on each of our numbers** (decided by the user, plans/archive/Comms-Messaging.md §19.1). A text
   has no room in it, so while a number is a text member on one of ours, all of its pair texts to that number go to that
   room (`receive#Sms`, before the spam filter, which does not judge them). A second room takes another marked number; with
   none free, `noFreeNumber`: "This person is already a text member of <room> on this number; another number is needed."
@@ -226,7 +226,7 @@ post to the room as it.
    the delivery (`deliveryFailed`, with the carrier's reason), which its sender may send again. A receipt never takes a
    delivered text back to sent. A receipt of a text Moqui did not send is answered and left.
 5. A failure of the server's own is 500, so the provider tries again; the batch was stored before (§4.1).
-6. A one-time code in a text that came in (plans/Comms-Messaging.md §18.3 phase 21; `ChatPrivacyServices
+6. A one-time code in a text that came in (plans/archive/Comms-Messaging.md §18.3 phase 21; `ChatPrivacyServices
    mark#OneTimeCode`, after the text is taken in): 4 to 8 digits within 40 characters of a keyword (`chat@otp-keywords`,
    comma separated; English by default: code, verification, OTP, passcode, PIN, login, 2FA and the like), never part of a
    phone number, price, date, time, year or link, and none when two are as near. The message keeps it (`content.otp`)
@@ -283,7 +283,7 @@ event (`note#SmsOptSignal`). The opt-out also gates the system's texts.
 ## Blocked numbers and spam
 
 A text from an outside number is judged before its room takes it (`SmsSpamServices.judge#SmsText`, `SmsSpam.js`, in a
-transaction of its own; plans/Comms-Messaging.md §18.3 phase 11). Nothing is dropped: a number of ours may reach several
+transaction of its own; plans/archive/Comms-Messaging.md §18.3 phase 11). Nothing is dropped: a number of ours may reach several
 users, so a block or a spam verdict takes the room out of one user's sight (`ChatRoomMember.filterEnumId`) and leaves
 it for the others. A room out of sight is listed only under the rail's **Spam & blocked**, counts nothing, and pushes
 and notifies nothing (no socket event, no device push, no `joined` push for a new member). STOP, START and HELP are

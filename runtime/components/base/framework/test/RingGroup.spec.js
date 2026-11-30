@@ -444,7 +444,7 @@ feature("outside its schedule a group goes straight to its fallback: its box, an
     }
 })
 
-// plans/Comms-Messaging.md §18.3 phase 11: a user who blocked the caller is left out before any leg is made
+// plans/archive/Comms-Messaging.md §18.3 phase 11: a user who blocked the caller is left out before any leg is made
 feature("a member who blocked the caller is not rung: no leg, no mobile, no missed call; in order their turn is skipped", {
     when() {
         upsert("moqui.call.VoiceUserSetting", {userId: M2}, {outboundEnabled: "Y", forwardEnabled: "Y"})

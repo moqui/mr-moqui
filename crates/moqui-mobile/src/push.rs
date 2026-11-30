@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's push keys and what the server pushes, opened (plans/Comms-Messaging.md §7.2 rule 5, §7.4 "Device key"):
+//! The app's push keys and what the server pushes, opened (plans/archive/Comms-Messaging.md §7.2 rule 5, §7.4 "Device key"):
 //! the server encrypts every push to the app (RFC 8291, the `aes128gcm` content coding of RFC 8188) for FCM as for
 //! UnifiedPush, so Google sees only that a push came. Each account has a P-256 key pair and 16-byte auth secret of its
 //! own, made at its first registration and kept as the device keys are, sealed by the Android Keystore
