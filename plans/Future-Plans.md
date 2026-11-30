@@ -201,7 +201,10 @@ After v0.1.0 ([§4.1](archive/Vault-Instances.md#41-the-model), [§4.6](archive/
   ([Dogfood §15](Dogfood.md#15-later), D19).
 - **Major version upgrades** of Postgres, MySQL and OpenSearch, each its kind's own procedure (a minor version is a
   container replacement, built).
-- **Autofill**: a browser extension, and system autofill in the desktop and mobile apps.
+- **Autofill**: a browser extension, and system autofill in the desktop and mobile apps: planned in
+  [Autofill-Tools](Autofill-Tools.md), with web tabs in the desktop app, the Moqui tools around the page, and passkeys;
+  the checks for new releases of the app's Chromium, MR Moqui and installed components in
+  [Release-Checks](Release-Checks.md).
 - **Attachments in a vault**: files encrypted with their item.
 - **Dynamic credentials** made for one lease and dropped after it, as Vault's database engine makes them.
 

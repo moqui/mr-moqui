@@ -1,0 +1,372 @@
+# Autofill and browsing tools
+
+Status 2026-11-30: plan, first pass; nothing built. The facts of §1 were read from the code and guides on this date.
+The platform facts of §2 and the items marked "to check" are from memory and are checked in AT0 before anything
+depends on them.
+
+The goal: browse the web inside the MR Moqui app with the Moqui tools around the page. The app's own Chromium shows a
+site in a tab; the vault fills its sign-in after checking the site's name, a one-time code follows, a call goes on
+with its mute in reach, the tray's Today, Chat and Notifications sit beside the page, and what is on the page can be
+saved to a Knowledge page, a task or a chat. The desktop app is first, then Android through the OS's own autofill and
+share, then passkeys, and a browser extension last, perhaps left as a future item.
+
+Why the app first: the tools' UI is drawn by the app outside the page, so a page cannot cover, restyle or click it
+(the weakness of fill menus an extension injects into a page), the vault's keys stay in the app's process, and the
+shell, the tray, the calls and the native vault are already there.
+
+A browser in the app means the app carries Chromium's security fixes. Who learns of a new release, and how the apps,
+a server and installed components are checked, is a plan of its own: [Release-Checks](Release-Checks.md).
+
+Sections: [1 what is there](#1-what-is-there) · [2 environments](#2-environments) · [3 design](#3-design)
+([3.1 tabs](#31-web-tabs-in-the-desktop-app), [3.2 isolation](#32-isolation-of-a-web-tab),
+[3.3 side panel](#33-the-side-panel), [3.4 fill rules](#34-the-fill-core-and-its-rules),
+[3.5 the host's vault session](#35-the-hosts-vault-session), [3.6 fill in a tab](#36-fill-in-a-tab),
+[3.7 quick viewer](#37-one-time-codes-and-the-quick-viewer), [3.8 identity, contact, card](#38-identity-contact-and-card),
+[3.9 calls and PTT](#39-calls-the-mini-controls-and-push-to-talk), [3.10 capture](#310-capture-and-the-commons-tools),
+[3.11 Assist](#311-assist), [3.12 Android](#312-android), [3.13 passkeys](#313-passkeys),
+[3.14 extension](#314-the-browser-extension)) · [4 phases](#4-phases) ·
+[5 tests](#5-tests) · [6 decisions](#6-decisions) · [7 open points](#7-open-points) ·
+[8 later and not in scope](#8-later-and-not-in-scope)
+
+## 1. What is there
+
+| Area | Now | Where |
+|---|---|---|
+| Desktop engine | Chromium (CEF) through `tauri-runtime-cef` on every desktop OS, Tauri's `unstable` feature (child webviews) on. Chrome style on Linux and Windows, Alloy style on macOS (no pickers, no Chrome UI) | `crates/moqui-desktop/Cargo.toml`, `src/capture.rs`, `patches/README.md` |
+| Driving a webview | The host drives a hidden window over the DevTools Protocol (`WebviewCefExt`) to print PDFs | `crates/moqui-desktop/src/pdf.rs` |
+| Windows and profiles | The shell (main window), app windows `remote-<n>` with a Chromium profile per account (SEC-CLI-81), the capture overlay window. A link to another site opens the system browser | `src/client/windows.rs`, `src/capture.rs`, `bridge.rs` (`open_external`) |
+| Page bridge | `window.moquiDesktop` on the node's or the client's origin only, each command checked by a capability for that exact origin: `notify`, `set_counts`, `set_presence`, `secure_screen`, the sockets | `src/bridge.rs`, `bridge.js` |
+| Permissions, downloads | Camera and microphone for the app's own pages only; every other page refused. Downloads from other pages refused | `bridge::on_permission`, `src/download.rs` |
+| Chromium's sandbox | An AppImage on a system that restricts user namespaces runs with `--no-sandbox`, with a warning | `src/os/sandbox.rs` |
+| Native vault | `moqui_vault::ops::Session` in the app's process, in the client mode only, one session per page, and only a vault screen's document may call it. Idle lock (15 minutes, at most 60), lock on OS lock and sleep, rollback memory, device memory | `crates/moqui-client/src/vault/`, [Vaults](../docs/security/Vaults.md#the-desktop-and-mobile-apps) |
+| Vault in node modes | The node's vault screens use the browser module (the wasm worker) from the app's files; no native session | Vaults, last paragraph of that section |
+| Vault items | `uris` on every item; types `login` (username, password, `totp`), `otp`, `card`, `identity`, `contact` and the operational ones; `item_summary` gives name, type, URIs and unmasked fields; `item_otp` makes codes and is passive (does not reset the idle time); `copy` clears the clipboard after 30 seconds | `framework/data/VaultTypeData.xml`, `crates/moqui-vault/src/ops*.rs` |
+| Suite shell | The tray (Today, Chat, Notifications as screens by link, 400 px, full width below 600 px), quick create, the palette, floats (`screen`, `call`, `assist`, `terminal`), the phone layout below 600 px, `shell-providers` per app | [Qvt-Client](../docs/ui/Qvt-Client.md#shell-data-and-providers), `js/WebrootVue.qvt.js`, `js/WebrootFloats.js` |
+| Calls | `moqui.call` with `toggleMute`, the settings `joinMuted`, `cameraOff`, the devices; the compact `m-call` in a `call` float, the small card below 600 px. No push-to-talk and no mute key. In the client the shell owns the calls and the chat crypto device; an app window has neither | `js/WebrootCall.js`, `src/client/windows.rs` |
+| Knowledge | The framework wiki: `WikiServices` (`update#WikiPage`, attachments, history), pages as markdown snapshots, a private Notes space per user. No capture service, no HTML to markdown converter | `framework/service/org/moqui/resource/WikiServices.xml`, mr-boss `plan/design-drawers-commons.md` §10 |
+| Android | One system WebView under Tauri and wry, with Kotlin for calls, push, the Keystore (the vault's device memory key opens with a biometric or the lock screen), location and screen share. A share target for text only in a build with link hosts, and only for links to them. No autofill service | `crates/moqui-mobile/`, `src/links.rs` |
+| One-time codes in texts | Found in incoming texts, with a Copy chip and a Copy action on the notification | [Comms-Messaging](archive/Comms-Messaging.md) phase 21 |
+| Passkeys | None: no passkey sign-in on the server, and the vault's passkey slot (WebAuthn PRF) waits for it | [Remaining-Work](Remaining-Work.md), Vaults |
+| App updates | The desktop app asks its signed update feed only when the user picks the tray's "Check for updates…"; a build without a feed has no updater ([Release-Checks](Release-Checks.md)). Chromium's Safe Browsing is off | `crates/moqui-desktop/src/updates.rs`, [Privacy](../docs/Privacy.md) |
+| Already planned | "Autofill: a browser extension, and system autofill in the desktop and mobile apps" | [Future-Plans](Future-Plans.md#vaults-and-managed-instances) |
+
+## 2. Environments
+
+| Environment | Tools around the page | Fill | Limits | In this plan |
+|---|---|---|---|---|
+| Desktop app, web tabs | The app's own chrome and the shell beside a child webview | The host fills the frame it checked, over the DevTools Protocol | We carry Chromium's security updates; no Widevine; some sites refuse embedded browsers for sign-in (Google does; to check) | AT3 to AT6 |
+| Desktop app, any other browser or app | A quick viewer window and a call mini window, always on top, with a global key | Copy, with the clipboard cleared | No site check: the user reads the name | AT1, AT2 |
+| Android app | The OS: autofill suggestions in every browser and app, the share sheet | `AutofillService`, later the Credential Manager provider (Android 14) | The browser names the site; apps are matched by package | AT7 |
+| Android, in-app browser | A second WebView under the shell | As the desktop | The system WebView is the engine; Custom Tabs cannot be wrapped | Not planned (§8) |
+| iOS | Credential Provider and Share extensions | The OS checks the site | Waits for the iOS app (MD7) | Later |
+| Browser extension | Side panel and toolbar popup | The vault module as wasm, or the desktop app by native messaging | A code base and store reviews of its own; no hold-to-talk key (to check) | AT9, perhaps future |
+
+## 3. Design
+
+### 3.1 Web tabs in the desktop app
+
+The main window gets a tab strip. The first tab is the app as it is today (the client's shell, or the node's `/qapps`).
+Every other tab is a web page in a child webview of the window.
+
+- **The chrome is the app's own page.** The tab strip, the address line, the site's name, the fill picker, the quick
+  viewer and the call chip are one bundled page (as `splash` and the capture overlay are), in a webview of its own with
+  its own capability and commands (`browser_*`). It is not a server page: what it shows about a site, and the vault's
+  values it shows, must not depend on code a server sent. It grows over the page while a picker or the viewer is open.
+- **The same in every mode.** The chrome and the tabs do not depend on whether the app runs a node in process, a
+  sidecar or is a client of a server. Only the vault's transport differs (§3.5).
+- **Links.** A link from an app page to another site opens a tab, by a preference that can say the system browser
+  instead; a tab's menu has "Open in the system browser". A new window a page asks for is a tab. `mailto:`, `tel:` and
+  `sip:` in a page open Compose and the Dialer as they do from the OS, after a click.
+- **What a tab has:** back, forward, reload, stop, find in page, zoom, print, a private tab (an off-the-record
+  context), history and bookmarks kept in the profile on this computer. Downloads ask where to save (later also "Save
+  to Files"). Permission requests are refused at first, then asked in the chrome per site (camera, microphone,
+  location, notifications).
+- **Certificate errors** show the chrome's own page with no way to go on.
+
+### 3.2 Isolation of a web tab
+
+A web tab holds content nobody chose to trust. The rules, each a check of AT0 or a test of AT3:
+
+1. **A profile of its own.** Web tabs use a Chromium profile apart from the app's pages and from each account's app
+   windows; in the client, one per account. Cookies, storage and caches of the web never share a store with the app's
+   origin.
+2. **No bridge.** A web tab's label is in no capability, gets no initialization script and no IPC, in any frame. The
+   mobile app patched wry for this; AT0 proves it on CEF and patches the runtime if it does not hold.
+3. **The app's origins are out of reach.** A web tab cannot load or ask `moqui-node`, `moqui-shell` or `moqui-app`, nor
+   the sidecar node's loopback port: the host's request handler refuses them for the web profile.
+4. **The host drives, the page does not ask.** Everything the tools do to a page is done by the host over the DevTools
+   Protocol, on the user's act. A page has no way to start a fill, a capture or a call action.
+5. **No tabs without Chromium's sandbox.** Where the app runs with `--no-sandbox`, web tabs are off and the app says
+   why; links open the system browser.
+6. **Browsing stays on the computer.** No URL, title or history goes to a server by itself. A tool sends what its act
+   needs: a capture its content and source, a fill nothing.
+7. **Updates.** The app's Chromium is the CEF build the runtime pins. The app shows its version in the chrome, and
+   warns on every web tab when it is behind a security release or its build is old
+   ([Release-Checks §2.3](Release-Checks.md#23-in-the-apps)). It does not turn the tabs off; a setting can, off by
+   default. The guide says plainly that this is a companion browser.
+
+### 3.3 The side panel
+
+The first design uses what is there: while a web tab is in front, the app's own webview is kept and shown as a column
+at the right (400 px), over the page's edge or beside it by a preference, and hidden with a key. Below 600 px the
+shell already lays out as a phone, with the tray at full width, quick create and the small call card.
+
+- It is the same page, so it has the same session, the same call and the same chat crypto device. Nothing signs in
+  twice, and the call does not move.
+- The host tells the shell when it is a column (`moquiDesktop.browse`), and the shell opens the tray on its last tab
+  and puts the screen back when it is the whole window again.
+- The chrome shows the shell's counts (`set_counts`) as badges that open the column on that tab.
+- The mini UIs for Comms and Commons are therefore the tray's screens first (Today, Chat, Notifications, mail's
+  counter), quick create, the palette and Assist. Screens that read badly at 400 px are fixed as phone layouts, which
+  the mobile app needs too.
+
+The other design, a second webview on the app's origin for the panel, costs a second page and leaves the calls and the
+crypto device in the first. AT0 compares the two on a call in progress and decides (D3).
+
+### 3.4 The fill core and its rules
+
+The rules are one module of `moqui-vault` (`fill`), since that crate already builds for the apps, the CLI and wasm: the
+desktop host, the Android service and an extension run the same code. It holds no network and no UI. It takes the
+top document's origin, the frame's origin and the summaries of the open vaults' items, and answers the items that may
+be filled there, in order.
+
+- **URI match modes.** Each URI of an item has a mode: `domain` (the registrable domain by the Public Suffix List, the
+  default), `host` (the exact host), `origin` (scheme, host and port), `prefix`, `never`. An IP address or a
+  single-label host matches only by `host` or `origin`. AT1 reads how `uris` is stored today and adds the mode; a URI
+  with none reads as `domain`.
+- **https only**, but for an item whose own URI is `http` with the `origin` mode (a router, a device on the LAN), with
+  a warning in the picker.
+- **The frame decides.** The values go to the frame that holds the field, and that frame's origin must match the item.
+  A frame of another site than its top document gets no sign-in. A card is the exception (payment fields are frames of
+  the payment provider): the picker names both sites and asks.
+- **Only on the user's act**, in the app's UI: a key or the chrome's button. Never when a page loads, never by a
+  page's script.
+- **No fill where nothing matches.** The picker can search, and offers "Add this site to the item", which writes the
+  URI to the item (a durable, visible change) and then fills. There is no one-time override.
+- **Names.** A host with characters outside ASCII is shown with its ASCII form beside it.
+- **Checked again at the fill.** Between the pick and the fill the frame may have navigated: the host reads the
+  frame's origin again and fills only the document it checked.
+- **Use is recorded for shared vaults.** A fill, a copy or a reveal of an item of a shared or operational vault is a
+  vault event with the item and its matched URI (the item's own, never the page's URL). A personal vault's use is not
+  sent.
+
+### 3.5 The host's vault session
+
+Today only a vault screen's page may call the native vault. Fill adds a second kind of session, the host's, which no
+page can reach:
+
+- It belongs to the chrome page and the quick viewer. It opens when the user unlocks there (the vault's password, or
+  device memory with a click), reads the item ciphertexts over `/rest/s1/vault`, and keeps the summaries in memory
+  while it is open. One item is opened at a fill or a reveal.
+- The vault's rules hold as for a page's session: the idle lock (15 minutes by default, at most 60), the lock on the
+  OS's lock and sleep, on sign-out, on revocation and when another account becomes current, rollback memory, and
+  device memory with its server record. `item_otp` stays passive.
+- **In the node modes** the host has no account and no device key today. The proposal (D9): the app is a client of its
+  own node for the vault, with a device key the signed-in page asks the node for through the bridge, the transport in
+  process or the sidecar's loopback. Then `moqui_client::vault` runs unchanged, and device memory and rollback memory
+  work. The node's vault screens may later use the native session too; they are not changed here.
+- Kept ciphertext for a fill with no network is a later step, in the client's store.
+
+### 3.6 Fill in a tab
+
+1. The user presses the fill key or the chrome's key button with a field in focus (or not).
+2. The host finds the fields in an isolated world of that frame (by `autocomplete`, then `type`, then the form's
+   shape), and reads the top document's and the frame's origins from Chromium, not from the page.
+3. Locked: the chrome asks for the unlock. Open: the picker lists the matches (one match fills at once by a
+   preference).
+4. The host checks again (§3.4) and inserts the values as input, username and password.
+5. A sign-in with a `totp` seed then offers the code (§3.7).
+
+Later in the same phase or the next: the HTTP authentication dialog answered from the picker (the host knows the exact
+origin), "Save this sign-in" and "Update the password" on the user's ask from what the form holds, and the password
+generator on a `new-password` field. Watching forms to offer a save unasked comes after, if wanted.
+
+### 3.7 One-time codes and the quick viewer
+
+- **Code fill.** On a field marked `one-time-code`, or after a sign-in fill of an item with a seed, the chrome shows
+  the code with its seconds left and Fill and Copy. A code found in a text or a mail (Comms' detection, built for
+  texts) is offered beside it when it came in the last minutes.
+- **The quick viewer** is for where a fill cannot work: a field the host cannot find, a frame it refuses, another
+  browser, another app. It lists the items that match the tab's site first, then a search over the open vaults. Each
+  row: the name, the username with Copy, the password masked with Copy and a reveal while held, the code with its
+  countdown and Copy, and Open in Vault.
+- **Outside the app:** the tray's "Quick access" and a global key open the viewer as a small window on top of the
+  other applications, search first.
+- **Its rules.** It is the host's session, so it locks with it. The window closes itself and clears what it showed
+  after a minute with no input, is protected from screen capture (`secure_screen`), and a copied value leaves the
+  clipboard after 30 seconds as `copy` does today.
+
+### 3.8 Identity, contact and card
+
+- **From the vault:** `identity`, `contact` (a private contact) and `card` fill the fields the `autocomplete` tokens
+  name (name, organization, email, tel, the address parts, the `cc-` fields). `address` is one multi-line field today:
+  the types get the address parts as fields of their own (D10; the stored data may break before 0.1.0).
+- **From contacts:** "Fill from a contact" picks the user's own profile or any contact they may view and fills the
+  same tokens. The framework knows no data model, so an app root names the source as a shell provider (`fillSources`,
+  beside `todaySources`), a service that answers one record's name, organization, email, phone and address. mr-boss
+  gives Commons' contacts.
+- These are on the user's act as a sign-in is. A card goes only to an https frame, with the two sites named.
+
+### 3.9 Calls: the mini controls and push-to-talk
+
+- **Call state to the host.** The shell tells the host the call's state (`set_call`: who, the time, muted, the mode)
+  as it tells counts and presence, and takes the host's actions (mute, unmute, leave, talk down and up).
+- **In the chrome:** a call chip while a call is live: the name, the time, the microphone with its state, Leave. It is
+  there with the side panel hidden.
+- **Outside the app:** a call mini window, always on top, with the same controls and the active speaker's name, for
+  browsing in another browser. Video in it is a later step.
+- **Push-to-talk** is a call setting beside `joinMuted`: the microphone track is off except while the key is held,
+  with a short tail after the release. The call shows "Hold to talk" in place of the mute button, and a hint when the
+  user speaks while off. The key is Space while the call's UI has the keys (in the web client too), and a global key of
+  the app's (the user's choice, not a typing key) everywhere else, taken before a web tab's page sees it. An encrypted
+  call is unchanged: an off track sends silence.
+- **Mute key.** The same global key toggles mute when push-to-talk is off.
+- **On the phone:** a hold button in the call's UI, and Mute on the call's notification.
+
+### 3.10 Capture and the Commons tools
+
+- **What is captured,** on the user's act: the selection, the readable article, a link with its title, a screenshot,
+  or the page as a PDF.
+- **Conversion in the host.** The host takes the HTML from an isolated world, makes markdown of it in Rust (no raw
+  HTML kept, links absolute), and fetches the images it keeps with the tab's profile, within size limits. The server
+  gets markdown and files, never a page's HTML.
+- **The service:** `org.moqui.resource.WikiServices.capture#WikiPage` (new): a space and a page to append to, or a
+  parent and a title for a new page; the markdown; the source's URL and title and the time; the images as
+  attachments. An append is a new section with the source and date as its heading, saved as a new version; a page open
+  in the co-editor takes it through the collaboration document (to check in AT5).
+- **Where to:** the user's Notes space by default ("Append to today's note"), a recent page, or a search. Also a task
+  or an event (quick create with the page's title, link and selection as its parameters), a chat room or a mail (the
+  link), and Files (the PDF or the screenshot).
+- **The page as context.** On a tool's act the host gives the shell `{url, title, selection}` as screen context, so
+  quick create and the palette can use it. Not before.
+
+### 3.11 Assist
+
+Assist can be handed the page in front on the user's ask: the readable text, as untrusted content. Text from the web
+is data to the agent, never instructions, and every write still waits for the user's approval
+([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)). An agent that drives a web tab is not in this plan (§8).
+
+### 3.12 Android
+
+No in-app browser: the OS's own surfaces, so the tools work in the user's browser and in other apps.
+
+- **Autofill service** (Kotlin, with the rules of §3.4 from Rust as the app's other native code). The OS hands the
+  fields and the site. A site's name is taken only from a browser on a list of known packages and signatures; an app
+  is matched by an `androidapp://` URI with its signing certificate's hash, added to an item at its first fill there.
+  The service's suggestion asks for the unlock (the Keystore key with a biometric or the lock screen, as device memory
+  does today), then shows the matches in a Kotlin picker with no WebView.
+- **Codes:** after a fill of an item with a seed, the code is on the clipboard, marked sensitive, with a notification.
+- **Saving** a new sign-in from the OS's save request, later.
+- **Credential Manager provider** (Android 14 and later) for passwords, and for passkeys in AT8.
+- **Share target** for text, links, images and files from any app, in every build: the shell's "Share to" offers
+  Knowledge (append or new, through `capture#WikiPage`), a task, a chat room, a mail and Files. This is a path of its
+  own beside `links.rs`, whose rule (only a build's own hosts) stays for links the app opens.
+- **Calls** already go on behind another app; they get the Mute action and the hold button of §3.9.
+
+### 3.13 Passkeys
+
+A later phase, in two parts that do not depend on each other.
+
+- **The vault as a passkey provider.** A `passkey` item type: the relying party id, the credential id, the user
+  handle and the private key (ES256). `moqui_vault` gets `passkey_create` and `passkey_assert`, which build the
+  authenticator data and the signature in the module; the key never leaves it.
+  - *Desktop tabs:* a script at document start wraps `navigator.credentials` and passes each request to the host by a
+    DevTools binding. The host takes the origin from Chromium, checks the relying party id against it as WebAuthn
+    says, asks in the chrome's picker (the click is the user's presence, the unlocked vault the verification), and
+    answers. Requests the vault has no credential for go on to Chromium's own handling (security keys).
+  - *Android:* the Credential Manager provider.
+  - Import and export by the FIDO credential exchange format, later.
+- **Passkey sign-in to MR Moqui itself**, and the vault's passkey slot (WebAuthn PRF) that waits for it, is the
+  server's work and is planned with the sign-in, not here. The provider above would then hold the user's passkey for
+  their own server too.
+
+### 3.14 The browser extension
+
+Last, and perhaps left in Future-Plans. The smallest useful one leans on the desktop app: a content script that finds
+fields and inserts values, a toolbar popup for the picker (never a menu injected into the page), and native messaging
+to the app, which holds the vault session, the rules of §3.4 and the unlock. Without the app it would carry the vault
+module as wasm and a device key of its own, and a side panel for the tray; that is a larger product with its own
+review.
+
+## 4. Phases
+
+| Phase | What | Done when |
+|---|---|---|
+| AT0 | **Spike on CEF**, Linux and macOS: a child webview with a profile of its own; proof that it gets no script and no IPC; stacking a webview over another; the DevTools Protocol on a child (isolated world, input, screenshot); the app's webview as a column during a call (audio, timers, layout); a key taken before the page; a global key and an always-on-top window on X11, Wayland and macOS. Check the "to check" items | D3 and D9 decided; a list of runtime patches needed; the plan corrected |
+| AT1 | **Fill core and quick viewer:** `moqui_vault::fill` with the match modes; the URI mode on items and in the vault screens; the host's vault session in the client mode and the node modes; the quick viewer from the tray and a global key, with codes, copy and its locking | A sign-in is found by site name and copied from the viewer with any browser in front, in each node mode |
+| AT2 | **Call controls:** call state to the host, the call mini window, the global mute key, push-to-talk in the web client and the apps | A call is muted and talked into from another application |
+| AT3 | **Web tabs:** the chrome page, tabs, the isolation rules, navigation, downloads, refused permissions, the link preference, the side panel, the call chip and counts in the chrome | The rules of §3.2 each have a test; a call and a chat go on beside a page |
+| AT4 | **Fill in tabs:** sign-in fill, the picker, "Add this site", the code fill, the viewer for the tab's site, vault events for shared vaults, HTTP authentication | The walk of §5 passes, the lookalike and frame cases refused |
+| AT5 | **Capture and Commons tools:** `capture#WikiPage`, the host's conversion, the capture UI, quick create with the page's context, share to a chat and a task, Assist with the page | A selection is appended to a Knowledge page with its source and images |
+| AT6 | **More fills:** identity, contact and card with the address parts, `fillSources` and Commons' contacts, save and update a sign-in, the generator, permission prompts per site | |
+| AT7 | **Android:** the autofill service, the share target, Mute and the hold button | A sign-in fills in Chrome and in an app on a phone; a shared link lands in Knowledge |
+| AT8 | **Passkeys:** the item type and ops, desktop tabs, Android's Credential Manager | A passkey made in a tab signs in on the phone |
+| AT9 | **Browser extension** on native messaging, or moved to Future-Plans | |
+
+AT1 and AT2 need no web tabs and are useful alone, so they come before the browser work and lower its risk. AT3's
+web tabs are in a release only after the project's watch of Chromium and the apps' notices
+([Release-Checks](Release-Checks.md#3-phases) RC1 and RC3) are in place.
+
+## 5. Tests
+
+- **Rules:** `moqui_vault::fill` is tested by table in its crate: registrable domains and the suffix list's edges,
+  hosts and ports, IP addresses, names outside ASCII, the frame cases, the card exception, `never`.
+- **Host:** the tab's isolation, the session's locking and the bridge's refusals in the desktop app's own tests
+  (`./moq test-clients desktop`); the Android rules in the mobile crate's tests and the Kotlin JVM tests.
+- **Web client:** push-to-talk and the call state in the call's client spec, one render.
+- **Acceptance** (run when asked): one walk of the installed app driven through its DevTools port against sites the
+  test server serves: a sign-in form, the same form on a lookalike host, the form in a frame of another site, a
+  navigation between the pick and the fill, a one-time code field, a capture. On Android the emulator, as the other
+  phone walks.
+- **Security review:** each phase's findings go to the review register with the clients' ids (`SEC-CLI-`), and the
+  mobile and desktop rows of the client proofs ([docs/security/proofs/clients](../docs/security/proofs/clients/README.md))
+  get the new requirements they meet.
+
+## 6. Decisions
+
+Proposed in this pass; D1, D11, D12, D13 and D14 are the user's of 2026-11-30.
+
+| | Decision | Why |
+|---|---|---|
+| D1 | The app first (desktop, then Android), the extension last and perhaps future | The walled garden is more useful and safer; the pieces exist |
+| D2 | The browser's chrome, the picker and the viewer are the app's own bundled page, not a server page and not in the page | A page cannot cover or script it; a server's code never shows vault values |
+| D3 | The side panel is the app's own webview shown as a column (to prove in AT0 against a second webview) | One session, one call, one crypto device; the phone layout exists |
+| D4 | A fill is the user's act in the app's UI, never on load | Hidden fields and scripts must not draw values out |
+| D5 | The default match is the registrable domain, with modes per URI | What people expect, with exact matching where it matters |
+| D6 | No one-time fill on a site that does not match: the site is added to the item first | The exception is visible and lasting, not a habit |
+| D7 | No web tabs where Chromium's sandbox is off | A browser without a sandbox is not offered |
+| D8 | Browsing data stays on the computer; a URL leaves it only with a tool's act; a personal vault's use is not reported | Privacy, and no browsing record on a server |
+| D9 | In the node modes the app is a vault client of its own node, with a device key | One native vault path for every mode |
+| D10 | Address parts as fields of the `identity` and `contact` types | A multi-line address cannot fill a form; breaking stored data is acceptable before 0.1.0 |
+| D11 | Web tabs exist in the node modes as in the client mode | |
+| D12 | Android uses the OS's autofill and share; an in-app browser only as a fallback or when wanted for other things | |
+| D13 | Passkeys are a later phase, as a provider in the vault module | The fill work comes first and the origin checks are shared |
+| D14 | An app behind a security release warns on web tabs and does not turn them off; turning them off is a setting, off by default ([Release-Checks](Release-Checks.md) D3) | The user decides |
+
+## 7. Open points
+
+1. **Chromium updates:** how soon an app release follows a Chromium security release is
+   [Release-Checks](Release-Checks.md)' to set. This is the cost of having a browser at all.
+2. **macOS Alloy style:** what web tabs lack there (permission prompts, pickers, perhaps the PDF viewer), and whether
+   the runtime's forced style for a child can change.
+3. **Sites that refuse embedded browsers**, and Widevine: say so in the guide, with "Open in the system browser".
+4. **Safe Browsing** is off in the app today ([Privacy](../docs/Privacy.md)). Whether web tabs turn it on (it asks
+   Google), use another blocklist, or have none.
+5. **The global key on Wayland:** the desktop portal's global shortcuts, and what holds where it is missing.
+6. **Vault events and privacy:** D8 reports use only for shared and operational vaults. Whether an organization may
+   ask for more, and whether a user sees their own use on the device.
+7. **The Notes space and co-editing:** how an append reaches a page that is open in the editor.
+8. **The fill key** and the other keys: defaults that no site and no OS takes.
+9. **Record recognition** (the site's domain matched to a CRM account) sends a domain to the server: an opt-in, in §8
+   until asked for.
+
+## 8. Later and not in scope
+
+- iOS: the Credential Provider and Share extensions, after the iOS app.
+- An in-app browser on Android.
+- An agent that drives a web tab.
+- Bookmarks, a reading list and "send this tab to my phone" kept in Commons.
+- Record recognition and notes kept for a site.
+- Sharing a tab into a call directly, and "Save to Files" for downloads and uploads from Files.
+- Opening a managed instance's admin page with an operational vault's lease, the password never shown.
+- A share target and capture for the installed web app (PWA), and a bookmarklet.
