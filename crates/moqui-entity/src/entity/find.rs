@@ -1112,13 +1112,17 @@ impl EntityFind {
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
-                let opened = field_rw::decrypt_stored(&facade, entity, mapped)?;
-                if !plan.checks.iter().all(|check| check.holds(&opened)) {
+                // a `v2` value stays as stored until its field is read (plans/Sealed-Secrets.md §3.5)
+                let (stored, sealed) = field_rw::seal_read(&facade, entity, mapped)?;
+                if !plan
+                    .checks
+                    .iter()
+                    .all(|check| check.holds_sealed(&facade, &entity.full_name, &stored, &sealed))
+                {
                     blind_mismatch(entity);
                     continue;
                 }
-                let adjusted = drop_hidden(opened, &plan.hidden);
-                values.push(EntityValue::from_fields(Arc::clone(&name), adjusted));
+                values.push(sealed_value(&facade, &name, stored, sealed, &plan.hidden));
             }
             Ok(values)
         })
@@ -1304,6 +1308,19 @@ fn blind_mismatch(entity: &moqui_db::model::EntityDefinition) {
         "a row of {} found by a blind index does not hold the value asked for; left out (plans/Sealed-Secrets.md §3.2)",
         entity.full_name
     );
+}
+
+/// A row a find read as the value it answers: without the columns it read only to decrypt or check, each `v2` value
+/// left as stored ([`field_rw::seal_read`]) and opened when its field is read.
+fn sealed_value(
+    facade: &EntityFacade,
+    name: &Arc<str>,
+    stored: super::value::FieldMap,
+    mut sealed: Vec<field_rw::SealedRead>,
+    hidden: &[String],
+) -> EntityValue {
+    sealed.retain(|read| !hidden.iter().any(|column| *column == *read.name));
+    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden)).with_sealed(facade, sealed)
 }
 
 /// `values` without the columns a find read only to decrypt ([`ReadPlan::hidden`]).
@@ -1668,25 +1685,25 @@ impl EntityListIterator {
             let facade = self.facade.clone();
             let hook = facade.clone();
             let checks = &self.checks;
-            let adjusted = facade.with_entity(&self.entity_name, |entity, _, _| {
-                let opened = field_rw::after_read(&hook, entity, mapped)?;
-                if checks.iter().all(|check| check.holds(&opened)) {
-                    Ok(Some(opened))
+            let read = facade.with_entity(&self.entity_name, |entity, _, _| {
+                let (stored, sealed) = field_rw::seal_read(&hook, entity, mapped)?;
+                if checks
+                    .iter()
+                    .all(|check| check.holds_sealed(&hook, &entity.full_name, &stored, &sealed))
+                {
+                    Ok(Some((stored, sealed)))
                 } else {
                     blind_mismatch(entity);
                     Ok(None)
                 }
             })?;
             // a row left out is not counted: the iterator's index is of the rows it answers
-            let Some(adjusted) = adjusted else {
+            let Some((stored, sealed)) = read else {
                 continue;
             };
             self.consumed += 1;
-            let adjusted = drop_hidden(adjusted, &self.hidden);
-            return Ok(Some(EntityValue::from_fields(
-                Arc::from(self.entity_name.as_str()),
-                adjusted,
-            )));
+            let name: Arc<str> = Arc::from(self.entity_name.as_str());
+            return Ok(Some(sealed_value(&self.facade, &name, stored, sealed, &self.hidden)));
         }
     }
 

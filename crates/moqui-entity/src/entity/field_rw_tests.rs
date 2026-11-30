@@ -630,3 +630,101 @@ fn a_long_audit_copy_is_a_marker_not_a_clipped_ciphertext() {
     let length: usize = new[super::AUDIT_TOO_LONG.len()..].parse().unwrap();
     assert!(length > 4_000);
 }
+
+fn opened_count() -> u64 {
+    super::OPENED.with(std::cell::Cell::get)
+}
+
+/// A find leaves each `v2` value as stored: a find that never reads an encrypted field decrypts nothing, a read of one
+/// opens it once for that copy, and the entity cache keeps the stored text, which a value served from it opens again
+/// (plans/Sealed-Secrets.md §3.5).
+#[test]
+fn a_find_opens_an_encrypted_field_only_when_it_is_read_and_the_cache_keeps_ciphertext() {
+    let facade = secret_facade();
+    let before = opened_count();
+    let found = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F1"))
+        .use_cache(true)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.get("fooId").and_then(Value::as_str), Some("F1"));
+    assert_eq!(opened_count(), before, "a read of the key alone opens nothing");
+
+    assert_eq!(found.get("secretText").and_then(Value::as_str), Some("secret one"));
+    assert_eq!(found.get("secretText").and_then(Value::as_str), Some("secret one"));
+    assert_eq!(opened_count(), before + 1, "opened once for the copy that read it");
+    assert_eq!(
+        found.fields().get("secretText").and_then(Value::as_str),
+        Some("secret one")
+    );
+    assert_eq!(opened_count(), before + 1);
+
+    // the cache answers the same row: it holds the stored text, and its copy opens again
+    let cached = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F1"))
+        .use_cache(true)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(cached.shares_fields(&found), "served from the entity cache");
+    let held = cached
+        .stored_fields()
+        .get("secretText")
+        .and_then(Value::as_str)
+        .unwrap();
+    assert!(held.starts_with("v2:") && !held.contains("secret one"), "{held}");
+    assert_eq!(cached.sealed_field("secretText").map(|field| field.stored), Some(held));
+    assert_eq!(cached.get("secretText").and_then(Value::as_str), Some("secret one"));
+    assert_eq!(opened_count(), before + 2);
+
+    // a set field is the caller's text, and a write of a value read keeps the stored text of a field it did not set
+    let mut copy = cached.clone();
+    copy.set("lookupToken", Value::string("tok-9"));
+    copy.update(&facade).unwrap();
+    assert_eq!(stored_secret(&facade, "F1"), held);
+    assert!(!copy.is_field_modified("secretText"));
+    copy.set("secretText", Value::string("secret one"));
+    assert!(!copy.is_field_modified("secretText"), "set to what it held, opened");
+    assert!(copy.sealed_field("secretText").is_none());
+}
+
+/// With the keys gone, a value the cache keeps does not open: it holds no plaintext.
+#[test]
+fn a_cached_value_does_not_open_once_the_keys_are_gone() {
+    let facade = secret_facade();
+    let found = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F2"))
+        .use_cache(true)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.get("secretText").and_then(Value::as_str), Some("secret two"));
+    facade.set_crypt(
+        crate::entity::crypto::CryptConfig {
+            pass: "another pass".into(),
+            ..legacy_config()
+        },
+        Vec::new(),
+    );
+    facade.clear_field_keys();
+    let cached = facade
+        .find("moqui.test.TestSecret")
+        .unwrap()
+        .eq("fooId", Value::string("F2"))
+        .use_cache(true)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(cached.shares_fields(&found), "served from the entity cache");
+    assert_eq!(
+        cached.get("secretText").and_then(Value::as_str),
+        Some(super::DECRYPT_FAILED)
+    );
+}

@@ -112,7 +112,11 @@ pub fn string_map(fields: &FieldMap) -> BTreeMap<String, Value> {
 
 /// One entity value. Field values are [`Value`].
 ///
-/// The fields are the stored values, decrypted. A value read by a find of an entity with localized fields also reads
+/// The fields are the stored values, decrypted. A value read from the database holds each `v2` value of an encrypted
+/// field as it is stored, bound to the entity and key it was read under, and opens it when the field is read
+/// ([`Self::get`], [`Self::fields`]): the entity cache keeps such values, so it holds ciphertext, and a find that never
+/// reads an encrypted field decrypts nothing (plans/Sealed-Secrets.md §3.5). What a read opened stays with that copy
+/// of the value; a clone opens again. A value read by a find of an entity with localized fields also reads
 /// those fields in the user's locale through [`Self::get_localized`] and [`Self::localized_fields`], as Java's
 /// `get` and `getMap`, and a value of a view reads its `pq-expression` aliases there too; [`Self::get`],
 /// [`Self::fields`] and every write use the stored values.
@@ -134,6 +138,63 @@ pub struct EntityValue {
     /// Created on the first localized read. A `set` replaces it so a clone keeps the old memo.
     l10n_memo: L10nMemo,
     read: ReadState,
+    /// The fields that hold a `v2` value as stored, with the key each is bound to. Shared by clones and the cache.
+    sealed: Option<Arc<Sealed>>,
+    /// What this copy opened of [`Self::sealed`]. Not shared: a clone starts with nothing open.
+    opened: Opened,
+}
+
+/// The encrypted fields of a value a find read whose `v2` values it holds as stored ([`field_rw::seal_read`]): the
+/// facade that opens them (weak, so a cached value does not keep its facade), the entity, and by field the primary key
+/// its value is bound to. It holds no plaintext.
+#[derive(Clone)]
+pub(crate) struct Sealed {
+    facade: std::sync::Weak<super::facade::Inner>,
+    entity: Arc<str>,
+    fields: BTreeMap<Arc<str>, Arc<[String]>>,
+}
+
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sealed")
+            .field("fields", &self.fields.keys())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A field a value holds as stored ([`EntityValue::sealed_field`]): its stored `v2` text and what it is bound to, for
+/// a path that carries ciphertext rather than open it (an export, a replica; plans/Sealed-Secrets.md §3.10).
+#[derive(Debug, Clone, Copy)]
+pub struct SealedField<'a> {
+    /// The stored text, `v2:<keyId>:<nonce>:<ciphertext and tag>`.
+    pub stored: &'a str,
+    /// The entity the value was read from (for a view, the view: its alias names the member entity and field).
+    pub entity: &'a str,
+    /// The name the value holds the field by.
+    pub name: &'a str,
+    /// The primary key the value is bound to, as text, in the bound entity's key order.
+    pub pk: &'a [String],
+}
+
+/// The fields a value opened: each sealed field once, and the whole map once [`EntityValue::fields`] is asked for.
+#[derive(Default)]
+struct Opened {
+    fields: OnceLock<HashMap<Arc<str>, OnceLock<Value>>>,
+    all: OnceLock<FieldMap>,
+}
+
+/// A clone opens again: what one copy opened is not handed to another, so a value the cache keeps never holds
+/// plaintext a reader opened.
+impl Clone for Opened {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Opened")
+    }
 }
 
 /// The field names of an entity, sorted, shared by the values made of it.
@@ -230,11 +291,16 @@ impl std::fmt::Debug for ReadState {
     }
 }
 
-/// Two values are equal when they hold the same stored fields of the same entity.
+/// Two values are equal when they hold the same fields of the same entity, an encrypted one compared opened.
 impl PartialEq for EntityValue {
     fn eq(&self, other: &Self) -> bool {
-        self.entity_name == other.entity_name
-            && (Arc::ptr_eq(&self.fields, &other.fields) || *self.fields == *other.fields)
+        if self.entity_name != other.entity_name {
+            return false;
+        }
+        if self.sealed.is_none() && other.sealed.is_none() {
+            return Arc::ptr_eq(&self.fields, &other.fields) || *self.fields == *other.fields;
+        }
+        self.fields() == other.fields()
     }
 }
 
@@ -345,6 +411,8 @@ impl EntityValue {
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::default(),
+            sealed: None,
+            opened: Opened::default(),
         })
     }
 
@@ -364,7 +432,24 @@ impl EntityValue {
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
+            sealed: None,
+            opened: Opened::default(),
         }
+    }
+
+    /// The value with each field in `sealed` held as stored, opened by `facade` when it is read
+    /// ([`field_rw::seal_read`]).
+    pub(crate) fn with_sealed(mut self, facade: &EntityFacade, sealed: Vec<field_rw::SealedRead>) -> Self {
+        if sealed.is_empty() {
+            return self;
+        }
+        self.sealed = Some(Arc::new(Sealed {
+            facade: Arc::downgrade(&facade.inner),
+            entity: Arc::clone(&self.entity_name),
+            fields: sealed.into_iter().map(|read| (read.name, read.pk)).collect(),
+        }));
+        self.opened = Opened::default();
+        self
     }
 
     /// [`Self::from_fields`] for a row the transaction cache keeps: the value shares it until a `set`.
@@ -376,12 +461,62 @@ impl EntityValue {
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
+            sealed: None,
+            opened: Opened::default(),
         }
     }
 
-    /// The field map, moved out when this value is the only owner.
+    /// The field map, each field opened, moved out when this value is the only owner and holds nothing sealed.
     pub(crate) fn into_fields(self) -> FieldMap {
+        if self.sealed.as_deref().is_some_and(|sealed| !sealed.fields.is_empty()) {
+            return self.fields().clone();
+        }
         Arc::try_unwrap(self.fields).unwrap_or_else(|fields| (*fields).clone())
+    }
+
+    /// The fields as the value holds them, as the entity cache keeps them: an encrypted field read from the database as
+    /// its stored `v2` text. For the tests; every reader opens them ([`Self::fields`]).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn stored_fields(&self) -> &FieldMap {
+        &self.fields
+    }
+
+    /// `field` as stored, when the value holds it sealed ([`Self::sealed_field`]'s doc), with what its value is bound
+    /// to; `None` for a field it holds opened (any field not read from the database as `v2`).
+    pub fn sealed_field(&self, field: &str) -> Option<SealedField<'_>> {
+        let sealed = self.sealed.as_deref()?;
+        let (name, pk) = sealed.fields.get_key_value(field)?;
+        let stored = self.fields.get(field)?.as_str()?;
+        Some(SealedField {
+            stored,
+            entity: &sealed.entity,
+            name,
+            pk,
+        })
+    }
+
+    /// The text of sealed field `field`, opened once for this copy of the value.
+    fn open(&self, sealed: &Sealed, field: &str, pk: &[String]) -> &Value {
+        let slots = self.opened.fields.get_or_init(|| {
+            sealed
+                .fields
+                .keys()
+                .map(|name| (Arc::clone(name), OnceLock::new()))
+                .collect()
+        });
+        let opened = || {
+            let stored = self.fields.get(field).and_then(Value::as_str).unwrap_or_default();
+            match sealed.facade.upgrade() {
+                Some(inner) => field_rw::open_sealed(&EntityFacade { inner }, &sealed.entity, field, stored, pk),
+                None => Value::string(field_rw::DECRYPT_FAILED),
+            }
+        };
+        match slots.get(field) {
+            Some(slot) => slot.get_or_init(opened),
+            // not reached: the slots are made of the sealed fields, which a `set` drops together with the slots
+            None => self.fields.get(field).unwrap_or(&Value::Null),
+        }
     }
 
     /// Whether `other` still shares this value's field map. A `set` or `refresh` on either one ends that.
@@ -401,9 +536,16 @@ impl EntityValue {
         &self.entity_name
     }
 
-    /// The stored value of `field`.
+    /// The stored value of `field`, an encrypted one opened ([`Self`]'s doc).
     pub fn get(&self, field: &str) -> Option<&Value> {
-        self.fields.get(field)
+        let value = self.fields.get(field)?;
+        let Some(sealed) = self.sealed.as_deref() else {
+            return Some(value);
+        };
+        match sealed.fields.get(field) {
+            Some(pk) => Some(self.open(sealed, field, pk)),
+            None => Some(value),
+        }
     }
 
     /// Java's `get`: `field` in the user's locale when it is a localized field, the value of its expression when it is a
@@ -439,7 +581,7 @@ impl EntityValue {
     /// `field` as [`Self::get_localized`] reads it when that needs no lookup; otherwise the lookup or the expression to
     /// run.
     pub fn read_localized(&self, facade: &EntityFacade, field: &str) -> Result<Option<Value>, LocalizedRead> {
-        let stored = self.fields.get(field).cloned();
+        let stored = self.get(field).cloned();
         let Some(targets) = self.l10n.as_ref() else {
             return Ok(stored);
         };
@@ -476,9 +618,8 @@ impl EntityValue {
             .targets
             .read_columns(&field)
             .filter_map(|name| {
-                self.fields
-                    .get_key_value(name)
-                    .map(|(name, value)| (Arc::clone(name), value.clone()))
+                let (name, _) = self.fields.get_key_value(name)?;
+                Some((Arc::clone(name), self.get(name)?.clone()))
             })
             .collect();
         Err(LocalizedRead {
@@ -492,7 +633,7 @@ impl EntityValue {
 
     /// Java's `getMap`: every field held, the localized ones in the user's locale, and a view's `pq-expression` aliases.
     pub fn localized_fields(&self, facade: &EntityFacade) -> FieldMap {
-        let mut out = (*self.fields).clone();
+        let mut out = self.fields().clone();
         let Some(l10n) = self.l10n.as_deref() else {
             return out;
         };
@@ -518,23 +659,46 @@ impl EntityValue {
                 Some(Arc::clone(&names[at]))
             });
         let field = shared.unwrap_or_else(|| field.into_field_name());
-        let read = self.read.get_mut();
-        if read.from_db && !read.before.contains_key(&*field) {
-            read.before.insert(field.clone(), self.fields.get(&*field).cloned());
+        let first = {
+            let read = self.read.get();
+            read.from_db && !read.before.contains_key(&*field)
+        };
+        if first {
+            // what it held, opened: the update compares it with what it is set to
+            let held = self.get(&field).cloned();
+            self.read.get_mut().before.insert(field.clone(), held);
         }
         self.l10n_memo.replace_without(&field);
+        if let Some(sealed) = self.sealed.as_mut() {
+            if sealed.fields.contains_key(&*field) {
+                Arc::make_mut(sealed).fields.remove(&*field);
+            }
+        }
+        self.opened = Opened::default();
         Arc::make_mut(&mut self.fields).insert(field, value);
     }
 
+    /// Every field, an encrypted one opened ([`Self`]'s doc).
     pub fn fields(&self) -> &FieldMap {
-        &self.fields
+        let Some(sealed) = self.sealed.as_deref().filter(|sealed| !sealed.fields.is_empty()) else {
+            return &self.fields;
+        };
+        self.opened.all.get_or_init(|| {
+            let mut all = (*self.fields).clone();
+            for (name, pk) in &sealed.fields {
+                if self.fields.contains_key(name) {
+                    all.insert(Arc::clone(name), self.open(sealed, name, pk).clone());
+                }
+            }
+            all
+        })
     }
 
     /// Java's `isFieldModified`: whether `field` changed, so an update writes it. On a value not read from the
     /// database, every field it holds. On one read from the database or written since, a field set to something
     /// other than what it held then (compared as an update compares, a number by value) or set when it held nothing.
     pub fn is_field_modified(&self, field: &str) -> bool {
-        let Some(value) = self.fields.get(field) else {
+        let Some(value) = self.get(field) else {
             return false;
         };
         let read = self.read.get();
@@ -576,13 +740,11 @@ impl EntityValue {
         if !read.from_db {
             return !self.fields.is_empty();
         }
-        read.before
-            .iter()
-            .any(|(name, old)| match (old, self.fields.get(name)) {
-                (_, None) => false,
-                (None, Some(_)) => true,
-                (Some(old), Some(value)) => !same_field_value(old, value),
-            })
+        read.before.iter().any(|(name, old)| match (old, self.get(name)) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(old), Some(value)) => !same_field_value(old, value),
+        })
     }
 
     /// Java's `getOriginalDbValue`: what `field` held when the value was read from the database or last written, or
@@ -590,7 +752,7 @@ impl EntityValue {
     pub fn original_db_value(&self, field: &str) -> Option<Value> {
         match self.read.get().before.get(field) {
             Some(old) => old.clone(),
-            None => self.fields.get(field).cloned(),
+            None => self.get(field).cloned(),
         }
     }
 
@@ -604,16 +766,19 @@ impl EntityValue {
     /// `written`, a copy of this value taken for a write, was written: what it held is what the database holds now. A
     /// field set on this value since the copy was taken (by an ECA rule during the write) stays modified.
     pub fn note_written(&mut self, written: &EntityValue) {
-        let fields = &*self.fields;
+        // compared opened: a field this value holds sealed and the copy written holds opened is the same field
+        let changed: Vec<(Arc<str>, Option<Value>)> = self
+            .fields
+            .keys()
+            .filter_map(|name| {
+                let was = written.get(name);
+                (was != self.get(name)).then(|| (Arc::clone(name), was.cloned()))
+            })
+            .collect();
         let read = self.read.get_mut();
         read.from_db = true;
         read.before.clear();
-        for (name, value) in fields {
-            let was = written.fields.get(name);
-            if was != Some(value) {
-                read.before.insert(name.clone(), was.cloned());
-            }
-        }
+        read.before.extend(changed);
     }
 
     /// Insert the value. It then holds what the database does: a later update writes only the fields set after.
@@ -631,9 +796,11 @@ impl EntityValue {
     }
 
     pub fn refresh(&mut self, facade: &EntityFacade) -> Result<(), Error> {
-        let fresh = facade.refresh_fields(&self.entity_name, &self.fields)?;
+        let fresh = facade.refresh_value(&self.entity_name, &self.fields)?;
         self.read = ReadState::read();
-        self.fields = Arc::new(fresh);
+        self.fields = fresh.fields;
+        self.sealed = fresh.sealed;
+        self.opened = Opened::default();
         self.l10n_memo = L10nMemo::default();
         Ok(())
     }
@@ -714,19 +881,19 @@ impl EntityFacade {
     /// holds when it was not read; then it holds what the database does.
     pub fn update_value(&self, value: &EntityValue) -> Result<(), Error> {
         let before = value.read_before();
-        self.write_update(&value.entity_name, &value.fields, None, before.as_ref())?;
+        self.write_update(&value.entity_name, value.fields(), None, before.as_ref())?;
         value.read.synced();
         Ok(())
     }
 
     pub fn delete_value(&self, value: &EntityValue) -> Result<(), Error> {
-        self.write_delete(&value.entity_name, &value.fields).map(|_| ())
+        self.write_delete(&value.entity_name, value.fields()).map(|_| ())
     }
 
     /// [`Self::delete_value`] with the number of rows the delete removed: 0 when the row was already gone, as when
     /// another transaction deleted it first. A delete the transaction cache holds counts as 1.
     pub fn delete_value_counted(&self, value: &EntityValue) -> Result<u64, Error> {
-        self.write_delete(&value.entity_name, &value.fields)
+        self.write_delete(&value.entity_name, value.fields())
     }
 
     /// Java's `createOrUpdate`: update the row when it is there, as [`Self::update_value`] (a value read from the
@@ -742,19 +909,22 @@ impl EntityFacade {
         let before = value.read_before();
         // As Java, fill primary-key defaults first.
         let mut copy = value.clone();
-        let defaults = self.apply_field_defaults(&copy.entity_name, &copy.fields)?;
+        let defaults = self.apply_field_defaults(&copy.entity_name, copy.fields())?;
         let keys = self.pk_map(&copy.entity_name, &defaults)?;
         Arc::make_mut(&mut copy.fields).extend(keys.clone());
+        // what `fields` opened before the keys went in is read again
+        copy.opened = Opened::default();
         // Opt in to Java's read-first create-or-update; keep the upsert or UPDATE-first by default.
         let read_first = moqui_lib::env::get_prop_or_env("create-or-update") == "true";
         let upsert = if read_first || before.is_some() {
             None
         } else {
-            self.unread_upsert(&copy.entity_name, &copy.fields)?
+            self.unread_upsert(&copy.entity_name, copy.fields())?
         };
         match upsert {
             Some(UnreadUpsert::Upsert) => {
-                self.upsert_record(&copy.entity_name, Arc::unwrap_or_clone(copy.fields))?;
+                let entity_name = Arc::clone(&copy.entity_name);
+                self.upsert_record(&entity_name, copy.into_fields())?;
                 value.read.synced();
                 return Ok(());
             }
@@ -772,7 +942,7 @@ impl EntityFacade {
         let probe = if read_first {
             Probe::NotTried
         } else {
-            self.update_if_exists(&copy.entity_name, &copy.fields, before.as_ref())?
+            self.update_if_exists(&copy.entity_name, copy.fields(), before.as_ref())?
         };
         match probe {
             Probe::Updated => {
@@ -796,7 +966,7 @@ impl EntityFacade {
         match stored {
             Some(row) => self.write_update(
                 &copy.entity_name,
-                &copy.fields,
+                copy.fields(),
                 Some(row.into_fields()),
                 before.as_ref(),
             )?,
@@ -847,7 +1017,7 @@ impl EntityFacade {
         } else {
             None
         };
-        self.write_update(&copy.entity_name, &copy.fields, known, before)
+        self.write_update(&copy.entity_name, copy.fields(), known, before)
     }
 
     /// The create of [`Self::create_or_update_value`] for a row it found missing: insert it, or, when another
@@ -1741,9 +1911,13 @@ impl EntityFacade {
     }
 
     pub(crate) fn refresh_fields(&self, entity_name: &str, values: &FieldMap) -> Result<FieldMap, Error> {
+        self.refresh_value(entity_name, values).map(EntityValue::into_fields)
+    }
+
+    /// The row of the key in `values`, read again past the shared entity cache, as a find reads it.
+    pub(crate) fn refresh_value(&self, entity_name: &str, values: &FieldMap) -> Result<EntityValue, Error> {
         let keys = self.pk_map(entity_name, values)?;
         self.refresh_by_pk(entity_name, &keys)?
-            .map(|value| value.into_fields())
             .ok_or_else(|| Error::new(format!("refresh found no {entity_name}")))
     }
 
