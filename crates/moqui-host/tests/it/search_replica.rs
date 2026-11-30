@@ -228,7 +228,20 @@ impl Standby {
             "-c port={STANDBY_PORT} -c unix_socket_directories='{}' -c listen_addresses='' -c hot_standby=on",
             data.display()
         );
+        // The WAL receiver the standby loads links libpq, and an extracted install's runpath points where it was
+        // packaged, not here: the child finds the install's lib first, then any library path the caller set.
+        let loader_path = if cfg!(target_os = "macos") {
+            "DYLD_LIBRARY_PATH"
+        } else {
+            "LD_LIBRARY_PATH"
+        };
+        let inherited = std::env::var_os(loader_path).unwrap_or_default();
+        let libraries = std::env::join_paths(
+            std::iter::once(bin.parent().unwrap().join("lib")).chain(std::env::split_paths(&inherited)),
+        )
+        .unwrap();
         let output = Command::new(bin.join("pg_ctl"))
+            .env(loader_path, libraries)
             .arg("-D")
             .arg(data)
             .args(["-o", &options, "-l"])
