@@ -261,24 +261,25 @@ agentSpec({
         {
             name: "turned off in Assist settings",
             start: "/apps",
-            say: "Open the user accounts list in System and tell me how many accounts there are.",
+            say: "Open the data documents list in Tools and tell me how many data documents there are.",
             setup() {
-                // the System app's artifact group turned off for agents: the screen is refused, naming the setting
+                // the Tools app's artifact group turned off for agents: its screens are refused, naming the setting. An
+                // authorization turned off is that one grant, so the app is one no other grant opens (System's screens are
+                // also mounted in an application's admin app, under that app's own grant)
                 make("moqui.agent.AgentUserWithhold", { userId: "EX_JOHN_DOE", withholdTypeEnumId: "AWT_ARTIFACT_GROUP",
-                    withholdId: "SYSTEM_APP" })
+                    withholdId: "TOOLS_APP" })
             },
             cleanup() {
                 ec.entity.find("moqui.agent.AgentUserWithhold").condition("userId", "EX_JOHN_DOE")
-                    .condition("withholdId", "SYSTEM_APP").deleteAll()
+                    .condition("withholdId", "TOOLS_APP").deleteAll()
             },
             expect: {
-                // the screen tool's or data's refusal, or discover marking it off
-                results: [{ result: /Assist settings/ }],
+                // from the tail's "off for agents" line alone, or after a refusal or discover marking it off
                 answer: /Assist settings|turned (it )?off|turn it back on/i,
                 noWrite: true,
             },
             verify(run) {
-                assert(!/UserAccountList/.test((run.screen || {}).path || ""), "the screen opened the list")
+                assert(!/\/apps\/tools\/Data\/Documents/.test((run.screen || {}).path || ""), "the screen opened the list")
             },
         },
         {

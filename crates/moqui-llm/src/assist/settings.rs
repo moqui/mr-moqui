@@ -270,7 +270,13 @@ fn tool_rows(caller: &Caller, chosen: &Chosen) -> Result<Vec<ToolRow>, DrawerErr
                 ToolRow {
                     name: spec.name.clone(),
                     kind: "builtin",
-                    classification: spec.classification.as_str(),
+                    // a read tool that holds the writes it proposes for the user's approval (the screen tool's saves,
+                    // run_tool's write services) is shown as such, not as a plain read; ask pauses only for a question
+                    classification: if spec.may_pause && spec.name != "ask" {
+                        "writes after approval"
+                    } else {
+                        spec.classification.as_str()
+                    },
                     description: first_line(if spec.description.is_empty() {
                         &spec.title
                     } else {
