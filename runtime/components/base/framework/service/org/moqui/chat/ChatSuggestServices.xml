@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Composer suggestions (docs/tools/Comms.md "Composer suggestions"): up to 3 short drafts above a member's composer in a
+    room (ChatComposerSuggestion). An app sets them (set#ComposerSuggestions, server side only); a tap puts the text in the
+    composer and sends nothing (use#ComposerSuggestion), and × hides them (dismiss#ComposerSuggestions). Both clear the
+    list; an app that wants to know what the member did adds a SECA on them (their out-parameters carry the app's refs).
+    A change goes to the member's clients as a room push {kind: room, action: suggestions}. The logic is ChatSuggest.js
+    beside this file. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="set" noun="ComposerSuggestions" allow-remote="false">
+        <description>Set the suggestions of a current member (userId) of a room: suggestionList, up to 3 of {text, ref}
+            (text trimmed, 1 to 200 characters, the same text once, counted after that; ref the app's key, optional). An empty or missing list
+            clears them. sourceRef is the app's key of the set, given back on a use or a dismiss. Refused (reasonCode):
+            notMember (userId is not a current member), tooMany, badText.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="suggestionList" type="List"/>
+            <parameter name="sourceRef"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="suggestionList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSuggest.js').execute('setSuggestions', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="ComposerSuggestions">
+        <description>The current user's suggestions in a room: suggestionList [{text}] (no refs: they are the app's) and
+            setDate. Empty for a user who is not a current member.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="suggestionList" type="List"/>
+            <parameter name="setDate" type="Timestamp"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSuggest.js').execute('getSuggestions', context))</script></actions>
+    </service>
+
+    <service verb="use" noun="ComposerSuggestion">
+        <description>The current user tapped suggestion index: out its text (for the composer), its ref and the set's
+            sourceRef; the list is cleared. Nothing is sent. Refused (reasonCode): none (no suggestion at that index, as after
+            a newer set).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="index" type="Integer" required="true"/>
+            <parameter name="text"><description>The text the client showed: refused (none) when it is not the text at
+                index any more</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="text"/>
+            <parameter name="ref"/>
+            <parameter name="sourceRef"/>
+            <parameter name="userId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSuggest.js').execute('useSuggestion', context))</script></actions>
+    </service>
+
+    <service verb="dismiss" noun="ComposerSuggestions">
+        <description>The current user hid the suggestions (×): the list is cleared. Out the refs that were shown
+            (refList), the set's sourceRef, and dismissed false when there were none.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="refList" type="List"/>
+            <parameter name="sourceRef"/>
+            <parameter name="userId"/>
+            <parameter name="dismissed" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSuggest.js').execute('dismissSuggestions', context))</script></actions>
+    </service>
+    <service verb="clear" noun="ComposerSuggestions" allow-remote="false">
+        <description>Clear a member's suggestions without a use or a dismiss: run after their message in the room (the SECA
+            ChatSendClearsSuggestions in ChatSuggest.secas.xml). cleared false when there were none.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="cleared" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatSuggest.js').execute('clearSuggestions', context))</script></actions>
+    </service>
+</services>

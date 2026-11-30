@@ -743,6 +743,23 @@ message's communication event); an action there with `hook="create-from"` posts 
 hands the message's ids and the action's `kind` to the `create-from` providers as Chat's `createFrom` does (IronStone's
 Sales adds Create lead there).
 
+**Composer suggestions.** An app may put up to 3 short drafts above a member's composer in a room
+(`ChatComposerSuggestion`, `org.moqui.chat.ChatSuggestServices`). They are not messages and not room history: only that
+member sees them, and nothing is sent until the member sends.
+
+| Service | Who | What |
+| --- | --- | --- |
+| `set#ComposerSuggestions` | The app, server side (`allow-remote="false"`) | `chatRoomId`, `userId`, `suggestionList` (up to 3 of `{text, ref}`; text 1 to 200 characters, the same text once), `sourceRef`. An empty list clears them. Refused: `notMember`, `tooMany`, `badText`. |
+| `get#ComposerSuggestions` | The member (Chat's `composerSuggestions`) | The texts only; the refs stay with the app. |
+| `use#ComposerSuggestion` | The member taps one (Chat's `useComposerSuggestion`) | Out `text`, `ref`, `sourceRef`, `userId`. The text goes in the composer; nothing is sent. Refused `none` when the list changed. |
+| `dismiss#ComposerSuggestions` | The member taps × (Chat's `dismissComposerSuggestions`) | Out `refList`, `sourceRef`, `userId`, `dismissed`. |
+| `clear#ComposerSuggestions` | The SECA `ChatSendClearsSuggestions` | A message by the member in the room (not in a thread) clears their list. |
+
+Use, dismiss and clear all clear the list. To learn what the member did, an app adds a post-service SECA on
+`use#ComposerSuggestion` or `dismiss#ComposerSuggestions` and reads their out-parameters. Each change goes to the
+member's clients as a room push (`{kind: room, action: suggestions}`), and the room view reads the list again. The chips
+are at least 48 px high and have screen-reader labels. A thread composer shows none.
+
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
 
@@ -751,7 +768,7 @@ IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/C
 `./moq test basic-comms`: the user search, the System Voice screens and no call into Mantle or an app component
 (`BasicComms`), a bridged room and System, Chat Bridges (`BasicCommsBridges`), the mail settings and Inbox of a
 user with no party, Compose retried by `clientRef` (`BasicCommsComposeRef`), the change cursor, requests once by `clientRef`, conflicts and chunked uploads (`BasicCommsSync`), the drive picker (`BasicCommsFiles`), chat, the call screens and recordings (`BasicCommsCalls`), the
-provider hooks and the app's parts through both mounts, Text a number (`BasicCommsTexts`), people across networks (`BasicCommsPeople`). `cargo test -p moqui-channels`:
+provider hooks and the app's parts through both mounts, Text a number (`BasicCommsTexts`), people across networks (`BasicCommsPeople`). `./moq test framework --spec ChatSuggest`: composer suggestions. `cargo test -p moqui-channels`:
 texts and MMS against a fake Telnyx ([SMS, Tests](../interfaces/SMS.md#tests)). `./moq test framework --spec Voice`: caller ID, international
 and premium, the limits, failed sign-ins blocked per source, emergency readiness and routing, calls coming in and the
 phone's events. `./moq test framework --spec Voicemail`: busy and unanswered calls to voicemail, private audio, the PIN
