@@ -16,7 +16,8 @@
 //! from the webroot's `shellSearch` transition (`sri.getShellSearch`, the `palette-source` services of the apps the
 //! user may open, each in its app's context); Screens and Actions come from the shell data (the menus to depth two and
 //! the palette actions) ranked with Java's browse weights: a title word 80, the screen's name 40, a parent's title 10,
-//! the whole text in the title +200, a component alias of a word half of its weight ([`SkillIndex::alias_words`]).
+//! the whole text in the title +200, a component alias of a word half of its weight ([`SkillIndex::alias_words`]), and
+//! a component's phrase alias of the whole text ("user groups") every word and +200 on the screen its term titles.
 //! The answer is one line a hit, at most `limit` (5, up to 10) a group, with a `more:` line where a group has more.
 
 use std::collections::BTreeMap;
@@ -323,6 +324,9 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
         .unwrap_or_default()
         .to_lowercase();
     let trail = entry.trail.to_lowercase();
+    if titled_by_phrase_alias(&title_words, query, index) {
+        return (query.len(), 80 * i64::try_from(query.len()).unwrap_or(1) + 200);
+    }
     let mut matched = 0;
     let mut score = 0;
     for word in query {
@@ -349,6 +353,31 @@ fn score(entry: &ShellEntry, query: &[String], phrase: &str, index: &SkillIndex)
         score += 200;
     }
     (matched, score)
+}
+
+/// Whether a phrase alias of the whole query names the entry's title: with `"group": ["user group"]` in a component's
+/// aliases, "user groups" is the screen titled Groups (not Feature groups), as if its title held every word. The query
+/// is tried as written and with each word stemmed; the title matches the term word for word, a plural as its singular.
+fn titled_by_phrase_alias(title_words: &[String], query: &[String], index: &SkillIndex) -> bool {
+    if query.len() < 2 || title_words.is_empty() {
+        return false;
+    }
+    let stemmed: Vec<String> = query
+        .iter()
+        .map(|word| word_forms(word).pop().unwrap_or_else(|| word.clone()))
+        .collect();
+    let same = |left: &str, right: &str| {
+        left == right
+            || word_forms(left).iter().any(|form| form == right)
+            || word_forms(right).iter().any(|form| form == left)
+    };
+    [query.join(" "), stemmed.join(" ")]
+        .iter()
+        .flat_map(|phrase| index.alias_words(phrase))
+        .any(|term| {
+            let term = words(&term);
+            term.len() == title_words.len() && term.iter().zip(title_words).all(|(term, title)| same(term, title))
+        })
 }
 
 crate::submit_tool!(Search);
@@ -429,6 +458,38 @@ mod tests {
             "/apps/sales/Party",
             "an alias of the stem"
         );
+    }
+
+    #[test]
+    /// A phrase alias of the whole text names the screen its term titles: "user groups" is Groups, ahead of the other
+    /// screens with "groups" in their titles, which it still finds by that word.
+    fn a_phrase_alias_of_the_text_finds_the_screen_its_term_titles() {
+        let entries = vec![
+            entry("Feature Groups", "Catalog", "/apps/marble/Catalog/FeatureGroup"),
+            entry("Users", "Admin", "/apps/Admin/Users"),
+            entry("Groups", "System › Access", "/apps/system/Access/Groups"),
+            entry(
+                "Artifact groups",
+                "System › Access",
+                "/apps/system/Access/ArtifactGroups",
+            ),
+        ];
+        let mut index = SkillIndex::default();
+        assert!(
+            rank(&entries, "user groups", &index).is_empty(),
+            "no title has both words"
+        );
+        index
+            .aliases
+            .insert("group".to_string(), vec!["user group".to_string()]);
+        let hits = rank(&entries, "user groups", &index);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/apps/system/Access/Groups");
+        assert_eq!(
+            rank(&entries, "user group", &index)[0].path,
+            "/apps/system/Access/Groups"
+        );
+        assert_eq!(rank(&entries, "groups", &index).len(), 3, "one word is no phrase");
     }
 
     #[test]
