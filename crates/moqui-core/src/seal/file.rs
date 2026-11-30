@@ -68,6 +68,10 @@ pub struct SealFile {
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub v2_only: std::collections::BTreeSet<String>,
+    /// The node's zone (S6, plans/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
+    /// seal written before zones, which is all-in-one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
 }
 
 /// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are
@@ -131,6 +135,12 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The zone the seal was made for: all-in-one for a seal written before zones, or one naming none it knows.
+    #[must_use]
+    pub fn zone(&self) -> super::Zone {
+        super::Zone::parse(self.zone.as_deref().unwrap_or("")).unwrap_or_default()
+    }
+
     /// The method's `kind`, empty when the file has none.
     #[must_use]
     pub fn method_kind(&self) -> &str {

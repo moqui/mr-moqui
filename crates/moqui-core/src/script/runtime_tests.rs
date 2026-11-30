@@ -644,6 +644,26 @@ fn a_script_reads_no_secret_property() -> Result<(), Error> {
     Ok(())
 }
 
+/// Sealed-Secrets S6: a PASS authority keeps a client's secret as its digest (`sha256:<hex>`), so it does not hold the
+/// secret, and `System.propertyMatches` checks a given secret against it; the secret kept in clear still matches.
+#[test]
+fn a_client_secret_kept_as_its_digest_matches_the_secret() {
+    use crate::script::host::globals::stored_matches;
+    let digest = "sha256:5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8";
+    assert!(stored_matches(digest, "password"));
+    assert!(stored_matches(
+        &digest.to_uppercase().replace("SHA256:", "sha256:"),
+        "password"
+    ));
+    assert!(!stored_matches(digest, "passwordx"));
+    assert!(!stored_matches(digest, ""));
+    assert!(stored_matches("password", "password"));
+    assert!(!stored_matches(
+        "MoquiDefaultPassword:CHANGEME",
+        "MoquiDefaultPassword:CHANGEME"
+    ));
+}
+
 /// Sealed-Secrets §3.6: `System.secretEquals` compares two texts in constant time; false when either is null or empty,
 /// so a script that checks a secret it holds (a SIP digest response) needs no `===` on it.
 #[test]

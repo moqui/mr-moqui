@@ -119,3 +119,35 @@ fn accounts_whose_names_collide_keep_no_form_and_each_signs_in_by_its_exact_name
     assert_eq!(found(&facade, "CARL").as_deref(), Some("U_CARL_1"));
     assert_eq!(found(&facade, "Carl.Two").as_deref(), Some("U_CARL_2"));
 }
+
+/// An account of a colliding name that gives its own name again (a form that sends every field) is not refused, and
+/// keeps no form: the rule leaves it as it is, so the account can still be updated and sign in by its exact name.
+#[test]
+fn a_colliding_account_given_its_own_name_again_keeps_no_form() {
+    let (_ctx, facade) = open();
+    let _entered = _ctx.enter();
+    account(&facade, "U_EVE_1", "eve");
+    account(&facade, "U_EVE_2", "Eve");
+    assert_eq!(fill(&facade).colliding, 2);
+    assert_eq!(claim(&facade, "U_EVE_1", "eve").unwrap(), None);
+    assert_eq!(claim(&facade, "U_EVE_2", "Eve").unwrap(), None);
+    // another spelling of the form is still a claim, refused while they collide
+    assert!(claim(&facade, "U_EVE_1", "EVE").is_err());
+}
+
+/// A sign-in inside a fenced (read-only) render finds the account by its exact name and writes nothing: the form
+/// waits for a sign-in that may write.
+#[test]
+fn a_fenced_sign_in_finds_the_account_and_gives_it_no_form() {
+    let (_ctx, facade) = open();
+    let _entered = _ctx.enter();
+    account(&facade, "U_FAY", "Fay");
+    {
+        let fence = crate::entity::fence::enter("a fenced render");
+        assert_eq!(found(&facade, "Fay").as_deref(), Some("U_FAY"));
+        assert!(fence.violations().is_empty(), "no write is tried");
+    }
+    assert_eq!(form_of(&facade, "U_FAY"), "");
+    assert_eq!(found(&facade, "Fay").as_deref(), Some("U_FAY"));
+    assert_eq!(form_of(&facade, "U_FAY"), "fay");
+}

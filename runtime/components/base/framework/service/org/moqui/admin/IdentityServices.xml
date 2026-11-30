@@ -155,7 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedCount" type="Integer"/>
         </out-parameters>
     </service>
-    <service verb="revoke" noun="AllAccess" allow-remote="false">
+    <service verb="revoke" noun="AllAccess" allow-remote="false" transaction="ignore">
         <description>Containment in an incident (plans/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
             credential of every account ended at once, and the jobs and agent triggers paused. Kinds (kindList narrows
             them): sessions (every server, each account's hasLoggedOut set; the caller's own other visits too, the one
@@ -163,8 +163,10 @@ along with this software (see the LICENSE.md file). If not, see
             devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
             (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
-            resume after). Each kind on its own: one that fails is named in failedKinds and the others still end, and a
-            row that cannot be written is logged. One audit row with the counts, never a credential, and a security event
+            resume after). Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
+            fails (named in failedKinds) is rolled back alone and the counts are what was committed; called inside a
+            caller's transaction, every kind runs in it and the caller owns the outcome. A row that cannot be written is
+            logged. One audit row with the counts, never a credential, and a security event
             for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
             caller's sign-in in the last five minutes (require#RecentAuth: reasonCode reauthRequired). The account
             passwords and second factors stay: rotate the keys and the external credentials after it (the runbook).</description>

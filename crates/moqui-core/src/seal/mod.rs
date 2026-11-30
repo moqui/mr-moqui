@@ -80,6 +80,49 @@ pub struct SealConf {
     pub database_identity: Value,
     /// The `kms` and `transit` methods' settings (S11), from the conf files only.
     pub cloud: methods::CloudConf,
+    /// `seal@zone` (plans/Sealed-Secrets.md §1, S6): the zone `init` records, from the conf files only. Once
+    /// `seal.json` exists its zone wins.
+    pub zone: Zone,
+}
+
+/// A node's zone (plans/Sealed-Secrets.md §1): each zone has its own keyring, and an outer node holds no inner key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Zone {
+    /// BOSS: the system of record.
+    Inner,
+    /// PASS or an edge node, facing the internet.
+    Outer,
+    /// Both in one process, with one keyring (a seal written before zones is one).
+    #[default]
+    AllInOne,
+}
+
+impl Zone {
+    /// The zone a conf or seal.json names: `inner`, `outer` or `all-in-one`.
+    ///
+    /// # Errors
+    ///
+    /// Another name.
+    pub fn parse(name: &str) -> Result<Self, Error> {
+        match name {
+            "inner" => Ok(Self::Inner),
+            "outer" => Ok(Self::Outer),
+            "" | "all-in-one" => Ok(Self::AllInOne),
+            other => Err(Error::new(format!(
+                "the zone {other:?} is not inner, outer or all-in-one"
+            ))),
+        }
+    }
+
+    /// Its name, as the conf and seal.json write it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inner => "inner",
+            Self::Outer => "outer",
+            Self::AllInOne => "all-in-one",
+        }
+    }
 }
 
 impl SealConf {
@@ -173,6 +216,7 @@ impl SealConf {
             purpose: conf_attribute(conf, PURPOSE),
             database_identity: database_identity(conf),
             cloud,
+            zone: Zone::parse(&protected("seal@zone")).map_err(|err| Error::new(format!("seal@zone: {err}")))?,
         })
     }
 
@@ -189,6 +233,7 @@ impl SealConf {
             purpose: purpose.to_string(),
             database_identity: Value::Null,
             cloud: methods::CloudConf::default(),
+            zone: Zone::AllInOne,
         }
     }
 
@@ -802,6 +847,16 @@ impl Keeper {
         if kind == MethodKind::Dev && conf.production() {
             return Err(dev_refused());
         }
+        if let Some(recorded) = inner.file.as_ref().map(SealFile::zone) {
+            if recorded != conf.zone {
+                tracing::warn!(
+                    "seal@zone names {}, but this runtime's seal.json records {}: the recorded zone is used; a node \
+                     moves to another zone only with a new seal (plans/Sealed-Secrets.md §1)",
+                    conf.zone.name(),
+                    recorded.name()
+                );
+            }
+        }
         if inner.operator_sealed {
             return Ok(Start::Waiting(
                 "sealed by `moqui operator seal`: waiting for `moqui operator unseal`".to_string(),
@@ -991,6 +1046,8 @@ impl Keeper {
             // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
             keyring: Some(keyring::initial(&root)),
             v2_only: std::collections::BTreeSet::new(),
+            // fixed here: an outer node never takes another zone's seal (S6)
+            zone: Some(conf.zone.name().to_string()),
         };
         if !file::stage(&self.path, &seal)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one

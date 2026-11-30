@@ -17,8 +17,8 @@
 //!
 //! The form is Unicode NFKC, trimmed, then case folded (Rust's lowercase mapping), and NFKC again, since a lowercase
 //! mapping may leave text that is not in NFKC. `UserAccount.canonicalUsername` holds it, unique; the
-//! `UserAccountCanonicalUsername` rule (`Security.eecas.xml`) sets it on every write of a username and refuses a name
-//! whose form another account has. Accounts loaded before the rule whose names give one form (data from before S7b, a
+//! `UserAccountCanonicalUsername` rule (`Security.eecas.xml`) sets it on each write that gives a username and refuses a
+//! name whose form another account has; a write of other fields, or of the form alone, leaves the form as it is. Accounts loaded before the rule whose names give one form (data from before S7b, a
 //! seed or install load) keep no form: they are found by their exact username, as before, until an administrator
 //! renames all but one of them ([`collisions`]); the server starts either way, since a visitor who registers a name
 //! must never be able to stop it.
@@ -87,6 +87,10 @@ fn adopt(facade: &EntityFacade, account: &EntityValue) {
     if canonical.is_empty() {
         return;
     }
+    // a fenced (read-only) render or tool signs in without writing: the form waits for a sign-in that may write
+    if crate::entity::fence::active() {
+        return;
+    }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let adopted = others_with_form(facade, &canonical, &user_id).and_then(|others| {
         if others.is_empty() {
@@ -141,6 +145,20 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
         return Ok(None);
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    // the account's own username given again (a form that sends every field): its form stays as it is, so an account
+    // of a colliding name, which keeps none, is not refused its own name
+    if !user_id.is_empty() {
+        let stored = facade
+            .find(USER_ACCOUNT)?
+            .eq("userId", Value::string(user_id))
+            .use_cache(false)
+            .one()?;
+        if let Some(stored) = stored.filter(|row| text(row, "username") == username) {
+            let form = text(&stored, CANONICAL);
+            return Ok((!form.is_empty()).then_some(form));
+        }
+    }
+    fill_once(facade);
     let others = others_with_form(facade, &canonical, user_id)?;
     if others.is_empty() {
         return Ok(Some(canonical));
@@ -164,6 +182,16 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
         clear_form(facade, &text(other, "userId"))?;
     }
     Ok(None)
+}
+
+/// Fill the forms of the accounts from before the rule once in this process, at the first claim of a name: after it
+/// the accounts with no form are only those of colliding names, so a claim's look at them reads a few rows, not every
+/// account of an upgraded database. Tolerant, as [`fill`]; what it did not fill is filled at each account's sign-in.
+fn fill_once(facade: &EntityFacade) {
+    static FILLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !FILLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        fill(facade);
+    }
 }
 
 /// What [`fill`] did.
