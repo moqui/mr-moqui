@@ -24,7 +24,7 @@ use moqui_lib::object::Value;
 
 use super::*;
 use crate::tools::catalog::{self, Catalog};
-use crate::tools::{ClientCaps, ToolPolicy};
+use crate::tools::{ApprovalMode, ClientCaps, PolicyRule, ToolPolicy};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
@@ -236,7 +236,7 @@ fn services_sort_by_status_and_say_what_grants_or_why_not() {
     let _entered = bed.ctx.enter();
     moqui_core::user::internal_login_user(USER).unwrap();
     let catalog = catalog_of(&bed);
-    let text = services_text(&catalog, "enumeration status", 25);
+    let text = services_text(&catalog, &ToolPolicy::default(), "enumeration status", 25);
     assert!(
         line_of(&text, "enum_find").starts_with("[ready] enum_find — Find enumerations of a type"),
         "{text}"
@@ -305,7 +305,7 @@ fn what_the_user_turned_off_is_off_and_named() {
     };
     {
         let _narrowed = withhold::scoped_withheld(Some(Arc::new(narrowing)));
-        let text = services_text(&catalog, "enumeration", 25);
+        let text = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
         let find = line_of(&text, "enum_find");
         assert!(
             find.starts_with("[off]")
@@ -329,7 +329,7 @@ fn what_the_user_turned_off_is_off_and_named() {
             "find (off), parents (needs) and delete (agent); a tool turned off is the catalog's to leave out: {found}"
         );
     }
-    let text = services_text(&catalog, "enumeration", 25);
+    let text = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
     assert!(line_of(&text, "enum_find").starts_with("[ready]"), "{text}");
     assert!(line_of(&text, "enum_create").starts_with("[approval]"), "{text}");
     moqui_core::user::logout().unwrap();
@@ -355,10 +355,18 @@ fn a_refusal_names_the_group_that_grants_or_what_was_turned_off() {
             ("AT_REST_PATH".to_string(), "/disc".to_string())
         ]
     );
+    // the user is in DISC_USERS, which would grant it: a deny or a condition keeps them out, so no group is named
+    let held = Access::Denied("a deny or a condition applies to the user".to_string());
+    assert_eq!(refused_access(&refusal, &above, || true), held, "no narrowing");
+    let secret = PathRefusal {
+        artifact_type: "AT_REST_PATH".to_string(),
+        name: "/disc/secret/{id}".to_string(),
+        action: "view".to_string(),
+    };
     assert_eq!(
-        refused_access(&refusal, &above, || true),
-        Access::Needs("\"Discovery API\" (via DISC_USERS)".to_string()),
-        "no narrowing: what grants it, from the resource above"
+        refused_access(&secret, &rest_above(&secret.name), || true),
+        Access::Needs("\"Secret API\" (via DISC_KEEPERS)".to_string()),
+        "what grants it, from the resource above, by a member that passes it down"
     );
     let narrowing = withhold::Withheld {
         artifact_groups: BTreeSet::from(["DISC_API".to_string()]),
@@ -371,7 +379,7 @@ fn a_refusal_names_the_group_that_grants_or_what_was_turned_off() {
     );
     assert_eq!(
         refused_access(&refusal, &above, || false),
-        Access::Needs("\"Discovery API\" (via DISC_USERS)".to_string()),
+        held,
         "refused without the narrowing too"
     );
     drop(narrowed);
@@ -386,7 +394,7 @@ fn rest_operations_name_the_tool_that_runs_them() {
     let _entered = bed.ctx.enter();
     moqui_core::user::internal_login_user(USER).unwrap();
     let catalog = catalog_of(&bed);
-    let text = rest_text(&catalog, "", "", 25);
+    let text = rest_text(&catalog, &ToolPolicy::default(), "", "", 25);
     let get = line_of(&text, "GET /rest/s1/disc/enums");
     assert!(
         get.starts_with("[ready]") && get.contains("Enumerations; the agent runs it as tool enum_find"),
@@ -414,8 +422,10 @@ fn rest_operations_name_the_tool_that_runs_them() {
         secret.starts_with("[needs]") && secret.contains("needs \"Secret API\" (via DISC_KEEPERS); REST only"),
         "{text}"
     );
-    let under = rest_text(&catalog, "", "/rest/s1/disc/secret", 25);
+    let under = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/secret", 25);
     assert_eq!(statuses(&under), ["needs"], "{under}");
+    let by_id = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/enums/E1", 25);
+    assert_eq!(statuses(&by_id), ["approval"], "the PATCH of an id's value: {by_id}");
     moqui_core::user::logout().unwrap();
 }
 
@@ -425,6 +435,7 @@ fn the_summary_says_what_is_on_and_off_within_its_cap() {
     let parts = SummaryParts {
         apps: many("App", 60),
         tools: many("tool", 60),
+        writes: Writes::Ask,
         usable_services: 12,
         off: many("permission", 60),
         bundles: many("Bundle", 60),
@@ -447,8 +458,17 @@ fn the_summary_says_what_is_on_and_off_within_its_cap() {
     });
     assert!(
         none.contains("Apps the user may open: System.\nTools on: discover, screen.")
-            && none.contains("Nothing is turned off"),
+            && none.contains("Nothing is turned off")
+            && none.contains("every write"),
         "{none}"
+    );
+    let policy = summary_text(&SummaryParts {
+        writes: Writes::Policy,
+        ..SummaryParts::default()
+    });
+    assert!(
+        policy.contains("this agent's policy runs its writes without asking"),
+        "{policy}"
     );
 }
 
@@ -469,6 +489,7 @@ fn a_listing_sorts_by_status_then_rank_and_keeps_the_limit() {
             found(Status::Ready, "d"),
             found(Status::NotOffered, "e"),
         ],
+        9,
         4,
         "Next: use one.",
     );
@@ -478,7 +499,7 @@ fn a_listing_sorts_by_status_then_rank_and_keeps_the_limit() {
         .map(|line| line.rsplit(' ').next().unwrap())
         .collect();
     assert_eq!(heads, ["b", "d", "c", "a"], "{text}");
-    assert!(text.starts_with("Things (best 4 of 5):"), "{text}");
+    assert!(text.starts_with("Things (best 4 of 9):"), "every match counts: {text}");
     assert!(text.ends_with("Next: use one."), "{text}");
     assert_eq!(humanized("createPartyRole"), "Create party role");
 }
@@ -501,4 +522,189 @@ fn a_leading_path_of_the_text_is_where_to_look() {
         owned("orders", "/apps/sales")
     );
     assert_eq!(pair(serde_json::json!({"text": " users "})), owned("users", ""));
+    assert_eq!(
+        pair(serde_json::json!({"text": "/apps/x orders", "under": "/apps/sales"})),
+        owned("orders", "/apps/sales"),
+        "under wins, and the path leaves the words"
+    );
+    assert_eq!(What::by_default("", ""), What::Summary);
+    assert_eq!(What::by_default("", "/rest"), What::Rest);
+    assert_eq!(What::by_default("", "/rest/s1/moqui"), What::Rest);
+    assert_eq!(What::by_default("orders", "/restaurants"), What::Screens);
+    assert!(rest_under("/disc/enums/{enumId}", "/disc/enums/E1"), "an id's value");
+    assert!(rest_under("/disc/enums/{enumId}", "/disc"));
+    assert!(!rest_under("/disc/enums", "/disc/enums/E1"));
+    assert!(!rest_under("/disc/parents", "/disc/enums"));
+}
+
+/// The fixture screen tree of moqui-core's screen tests, as a root location.
+fn fixture_root() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../moqui-core/src/screen/testdata/Root.xml");
+    std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned()
+}
+
+/// A subscreens item of the fixture root, limited to `group`.
+fn mount(bed: &Bed, root: &str, name: &str, group: &str) {
+    let other = std::path::Path::new(root).with_file_name("Elsewhere/Other.xml");
+    row(
+        &bed.facade,
+        "moqui.screen.SubscreensItem",
+        &[
+            ("screenLocation", root),
+            ("subscreenName", name),
+            ("userGroupId", group),
+            ("subscreenLocation", &other.to_string_lossy()),
+            ("menuInclude", "Y"),
+        ],
+    );
+}
+
+fn judge<'a>(policy: &'a ToolPolicy, offered: &[&str], off: &[&str]) -> Judge<'a> {
+    Judge {
+        policy,
+        role_groups: &[],
+        offered: offered.iter().map(|name| name.to_string()).collect(),
+        tools_off: off.iter().map(|name| name.to_string()).collect(),
+    }
+}
+
+/// Screens and actions: a write is an approval and a read-only transition ready; the policy refusing screen writes is
+/// `agent`; with no tool to use them they are `agent`, or `off` when the user turned the tool off; a screen behind a
+/// subscreens item of a user group the user is not in is left out.
+#[test]
+fn screens_and_actions_say_whether_a_tool_here_can_use_them() {
+    let bed = bed("screens");
+    let root = fixture_root();
+    mount(&bed, &root, "Shared", "DISC_USERS");
+    mount(&bed, &root, "Kept", "DISC_KEEPERS");
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let factory = Arc::clone(bed.ctx.factory());
+    let place = Place {
+        root: &root,
+        top: "",
+        under: "",
+    };
+    let open = ToolPolicy::default();
+    let actions = |judge: &Judge<'_>| screens_text(&factory, &place, judge, Kind::Actions, "", 25);
+    let screens = |judge: &Judge<'_>, text: &str| screens_text(&factory, &place, judge, Kind::Screens, text, 25);
+
+    let both = judge(&open, &["screen", "data"], &[]);
+    let text = actions(&both);
+    assert!(
+        line_of(&text, "/okTx").starts_with("[approval] /okTx — Ok tx on"),
+        "{text}"
+    );
+    assert!(line_of(&text, "/readTx").starts_with("[ready]"), "read-only: {text}");
+    assert!(
+        text.ends_with("Run one on its screen: screen go=<its screen>, then do its button."),
+        "{text}"
+    );
+    let text = screens(&both, "shared");
+    assert!(line_of(&text, "/Shared").starts_with("[ready]"), "{text}");
+    assert!(text.ends_with("Open one with screen go=<path>."), "{text}");
+    let kept = screens(&both, "kept");
+    assert!(!kept.contains("/Kept"), "a group the user is not in hides it: {kept}");
+
+    let reads_only = ToolPolicy {
+        rules: vec![PolicyRule {
+            sequence: 1,
+            pattern: "screen".to_string(),
+            ceiling: Some(Classification::Read),
+            mode: ApprovalMode::Ask,
+            allow_destructive: false,
+            calls_per_run: None,
+        }],
+    };
+    let text = actions(&judge(&reads_only, &["screen", "data"], &[]));
+    assert!(
+        line_of(&text, "/okTx").starts_with("[agent]") && text.contains("this agent may not save on screens"),
+        "{text}"
+    );
+    assert!(line_of(&text, "/readTx").starts_with("[ready]"), "{text}");
+
+    let data_only = judge(&open, &["data"], &[]);
+    let text = actions(&data_only);
+    assert!(
+        line_of(&text, "/readTx").starts_with("[agent]") && text.contains("this agent has no screen tool here"),
+        "{text}"
+    );
+    let text = screens(&data_only, "shared");
+    assert!(
+        line_of(&text, "/Shared").starts_with("[ready]"),
+        "data reads it: {text}"
+    );
+    assert!(text.ends_with("Read a screen's list with data path=<path>."), "{text}");
+
+    let screen_off = judge(&open, &["screen", "data"], &["screen"]);
+    let text = actions(&screen_off);
+    assert!(
+        line_of(&text, "/okTx").starts_with("[off]") && text.contains("the screen tool turned off in Assist settings"),
+        "{text}"
+    );
+    assert!(line_of(&screens(&screen_off, "shared"), "/Shared").starts_with("[ready]"));
+    let both_off = screens(&judge(&open, &["screen", "data"], &["screen", "data"]), "shared");
+    assert!(line_of(&both_off, "/Shared").starts_with("[off]"), "{both_off}");
+    let neither = screens(&judge(&open, &[], &[]), "shared");
+    assert!(
+        line_of(&neither, "/Shared").contains("[agent] /Shared — Other; this agent has no screen or data tool here"),
+        "{neither}"
+    );
+    moqui_core::user::logout().unwrap();
+}
+
+/// Discovery asks and does not use: refused services and REST paths, and describe_tools, write no failure row and lock
+/// no tarpit.
+#[test]
+fn discovery_records_no_failure_and_no_tarpit() {
+    let bed = bed("unrecorded");
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let catalog = catalog_of(&bed);
+    let count = |entity: &str| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade.find(entity).unwrap().count().unwrap()
+    };
+    let services = services_text(&catalog, &ToolPolicy::default(), "enumeration", 25);
+    assert!(line_of(&services, "enum_parents").starts_with("[needs]"), "{services}");
+    let rest = rest_text(&catalog, &ToolPolicy::default(), "", "", 25);
+    assert!(
+        line_of(&rest, "GET /rest/s1/disc/secret").starts_with("[needs]"),
+        "{rest}"
+    );
+    let described = super::super::lazy::describe_text(&catalog, &bed.facade, &["enum_parents".to_string()]);
+    assert!(described.contains("not available (needs)"), "{described}");
+    assert!(!catalog.get("enum_parents").unwrap().user_may_run());
+    assert_eq!(count("moqui.security.ArtifactAuthzFailure"), 0);
+    assert_eq!(count("moqui.security.ArtifactTarpitLock"), 0);
+    // a use, as run_tool's check is, records its refusal
+    let service = ToolService::of("org.moqui.impl.BasicServices.find#EnumerationByParent").unwrap();
+    assert!(catalog::user_permitted(&service).is_err());
+    assert_eq!(count("moqui.security.ArtifactAuthzFailure"), 1, "the count sees a row");
+    moqui_core::user::logout().unwrap();
+}
+
+/// A check asked again with the narrowing lifted puts the narrowing back.
+#[test]
+fn the_narrowing_is_put_back_after_a_lift() {
+    let bed = bed("lift");
+    let _entered = bed.ctx.enter();
+    moqui_core::user::internal_login_user(USER).unwrap();
+    let catalog = catalog_of(&bed);
+    let narrowing = Arc::new(withhold::Withheld {
+        artifact_groups: BTreeSet::from(["DISC_API".to_string()]),
+        ..withhold::Withheld::default()
+    });
+    let _narrowed = withhold::scoped_withheld(Some(Arc::clone(&narrowing)));
+    let text = rest_text(&catalog, &ToolPolicy::default(), "", "/rest/s1/disc/enums", 25);
+    let post = line_of(&text, "POST /rest/s1/disc/enums");
+    assert!(
+        post.starts_with("[off]") && post.contains("the authorization \"Discovery API\" turned off in Assist settings"),
+        "{text}"
+    );
+    assert_eq!(withhold::withheld(), Some(narrowing), "the narrowing is back");
+    assert!(
+        !moqui_core::service::rest_operation_permitted("/disc/enums", "post").unwrap(),
+        "and decides again"
+    );
 }

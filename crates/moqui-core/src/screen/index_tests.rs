@@ -64,3 +64,44 @@ fn the_screen_index_holds_paths_titles_and_the_transitions_that_run_something() 
     assert_eq!(leaf.trail, "Deep");
     assert!(screen_index(factory, &fixture_root(), "/Nothing").is_err());
 }
+
+/// A `SubscreensItem` row written after an index was built makes it stale at once: the next index has the new screen,
+/// with the user group its item is limited to.
+#[test]
+fn a_subscreens_item_row_builds_the_index_again_with_its_user_group() {
+    use moqui_lib::object::Value;
+    let context = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    context.factory().set_entity(facade.clone());
+    let factory = context.factory();
+    let _entered = context.enter();
+    let before = screen_index(factory, &fixture_root(), "").unwrap();
+    assert!(!before.screens.iter().any(|screen| screen.path == "/Admins"));
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.screen.SubscreensItem").unwrap();
+        row.set("screenLocation", Value::string(fixture_root()));
+        row.set("subscreenName", Value::string("Admins"));
+        row.set("userGroupId", Value::string("ADMIN"));
+        row.set(
+            "subscreenLocation",
+            Value::string(format!(
+                "{}/src/screen/testdata/Elsewhere/Other.xml",
+                env!("CARGO_MANIFEST_DIR")
+            )),
+        );
+        row.create(&facade).unwrap();
+    }
+    let after = screen_index(factory, &fixture_root(), "").unwrap();
+    assert!(!Arc::ptr_eq(&before, &after), "built again");
+    let admins = after.screens.iter().find(|screen| screen.path == "/Admins").unwrap();
+    assert_eq!(admins.user_groups, ["ADMIN"]);
+    assert!(
+        after
+            .screens
+            .iter()
+            .filter(|screen| screen.path != "/Admins")
+            .all(|screen| screen.user_groups.is_empty()),
+        "only the item's own path is limited"
+    );
+}

@@ -313,6 +313,21 @@ pub fn context_entered() -> bool {
 ///
 /// Returns an error naming the user, artifact, and action when the user is not authorized.
 pub fn authorize(artifact_type: &str, name: &str, action: &str) -> Result<(), Error> {
+    authorize_as(artifact_type, name, action, /* is_access */ true)
+}
+
+/// [`authorize`], asked and not used: the same decision against the top of the stack (its inheritable grants and
+/// denies), but a refusal records no `ArtifactAuthzFailure`. For code that only lists what the user may do, such as the
+/// agent's discovery and tool catalog, so that looking does not count as a refused use.
+///
+/// # Errors
+///
+/// Returns an error naming the user, artifact, and action when the user is not authorized.
+pub fn authorize_unrecorded(artifact_type: &str, name: &str, action: &str) -> Result<(), Error> {
+    authorize_as(artifact_type, name, action, /* is_access */ false)
+}
+
+fn authorize_as(artifact_type: &str, name: &str, action: &str, is_access: bool) -> Result<(), Error> {
     if !context_entered() {
         return Ok(());
     }
@@ -325,7 +340,7 @@ pub fn authorize(artifact_type: &str, name: &str, action: &str) -> Result<(), Er
         requires_authz: true,
         authz_disabled: disabled,
         count_tarpit: false,
-        is_access: true,
+        is_access,
         parameters: None,
     };
     let (permitted, info) = is_permitted(artifact_type, name, action, &permit, last.as_ref(), ancestor_deny)?;
@@ -1088,7 +1103,9 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
     let withheld =
         with_session(|session| session.authz.withheld.clone()).filter(|held| !held.artifact_groups.is_empty());
     let Some(withheld) = withheld else {
-        let checks = load_user_checks(facade)?;
+        // the user's full checks, kept beside the narrowed ones: lifting the narrowing for a while (scoped_withheld,
+        // discovery's "off" checks) does not read them again
+        let checks = unnarrowed_checks(facade)?;
         with_session(|session| session.authz.checks = Some(checks.clone()));
         return Ok(checks);
     };

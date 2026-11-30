@@ -25,12 +25,17 @@
 //! Screens and actions come from the screen index under `/apps` ([`moqui_core::screen::index`]), ranked as `search`
 //! ranks screens; only the best 3×limit are judged: the user's [`moqui_core::screen::path_decision`], asked again with
 //! the narrowing lifted to tell "off" from "needs", and for a transition that writes the agent's policy and role group,
-//! as the screen tool's held writes are checked. Services are the run's catalog entries (also those the agent may not
-//! run), then the defined services no exposure offers. REST operations are judged by their path frames
-//! ([`moqui_core::service::rest_operation_decision`]) and name the catalog tool that runs their service.
+//! as the screen tool's held writes are checked. A screen is `agent` when the run has neither `screen` nor `data`, an
+//! action when it has no `screen` (`off` when the user turned the tool off), and a screen behind a subscreens item of a
+//! user group the user is not in is left out. Services are the run's catalog entries (also those the agent may not
+//! run; the best 3×limit judged), then the defined services no exposure offers. REST operations are judged by their
+//! path frames ([`moqui_core::service::rest_operation_decision`]) and name the catalog tool that runs their service.
+//! `needs` names the groups of user groups the user is not in; when the user is in one, a deny or a condition applies.
 //!
 //! Discovery names artifacts, paths and the groups that would grant them, never record data, and runs nothing: every
-//! decision is a check that is asked and not used. The refusals of `data`, `screen` and `describe_tools` take their
+//! decision is a check that is asked and not used, which records no `ArtifactAuthzFailure` and counts no tarpit
+//! (`authorize_unrecorded`, the screens' isolated checks). An authorization service of a record still runs to decide,
+//! as for a menu. The refusals of `data`, `screen` and `describe_tools` take their
 //! "turned off" and "what grants it" words from here ([`path_access`], [`entry_status`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -41,7 +46,7 @@ use super::apps::{self, ShellEntry};
 use super::catalog::{self, Catalog, Entry};
 use super::format::{cut, ToolError};
 use super::schema::{object, Property};
-use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
+use super::{AgentTool, Classification, ClientCaps, ToolOutcome, ToolPolicy, ToolSpec};
 use crate::conf::PromptVariant;
 use crate::run::context::TurnContext;
 use crate::skills::SkillIndex;
@@ -57,10 +62,17 @@ const MAX_LIMIT: usize = 25;
 pub const SUMMARY_CAP: usize = 1500;
 /// The top of the agent's screens.
 const APPS: &str = "/apps";
+/// The tools that use a screen: `screen` opens, fills and presses; `data` reads a screen's list.
+const SCREEN_TOOL: &str = "screen";
+const DATA_TOOL: &str = "data";
 /// The most characters of one result line.
 const LINE_CAP: usize = 240;
 /// The clause a refusal's message carries when the narrowing made it ([`withhold::turned_off`]).
 const OFF_MARK: &str = " for agents in Assist settings";
+/// The clause of a refusal a deny record made (`authz.rs` `denied`).
+const DENY_MARK: &str = "because of a deny record";
+/// What an approval line says when the agent's policy runs the write without asking (`ApprovalMode::Policy`).
+const POLICY_RUNS: &str = "the agent's policy runs it without asking";
 
 /// What a result comes to for the agent, in the order results sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -150,6 +162,17 @@ impl What {
             _ => None,
         }
     }
+
+    /// With no `what`: the summary for no text, REST under `/rest`, else screens.
+    fn by_default(text: &str, under: &str) -> Self {
+        if text.is_empty() && under.is_empty() {
+            What::Summary
+        } else if under == "/rest" || under.starts_with("/rest/") {
+            What::Rest
+        } else {
+            What::Screens
+        }
+    }
 }
 
 pub struct Discover(ToolSpec);
@@ -198,9 +221,7 @@ impl AgentTool for Discover {
                     .outcome()
                 }
             },
-            None if text.is_empty() && under.is_empty() => What::Summary,
-            None if under.starts_with("/rest/") => What::Rest,
-            None => What::Screens,
+            None => What::by_default(&text, &under),
         };
         let factory = match apps::factory() {
             Ok(factory) => factory,
@@ -215,10 +236,7 @@ impl AgentTool for Discover {
             Err(error) => return error.outcome(),
         };
         let role_groups = ctx.agent.role_groups();
-        let bound = AgentBound {
-            policy: &policy,
-            role_groups: &role_groups,
-        };
+        let judge = Judge::of(ctx.caps, &policy, &role_groups);
         let answer = match what {
             What::Screens | What::Actions => {
                 let root = crate::screen::root_screen(&factory);
@@ -227,7 +245,12 @@ impl AgentTool for Discover {
                 } else {
                     Kind::Screens
                 };
-                screens_text(&factory, &root, &bound, kind, &text, &under, limit)
+                let place = Place {
+                    root: &root,
+                    top: APPS,
+                    under: &under,
+                };
+                screens_text(&factory, &place, &judge, kind, &text, limit)
             }
             What::Summary | What::Services | What::Rest => {
                 let catalog = match super::lazy::catalog_of(ctx, &facade) {
@@ -235,9 +258,9 @@ impl AgentTool for Discover {
                     Err(error) => return error.outcome(),
                 };
                 match what {
-                    What::Services => services_text(&catalog, &text, limit),
-                    What::Rest => rest_text(&catalog, &text, &under, limit),
-                    _ => summary_text(&summary_parts(ctx, &policy, &role_groups, &catalog)),
+                    What::Services => services_text(&catalog, &policy, &text, limit),
+                    What::Rest => rest_text(&catalog, &policy, &text, &under, limit),
+                    _ => summary_text(&summary_parts(ctx, &judge, &catalog)),
                 }
             }
         };
@@ -247,18 +270,20 @@ impl AgentTool for Discover {
 
 crate::submit_tool!(Discover);
 
-/// The words and the path prefix of a call: `under`, else a `text` that starts with `/` gives its first word
-/// (`/apps/sales order` is order under /apps/sales). A path is written as `/apps/...` ([`apps::app_path`]), a REST one
-/// as given.
+/// The words and the path prefix of a call: a `text` that starts with `/` gives its first word (`/apps/sales order` is
+/// order under /apps/sales), and `under`, when given, is the prefix in its place. A path is written as `/apps/...`
+/// ([`apps::app_path`]), a REST one as given.
 fn text_and_under(args: &Json) -> (String, String) {
     let text = args.get("text").and_then(Json::as_str).unwrap_or_default().trim();
-    let (text, path) = match args.get("under").and_then(Json::as_str).map(str::trim) {
-        Some(under) if !under.is_empty() => (text, under),
-        _ if text.starts_with('/') => {
-            let (path, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
-            (rest.trim(), path)
-        }
-        _ => (text, ""),
+    let (text, leading) = if text.starts_with('/') {
+        let (path, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        (rest.trim(), path)
+    } else {
+        (text, "")
+    };
+    let path = match args.get("under").and_then(Json::as_str).map(str::trim) {
+        Some(under) if !under.is_empty() => under,
+        _ => leading,
     };
     let under = if path.is_empty() {
         String::new()
@@ -279,6 +304,8 @@ pub enum Access {
     Off(String),
     /// What would grant it (`"Orders" (via SALES)`), empty when no authorization names it.
     Needs(String),
+    /// The user is in a group that would grant it, yet is refused: why (a deny, a condition).
+    Denied(String),
 }
 
 impl Access {
@@ -287,14 +314,16 @@ impl Access {
         match self {
             Access::Permitted => (Status::Ready, String::new()),
             Access::Off(what) => (Status::Off, format!("{what} turned off in Assist settings")),
+            Access::Denied(why) => (Status::Needs, why.clone()),
             Access::Needs(grants) if grants.is_empty() => (Status::Needs, "the user lacks access".to_string()),
             Access::Needs(grants) => (Status::Needs, format!("needs {grants}")),
         }
     }
 }
 
-/// An artifact a refusal may be granted through: the refusing frame first, then the ones above it nearest first (an
-/// inheritable grant on an app's screen reaches the screens under it).
+/// An artifact a refusal may be granted through: its type and name. The refusing frame comes first, then the ones above
+/// it nearest first, whose groups count only when a member passes the grant down (an app's inheritable grant reaches
+/// the screens under it).
 type Candidate = (String, String);
 
 /// The user's access to the screen or transition at `path` (from `root`): permitted, turned off in Assist settings
@@ -334,29 +363,30 @@ fn refused_access(refusal: &PathRefusal, above: &[Candidate], lifted: impl FnOnc
             return Access::Off(off_what(&held, refusal, above));
         }
     }
-    Access::Needs(grants(refusal, above))
+    needs(refusal, above)
 }
 
-fn candidates(refusal: &PathRefusal, above: &[Candidate]) -> Vec<Candidate> {
-    let mut out = vec![(refusal.artifact_type.clone(), refusal.name.clone())];
-    for candidate in above {
-        if !out.contains(candidate) {
-            out.push(candidate.clone());
-        }
-    }
-    out
-}
-
-/// The groups of the first candidate that some group would grant `refusal`'s action on.
+/// The groups of the first candidate with a group `keep` takes that would grant `refusal`'s action on it; a candidate
+/// above the refusing frame counts only through a member that passes the grant down.
 fn granting(
     refusal: &PathRefusal,
     above: &[Candidate],
     keep: impl Fn(&ArtifactGroupRef) -> bool,
 ) -> Vec<ArtifactGroupRef> {
-    for (artifact_type, name) in candidates(refusal, above) {
-        match withhold::granting_groups(&artifact_type, &name, &refusal.action) {
+    let own = (refusal.artifact_type.clone(), refusal.name.clone());
+    let candidates = std::iter::once((&own, false)).chain(
+        above
+            .iter()
+            .filter(|candidate| **candidate != own)
+            .map(|candidate| (candidate, true)),
+    );
+    for ((artifact_type, name), is_above) in candidates {
+        match withhold::granting_groups(artifact_type, name, &refusal.action) {
             Ok(groups) => {
-                let kept: Vec<ArtifactGroupRef> = groups.into_iter().filter(|group| keep(group)).collect();
+                let kept: Vec<ArtifactGroupRef> = groups
+                    .into_iter()
+                    .filter(|group| (!is_above || group.inherits) && keep(group))
+                    .collect();
                 if !kept.is_empty() {
                     return kept;
                 }
@@ -367,14 +397,20 @@ fn granting(
     Vec::new()
 }
 
-/// `"Orders" (via SALES)` or `… (via SALES, under a condition)`, at most two, joined with "or".
-fn grants(refusal: &PathRefusal, above: &[Candidate]) -> String {
-    granting(refusal, above, |_| true)
-        .iter()
-        .take(2)
-        .map(group_label)
-        .collect::<Vec<_>>()
-        .join(" or ")
+/// What would grant `refusal`: the groups of user groups the user is not in (at most two, joined with "or"). When the
+/// user is already in a group that would grant it, a deny or a condition keeps them out, and naming groups would not
+/// help.
+fn needs(refusal: &PathRefusal, above: &[Candidate]) -> Access {
+    let mine = moqui_core::user::current_user_groups().ok();
+    let holds = |group: &ArtifactGroupRef| {
+        mine.as_ref()
+            .is_some_and(|mine| group.user_groups.iter().any(|user_group| mine.contains(user_group)))
+    };
+    let missing = granting(refusal, above, |group| !holds(group));
+    if missing.is_empty() && !granting(refusal, above, holds).is_empty() {
+        return Access::Denied("a deny or a condition applies to the user".to_string());
+    }
+    Access::Needs(missing.iter().take(2).map(group_label).collect::<Vec<_>>().join(" or "))
 }
 
 fn group_name(group: &ArtifactGroupRef) -> &str {
@@ -429,13 +465,70 @@ pub fn refusal_note(factory: &ExecutionContextFactory, path: &str) -> Option<Acc
 
 // ---- the agent's bounds ----
 
-/// The agent's own bounds: its tool policy and its role groups (none is no bound).
-pub(crate) struct AgentBound<'a> {
+/// The agent's own bounds and the user's tool settings: its tool policy, its role groups (none is no bound), the
+/// tools it is offered on this run before the user's settings, and the tools the user turned off.
+pub(crate) struct Judge<'a> {
     pub policy: &'a ToolPolicy,
     pub role_groups: &'a [String],
+    pub offered: BTreeSet<String>,
+    pub tools_off: BTreeSet<String>,
 }
 
-impl AgentBound<'_> {
+impl<'a> Judge<'a> {
+    /// The bounds of a run with `caps` in the standard variant, and what the session's narrowing turns off.
+    pub(crate) fn of(caps: &ClientCaps, policy: &'a ToolPolicy, role_groups: &'a [String]) -> Self {
+        let offered = super::offered(caps, PromptVariant::Standard, policy, role_groups, &[])
+            .iter()
+            .map(|offered| offered.tool.spec().name.clone())
+            .collect();
+        Self {
+            policy,
+            role_groups,
+            offered,
+            tools_off: withhold::withheld().map(|held| held.tools.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Whether the agent may use the tool `name` here: offered, and not turned off by the user.
+    fn usable(&self, name: &str) -> bool {
+        self.offered.contains(name) && !self.tools_off.contains(name)
+    }
+
+    /// Why no tool here reads a screen (`screen` or `data`): the user turned them off, or the agent has neither.
+    fn screens_refused(&self) -> Option<(Status, String)> {
+        if self.usable(SCREEN_TOOL) || self.usable(DATA_TOOL) {
+            return None;
+        }
+        let offered_off = [SCREEN_TOOL, DATA_TOOL]
+            .iter()
+            .any(|name| self.offered.contains(*name) && self.tools_off.contains(*name));
+        Some(if offered_off {
+            (
+                Status::Off,
+                "the screen and data tools turned off in Assist settings".to_string(),
+            )
+        } else {
+            (Status::Agent, "this agent has no screen or data tool here".to_string())
+        })
+    }
+
+    /// Why no tool here presses a screen's button: the user turned the screen tool off, or the agent does not have it
+    /// (its policy, or a surface with no screen sessions).
+    fn actions_refused(&self) -> Option<(Status, String)> {
+        if self.usable(SCREEN_TOOL) {
+            None
+        } else if self.offered.contains(SCREEN_TOOL) {
+            Some((Status::Off, "the screen tool turned off in Assist settings".to_string()))
+        } else {
+            Some((Status::Agent, "this agent has no screen tool here".to_string()))
+        }
+    }
+
+    /// Whether the agent's policy runs a write of `name` without asking (a background agent's).
+    fn runs_writes(&self, name: &str, classification: Classification) -> bool {
+        self.policy.rule_as(name, classification).mode == super::ApprovalMode::Policy
+    }
+
     /// Why the agent may not propose the write transition `name` of the screen at `location`, as the screen tool's held
     /// writes are checked: its policy for a screen write, and its role group on the transition.
     fn refuses_write(&self, location: &str, name: &str, action: &str) -> Option<String> {
@@ -460,9 +553,12 @@ impl AgentBound<'_> {
 // ---- listing ----
 
 /// The answer of a search: a header, the results sorted by status then rank (at most `limit`), and a key of the
-/// statuses shown. `found` is in rank order.
-fn listing(header: &str, found: Vec<Found>, limit: usize, next: &str) -> String {
-    let total = found.len();
+/// statuses shown. `found` is in rank order, the best of the `total` that matched (those past it were not judged).
+fn listing(header: &str, found: Vec<Found>, total: usize, limit: usize, next: &str) -> String {
+    let total = total.max(found.len());
+    let policy_runs = found
+        .iter()
+        .any(|found| found.status == Status::Approval && found.why.contains(POLICY_RUNS));
     let mut ranked: Vec<(usize, Found)> = found.into_iter().enumerate().collect();
     ranked.sort_by(|left, right| left.1.status.cmp(&right.1.status).then(left.0.cmp(&right.0)));
     ranked.truncate(limit);
@@ -480,7 +576,13 @@ fn listing(header: &str, found: Vec<Found>, limit: usize, next: &str) -> String 
     let key: Vec<String> = shown
         .iter()
         .filter(|status| **status != Status::Ready)
-        .map(|status| format!("{}: {}", status.word(), status.meaning()))
+        .map(|status| match status {
+            Status::Approval if policy_runs => format!(
+                "{}: a write; it waits for the user's OK, unless its line says {POLICY_RUNS}",
+                status.word()
+            ),
+            _ => format!("{}: {}", status.word(), status.meaning()),
+        })
         .collect();
     if !key.is_empty() {
         lines.push(format!("Key: {}.", key.join("; ")));
@@ -601,7 +703,8 @@ pub fn entry_status(entry: &Entry) -> (Status, String) {
         );
     }
     if let Some(service) = entry.service_name() {
-        let checked = ToolService::of(service).and_then(|service| catalog::user_permitted(&service));
+        // asked and not used: looking records no failure row
+        let checked = ToolService::of(service).and_then(|service| catalog::user_may_permitted(&service));
         if let Err(error) = checked {
             let (status, why) = user_refusal(&error);
             return (status, why);
@@ -614,8 +717,8 @@ pub fn entry_status(entry: &Entry) -> (Status, String) {
     }
 }
 
-/// What a refusal of the user's own check says: off with what was turned off, else what would grant the artifact it
-/// names.
+/// What a refusal of the user's own check says: off with what was turned off, a deny that applies, else what would
+/// grant the artifact it names.
 fn user_refusal(error: &Error) -> (Status, String) {
     let message = error.message();
     if let Some((before, _)) = message.split_once(OFF_MARK) {
@@ -623,6 +726,9 @@ fn user_refusal(error: &Error) -> (Status, String) {
             .rsplit_once("the user turned off ")
             .map_or("an authorization", |(_, what)| what);
         return (Status::Off, format!("{what} turned off in Assist settings"));
+    }
+    if message.contains(DENY_MARK) {
+        return Access::Denied("a deny record applies to the user".to_string()).status();
     }
     let Some(denied) = error.denied() else {
         return (Status::Needs, "the user lacks access".to_string());
@@ -632,7 +738,7 @@ fn user_refusal(error: &Error) -> (Status, String) {
         name: denied.name.clone(),
         action: denied.action.clone(),
     };
-    Access::Needs(grants(&refusal, &[])).status()
+    needs(&refusal, &[]).status()
 }
 
 /// What an entry does, in one line.
@@ -645,13 +751,32 @@ fn entry_title(entry: &Entry) -> String {
     what.split(['\n', '\r']).next().unwrap_or_default().trim().to_string()
 }
 
-/// `discover what=services`: the catalog's matches with their status, then the defined services no exposure offers
-/// that match the words.
-pub fn services_text(catalog: &Catalog, text: &str, limit: usize) -> String {
-    let mut found: Vec<Found> = matching_entries(catalog, text)
+/// [`entry_status`], with an approval the agent's policy runs without asking said so.
+fn entry_status_for(entry: &Entry, policy: &ToolPolicy) -> (Status, String) {
+    let (status, why) = entry_status(entry);
+    if status == Status::Approval
+        && policy.rule_as(&entry.name, entry.classification).mode == super::ApprovalMode::Policy
+    {
+        let why = if why.is_empty() {
+            POLICY_RUNS.to_string()
+        } else {
+            format!("{why}; {POLICY_RUNS}")
+        };
+        return (status, why);
+    }
+    (status, why)
+}
+
+/// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
+/// services no exposure offers that match the words.
+pub fn services_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, limit: usize) -> String {
+    let matched = matching_entries(catalog, text);
+    let mut total = matched.len();
+    let mut found: Vec<Found> = matched
         .into_iter()
+        .take(limit * 3)
         .map(|entry| {
-            let (status, why) = entry_status(entry);
+            let (status, why) = entry_status_for(entry, policy);
             Found {
                 status,
                 head: entry.name.clone(),
@@ -673,6 +798,7 @@ pub fn services_text(catalog: &Catalog, text: &str, limit: usize) -> String {
             })
             .collect();
         others.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        total += others.len();
         found.extend(others.into_iter().take(limit).map(|(_, name)| Found {
             status: Status::NotOffered,
             head: name,
@@ -691,6 +817,7 @@ pub fn services_text(catalog: &Catalog, text: &str, limit: usize) -> String {
     listing(
         &header,
         found,
+        total,
         limit,
         "Next: describe_tools with the names you need, then run_tool.",
     )
@@ -700,17 +827,20 @@ pub fn services_text(catalog: &Catalog, text: &str, limit: usize) -> String {
 
 /// `discover what=rest`: the REST operations that match the words (under a path), each with the catalog tool that
 /// runs its service and that tool's status, or for an operation the agent cannot run, whether the user may call it.
-pub fn rest_text(catalog: &Catalog, text: &str, under: &str, limit: usize) -> String {
+pub fn rest_text(catalog: &Catalog, policy: &ToolPolicy, text: &str, under: &str, limit: usize) -> String {
     let operations = match moqui_core::service::rest_operations() {
         Ok(operations) => operations,
         Err(error) => return format!("The REST operations could not be read: {error}"),
     };
-    let under = under.strip_prefix("/rest/s1").unwrap_or(under);
+    let under = under
+        .strip_prefix("/rest/s1")
+        .or_else(|| under.strip_prefix("/rest"))
+        .unwrap_or(under);
     let query = query_of(text);
     let whole = text.trim().to_lowercase();
     let mut scored: Vec<(i64, usize)> = Vec::new();
     for (at, operation) in operations.iter().enumerate() {
-        if !under.is_empty() && operation.path != under && !operation.path.starts_with(&format!("{under}/")) {
+        if !rest_under(&operation.path, under) {
             continue;
         }
         if query.is_empty() {
@@ -727,6 +857,7 @@ pub fn rest_text(catalog: &Catalog, text: &str, under: &str, limit: usize) -> St
     if scored.is_empty() {
         return format!("No REST operation matches \"{text}\". Try other words, or discover services.");
     }
+    let total = scored.len();
     let mut found = Vec::new();
     for (_, at) in scored.into_iter().take(limit * 3) {
         let operation = &operations[at];
@@ -737,7 +868,7 @@ pub fn rest_text(catalog: &Catalog, text: &str, under: &str, limit: usize) -> St
             .filter(|entry| entry.service_name().is_some());
         let (status, why) = match tool {
             Some(entry) => {
-                let (status, why) = entry_status(entry);
+                let (status, why) = entry_status_for(entry, policy);
                 let runs = format!("the agent runs it as tool {}", entry.name);
                 (status, if why.is_empty() { runs } else { format!("{why}; {runs}") })
             }
@@ -774,7 +905,20 @@ pub fn rest_text(catalog: &Catalog, text: &str, under: &str, limit: usize) -> St
     } else {
         format!("REST operations for \"{text}\"")
     };
-    listing(&header, found, limit, "")
+    listing(&header, found, total, limit, "")
+}
+
+/// Whether the operation at `path` (its ids as `{name}`) is at or under `under` (below `/rest/s1`, its ids as `{name}`
+/// or as values): segment by segment, a `{name}` of the path takes any value.
+fn rest_under(path: &str, under: &str) -> bool {
+    let mut path = path.split('/').filter(|part| !part.is_empty());
+    for wanted in under.split('/').filter(|part| !part.is_empty()) {
+        match path.next() {
+            Some(part) if part == wanted || (part.starts_with('{') && part.ends_with('}')) => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// The resources above a REST path, nearest first.
@@ -809,29 +953,47 @@ fn humanized(name: &str) -> String {
     }
 }
 
-/// `discover what=screens|actions`: the screens (or the transitions that run something) of the index under `/apps`,
-/// ranked by `text` as `search` ranks screens, the best 3×limit judged.
+/// Where a screen search looks: the root, the top of the index (`/apps`) and the path prefix under it.
+pub(crate) struct Place<'a> {
+    pub root: &'a str,
+    pub top: &'a str,
+    pub under: &'a str,
+}
+
+/// `discover what=screens|actions`: the screens (or the transitions that run something) of the index under the top,
+/// ranked by `text` as `search` ranks screens, the best 3×limit judged. A screen behind a subscreens item limited to
+/// a user group the user is not in is left out, as a render refuses it and the menu hides it.
 fn screens_text(
     factory: &ExecutionContextFactory,
-    root: &str,
-    bound: &AgentBound<'_>,
+    place: &Place<'_>,
+    judge: &Judge<'_>,
     kind: Kind,
     text: &str,
-    under: &str,
     limit: usize,
 ) -> String {
-    let index = match moqui_core::screen::index::screen_index(factory, root, APPS) {
+    let index = match moqui_core::screen::index::screen_index(factory, place.root, place.top) {
         Ok(index) => index,
         Err(error) => {
             tracing::error!("the screen index for discover could not be built: {error}");
             return "The screens could not be read now.".to_string();
         }
     };
+    let under = place.under;
     let within = |path: &str| under.is_empty() || path == under || path.starts_with(&format!("{under}/"));
+    let mine = moqui_core::user::current_user_groups().ok();
+    let reachable = |groups: &[String]| {
+        groups.is_empty()
+            || mine
+                .as_ref()
+                .is_some_and(|mine| groups.iter().all(|group| mine.contains(group)))
+    };
     // each entry, and for an action the screen and transition it is
     let mut entries: Vec<ShellEntry> = Vec::new();
     let mut targets: HashMap<String, (usize, Option<usize>)> = HashMap::new();
     for (at, screen) in index.screens.iter().enumerate() {
+        if !reachable(&screen.user_groups) {
+            continue;
+        }
         match kind {
             Kind::Screens => {
                 // with no words, the menu's screens; with words, any
@@ -847,7 +1009,7 @@ fn screens_text(
             }
             Kind::Actions => {
                 for (number, transition) in screen.transitions.iter().enumerate() {
-                    let path = format!("{}/{}", screen.path, transition.name);
+                    let path = format!("{}/{}", screen.path.trim_end_matches('/'), transition.name);
                     if !within(&path) || targets.contains_key(&path) {
                         continue;
                     }
@@ -883,7 +1045,13 @@ fn screens_text(
             under_words(under)
         );
     }
-    let tools_off = withhold::withheld().map(|held| held.tools.clone()).unwrap_or_default();
+    // the tool that would use them, once for all
+    let tool_refused = match kind {
+        Kind::Screens => judge.screens_refused(),
+        Kind::Actions => judge.actions_refused(),
+    };
+    let policy_runs = judge.runs_writes(SCREEN_TOOL, Classification::Write);
+    let total = ranked.len();
     let mut found = Vec::new();
     for path in ranked.into_iter().take(limit * 3) {
         let Some(&(at, transition)) = targets.get(&path) else {
@@ -891,21 +1059,18 @@ fn screens_text(
         };
         let screen = &index.screens[at];
         let transition = transition.and_then(|number| screen.transitions.get(number));
-        let tool_off = match transition {
-            Some(_) => tools_off.contains("screen").then_some("the screen tool"),
-            None => (tools_off.contains("screen") && tools_off.contains("data")).then_some("the screen and data tools"),
-        };
-        let (status, why) = if let Some(tool) = tool_off {
-            (Status::Off, format!("{tool} turned off in Assist settings"))
+        let (status, why) = if let Some((status, why)) = &tool_refused {
+            (*status, why.clone())
         } else if let Some(refused) = transition
             .filter(|transition| transition.writes)
-            .and_then(|transition| bound.refuses_write(&screen.location, &transition.name, &transition.authz_action))
+            .and_then(|transition| judge.refuses_write(&screen.location, &transition.name, &transition.authz_action))
         {
             (Status::Agent, refused)
         } else {
-            match path_access(factory, root, &path) {
+            match path_access(factory, place.root, &path) {
                 Ok(Access::Permitted) if transition.is_some_and(|transition| transition.writes) => {
-                    (Status::Approval, String::new())
+                    let why = if policy_runs { POLICY_RUNS } else { "" };
+                    (Status::Approval, why.to_string())
                 }
                 Ok(access) => access.status(),
                 Err(error) => {
@@ -932,12 +1097,11 @@ fn screens_text(
         format!("{label} for \"{text}\"{}", under_words(under))
     };
     let next = match kind {
-        Kind::Screens => "Open one with screen go=<path>.",
-        Kind::Actions => {
-            "Run one on its screen: screen go=<its screen>, then do its button; a write waits for approval."
-        }
+        Kind::Screens if judge.usable(SCREEN_TOOL) => "Open one with screen go=<path>.",
+        Kind::Screens => "Read a screen's list with data path=<path>.",
+        Kind::Actions => "Run one on its screen: screen go=<its screen>, then do its button.",
     };
-    listing(&header, found, limit, next)
+    listing(&header, found, total, limit, next)
 }
 
 fn under_words(under: &str) -> String {
@@ -950,6 +1114,18 @@ fn under_words(under: &str) -> String {
 
 // ---- summary ----
 
+/// What becomes of the agent's writes, by its tool policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Writes {
+    /// Each waits for the user's approval.
+    #[default]
+    Ask,
+    /// The policy runs them without asking (a background agent's).
+    Policy,
+    /// The policy offers no write.
+    Never,
+}
+
 /// What a summary says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SummaryParts {
@@ -957,6 +1133,8 @@ pub struct SummaryParts {
     pub apps: Vec<String>,
     /// The names of the tools on in this run.
     pub tools: Vec<String>,
+    /// What becomes of a write: the agent's tool policy for a screen's save.
+    pub writes: Writes,
     /// How many service and connected tools the agent and the user may run.
     pub usable_services: usize,
     /// What the user turned off for agents, by name.
@@ -967,25 +1145,28 @@ pub struct SummaryParts {
 
 /// The parts of the run's summary: the shell's apps, the offered tools without those turned off, the catalog's usable
 /// entries, the narrowing by name and the bundles of the user's permissions.
-fn summary_parts(
-    ctx: &TurnContext<'_>,
-    policy: &ToolPolicy,
-    role_groups: &[String],
-    catalog: &Catalog,
-) -> SummaryParts {
+fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) -> SummaryParts {
     let held = withhold::withheld();
-    let tools_off: BTreeSet<String> = held.as_ref().map(|held| held.tools.clone()).unwrap_or_default();
     let apps = apps::shell_entries(ctx)
         .screens
         .into_iter()
         .filter(|entry| entry.trail.is_empty())
         .map(|entry| entry.title)
         .collect();
-    let tools = super::offered(ctx.caps, PromptVariant::Standard, policy, role_groups, &[])
+    let tools = judge
+        .offered
         .iter()
-        .map(|offered| offered.tool.spec().name.clone())
-        .filter(|name| !tools_off.contains(name))
+        .filter(|name| !judge.tools_off.contains(*name))
+        .cloned()
         .collect();
+    let rule = judge.policy.rule_as(SCREEN_TOOL, Classification::Write);
+    let writes = if !rule.offered {
+        Writes::Never
+    } else if rule.mode == super::ApprovalMode::Policy {
+        Writes::Policy
+    } else {
+        Writes::Ask
+    };
     let usable_services = catalog
         .entries
         .iter()
@@ -1024,6 +1205,7 @@ fn summary_parts(
     SummaryParts {
         apps,
         tools,
+        writes,
         usable_services,
         off,
         bundles: bundles_of(&permissions),
@@ -1094,7 +1276,14 @@ pub fn summary_text(parts: &SummaryParts) -> String {
         parts.usable_services
     ));
     lines.push(
-        "Reads run now; every write (a save, a service that changes data) waits for the user's approval.".to_string(),
+        match parts.writes {
+            Writes::Ask => {
+                "Reads run now; every write (a save, a service that changes data) waits for the user's approval."
+            }
+            Writes::Policy => "Reads run now; this agent's policy runs its writes without asking the user.",
+            Writes::Never => "Reads run now; this agent may not write.",
+        }
+        .to_string(),
     );
     if parts.off.is_empty() {
         lines.push("Nothing is turned off for agents in Assist settings.".to_string());

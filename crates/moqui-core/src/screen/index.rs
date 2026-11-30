@@ -14,31 +14,42 @@
 
 //! The screen index: every screen under a path of a root, with its title, the titles above it and the transitions
 //! that run something, for the agent's discovery (plans: assist agent security granularity, phase 4). It reads the
-//! definitions only; whether a user may open a screen or run a transition is [`super::path_decision`]'s to say.
+//! definitions only; whether a user may open a screen or run a transition is [`super::path_decision`]'s to say, and
+//! whether a subscreens item's user group lets the user reach it is the caller's to ask
+//! ([`IndexedScreen::user_groups`]).
 //!
 //! An index is kept for its root and path while every definition it was read from is current (the screen files'
 //! modified times and the `SubscreensItem` rows, [`ScreenFacade::is_current`]), so a reload or a new mount builds it
-//! again. A dev preview overlay's screens are its own, so an index is not kept while one is active.
+//! again. A subscreen that did not load is tried again by a new index once [`FAILED_RETRY`] has passed, so a fix shows
+//! without a reload of its parent. A dev preview overlay's screens are its own, so an index is not kept while one is
+//! active.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_lib::sync::lock;
 
 use super::cache::ScreenFacade;
-use super::definition::{Implicit, ScreenDef};
+use super::definition::{Implicit, ScreenDef, SubscreensItem};
 use crate::context::{Error, ExecutionContextFactory};
 
 /// How deep the walk goes below its top, against a screen that mounts an ancestor.
 const MAX_DEPTH: usize = 16;
 /// The most screens one index holds.
 const MAX_SCREENS: usize = 20_000;
+/// How long an index with a subscreen that did not load is kept before it is built again.
+pub const FAILED_RETRY: Duration = Duration::from_secs(10);
 
 /// The screens under a path of a root, in menu order, each after its parent.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ScreenIndex {
     pub screens: Vec<IndexedScreen>,
+    /// Each definition it was read from, once.
     defs: Vec<Arc<ScreenDef>>,
+    /// The locations of the subscreens that did not load.
+    failed: Vec<String>,
+    built: Instant,
 }
 
 /// A screen of the index.
@@ -53,6 +64,9 @@ pub struct IndexedScreen {
     pub trail: String,
     /// Whether its subscreens item puts it in the menu.
     pub in_menu: bool,
+    /// The user groups the subscreens items of its path are limited to (`SubscreensItem.userGroupId`, other than
+    /// `ALL_USERS`): a user outside any of them may not reach it, as a render refuses it.
+    pub user_groups: Vec<String>,
     /// The transitions that run actions or a service ([`IndexedTransition`]); the implicit ones and those that only
     /// go somewhere are left out.
     pub transitions: Vec<IndexedTransition>,
@@ -73,9 +87,16 @@ pub struct IndexedTransition {
 }
 
 impl ScreenIndex {
-    /// Whether every definition it was read from is current.
+    /// Whether every definition it was read from is current, and a subscreen that did not load is not due to be
+    /// tried again.
     fn current(&self, factory: &ExecutionContextFactory, facade: &ScreenFacade) -> bool {
-        self.defs.iter().all(|def| facade.is_current(factory, def))
+        (self.failed.is_empty() || self.built.elapsed() < FAILED_RETRY)
+            && self.defs.iter().all(|def| facade.is_current(factory, def))
+    }
+
+    /// The locations of the subscreens that did not load when it was built.
+    pub fn failed(&self) -> &[String] {
+        &self.failed
     }
 }
 
@@ -106,6 +127,23 @@ pub fn screen_index(factory: &ExecutionContextFactory, root: &str, top: &str) ->
     Ok(index)
 }
 
+/// What a build gathers beside the screens.
+struct Building<'a> {
+    factory: &'a ExecutionContextFactory,
+    facade: &'a ScreenFacade,
+    index: ScreenIndex,
+    seen: HashSet<String>,
+    full: bool,
+}
+
+impl Building<'_> {
+    fn keep_def(&mut self, def: &Arc<ScreenDef>) {
+        if self.seen.insert(def.location.clone()) {
+            self.index.defs.push(Arc::clone(def));
+        }
+    }
+}
+
 fn build(
     factory: &ExecutionContextFactory,
     facade: &ScreenFacade,
@@ -113,62 +151,87 @@ fn build(
     top: &str,
 ) -> Result<ScreenIndex, Error> {
     let mut def = facade.screen_def(factory, root)?;
-    let mut index = ScreenIndex {
-        screens: Vec::new(),
-        defs: vec![Arc::clone(&def)],
+    let mut building = Building {
+        factory,
+        facade,
+        index: ScreenIndex {
+            screens: Vec::new(),
+            defs: Vec::new(),
+            failed: Vec::new(),
+            built: Instant::now(),
+        },
+        seen: HashSet::new(),
+        full: false,
     };
+    building.keep_def(&def);
     let mut path = String::new();
     let mut title = titled("", &def.default_menu_title, &def.screen_name);
     let mut in_menu = true;
+    let mut user_groups = Vec::new();
     for name in top.split('/').filter(|name| !name.is_empty()) {
         let item = def
             .subscreens
             .get(name)
             .ok_or_else(|| Error::new(format!("{top} names no subscreen of {root}")))?;
-        title = titled(&item.menu_title, &def_title_of(facade, factory, &item.location)?, name);
+        let child = facade.screen_def(factory, &item.location)?;
+        title = titled(&item.menu_title, &child.default_menu_title, name);
         in_menu = item.menu_include;
-        def = facade.screen_def(factory, &item.location)?;
-        index.defs.push(Arc::clone(&def));
+        add_group(&mut user_groups, item);
+        def = child;
+        building.keep_def(&def);
         path.push('/');
         path.push_str(name);
     }
     let mut ancestors = vec![def.location.clone()];
     walk(
-        factory,
-        facade,
-        &mut index,
+        &mut building,
         &def,
         Place {
             path,
             title,
             trail: Vec::new(),
             in_menu,
+            user_groups,
         },
         &mut ancestors,
     );
-    Ok(index)
+    Ok(building.index)
 }
 
-/// Where a screen is: its path, title, the titles above it, whether its item is in the menu.
+/// Where a screen is: its path, title, the titles above it, whether its item is in the menu, the user groups of the
+/// items of its path.
 struct Place {
     path: String,
     title: String,
     trail: Vec<String>,
     in_menu: bool,
+    user_groups: Vec<String>,
 }
 
-fn walk(
-    factory: &ExecutionContextFactory,
-    facade: &ScreenFacade,
-    index: &mut ScreenIndex,
-    def: &Arc<ScreenDef>,
-    place: Place,
-    ancestors: &mut Vec<String>,
-) {
-    if index.screens.len() >= MAX_SCREENS {
+fn add_group(groups: &mut Vec<String>, item: &SubscreensItem) {
+    if let Some(group) = item
+        .user_group_id
+        .as_deref()
+        .filter(|group| !group.is_empty() && *group != "ALL_USERS")
+    {
+        if !groups.iter().any(|known| known == group) {
+            groups.push(group.to_string());
+        }
+    }
+}
+
+fn walk(building: &mut Building<'_>, def: &Arc<ScreenDef>, place: Place, ancestors: &mut Vec<String>) {
+    if building.index.screens.len() >= MAX_SCREENS {
+        if !building.full {
+            building.full = true;
+            tracing::error!(
+                max = MAX_SCREENS,
+                "the screen index is full; the screens past it are left out of discovery"
+            );
+        }
         return;
     }
-    index.screens.push(IndexedScreen {
+    building.index.screens.push(IndexedScreen {
         path: if place.path.is_empty() {
             "/".to_string()
         } else {
@@ -178,6 +241,7 @@ fn walk(
         title: place.title.clone(),
         trail: place.trail.join(" › "),
         in_menu: place.in_menu,
+        user_groups: place.user_groups.clone(),
         transitions: transitions_of(def),
     });
     if ancestors.len() > MAX_DEPTH {
@@ -192,34 +256,32 @@ fn walk(
         if ancestors.contains(&item.location) {
             continue;
         }
-        let child = match facade.screen_def(factory, &item.location) {
+        let child = match building.facade.screen_def(building.factory, &item.location) {
             Ok(child) => child,
             Err(err) => {
                 tracing::info!(screen = %item.location, error = %err, "a screen is left out of the screen index");
+                building.index.failed.push(item.location.clone());
                 continue;
             }
         };
-        index.defs.push(Arc::clone(&child));
+        building.keep_def(&child);
+        let mut user_groups = place.user_groups.clone();
+        add_group(&mut user_groups, item);
         ancestors.push(item.location.clone());
         walk(
-            factory,
-            facade,
-            index,
+            building,
             &child,
             Place {
                 path: format!("{}/{}", place.path, item.name),
                 title: titled(&item.menu_title, &child.default_menu_title, &item.name),
                 trail: trail.clone(),
                 in_menu: place.in_menu && item.menu_include,
+                user_groups,
             },
             ancestors,
         );
         ancestors.pop();
     }
-}
-
-fn def_title_of(facade: &ScreenFacade, factory: &ExecutionContextFactory, location: &str) -> Result<String, Error> {
-    Ok(facade.screen_def(factory, location)?.default_menu_title.clone())
 }
 
 fn titled(menu_title: &str, default_title: &str, name: &str) -> String {

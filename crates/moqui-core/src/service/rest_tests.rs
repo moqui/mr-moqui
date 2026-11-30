@@ -732,6 +732,11 @@ fn rest_operations_list_every_method_and_operation_permitted_asks_the_path_frame
                         <method type="put"><entity name="moqui.basic.EnumerationType" operation="update"/></method>
                     </id>
                 </resource>
+                <resource name="files">
+                    <id name="filePath" allow-extra-path="true">
+                        <method type="get"><service name="gate.ping#Rest"/></method>
+                    </id>
+                </resource>
             </resource></resource>"#,
     )
     .unwrap();
@@ -806,6 +811,7 @@ fn rest_operations_list_every_method_and_operation_permitted_asks_the_path_frame
                 "put",
                 "moqui.basic.EnumerationType"
             ),
+            ("/moqui/basic/files/{filePath}", "get", "gate.ping#Rest"),
         ]
     );
     assert_eq!(operations[1].description, "", "a resource's own description");
@@ -840,11 +846,27 @@ fn rest_operations_list_every_method_and_operation_permitted_asks_the_path_frame
         super::operation_permitted("/moqui/basic/enumTypes/AnyType", "put").unwrap(),
         "an id's value"
     );
+    assert!(
+        super::operation_permitted("/moqui/basic/files/a/b.txt", "get").unwrap(),
+        "an id that takes the extra path"
+    );
     crate::user::logout().unwrap();
     crate::user::internal_login_user("opsplain").unwrap();
     assert_eq!(
         super::operation_decision("/moqui/basic/echo", "post").unwrap(),
         refused("/moqui/basic/echo", "create")
+    );
+    // anonymous-view needs no grant of its own, for a user with none as for nobody
+    assert!(super::operation_permitted("/moqui/basic/enumTypes", "get").unwrap());
+    // the extra path is the id's, which is checked as the last frame; with none, the resource with no such method is
+    // the last frame too, and refuses first, as a call's does
+    assert_eq!(
+        super::operation_decision("/moqui/basic/files/a/b.txt", "get").unwrap(),
+        refused("/moqui/basic/files/{filePath}", "view")
+    );
+    assert_eq!(
+        super::operation_decision("/moqui/basic/files", "get").unwrap(),
+        refused("/moqui/basic/files", "view")
     );
     let kind = |err: crate::context::Error| crate::context::ErrorKind::of(&err);
     assert_eq!(

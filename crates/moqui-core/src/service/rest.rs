@@ -271,7 +271,8 @@ pub fn rest_operations() -> Result<Vec<RestOp>, Error> {
 /// action, authorization required of the last when it requires authentication, an `anonymous-*` resource granting
 /// what is under it, and a login asked for by the method. The frames are a check on a fresh stack, asked and not used:
 /// not artifact hits, not counted against the tarpits. The service or entity the operation runs checks its own when it
-/// runs, and is not asked here.
+/// runs, and is not asked here. Being isolated, the check does not see what a request's frames below `/rest` would add:
+/// an inheritable grant or a deny on the webroot screens a call comes through.
 ///
 /// # Errors
 ///
@@ -306,6 +307,9 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
         node = node.resources.get(*part).or(node.id.as_deref()).ok_or_else(not_found)?;
         chain.push(node);
     }
+    // the frames from here on are pushed with no path left below them, so each requires authorization as a call's
+    // last frame does (`Node::finish`)
+    let last_from = chain.len() - 1;
     // as the dispatcher: a resource with no such method is served by its id that takes the extra path
     if !node.methods.contains_key(&method) {
         if let Some(id) = node.id.as_deref().filter(|id| id.allow_extra_path) {
@@ -329,7 +333,7 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
     };
     let mut check = CheckFrames::begin();
     for (index, step) in chain.iter().enumerate() {
-        let last = index + 1 == chain.len();
+        let last = index >= last_from;
         let pushed = ExecutionContext::with_current(|ec| {
             let pushed = ec.push_checked(
                 "AT_REST_PATH",
@@ -361,7 +365,8 @@ pub fn operation_decision(path: &str, method: &str) -> Result<crate::screen::Pat
             require_authentication, ..
         } => require_authentication,
     };
-    if auth_required(operation_auth) && crate::user::current_username()?.is_none() {
+    // as `require_user`: any mode but false and the anonymous ones wants a login
+    if require_user(operation_auth, "call it").is_err() {
         return Ok(refusal(node));
     }
     Ok(PathDecision::Permitted)

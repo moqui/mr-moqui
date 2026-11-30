@@ -155,18 +155,7 @@ pub fn exposures(facade: &EntityFacade) -> Result<Vec<Exposure>, moqui_lib::erro
 ///
 /// The authorization error, naming the user, the artifact and the action.
 pub(crate) fn user_permitted(service: &ToolService) -> Result<(), moqui_core::context::Error> {
-    if service.needs_authz() {
-        moqui_core::user::authorize("AT_SERVICE", service.name(), service.authz_action())?;
-    }
-    if let Some(entity) = service.entity_noun() {
-        let action = match service.verb() {
-            "create" => "create",
-            "delete" => "delete",
-            _ => "update",
-        };
-        moqui_core::user::authorize("AT_ENTITY", &entity, action)?;
-    }
-    Ok(())
+    user_check(service, moqui_core::user::authorize)
 }
 
 /// The class of a service as a tool: READ when it is declared `read-only`, else by its authorization action (view is
@@ -286,12 +275,13 @@ impl Entry {
         }
     }
 
-    /// Whether the user may run it ([`user_permitted`]); an add-on tool checks its own when it runs.
+    /// Whether the user may run it ([`user_may_permitted`], asked and not used); an add-on tool checks its own when it
+    /// runs.
     pub fn user_may_run(&self) -> bool {
         let Some(name) = self.service_name() else {
             return true;
         };
-        ToolService::of(name).is_ok_and(|service| user_permitted(&service).is_ok())
+        ToolService::of(name).is_ok_and(|service| user_may_permitted(&service).is_ok())
     }
 }
 
@@ -713,4 +703,34 @@ impl EntityRecord {
     pub fn snapshot(&self) -> Json {
         json!({"entity": self.entity, "pk": self.key, "record": self.fields, "lastUpdatedStamp": self.stamp})
     }
+}
+
+/// [`user_permitted`], asked and not used: a refusal records no `ArtifactAuthzFailure`. What listing the catalog and
+/// discovery ask ([`Entry::user_may_run`], `discover`), so that looking at a tool is not a refused use of it; the run of
+/// a tool and an approval's resume ask [`user_permitted`].
+///
+/// # Errors
+///
+/// The authorization error, naming the user, the artifact and the action.
+pub(crate) fn user_may_permitted(service: &ToolService) -> Result<(), moqui_core::context::Error> {
+    user_check(service, moqui_core::user::authorize_unrecorded)
+}
+
+/// The checks of [`user_permitted`] with `ask` deciding each artifact.
+fn user_check(
+    service: &ToolService,
+    ask: fn(&str, &str, &str) -> Result<(), moqui_core::context::Error>,
+) -> Result<(), moqui_core::context::Error> {
+    if service.needs_authz() {
+        ask("AT_SERVICE", service.name(), service.authz_action())?;
+    }
+    if let Some(entity) = service.entity_noun() {
+        let action = match service.verb() {
+            "create" => "create",
+            "delete" => "delete",
+            _ => "update",
+        };
+        ask("AT_ENTITY", &entity, action)?;
+    }
+    Ok(())
 }
