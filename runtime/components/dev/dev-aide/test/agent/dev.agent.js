@@ -59,12 +59,21 @@ const filesUnder = (dir) => {
 // keep a directory's files, so the files a task writes there (the request names none: it may add to one or write a new
 // one) are put back after it; the list is whole before any of it is kept
 const keptDirs = []
-const keepDir = (dir) => { const files = filesUnder(dir); files.forEach(keep); keptDirs.push(dir) }
+const keptFiles = []
+const keepDir = (dir) => {
+    const files = filesUnder(dir)
+    files.forEach(keep)
+    keptFiles.push(...files)
+    keptDirs.push(dir)
+}
 // a file a change set names, as a location of the site component: component://, a root's id and path, or a path
 const siteLocation = (named) => {
     const name = String(named || "")
-    const prefixed = name.match(/^component:\/\/([^/]+)\/(.+)$/) || name.match(/^([^:/]+):(?!\/)(.+)$/)
-    if (prefixed) return prefixed[1] == SITE ? `component://${SITE}/${prefixed[2].replace(/^\/+/, "")}` : null
+    const component = name.match(/^component:\/\/([^/]+)\/(.+)$/)
+    if (component) return component[1] == SITE ? `component://${SITE}/${component[2]}` : null
+    // a root's id and path: the site's own root, or a root (this repository's) whose path holds the site's directory
+    const rooted = name.match(/^([^:/]+):(?!\/)(.+)$/)
+    if (rooted && rooted[1] == SITE) return `component://${SITE}/${rooted[2].replace(/^\/+/, "")}`
     const at = name.indexOf(`/${SITE}/`)
     return at >= 0 ? `component://${SITE}/${name.substring(at + SITE.length + 2)}` : null
 }
@@ -77,15 +86,14 @@ const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" 
 // the files a task's change sets wrote, noted by its verify for its cleanup
 let wrote = []
 const noteWritten = (run) => { wrote = written(run) }
-// put back the files the task wrote: a kept one's text, and one new in a kept directory removed; a file it did not
-// write, or one of a directory not kept, is left alone
+// put back the kept directories: every kept file whose text changed, whether or not the task's verify ran; and remove a
+// file new in one of them only when the task's change sets wrote it (a file nothing of the task wrote is left alone)
 const restoreWritten = () => {
-    const files = wrote
+    keptFiles.filter((location) => textOf(location) !== (kept[location] || "")).forEach(restore)
+    wrote.filter((location) => !keptFiles.includes(location) && keptDirs.some((dir) => location.startsWith(`${dir}/`)))
+        .forEach((location) => { if (ref(location).getExists()) ref(location).delete() })
     wrote = []
-    files.forEach((location) => {
-        if (location in kept) restore(location)
-        else if (keptDirs.some((dir) => location.startsWith(`${dir}/`)) && ref(location).getExists()) ref(location).delete()
-    })
+    keptFiles.length = 0
     keptDirs.length = 0
 }
 
