@@ -198,3 +198,31 @@ fn the_audit_copies_are_rewrapped_to_their_own_audit_row() {
     let again = rewrap_audit_copies(&facade, 10).unwrap();
     assert_eq!(again.rewrapped, 0);
 }
+
+/// Each row of a page is written under a savepoint of its own, released after its write, so one failed write is rolled
+/// back alone and does not take the page's other rows with it (on Postgres a failed statement aborts the transaction).
+#[test]
+fn each_row_of_a_page_is_written_under_its_own_savepoint() {
+    let tape = Arc::new(Mutex::new(Vec::new()));
+    let facade = crate::testing::open_with_tape(Arc::clone(&tape));
+    facade.set_crypt(legacy(), Vec::new());
+    facade.set_v2_only_store(Arc::new(HeldMarks::default()));
+    for (id, secret) in [("S1", "one"), ("S2", "two")] {
+        put_java_row(&facade, id, secret);
+    }
+    tape.lock().unwrap().clear();
+    let report = rewrap_entity(&facade, SECRET).unwrap();
+    assert_eq!(report.rewrapped, 2);
+    let tape = tape.lock().unwrap().clone();
+    let writes: Vec<usize> = tape
+        .iter()
+        .enumerate()
+        .filter(|(_, sql)| sql.starts_with("UPDATE \"test_secret\""))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(writes.len(), 2, "{tape:#?}");
+    for at in writes {
+        assert_eq!(tape[at - 1], "SAVEPOINT moqui_rewrap_row", "{tape:#?}");
+        assert_eq!(tape[at + 1], "RELEASE SAVEPOINT moqui_rewrap_row", "{tape:#?}");
+    }
+}
