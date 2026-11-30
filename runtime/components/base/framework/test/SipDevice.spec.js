@@ -164,6 +164,28 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
     }
 })
 
+feature("a phone of an account past its end date or in a lock window gets no verifiers, as the sign-in gate reads it", {
+    when() {
+        const auth = () => internal("get#SipDeviceAuth", {username: first.username, realm: "moqui"})
+        const setAccount = (fields) => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", A).one()
+            account.setFields(fields, true, null, null)
+            account.update()
+        })
+        setAccount({terminateDate: new Date(Date.now() - 60000)})
+        const ended = auth()
+        setAccount({terminateDate: null, disabled: "Y", disabledDateTime: new Date()})
+        const locked = auth()
+        setAccount({disabled: "N", disabledDateTime: null})
+        return {ended, locked, open: auth()}
+    },
+    then({ended, locked, open}) {
+        ended.sipDeviceId == null
+        locked.sipDeviceId == null
+        open.sipDeviceId == first.sipDeviceId
+    }
+})
+
 feature("another user is refused with the same parameters; a voice admin is not", {
     when() {
         const params = {sipDeviceId: first.sipDeviceId}

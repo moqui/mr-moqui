@@ -135,7 +135,8 @@ async fn user_of(state: &HttpState, headers: &HeaderMap, site: &RequestSite) -> 
             else {
                 return Err(Box::new(plain(401, "unauthorized")));
             };
-            tokio::task::spawn_blocking(move || key_user(factory, key)).await
+            let client = site.client_text();
+            tokio::task::spawn_blocking(move || key_user(factory, key, client)).await
         }
     };
     let loaded = loaded.map(|result| {

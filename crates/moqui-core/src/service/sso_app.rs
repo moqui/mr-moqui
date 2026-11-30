@@ -508,7 +508,8 @@ fn exchange_app_code(
     if field("redirectUri") != redirect {
         return refused("another redirect URI");
     }
-    if challenge_of(&verifier) != field("codeChallenge") {
+    // in constant time, so the time does not tell how much of the challenge a guessed verifier matched
+    if !moqui_lib::codec::constant_time_eq(challenge_of(&verifier).as_bytes(), field("codeChallenge").as_bytes()) {
         return refused("another verifier");
     }
     let device = if device.trim().is_empty() {

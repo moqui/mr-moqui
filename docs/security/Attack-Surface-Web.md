@@ -109,6 +109,21 @@ for fifteen), so a lockout kept up from one address is slowed and then refused, 
 is not. That is the trade-off of a per-account lock: password guessing on an account is bounded at the price of this.
 Second-factor codes are bounded by the lock as passwords are, those sent at once too (SEC-WEB-87, fixed).
 
+The lock, a disable for good and the end date are read one way on every path (plans/Sealed-Secrets.md §3.6): a
+protocol that checks its own credential (XMPP's `get#Account`, `check#Credential` and SCRAM credentials, SIP's
+`deviceAuth`) asks `ec.user.accountMaySignIn` (`account_may_sign_in`), so a locked XMPP account no longer signs in once
+its `disabledDateTime` passes, and a SIP phone of an account past its `terminateDate` gets no verifiers
+(`XmppServices.spec.js`, `SipDevice.spec.js`). `ipAllowed` fails closed: a credential's sign-in (a password, a key, an
+app password, an SSH key, an identity provider) that gives no client address is refused for an account held to an
+`ipAllowed` list, where it was taken unchecked before; the socket logins by key (`/notws`, `/termws`, `/agentws`, run
+events) and Git over HTTP now pass their client's address. A login with no credential and no client (a job, queued
+work, a run-as, a second factor's finish) is checked only when an address is given (`check_ip_allowed`, `Address`;
+`a_credential_sign_in_with_no_address_is_refused_for_an_account_held_to_ip_allowed`). Secrets, MACs and digests are
+compared in constant time (`System.propertyMatches`, the SIP digest response through `System.secretEquals`, the app SSO
+code challenge, `/rest/sm`'s HMAC), and the source scan
+`a_secret_is_compared_in_constant_time_or_the_site_is_listed` (`crates/moqui-host/src/lib_tests.rs`) fails on a new `==`
+on a secret-named operand in Rust.
+
 A password login asks for a second factor when the user has a `moqui.security.UserAuthcFactor` row in date, or is in a `UserGroup` with `requireAuthcFactor = Y` (`second_factor_required`, `user/factor.rs`). The password stage leaves the user signed out and sets the session attributes `moquiPreAuthcUsername` and `moquiAuthcFactorRequired`. The code is taken by `Login/login`, `SecondFactor/verifyUserAuthcFactor`, `/rest/login` and `/rest/verifyOtp`, each through `validate#ExternalUserAuthcCode` (`anonymous-all`), which reads the user from the session attribute. A TOTP code is HMAC-SHA1, six digits, 30 seconds, one step either side, and is taken only for a step after the factor's last one (`UserAuthcFactor.lastTotpStep`, `user::totp_code_step`), so a code works once. A sent single-use code has six digits and is valid 24 hours; a printed one has eight and is valid a year. `Login/sendOtp`, `SecondFactor/sendOtp` and `/rest/sendOtp` send a code for the pre-authenticated or signed-in user; `send#ExternalAuthcCode` sends a factor at most one code every 30 seconds, whoever asks, and `send_reauth_code` allows one send per 30 seconds per session. `get#ExternalUserAuthcFactorInfo` (`anonymous-view`) answers the email addresses and phone numbers of that user's sendable factors.
 
 New password hashes are argon2id. Legacy hashes still verify, including the conf type `SHA-256`. The password element also sets `min-length="8"`, `min-digits="1"`, `min-others="1"`, `history-limit="5"`, `change-weeks="104"`, and `email-expire-hours="48"`. A login key is hashed with `login-key` `encrypt-hash-type`, which is SHA-256, and it is not hashed with argon2id. `login-key` `expire-hours` is 144.
