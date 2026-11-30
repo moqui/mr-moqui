@@ -792,11 +792,19 @@ function revokeAllAccess(p) {
     const counts = {}
     const failed = []
     const pausedJobNames = []
+    // the service begins no transaction: called alone, each kind gets one of its own, so a failed write (which on
+    // Postgres aborts the transaction it is in) rolls back that kind alone and the counts are what committed; inside a
+    // caller's transaction, every kind runs in it
+    const own = !ec.transaction.transactionInPlace
     for (const kind of kinds) {
+        const paused = []
         try {
-            counts[kind] = endEverywhere(kind, me, pausedJobNames)
+            const end = () => endEverywhere(kind, me, paused)
+            counts[kind] = own ? ec.transaction.runUseOrBegin(null, "revoke#AllAccess: " + kind + " not revoked", end) : end()
+            pausedJobNames.push(...paused)
         } catch (error) {
             ec.logger.error("revoke#AllAccess: " + kind + " not revoked: " + error.message)
+            delete counts[kind]
             failed.push(kind)
         }
     }
@@ -806,7 +814,10 @@ function revokeAllAccess(p) {
                 .map(([kind, count]) => kind + ": " + count)
                 .join(", ") + (failed.length ? "; not revoked: " + failed.join(", ") : "")
         ).slice(0, 255) || "Nothing to revoke"
-    accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
+    const evidence = () =>
+        accessEvidence(me, "allAccess", summary, text(p.reason).slice(0, 255) || "Every credential ended (revoke#AllAccess)")
+    if (own) ec.transaction.runUseOrBegin(null, "revoke#AllAccess: the audit row was not written", evidence)
+    else evidence()
     UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
     ec.logger.warn("revoke#AllAccess by " + ec.user.username + ": " + summary)
     return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
