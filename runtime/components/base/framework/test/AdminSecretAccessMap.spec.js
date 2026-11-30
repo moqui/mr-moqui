@@ -15,6 +15,8 @@ const adminsId = "SPEC_SAM_ADMINS"
 const teamId = "SPEC_SAM_TEAM"
 const artifactGroupId = "SPEC_SAM_SECRETS"
 const authzId = "SPEC_SAM_AUTHZ"
+const loadedAuthzId = "SPEC_SAM_LOADED"
+const deletedId = "SPEC_SAM_DELETED"
 const secret = "moqui.basic.email.EmailServer.mailPassword"
 const day = 86400000
 
@@ -65,7 +67,8 @@ spec({
             [plainId, plainUser],
             [keptId, "spec.sam.kept"],
             [goneId, "spec.sam.gone"],
-            [newId, "spec.sam.new"]
+            [newId, "spec.sam.new"],
+            [deletedId, "spec.sam.deleted"]
         ])
             make("moqui.security.UserAccount", {userId, username, userFullName: username})
         make("moqui.security.UserGroup", {userGroupId: adminsId, description: "Spec secret map administrators"})
@@ -108,6 +111,7 @@ spec({
         ec.user.setEffectiveTime(null)
         ec.artifactExecution.disableAuthz()
         find("moqui.security.ArtifactAuthz", {artifactAuthzId: authzId}).deleteAll()
+        find("moqui.security.ArtifactAuthz", {artifactAuthzId: loadedAuthzId}).deleteAll()
         find("moqui.security.ArtifactGroupMember", {artifactGroupId}).deleteAll()
         find("moqui.security.ArtifactGroup", {artifactGroupId}).deleteAll()
         for (const groupId of [teamId, adminsId]) {
@@ -117,12 +121,12 @@ spec({
         }
         ec.entity
             .find("moqui.security.UserAccount")
-            .condition("userId", "in", [adminId, plainId, keptId, goneId, newId])
+            .condition("userId", "in", [adminId, plainId, keptId, goneId, newId, deletedId])
             .disableAuthz()
             .deleteAll()
         ec.entity
             .find("moqui.security.AuthzHistory")
-            .condition("pkText", "like", "%SPEC_SAM_%")
+            .condition("pkText", "like", "%SPEC_SAM%")
             .disableAuthz()
             .deleteAll()
         ec.artifactExecution.enableAuthz()
@@ -172,5 +176,41 @@ feature("a user without ADMIN_ACCESS_VIEW is refused the map", {
     then(refused) {
         refused.error.includes("ADMIN_ACCESS_VIEW")
         !refused.accessList
+    }
+})
+
+feature("a membership deleted, not end-dated, is named as of a date before its delete", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        make("moqui.security.UserGroupMember", {userGroupId: teamId, userId: deletedId, fromDate: Date.now() - 30 * day})
+        find("moqui.security.UserGroupMember", {userGroupId: teamId, userId: deletedId}).deleteAll()
+        ec.artifactExecution.enableAuthz()
+        return as(adminUser, () => ({
+            weekAgo: invoke(S + "get#SecretAccessMap", {secret, asOfDate: Date.now() - 7 * day}),
+            now: invoke(S + "get#SecretAccessMap", {secret})
+        }))
+    },
+    then({weekAgo, now}) {
+        teamUsers(weekAgo).split(",").includes(deletedId)
+        !teamUsers(now).split(",").includes(deletedId)
+    }
+})
+
+feature("an artifact rule loaded with entity ECA rules off is still recorded in the authorization history", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        const xml = `<entity-facade-xml type="seed"><moqui.security.ArtifactAuthz artifactAuthzId="${loadedAuthzId}"
+            userGroupId="${adminsId}" artifactGroupId="${artifactGroupId}" authzTypeEnumId="AUTHZT_ALLOW"
+            authzActionEnumId="AUTHZA_VIEW"/></entity-facade-xml>`
+        ec.entity.makeDataLoader().xmlText(xml).disableEntityEca(true).load()
+        ec.artifactExecution.enableAuthz()
+        return {
+            kinds: Array.from(
+                ec.entity.find("moqui.security.AuthzHistory").condition("pkText", JSON.stringify([loadedAuthzId])).disableAuthz().list()
+            ).map(row => row.changeKind)
+        }
+    },
+    then({kinds}) {
+        kinds.join() == "create"
     }
 })

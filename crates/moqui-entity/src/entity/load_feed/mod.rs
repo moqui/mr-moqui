@@ -47,7 +47,7 @@ pub use check::{
 #[cfg(any(test, feature = "test-support"))]
 pub use eca::add_eca_rules;
 pub use eca::{
-    eca_rule_count, eca_rules, first_condition, is_security_check, match_rules, reload_eca_rules,
+    eca_rule_count, eca_rules, first_condition, is_kept_under_load, is_security_check, match_rules, reload_eca_rules,
     reload_eca_rules_with, EcaRule,
 };
 pub(crate) use eca::{match_rules_with, EcaIndex};

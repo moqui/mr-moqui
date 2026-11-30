@@ -1200,11 +1200,13 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="AuthzHistory" package="moqui.security" use="transactional" cache="never">
         <description>The dated history of the authorization rows that have no dates of their own (plans/Sealed-Secrets.md
             §3.10, S13): each create, update and delete of an ArtifactGroupMember, ArtifactAuthz (an app gate or artifact
-            rule), ArtifactAuthzFilter, EntityFilterSet or EntityFilter, with the row before (oldJson) and after (newJson),
-            when (changeDate) and by whom (changedByUserId). Written by the rules of AccessHistory.eecas.xml, never by a data
-            load that turns entity ECA rules off; the access review and the secret access map read it to show these rows as
-            of a past date (AccessHistory.js). A row with no history is as it is now since before the history began. Read
-            with ADMIN_ACCESS_VIEW through the access services only.</description>
+            rule), ArtifactAuthzFilter, EntityFilterSet or EntityFilter, and each delete of a UserGroupMember or
+            UserGroupPermission (whose own dates show the rest), with the row before (oldJson) and after (newJson), when
+            (changeDate) and by whom (changedByUserId). Written by the rules of AccessHistory.eecas.xml, which run under a
+            data load that turns entity ECA rules off as the security checks do (not when the facade or the execution
+            context turns them all off); the access review and the secret access map read it to show these rows as of a
+            past date (AccessHistory.js). A row with no history is as it is now since before the history began. Read with
+            ADMIN_ACCESS_VIEW through the access services only.</description>
         <field name="authzHistoryId" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium"/>
         <field name="pkText" type="text-medium"><description>The row's primary key values, in key order, as JSON</description></field>

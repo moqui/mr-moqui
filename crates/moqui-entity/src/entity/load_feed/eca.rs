@@ -63,7 +63,8 @@ pub fn match_rules(facade: &EntityFacade, entity_name: &str, operation: &str) ->
 
 /// The ECA rules for a write, which the write hands to `service::run_matched_eca`: nothing is kept on the
 /// facade, so a nested or concurrent write cannot change the rules of this one. A load's switch on this thread
-/// ([`crate::entity::WriteSwitches`]) leaves the security checks ([`is_security_check`]); the facade's own flag and the
+/// ([`crate::entity::WriteSwitches`]) leaves the security checks and the authorization history's records
+/// ([`is_kept_under_load`]); the facade's own flag and the
 /// execution context's `disableEntityEca` leave none.
 pub(crate) fn match_rules_with(facade: &EntityFacade, entity_name: &str, operation: &str) -> Vec<Arc<EcaRule>> {
     if facade.shared_flags().disable_entity_eca || (crate::hooks::get().entity_eca_disabled)() {
@@ -73,7 +74,7 @@ pub(crate) fn match_rules_with(facade: &EntityFacade, entity_name: &str, operati
     eca_index(facade)
         .of_entity(entity_name)
         .filter(|rule| rule_matches(rule, entity_name, operation))
-        .filter(|rule| !checks_only || is_security_check(&rule.actions))
+        .filter(|rule| !checks_only || is_kept_under_load(&rule.actions))
         .cloned()
         .collect()
 }
@@ -85,6 +86,15 @@ pub(crate) fn match_rules_with(facade: &EntityFacade, entity_name: &str, operati
 #[must_use]
 pub fn is_security_check(actions: &str) -> bool {
     actions.contains("UserSecurityChecks.assert")
+}
+
+/// Whether a rule runs under a load's switch that turns entity ECA rules off ([`crate::entity::WriteSwitches`]): a
+/// security check ([`is_security_check`]), or a record of the authorization history (`AccessHistory.eecas.xml`,
+/// plans/Sealed-Secrets.md §3.10), whose gap an import would otherwise leave unseen: the access review would show a
+/// grant it made as there since before the history began.
+#[must_use]
+pub fn is_kept_under_load(actions: &str) -> bool {
+    is_security_check(actions) || actions.contains("admin/AccessHistory.js').record(")
 }
 
 /// Rules stored for `entity_name`. This lookup does not run them; `service::run_matched_eca` does.

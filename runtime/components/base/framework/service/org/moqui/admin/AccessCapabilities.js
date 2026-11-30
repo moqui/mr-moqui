@@ -510,7 +510,9 @@ function getGrantReview(p) {
         const bundle = context.registry.get(groupId)
         const base = {userGroupId: groupId, groupDescription: group.description || groupId}
         let sealedGrants = 0
-        for (const grant of (context.grants.get(groupId) || []).filter(row => lib.open(row, at))) {
+        // a grant deleted since `at` held then if its dates say so: put back from its delete's record
+        const groupGrants = history.withDeleted("moqui.security.UserGroupPermission", context.grants.get(groupId) || [], at, {userGroupId: groupId})
+        for (const grant of groupGrants.filter(row => lib.open(row, at))) {
             const sealed = context.sealed.has(grant.userPermissionId)
             if (sealed) sealedGrants++
             const entries = index.permissions.get(grant.userPermissionId) || []
@@ -551,7 +553,7 @@ function getGrantReview(p) {
                 })
             )
         }
-        const members = lib.rows(MEMBER, {userGroupId: groupId}).filter(row => lib.open(row, at))
+        const members = history.withDeleted(MEMBER, lib.rows(MEMBER, {userGroupId: groupId}), at, {userGroupId: groupId}).filter(row => lib.open(row, at))
         for (const member of members)
             memberList.push(
                 Object.assign({}, base, lib.userLabel(member.userId), {
@@ -631,9 +633,8 @@ function namesEntity(row, name) {
 // The users of group `groupId` at `at`: one row for ALL_USERS (every user), else each member then.
 function holders(groupId, at) {
     if (groupId === ALL_USERS) return [{userId: null, username: "", userFullName: ec.l10n.localize("Every user"), fromDate: null, thruDate: null}]
-    return lib
-        .rows(MEMBER, {userGroupId: groupId})
-        .map(lib.map)
+    return history
+        .withDeleted(MEMBER, lib.rows(MEMBER, {userGroupId: groupId}), at, {userGroupId: groupId})
         .filter(row => lib.open(row, at))
         .map(row => Object.assign({userId: row.userId, fromDate: lib.ms(row.fromDate), thruDate: lib.ms(row.thruDate)}, lib.userLabel(row.userId)))
 }
@@ -641,9 +642,13 @@ function holders(groupId, at) {
 // The groups that held permission `permissionId` at `at`.
 const groupsWith = (permissionId, at) =>
     distinct(
-        lib
-            .rows("moqui.security.UserGroupPermission", {userPermissionId: permissionId})
-            .map(lib.map)
+        history
+            .withDeleted(
+                "moqui.security.UserGroupPermission",
+                lib.rows("moqui.security.UserGroupPermission", {userPermissionId: permissionId}),
+                at,
+                {userPermissionId: permissionId}
+            )
             .filter(row => lib.open(row, at))
             .map(row => row.userGroupId)
     )

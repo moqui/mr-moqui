@@ -1264,6 +1264,21 @@ fn every_user_security_checks_assert_is_a_security_check() {
     ));
 }
 
+/// A load that turns entity ECA rules off keeps the security checks and the authorization history's records
+/// (plans/Sealed-Secrets.md §3.10): an import's grants are dated, not shown as there before the history began.
+#[test]
+fn a_load_switch_keeps_the_security_checks_and_the_authorization_history() {
+    assert!(super::is_kept_under_load(
+        "UserSecurityChecks.assertSealedPermissionGrant(userPermissionId)"
+    ));
+    assert!(super::is_kept_under_load(
+        "ec.resource.script('component://framework/service/org/moqui/admin/AccessHistory.js').record('moqui.security.ArtifactAuthz', eecaOperation, entityValue, originalValue)"
+    ));
+    assert!(!super::is_kept_under_load(
+        "ec.service.sync().name('update#Thing').call()"
+    ));
+}
+
 /// SEC-DAT-91: a document read whole and a CSV line are held to the loader's unit size, 64 MiB, whatever the input.
 #[test]
 fn a_document_read_whole_and_a_csv_line_are_held_to_the_unit_size() {

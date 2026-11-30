@@ -5,6 +5,10 @@
 // record: what the rules of AccessHistory.eecas.xml call after each create, update and delete, with the row before and
 // after. A record that cannot be written is logged and the write it follows goes on.
 //
+// withDeleted: for the rows with dates of their own (UserGroupMember, UserGroupPermission: their from and thru dates are
+// audit-logged), only a delete leaves no trace, so their deletes are recorded too, and the rows deleted since a time are
+// put back beside the rows as they are now; their own dates then say whether each held then.
+//
 // asOf: the rows of one of these entities as they were at a time. A row whose last change at or before then is a delete
 // is gone; one changed only later is as its first change found it (none, when that change made it); one never changed
 // since the history began is as it is now, and marked undated: it was there when the history began, and before that is
@@ -16,7 +20,10 @@ const KEYS = {
     "moqui.security.ArtifactAuthz": ["artifactAuthzId"],
     "moqui.security.ArtifactAuthzFilter": ["artifactAuthzId", "entityFilterSetId"],
     "moqui.security.EntityFilterSet": ["entityFilterSetId"],
-    "moqui.security.EntityFilter": ["entityFilterId"]
+    "moqui.security.EntityFilter": ["entityFilterId"],
+    // their deletes only (withDeleted)
+    "moqui.security.UserGroupMember": ["userGroupId", "userId", "fromDate"],
+    "moqui.security.UserGroupPermission": ["userGroupId", "userPermissionId", "fromDate"]
 }
 
 const ms = value => {
@@ -105,6 +112,26 @@ function asOf(entityName, currentRows, at) {
     return found
 }
 
+// The rows of entityName (one with dates of its own) as they are now, read by `conditions` (field values), with each row
+// of those conditions deleted after `at` put back as its delete found it: the caller's date checks then say which held
+// at `at`. At or after now, the rows as they are.
+function withDeleted(entityName, currentRows, at, conditions = {}) {
+    const current = Array.from(currentRows || []).map(row => plain(row))
+    if (at == null || at >= ms(ec.user.nowTimestamp)) return current
+    const kept = new Set(current.map(row => keyText(entityName, row)))
+    const deletes = Array.from(
+        ec.entity.find(HISTORY).condition({entityName, changeKind: "delete"}).orderBy(["changeDate", "authzHistoryId"]).disableAuthz().list()
+    ).map(row => (row.getMap ? row.getMap() : row))
+    for (const entry of deletes) {
+        if (ms(entry.changeDate) <= at || !entry.oldJson || kept.has(entry.pkText)) continue
+        const row = JSON.parse(entry.oldJson)
+        if (Object.keys(conditions).some(name => row[name] !== conditions[name])) continue
+        kept.add(entry.pkText)
+        current.push(Object.assign(row, {deletedDate: ms(entry.changeDate)}))
+    }
+    return current
+}
+
 // When the row of entityName with these key values was made, as of `at`: the date of its last create at or before
 // then, or null when the history does not know.
 function madeDate(entityName, row, at) {
@@ -122,4 +149,4 @@ function madeDate(entityName, row, at) {
     return made.length ? made[0] : null
 }
 
-;({record, asOf, madeDate, keyText})
+;({record, asOf, withDeleted, madeDate, keyText})
