@@ -36,21 +36,22 @@ fn root_channel(user: &str, max_file: usize) -> SftpFs {
 async fn open_files_and_handles_are_capped_per_channel() {
     let mut fs = root_channel("capped-channel", 100);
     let (location, bytes) = ("runtime://sftp/a".to_string(), vec![0; 60]);
-    fs.handles.insert("h1".to_string(), Open::Write { location, bytes });
+    fs.handles.insert("h1".into(), Open::Write { location, bytes });
     let (location, bytes) = ("runtime://sftp/b".to_string(), Vec::new());
-    fs.handles.insert("h2".to_string(), Open::Write { location, bytes });
+    fs.handles.insert("h2".into(), Open::Write { location, bytes });
     fs.held.add(60);
-    fs.write(1, "h2".to_string(), 0, vec![1; 40]).await.unwrap();
+    fs.write(1, "h2".into(), 0, vec![1; 40]).await.unwrap();
     assert_eq!(fs.held.mine, 100);
-    let refused = fs.write(2, "h2".to_string(), 40, vec![1]).await.unwrap_err();
+    let refused = fs.write(2, "h2".into(), 40, vec![1]).await.unwrap_err();
     assert!(message(&refused).contains("would hold more than"), "{refused:?}");
     // Writing over bytes already held needs no room.
-    fs.write(3, "h1".to_string(), 0, vec![2; 60]).await.unwrap();
-    fs.close(4, "h1".to_string()).await.unwrap_err();
+    fs.write(3, "h1".into(), 0, vec![2; 60]).await.unwrap();
+    fs.close(4, "h1".into()).await.unwrap_err();
     assert_eq!(fs.held.mine, 40);
 
     for index in fs.handles.len()..MAX_HANDLES {
-        fs.handles.insert(format!("d{index}"), Open::Dir { entries: None });
+        fs.handles
+            .insert(format!("d{index}").into(), Open::Dir { entries: None });
     }
     let refused = fs
         .open(5, "/c".to_string(), OpenFlags::READ, FileAttributes::empty())
@@ -77,7 +78,7 @@ async fn a_read_handle_holds_a_window_of_its_source() {
     );
     let content: Vec<u8> = (0..READ_WINDOW * 5 / 2).map(|at| (at % 251) as u8).collect();
     fs.handles.insert(
-        "r".to_string(),
+        "r".into(),
         Open::Read {
             size: content.len() as u64,
             source: std::sync::Arc::new(MemorySource::new(content.clone())),
@@ -87,7 +88,7 @@ async fn a_read_handle_holds_a_window_of_its_source() {
     );
     let mut read = Vec::new();
     loop {
-        match fs.read(1, "r".to_string(), read.len() as u64, 32 * 1024).await {
+        match fs.read(1, "r".into(), read.len() as u64, 32 * 1024).await {
             Ok(data) => {
                 assert!(!data.data.is_empty());
                 read.extend_from_slice(&data.data);
@@ -100,7 +101,7 @@ async fn a_read_handle_holds_a_window_of_its_source() {
         }
     }
     assert!(read == content, "the bytes read are the file's");
-    fs.close(2, "r".to_string()).await.unwrap();
+    fs.close(2, "r".into()).await.unwrap();
     assert_eq!(fs.held.mine, 0);
 }
 
@@ -115,7 +116,7 @@ async fn a_read_window_is_at_most_its_size_and_within_the_users_room() {
     let content: Vec<u8> = (0..READ_WINDOW * 3).map(|at| (at % 251) as u8).collect();
     let reader = |fs: &mut SftpFs| {
         fs.handles.insert(
-            "r".to_string(),
+            "r".into(),
             Open::Read {
                 size: content.len() as u64,
                 source: std::sync::Arc::new(MemorySource::new(content.clone())),
@@ -131,11 +132,11 @@ async fn a_read_window_is_at_most_its_size_and_within_the_users_room() {
         Held::new("large-reader"),
     );
     reader(&mut fs);
-    let data = fs.read(1, "r".to_string(), 0, u32::MAX).await.unwrap();
+    let data = fs.read(1, "r".into(), 0, u32::MAX).await.unwrap();
     assert_eq!(data.data.len(), READ_WINDOW, "a short read, not the whole file");
     assert_eq!(data.data[..], content[..READ_WINDOW]);
     assert_eq!(fs.held.mine, READ_WINDOW);
-    let data = fs.read(2, "r".to_string(), READ_WINDOW as u64, u32::MAX).await.unwrap();
+    let data = fs.read(2, "r".into(), READ_WINDOW as u64, u32::MAX).await.unwrap();
     assert_eq!(data.data[..], content[READ_WINDOW..READ_WINDOW * 2]);
     assert_eq!(fs.held.mine, READ_WINDOW, "the new window took the old one's place");
 
@@ -147,7 +148,7 @@ async fn a_read_window_is_at_most_its_size_and_within_the_users_room() {
         Held::new("short-reader"),
     );
     reader(&mut short);
-    let refused = short.read(3, "r".to_string(), 0, 1024).await.unwrap_err();
+    let refused = short.read(3, "r".into(), 0, 1024).await.unwrap_err();
     assert!(message(&refused).contains("would hold more than"), "{refused:?}");
     assert_eq!(short.held.mine, 0);
 }
@@ -161,16 +162,16 @@ async fn the_bytes_held_are_capped_per_user_over_every_channel() {
     let mut other = root_channel("another-user", 100);
     for fs in [&mut first, &mut second, &mut other] {
         let (location, bytes) = ("runtime://sftp/a".to_string(), Vec::new());
-        fs.handles.insert("h".to_string(), Open::Write { location, bytes });
+        fs.handles.insert("h".into(), Open::Write { location, bytes });
     }
-    first.write(1, "h".to_string(), 0, vec![1; 70]).await.unwrap();
-    let refused = second.write(2, "h".to_string(), 0, vec![1; 40]).await.unwrap_err();
+    first.write(1, "h".into(), 0, vec![1; 70]).await.unwrap();
+    let refused = second.write(2, "h".into(), 0, vec![1; 40]).await.unwrap_err();
     assert!(message(&refused).contains("would hold more than"), "{refused:?}");
-    second.write(3, "h".to_string(), 0, vec![1; 30]).await.unwrap();
+    second.write(3, "h".into(), 0, vec![1; 30]).await.unwrap();
     // another user is not held back
-    other.write(4, "h".to_string(), 0, vec![1; 100]).await.unwrap();
+    other.write(4, "h".into(), 0, vec![1; 100]).await.unwrap();
     drop(first);
-    second.write(5, "h".to_string(), 30, vec![1; 70]).await.unwrap();
+    second.write(5, "h".into(), 30, vec![1; 70]).await.unwrap();
     assert_eq!(second.held.total(), 100);
 }
 

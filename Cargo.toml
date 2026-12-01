@@ -407,7 +407,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 # SSH client and server. ring, des, and dsa stay off. aws-lc-rs matches the other TLS crates.
 russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "flate2", "rsa"] }
 # SFTP v3 subsystem. No dependency on russh; the host feeds it the channel bytes.
-russh-sftp = "3"
+russh-sftp = "4"
 # huskarl's HTTP request and body types, and the form encoding of the SSO callback. Already in the graph under it.
 http = "1"
 bytes = "1"
