@@ -1365,7 +1365,8 @@ new leaves; run `./moq trust-dev-cert` again to trust the new root (it removes t
 `cert/localhost.*` (an unmanaged localhost or default identity) keeps serving it, and `./moq trust-dev-cert` stops
 naming the fix: `moqui dev-cert --replace` (`./moq moqui dev-cert --replace` in a checkout) moves the pair aside into
 `cert/replaced-<time>` and issues a managed leaf; a key the seal held for that pair is replaced at the server's next
-renewal.
+renewal. Removing `runtime/cert` resets the leaves: the next start issues new ones, and the keys the seal holds for the
+old ones (`tls-key/localhost` and `tls-key/default`, kept in the database) are replaced.
 
 **The self-signed certificate** ([plan](../plans/archive/Runtime-Config.md), §3.3). Outside dev, with HTTPS switched on, the
 server makes a self-signed one in `runtime/cert`, `self-signed.crt` and `self-signed.key` (a

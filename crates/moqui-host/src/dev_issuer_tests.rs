@@ -147,6 +147,37 @@ fn an_older_self_signed_pair_is_refused_naming_replace_and_replace_moves_it_asid
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// runtime/cert removed while the database kept the seal's `tls-key/localhost` and `tls-key/default`: with no record of
+/// the leaves, the held keys are replaced, not refused; with one, an unknown held key is still refused.
+#[test]
+fn a_held_key_with_no_record_is_replaced_and_one_the_record_does_not_know_is_refused() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-held").unwrap();
+    let runtime = dir.join("checkout/cert");
+    fs::create_dir_all(&runtime).unwrap();
+    for stem in STEMS {
+        crate::tls::hold_key(&runtime, stem, Some("an earlier issue's key"));
+    }
+    ensure(&runtime, None, false).unwrap();
+    let leaf = fs::read_to_string(runtime.join("localhost.crt")).unwrap();
+    assert!(leaf.ends_with(&fs::read_to_string(runtime.join("dev-ca/signer/issuer.crt")).unwrap()));
+    // a unit test has no seal: the new key is a file, and the held one is named for the server to replace
+    assert!(runtime.join("localhost.key").is_file());
+    assert_eq!(
+        fs::read_to_string(runtime.join("dev-ca").join(REPLACED_HELD)).unwrap(),
+        "default\nlocalhost"
+    );
+    ensure(&runtime, None, false).unwrap();
+    assert_eq!(fs::read_to_string(runtime.join("localhost.crt")).unwrap(), leaf, "kept");
+
+    fs::remove_file(runtime.join("dev-ca").join(REPLACED_HELD)).unwrap();
+    let err = ensure(&runtime, None, false).unwrap_err().to_string();
+    assert!(err.contains("Unmanaged TLS identities"), "{err}");
+    for stem in STEMS {
+        crate::tls::hold_key(&runtime, stem, None);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_issuer_lives_two_years_promotion_leaves_one_signer_and_rotate_makes_a_new_root() {
     let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-rotate").unwrap();

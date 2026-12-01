@@ -40,8 +40,9 @@ const ROOT_DAYS: u64 = 3652;
 const ISSUER_DAYS: u64 = 730;
 /// The localhost and default stems that [`issue`] manages in `runtime/cert`.
 const STEMS: [&str; 2] = ["localhost", "default"];
-/// The stems `moqui dev-cert --replace` moved aside: a key the seal still holds under `tls-key/<stem>` belongs to the
-/// moved pair and is replaced at the next issue, not a reason to refuse.
+/// The stems whose key the seal may still hold under `tls-key/<stem>` from a pair that is gone: one `moqui dev-cert
+/// --replace` moved aside, or one issued while the leaves had no record and the seal took no key (`moqui dev-cert`
+/// runs with no server). That key is replaced at the next issue the seal takes, not a reason to refuse.
 const REPLACED_HELD: &str = "replaced-held";
 
 /// What `moqui dev-cert` asks of [`ensure`] beyond a boot's issue.
@@ -268,6 +269,10 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     }
     let marker = local.join("managed-leaves");
     let known = read_optional(&marker)?.unwrap_or_default();
+    // with no record of the leaves it issued (runtime/cert removed while the database kept the seal's rows), a key the
+    // seal holds under a stem is an earlier issue's as far as anything here can tell: it is replaced, not refused. A
+    // certificate file there still is: it has nothing to say it is this issuer's.
+    let no_record = known.trim().is_empty();
     let replaced_held = read_optional(&local.join(REPLACED_HELD))?.unwrap_or_default();
     let mut existing = Vec::new();
     let mut unmanaged = Vec::new();
@@ -275,8 +280,8 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
         let path = dir.join(format!("{stem}.crt"));
         let cert = read_optional(&path)?;
         let disk_key = read_optional(&dir.join(format!("{stem}.key")))?.map(zeroize::Zeroizing::new);
-        // a held key of a pair --replace moved aside is replaced below, not refused
-        let held = super::held_key(dir, stem).filter(|_| !replaced_held.lines().any(|s| s == stem));
+        // a held key of a pair --replace moved aside, or with no record, is replaced below, not refused
+        let held = super::held_key(dir, stem).filter(|_| !no_record && !replaced_held.lines().any(|s| s == stem));
         let unknown_key = [disk_key.as_deref(), held.as_deref()].into_iter().flatten().any(|key| {
             let id = format!("key {}", fingerprint(key));
             !known.lines().any(|hash| hash == id)
@@ -346,21 +351,29 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     hash.push(format!("key {}", fingerprint(&key)));
     let hash = hash.join("\n");
     publish(&marker, &format!("{known}\n{hash}"))?;
-    let mut sealed = true;
+    let mut on_disk = Vec::new();
     for (stem, chain) in STEMS.into_iter().zip(&chains) {
         let name = format!("{}{stem}", moqui_core::seal::secrets::TLS_KEY_PREFIX);
         let disk_key = dir.join(format!("{stem}.key"));
         if moqui_core::seal::secrets::put_named(&name, &key).is_err() {
-            sealed = false;
+            on_disk.push(stem);
             publish(&disk_key, &key)?;
         } else if disk_key.is_file() {
             fs::remove_file(&disk_key)?;
         }
         publish(&dir.join(format!("{stem}.crt")), chain)?;
     }
-    if sealed && !replaced_held.is_empty() {
-        // the seal now holds this issue's key under each stem
-        fs::remove_file(local.join(REPLACED_HELD))?;
+    if on_disk.is_empty() {
+        if !replaced_held.is_empty() {
+            // the seal now holds this issue's key under each stem
+            fs::remove_file(local.join(REPLACED_HELD))?;
+        }
+    } else if no_record {
+        // a key the seal holds from before the record was lost is not this issue's: the server replaces it
+        let mut held: Vec<&str> = replaced_held.lines().chain(on_disk).collect();
+        held.sort_unstable();
+        held.dedup();
+        publish(&local.join(REPLACED_HELD), &held.join("\n"))?;
     }
     publish(&marker, &hash)
 }
