@@ -209,6 +209,61 @@ if [ "$(uname -s)" = Linux ] && command -v openssl >/dev/null; then
         "$M" trust-dev-cert --system --untrust
 fi
 
+# Windows user-store trust goes through System32 certutil.exe. A stub stands in, so the real store is untouched.
+# Trusting also runs dev-cert --shared: true.exe stands in for moqui.exe, and the JS and NASM steps are skipped.
+case $(uname -s) in
+    MINGW* | MSYS* | CYGWIN*)
+        win_true=$(command -v true.exe 2>/dev/null || true)
+        [ -n "$win_true" ] || win_true=/usr/bin/true.exe
+        if command -v openssl >/dev/null && [ -x "$win_true" ]; then
+            mkdir -p "$FIX/trust/bin" "$FIX/trust/shared/cert/dev-ca"
+            # Git Bash rewrites an argument that starts with /; /CN= would become a Windows path.
+            MSYS2_ARG_CONV_EXCL='/CN' openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+                -keyout "$FIX/trust/shared/cert/dev-ca/ca.key" -subj '/CN=MR Moqui development root' -days 1 \
+                -out "$FIX/trust/shared/cert/dev-ca/ca.crt" 2>/dev/null
+            win_fp=$(openssl x509 -in "$FIX/trust/shared/cert/dev-ca/ca.crt" -noout -fingerprint -sha256)
+            win_fp=${win_fp#*=}
+            win_fp=${win_fp//:/}
+            win_fp=$(printf '%s' "$win_fp" | tr '[:lower:]' '[:upper:]')
+            cat >"$FIX/trust/bin/certutil" <<'EOF'
+#!/bin/sh
+echo "certutil: $*"
+case " $* " in
+    *" -store "*) [ -f "${MOQ_WIN_STORE:-}" ] && cat "$MOQ_WIN_STORE" ;;
+esac
+exit 0
+EOF
+            chmod +x "$FIX/trust/bin/certutil"
+            cp "$win_true" "$R/target/release/moqui.exe"
+            printf 'Cert Hash(sha1): 1111111111111111111111111111111111111111\nCert Hash(sha256): %s\n' \
+                'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' >"$FIX/trust/store.txt"
+            check "windows user trust drops a replaced root" 0 \
+                '-user -delstore Root 1111111111111111111111111111111111111111' -- \
+                env MOQ_NASM_CHECKED=1 MOQ_JS_ENSURED="$R/runtime/components/base/webroot/screen/webroot/libs" \
+                MOQ_WIN_CERTUTIL="$FIX/trust/bin/certutil" MOQ_WIN_STORE="$FIX/trust/store.txt" \
+                MOQUI_SHARED_RUNTIME="$FIX/trust/shared" "$M" trust-dev-cert
+            check "windows user trust adds the root" 0 '-user -addstore Root' -- \
+                env MOQ_NASM_CHECKED=1 MOQ_JS_ENSURED="$R/runtime/components/base/webroot/screen/webroot/libs" \
+                MOQ_WIN_CERTUTIL="$FIX/trust/bin/certutil" MOQ_WIN_STORE="$FIX/trust/store.txt" \
+                MOQUI_SHARED_RUNTIME="$FIX/trust/shared" "$M" trust-dev-cert
+            printf 'Cert Hash(sha1): 2222222222222222222222222222222222222222\nCert Hash(sha256): %s\n' \
+                "$win_fp" >"$FIX/trust/store.txt"
+            check "windows untrust deletes the current root" 0 \
+                '-user -delstore Root 2222222222222222222222222222222222222222' -- \
+                env MOQ_NASM_CHECKED=1 MOQ_WIN_CERTUTIL="$FIX/trust/bin/certutil" \
+                MOQ_WIN_STORE="$FIX/trust/store.txt" MOQUI_SHARED_RUNTIME="$FIX/trust/shared" \
+                "$M" trust-dev-cert --untrust
+            lacks "windows untrust does not add" '-user -addstore' -- \
+                env MOQ_NASM_CHECKED=1 MOQ_WIN_CERTUTIL="$FIX/trust/bin/certutil" \
+                MOQ_WIN_STORE="$FIX/trust/store.txt" MOQUI_SHARED_RUNTIME="$FIX/trust/shared" \
+                "$M" trust-dev-cert --untrust
+            rm -f "$R/target/release/moqui.exe"
+        else
+            skipped="$skipped windows-trust"
+        fi
+        ;;
+esac
+
 # ========== run and load ==========
 
 check "run options" 0 'export moqui_conf__webapp_list__webapp__WEBROOT__http_port=8081' -- dry "$M" run -p 8081 -D moqui_conf__instance__purpose=test lint --screens

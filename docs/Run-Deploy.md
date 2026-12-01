@@ -1260,7 +1260,9 @@ identities. The dev CA signing key stays on the original machine.
 
 The database, log, instance conf, environment and server identities always belong to the
 runtime itself. `moqui embedded diff` shows the files that differ from the binary, naming the
-local or the shared runtime. Windows supports checkout-local operation.
+local or the shared runtime. `moqui install` and `moqui --installed` run on macOS and Linux. On Windows the same
+directory (`%USERPROFILE%\.mr-moqui`) holds the shared dev CA that `moq.cmd trust-dev-cert` establishes; a checkout
+otherwise keeps its own runtime.
 
 ## HTTPS, ports and proxies
 
@@ -1345,14 +1347,16 @@ the Python, Ruby, PHP and C++ OTLP exporters) refuse an address under the interm
 at `https://localhost:8443`. The server sends a leaf with its constrained signing intermediate. The public root is
 `cert/dev-ca/ca.crt`. An issuer made before 2026-11-25 lacks the authority key identifier that Python's strict
 verification wants: `moqui dev-cert --rotate`, then `./moq trust-dev-cert`.
-Run `./moq trust-dev-cert` once per user to establish the shared issuer and trust the root in the
-macOS login keychain or Linux browser NSS stores (`~/.pki/nssdb` for Chromium and Chrome, their snap and Flatpak
-stores, and Firefox's profiles). A system-store client on Linux can use
+Run `./moq trust-dev-cert` once per user (`moq.cmd trust-dev-cert` on Windows) to establish the shared issuer and
+trust the root in the macOS login keychain, the Windows current-user root store, or Linux browser NSS stores
+(`~/.pki/nssdb` for Chromium and Chrome, their snap and Flatpak stores, and Firefox's profiles). Firefox on macOS
+and Windows keeps its own store. A system-store client on Linux can use
 `curl --cacert runtime/cert/dev-ca/ca.crt https://localhost:8443/health` or `--system` trust.
 Use `--untrust` at the same scope to remove trust; with the shared root gone, it removes every root named
-`MR Moqui development root`. Windows clients can use the runtime-local public root. The host's own clients (`moqui tui
---server`, the devtools commands) trust the dev root only for loopback names, and only a `ca.crt` the current user
-owns that no other user can write.
+`MR Moqui development root`. On Windows, `--system` writes the local-machine root store and needs an elevated
+shell, and adding a root asks for confirmation. Clients that take a CA file still use `runtime/cert/dev-ca/ca.crt`.
+The host's own clients (`moqui tui --server`, the devtools commands) trust the dev root only for loopback names,
+and only a `ca.crt` the current user owns that no other user can write.
 
 The root is valid ten years and its key is dropped once it signs the intermediate; the intermediate, whose key stays in
 `~/.mr-moqui/cert/dev-ca/signer`, is valid two years. `moqui dev-cert --rotate` makes a new root and intermediate and

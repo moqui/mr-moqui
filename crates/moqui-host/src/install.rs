@@ -37,15 +37,21 @@ const DATA: [&str; 5] = ["db", "txlog", ".env", "cert", "opensearch/data"];
 /// copy with `--with-data` is not a second instance with the same id (`moqui_core::cluster`, `edge_link`).
 const MACHINE_IDENTITY: [&str; 3] = ["db/instance_id", "db/edge_member_key", "db/edge_members"];
 
+/// The shared directory the dev CA uses (`moqui dev-cert --shared`, `./moq trust-dev-cert`).
+/// Installation (`moqui install`, `--installed`) stays on [`destination`].
+pub(crate) fn shared_dir() -> Result<PathBuf, Error> {
+    moqui_lib::shared_runtime::directory()
+        .map_err(|err| Error::new(err.to_string()))?
+        .ok_or_else(|| Error::new("per-user runtime is disabled or the user profile is unset"))
+}
+
 pub(crate) fn destination() -> Result<PathBuf, Error> {
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return Err(Error::new(
             "per-user runtime installation is supported on macOS and Linux",
         ));
     }
-    moqui_lib::shared_runtime::directory()
-        .map_err(|err| Error::new(err.to_string()))?
-        .ok_or_else(|| Error::new("per-user runtime is disabled or HOME is unset"))
+    shared_dir()
 }
 
 pub(crate) fn install(args: &[String]) -> Result<(), Error> {

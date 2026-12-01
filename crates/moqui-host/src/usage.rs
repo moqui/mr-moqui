@@ -80,7 +80,7 @@ Server options
   moqui -p 8081 -D moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
 
 Environment
-  MOQUI_SHARED_RUNTIME Shared directory (absolute path, default ~/.mr-moqui), or off.
+  MOQUI_SHARED_RUNTIME Shared directory (absolute path, default ~/.mr-moqui, %USERPROFILE%\\.mr-moqui on Windows), or off.
   --installed        As the first argument: run the installed runtime (~/.mr-moqui, moqui install) from
                      any directory, reading only its files and this binary's.
   MOQUI_RUNTIME      Runtime directory (default: runtime in the working directory when it has a

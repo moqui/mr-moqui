@@ -10,9 +10,8 @@ task_trust_dev_cert() {
         case $arg in --system) system=1 ;; --untrust) remove=1 ;; *) die "unknown trust-dev-cert option: $arg" ;; esac
     done
     os=$(uname -s)
-    case $os in Darwin|Linux) ;; *) die 'per-user dev certificate trust is supported on macOS and Linux' ;; esac
-    shared=${MOQUI_SHARED_RUNTIME:-"$HOME/.mr-moqui"}
-    case $shared in /*) ;; *) die 'MOQUI_SHARED_RUNTIME must name an absolute directory to install trust' ;; esac
+    shared=$(dev_ca_shared_dir)
+    is_abs_path "$shared" || die 'MOQUI_SHARED_RUNTIME must name an absolute directory to install trust'
     root=$shared/cert/dev-ca/ca.crt
     if dry_run; then
         if [ -n "$remove" ] && [ ! -f "$root" ]; then
@@ -24,9 +23,9 @@ task_trust_dev_cert() {
     fi
     if [ -z "$remove" ]; then
         bin=$(moqui_binary "${OPT_PACKAGE:-release}") || return 1
-        if ! MOQUI_RUNTIME="$RUNTIME_DIR" "$bin" dev-cert --shared; then
+        if ! issue_shared_dev_cert "$bin" "$shared"; then
             echo 'An older self-signed runtime/cert/localhost certificate is moved aside, and a managed one issued, by:' >&2
-            echo '  ./moq moqui dev-cert --replace   (then ./moq trust-dev-cert again)' >&2
+            echo "  $(moq_trust_cmd) moqui dev-cert --replace   (then $(moq_trust_cmd) trust-dev-cert again)" >&2
             return 1
         fi
     fi
@@ -40,6 +39,14 @@ task_trust_dev_cert() {
         die "missing dev CA $root"
     fi
     nick="$DEV_ROOT_PREFIX $digest"
+    if moq_on_windows; then
+        trust_windows || return 1
+        return
+    fi
+    case $os in
+        Darwin | Linux) ;;
+        *) die 'per-user dev certificate trust is supported on macOS, Linux and Windows' ;;
+    esac
     if [ "$os" = Darwin ]; then
         local keychain hash
         if [ -n "$system" ]; then
@@ -200,10 +207,188 @@ trust_nss_db() {
     echo "Checked NSS trust in $db for ${digest:-$DEV_ROOT_PREFIX}"
 }
 
+# ./moq on macOS and Linux, moq.cmd on Windows.
+moq_trust_cmd() {
+    if moq_on_windows; then
+        printf '%s\n' 'moq.cmd'
+    else
+        printf '%s\n' './moq'
+    fi
+}
+
+# The per-user directory that holds cert/dev-ca. On Windows that is %USERPROFILE%\.mr-moqui: Git Bash's HOME is
+# /c/Users/... and is not the path moqui.exe reads. A Windows path in MOQUI_SHARED_RUNTIME is converted for this shell.
+dev_ca_shared_dir() {
+    local shared=${MOQUI_SHARED_RUNTIME:-} base
+    if [ -z "$shared" ]; then
+        if moq_on_windows; then
+            base=${USERPROFILE:-$HOME}
+            if command -v cygpath >/dev/null 2>&1; then
+                base=$(cygpath -u "$base")
+            fi
+            shared=$base/.mr-moqui
+        else
+            shared=$HOME/.mr-moqui
+        fi
+    elif moq_on_windows && command -v cygpath >/dev/null 2>&1; then
+        case $shared in
+            [A-Za-z]:* | \\\\*) shared=$(cygpath -u "$shared") ;;
+        esac
+    fi
+    printf '%s\n' "$shared"
+}
+
+# moqui dev-cert --shared. On Windows the child gets Windows paths (apply_win_env covers MOQUI_RUNTIME).
+issue_shared_dev_cert() {
+    local bin=$1 shared=$2
+    if moq_on_windows; then
+        (
+            apply_win_env
+            MOQUI_SHARED_RUNTIME=$(win_path "$shared")
+            export MOQUI_SHARED_RUNTIME
+            "$bin" dev-cert --shared
+        )
+    else
+        MOQUI_RUNTIME="$RUNTIME_DIR" "$bin" dev-cert --shared
+    fi
+}
+
+upper() {
+    printf '%s\n' "$1" | tr '[:lower:]' '[:upper:]'
+}
+
+# Windows certutil.exe, never an NSS certutil earlier on PATH. MOQ_WIN_CERTUTIL is the regression test's stand-in.
+win_certutil_bin() {
+    local sys
+    if [ -n "${MOQ_WIN_CERTUTIL:-}" ]; then
+        printf '%s\n' "$MOQ_WIN_CERTUTIL"
+        return 0
+    fi
+    sys=${SYSTEMROOT:-${WINDIR:-}}
+    [ -n "$sys" ] || die 'SYSTEMROOT is unset; cannot find certutil.exe'
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -u "$sys/System32/certutil.exe"
+    else
+        printf '%s\n' "$sys/System32/certutil.exe"
+    fi
+}
+
+win_is_elevated() {
+    net.exe session >/dev/null 2>&1
+}
+
+# "sha256 sha1" for each development root in the store, hashes without spaces. A missing name is an empty list.
+win_store_dev_roots() {
+    local bin=$1 scope=$2 out
+    if [ -n "$scope" ]; then
+        out=$("$bin" "$scope" -store Root "$DEV_ROOT_PREFIX" 2>/dev/null) || true
+    else
+        out=$("$bin" -store Root "$DEV_ROOT_PREFIX" 2>/dev/null) || true
+    fi
+    printf '%s\n' "$out" | awk '
+        function emit() {
+            if (sha1 != "" && sha256 != "") print sha256, sha1
+        }
+        { sub(/\r$/, "") }
+        /^================/ { emit(); sha1 = ""; sha256 = ""; next }
+        /^Cert Hash\(sha1\):/ {
+            sha1 = $0
+            sub(/^Cert Hash\(sha1\):[ \t]*/, "", sha1)
+            gsub(/[ \t]/, "", sha1)
+            next
+        }
+        /^Cert Hash\(sha256\):/ {
+            sha256 = $0
+            sub(/^Cert Hash\(sha256\):[ \t]*/, "", sha256)
+            gsub(/[ \t]/, "", sha256)
+            next
+        }
+        END { emit() }
+    '
+}
+
+# Already present is success: certutil says so and may still exit non-zero.
+win_certutil_add() {
+    local bin=$1 scope=$2 file=$3 out status=0 winfile=$3
+    if command -v cygpath >/dev/null 2>&1; then
+        winfile=$(cygpath -w "$file")
+    fi
+    if [ -n "$scope" ]; then
+        out=$("$bin" "$scope" -addstore Root "$winfile" 2>&1) || status=$?
+    else
+        out=$("$bin" -addstore Root "$winfile" 2>&1) || status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+        [ -z "$out" ] || printf '%s\n' "$out"
+        return 0
+    fi
+    case $out in
+        *[Aa]lready\ in\ *)
+            [ -z "$out" ] || printf '%s\n' "$out"
+            return 0
+            ;;
+    esac
+    printf '%s\n' "$out" >&2
+    return "$status"
+}
+
+win_certutil_del() {
+    local bin=$1 scope=$2 thumb=$3
+    if [ -n "$scope" ]; then
+        "$bin" "$scope" -delstore Root "$thumb"
+    else
+        "$bin" -delstore Root "$thumb"
+    fi
+}
+
+# The current-user root store, or with --system the local-machine store (an elevated shell). $digest, $remove,
+# $system and $root are the caller's.
+trust_windows() {
+    local bin scope sha256 sha1 present=0 store
+    bin=$(win_certutil_bin)
+    [ -n "$bin" ] && [ -f "$bin" ] || die "no certutil at ${bin:-certutil.exe}"
+    if [ -n "$system" ] && ! win_is_elevated; then
+        if [ -n "$remove" ]; then
+            die "system trust needs an elevated shell: open PowerShell as Administrator and run $(moq_trust_cmd) trust-dev-cert --system --untrust"
+        fi
+        die "system trust needs an elevated shell: open PowerShell as Administrator and run $(moq_trust_cmd) trust-dev-cert --system"
+    fi
+    scope=
+    store='LocalMachine\Root'
+    if [ -z "$system" ]; then
+        scope=-user
+        store='CurrentUser\Root'
+    fi
+    if [ -z "$remove" ]; then
+        # Default IFS splits the "sha256 sha1" line. An empty IFS would leave sha1 empty.
+        while read -r sha256 sha1; do
+            [ -n "$sha1" ] || continue
+            if [ "$(upper "$sha256")" = "$(upper "$digest")" ]; then
+                present=1
+            else
+                win_certutil_del "$bin" "$scope" "$sha1" || return 1
+            fi
+        done < <(win_store_dev_roots "$bin" "$scope")
+        if [ "$present" -eq 0 ]; then
+            win_certutil_add "$bin" "$scope" "$root" || return 1
+        fi
+    else
+        while read -r sha256 sha1; do
+            [ -n "$sha1" ] || continue
+            if [ -z "$digest" ] || [ "$(upper "$sha256")" = "$(upper "$digest")" ]; then
+                win_certutil_del "$bin" "$scope" "$sha1" || return 1
+            fi
+        done < <(win_store_dev_roots "$bin" "$scope")
+    fi
+    echo "Checked $store for ${digest:-$DEV_ROOT_PREFIX}"
+}
+
 help_trust_dev_cert() {
     echo 'moq trust-dev-cert [--system] [--untrust]
-Trust the shared localhost dev CA for the current user (Chromium, Chrome and Firefox NSS stores, including their
-snap and Flatpak builds, and the macOS login keychain). --system selects system trust. A root an earlier
-moqui dev-cert --rotate replaced is removed. Use --untrust to remove the root from the selected stores; with no
-shared dev CA left, it removes every root named "MR Moqui development root".'
+Trust the shared localhost dev CA for the current user: the macOS login keychain, the Windows current-user root
+store, and on Linux the Chromium, Chrome and Firefox NSS stores, including their snap and Flatpak builds.
+--system selects system trust (the macOS System keychain, the Windows local-machine root store, or the Linux
+system CA store). Firefox on macOS and Windows keeps its own store. A root an earlier moqui dev-cert --rotate
+replaced is removed. Use --untrust to remove the root from the selected stores; with no shared dev CA left, it
+removes every root named "MR Moqui development root". Windows asks before it adds a root certificate.'
 }

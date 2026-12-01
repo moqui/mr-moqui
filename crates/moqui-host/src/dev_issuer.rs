@@ -261,10 +261,10 @@ fn issue(dir: &Path, source: &Path, establish: bool, at: SystemTime) -> io::Resu
     let now = at.duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_secs();
     let end = until(&issuer_cert)?.min(until(&root)?);
     if end <= now + 30 * DAY {
-        return Err(io::Error::other(
-            "the dev issuer expires within 30 days: run moqui dev-cert --rotate, then ./moq trust-dev-cert to trust \
-             the new root",
-        ));
+        return Err(io::Error::other(format!(
+            "the dev issuer expires within 30 days: run moqui dev-cert --rotate, then {} to trust the new root",
+            crate::TRUST_DEV_CERT
+        )));
     }
     let marker = local.join("managed-leaves");
     let known = read_optional(&marker)?.unwrap_or_default();
