@@ -1251,6 +1251,21 @@ mod entries {
         .resolve::<LogErrorAndDefault>();
     }
 
+    /// `Native.siteSignInDone(site, cookie)`: the sign-in screen closed; the cookie, or "" when the user left it.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_siteSignInDone<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        site: JString<'caller>,
+        cookie: JString<'caller>,
+    ) {
+        env.with_env(|env| -> Result<(), jni::errors::Error> {
+            crate::signin::finish(&site.try_to_string(env)?, &cookie.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>();
+    }
+
     /// `Native.hasAccount(dataDir)`.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_hasAccount<'caller>(

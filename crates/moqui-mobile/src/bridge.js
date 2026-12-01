@@ -409,6 +409,9 @@
             // the orientation of the next fullscreen: "portrait", "landscape" (the default) or "auto" (the orientation
             // before). Ask it, and wait for it, before requestFullscreen; it holds until the fullscreen ends.
             fullscreenOrientation: (orientation) => ask("fullscreen_orientation", { orientation: String(orientation || "") }),
+            // a sign-in to a known web site in the app's own screen (src/signin.rs): {cookie} (the site's session
+            // cookie) once the user signed in, null when they closed the screen
+            siteSignIn: (site) => ask("site_sign_in", { site: String(site || "") }),
             // a request to the web through the app (src/web.rs): https to the hosts the account's server publishes,
             // no cookies, no CORS; {status, headers: [[name, value]], body (text), bodyBase64 (not text), url}. For a
             // page that relays a sandboxed script's requests.

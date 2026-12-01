@@ -166,6 +166,18 @@ object Native {
         }
     }
 
+    @JvmStatic external fun siteSignInDone(site: String, cookie: String)
+
+    /** The sign-in screen of a site closed ([SiteSignIn]): the page that asked hears the cookie, or none (""). */
+    fun siteSignInDoneSafe(site: String, cookie: String) {
+        if (ready != true) return
+        try {
+            siteSignInDone(site, cookie)
+        } catch (err: Throwable) {
+            Log.w(TAG, "The page was not told of the $site sign-in", err)
+        }
+    }
+
     /** The accounts signed in here. */
     fun accounts(context: Context): List<String> {
         if (!ensure(context)) return emptyList()

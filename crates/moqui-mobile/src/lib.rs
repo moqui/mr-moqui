@@ -47,6 +47,8 @@ mod native;
 mod push;
 mod scheme;
 mod screen;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod signin;
 mod web;
 
 use std::borrow::Cow;
@@ -169,7 +171,8 @@ pub fn run() {
             commands::web_request,
             commands::media_session,
             commands::fullscreen_orientation,
-            commands::opened_links
+            commands::opened_links,
+            commands::site_sign_in
         ])
         .setup(move |app| {
             let embedded = files.take().ok_or("the app was set up twice")?;
