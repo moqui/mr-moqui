@@ -10159,6 +10159,11 @@
         "            <m-avatar :name=\"userFullName || username\" :user-id=\"userId\" size=\"28px\"></m-avatar>\n" +
         "            <q-tooltip>{{userFullName || labels.account}}</q-tooltip>\n" +
         "            <q-menu><q-list style=\"min-width:240px;\">\n" +
+        // the name, here only without the status menu, which shows it in its first row
+        "                <q-item v-if=\"!chatStatus && (userFullName || username)\"><q-item-section>\n" +
+        "                    <q-item-label class=\"text-weight-medium\">{{userFullName || username}}</q-item-label><q-item-label v-if=\"userFullName\" caption>{{username}}</q-item-label>\n" +
+        "                </q-item-section></q-item>\n" +
+        "                <q-separator v-if=\"!chatStatus && (userFullName || username)\"></q-separator>\n" +
         // the status: online, away, do not disturb, invisible, a status message (WebrootChat.js)
         "                <m-user-status-menu v-if=\"chatStatus\"></m-user-status-menu>\n" +
         "                <q-separator v-if=\"chatStatus\"></q-separator>\n" +

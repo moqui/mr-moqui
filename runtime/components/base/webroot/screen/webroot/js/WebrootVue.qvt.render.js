@@ -10052,7 +10052,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "ea01d5f4", make: function (Vue) {
+        "m-qapps-root": { hash: "e97a1d74", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -10741,7 +10741,7 @@
                                   default: _withCtx(() => [
                                     _createVNode(_component_q_list, { style: {"min-width":"240px"} }, {
                                       default: _withCtx(() => [
-                                        (_ctx.userFullName || _ctx.username)
+                                        (!_ctx.chatStatus && (_ctx.userFullName || _ctx.username))
                                           ? (_openBlock(), _createBlock(_component_q_item, { key: 0 }, {
                                               default: _withCtx(() => [
                                                 _createVNode(_component_q_item_section, null, {
@@ -10770,7 +10770,7 @@
                                               _: 1
                                             }))
                                           : _createCommentVNode("", true),
-                                        (_ctx.userFullName || _ctx.username)
+                                        (!_ctx.chatStatus && (_ctx.userFullName || _ctx.username))
                                           ? (_openBlock(), _createBlock(_component_q_separator, { key: 1 }))
                                           : _createCommentVNode("", true),
                                         (_ctx.chatStatus)
@@ -14512,19 +14512,21 @@
               }, 8, ["modelValue", "onUpdate:modelValue"]))
             }
         } },
-        "m-user-status-menu": { hash: "7fa47819", make: function (Vue) {
-            const { normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withModifiers: _withModifiers, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock } = Vue
+        "m-user-status-menu": { hash: "6a9538e2", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, withModifiers: _withModifiers, createElementVNode: _createElementVNode, renderList: _renderList, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
+              const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item_label = _resolveComponent("q-item-label")
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_separator = _resolveComponent("q-separator")
               const _component_q_icon = _resolveComponent("q-icon")
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", { class: "m-user-status" }, [
-                _createElementVNode("div", { class: "m-status-row row no-wrap items-center q-ma-md" }, [
+                _createElementVNode("div", { class: "m-status-row row no-wrap items-center" }, [
                   _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                     id: "m-status-current",
                     ref: "current",
@@ -14536,45 +14538,42 @@
                   }, {
                     default: _withCtx(() => [
                       _createVNode(_component_q_item_section, {
-                        side: "",
                         avatar: "",
-                        class: "m-status-avatar"
+                        class: "q-pr-sm"
                       }, {
                         default: _withCtx(() => [
-                          _createElementVNode("span", {
-                            class: _normalizeClass(["m-status-dot", 'm-presence-' + _ctx.currentDot])
-                          }, null, 2)
+                          _createVNode(_component_m_avatar, {
+                            name: _ctx.$root.userFullName || _ctx.$root.username,
+                            "user-id": _ctx.$root.userId,
+                            size: "32px"
+                          }, null, 8, ["name", "user-id"])
                         ]),
                         _: 1
                       }),
                       _createVNode(_component_q_item_section, null, {
                         default: _withCtx(() => [
-                          _createVNode(_component_q_item_label, null, {
+                          _createVNode(_component_q_item_label, { class: "text-weight-medium" }, {
                             default: _withCtx(() => [
-                              _createTextVNode(_toDisplayString(_ctx.currentLabel), 1)
+                              _createTextVNode(_toDisplayString(_ctx.$root.userFullName || _ctx.$root.username), 1)
                             ]),
                             _: 1
                           }),
-                          (_ctx.hasText)
-                            ? (_openBlock(), _createBlock(_component_q_item_label, {
-                                key: 0,
-                                caption: "",
-                                class: "m-status-text"
-                              }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.me.emoji ? _ctx.me.emoji + ' ' : '') + _toDisplayString(_ctx.me.statusText), 1)
-                                ]),
-                                _: 1
-                              }))
-                            : (_openBlock(), _createBlock(_component_q_item_label, {
-                                key: 1,
-                                caption: ""
-                              }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.labels.setStatus), 1)
-                                ]),
-                                _: 1
-                              }))
+                          _createVNode(_component_q_item_label, {
+                            caption: "",
+                            class: "m-status-text"
+                          }, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.currentLabel) + " · ", 1),
+                              (_ctx.hasText)
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                    _createTextVNode(_toDisplayString(_ctx.me.emoji ? _ctx.me.emoji + ' ' : '') + _toDisplayString(_ctx.me.statusText), 1)
+                                  ], 64))
+                                : (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                                    _createTextVNode(_toDisplayString(_ctx.labels.setStatus), 1)
+                                  ], 64))
+                            ]),
+                            _: 1
+                          })
                         ]),
                         _: 1
                       })
@@ -14590,7 +14589,7 @@
                         round: "",
                         dense: "",
                         icon: "sym_o_close",
-                        class: "q-mr-xs",
+                        class: "q-mr-sm",
                         "data-status": "clear",
                         "aria-label": _ctx.labels.clearStatus,
                         title: _ctx.labels.clearStatus,
@@ -14598,6 +14597,7 @@
                       }, null, 8, ["aria-label", "title", "onClick"]))
                     : _createCommentVNode("", true)
                 ]),
+                _createVNode(_component_q_separator),
                 (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.options, (option) => {
                   return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                     key: option.value,

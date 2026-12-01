@@ -102,17 +102,19 @@ object MediaPlayback {
     private var pausedForCall = false
 
     /** This app's calls changed ([CallManager]): [busy] while one is joined. */
-    fun callsChanged(busy: Boolean) = main.post {
-        if (busy == inCall) return@post
-        inCall = busy
-        if (busy) {
-            if (active && state.playing) {
-                pausedForCall = true
-                tellPage("pause")
+    fun callsChanged(busy: Boolean) {
+        main.post {
+            if (busy == inCall) return@post
+            inCall = busy
+            if (busy) {
+                if (active && state.playing) {
+                    pausedForCall = true
+                    tellPage("pause")
+                }
+            } else if (pausedForCall) {
+                pausedForCall = false
+                if (active && !state.playing) tellPage("play")
             }
-        } else if (pausedForCall) {
-            pausedForCall = false
-            if (active && !state.playing) tellPage("play")
         }
     }
 

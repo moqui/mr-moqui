@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <!-- this service's hits over seven days, from Monitor › Artifacts' dashboard (report/monitor-artifacts.json) -->
         <section name="ActivitySection" condition="monitorMetrics"><widgets>
-            <link url="//apps/system/Monitor/Artifacts" text="Performance in Monitor" icon="sym_o_deployed_code" link-type="anchor"
+            <link url="//apps/system/Monitor/Artifacts" text="Performance in Monitor" icon="sym_o_brick" link-type="anchor"
                     parameter-map="{'var-artifactType': 'AT_SERVICE', 'var-artifactName': sd.serviceName, from: 'now-7d', thru: 'now'}"/>
             <report-embed id="ServiceActivityEmbed" definition-id="monitor-artifacts" panel-id="activity" from="now-7d"
                     variables="{artifactType: 'AT_SERVICE', artifactName: sd.serviceName}"/>

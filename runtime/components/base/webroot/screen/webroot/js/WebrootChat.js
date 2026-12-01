@@ -2775,8 +2775,9 @@
     const labelsOf = (vm) => Object.assign({}, localizeTree(chat.labels), vm.$root && vm.$root.labels);
     const components = moqui.qvtComponents = moqui.qvtComponents || {};
 
-    // The status part of the account menu: a row that opens the status dialog (the current status, and its message or "Set a
-    // status message"), a clear button beside it while there is a message, then the four statuses with a check on the current one.
+    // The status part of the account menu: a row with the user's avatar and name that opens the status dialog (under the name the
+    // current status, and its message or "Set a status message"), a clear button beside it while there is a message, then the four
+    // statuses with a check on the current one.
     components["m-user-status-menu"] = {
         name: "mUserStatusMenu",
         computed: {
@@ -2784,7 +2785,6 @@
             me() { return chat.state.me || {}; },
             current() { return this.me.status || "online"; },
             hasText() { return !!(this.me.statusText || this.me.emoji); },
-            currentDot() { return chat.myPresence() || "offline"; },
             currentLabel() { return this.labels["status" + this.current.charAt(0).toUpperCase() + this.current.slice(1)] || this.current; },
             options() {
                 return STATUSES.map((status) => ({ value: status, dot: DOT[status], label: this.labels["status" + status.charAt(0).toUpperCase() + status.slice(1)] }));
@@ -2802,21 +2802,19 @@
         },
         template:
             '<div class="m-user-status">' +
-                '<div class="row no-wrap items-center justify-between">' +
-                    '<q-item id="m-status-current" ref="current" class="col-grow" clickable v-close-popup data-status="message" :title="labels.setStatus" @click="openDialog">' +
+                '<div class="m-status-row row no-wrap items-center">' +
+                    '<q-item id="m-status-current" ref="current" class="col" clickable v-close-popup data-status="message" :title="labels.setStatus" @click="openDialog">' +
                         '<q-item-section avatar class="q-pr-sm">' +
                             '<m-avatar :name="$root.userFullName || $root.username" :user-id="$root.userId" size="32px"></m-avatar>' +
                         '</q-item-section>' +
                         '<q-item-section>' +
                             '<q-item-label class="text-weight-medium">{{$root.userFullName || $root.username}}</q-item-label>' +
-                            '<q-item-label v-if="me.statusText || me.emoji" caption>{{me.emoji ? me.emoji + " " : ""}}{{me.statusText}}</q-item-label>' +
-                            '<q-item-label v-else caption>{{labels.setStatus}}</q-item-label>' +
+                            // the status in words, then its message or the prompt to set one
+                            '<q-item-label caption class="m-status-text">{{currentLabel}} · <template v-if="hasText">{{me.emoji ? me.emoji + \' \' : \'\'}}{{me.statusText}}</template><template v-else>{{labels.setStatus}}</template></q-item-label>' +
                         '</q-item-section>' +
                     '</q-item>' +
                     // beside the row, not in it: a button in the row's button would not be a button of its own to a screen reader
-                    '<div v-if="hasText" class="col-auto q-pr-sm">' +
-                        '<q-btn flat round dense icon="sym_o_close" data-status="clear" :aria-label="labels.clearStatus" :title="labels.clearStatus" @click.stop="clearText"/>' +
-                    '</div>' +
+                    '<q-btn v-if="hasText" flat round dense icon="sym_o_close" class="q-mr-sm" data-status="clear" :aria-label="labels.clearStatus" :title="labels.clearStatus" @click.stop="clearText"/>' +
                 '</div>' +
                 '<q-separator></q-separator>' +
                 '<q-item v-for="option in options" :key="option.value" dense clickable v-close-popup :active="current === option.value" :aria-current="current === option.value ? \'true\' : null" :data-status="option.value" @click="choose(option.value)">' +

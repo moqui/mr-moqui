@@ -1015,12 +1015,13 @@ fn the_account_status_and_the_presence_dots_work_in_chromium() {
     );
     assert_clean(&mut browser, "presence");
 
-    // the account menu: the status message row with the status in words, the statuses with a check on the current one, then
-    // do not disturb
+    // the account menu: the status message row with the user's name and the status in words, the statuses with a check on
+    // the current one, then do not disturb
     browser.click("the account menu", "document.getElementById('m-account')");
     browser.wait_for(
         "the status in the account menu",
-        "!!document.getElementById('m-status-current') && document.getElementById('m-status-current').innerText.indexOf('Online') >= 0 \
+        "!!document.getElementById('m-status-current') && document.getElementById('m-status-current').innerText.indexOf('John Doe') >= 0 \
+         && document.getElementById('m-status-current').innerText.indexOf('Online') >= 0 \
          && document.getElementById('m-status-current').innerText.indexOf('Set a status message') >= 0 \
          && !!document.querySelector('.m-user-status [data-status=online] .q-item__section--side .q-icon')",
         WAIT,

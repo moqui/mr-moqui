@@ -243,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 entry(services, 'StatusFlows', L('Status flows')), entry(services, 'ArtifactStats'), entry(services, 'RestApi'),
                 entry(services, 'RestApi', L('Entity master API'), 'sym_o_data_object', {api: 'entity'}),
-                {group: services, url: '//apps/system/Monitor/Artifacts', title: L('Artifact performance'), icon: 'sym_o_deployed_code',
+                {group: services, url: '//apps/system/Monitor/Artifacts', title: L('Artifact performance'), icon: 'sym_o_brick',
                     parameters: {'var-artifactType': 'AT_SERVICE'}},
 
                 entry(load, 'Load/Scripts', '', 'sym_o_description'), entry(load, 'Load/Runs', '', 'sym_o_play_circle'),
