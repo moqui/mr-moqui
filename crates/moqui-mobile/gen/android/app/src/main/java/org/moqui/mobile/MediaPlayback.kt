@@ -93,8 +93,32 @@ object MediaPlayback {
         main.post { apply(app, action, given) }
     }
 
+    // ---- This app's calls pause the media, and their end plays it again. Calls of the phone or of other apps need
+    // nothing here: the WebView holds the audio focus of its media, and gives it up and takes it back by itself.
+
+    /** This app has a call. */
+    private var inCall = false
+    /** The media was playing when this app's call paused it: it plays again when the call is over. */
+    private var pausedForCall = false
+
+    /** This app's calls changed ([CallManager]): [busy] while one is joined. */
+    fun callsChanged(busy: Boolean) = main.post {
+        if (busy == inCall) return@post
+        inCall = busy
+        if (busy) {
+            if (active && state.playing) {
+                pausedForCall = true
+                tellPage("pause")
+            }
+        } else if (pausedForCall) {
+            pausedForCall = false
+            if (active && !state.playing) tellPage("play")
+        }
+    }
+
     private fun apply(app: Context, action: String, given: JSONObject) {
         if (action == "stop") {
+            pausedForCall = false
             if (state.video) { state.video = false; CallManager.appActivity()?.updatePip() }
             if (active) {
                 if (service?.foreground == true) app.stopService(Intent(app, MediaPlaybackService::class.java))
@@ -111,7 +135,10 @@ object MediaPlayback {
         }
         if (given.has("title")) s.title = given.optString("title")
         if (given.has("artist")) s.artist = given.optString("artist")
+        val wasPlaying = s.playing
         if (given.has("playing")) s.playing = given.optBoolean("playing")
+        // played again by the user during the call: the call's end must not touch it
+        if (s.playing && !wasPlaying) pausedForCall = false
         if (given.has("position")) { s.position = (given.optDouble("position") * 1000).toLong(); s.at = SystemClock.elapsedRealtime() }
         if (given.has("duration")) s.duration = (given.optDouble("duration") * 1000).toLong()
         if (given.has("rate")) s.rate = given.optDouble("rate", 1.0).toFloat()
