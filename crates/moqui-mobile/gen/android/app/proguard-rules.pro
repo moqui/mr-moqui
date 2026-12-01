@@ -77,6 +77,10 @@
 }
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }
+# The sign-in to a known web site, called only through JNI (src/android.rs site_sign_in, SiteSignIn.kt).
+-keep class org.moqui.mobile.SiteSignIn {
+    public static void start(android.content.Context, java.lang.String);
+}
 
 # WorkManager (FlushWorker.kt): Room makes WorkManager's database by reflection on its no-argument constructor, which
 # room-runtime 2.6's own rule (-keep class * extends RoomDatabase) does not keep under R8's full mode: without this, a
