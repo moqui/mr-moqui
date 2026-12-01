@@ -325,7 +325,7 @@ ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "3a593862f7b9005ad
 rust_xlsxwriter = { version = "0.105", default-features = false }
 # read#Spreadsheet: xlsx, xlsm, xlsb, xls, and ods. Defaults are empty; chrono (dates) stays off, dates are read as
 # Excel serial numbers. Shares zip with ironcalc.
-calamine = { version = "0.38", default-features = false }
+calamine = { version = "0.39", default-features = false }
 # Zip data files for the entity data loader and writer. The zip and deflate (flate2 on zlib-rs) that calamine and
 # rust_xlsxwriter already build; zip64 is part of the crate.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }

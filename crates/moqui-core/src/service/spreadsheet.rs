@@ -331,7 +331,8 @@ fn bounded_range<'a>(
         }
         cells.push(Cell::new((row, column), Data::from(cell.get_value().clone())));
     }
-    Ok(Range::from_sparse(cells))
+    // calamine's own limit (MAX_CELLS) is well above ours, which the loop has already held to
+    Range::from_sparse(cells).map_err(|err| LibError::new(format!("Sheet {name}: {err}")))
 }
 
 fn sheet_rows(range: &Range<Data>, header_row: bool, max_rows: Option<usize>) -> (Vec<String>, Vec<Vec<Value>>) {
