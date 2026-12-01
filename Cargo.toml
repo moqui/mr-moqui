@@ -147,7 +147,7 @@ example = { path = "runtime/components/dev/example" }
 moqui-tui = { path = "crates/moqui-tui", default-features = false }
 # Exact pin. default-features off so `async` (tokio) and `config` stay out.
 # moqui-tui turns on `markdown` only. Rust 1.95. Not a dependency of `moqui`.
-revue = { version = "=3.15.0", default-features = false }
+revue = { version = "=3.17.0", default-features = false }
 
 # --- moqui-lib ---
 # QR Model 2 and Data Matrix ECC 200, emitted as inline SVG by the print helpers.
