@@ -539,6 +539,9 @@ task_update_app_locks() {
         seed_app_lock "$dir"
         while read -r name old new; do
             [ -n "$name" ] || continue
+            # an earlier --precise in this lock may have moved it already (cc takes find-msvc-tools with it)
+            lock_packages "$ROOT/$dir/Cargo.lock" | awk -v n="$name" -v v="$old" '$1 == n && $2 == v { f = 1 } END { exit !f }' \
+                || continue
             info "$dir: $name $old -> $new" >&2
             run_cmd cargo update --manifest-path "$ROOT/$dir/Cargo.toml" -p "$name@$old" --precise "$new" \
                 || die "could not update $name in $dir/Cargo.lock"
