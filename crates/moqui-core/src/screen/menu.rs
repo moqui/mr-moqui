@@ -366,6 +366,9 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("renderModes".into(), render_modes(&cur_screen.render_modes));
         entry.insert("image".into(), image);
         entry.insert("imageType".into(), image_type);
+        if let Some(group) = &cur_screen.default_menu_group {
+            entry.insert("group".into(), text(group));
+        }
         insert_density(&mut entry, &cur_screen);
         out.push(Value::Map(entry));
     }
@@ -413,6 +416,7 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     entry.insert("pathWithParams".into(), text(&current_path));
     entry.insert("image".into(), image);
     entry.insert("imageType".into(), image_type);
+    entry.insert("group".into(), text(&last_ssi.unwrap().menu_group));
     entry.insert("extraPathList".into(), Value::List(extra_encoded));
     entry.insert(
         "screenDocList".into(),
@@ -448,15 +452,9 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             item.insert("name".into(), text(&id));
             item.insert("title".into(), find.get("description").cloned().unwrap_or(Value::Null));
             item.insert("image".into(), entry.get("image").cloned().unwrap_or(Value::Null));
-            item.insert(
-                "imageType".into(),
-                entry.get("imageType").cloned().unwrap_or(Value::Null),
-            );
+            item.insert("imageType".into(), entry.get("imageType").cloned().unwrap_or(Value::Null));
             item.insert("path".into(), text(&last_path));
-            item.insert(
-                "pathWithParams".into(),
-                text(&format!("{last_path}?formListFindId={id}")),
-            );
+            item.insert("pathWithParams".into(), text(&format!("{last_path}?formListFindId={id}")));
             if active.as_deref() == Some(id.as_str()) {
                 item.insert("active".into(), Value::Bool(true));
             }
