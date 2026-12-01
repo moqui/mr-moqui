@@ -2802,18 +2802,23 @@
         },
         template:
             '<div class="m-user-status">' +
-                '<div class="m-status-row row no-wrap items-center q-ma-md">' +
-                    '<q-item id="m-status-current" ref="current" class="col" clickable v-close-popup data-status="message" :title="labels.setStatus" @click="openDialog">' +
-                        '<q-item-section side avatar class="m-status-avatar"><span class="m-status-dot" :class="\'m-presence-\' + currentDot"></span></q-item-section>' +
+                '<div class="row no-wrap items-center justify-between">' +
+                    '<q-item id="m-status-current" ref="current" class="col-grow" clickable v-close-popup data-status="message" :title="labels.setStatus" @click="openDialog">' +
+                        '<q-item-section avatar class="q-pr-sm">' +
+                            '<m-avatar :name="$root.userFullName || $root.username" :user-id="$root.userId" size="32px"></m-avatar>' +
+                        '</q-item-section>' +
                         '<q-item-section>' +
-                            '<q-item-label>{{currentLabel}}</q-item-label>' +
-                            '<q-item-label v-if="hasText" caption class="m-status-text">{{me.emoji ? me.emoji + \' \' : \'\'}}{{me.statusText}}</q-item-label>' +
+                            '<q-item-label class="text-weight-medium">{{$root.userFullName || $root.username}}</q-item-label>' +
+                            '<q-item-label v-if="me.statusText || me.emoji" caption>{{me.emoji ? me.emoji + " " : ""}}{{me.statusText}}</q-item-label>' +
                             '<q-item-label v-else caption>{{labels.setStatus}}</q-item-label>' +
                         '</q-item-section>' +
                     '</q-item>' +
                     // beside the row, not in it: a button in the row's button would not be a button of its own to a screen reader
-                    '<q-btn v-if="hasText" flat round dense icon="sym_o_close" class="q-mr-xs" data-status="clear" :aria-label="labels.clearStatus" :title="labels.clearStatus" @click.stop="clearText"/>' +
+                    '<div v-if="hasText" class="col-auto q-pr-sm">' +
+                        '<q-btn flat round dense icon="sym_o_close" data-status="clear" :aria-label="labels.clearStatus" :title="labels.clearStatus" @click.stop="clearText"/>' +
+                    '</div>' +
                 '</div>' +
+                '<q-separator></q-separator>' +
                 '<q-item v-for="option in options" :key="option.value" dense clickable v-close-popup :active="current === option.value" :aria-current="current === option.value ? \'true\' : null" :data-status="option.value" @click="choose(option.value)">' +
                     '<q-item-section avatar class="m-status-avatar"><span class="m-status-dot" :class="\'m-presence-\' + option.dot"></span></q-item-section>' +
                     '<q-item-section>{{option.label}}</q-item-section>' +
