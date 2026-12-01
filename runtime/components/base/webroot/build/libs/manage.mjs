@@ -27,6 +27,29 @@ const BUNDLED_COPIES = !webroot ? [] : [
     .map(pkg => ({ lib: 'rrweb', file: 'rrweb/rrweb.umd.min.js', pkg, pattern: null })),
 ];
 
+// A pin's releases in the registry: the newest one ^pin admits and the newest overall, each as of the cooldown cutoff,
+// and the newest of all.
+const stable = v => /^\d+\.\d+\.\d+$/.test(v);
+const parts = v => v.split('.').map(Number);
+const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+const newest = list => list.reduce((best, v) => (!best || newer(v, best) ? v : best), null);
+async function releases(pkg, pin) {
+  const response = await fetch('https://registry.npmjs.org/' + pkg.replace('/', '%2F'));
+  if (!response.ok) throw new Error('Registry returned ' + response.status + ' for ' + pkg);
+  const { time } = await response.json();
+  const all = Object.keys(time).filter(stable);
+  const cooled = all.filter(v => time[v] <= cutoff);
+  // What ^pin admits: the same major, or for 0.x the same minor (0.0.x: the same patch).
+  const p = parts(pin);
+  const lead = p[0] ? 1 : p[1] ? 2 : 3;
+  const caret = list => list.filter(v => parts(v).slice(0, lead).every((n, i) => n === p[i]));
+  return { inMajor: newest(caret(cooled)), latest: newest(cooled), newest: newest(all) };
+}
+// fn on each [package, pin], eight registry requests at a time.
+async function eachPin(pins, fn) {
+  for (let i = 0; i < pins.length; i += 8) await Promise.all(pins.slice(i, i + 8).map(fn));
+}
+
 function npm(argv, cwd, capture = false) {
   return execFileSync(npmCommand[0], [...npmCommand.slice(1), ...argv], { cwd, encoding: 'utf8', stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit' });
 }
@@ -63,28 +86,13 @@ if (task === 'audit') {
   if (args.length) throw new Error('outdated-js takes no arguments');
   // npm outdated reads an installed tree, which the source directories do not have. Compare each exact pin with the
   // registry instead: the newest release ^pin admits and the newest overall, each also as of the cooldown cutoff.
-  const stable = v => /^\d+\.\d+\.\d+$/.test(v);
-  const parts = v => v.split('.').map(Number);
-  const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
-  const newest = list => list.reduce((best, v) => (!best || newer(v, best) ? v : best), null);
   const rows = [];
   for (const project of projects) {
     const pins = Object.entries(read(join(build, project, 'package.json')).dependencies);
-    for (let i = 0; i < pins.length; i += 8) {
-      await Promise.all(pins.slice(i, i + 8).map(async ([pkg, pin]) => {
-        const response = await fetch('https://registry.npmjs.org/' + pkg.replace('/', '%2F'));
-        if (!response.ok) throw new Error('Registry returned ' + response.status + ' for ' + pkg);
-        const { time } = await response.json();
-        const all = Object.keys(time).filter(stable);
-        const cooled = all.filter(v => time[v] <= cutoff);
-        // What ^pin admits: the same major, or for 0.x the same minor (0.0.x: the same patch).
-        const p = parts(pin);
-        const lead = p[0] ? 1 : p[1] ? 2 : 3;
-        const caret = list => list.filter(v => parts(v).slice(0, lead).every((n, i) => n === p[i]));
-        const row = { project, pkg, pin, inMajor: newest(caret(cooled)), latest: newest(cooled), newest: newest(all) };
-        if ([row.inMajor, row.latest, row.newest].some(v => v && newer(v, pin))) rows.push(row);
-      }));
-    }
+    await eachPin(pins, async ([pkg, pin]) => {
+      const row = { project, pkg, pin, ...await releases(pkg, pin) };
+      if ([row.inMajor, row.latest, row.newest].some(v => v && newer(v, pin))) rows.push(row);
+    });
   }
   if (!rows.length) console.log('Every pin is the newest release.');
   else {
@@ -115,8 +123,15 @@ if (task === 'audit') {
       if (!all && !Object.hasOwn(pins, name)) continue;
       found = true;
       // --all takes what ^pin admits: the same major, or the same minor of a 0.x. Anything past that is its own reviewed
-      // update-js <package> <version>.
-      const updates = all ? Object.entries(pins).map(([pkg, pin]) => pkg + '@^' + pin) : [name + '@' + args[1]];
+      // update-js <package> <version>. Each is named at its exact version (outdated-js's "Compatible, cooled"): with
+      // ranges npm keeps the locked tree's exact peers (Tiptap's core and pm) and refuses the set as conflicting.
+      const updates = [];
+      // A pin newer than every cooled release (a --security update) stays.
+      if (all) await eachPin(Object.entries(pins), async ([pkg, pin]) => {
+        const { inMajor } = await releases(pkg, pin);
+        updates.push(pkg + '@' + (inMajor && newer(inMajor, pin) ? inMajor : pin));
+      });
+      else updates.push(name + '@' + args[1]);
       npm(['install', '--package-lock-only', '--save-exact', '--ignore-scripts', '--no-audit', '--no-fund',
         ...(security ? [] : ['--before=' + cutoff]), ...updates], cwd);
     }

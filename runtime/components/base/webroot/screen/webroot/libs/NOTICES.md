@@ -33,7 +33,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- perfect-freehand 1.2.2: LICENSE ---
+--- perfect-freehand 1.2.3: LICENSE ---
 MIT License
 
 Copyright (c) 2021 Stephen Ruiz Ltd
@@ -110,9 +110,9 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 SIL Open Font License 1.1 (the fonts): the full text is in licenses/OFL-1.1.txt, from https://openfontlicense.org/documents/OFL.txt.
 ```
 
-## Tom Select 2.6.2
+## Tom Select 2.7.0
 
-License: Apache-2.0. Source: npm `tom-select@2.6.2`.
+License: Apache-2.0. Source: npm `tom-select@2.7.0`.
 
 ```text
 --- LICENSE ---
@@ -320,9 +320,9 @@ License: Apache-2.0. Source: npm `tom-select@2.6.2`.
    limitations under the License.
 ```
 
-## Tabulator 6.7.0
+## Tabulator 6.7.1
 
-License: MIT. Source: npm `tabulator-tables@6.7.0`.
+License: MIT. Source: npm `tabulator-tables@6.7.1`.
 
 ```text
 --- LICENSE ---
@@ -515,9 +515,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Vue 3.5.44
+## Vue 3.5.45
 
-License: MIT. Source: npm `vue@3.5.44`.
+License: MIT. Source: npm `vue@3.5.45`.
 
 ```text
 --- LICENSE ---
@@ -544,13 +544,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @vue/compiler-dom (Node build, bundled for QuickJS) 3.5.44
+## @vue/compiler-dom (Node build, bundled for QuickJS) 3.5.45
 
-License: MIT AND BSD-2-Clause. Source: npm `@vue/compiler-dom@3.5.44`.
+License: MIT AND BSD-2-Clause. Source: npm `@vue/compiler-dom@3.5.45`.
 Bundles @babel/parser (MIT), entities (BSD-2-Clause), estree-walker (MIT), @vue/* (MIT).
 
 ```text
---- @vue/compiler-dom 3.5.44: LICENSE ---
+--- @vue/compiler-dom 3.5.45: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2018-present, Yuxi (Evan) You
@@ -573,7 +573,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @vue/compiler-core 3.5.44: LICENSE ---
+--- @vue/compiler-core 3.5.45: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2018-present, Yuxi (Evan) You
@@ -596,7 +596,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @vue/shared 3.5.44: LICENSE ---
+--- @vue/shared 3.5.45: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2018-present, Yuxi (Evan) You
@@ -619,7 +619,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @babel/parser 7.29.9: LICENSE ---
+--- @babel/parser 7.29.14: LICENSE ---
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -640,7 +640,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @babel/types 7.29.8: LICENSE ---
+--- @babel/types 7.29.14: LICENSE ---
 MIT License
 
 Copyright (c) 2014-present Sebastian McKenzie and other contributors
@@ -664,7 +664,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
---- @babel/helper-string-parser 7.29.7: LICENSE ---
+--- @babel/helper-string-parser 7.29.14: LICENSE ---
 MIT License
 
 Copyright (c) 2014-present Sebastian McKenzie and other contributors
@@ -735,9 +735,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Quasar 2.35.1
+## Quasar 2.35.4
 
-License: MIT. Source: npm `quasar@2.35.1`.
+License: MIT. Source: npm `quasar@2.35.4`.
 
 ```text
 --- LICENSE ---
@@ -1386,9 +1386,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Chart.js 4.5.1
+## Chart.js 4.6.1
 
-License: MIT. Source: npm `chart.js@4.5.1`.
+License: MIT. Source: npm `chart.js@4.6.1`.
 
 ```text
 --- LICENSE.md ---
@@ -1488,9 +1488,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Marked 18.1.1
+## Marked 18.2.1
 
-License: MIT. Source: npm `marked@18.1.1`.
+License: MIT. Source: npm `marked@18.2.1`.
 
 ```text
 --- LICENSE ---
@@ -1540,9 +1540,9 @@ Redistribution and use in source and binary forms, with or without modification,
 This software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.
 ```
 
-## DOMPurify 3.4.17
+## DOMPurify 3.4.18
 
-License: MPL-2.0 OR Apache-2.0. Source: npm `dompurify@3.4.17`.
+License: MPL-2.0 OR Apache-2.0. Source: npm `dompurify@3.4.18`.
 Taken under Apache-2.0.
 
 ```text
@@ -2163,13 +2163,13 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Tiptap (with ProseMirror, bundled) 3.31.4
+## Tiptap (with ProseMirror, bundled) 3.34.0
 
-License: MIT. Source: npm `@tiptap/core@3.31.4`.
+License: MIT. Source: npm `@tiptap/core@3.34.0`.
 Bundles @tiptap/core, starter-kit (and the extensions it includes), extension-link, extension-image, extension-mention, extension-placeholder, extension-table, extension-table-row, extension-table-cell, extension-table-header, extension-collaboration, extension-collaboration-caret, extensions, suggestion and pm 3.31.4, the prosemirror-* packages, @tiptap/y-tiptap, lib0, @floating-ui/*, linkifyjs, orderedmap, rope-sequence and w3c-keyname: all MIT. yjs and y-protocols are the Yjs library's (libs/yjs), which the bundle reads from the global Yjs. Each license text is below once, with the packages it is the license of.
 
 ```text
---- @tiptap/core 3.31.4: LICENSE.md, @tiptap/extension-blockquote 3.31.4: LICENSE.md, @tiptap/extension-bold 3.31.4: LICENSE.md, @tiptap/extension-bullet-list 3.31.4: LICENSE.md, @tiptap/extension-code 3.31.4: LICENSE.md, @tiptap/extension-code-block 3.31.4: LICENSE.md, @tiptap/extension-collaboration 3.31.4: LICENSE.md, @tiptap/extension-collaboration-caret 3.31.4: LICENSE.md, @tiptap/extension-document 3.31.4: LICENSE.md, @tiptap/extension-dropcursor 3.31.4: LICENSE.md, @tiptap/extension-gapcursor 3.31.4: LICENSE.md, @tiptap/extension-hard-break 3.31.4: LICENSE.md, @tiptap/extension-heading 3.31.4: LICENSE.md, @tiptap/extension-horizontal-rule 3.31.4: LICENSE.md, @tiptap/extension-image 3.31.4: LICENSE.md, @tiptap/extension-italic 3.31.4: LICENSE.md, @tiptap/extension-link 3.31.4: LICENSE.md, @tiptap/extension-list 3.31.4: LICENSE.md, @tiptap/extension-list-item 3.31.4: LICENSE.md, @tiptap/extension-list-keymap 3.31.4: LICENSE.md, @tiptap/extension-mention 3.31.4: LICENSE.md, @tiptap/extension-ordered-list 3.31.4: LICENSE.md, @tiptap/extension-paragraph 3.31.4: LICENSE.md, @tiptap/extension-placeholder 3.31.4: LICENSE.md, @tiptap/extension-strike 3.31.4: LICENSE.md, @tiptap/extension-table 3.31.4: LICENSE.md, @tiptap/extension-table-cell 3.31.4: LICENSE.md, @tiptap/extension-table-header 3.31.4: LICENSE.md, @tiptap/extension-table-row 3.31.4: LICENSE.md, @tiptap/extension-text 3.31.4: LICENSE.md, @tiptap/extension-underline 3.31.4: LICENSE.md, @tiptap/extensions 3.31.4: LICENSE.md, @tiptap/pm 3.31.4: LICENSE, @tiptap/starter-kit 3.31.4: LICENSE.md, @tiptap/suggestion 3.31.4: LICENSE.md ---
+--- @tiptap/core 3.34.0: LICENSE.md, @tiptap/extension-blockquote 3.34.0: LICENSE.md, @tiptap/extension-bold 3.34.0: LICENSE.md, @tiptap/extension-bullet-list 3.34.0: LICENSE.md, @tiptap/extension-code 3.34.0: LICENSE.md, @tiptap/extension-code-block 3.34.0: LICENSE.md, @tiptap/extension-collaboration 3.34.0: LICENSE.md, @tiptap/extension-collaboration-caret 3.34.0: LICENSE.md, @tiptap/extension-document 3.34.0: LICENSE.md, @tiptap/extension-dropcursor 3.34.0: LICENSE.md, @tiptap/extension-gapcursor 3.34.0: LICENSE.md, @tiptap/extension-hard-break 3.34.0: LICENSE.md, @tiptap/extension-heading 3.34.0: LICENSE.md, @tiptap/extension-horizontal-rule 3.34.0: LICENSE.md, @tiptap/extension-image 3.34.0: LICENSE.md, @tiptap/extension-italic 3.34.0: LICENSE.md, @tiptap/extension-link 3.34.0: LICENSE.md, @tiptap/extension-list 3.34.0: LICENSE.md, @tiptap/extension-list-item 3.34.0: LICENSE.md, @tiptap/extension-list-keymap 3.34.0: LICENSE.md, @tiptap/extension-mention 3.34.0: LICENSE.md, @tiptap/extension-ordered-list 3.34.0: LICENSE.md, @tiptap/extension-paragraph 3.34.0: LICENSE.md, @tiptap/extension-placeholder 3.34.0: LICENSE.md, @tiptap/extension-strike 3.34.0: LICENSE.md, @tiptap/extension-table 3.34.0: LICENSE.md, @tiptap/extension-table-cell 3.34.0: LICENSE.md, @tiptap/extension-table-header 3.34.0: LICENSE.md, @tiptap/extension-table-row 3.34.0: LICENSE.md, @tiptap/extension-text 3.34.0: LICENSE.md, @tiptap/extension-underline 3.34.0: LICENSE.md, @tiptap/extensions 3.34.0: LICENSE.md, @tiptap/pm 3.34.0: LICENSE, @tiptap/starter-kit 3.34.0: LICENSE.md, @tiptap/suggestion 3.34.0: LICENSE.md ---
 MIT License
 
 Copyright (c) 2025, Tiptap GmbH
@@ -2192,7 +2192,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- @tiptap/y-tiptap 3.0.9: LICENSE ---
+--- @tiptap/y-tiptap 3.3.0: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2216,7 +2216,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- lib0 0.2.119: LICENSE ---
+--- lib0 0.2.120: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2261,7 +2261,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
---- linkifyjs 4.3.3: LICENSE ---
+--- linkifyjs 4.4.0: LICENSE ---
 Copyright (c) 2024 Nick Frasser
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2303,7 +2303,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- prosemirror-changeset 2.4.4: LICENSE ---
+--- prosemirror-changeset 2.4.6: LICENSE ---
 Copyright (C) 2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2324,7 +2324,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- prosemirror-commands 1.7.2: LICENSE, prosemirror-dropcursor 1.8.4: LICENSE, prosemirror-gapcursor 1.4.1: LICENSE, prosemirror-history 1.5.1: LICENSE, prosemirror-inputrules 1.5.1: LICENSE, prosemirror-keymap 1.2.3: LICENSE, prosemirror-model 1.25.12: LICENSE, prosemirror-schema-list 1.5.1: LICENSE, prosemirror-state 1.4.4: LICENSE, prosemirror-transform 1.12.2: LICENSE, prosemirror-view 1.42.6: LICENSE ---
+--- prosemirror-commands 1.7.2: LICENSE, prosemirror-dropcursor 1.8.4: LICENSE, prosemirror-gapcursor 1.4.1: LICENSE, prosemirror-history 1.5.1: LICENSE, prosemirror-inputrules 1.6.0: LICENSE, prosemirror-keymap 1.2.3: LICENSE, prosemirror-model 1.25.13: LICENSE, prosemirror-schema-list 1.6.0: LICENSE, prosemirror-state 1.4.4: LICENSE, prosemirror-transform 1.12.6: LICENSE, prosemirror-view 1.42.9: LICENSE ---
 Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2388,13 +2388,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## CodeMirror 6 (bundled) 6.43.14
+## CodeMirror 6 (bundled) 6.43.15
 
-License: MIT. Source: npm `@codemirror/view@6.43.14`.
+License: MIT. Source: npm `@codemirror/view@6.43.15`.
 Bundles @codemirror/state, view, language, commands, search, autocomplete, lint, merge, streamparser, lang-xml, lang-javascript, lang-markdown, lang-json, lang-css, lang-html, lang-vue, lang-sql, lang-yaml and lang-rust, the @lezer/* parsers they use, @marijn/find-cluster-break, crelt, style-mod, w3c-keyname and @replit/codemirror-indentation-markers: all MIT. Each license text is below once, with the packages it is the license of.
 
 ```text
---- @codemirror/state 6.7.6: LICENSE, @codemirror/view 6.43.14: LICENSE, @codemirror/language 6.13.1: LICENSE, @codemirror/commands 6.11.1: LICENSE, @codemirror/search 6.7.2: LICENSE, @codemirror/autocomplete 6.20.3: LICENSE, @codemirror/lint 6.9.7: LICENSE, @codemirror/lang-xml 6.1.0: LICENSE, @codemirror/lang-javascript 6.2.5: LICENSE, @codemirror/lang-markdown 6.5.2: LICENSE, @codemirror/lang-json 6.0.2: LICENSE, @codemirror/lang-css 6.3.1: LICENSE, @codemirror/lang-html 6.4.12: LICENSE, @codemirror/lang-vue 0.1.3: LICENSE, @codemirror/lang-sql 6.10.0: LICENSE, @codemirror/lang-rust 6.0.2: LICENSE, @codemirror/streamparser 6.0.0: LICENSE ---
+--- @codemirror/state 6.7.6: LICENSE, @codemirror/view 6.43.15: LICENSE, @codemirror/language 6.13.1: LICENSE, @codemirror/commands 6.11.1: LICENSE, @codemirror/search 6.7.2: LICENSE, @codemirror/autocomplete 6.20.4: LICENSE, @codemirror/lint 6.9.8: LICENSE, @codemirror/lang-xml 6.1.0: LICENSE, @codemirror/lang-javascript 6.2.5: LICENSE, @codemirror/lang-markdown 6.5.2: LICENSE, @codemirror/lang-json 6.0.2: LICENSE, @codemirror/lang-css 6.3.1: LICENSE, @codemirror/lang-html 6.4.12: LICENSE, @codemirror/lang-vue 0.1.3: LICENSE, @codemirror/lang-sql 6.10.0: LICENSE, @codemirror/lang-rust 6.0.2: LICENSE, @codemirror/streamparser 6.0.0: LICENSE ---
 MIT License
 
 Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2417,7 +2417,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @codemirror/merge 6.12.2: LICENSE ---
+--- @codemirror/merge 6.12.3: LICENSE ---
 MIT License
 
 Copyright (C) 2018-2022 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2463,7 +2463,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @lezer/common 1.5.3: LICENSE, @lezer/css 1.3.9: LICENSE, @lezer/highlight 1.2.5: LICENSE, @lezer/html 1.3.13: LICENSE, @lezer/javascript 1.5.6: LICENSE, @lezer/lr 1.4.11: LICENSE, @lezer/rust 1.0.3: LICENSE, @lezer/xml 1.0.6: LICENSE ---
+--- @lezer/common 1.5.5: LICENSE, @lezer/css 1.3.9: LICENSE, @lezer/highlight 1.2.5: LICENSE, @lezer/html 1.3.13: LICENSE, @lezer/javascript 1.5.6: LICENSE, @lezer/lr 1.4.12: LICENSE, @lezer/rust 1.0.3: LICENSE, @lezer/xml 1.0.6: LICENSE ---
 MIT License
 
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2509,7 +2509,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @lezer/markdown 1.8.0: LICENSE ---
+--- @lezer/markdown 1.8.1: LICENSE ---
 MIT License
 
 Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2622,7 +2622,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- style-mod 4.1.4: LICENSE ---
+--- style-mod 4.1.5: LICENSE ---
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2696,7 +2696,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- y-protocols 1.0.7: LICENSE, lib0 0.2.119: LICENSE ---
+--- y-protocols 1.0.7: LICENSE, lib0 0.2.120: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2750,7 +2750,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- lib0 0.2.119: LICENSE ---
+--- lib0 0.2.120: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -3442,7 +3442,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- @maplibre/maplibre-gl-style-spec 26.6.0: LICENSE.txt ---
+--- @maplibre/maplibre-gl-style-spec 26.8.0: LICENSE.txt ---
 Copyright (c) 2020, MapLibre contributors
 
 All rights reserved.
@@ -3958,7 +3958,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- proj4 2.22.0: LICENSE.md, wkt-parser 1.8.0: LICENSE.md ---
+--- proj4 2.23.0: LICENSE.md, wkt-parser 1.9.0: LICENSE.md ---
 ## Proj4js -- Javascript reprojection library. 
  
 Authors:
@@ -4206,7 +4206,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## OpenUI Lang core (bundled with zod) 0.2.18
 
 License: MIT. Source: npm `@openuidev/lang-core@0.2.18`.
-Bundles @openuidev/lang-core and the parts of zod 4.6.6 it uses (MIT). Patched: patches/openui-lang-core-0.2.18-telemetry-off.patch, patches/openui-lang-core-0.2.18-failed-query.patch (telemetry off; a failed Query is not fetched again until its arguments change).
+Bundles @openuidev/lang-core and the parts of zod 4.6.7 it uses (MIT). Patched: patches/openui-lang-core-0.2.18-telemetry-off.patch, patches/openui-lang-core-0.2.18-failed-query.patch (telemetry off; a failed Query is not fetched again until its arguments change).
 
 ```text
 --- @openuidev/lang-core 0.2.18: LICENSE ---
@@ -4232,7 +4232,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- zod 4.6.6: LICENSE ---
+--- zod 4.6.7: LICENSE ---
 MIT License
 
 Copyright (c) 2025 Colin McDonnell
@@ -4256,9 +4256,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## PDF.js 6.4.299
+## PDF.js 6.5.438
 
-License: Apache-2.0. Source: npm `pdfjs-dist@6.4.299`.
+License: Apache-2.0. Source: npm `pdfjs-dist@6.5.438`.
 Only the display and worker modules. The standard_fonts (Foxit fonts under a BSD license, Liberation fonts under GPL-2.0 with a font exception), cmaps, iccs and wasm directories are not shipped.
 
 ```text
@@ -4442,9 +4442,9 @@ Only the display and worker modules. The standard_fonts (Foxit fonts under a BSD
    END OF TERMS AND CONDITIONS
 ```
 
-## rrweb 2.1.7
+## rrweb 2.2.2
 
-License: MIT. Source: npm `rrweb@2.1.7`.
+License: MIT. Source: npm `rrweb@2.2.2`.
 The UMD bundle includes rrweb-snapshot, rrdom, @rrweb/types, @rrweb/utils, mitt, base64-arraybuffer and @xstate/fsm, all MIT.
 
 ```text
@@ -4478,9 +4478,9 @@ The full text is in licenses/LGPL-2.1.txt, from https://www.gnu.org/licenses/old
 Source: https://github.com/qzind/tray (tag v2.3.0), and the npm package qz-tray@2.3.0 contains the same file unmodified.
 ```
 
-## matrix-sdk-crypto-wasm 18.9.0
+## matrix-sdk-crypto-wasm 18.9.2
 
-License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@18.9.0`.
+License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@18.9.2`.
 The package is Apache-2.0. Its WebAssembly module has 240 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-18.9.0-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.
 
 ```text
