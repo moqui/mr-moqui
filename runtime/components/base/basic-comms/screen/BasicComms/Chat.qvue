@@ -195,7 +195,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-item v-for="room in (folded[group.key] && group.label ? [] : group.rows)" :key="room.chatRoomId" clickable :active="room.chatRoomId === roomId" active-class="m-tonal text-primary"
                             class="q-py-xs q-px-sm" :data-room="room.chatRoomId" @click="openRoom(room.chatRoomId)">
                         <q-item-section avatar style="min-width:42px">
-                            <m-avatar v-if="room.roomTypeEnumId === 'CrtDirect' && room.otherUserId" :name="room.displayName" :user-id="room.otherUserId" size="32px"></m-avatar>
+                            <m-avatar v-if="roomImage(room)" :name="room.displayName" :image="roomImage(room)" size="32px"></m-avatar>
+                            <m-avatar v-else-if="room.roomTypeEnumId === 'CrtDirect' && room.otherUserId" :name="room.displayName" :user-id="room.otherUserId" size="32px"></m-avatar>
                             <q-avatar v-else size="32px" rounded class="m-tonal text-primary" :icon="roomIcon(room)"></q-avatar>
                         </q-item-section>
                         <q-item-section style="min-width:0">
@@ -369,6 +370,11 @@ along with this software (see the LICENSE.md file). If not, see
 </div></template>
 
 <script>
+// a room's own picture (ChatRoom.avatarLocation) when it is a web path or an https URL; else none (the room icon shows)
+const roomImageOf = (room) => {
+    const value = room && room.avatarLocation ? String(room.avatarLocation) : '';
+    return /^(\/[^/]|https:\/\/)/.test(value) ? value : '';
+};
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
 const DAY = 86400000;
 const GROUP_MILLIS = 5 * 60000;
@@ -2011,7 +2017,8 @@ const roomTemplate = `
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
         <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
         <template v-if="room">
-            <m-avatar v-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" :size="single ? '40px' : '34px'"></m-avatar>
+            <m-avatar v-if="roomImage" :name="displayName" :image="roomImage" :size="single ? '40px' : '34px'"></m-avatar>
+            <m-avatar v-else-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" :size="single ? '40px' : '34px'"></m-avatar>
             <q-avatar v-else :size="single ? '40px' : '34px'" rounded class="m-tonal text-primary" :icon="roomIcon"></q-avatar>
             <div class="col q-ml-sm" style="min-width:0">
                 <div class="row items-center no-wrap">
@@ -2212,7 +2219,8 @@ const roomTemplate = `
                         <div v-else-if="gapBefore" class="text-center text-caption m-muted q-py-sm m-chat-gap" data-gap="before">
                             <q-icon name="sym_o_cloud_off" size="14px" class="q-mr-xs"></q-icon>{{t('Older messages load when the server can be reached')}}</div>
                         <div v-else class="q-px-md q-pt-lg q-pb-sm">
-                            <m-avatar v-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" size="48px"></m-avatar>
+                            <m-avatar v-if="roomImage" :name="displayName" :image="roomImage" size="48px"></m-avatar>
+                            <m-avatar v-else-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" size="48px"></m-avatar>
                             <q-avatar v-else size="48px" rounded class="m-tonal text-primary" :icon="roomIcon"></q-avatar>
                             <div class="text-subtitle1 text-weight-medium q-mt-sm">{{displayName}}</div>
                             <div class="text-caption m-muted">{{startText}}</div>
@@ -3070,6 +3078,7 @@ const chatRoom = {
         bridgeTooltip() { return fill(t('Messages here also go to {names}'), { names: this.bridgeNames }); },
         displayName() { return this.room ? (this.room.displayName || this.room.roomName || this.room.chatRoomId) : ''; },
         roomIcon() { return moqui.chat.roomIcon(this.room); },
+        roomImage() { return roomImageOf(this.room); },
         // the room's E2EE label (Comms-Messaging §6.2): its state, icon, banner and composer hint, from the room, its bridges
         // and, in an encrypted room, its devices' trust
         label() { return moqui.chat.e2eeLabel(this.room, this.trust); },
@@ -3178,7 +3187,7 @@ const chatRoom = {
             return !!String(this.pollBox.question || '').trim() && options.length >= 2 && !this.pollBox.busy;
         },
         // a text or a bridged network's message says so (Comms-Messaging §6.2)
-        composerPlaceholder() { return this.label.hint || fill(this.isDirect ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
+        composerPlaceholder() { return this.label.hint || fill(this.isDirect || this.members.length < 3 ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
@@ -3812,6 +3821,29 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
+        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, a bar shows) or
+        // its content grows (a new bubble, a streamed edit, a picture); scrolled up to read, it stays where it is
+        keepAtBottom() {
+            if (this.atBottom && !this.hasMoreAfter && !this.anchor) this.scrollToBottom();
+        },
+        watchScroller() {
+            const el = this.$refs.scroller || null;
+            if (el === this.pinEl) return;
+            this.unwatchScroller();
+            this.pinEl = el;
+            if (!el) return;
+            this.pinHeight = el.clientHeight;
+            if (window.ResizeObserver) { this.pinResize = new window.ResizeObserver(() => this.keepAtBottom()); this.pinResize.observe(el); }
+            if (window.MutationObserver) {
+                this.pinMutate = new window.MutationObserver(() => this.keepAtBottom());
+                this.pinMutate.observe(el, { childList: true, subtree: true, characterData: true });
+            }
+        },
+        unwatchScroller() {
+            if (this.pinResize) this.pinResize.disconnect();
+            if (this.pinMutate) this.pinMutate.disconnect();
+            this.pinResize = this.pinMutate = this.pinEl = null;
+        },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
             const el = this.$refs.scroller;
@@ -3845,6 +3877,12 @@ const chatRoom = {
         onScroll() {
             const el = this.$refs.scroller;
             if (!el) return;
+            // the list got shorter while at the bottom (the keyboard opened): that is not him scrolling up
+            if (el.clientHeight !== this.pinHeight) {
+                const was = this.pinHeight;
+                this.pinHeight = el.clientHeight;
+                if (was && this.atBottom && !this.hasMoreAfter) { this.scrollToBottom(); return; }
+            }
             const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
             this.atBottom = fromBottom < 40;
             if (this.atBottom) { this.newBelow = 0; this.maybeMarkRead(); }
@@ -5785,6 +5823,11 @@ const chatRoom = {
             this.resizer.observe(this.$el);
         }
         this.width = this.$el.clientWidth || 0;
+        // the on-screen keyboard: the visual viewport shrinks (with or without the window resizing)
+        this.onViewport = () => this.$nextTick(() => this.keepAtBottom());
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
+        window.addEventListener('resize', this.onViewport);
+        this.watchScroller();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -5805,9 +5848,13 @@ const chatRoom = {
         clearTimeout(this.threadsTimer);
         clearTimeout(this.tabTimer);
         if (this.resizer) this.resizer.disconnect();
+        if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
+        window.removeEventListener('resize', this.onViewport);
+        this.unwatchScroller();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         this.typingStop();
     },
+    updated() { this.watchScroller(); },
     template: roomTemplate
 };
 
@@ -5991,6 +6038,7 @@ module.exports = {
             });
         },
         roomIcon(room) { return moqui.chat.roomIcon(room); },
+        roomImage(room) { return roomImageOf(room); },
         // the room's E2EE label (moqui.chat.e2eeLabel): a row shows its lock when it is end to end only
         labelOf(room) { return moqui.chat.e2eeLabel(room); },
         bridgeText(room) {
