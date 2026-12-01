@@ -3178,7 +3178,7 @@ const chatRoom = {
             return !!String(this.pollBox.question || '').trim() && options.length >= 2 && !this.pollBox.busy;
         },
         // a text or a bridged network's message says so (Comms-Messaging §6.2)
-        composerPlaceholder() { return this.label.hint || fill(this.isDirect ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
+        composerPlaceholder() { return this.label.hint || fill(this.isDirect || this.members.length < 3 ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
@@ -3812,6 +3812,29 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
+        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, a bar shows) or
+        // its content grows (a new bubble, a streamed edit, a picture); scrolled up to read, it stays where it is
+        keepAtBottom() {
+            if (this.atBottom && !this.hasMoreAfter && !this.anchor) this.scrollToBottom();
+        },
+        watchScroller() {
+            const el = this.$refs.scroller || null;
+            if (el === this.pinEl) return;
+            this.unwatchScroller();
+            this.pinEl = el;
+            if (!el) return;
+            this.pinHeight = el.clientHeight;
+            if (window.ResizeObserver) { this.pinResize = new window.ResizeObserver(() => this.keepAtBottom()); this.pinResize.observe(el); }
+            if (window.MutationObserver) {
+                this.pinMutate = new window.MutationObserver(() => this.keepAtBottom());
+                this.pinMutate.observe(el, { childList: true, subtree: true, characterData: true });
+            }
+        },
+        unwatchScroller() {
+            if (this.pinResize) this.pinResize.disconnect();
+            if (this.pinMutate) this.pinMutate.disconnect();
+            this.pinResize = this.pinMutate = this.pinEl = null;
+        },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
             const el = this.$refs.scroller;
@@ -3845,6 +3868,12 @@ const chatRoom = {
         onScroll() {
             const el = this.$refs.scroller;
             if (!el) return;
+            // the list got shorter while at the bottom (the keyboard opened): that is not him scrolling up
+            if (el.clientHeight !== this.pinHeight) {
+                const was = this.pinHeight;
+                this.pinHeight = el.clientHeight;
+                if (was && this.atBottom && !this.hasMoreAfter) { this.scrollToBottom(); return; }
+            }
             const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
             this.atBottom = fromBottom < 40;
             if (this.atBottom) { this.newBelow = 0; this.maybeMarkRead(); }
@@ -5785,6 +5814,11 @@ const chatRoom = {
             this.resizer.observe(this.$el);
         }
         this.width = this.$el.clientWidth || 0;
+        // the on-screen keyboard: the visual viewport shrinks (with or without the window resizing)
+        this.onViewport = () => this.$nextTick(() => this.keepAtBottom());
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
+        window.addEventListener('resize', this.onViewport);
+        this.watchScroller();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -5805,9 +5839,13 @@ const chatRoom = {
         clearTimeout(this.threadsTimer);
         clearTimeout(this.tabTimer);
         if (this.resizer) this.resizer.disconnect();
+        if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
+        window.removeEventListener('resize', this.onViewport);
+        this.unwatchScroller();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         this.typingStop();
     },
+    updated() { this.watchScroller(); },
     template: roomTemplate
 };
 
