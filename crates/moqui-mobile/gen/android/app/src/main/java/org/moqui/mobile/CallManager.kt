@@ -577,6 +577,7 @@ object CallManager {
         if (calls.values.none { it.state == State.ANSWERED && it.answerNonce != null }) appScreen?.get()?.showOverLock(false)
         appScreen?.get()?.updatePip()
         CallAudio.changed(activeConnection())
+        MediaPlayback.callsChanged(calls.values.any { it.joined })
     }
 
     /** Over the lock screen the app shows the call's screen only: leaving it shows the lock screen, which asks for the
