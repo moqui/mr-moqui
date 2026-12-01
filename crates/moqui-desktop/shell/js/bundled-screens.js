@@ -4283,6 +4283,11 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
+// a room's own picture (ChatRoom.avatarLocation) when it is a web path or an https URL; else none (the room icon shows)
+const roomImageOf = (room) => {
+    const value = room && room.avatarLocation ? String(room.avatarLocation) : '';
+    return /^(\/[^/]|https:\/\/)/.test(value) ? value : '';
+};
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
 const DAY = 86400000;
 const GROUP_MILLIS = 5 * 60000;
@@ -5925,7 +5930,8 @@ const roomTemplate = `
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
         <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
         <template v-if="room">
-            <m-avatar v-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" :size="single ? '40px' : '34px'"></m-avatar>
+            <m-avatar v-if="roomImage" :name="displayName" :image="roomImage" :size="single ? '40px' : '34px'"></m-avatar>
+            <m-avatar v-else-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" :size="single ? '40px' : '34px'"></m-avatar>
             <q-avatar v-else :size="single ? '40px' : '34px'" rounded class="m-tonal text-primary" :icon="roomIcon"></q-avatar>
             <div class="col q-ml-sm" style="min-width:0">
                 <div class="row items-center no-wrap">
@@ -6126,7 +6132,8 @@ const roomTemplate = `
                         <div v-else-if="gapBefore" class="text-center text-caption m-muted q-py-sm m-chat-gap" data-gap="before">
                             <q-icon name="sym_o_cloud_off" size="14px" class="q-mr-xs"></q-icon>{{t('Older messages load when the server can be reached')}}</div>
                         <div v-else class="q-px-md q-pt-lg q-pb-sm">
-                            <m-avatar v-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" size="48px"></m-avatar>
+                            <m-avatar v-if="roomImage" :name="displayName" :image="roomImage" size="48px"></m-avatar>
+                            <m-avatar v-else-if="isDirect && room.otherUserId" :name="displayName" :user-id="room.otherUserId" size="48px"></m-avatar>
                             <q-avatar v-else size="48px" rounded class="m-tonal text-primary" :icon="roomIcon"></q-avatar>
                             <div class="text-subtitle1 text-weight-medium q-mt-sm">{{displayName}}</div>
                             <div class="text-caption m-muted">{{startText}}</div>
@@ -6984,6 +6991,7 @@ const chatRoom = {
         bridgeTooltip() { return fill(t('Messages here also go to {names}'), { names: this.bridgeNames }); },
         displayName() { return this.room ? (this.room.displayName || this.room.roomName || this.room.chatRoomId) : ''; },
         roomIcon() { return moqui.chat.roomIcon(this.room); },
+        roomImage() { return roomImageOf(this.room); },
         // the room's E2EE label (Comms-Messaging §6.2): its state, icon, banner and composer hint, from the room, its bridges
         // and, in an encrypted room, its devices' trust
         label() { return moqui.chat.e2eeLabel(this.room, this.trust); },
@@ -7092,7 +7100,7 @@ const chatRoom = {
             return !!String(this.pollBox.question || '').trim() && options.length >= 2 && !this.pollBox.busy;
         },
         // a text or a bridged network's message says so (Comms-Messaging §6.2)
-        composerPlaceholder() { return this.label.hint || fill(this.isDirect ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
+        composerPlaceholder() { return this.label.hint || fill(this.isDirect || this.members.length < 3 ? t('Message {name}') : t('Message {name}… @ to mention'), { name: this.displayName }); },
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
@@ -7726,6 +7734,29 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
+        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, a bar shows) or
+        // its content grows (a new bubble, a streamed edit, a picture); scrolled up to read, it stays where it is
+        keepAtBottom() {
+            if (this.atBottom && !this.hasMoreAfter && !this.anchor) this.scrollToBottom();
+        },
+        watchScroller() {
+            const el = this.$refs.scroller || null;
+            if (el === this.pinEl) return;
+            this.unwatchScroller();
+            this.pinEl = el;
+            if (!el) return;
+            this.pinHeight = el.clientHeight;
+            if (window.ResizeObserver) { this.pinResize = new window.ResizeObserver(() => this.keepAtBottom()); this.pinResize.observe(el); }
+            if (window.MutationObserver) {
+                this.pinMutate = new window.MutationObserver(() => this.keepAtBottom());
+                this.pinMutate.observe(el, { childList: true, subtree: true, characterData: true });
+            }
+        },
+        unwatchScroller() {
+            if (this.pinResize) this.pinResize.disconnect();
+            if (this.pinMutate) this.pinMutate.disconnect();
+            this.pinResize = this.pinMutate = this.pinEl = null;
+        },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
             const el = this.$refs.scroller;
@@ -7759,6 +7790,12 @@ const chatRoom = {
         onScroll() {
             const el = this.$refs.scroller;
             if (!el) return;
+            // the list got shorter while at the bottom (the keyboard opened): that is not him scrolling up
+            if (el.clientHeight !== this.pinHeight) {
+                const was = this.pinHeight;
+                this.pinHeight = el.clientHeight;
+                if (was && this.atBottom && !this.hasMoreAfter) { this.scrollToBottom(); return; }
+            }
             const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
             this.atBottom = fromBottom < 40;
             if (this.atBottom) { this.newBelow = 0; this.maybeMarkRead(); }
@@ -9699,6 +9736,11 @@ const chatRoom = {
             this.resizer.observe(this.$el);
         }
         this.width = this.$el.clientWidth || 0;
+        // the on-screen keyboard: the visual viewport shrinks (with or without the window resizing)
+        this.onViewport = () => this.$nextTick(() => this.keepAtBottom());
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
+        window.addEventListener('resize', this.onViewport);
+        this.watchScroller();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -9719,9 +9761,13 @@ const chatRoom = {
         clearTimeout(this.threadsTimer);
         clearTimeout(this.tabTimer);
         if (this.resizer) this.resizer.disconnect();
+        if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
+        window.removeEventListener('resize', this.onViewport);
+        this.unwatchScroller();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         this.typingStop();
     },
+    updated() { this.watchScroller(); },
     template: roomTemplate
 };
 
@@ -9905,6 +9951,7 @@ module.exports = {
             });
         },
         roomIcon(room) { return moqui.chat.roomIcon(room); },
+        roomImage(room) { return roomImageOf(room); },
         // the room's E2EE label (moqui.chat.e2eeLabel): a row shows its lock when it is end to end only
         labelOf(room) { return moqui.chat.e2eeLabel(room); },
         bridgeText(room) {
@@ -11143,20 +11190,27 @@ module.exports = {
                                                   style: {"min-width":"42px"}
                                                 }, {
                                                   default: _withCtx(() => [
-                                                    (room.roomTypeEnumId === 'CrtDirect' && room.otherUserId)
+                                                    (_ctx.roomImage(room))
                                                       ? (_openBlock(), _createBlock(_component_m_avatar, {
                                                           key: 0,
                                                           name: room.displayName,
-                                                          "user-id": room.otherUserId,
+                                                          image: _ctx.roomImage(room),
                                                           size: "32px"
-                                                        }, null, 8, ["name", "user-id"]))
-                                                      : (_openBlock(), _createBlock(_component_q_avatar, {
-                                                          key: 1,
-                                                          size: "32px",
-                                                          rounded: "",
-                                                          class: "m-tonal text-primary",
-                                                          icon: _ctx.roomIcon(room)
-                                                        }, null, 8, ["icon"]))
+                                                        }, null, 8, ["name", "image"]))
+                                                      : (room.roomTypeEnumId === 'CrtDirect' && room.otherUserId)
+                                                        ? (_openBlock(), _createBlock(_component_m_avatar, {
+                                                            key: 1,
+                                                            name: room.displayName,
+                                                            "user-id": room.otherUserId,
+                                                            size: "32px"
+                                                          }, null, 8, ["name", "user-id"]))
+                                                        : (_openBlock(), _createBlock(_component_q_avatar, {
+                                                            key: 2,
+                                                            size: "32px",
+                                                            rounded: "",
+                                                            class: "m-tonal text-primary",
+                                                            icon: _ctx.roomIcon(room)
+                                                          }, null, 8, ["icon"]))
                                                   ]),
                                                   _: 2
                                                 }, 1024),
@@ -12000,20 +12054,27 @@ module.exports = {
                         : _createCommentVNode("", true),
                       (_ctx.room)
                         ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
-                            (_ctx.isDirect && _ctx.room.otherUserId)
+                            (_ctx.roomImage)
                               ? (_openBlock(), _createBlock(_component_m_avatar, {
                                   key: 0,
                                   name: _ctx.displayName,
-                                  "user-id": _ctx.room.otherUserId,
+                                  image: _ctx.roomImage,
                                   size: _ctx.single ? '40px' : '34px'
-                                }, null, 8, ["name", "user-id", "size"]))
-                              : (_openBlock(), _createBlock(_component_q_avatar, {
-                                  key: 1,
-                                  size: _ctx.single ? '40px' : '34px',
-                                  rounded: "",
-                                  class: "m-tonal text-primary",
-                                  icon: _ctx.roomIcon
-                                }, null, 8, ["size", "icon"])),
+                                }, null, 8, ["name", "image", "size"]))
+                              : (_ctx.isDirect && _ctx.room.otherUserId)
+                                ? (_openBlock(), _createBlock(_component_m_avatar, {
+                                    key: 1,
+                                    name: _ctx.displayName,
+                                    "user-id": _ctx.room.otherUserId,
+                                    size: _ctx.single ? '40px' : '34px'
+                                  }, null, 8, ["name", "user-id", "size"]))
+                                : (_openBlock(), _createBlock(_component_q_avatar, {
+                                    key: 2,
+                                    size: _ctx.single ? '40px' : '34px',
+                                    rounded: "",
+                                    class: "m-tonal text-primary",
+                                    icon: _ctx.roomIcon
+                                  }, null, 8, ["size", "icon"])),
                             _createElementVNode("div", {
                               class: "col q-ml-sm",
                               style: {"min-width":"0"}
@@ -12231,7 +12292,7 @@ module.exports = {
                             ]),
                             (!_ctx.isDirect && !_ctx.narrow)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 2,
+                                  key: 3,
                                   class: "row no-wrap items-center cursor-pointer q-mx-xs",
                                   onClick: $event => (_ctx.openSide('members'))
                                 }, [
@@ -12255,7 +12316,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (_ctx.access.canJoin)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 3,
+                                  key: 4,
                                   dense: "",
                                   unelevated: "",
                                   "no-caps": "",
@@ -12266,7 +12327,7 @@ module.exports = {
                                 }, null, 8, ["label", "onClick"]))
                               : _createCommentVNode("", true),
                             (_ctx.canCall && !_ctx.compact)
-                              ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
+                              ? (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
                                   _createVNode(_component_q_btn, {
                                     flat: "",
                                     round: "",
@@ -12311,7 +12372,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (!_ctx.narrow)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 5,
+                                  key: 6,
                                   flat: "",
                                   round: "",
                                   dense: "",
@@ -12332,7 +12393,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (!_ctx.narrow)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 6,
+                                  key: 7,
                                   flat: "",
                                   round: "",
                                   dense: "",
@@ -12353,7 +12414,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (!_ctx.narrow)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 7,
+                                  key: 8,
                                   flat: "",
                                   round: "",
                                   dense: "",
@@ -12374,7 +12435,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (!_ctx.narrow)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 8,
+                                  key: 9,
                                   flat: "",
                                   round: "",
                                   dense: "",
@@ -12396,7 +12457,7 @@ module.exports = {
                               : _createCommentVNode("", true),
                             (_ctx.compact && !_ctx.bubbles)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
-                                  key: 9,
+                                  key: 10,
                                   flat: "",
                                   round: "",
                                   dense: "",
@@ -13414,25 +13475,32 @@ module.exports = {
                                                 key: 2,
                                                 class: "q-px-md q-pt-lg q-pb-sm"
                                               }, [
-                                                (_ctx.isDirect && _ctx.room.otherUserId)
+                                                (_ctx.roomImage)
                                                   ? (_openBlock(), _createBlock(_component_m_avatar, {
                                                       key: 0,
                                                       name: _ctx.displayName,
-                                                      "user-id": _ctx.room.otherUserId,
+                                                      image: _ctx.roomImage,
                                                       size: "48px"
-                                                    }, null, 8, ["name", "user-id"]))
-                                                  : (_openBlock(), _createBlock(_component_q_avatar, {
-                                                      key: 1,
-                                                      size: "48px",
-                                                      rounded: "",
-                                                      class: "m-tonal text-primary",
-                                                      icon: _ctx.roomIcon
-                                                    }, null, 8, ["icon"])),
+                                                    }, null, 8, ["name", "image"]))
+                                                  : (_ctx.isDirect && _ctx.room.otherUserId)
+                                                    ? (_openBlock(), _createBlock(_component_m_avatar, {
+                                                        key: 1,
+                                                        name: _ctx.displayName,
+                                                        "user-id": _ctx.room.otherUserId,
+                                                        size: "48px"
+                                                      }, null, 8, ["name", "user-id"]))
+                                                    : (_openBlock(), _createBlock(_component_q_avatar, {
+                                                        key: 2,
+                                                        size: "48px",
+                                                        rounded: "",
+                                                        class: "m-tonal text-primary",
+                                                        icon: _ctx.roomIcon
+                                                      }, null, 8, ["icon"])),
                                                 _createElementVNode("div", { class: "text-subtitle1 text-weight-medium q-mt-sm" }, _toDisplayString(_ctx.displayName), 1),
                                                 _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.startText), 1),
                                                 (_ctx.label.banner)
                                                   ? (_openBlock(), _createElementBlock("div", {
-                                                      key: 2,
+                                                      key: 3,
                                                       class: "text-caption m-muted q-mt-xs m-chat-e2ee-intro"
                                                     }, [
                                                       _createVNode(_component_q_icon, {
@@ -13445,7 +13513,7 @@ module.exports = {
                                                   : _createCommentVNode("", true),
                                                 (_ctx.encryptOffered)
                                                   ? (_openBlock(), _createBlock(_component_q_btn, {
-                                                      key: 3,
+                                                      key: 4,
                                                       flat: "",
                                                       dense: "",
                                                       "no-caps": "",
@@ -13459,7 +13527,7 @@ module.exports = {
                                                   : _createCommentVNode("", true),
                                                 (_ctx.plainSibling)
                                                   ? (_openBlock(), _createElementBlock("div", {
-                                                      key: 4,
+                                                      key: 5,
                                                       class: "text-caption m-muted q-mt-xs m-chat-earlier-plain"
                                                     }, [
                                                       _createTextVNode(_toDisplayString(_ctx.earlierText) + " ", 1),
