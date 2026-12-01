@@ -188,7 +188,7 @@ impl Tool for ICalendarTool {
             "parse" => {
                 let text = args.first().map(to_plain_string).unwrap_or_default();
                 let year = Timestamp::from_millisecond(moqui_core::user::now_effective_millis())
-                    .map(|now| now.to_zoned(TimeZone::UTC).year())
+                    .map(|now| now.to_zoned_datetime(TimeZone::UTC).year())
                     .unwrap_or(2026);
                 Ok(Value::Map(ics::parse(&text, year)))
             }

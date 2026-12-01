@@ -47,7 +47,7 @@ fn quartz_patterns_parse_and_describe() {
     parse_cron("0 0/15 * * * ?").unwrap();
     assert_eq!(parse_cron("0 0 2 * * ?").unwrap().describe(), "At 02:00.");
     let every = parse_cron("* * * * * *").unwrap();
-    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
+    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
     let next = every.next_after(&now).unwrap();
     let wait = next.timestamp().as_second() - now.timestamp().as_second();
     assert!((0..=1).contains(&wait), "{wait}");

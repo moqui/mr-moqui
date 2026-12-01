@@ -469,11 +469,11 @@ fn redact_words(text: &str) -> String {
 pub fn day_bounds(date: jiff::civil::Date) -> Result<(i64, i64), Error> {
     let zone = jiff::tz::TimeZone::system();
     let start = date
-        .to_zoned(zone.clone())
+        .to_zoned_datetime(zone.clone())
         .map_err(|error| Error::new(format!("the start of {date}: {error}")))?;
     let end = date
         .tomorrow()
-        .and_then(|next| next.to_zoned(zone))
+        .and_then(|next| next.to_zoned_datetime(zone))
         .map_err(|error| Error::new(format!("the end of {date}: {error}")))?;
     Ok((start.timestamp().as_millisecond(), end.timestamp().as_millisecond()))
 }
@@ -481,7 +481,7 @@ pub fn day_bounds(date: jiff::civil::Date) -> Result<(i64, i64), Error> {
 /// The day of `millis` in the server's time zone.
 pub fn day_of(millis: i64) -> Result<jiff::civil::Date, Error> {
     let stamp = jiff::Timestamp::from_millisecond(millis).map_err(|error| Error::new(error.to_string()))?;
-    Ok(stamp.to_zoned(jiff::tz::TimeZone::system()).date())
+    Ok(stamp.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
 }
 
 /// The totals of a set of calls.

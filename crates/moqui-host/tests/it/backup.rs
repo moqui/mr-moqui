@@ -136,19 +136,19 @@ fn text(values: &BTreeMap<String, Value>, key: &str) -> String {
 fn previous_archive() -> (String, String) {
     let zone = jiff::tz::TimeZone::system();
     let now = Timestamp::now();
-    let now_date = now.to_zoned(zone.clone()).date();
+    let now_date = now.to_zoned_datetime(zone.clone()).date();
     let now_week = now_date.iso_week_date();
     let mut previous = now;
     for days in 1..21 {
         let stamp = now.checked_sub(SignedDuration::from_secs(days * 24 * 3600)).unwrap();
-        let date = stamp.to_zoned(zone.clone()).date();
+        let date = stamp.to_zoned_datetime(zone.clone()).date();
         let week = date.iso_week_date();
         if (week.year(), week.week()) != (now_week.year(), now_week.week()) {
             previous = stamp;
             break;
         }
     }
-    let prev_date = previous.to_zoned(zone).date();
+    let prev_date = previous.to_zoned_datetime(zone).date();
     let letter = if prev_date.year() != now_date.year() {
         'y'
     } else if prev_date.month() != now_date.month() {

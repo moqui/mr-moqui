@@ -394,7 +394,7 @@ fn excel_timestamp(serial: f64, zone: &jiff::tz::TimeZone) -> Option<Value> {
     let millis = (serial * 86_400_000.0).round() as i64;
     let zero = jiff::civil::date(1899, 12, 30).at(0, 0, 0, 0);
     let civil = zero.checked_add(jiff::Span::new().milliseconds(millis)).ok()?;
-    let stamp = civil.to_zoned(zone.clone()).ok()?.timestamp();
+    let stamp = civil.to_zoned_datetime(zone.clone()).ok()?.timestamp();
     Some(Value::Timestamp(stamp))
 }
 
@@ -456,7 +456,7 @@ fn visit_cells(
 fn preview_cell(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
     match cell_value(cell, zone) {
         Value::Timestamp(stamp) => {
-            let zoned = stamp.to_zoned(zone.clone());
+            let zoned = stamp.to_zoned_datetime(zone.clone());
             let format = if zoned.hour() == 0 && zoned.minute() == 0 && zoned.second() == 0 {
                 "%Y-%m-%d"
             } else {

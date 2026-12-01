@@ -207,7 +207,10 @@ fn releases_show_times_in_the_viewer_s_zone() {
         .unwrap_or_else(|| panic!("{rows:?}"));
     assert_eq!(
         release[1],
-        released.to_zoned(chicago).strftime("%Y-%m-%d %H:%M:%S").to_string()
+        released
+            .to_zoned_datetime(chicago)
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string()
     );
     let text = releases.screen_text(180, 80);
     assert!(text.contains("Times shown in America/Chicago."), "{text}");

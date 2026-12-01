@@ -480,7 +480,7 @@ fn date_picker(paint: &mut Painter, picker: &crate::session::Picker, canvas: Rec
     let first = picker.date.first_of_month();
     let lead = usize::try_from(first.weekday().to_monday_zero_offset()).unwrap_or(0);
     let days = usize::try_from(picker.date.days_in_month()).unwrap_or(30);
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     for day in 1..=days {
         let cell = lead + day - 1;
         let row = y + 2 + u16::try_from(cell / 7).unwrap_or(0);

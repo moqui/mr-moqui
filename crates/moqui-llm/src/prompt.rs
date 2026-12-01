@@ -833,7 +833,7 @@ pub struct TailEditor {
 /// What the tail of a user message says.
 #[derive(Clone, Debug, Default)]
 pub struct TailSpec {
-    pub now: Option<jiff::Zoned>,
+    pub now: Option<jiff::ZonedDateTime>,
     /// The first day of the user's week, such as Monday.
     pub week_start: String,
     /// The page path (with its query) and title.
@@ -1222,7 +1222,7 @@ pub fn sample_tail(surface: Surface, page: Option<&str>, time_zone: Option<&str>
         .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
         .unwrap_or(jiff::tz::TimeZone::UTC);
     build_tail(&TailSpec {
-        now: Some(jiff::Timestamp::now().to_zoned(zone)),
+        now: Some(jiff::Timestamp::now().to_zoned_datetime(zone)),
         week_start: "Monday".to_string(),
         page: page
             .filter(|page| !page.is_empty())

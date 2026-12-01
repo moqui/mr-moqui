@@ -24,7 +24,7 @@
 //! any count, and `X`, `XX`, `XXX` are `-08`, `-0800`, `-08:00`.
 
 use jiff::civil::Weekday;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use crate::error::Error;
 
@@ -48,7 +48,7 @@ const MONTHS: [&str; 12] = [
 /// # Errors
 ///
 /// Returns an error for a pattern letter outside the supported subset or an unclosed quote.
-pub fn format(zoned: &Zoned, pattern: &str) -> Result<String, Error> {
+pub fn format(zoned: &ZonedDateTime, pattern: &str) -> Result<String, Error> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
     let mut index = 0;
@@ -93,7 +93,7 @@ pub fn format(zoned: &Zoned, pattern: &str) -> Result<String, Error> {
     Ok(out)
 }
 
-fn field(zoned: &Zoned, letter: char, count: usize, pattern: &str, out: &mut String) -> Result<(), Error> {
+fn field(zoned: &ZonedDateTime, letter: char, count: usize, pattern: &str, out: &mut String) -> Result<(), Error> {
     match letter {
         'G' => out.push_str(if zoned.year() > 0 { "AD" } else { "BC" }),
         'y' | 'u' => {
@@ -231,7 +231,7 @@ fn offset(out: &mut String, seconds: i32, width: OffsetWidth, z_for_zero: bool) 
 
 /// The short zone name as `SimpleDateFormat` prints it, such as `PST` or `CET`. A zone whose
 /// tz database abbreviation is only an offset, such as `-03`, prints as `GMT-03:00`.
-fn zone_text(zoned: &Zoned) -> String {
+fn zone_text(zoned: &ZonedDateTime) -> String {
     let info = zoned.time_zone().to_offset_info(zoned.timestamp());
     let abbreviation = info.abbreviation();
     if !abbreviation.is_empty() && abbreviation.chars().all(|ch| ch.is_ascii_alphabetic()) {
@@ -464,10 +464,10 @@ mod tests {
     use jiff::civil::date;
     use jiff::tz::TimeZone;
 
-    fn at(zone: &str) -> jiff::Zoned {
+    fn at(zone: &str) -> jiff::ZonedDateTime {
         date(2026, 1, 5)
             .at(9, 7, 3, 45_000_000)
-            .to_zoned(TimeZone::get(zone).unwrap())
+            .to_zoned_datetime(TimeZone::get(zone).unwrap())
             .unwrap()
     }
 

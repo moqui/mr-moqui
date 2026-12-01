@@ -598,7 +598,7 @@ fn roll_dkim_key_as_allowed(
                 ));
             }
             if next.is_none() {
-                let date = jiff::Zoned::now().strftime("%Y%m%d").to_string();
+                let date = jiff::ZonedDateTime::now().strftime("%Y%m%d").to_string();
                 let rolled = rolled_selector(&conf_selector(), &current_selector, &date);
                 let text = format!("{SELECTOR_LINE}{rolled}\n{}", DkimKey::generate().map_err(Error::new)?);
                 factory

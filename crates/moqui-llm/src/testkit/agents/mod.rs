@@ -669,7 +669,7 @@ impl TaskJob<'_> {
             (state.url(), title)
         });
         build_tail(&TailSpec {
-            now: Some(jiff::Zoned::now()),
+            now: Some(jiff::ZonedDateTime::now()),
             page,
             headless,
             ..TailSpec::default()

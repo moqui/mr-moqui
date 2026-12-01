@@ -324,7 +324,7 @@ fn epoch_zero_date_time_and_timestamp_round_trip_in_the_session_zone() {
     );
     let zoned = jiff::Timestamp::from_millisecond(0)
         .unwrap()
-        .to_zoned(jiff::tz::TimeZone::get("Pacific/Kiritimati").unwrap());
+        .to_zoned_datetime(jiff::tz::TimeZone::get("Pacific/Kiritimati").unwrap());
     let epoch = zoned.timestamp();
     let local_date = zoned.date();
     let local_time = zoned.time();

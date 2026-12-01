@@ -73,7 +73,7 @@ fn issued() -> (CertificateDer<'static>, Identity) {
     let root = authority.self_signed(&authority_key).unwrap().der().clone();
     let issuer = rcgen::Issuer::new(authority, authority_key);
 
-    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let ymd = |date: jiff::civil::Date| {
         rcgen::date_time_ymd(
             i32::from(date.year()),

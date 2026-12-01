@@ -1294,7 +1294,7 @@ pub(crate) fn deliver(
                     .map_err(fail)?;
             let zoned = jiff::Timestamp::from_millisecond(now)
                 .map_err(fail)?
-                .to_zoned(moqui_core::service::job_time_zone());
+                .to_zoned_datetime(moqui_core::service::job_time_zone());
             let Some(previous) = cron.last_at_or_before(&zoned) else {
                 return Ok(None);
             };

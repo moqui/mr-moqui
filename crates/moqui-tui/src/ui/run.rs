@@ -76,7 +76,7 @@ pub fn run_local<L: ScreenLink + 'static>(link: L, options: LocalOptions) -> rev
     view.session_mut()
         .set_frames(subscription.as_deref().is_some_and(|pushes| pushes.takes_frames()));
     // The title line's clock moves once a minute; nothing else redraws an idle screen.
-    let mut minute = jiff::Zoned::now().minute();
+    let mut minute = jiff::ZonedDateTime::now().minute();
     let result = App::builder()
         .mouse_capture(false)
         .build()
@@ -119,7 +119,7 @@ pub fn run_local<L: ScreenLink + 'static>(link: L, options: LocalOptions) -> rev
                     }
                     // Timers: the message's expiry, the counters, a search waiting for the typing to stop.
                     any |= view.session_mut().on_time(Instant::now());
-                    let now = jiff::Zoned::now().minute();
+                    let now = jiff::ZonedDateTime::now().minute();
                     any |= now != minute;
                     minute = now;
                     // The spinner moves while a request runs.

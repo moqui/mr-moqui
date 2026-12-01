@@ -825,7 +825,9 @@ fn send_delivered_notice(
         );
         return;
     }
-    let date = jiff::Zoned::now().strftime("%a, %d %b %Y %H:%M:%S %z").to_string();
+    let date = jiff::ZonedDateTime::now()
+        .strftime("%a, %d %b %Y %H:%M:%S %z")
+        .to_string();
     let raw = delivered_report(head, envelope, &told, &date);
     let mut server_id = String::new();
     for account in &accounts {
@@ -1360,7 +1362,9 @@ pub(crate) fn with_trace(kept: &[&[u8]], body: &[u8], envelope: &Envelope, recip
     for dsn in recipient.dsn.iter().filter(|dsn| !dsn.original.is_empty()) {
         push(format!("Original-Recipient: {}\r\n", trace_text(&dsn.original)));
     }
-    let date = jiff::Zoned::now().strftime("%a, %d %b %Y %H:%M:%S %z").to_string();
+    let date = jiff::ZonedDateTime::now()
+        .strftime("%a, %d %b %Y %H:%M:%S %z")
+        .to_string();
     let helo = if envelope.helo.trim().is_empty() {
         "unknown".to_string()
     } else {

@@ -1621,7 +1621,7 @@ fn imap_date(millis: i64) -> String {
     ];
     let date = jiff::Timestamp::from_millisecond(millis)
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date();
     let month = MONTHS[usize::try_from(date.month() - 1).unwrap_or(0).min(11)];
     format!("{}-{month}-{}", date.day(), date.year())

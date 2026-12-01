@@ -419,7 +419,7 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
     moqui_devkit::index::EXTRACT_VERSION.hash(&mut hasher);
     // The day of the load, local: the demo data is dated from it (a task due today, an invoice ten days overdue), so a
     // snapshot of yesterday's load reads as a day old to the specs that count on it.
-    jiff::Zoned::now().date().to_string().hash(&mut hasher);
+    jiff::ZonedDateTime::now().date().to_string().hash(&mut hasher);
     hash_tree(&framework.join("entity"), &mut hasher);
     hash_tree(&framework.join("data"), &mut hasher);
     // the default conf: the datasources and which secrets the load generates under which names (its `.env` goes with

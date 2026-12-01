@@ -489,7 +489,7 @@ fn the_daily_digest_sends_each_user_one_email_of_their_digest_topics() {
     assert!(digest.body_text.contains("  Chosen feed"), "{}", digest.body_text);
     // the dates are in the user's time zone
     let chicago = jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::get("America/Chicago").unwrap())
+        .to_zoned_datetime(jiff::tz::TimeZone::get("America/Chicago").unwrap())
         .strftime("%Y-%m-%d")
         .to_string();
     assert!(digest.body_text.contains(&chicago), "{chicago} in {}", digest.body_text);
@@ -528,7 +528,7 @@ fn the_digest_sends_a_user_only_in_their_hour() {
     let _entered = ctx.enter();
     moqui_core::service::load_definitions().unwrap();
     let chicago = jiff::tz::TimeZone::get("America/Chicago").unwrap();
-    let hour = i32::from(jiff::Timestamp::now().to_zoned(chicago).hour());
+    let hour = i32::from(jiff::Timestamp::now().to_zoned_datetime(chicago).hour());
     let carol_hour = hour.to_string();
     let dave_hour = (hour + 3).rem_euclid(24).to_string();
     {

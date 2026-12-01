@@ -1319,7 +1319,7 @@ pub fn date_of(value: &str, format: &str, date_type: &str) -> jiff::civil::Date 
             .ok()
             .or_else(|| jiff::civil::Date::strptime("%Y-%m-%d", value.trim()).ok()),
     });
-    parsed.unwrap_or_else(|| jiff::Zoned::now().date())
+    parsed.unwrap_or_else(|| jiff::ZonedDateTime::now().date())
 }
 
 /// `date` written in the field's format; a timestamp keeps the time it had, or midnight.

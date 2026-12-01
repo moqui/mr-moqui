@@ -100,7 +100,7 @@ pub(crate) fn cron_is_due(
     let Ok(now) = jiff::Timestamp::from_millisecond(now_millis) else {
         return Ok(false);
     };
-    let Some(last_schedule) = cron.last_at_or_before(&now.to_zoned(zone)) else {
+    let Some(last_schedule) = cron.last_at_or_before(&now.to_zoned_datetime(zone)) else {
         return Ok(false);
     };
     Ok(last_run_millis.is_none_or(|last_run| last_run < last_schedule.timestamp().as_millisecond()))
@@ -128,7 +128,7 @@ pub fn next_cron_execution(cron: &str, after_millis: i64) -> Result<Option<i64>,
     let Ok(after) = jiff::Timestamp::from_millisecond(after_millis) else {
         return Ok(None);
     };
-    let zoned = after.to_zoned(super::jobs::job_time_zone());
+    let zoned = after.to_zoned_datetime(super::jobs::job_time_zone());
     Ok(cron.next_after(&zoned).map(|next| next.timestamp().as_millisecond()))
 }
 

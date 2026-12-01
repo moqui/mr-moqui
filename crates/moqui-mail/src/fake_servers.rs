@@ -105,7 +105,7 @@ pub(super) struct FakeImap {
 pub(super) fn internal_date(millis: i64) -> String {
     jiff::Timestamp::from_millisecond(millis)
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%d-%b-%Y %H:%M:%S +0000")
         .to_string()
 }
@@ -641,7 +641,7 @@ fn serve_imap(stream: TcpStream, state: &Mutex<FakeImapState>) -> std::io::Resul
                             let date = args.get(index + 1).cloned().unwrap_or_default();
                             let since = jiff::civil::Date::strptime("%d-%b-%Y", &date)
                                 .ok()
-                                .and_then(|date| date.to_zoned(jiff::tz::TimeZone::UTC).ok())
+                                .and_then(|date| date.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok())
                                 .map_or(0, |zoned| zoned.timestamp().as_millisecond());
                             matching.retain(|message| message.internal_millis >= since);
                             index += 1;

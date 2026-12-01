@@ -254,7 +254,7 @@ pub(crate) fn backup_stamp(name: &str) -> Option<Timestamp> {
     }
     jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp)
         .ok()?
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .ok()
         .map(|zoned| zoned.timestamp())
 }
@@ -280,7 +280,7 @@ pub(crate) fn last_label(last: Option<Timestamp>, zone: &TimeZone) -> String {
     match last {
         Some(stamp) => format!(
             "Last backup: {}",
-            stamp.to_zoned(zone.clone()).strftime("%Y-%m-%d %H:%M")
+            stamp.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M")
         ),
         None => "Last backup: none".to_string(),
     }

@@ -2789,7 +2789,7 @@ fn email_eca_rules_run_once_on_each_new_message_a_sync_brings_in() {
     let dated = |message_id: &str, subject: &str, millis: i64| {
         let date = jiff::Timestamp::from_millisecond(millis)
             .unwrap()
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .strftime("%a, %d %b %Y %H:%M:%S +0000")
             .to_string();
         format!(

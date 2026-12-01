@@ -565,7 +565,7 @@ fn zip_time(seconds: i64) -> zip::DateTime {
     let Ok(stamp) = jiff::Timestamp::from_second(seconds) else {
         return zip::DateTime::default();
     };
-    let at = stamp.to_zoned(jiff::tz::TimeZone::UTC).datetime();
+    let at = stamp.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime();
     (|| {
         zip::DateTime::from_date_and_time(
             u16::try_from(at.year()).ok()?,

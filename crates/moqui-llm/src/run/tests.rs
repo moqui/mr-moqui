@@ -1736,7 +1736,7 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
     let mut compactions = 0;
     let start = jiff::civil::date(2026, 10, 21)
         .at(9, 0, 0, 0)
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .unwrap();
     for turn in 0..40 {
         let page = format!("Page{turn:02}");

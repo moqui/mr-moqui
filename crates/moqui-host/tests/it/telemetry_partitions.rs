@@ -25,7 +25,7 @@ fn exec(tx: &TransactionManager, sql: &str) {
 fn day_of(millis: i64) -> jiff::civil::Date {
     jiff::Timestamp::from_millisecond(millis)
         .unwrap()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date()
 }
 

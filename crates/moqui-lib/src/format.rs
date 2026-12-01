@@ -26,7 +26,7 @@
 
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ZonedDateTime};
 pub use rust_decimal::prelude::ToPrimitive;
 pub use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -426,7 +426,7 @@ pub fn format_currency(value: Decimal, symbol: &str, fraction_digits: usize, loc
 ///
 /// Returns an error for a date pattern letter that is not supported.
 pub fn format_timestamp(value: Timestamp, pattern: Option<&str>, zone: &TimeZone) -> Result<String, Error> {
-    let zoned: Zoned = value.to_zoned(zone.clone());
+    let zoned: ZonedDateTime = value.to_zoned_datetime(zone.clone());
     crate::datefmt::format(
         &zoned,
         pattern.filter(|text| !text.is_empty()).unwrap_or("yyyy-MM-dd HH:mm"),
@@ -441,7 +441,7 @@ pub fn format_timestamp(value: Timestamp, pattern: Option<&str>, zone: &TimeZone
 pub fn format_date(value: Date, pattern: Option<&str>) -> Result<String, Error> {
     let zoned = value
         .to_datetime(Time::midnight())
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .map_err(|err| Error::new(err.to_string()))?;
     crate::datefmt::format(&zoned, pattern.filter(|text| !text.is_empty()).unwrap_or("yyyy-MM-dd"))
 }
@@ -453,7 +453,7 @@ pub fn format_date(value: Date, pattern: Option<&str>) -> Result<String, Error> 
 /// Returns an error for a date pattern letter that is not supported.
 pub fn format_time(value: Time, pattern: Option<&str>) -> Result<String, Error> {
     let zoned = DateTime::from_parts(Date::constant(1970, 1, 1), value)
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .map_err(|err| Error::new(err.to_string()))?;
     crate::datefmt::format(&zoned, pattern.filter(|text| !text.is_empty()).unwrap_or("HH:mm:ss"))
 }

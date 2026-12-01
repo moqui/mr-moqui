@@ -120,8 +120,12 @@ fn mantle_search_callers_on_the_search_facade() {
     std::os::unix::fs::symlink(components.join("mr-mantle"), runtime.join("components/addon/mr-mantle")).unwrap();
 
     // The fixture's dates are days before now at noon, so the weekly periods hold them whatever today is.
-    let now = jiff::Zoned::now();
-    let noon = now.date().at(12, 0, 0, 0).to_zoned(now.time_zone().clone()).unwrap();
+    let now = jiff::ZonedDateTime::now();
+    let noon = now
+        .date()
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(now.time_zone().clone())
+        .unwrap();
     let at = |days: i64| noon.checked_sub(jiff::Span::new().days(days)).unwrap();
     let day = |days: i64| at(days).strftime("%Y-%m-%d %H:%M:%S").to_string();
     let fixture_dir = runtime.join("components/addon/zz-search-fixture");
@@ -344,7 +348,7 @@ fn the_feed_indexed_everything(facade: &moqui_core::entity::EntityFacade) {
 
 /// The four sales report services over the fixture. Totals are summed over every period line so the result does
 /// not depend on where today falls in the week.
-fn sales_reports(yesterday: &str, order_one: &jiff::Zoned) {
+fn sales_reports(yesterday: &str, order_one: &jiff::ZonedDateTime) {
     let orders = call(
         "mantle.sales.SalesReportServices.get#SalesOrderSummary",
         &[("interval", Value::string("w"))],

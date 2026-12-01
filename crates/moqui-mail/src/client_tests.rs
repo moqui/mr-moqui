@@ -2206,7 +2206,7 @@ fn the_search_line_operators_and_free_text_without_the_index() {
     let date = |days: i64| {
         jiff::Timestamp::from_millisecond(day(days))
             .unwrap()
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .strftime("%Y/%m/%d")
             .to_string()
     };

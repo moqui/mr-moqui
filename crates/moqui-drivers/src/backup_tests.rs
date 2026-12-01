@@ -248,7 +248,7 @@ fn another_database_of_the_cluster_is_archived_under_its_own_prefix() {
 
 #[cfg(unix)]
 fn week_key(stamp: Timestamp) -> (i16, i8) {
-    let week = stamp.to_zoned(TimeZone::system()).date().iso_week_date();
+    let week = stamp.to_zoned_datetime(TimeZone::system()).date().iso_week_date();
     (week.year(), week.week())
 }
 

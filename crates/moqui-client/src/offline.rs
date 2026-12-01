@@ -1274,7 +1274,7 @@ fn date_text(millis: Option<i64>) -> String {
     jiff::Timestamp::from_millisecond(millis).map_or_else(
         |_| String::new(),
         |at| {
-            at.to_zoned(jiff::tz::TimeZone::system())
+            at.to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%a, %b %-d, %Y %-I:%M %p")
                 .to_string()
         },

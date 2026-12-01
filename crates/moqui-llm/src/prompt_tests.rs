@@ -168,7 +168,7 @@ fn full_tail(headless: bool) -> TailSpec {
         now: Some(
             jiff::civil::date(2026, 10, 21)
                 .at(15, 4, 0, 0)
-                .to_zoned(jiff::tz::TimeZone::get("America/Los_Angeles").unwrap())
+                .to_zoned_datetime(jiff::tz::TimeZone::get("America/Los_Angeles").unwrap())
                 .unwrap(),
         ),
         week_start: "Monday".to_string(),

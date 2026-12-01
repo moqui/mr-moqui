@@ -312,7 +312,7 @@ impl DrawerState {
     }
 
     /// The tail of a message sent from this page at `now`.
-    pub fn tail_spec(&self, now: Option<jiff::Zoned>, week_start: &str) -> TailSpec {
+    pub fn tail_spec(&self, now: Option<jiff::ZonedDateTime>, week_start: &str) -> TailSpec {
         let page = (!self.path.is_empty()).then(|| {
             let url = ScreenState {
                 path: self.path.clone(),
@@ -345,15 +345,15 @@ impl DrawerState {
 }
 
 /// The current time in the user's time zone (the session's, else the server's), for the tail's `now` line.
-pub fn user_now() -> jiff::Zoned {
+pub fn user_now() -> jiff::ZonedDateTime {
     let zone = moqui_core::user::time_zone()
         .ok()
         .flatten()
         .filter(|zone| !zone.is_empty())
         .and_then(|zone| jiff::tz::TimeZone::get(&zone).ok());
     match zone {
-        Some(zone) => jiff::Timestamp::now().to_zoned(zone),
-        None => jiff::Zoned::now(),
+        Some(zone) => jiff::Timestamp::now().to_zoned_datetime(zone),
+        None => jiff::ZonedDateTime::now(),
     }
 }
 

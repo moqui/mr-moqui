@@ -63,7 +63,7 @@ pub(crate) fn run_id_base(now: jiff::Timestamp, pid: u32) -> String {
 fn run_id_millis(id: &str) -> Option<i64> {
     let stamp = id.get(..15)?;
     let civil = jiff::civil::DateTime::strptime(RUN_ID_TIME, stamp).ok()?;
-    let zoned = civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
+    let zoned = civil.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?;
     Some(zoned.timestamp().as_millisecond())
 }
 

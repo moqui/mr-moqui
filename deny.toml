@@ -78,6 +78,8 @@ unknown-git = "deny"
 allow-git = [
     # ironcalc, the moqui fork at a pinned revision of its main (plans/archive/IronCalc-DB.md)
     "https://github.com/moqui/IronCalc",
+    # huskarl, upstream main ahead of its release for jiff 1 (docs/Build-Test.md, Forks)
+    "https://github.com/huskarl-rs/huskarl",
     "https://github.com/moqui/quickjs-oxide",
     "https://github.com/moqui/rust-mysql-simple",
     # stun-proto and stun-types, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)

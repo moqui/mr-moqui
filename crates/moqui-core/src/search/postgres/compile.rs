@@ -1198,7 +1198,10 @@ pub fn date_range_bound(value: &Value, round_up: bool) -> Option<Timestamp> {
 pub fn parse_date_bound(value: &Value) -> Option<Timestamp> {
     match value {
         Value::Timestamp(at) => Some(*at),
-        Value::Date(date) => date.to_zoned(TimeZone::UTC).ok().map(|zoned| zoned.timestamp()),
+        Value::Date(date) => date
+            .to_zoned_datetime(TimeZone::UTC)
+            .ok()
+            .map(|zoned| zoned.timestamp()),
         Value::I32(millis) => Timestamp::from_millisecond(i64::from(*millis)).ok(),
         Value::I64(millis) => Timestamp::from_millisecond(*millis).ok(),
         Value::Decimal(_) | Value::F64(_) => {

@@ -820,7 +820,7 @@ fn check_server(client: &reqwest::blocking::Client, server: &Server, wait: Optio
 fn default_out_dir(runtime: &Path) -> PathBuf {
     let run = format!(
         "{}-{}",
-        jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"),
+        jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S"),
         std::process::id()
     );
     if moqui_core::context::layout::is_runtime(runtime) {

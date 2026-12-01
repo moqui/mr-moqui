@@ -375,7 +375,7 @@ impl Session {
             Key::Down => picker.date.checked_add(days(7)).ok(),
             Key::PageUp => picker.date.checked_add(jiff::Span::new().months(-1)).ok(),
             Key::PageDown => picker.date.checked_add(jiff::Span::new().months(1)).ok(),
-            Key::Home | Key::Char('t') => Some(jiff::Zoned::now().date()),
+            Key::Home | Key::Char('t') => Some(jiff::ZonedDateTime::now().date()),
             Key::Enter => {
                 self.overlays.pop();
                 if let Some((format, date_type)) = self.date_format(&picker.key) {

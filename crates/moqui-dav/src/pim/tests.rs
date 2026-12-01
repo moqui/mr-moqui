@@ -40,7 +40,7 @@ fn local(millis: &Value, zone: &str) -> String {
     };
     Timestamp::from_millisecond(*millis)
         .unwrap()
-        .to_zoned(TimeZone::get(zone).unwrap())
+        .to_zoned_datetime(TimeZone::get(zone).unwrap())
         .strftime("%Y-%m-%d %H:%M %:z")
         .to_string()
 }

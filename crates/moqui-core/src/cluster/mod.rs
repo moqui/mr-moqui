@@ -931,7 +931,7 @@ pub(crate) fn generate_cert_pair() -> Result<(String, String), Error> {
     let mut name = rcgen::DistinguishedName::new();
     name.push(rcgen::DnType::CommonName, "moqui-cluster");
     params.distinguished_name = name;
-    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let until = today
         .checked_add(jiff::Span::new().years(10))
         .map_err(|err| Error::new(format!("could not generate cluster tls material: {err}")))?;

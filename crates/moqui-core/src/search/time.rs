@@ -11,7 +11,7 @@
 //! end such as a report's `thru`: a rounded time closes at the start of the next unit, so `from=now/d&thru=now/d` is
 //! all of today.
 use jiff::civil::{Date, Weekday};
-use jiff::{Span, Timestamp, Zoned};
+use jiff::{Span, Timestamp, ZonedDateTime};
 use moqui_lib::error::Error;
 
 fn fail(err: impl std::fmt::Display) -> Error {
@@ -68,7 +68,9 @@ fn eval(text: &str, now: i64, up: bool, week: Option<Weekday>) -> Result<(i64, b
         return Ok((absolute(text)?, false));
     };
     let zone = crate::l10n::time_zone();
-    let mut time = Timestamp::from_millisecond(anchor).map_err(fail)?.to_zoned(zone);
+    let mut time = Timestamp::from_millisecond(anchor)
+        .map_err(fail)?
+        .to_zoned_datetime(zone);
     let mut rounded = false;
     loop {
         let mut chars = rest.chars();
@@ -141,7 +143,7 @@ fn span(unit: char, amount: i64) -> Result<Span, Error> {
     .map_err(fail)
 }
 
-fn round_down(time: &Zoned, unit: &str, week: Option<Weekday>) -> Result<Zoned, Error> {
+fn round_down(time: &ZonedDateTime, unit: &str, week: Option<Weekday>) -> Result<ZonedDateTime, Error> {
     let smallest = match unit {
         "s" => Some(jiff::Unit::Second),
         "m" => Some(jiff::Unit::Minute),
@@ -150,7 +152,11 @@ fn round_down(time: &Zoned, unit: &str, week: Option<Weekday>) -> Result<Zoned, 
     };
     if let Some(smallest) = smallest {
         return time
-            .round(jiff::ZonedRound::new().smallest(smallest).mode(jiff::RoundMode::Floor))
+            .round(
+                jiff::ZonedDateTimeRound::new()
+                    .smallest(smallest)
+                    .mode(jiff::RoundMode::Floor),
+            )
             .map_err(fail);
     }
     let date = time.date();
@@ -177,7 +183,9 @@ fn round_down(time: &Zoned, unit: &str, week: Option<Weekday>) -> Result<Zoned, 
         }
         _ => return Err(fail(format!("unknown report time rounding {unit}"))),
     };
-    date.at(0, 0, 0, 0).to_zoned(time.time_zone().clone()).map_err(fail)
+    date.at(0, 0, 0, 0)
+        .to_zoned_datetime(time.time_zone().clone())
+        .map_err(fail)
 }
 
 #[cfg(test)]

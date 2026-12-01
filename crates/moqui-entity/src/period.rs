@@ -40,7 +40,7 @@ pub fn period_range(period: &str, offset: &str, basis: &str) -> Result<(Value, V
     };
     let zone = zone();
     let basis = if basis.trim().is_empty() {
-        Timestamp::now().to_zoned(zone.clone()).date()
+        Timestamp::now().to_zoned_datetime(zone.clone()).date()
     } else if let Ok(millis) = basis.trim().parse::<i64>() {
         millis_date(millis, &zone).ok_or_else(|| Error::new(format!("period date {basis} is out of range")))?
     } else {
@@ -59,9 +59,9 @@ pub fn period_range(period: &str, offset: &str, basis: &str) -> Result<(Value, V
 fn millis_date(millis: i64, zone: &TimeZone) -> Option<Date> {
     let instant = Timestamp::from_millisecond(millis).ok()?;
     if millis.rem_euclid(86_400_000) == 0 {
-        return Some(instant.to_zoned(TimeZone::UTC).date());
+        return Some(instant.to_zoned_datetime(TimeZone::UTC).date());
     }
-    Some(instant.to_zoned(zone.clone()).date())
+    Some(instant.to_zoned_datetime(zone.clone()).date())
 }
 
 /// The session time zone, else the server's, as Java's `ec.user.getCalendarSafe()`.
@@ -72,7 +72,7 @@ fn zone() -> TimeZone {
 fn stamp(date: Date, zone: &TimeZone) -> Result<Value, Error> {
     let zoned = date
         .at(0, 0, 0, 0)
-        .to_zoned(zone.clone())
+        .to_zoned_datetime(zone.clone())
         .map_err(|err| Error::new(format!("period date {date} has no start of day: {err}")))?;
     Ok(basic_convert(&Value::I64(zoned.timestamp().as_millisecond()), "Timestamp").value)
 }

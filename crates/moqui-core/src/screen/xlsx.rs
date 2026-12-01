@@ -263,7 +263,7 @@ fn typed_value(value: &Value) -> CellValue {
             .map_or_else(|| CellValue::Text(number.to_string()), CellValue::Number),
         Value::Date(date) => CellValue::Date(*date),
         Value::Time(time) => CellValue::Time(*time),
-        Value::Timestamp(stamp) => CellValue::DateTime(stamp.to_zoned(l10n::time_zone()).datetime()),
+        Value::Timestamp(stamp) => CellValue::DateTime(stamp.to_zoned_datetime(l10n::time_zone()).datetime()),
         other => CellValue::Text(moqui_lib::object::to_plain_string(other)),
     }
 }

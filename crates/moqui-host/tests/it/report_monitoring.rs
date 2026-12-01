@@ -61,7 +61,7 @@ fn postgres_sunday_weeks_align_buckets_and_rounding() {
     let local = |text: &str| {
         text.parse::<jiff::civil::DateTime>()
             .unwrap()
-            .to_zoned(zone.clone())
+            .to_zoned_datetime(zone.clone())
             .unwrap()
             .timestamp()
     };

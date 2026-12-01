@@ -153,7 +153,8 @@ revue = { version = "=3.15.0", default-features = false }
 # QR Model 2 and Data Matrix ECC 200, emitted as inline SVG by the print helpers.
 qrcodegen = "1.8.0"
 datamatrix = { version = "0.3.3", default-features = false }
-jiff = "0.2"
+# Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
+jiff = "1"
 regex = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
 rust_decimal = { version = "1", features = ["serde"] }
@@ -414,8 +415,9 @@ form_urlencoded = "1"
 # Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "pem", "std"] }
 # OIDC and OAuth 2 client. Default feature is the native JWS verifier.
-# Loopback, metrics, and the experimental key-binding feature stay off.
-huskarl = "0.11"
+# Loopback, metrics, and the experimental key-binding feature stay off. Upstream main ahead of its next release, for
+# jiff 1 (huskarl-rs/huskarl#398); back to crates.io at that release (docs/Build-Test.md, Forks).
+huskarl = { git = "https://github.com/huskarl-rs/huskarl", rev = "35639c1537e230360bf8ccdf058e2297b04c0356" }
 # Web Push (RFC 8291 payload encryption, RFC 8292 VAPID) in moqui-core's web-push feature: P-256 ECDH and ES256 from the
 # p256 above, HKDF-SHA-256 and AES-128-GCM. The same RustCrypto generation as p256 0.14; web-push-native was set aside
 # as it links a second p256 (0.13), aes-gcm 0.10 and jwt-simple.

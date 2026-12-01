@@ -20,7 +20,7 @@
 //! ([`is_end_name`]).
 
 use jiff::civil::{Date, Weekday};
-use jiff::{Span, Zoned};
+use jiff::{Span, ZonedDateTime};
 
 /// Whether an argument name is the end of a range (`thruDate`, `createdDate_thru`, `toDate`, `endDate`).
 pub fn is_end_name(name: &str) -> bool {
@@ -54,7 +54,7 @@ pub fn weekday_of(name: &str) -> Weekday {
 
 /// The date and time a phrase stands for, as `YYYY-MM-DD HH:mm` (a start or a moment) or `YYYY-MM-DD 23:59:59` (an
 /// end when `end` or the phrase says so); `None` when the text is not a phrase, such as a date already written out.
-pub fn resolve(phrase: &str, now: &Zoned, week_start: Weekday, end: bool) -> Option<String> {
+pub fn resolve(phrase: &str, now: &ZonedDateTime, week_start: Weekday, end: bool) -> Option<String> {
     let words: Vec<String> = phrase
         .trim()
         .to_ascii_lowercase()
@@ -107,7 +107,7 @@ pub fn resolve(phrase: &str, now: &Zoned, week_start: Weekday, end: bool) -> Opt
 /// in days, weeks, months or years) from that long before `now` to `now`; a day (`2026-11-04`, `yesterday`, `3 days
 /// ago`) or a period (`last week`, `this month`) from its first moment to its last. `None` for a moment (`now`, `start
 /// of last week`) or text that is no date, which stay a value to match.
-pub fn range(phrase: &str, now: &Zoned, week_start: Weekday) -> Option<(String, String)> {
+pub fn range(phrase: &str, now: &ZonedDateTime, week_start: Weekday) -> Option<(String, String)> {
     let lower = phrase.trim().to_ascii_lowercase();
     let words: Vec<&str> = lower.split_whitespace().collect();
     if let ["last" | "past", count, unit] = words.as_slice() {
@@ -176,7 +176,7 @@ fn period(today: Date, unit: &str, offset: i64, week_start: Weekday) -> Option<(
 mod tests {
     use super::*;
 
-    fn now() -> Zoned {
+    fn now() -> ZonedDateTime {
         // a Wednesday
         "2026-10-21T14:30:00[America/Los_Angeles]".parse().unwrap()
     }

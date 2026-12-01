@@ -201,7 +201,7 @@ fn backoff_honors_retry_after_and_stops_after_three_attempts() {
         Some(Duration::from_millis(1500))
     );
     let later = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(30);
-    let date = jiff::fmt::rfc2822::to_string(&later.to_zoned(jiff::tz::TimeZone::UTC)).unwrap();
+    let date = jiff::fmt::rfc2822::to_string(&later.to_zoned_datetime(jiff::tz::TimeZone::UTC)).unwrap();
     let wait = retry_after(&headers(&[("Retry-After", &date)])).unwrap();
     assert!(
         wait > Duration::from_secs(25) && wait <= Duration::from_secs(30),

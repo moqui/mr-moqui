@@ -988,7 +988,7 @@ fn run(facade: &EntityFacade, plan: &Plan, path: &std::path::Path) -> Ended {
     } else if let Some(last_modified) = &fetched.last_modified {
         last_modified.clone()
     } else {
-        jiff::Zoned::now().date().to_string()
+        jiff::ZonedDateTime::now().date().to_string()
     };
     write_run(
         facade,

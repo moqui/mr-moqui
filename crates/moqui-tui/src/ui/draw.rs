@@ -286,7 +286,7 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     };
     let clock = match clock {
         Some(clock) => format!("{clock} "),
-        None => format!("{} ", jiff::Zoned::now().strftime("%a %H:%M")),
+        None => format!("{} ", jiff::ZonedDateTime::now().strftime("%a %H:%M")),
     };
     let mut choices = Vec::new();
     if framed.class >= WidthClass::Md {

@@ -527,7 +527,7 @@ pub(crate) fn ical_utc_millis(text: &str) -> Option<i64> {
     )
     .ok()?;
     civil
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .ok()
         .map(|zoned| zoned.timestamp().as_millisecond())
 }

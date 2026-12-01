@@ -117,7 +117,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
     crate::llm::screens::install(&fixture.factory);
 
     let label = mode.label();
-    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string();
     let run_dir = std::fs::canonicalize(runtime)
         .unwrap_or_else(|_| runtime.to_path_buf())
         .join("log/agent-eval")

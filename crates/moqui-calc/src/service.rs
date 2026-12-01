@@ -246,7 +246,7 @@ pub(crate) fn cell_data(value: &Value, zone: &jiff::tz::TimeZone) -> CellData {
         Value::Date(date) => CellData::Date(excel_date(*date)),
         Value::Time(time) => CellData::Time(excel_time(*time)),
         Value::Timestamp(stamp) => {
-            let local = stamp.to_zoned(zone.clone()).datetime();
+            let local = stamp.to_zoned_datetime(zone.clone()).datetime();
             CellData::DateTime(excel_date(local.date()) + excel_time(local.time()))
         }
         Value::Bytes(_) => CellData::Empty,

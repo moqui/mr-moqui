@@ -585,7 +585,10 @@ fn parsed_timestamp(parsed: &moqui_lib::datefmt::ParsedDate, zone: &TimeZone) ->
     .ok()?;
     match parsed.offset_seconds {
         Some(seconds) => jiff::tz::Offset::from_seconds(seconds).ok()?.to_timestamp(civil).ok(),
-        None => civil.to_zoned(zone.clone()).ok().map(|zoned| zoned.timestamp()),
+        None => civil
+            .to_zoned_datetime(zone.clone())
+            .ok()
+            .map(|zoned| zoned.timestamp()),
     }
 }
 

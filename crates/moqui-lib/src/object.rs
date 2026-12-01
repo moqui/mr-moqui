@@ -458,7 +458,7 @@ pub fn parse_date(input: &str) -> Option<Date> {
     if is_integer_text(input) {
         let millis = input.parse::<i64>().ok()?;
         let timestamp = Timestamp::from_millisecond(millis).ok()?;
-        return Some(timestamp.to_zoned(TimeZone::UTC).date());
+        return Some(timestamp.to_zoned_datetime(TimeZone::UTC).date());
     }
     None
 }
@@ -483,7 +483,7 @@ pub fn parse_time(input: &str) -> Option<Time> {
     if is_integer_text(input) {
         let millis = input.parse::<i64>().ok()?;
         let timestamp = Timestamp::from_millisecond(millis).ok()?;
-        return Some(timestamp.to_zoned(TimeZone::UTC).time());
+        return Some(timestamp.to_zoned_datetime(TimeZone::UTC).time());
     }
     None
 }
@@ -658,7 +658,7 @@ fn to_date(value: &Value) -> Option<Date> {
     match value {
         Value::Date(date) => Some(*date),
         Value::String(text) => parse_date(text),
-        Value::Timestamp(timestamp) => Some(timestamp.to_zoned(TimeZone::UTC).date()),
+        Value::Timestamp(timestamp) => Some(timestamp.to_zoned_datetime(TimeZone::UTC).date()),
         _ => None,
     }
 }
@@ -667,7 +667,7 @@ fn to_time(value: &Value) -> Option<Time> {
     match value {
         Value::Time(time) => Some(*time),
         Value::String(text) => parse_time(text),
-        Value::Timestamp(timestamp) => Some(timestamp.to_zoned(TimeZone::UTC).time()),
+        Value::Timestamp(timestamp) => Some(timestamp.to_zoned_datetime(TimeZone::UTC).time()),
         _ => None,
     }
 }
@@ -856,7 +856,7 @@ fn parts_to_timestamp(parts: &CivilParts, default_zone: &TimeZone) -> Option<Tim
     } else {
         default_zone.clone()
     };
-    Some(date_time.to_zoned(zone).ok()?.timestamp())
+    Some(date_time.to_zoned_datetime(zone).ok()?.timestamp())
 }
 
 fn resolve_zone(name: &str) -> Option<TimeZone> {
@@ -1027,7 +1027,7 @@ fn is_integer_text(input: &str) -> bool {
 
 fn date_to_timestamp(date: Date) -> Option<Timestamp> {
     let date_time = DateTime::from_parts(date, Time::midnight());
-    Some(date_time.to_zoned(TimeZone::UTC).ok()?.timestamp())
+    Some(date_time.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp())
 }
 
 fn date_epoch_millis(date: Date) -> i64 {

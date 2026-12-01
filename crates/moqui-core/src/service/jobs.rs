@@ -386,7 +386,7 @@ struct Candidate<'a> {
 fn last_occurrence(cron_text: &str, now: jiff::Timestamp) -> Result<Option<i64>, Error> {
     let cron = super::schedule::cached_cron(cron_text)?;
     Ok(cron
-        .last_at_or_before(&now.to_zoned(job_time_zone()))
+        .last_at_or_before(&now.to_zoned_datetime(job_time_zone()))
         .map(|at| at.timestamp().as_millisecond()))
 }
 

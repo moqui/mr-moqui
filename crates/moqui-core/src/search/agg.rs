@@ -53,7 +53,7 @@
 use indexmap::IndexMap;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
+use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -1052,11 +1052,11 @@ pub fn bucket_start(
     zone: &TimeZone,
     offset: SignedDuration,
 ) -> Result<Timestamp, Error> {
-    let local = at.to_zoned(zone.clone()).datetime();
+    let local = at.to_zoned_datetime(zone.clone()).datetime();
     let shifted = local.checked_sub(offset).map_err(time_error)?;
     let truncated = truncate(shifted, unit)?;
     let start = truncated.checked_add(offset).map_err(time_error)?;
-    Ok(start.to_zoned(zone.clone()).map_err(time_error)?.timestamp())
+    Ok(start.to_zoned_datetime(zone.clone()).map_err(time_error)?.timestamp())
 }
 
 /// Start of the bucket after the one that starts at `start`.
@@ -1070,7 +1070,7 @@ pub fn next_bucket(
     zone: &TimeZone,
     offset: SignedDuration,
 ) -> Result<Timestamp, Error> {
-    let local = start.to_zoned(zone.clone()).datetime();
+    let local = start.to_zoned_datetime(zone.clone()).datetime();
     // Step from the unshifted boundary, so a month offset stays on the same day of the month.
     let base = local.checked_sub(offset).map_err(time_error)?;
     let stepped = match unit {
@@ -1084,7 +1084,7 @@ pub fn next_bucket(
     }
     .map_err(time_error)?;
     let next = stepped.checked_add(offset).map_err(time_error)?;
-    Ok(next.to_zoned(zone.clone()).map_err(time_error)?.timestamp())
+    Ok(next.to_zoned_datetime(zone.clone()).map_err(time_error)?.timestamp())
 }
 
 fn truncate(local: DateTime, unit: CalendarUnit) -> Result<DateTime, Error> {
@@ -1113,7 +1113,7 @@ fn truncate(local: DateTime, unit: CalendarUnit) -> Result<DateTime, Error> {
 ///
 /// Returns an error when the pattern has a letter outside the supported subset.
 pub fn key_display(key: Timestamp, zone: &TimeZone, format: Option<&str>) -> Result<String, Error> {
-    let zoned: Zoned = key.to_zoned(zone.clone());
+    let zoned: ZonedDateTime = key.to_zoned_datetime(zone.clone());
     match format {
         Some(pattern) => moqui_lib::datefmt::format(&zoned, pattern),
         None => moqui_lib::datefmt::format(&zoned, "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"),

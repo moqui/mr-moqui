@@ -613,7 +613,7 @@ fn muted(body: &Json, labels: &Json, now: i64) -> bool {
     let Ok(time) = jiff::Timestamp::from_millisecond(now) else {
         return false;
     };
-    let time = time.to_zoned(moqui_core::l10n::time_zone());
+    let time = time.to_zoned_datetime(moqui_core::l10n::time_zone());
     let weekday = time.date().weekday().to_monday_zero_offset() as u64;
     for timing in body["muteTimings"].as_array().into_iter().flatten() {
         if timing["weekdays"]

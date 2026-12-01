@@ -44,7 +44,7 @@ moqui-client-tauri = { path = "../moqui-client-tauri" }
 keyring-core = "1"
 moqui-core = { path = "../moqui-core", default-features = false }
 # Backup names and the last backup's time (src/backup.rs), as the framework's.
-jiff = "0.2"
+jiff = "1"
 # The backup folder and restore dialogs (src/backup.rs). Not tauri-plugin-dialog: its script replaces window.alert
 # and window.confirm on every page, the node's too. On Linux the portal, not GTK 3, which the GTK 4 app cannot load.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
