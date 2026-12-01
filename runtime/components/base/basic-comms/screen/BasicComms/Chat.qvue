@@ -756,7 +756,7 @@ const pendingTemplate = `
             <q-spinner v-if="item.status === 'sending'" size="12px" class="q-mr-xs"></q-spinner>
             <q-icon v-else :name="item.status === 'failed' ? 'sym_o_error' : 'sym_o_schedule'" size="14px" class="q-mr-xs"></q-icon>
             <span class="ellipsis">{{room.pendingText(item)}}</span>
-            <template v-if="item.status === 'failed'">
+            <template v-if="item.status === 'failed' || room.pendingStuck(item)">
                 <q-btn v-if="!item.expired" flat dense no-caps size="sm" color="primary" :label="room.t('Retry')" class="q-ml-sm" @click="room.retryPending(item)"></q-btn>
                 <q-btn flat dense no-caps size="sm" :label="room.t('Delete')" @click="room.discardPending(item)"></q-btn>
             </template>
@@ -4065,8 +4065,17 @@ const chatRoom = {
                 this.$nextTick(() => this.scrollToBottom());
             }
         },
+        // A message that waits and did not go after tries (or a while): never a silent "Waiting to send". It shows why
+        // and offers Retry and Delete; the outbox keeps trying on its own too.
+        pendingStuck(item) {
+            if (!item || (item.status !== 'waiting' && item.status !== 'held')) return false;
+            return Number(item.attempts || 0) >= 2 || (Number(item.createdDate || 0) > 0 && Date.now() - Number(item.createdDate) > 20000);
+        },
         pendingText(item) {
             if (item.status === 'sending') return t('Sending…');
+            if (item.status === 'waiting' && this.pendingStuck(item) && !this.offline) {
+                return (item.error ? t('Not sent yet:') + ' ' + item.error : t('Not sent yet')) + ' · ' + t('trying again');
+            }
             if (item.status === 'failed') return item.expired ? t('Not sent: its files are no longer kept') : (item.error ? t('Not sent:') + ' ' + item.error : t('Not sent'));
             if (item.status === 'held') return t('Waiting: sign in again to send it');
             return this.offline ? t('Waiting for the connection') : t('Waiting to send');
