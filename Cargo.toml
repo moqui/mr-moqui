@@ -172,10 +172,9 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 # Signer stand-ins. Stay in RustCrypto (or aws-lc). No OpenSSL.
 hmac = "0.13"
 # Ed25519 webhook signatures (moqui-channels): the aws-lc-rs that rustls, rcgen and str0m already link, with the default
-# features they turn on. Held at 1.18.2, the release on aws-lc-sys 0.46, which mail-auth 0.15 names itself, so AWS-LC
-# is built once (1.19 is on 0.47 and adds features only). Lift it when mail-auth moves past 0.46; deny.toml refuses a
-# second aws-lc-sys.
-aws-lc-rs = "=1.18.2"
+# features they turn on. Exact, at the release on the aws-lc-sys that mail-auth names itself (0.16: ^0.47), so AWS-LC
+# is built once; move the two together. deny.toml refuses a second aws-lc-sys.
+aws-lc-rs = "=1.19.0"
 sha2 = "0.11"
 # Substring search of multipart bodies (crates/moqui-core/src/web/multipart.rs). Already in the graph.
 memchr = "2.8"
@@ -243,10 +242,10 @@ imap = { version = "=3.0.0-alpha.15", default-features = false }
 # below.
 mail-parser = { version = "1", default-features = false }
 # Mail authentication (moqui-mail `auth`, plans/archive/Edge-Node.md §5.4 E5b): SPF, DKIM, DMARC and ARC verified, DKIM signed,
-# MTA-STS records. aws-lc-rs is its crypto (it names aws-lc-sys 0.46 itself, for ML-DSA, so aws-lc-rs is held to the
-# release on 0.46 above; rust-crypto would add a second rsa instead) and hickory its DNS. It turns on mail-parser's
+# MTA-STS records. aws-lc-rs is its crypto (it names aws-lc-sys itself, ^0.47 in 0.16, for ML-DSA, so aws-lc-rs is held
+# to the release on it above; rust-crypto would add a second rsa instead) and hickory its DNS. It turns on mail-parser's
 # full_encoding.
-mail-auth = { version = "0.15", default-features = false, features = ["aws-lc-rs", "arc"] }
+mail-auth = { version = "0.16", default-features = false, features = ["aws-lc-rs", "arc"] }
 # The DNS resolver mail-auth queries through, configured here (moqui-mail `dns`: MX, TXT, A and AAAA, for the MTA and
 # E10's DNS checks), and moqui-sip's SRV lookups of trunk hosts. Its defaults are system-config and the Tokio runtime.
 hickory-resolver = "0.26"
@@ -322,7 +321,7 @@ html5ever = "0.40"
 ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "3a593862f7b9005ad8859aa6d6d47ccda2d80e69" }
 # Test fixtures only (a dev-dependency of the crates whose tests read a workbook another writer made): the xlsx writers
 # are on ironcalc. Defaults are empty; the chrono and jiff features stay off.
-rust_xlsxwriter = { version = "0.103", default-features = false }
+rust_xlsxwriter = { version = "0.105", default-features = false }
 # read#Spreadsheet: xlsx, xlsm, xlsb, xls, and ods. Defaults are empty; chrono (dates) stays off, dates are read as
 # Excel serial numbers. Shares zip with ironcalc.
 calamine = { version = "0.38", default-features = false }
@@ -351,7 +350,7 @@ gix = { version = "0.90", default-features = false, features = [
 ] }
 # The dev file watcher (crates/moqui-core/src/devtools/watch.rs, the devtools feature): inotify, FSEvents and
 # ReadDirectoryChangesW behind one API. CC0-1.0.
-notify = { version = "8.2" }
+notify = { version = "9" }
 # The pack writer (data::output, the `generate` feature) and a delta-base cache for the git server
 # (crates/moqui-git/src/server): gix reaches gix-pack without either. The version moves with gix's.
 gix-pack = { version = "0.77", default-features = false, features = ["generate", "pack-cache-lru-dynamic"] }
