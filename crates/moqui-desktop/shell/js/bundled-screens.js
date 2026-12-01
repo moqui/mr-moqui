@@ -2993,6 +2993,9 @@ module.exports = {
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
+// The password once it is sent: out of the field (and so out of the page's accessibility tree, which screen readers and
+// test tools read), kept only here for the second factor's step, and dropped when that step ends.
+const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
 
 module.exports = {
@@ -3018,6 +3021,7 @@ module.exports = {
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
         canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
     },
+    beforeUnmount() { held.delete(this); },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
@@ -3026,15 +3030,21 @@ module.exports = {
             if (!this.ready || this.busy) return;
             this.busy = true;
             this.error = '';
-            host().signIn({ server: this.server.trim(), username: this.username.trim(), password: this.password, code: this.code.trim(),
+            if (!this.codeAsk) { held.set(this, this.password); this.password = ''; }
+            host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
                 // signed in: the host shows the account's shell
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                }
-            }, (err) => { this.busy = false; this.error = message(err); });
+                } else held.delete(this);
+            }, (err) => {
+                this.busy = false;
+                this.error = message(err);
+                // a refused password is typed again; a refused code keeps the password for the next code
+                if (!this.codeAsk) held.delete(this);
+            });
         },
         // the server's identity providers, for its SSO sign-in in the system browser
         findProviders() {
@@ -3054,13 +3064,13 @@ module.exports = {
                 (err) => { this.busy = false; this.error = message(err); });
         },
         cancelSso() { host().ssoCancel().then(() => { this.waiting = false; }, (err) => { this.error = message(err); }); },
-        back() { this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
+        back() { held.delete(this); this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
         cancel() { host().switchAccount(this.state.current).catch((err) => { this.error = message(err); }); },
         sendCode(factor) {
             this.busy = true;
             this.sent = false;
             this.error = '';
-            host().sendCode({ server: this.server.trim(), username: this.username.trim(), password: this.password, factor }).then(() => {
+            host().sendCode({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', factor }).then(() => {
                 this.busy = false;
                 this.sent = true;
             }, (err) => { this.busy = false; this.error = message(err); });
