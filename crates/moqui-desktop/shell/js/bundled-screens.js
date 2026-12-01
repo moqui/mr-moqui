@@ -6023,6 +6023,13 @@ const roomTemplate = `
                     <q-item v-if="encryptOffered" clickable v-close-popup class="m-chat-start-encrypted-item" @click="startEncrypted">
                         <q-item-section avatar><q-icon name="sym_o_lock"></q-icon></q-item-section>
                         <q-item-section>{{encryptedSibling ? t('Open the encrypted chat') : t('Start an encrypted chat')}}</q-item-section></q-item>
+                    <!-- the links an app adds for this member (Comms.md "Room menu links"): pages on this server -->
+                    <template v-if="menuLinks.length">
+                        <q-separator></q-separator>
+                        <q-item v-for="link in menuLinks" :key="link.path" clickable v-close-popup tag="a" :href="link.path" class="m-chat-menu-link">
+                            <q-item-section avatar><q-icon name="sym_o_open_in_new"></q-icon></q-item-section>
+                            <q-item-section>{{link.label}}</q-item-section></q-item>
+                    </template>
                     <template v-if="isMember && !single">
                         <q-separator></q-separator>
                         <q-item clickable v-close-popup @click="leave">
@@ -6839,6 +6846,7 @@ const chatRoom = {
             uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
+            menuLinks: [],
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
@@ -7567,6 +7575,17 @@ const chatRoom = {
             this.loadBlock();
             this.loadJoinCount();
             this.loadSuggestions();
+            this.loadMenuLinks();
+        },
+        // ---- room menu links (Comms.md "Room menu links"): same-server paths only ----
+        loadMenuLinks() {
+            if (!this.isMember || noConnection()) { this.menuLinks = []; return; }
+            const roomId = this.roomId;
+            this.get('roomMenuLinks', { chatRoomId: roomId }).then((json) => {
+                if (roomId !== this.roomId) return;
+                const good = (link) => link && typeof link.label === 'string' && link.label && typeof link.path === 'string' && /^\/(?![\/\\])/.test(link.path);
+                this.menuLinks = Array.isArray(json.links) ? json.links.filter(good).slice(0, 3) : [];
+            }, () => {});
         },
         // ---- composer suggestions (Comms.md "Composer suggestions") ----
         loadSuggestions() {
@@ -7852,6 +7871,7 @@ const chatRoom = {
             if (!payload || payload.chatRoomId !== this.roomId) return;
             if (payload.action === 'left') { this.$emit('left', this.roomId); return; }
             if (payload.action === 'suggestions') { this.loadSuggestions(); return; }
+            if (payload.action === 'menuLinks') { this.loadMenuLinks(); return; }
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
@@ -13015,8 +13035,40 @@ module.exports = {
                                               [_directive_close_popup]
                                             ])
                                           : _createCommentVNode("", true),
-                                        (_ctx.isMember && !_ctx.single)
+                                        (_ctx.menuLinks.length)
                                           ? (_openBlock(), _createElementBlock(_Fragment, { key: 14 }, [
+                                              _createVNode(_component_q_separator),
+                                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.menuLinks, (link) => {
+                                                return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                  key: link.path,
+                                                  clickable: "",
+                                                  tag: "a",
+                                                  href: link.path,
+                                                  class: "m-chat-menu-link"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                      default: _withCtx(() => [
+                                                        _createVNode(_component_q_icon, { name: "sym_o_open_in_new" })
+                                                      ]),
+                                                      _: 1
+                                                    }),
+                                                    _createVNode(_component_q_item_section, null, {
+                                                      default: _withCtx(() => [
+                                                        _createTextVNode(_toDisplayString(link.label), 1)
+                                                      ]),
+                                                      _: 2
+                                                    }, 1024)
+                                                  ]),
+                                                  _: 2
+                                                }, 1032, ["href"])), [
+                                                  [_directive_close_popup]
+                                                ])
+                                              }), 128))
+                                            ], 64))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.isMember && !_ctx.single)
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",
@@ -13046,7 +13098,7 @@ module.exports = {
                                             ], 64))
                                           : _createCommentVNode("", true),
                                         (_ctx.single)
-                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 16 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",
