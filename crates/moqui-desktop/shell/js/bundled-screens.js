@@ -5400,6 +5400,19 @@ const composerTemplate = `
         <q-toggle v-if="canViewOnce" v-model="viewOnce" dense size="sm" icon="sym_o_looks_one" class="q-ml-xs m-chat-view-once-toggle" :label="room.t('View once')"></q-toggle>
         <span v-if="viewOnce && canViewOnce && !isEmptyHtml(body)" class="text-caption text-warning q-ml-xs self-center">{{room.t('A view-once photo has no text')}}</span>
     </div>
+    <!-- composer suggestions (Comms.md "Composer suggestions"): up to 3 drafts an app set; a tap puts one in the composer and
+        sends nothing; × hides them -->
+    <div v-if="!threadRoot && room.composerSuggests.length" class="row items-center no-wrap q-mb-xs m-chat-composer-suggestions"
+            role="group" :aria-label="room.t('Suggested replies')">
+        <div class="row no-wrap col" style="overflow-x:auto">
+            <q-btn v-for="(item, index) in room.composerSuggests" :key="index + ':' + item.text" outline rounded no-caps color="primary"
+                    class="q-mr-xs m-chat-composer-suggestion" style="min-height:48px;max-width:260px"
+                    :aria-label="room.t('Put in the message box') + ': ' + item.text" @click="takeSuggestion(index)">
+                <span class="ellipsis">{{item.text}}</span></q-btn>
+        </div>
+        <q-btn flat round icon="sym_o_close" style="min-width:48px;min-height:48px" :aria-label="room.t('Hide the suggestions')"
+                @click="room.dismissComposerSuggestions()"></q-btn>
+    </div>
     <m-rich-text ref="editor" v-model="body" :name="'chatBody' + uid" light rows="1" :enter="room.prefs.enterSends === false ? 'newline' : 'submit'"
             :label="editorLabel" :placeholder="placeholder" :mention-url="room.url('mentionUsers')" :mention-parameters="{chatRoomId: room.roomId}" @submit="send"></m-rich-text>
     <div class="row items-center no-wrap q-mt-xs m-chat-composer-actions">
@@ -5545,6 +5558,14 @@ const chatComposer = {
             const editor = this.$refs.editor && this.$refs.editor.editor;
             if (editor) editor.commands.focus('end');
         },
+        // a tap on a composer suggestion: its text goes in the composer (after a space when there is text), nothing is sent
+        takeSuggestion(index) {
+            this.room.useComposerSuggestion(index).then((text) => {
+                if (!text) return;
+                if (isEmptyHtml(this.body)) { this.body = '<p>' + moqui.chat.escapeHtml(text) + '</p>'; this.$nextTick(() => this.focus()); }
+                else this.insert(' ' + text);
+            }, () => {});
+        },
         insert(text) {
             const editor = this.$refs.editor && this.$refs.editor.editor;
             if (editor) editor.chain().focus().insertContent(text).run();
@@ -5587,6 +5608,7 @@ const chatComposer = {
             const files = this.files;
             const viewOnce = this.viewOnce && this.canViewOnce;
             this.sending = true;
+            if (!this.threadRoot) this.room.composerSuggests = [];
             this.clear();
             this.viewOnce = false;
             this.room.sendMessage({ body: isEmptyHtml(body) ? '' : body, attachmentIds: ids, files: files.filter((file) => file.chatAttachmentId),
@@ -6816,6 +6838,7 @@ const chatRoom = {
         return {
             uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
+            composerSuggests: [],
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
@@ -7543,6 +7566,26 @@ const chatRoom = {
             this.loadTrust();
             this.loadBlock();
             this.loadJoinCount();
+            this.loadSuggestions();
+        },
+        // ---- composer suggestions (Comms.md "Composer suggestions") ----
+        loadSuggestions() {
+            if (!this.isMember || !this.access.canPost || noConnection()) { this.composerSuggests = []; return; }
+            const roomId = this.roomId;
+            this.get('composerSuggestions', { chatRoomId: roomId }).then((json) => {
+                if (roomId === this.roomId) this.composerSuggests = Array.isArray(json.suggestions) ? json.suggestions.filter((item) => item && item.text).slice(0, 3) : [];
+            }, () => {});
+        },
+        // the text of suggestion index for the composer; the list goes (the server clears it)
+        useComposerSuggestion(index) {
+            const item = this.composerSuggests[index];
+            if (!item) return Promise.resolve(null);
+            this.composerSuggests = [];
+            return this.post('useComposerSuggestion', { chatRoomId: this.roomId, index, text: item.text }).then((json) => json.text || null);
+        },
+        dismissComposerSuggestions() {
+            this.composerSuggests = [];
+            this.post('dismissComposerSuggestions', { chatRoomId: this.roomId }).then(() => {}, () => {});
         },
         // the join requests a moderator sees (Comms-Messaging §18.3 phase 17): the banner, moved by the room's pushes
         openInvites() { if (!needsConnection()) this.joinUi.links = true; },
@@ -7808,6 +7851,7 @@ const chatRoom = {
         onRoomSignal(payload) {
             if (!payload || payload.chatRoomId !== this.roomId) return;
             if (payload.action === 'left') { this.$emit('left', this.roomId); return; }
+            if (payload.action === 'suggestions') { this.loadSuggestions(); return; }
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
@@ -17028,6 +17072,46 @@ module.exports = {
                               }, _toDisplayString(_ctx.room.t('A view-once photo has no text')), 1))
                             : _createCommentVNode("", true)
                         ]))
+                      : _createCommentVNode("", true),
+                    (!_ctx.threadRoot && _ctx.room.composerSuggests.length)
+                      ? (_openBlock(), _createElementBlock("div", {
+                          key: 3,
+                          class: "row items-center no-wrap q-mb-xs m-chat-composer-suggestions",
+                          role: "group",
+                          "aria-label": _ctx.room.t('Suggested replies')
+                        }, [
+                          _createElementVNode("div", {
+                            class: "row no-wrap col",
+                            style: {"overflow-x":"auto"}
+                          }, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.room.composerSuggests, (item, index) => {
+                              return (_openBlock(), _createBlock(_component_q_btn, {
+                                key: index + ':' + item.text,
+                                outline: "",
+                                rounded: "",
+                                "no-caps": "",
+                                color: "primary",
+                                class: "q-mr-xs m-chat-composer-suggestion",
+                                style: {"min-height":"48px","max-width":"260px"},
+                                "aria-label": _ctx.room.t('Put in the message box') + ': ' + item.text,
+                                onClick: $event => (_ctx.takeSuggestion(index))
+                              }, {
+                                default: _withCtx(() => [
+                                  _createElementVNode("span", { class: "ellipsis" }, _toDisplayString(item.text), 1)
+                                ]),
+                                _: 2
+                              }, 1032, ["aria-label", "onClick"]))
+                            }), 128))
+                          ]),
+                          _createVNode(_component_q_btn, {
+                            flat: "",
+                            round: "",
+                            icon: "sym_o_close",
+                            style: {"min-width":"48px","min-height":"48px"},
+                            "aria-label": _ctx.room.t('Hide the suggestions'),
+                            onClick: $event => (_ctx.room.dismissComposerSuggestions())
+                          }, null, 8, ["aria-label", "onClick"])
+                        ], 8, ["aria-label"]))
                       : _createCommentVNode("", true),
                     _createVNode(_component_m_rich_text, {
                       ref: "editor",

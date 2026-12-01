@@ -168,6 +168,24 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <entity entity-name="ChatComposerSuggestion" package="moqui.chat" use="transactional" cache="never">
+        <description>The suggested drafts a member sees above the room's composer (docs/tools/Comms.md "Composer
+            suggestions"): up to 3 short texts that an app sets (ChatSuggestServices.set#ComposerSuggestions). A tap puts the
+            text in the composer and sends nothing; the member edits it or sends it as it is. A tap (use#ComposerSuggestion) or
+            the dismiss (dismiss#ComposerSuggestions) clears them; an app reacts to either with a SECA. One row per member of a
+            room; no row or an empty list: no suggestions.</description>
+        <field name="chatRoomId" type="id" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="suggestionsJson" type="text-long"><description>[{text, ref}]: text is what goes in the composer (1 to
+            200 characters), ref the app's own key of it (optional)</description></field>
+        <field name="sourceRef" type="text-medium"><description>The app's key of this set (optional), given back on a use
+            or a dismiss</description></field>
+        <field name="setByUserId" type="id"/>
+        <field name="setDate" type="date-time"/>
+        <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+
     <entity entity-name="ChatEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event of a room's timeline, numbered per room (eventSeq: 1, 2, ... in the order they happened).
             A message (CetMessage) has its content in contentJson: {body (safe HTML), mentions [userId], attachments

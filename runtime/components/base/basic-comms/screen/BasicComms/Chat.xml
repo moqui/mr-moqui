@@ -403,6 +403,31 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- my composer suggestions in a room (ChatSuggestServices, Comms.md "Composer suggestions"): texts only -->
+    <transition name="composerSuggestions" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatSuggestServices.get#ComposerSuggestions').parameters({chatRoomId: chatRoomId || ''}).call()
+            ec.web.sendJsonResponse(ec.message.hasError() ? {suggestions: []} : {suggestions: out.suggestionList || [], setDate: out.setDate || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- a tap on a composer suggestion: its text goes in the composer; nothing is sent -->
+    <transition name="useComposerSuggestion">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatSuggestServices.use#ComposerSuggestion').parameters({chatRoomId: chatRoomId || '',
+                index: Number(index || 0), text: text || null}).call()
+            ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {text: out.text})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- × on the composer suggestions: they are hidden -->
+    <transition name="dismissComposerSuggestions">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatSuggestServices.dismiss#ComposerSuggestions').parameters({chatRoomId: chatRoomId || ''}).call()
+            ec.web.sendJsonResponse({dismissed: !ec.message.hasError() && out.dismissed === true})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- the sender takes the link previews off their message -->
     <transition name="removePreviews">
         <actions><script><![CDATA[
