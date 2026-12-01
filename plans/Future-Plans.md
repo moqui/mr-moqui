@@ -50,6 +50,10 @@ is left, by stream; the designs are in the archived plan and the interface guide
   messages; reactions in the archive; offline delivery outside MAM; XEP-0184 receipts; stanzas between XMPP sessions on
   different nodes; revoking an XMPP user's TURN credential.
 
+**Mesh**: chat over a radio mesh with no IP network (MeshCore first, then Meshtastic and Reticulum), commands over
+chat and LAN-only operation, is [Chat-Mesh](Chat-Mesh.md). It relays between a room's networks and leaves C3b and C6
+to the plans above.
+
 **Messaging** (from [Comms-Messaging](archive/Comms-Messaging.md), archived 2026-11-29 with its phases 0 to 22 built).
 The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the
 iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a phone and with live providers are in
