@@ -13,7 +13,8 @@ is left, by stream; the designs are in the archived plan and the interface guide
   (Telegram's long poll) needs its adapter to run on one node only, by a leader election; today an adapter starts on
   every node that runs the worker.
 - **C3b**, XMPP federation (server to server with TLS and SASL EXTERNAL, dialback), with its edge node split
-  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need.
+  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need. Now planned in
+  [JMP-Chat](JMP-Chat.md) (J2 and J4), with a JMP number's texts on it.
 - **C6a, C6b, C6c**: the Matrix client API (Element on C7's key endpoints), federation and the appservice API.
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 
