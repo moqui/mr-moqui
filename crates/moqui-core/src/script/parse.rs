@@ -267,8 +267,11 @@ pub(crate) fn module_not_inert(source: &str) -> Option<String> {
             }),
             Expression::ObjectExpression(object) => object.properties.iter().all(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => {
-                    (!property.computed || property.key.as_expression().is_some_and(again)) && again(&property.value)
+                    (!property.key.is_computed() || property.key.as_expression().is_some_and(again))
+                        && again(&property.value)
                 }
+                // a method, getter or setter is a function, as a function expression value is
+                ObjectPropertyKind::MethodProperty(_) => false,
                 ObjectPropertyKind::SpreadProperty(spread) => again(&spread.argument),
             }),
             Expression::NewExpression(new) => {

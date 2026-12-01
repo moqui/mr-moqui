@@ -302,13 +302,13 @@ getrandom = { version = "0.4", features = ["std"] }
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
 quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "ad56ffec86877daea9ea4b153912c812fac0bd23", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
-oxc_parser = "0.159"
+oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
-oxc_allocator = "0.159"
+oxc_allocator = "0.161"
 # The ESTree JSON of a parsed expression, for the server-static compatibility walk. Already in the tree under oxc_parser.
-oxc_ast = { version = "0.159", features = ["serialize"] }
+oxc_ast = { version = "0.161", features = ["serialize"] }
 # Spans of parsed nodes, for the test harness power-assert rewrite. Already in the tree under oxc_parser.
-oxc_span = "0.159"
+oxc_span = "0.161"
 # HTML cleaning for allow-html="safe" service parameters. MIT OR Apache-2.0. Builder::default() is the
 # conservative maintained allow-list; there is no custom list in this repo.
 ammonia = "4"

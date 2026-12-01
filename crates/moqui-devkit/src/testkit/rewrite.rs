@@ -429,7 +429,7 @@ fn string_object(value: &Expression<'_>) -> Result<Vec<(String, String)>, Error>
                     _ => Err(not_strings()),
                 }
             }
-            ObjectPropertyKind::SpreadProperty(_) => Err(not_strings()),
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => Err(not_strings()),
         })
         .collect()
 }
@@ -475,30 +475,32 @@ impl Rewriter<'_> {
 
     fn feature_object(&mut self, object: &ObjectExpression<'_>) {
         for property in &object.properties {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
-                continue;
+            // `then: () => ...`, `then: function () {...}` or the method `then() {...}`. A concise arrow body is one
+            // expression, a condition of its own.
+            let (key, body, expression) = match property {
+                ObjectPropertyKind::ObjectProperty(property) if !property.shorthand => match &property.value {
+                    Expression::FunctionExpression(function) => (&property.key, function.body.as_deref(), None),
+                    Expression::ArrowFunctionExpression(arrow) => {
+                        (&property.key, arrow.body.as_function_body(), arrow.body.as_expression())
+                    }
+                    _ => continue,
+                },
+                ObjectPropertyKind::MethodProperty(method) => (&method.key, method.value.body.as_deref(), None),
+                _ => continue,
             };
-            if property.computed || property.shorthand {
+            if key.is_computed() {
                 continue;
             }
-            let Some(name) = property.key.static_name() else {
+            let Some(name) = key.static_name() else {
                 continue;
             };
             if name != "then" && name != "expect" {
                 continue;
             }
-            // A concise arrow body is one expression, a condition of its own.
-            let (body, expression) = match &property.value {
-                Expression::FunctionExpression(function) => (function.body.as_deref(), None),
-                Expression::ArrowFunctionExpression(arrow) => {
-                    (arrow.body.as_function_body(), arrow.body.as_expression())
-                }
-                _ => continue,
-            };
             if body.is_none() && expression.is_none() {
                 continue;
             }
-            let key = property.key.span();
+            let key = key.span();
             // The key as written may be quoted; it becomes a plain name.
             self.push(
                 key.start,
