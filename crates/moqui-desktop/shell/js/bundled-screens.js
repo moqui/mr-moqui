@@ -2993,6 +2993,9 @@ module.exports = {
 const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
+// The password once it is sent: out of the field (and so out of the page's accessibility tree, which screen readers and
+// test tools read), kept only here for the second factor's step, and dropped when that step ends.
+const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
 
 module.exports = {
@@ -3018,6 +3021,7 @@ module.exports = {
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
         canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
     },
+    beforeUnmount() { held.delete(this); },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
@@ -3026,15 +3030,21 @@ module.exports = {
             if (!this.ready || this.busy) return;
             this.busy = true;
             this.error = '';
-            host().signIn({ server: this.server.trim(), username: this.username.trim(), password: this.password, code: this.code.trim(),
+            if (!this.codeAsk) { held.set(this, this.password); this.password = ''; }
+            host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
                 // signed in: the host shows the account's shell
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                }
-            }, (err) => { this.busy = false; this.error = message(err); });
+                } else held.delete(this);
+            }, (err) => {
+                this.busy = false;
+                this.error = message(err);
+                // a refused password is typed again; a refused code keeps the password for the next code
+                if (!this.codeAsk) held.delete(this);
+            });
         },
         // the server's identity providers, for its SSO sign-in in the system browser
         findProviders() {
@@ -3054,13 +3064,13 @@ module.exports = {
                 (err) => { this.busy = false; this.error = message(err); });
         },
         cancelSso() { host().ssoCancel().then(() => { this.waiting = false; }, (err) => { this.error = message(err); }); },
-        back() { this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
+        back() { held.delete(this); this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
         cancel() { host().switchAccount(this.state.current).catch((err) => { this.error = message(err); }); },
         sendCode(factor) {
             this.busy = true;
             this.sent = false;
             this.error = '';
-            host().sendCode({ server: this.server.trim(), username: this.username.trim(), password: this.password, factor }).then(() => {
+            host().sendCode({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', factor }).then(() => {
                 this.busy = false;
                 this.sent = true;
             }, (err) => { this.busy = false; this.error = message(err); });
@@ -6023,6 +6033,13 @@ const roomTemplate = `
                     <q-item v-if="encryptOffered" clickable v-close-popup class="m-chat-start-encrypted-item" @click="startEncrypted">
                         <q-item-section avatar><q-icon name="sym_o_lock"></q-icon></q-item-section>
                         <q-item-section>{{encryptedSibling ? t('Open the encrypted chat') : t('Start an encrypted chat')}}</q-item-section></q-item>
+                    <!-- the links an app adds for this member (Comms.md "Room menu links"): pages on this server -->
+                    <template v-if="menuLinks.length">
+                        <q-separator></q-separator>
+                        <q-item v-for="link in menuLinks" :key="link.path" clickable v-close-popup tag="a" :href="link.path" class="m-chat-menu-link">
+                            <q-item-section avatar><q-icon name="sym_o_open_in_new"></q-icon></q-item-section>
+                            <q-item-section>{{link.label}}</q-item-section></q-item>
+                    </template>
                     <template v-if="isMember && !single">
                         <q-separator></q-separator>
                         <q-item clickable v-close-popup @click="leave">
@@ -6839,6 +6856,7 @@ const chatRoom = {
             uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
+            menuLinks: [],
             events: [], hasMoreBefore: false, hasMoreAfter: false, gapBefore: false, gapAfter: false, loadingOlder: false, loadingNewer: false,
             myLastRead: 0, dividerSeq: null, highlightSeq: null, atBottom: true, newBelow: 0, holdRead: false,
             hoverKey: null, tapKey: null, sheet: { open: false, item: null, inThread: false }, editing: null, replyTo: null, side: null,
@@ -7567,6 +7585,17 @@ const chatRoom = {
             this.loadBlock();
             this.loadJoinCount();
             this.loadSuggestions();
+            this.loadMenuLinks();
+        },
+        // ---- room menu links (Comms.md "Room menu links"): same-server paths only ----
+        loadMenuLinks() {
+            if (!this.isMember || noConnection()) { this.menuLinks = []; return; }
+            const roomId = this.roomId;
+            this.get('roomMenuLinks', { chatRoomId: roomId }).then((json) => {
+                if (roomId !== this.roomId) return;
+                const good = (link) => link && typeof link.label === 'string' && link.label && typeof link.path === 'string' && /^\/(?![\/\\])/.test(link.path);
+                this.menuLinks = Array.isArray(json.links) ? json.links.filter(good).slice(0, 3) : [];
+            }, () => {});
         },
         // ---- composer suggestions (Comms.md "Composer suggestions") ----
         loadSuggestions() {
@@ -7852,6 +7881,7 @@ const chatRoom = {
             if (!payload || payload.chatRoomId !== this.roomId) return;
             if (payload.action === 'left') { this.$emit('left', this.roomId); return; }
             if (payload.action === 'suggestions') { this.loadSuggestions(); return; }
+            if (payload.action === 'menuLinks') { this.loadMenuLinks(); return; }
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
@@ -13015,8 +13045,40 @@ module.exports = {
                                               [_directive_close_popup]
                                             ])
                                           : _createCommentVNode("", true),
-                                        (_ctx.isMember && !_ctx.single)
+                                        (_ctx.menuLinks.length)
                                           ? (_openBlock(), _createElementBlock(_Fragment, { key: 14 }, [
+                                              _createVNode(_component_q_separator),
+                                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.menuLinks, (link) => {
+                                                return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                  key: link.path,
+                                                  clickable: "",
+                                                  tag: "a",
+                                                  href: link.path,
+                                                  class: "m-chat-menu-link"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                      default: _withCtx(() => [
+                                                        _createVNode(_component_q_icon, { name: "sym_o_open_in_new" })
+                                                      ]),
+                                                      _: 1
+                                                    }),
+                                                    _createVNode(_component_q_item_section, null, {
+                                                      default: _withCtx(() => [
+                                                        _createTextVNode(_toDisplayString(link.label), 1)
+                                                      ]),
+                                                      _: 2
+                                                    }, 1024)
+                                                  ]),
+                                                  _: 2
+                                                }, 1032, ["href"])), [
+                                                  [_directive_close_popup]
+                                                ])
+                                              }), 128))
+                                            ], 64))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.isMember && !_ctx.single)
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",
@@ -13046,7 +13108,7 @@ module.exports = {
                                             ], 64))
                                           : _createCommentVNode("", true),
                                         (_ctx.single)
-                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 15 }, [
+                                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 16 }, [
                                               _createVNode(_component_q_separator),
                                               _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 clickable: "",

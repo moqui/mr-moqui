@@ -760,6 +760,19 @@ Use, dismiss and clear all clear the list. To learn what the member did, an app 
 member's clients as a room push (`{kind: room, action: suggestions}`), and the room view reads the list again. The chips
 are at least 48 px high and have screen-reader labels. A thread composer shows none.
 
+**Room menu links.** An app may add up to 3 links to one member's room menu (`ChatRoomMenuLink`,
+`org.moqui.chat.ChatMenuLinkServices`), for example the app's own settings page. In the single-room mode the room menu is
+the only menu, so these links are the way from the chat to the app's other pages. Only that member sees them.
+
+| Service | Who | What |
+| --- | --- | --- |
+| `set#RoomMenuLinks` | The app, server side (`allow-remote="false"`) | `chatRoomId`, `userId`, `linkList` (up to 3 of `{label, path}`; label 1 to 40 characters; path on this server: it starts with one `/`, at most 500 characters, no space or backslash; the same path once). An empty list clears them. Refused: `notMember`, `tooMany`, `badLabel`, `badPath`. |
+| `get#RoomMenuLinks` | The member (Chat's `roomMenuLinks`) | `linkList` of the current user; empty for a user who is not a current member. |
+
+The links show above Leave (or Sign out in the single-room mode). A tap opens the path in the same window. Each change
+goes to the member's clients as a room push (`{kind: room, action: menuLinks}`), and the room view reads the list again.
+To show a link only for a time, the app sets the list again without it.
+
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
 
@@ -768,7 +781,7 @@ IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/C
 `./moq test basic-comms`: the user search, the System Voice screens and no call into Mantle or an app component
 (`BasicComms`), a bridged room and System, Chat Bridges (`BasicCommsBridges`), the mail settings and Inbox of a
 user with no party, Compose retried by `clientRef` (`BasicCommsComposeRef`), the change cursor, requests once by `clientRef`, conflicts and chunked uploads (`BasicCommsSync`), the drive picker (`BasicCommsFiles`), chat, the call screens and recordings (`BasicCommsCalls`), the
-provider hooks and the app's parts through both mounts, Text a number (`BasicCommsTexts`), people across networks (`BasicCommsPeople`). `./moq test framework --spec ChatSuggest`: composer suggestions. `cargo test -p moqui-channels`:
+provider hooks and the app's parts through both mounts, Text a number (`BasicCommsTexts`), people across networks (`BasicCommsPeople`). `./moq test framework --spec ChatSuggest`: composer suggestions. `./moq test framework --spec ChatMenuLink`: room menu links. `cargo test -p moqui-channels`:
 texts and MMS against a fake Telnyx ([SMS, Tests](../interfaces/SMS.md#tests)). `./moq test framework --spec Voice`: caller ID, international
 and premium, the limits, failed sign-ins blocked per source, emergency readiness and routing, calls coming in and the
 phone's events. `./moq test framework --spec Voicemail`: busy and unanswered calls to voicemail, private audio, the PIN
