@@ -99,6 +99,7 @@ const COMMANDS: &[&str] = &[
     "media_session",
     "fullscreen_orientation",
     "opened_links",
+    "site_sign_in",
 ];
 
 fn main() {

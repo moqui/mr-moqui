@@ -889,6 +889,41 @@ pub(crate) fn opened_links(webview: tauri::Webview, done: Option<Vec<String>>) -
     Ok(crate::links::kept(&done.unwrap_or_default()))
 }
 
+/// A sign-in to a known site in the app's own screen (src/signin.rs, `moquiDesktop.siteSignIn`): the site's session
+/// cookie once the user signed in, none when they left the screen. A server page in the main webview only; the answer
+/// goes to it only if it is still a server page of the same account.
+#[tauri::command(async)]
+pub(crate) fn site_sign_in(
+    app: AppHandle,
+    webview: tauri::Webview,
+    site: String,
+) -> Result<Option<crate::signin::SignedIn>, String> {
+    let page = webview.url().map_err(|err| err.to_string())?;
+    if webview.label() != crate::host::MAIN || page.origin().ascii_serialization() != moqui_client_tauri::APP_ORIGIN {
+        return Err("Not a server page".to_string());
+    }
+    let site = crate::signin::site(&site)?;
+    let account = page_account(&app, &webview)?;
+    #[cfg(target_os = "android")]
+    {
+        let rx = crate::signin::begin(site);
+        crate::android::site_sign_in(site)?;
+        let answer = crate::signin::wait(&rx, crate::signin::WAIT);
+        let still = webview.url().ok().map(|url| url.origin().ascii_serialization());
+        if still.as_deref() != Some(moqui_client_tauri::APP_ORIGIN)
+            || page_account(&app, &webview).ok().as_deref() != Some(account.as_str())
+        {
+            return Err("The page changed during the sign-in".to_string());
+        }
+        Ok(answer)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (site, account);
+        Err("No sign-in screen here".to_string())
+    }
+}
+
 /// A fullscreen orientation the page may ask for, or an error.
 pub(crate) fn orientation_of(given: &str) -> Result<&'static str, String> {
     match given.trim() {

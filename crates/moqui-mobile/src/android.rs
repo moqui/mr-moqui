@@ -664,6 +664,21 @@ pub(crate) fn media_session(action: &str, json: &str) -> Result<(), String> {
     })
 }
 
+/// Open the sign-in screen of a known site (SiteSignIn.kt); it answers by `Native.siteSignInDone`.
+pub(crate) fn site_sign_in(site: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.SiteSignIn"))?;
+        let site = env.new_string(site)?;
+        env.call_static_method(
+            &class,
+            jni_str!("start"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&site)],
+        )?;
+        Ok(())
+    })
+}
+
 /// Prepare the shared origin before handing the next shell its nonce (SEC-CLI-81).
 pub(crate) fn prepare_page_storage(account: &str, generation: u64) -> Result<(), String> {
     with_context(|env, app| {

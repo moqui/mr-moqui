@@ -73,6 +73,7 @@
     "allow-web-request",
     "allow-media-session",
     "allow-fullscreen-orientation",
+    "allow-site-sign-in",
     "allow-opened-links"
   ]
 }

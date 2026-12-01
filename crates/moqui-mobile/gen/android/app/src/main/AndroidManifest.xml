@@ -130,6 +130,13 @@
             android:name=".ScreenShareService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- The sign-in to a known web site (SiteSignIn.kt): the site's own page in a WebView of its own. -->
+        <activity
+            android:name=".SiteSignInActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|smallestScreenSize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity
             android:name=".ScreenConsentActivity"
             android:exported="false"
