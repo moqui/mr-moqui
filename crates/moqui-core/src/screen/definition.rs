@@ -1112,6 +1112,7 @@ pub struct ScreenDef {
     pub login_path: Option<String>,
     pub default_menu_title: String,
     pub default_menu_index: Option<i64>,
+    pub default_menu_group: Option<String>,
     pub menu_image: Option<String>,
     pub menu_image_type: String,
     pub screen_theme_type: String,
@@ -1636,6 +1637,7 @@ impl ScreenDef {
             login_path: node.attribute("login-path").filter(|text| !text.is_empty()),
             default_menu_title,
             default_menu_index: int_attr("default-menu-index"),
+            default_menu_group: node.attribute("default-menu-group").filter(|text| !text.is_empty()),
             menu_image: node.attribute("menu-image").filter(|text| !text.is_empty()),
             menu_image_type: node
                 .attribute("menu-image-type")
