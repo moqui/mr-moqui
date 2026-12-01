@@ -342,7 +342,7 @@ yrs = { version = "0.28", default-features = false }
 # Git resource locations (git://, crates/moqui-git). gitoxide is pure Rust; libgit2 (git2) fails the
 # license gate and links OpenSSL. Defaults stay off; HTTPS fetch goes through the workspace reqwest 0.13 on rustls
 # (aws-lc). No push upstream yet, SSH remotes run the system ssh binary.
-gix = { version = "0.90", default-features = false, features = [
+gix = { version = "0.91", default-features = false, features = [
     "sha1",
     "parallel",
     "blocking-network-client",
@@ -354,7 +354,7 @@ gix = { version = "0.90", default-features = false, features = [
 notify = { version = "9" }
 # The pack writer (data::output, the `generate` feature) and a delta-base cache for the git server
 # (crates/moqui-git/src/server): gix reaches gix-pack without either. The version moves with gix's.
-gix-pack = { version = "0.77", default-features = false, features = ["generate", "pack-cache-lru-dynamic"] }
+gix-pack = { version = "0.78", default-features = false, features = ["generate", "pack-cache-lru-dynamic"] }
 # gzip request bodies of the git server (git compresses an upload-pack request over 1 KB). Already in the graph
 # through russh and zip; the miniz_oxide backend.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

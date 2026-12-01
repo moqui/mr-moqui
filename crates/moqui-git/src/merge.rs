@@ -238,6 +238,9 @@ pub(crate) fn merge_trees(
         Default::default(),
     );
     let options = gix::merge::plumbing::tree::Options {
+        // git's merge.directoryRenames default: a new path in a directory the other side renamed moves with it, as a
+        // conflict to look at
+        directory_renames: gix::merge::plumbing::tree::DirectoryRenames::Conflict,
         rewrites: Some(Default::default()),
         blob_merge: gix::merge::blob::platform::merge::Options {
             is_virtual_ancestor: false,
@@ -273,6 +276,8 @@ pub(crate) fn merge_trees(
         &mut Default::default(),
         &mut diff_cache,
         &mut blob_merge,
+        // no submodule history: a gitlink both sides moved stays a conflict
+        Default::default(),
         options,
     )
     .map_err(|err| Error::new(format!("merging trees: {err}")))?;

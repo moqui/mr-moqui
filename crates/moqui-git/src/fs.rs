@@ -517,7 +517,7 @@ pub(crate) fn fetch(
     let connection = connection.with_credentials(move |action| match action {
         gix::credentials::helper::Action::Get(context) => {
             Ok(token.clone().map(|password| gix::credentials::protocol::Outcome {
-                identity: gix::sec::identity::Account {
+                credentials: gix::sec::identity::Credentials::UsernamePassword {
                     username: if username.is_empty() {
                         "git".to_string()
                     } else {

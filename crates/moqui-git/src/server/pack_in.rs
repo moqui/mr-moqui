@@ -205,6 +205,7 @@ pub(crate) fn receive<'a>(
             index_version: gix::odb::pack::index::Version::default(),
             alloc_limit_bytes: max_object,
             compression: gix::zlib::Compression::BEST_SPEED,
+            shared_repository_permissions: Default::default(),
         },
     );
     if let Some(err) = moqui_lib::sync::lock(&lookup.failed).take() {
