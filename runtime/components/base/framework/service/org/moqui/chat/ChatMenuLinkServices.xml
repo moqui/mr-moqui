@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Room menu links (docs/tools/Comms.md "Room menu links"): up to 3 links that an app adds to one member's room menu
+    (ChatRoomMenuLink), for example the app's settings page. A path is on the same server. An app sets them
+    (set#RoomMenuLinks, server side only); the member's client reads them (get#RoomMenuLinks). A change goes to the
+    member's clients as a room push {kind: room, action: menuLinks}. The logic is ChatMenuLink.js beside this file. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="set" noun="RoomMenuLinks" allow-remote="false">
+        <description>Set the room menu links of a current member (userId) of a room: linkList, up to 3 of {label, path}
+            (label trimmed, 1 to 40 characters; path a same-server path: one leading /, at most 500 characters, no space or
+            backslash; the same path once, counted after that). An empty or missing list clears them. Refused (reasonCode):
+            notMember, tooMany, badLabel, badPath.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="linkList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="linkList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatMenuLink.js').execute('setLinks', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RoomMenuLinks">
+        <description>The current user's room menu links in a room: linkList [{label, path}]. Empty for a user who is not a
+            current member.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters><parameter name="linkList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatMenuLink.js').execute('getLinks', context))</script></actions>
+    </service>
+</services>
