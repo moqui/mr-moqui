@@ -182,6 +182,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 tier: Some(crate::conf::Tier::Fast),
                 ..crate::registry::Want::default()
             }).is_ok(),
+            // what a Translate may target, the user's language first (the text action proposal's select)
+            "languages": languages(moqui_core::user::locale().ok().flatten().as_deref()),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
             "admin": caller.has_permission("AgentAdmin"),
@@ -215,6 +217,18 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "sandbox": "/assist/sandboxHost",
         },
     }))
+}
+
+/// The languages a Translate may target (`[{code, name}]`), the user's own (`locale`) first, then the rest in their order.
+pub(crate) fn languages(locale: Option<&str>) -> Json {
+    let own = locale.and_then(crate::prompt::language_code).unwrap_or("en");
+    let mut list: Vec<&(&str, &str)> = crate::prompt::LANGUAGES.iter().collect();
+    list.sort_by_key(|(code, _)| *code != own);
+    Json::Array(
+        list.into_iter()
+            .map(|(code, name)| json!({"code": code, "name": name}))
+            .collect(),
+    )
 }
 
 /// The user preference that lets a Vue SFC canvas reach other sites (its links and images); off unless the user set it.

@@ -977,3 +977,15 @@ test("the labels in the user's language: each English label through the catalog 
         assist.labelsEn = savedEn;
     }
 });
+
+test("Translate's languages come from bootstrap, the user's first; a row without a code is dropped", () => {
+    const saved = assist.state.bootstrap;
+    try {
+        assist.state.bootstrap = { features: { languages: [{ code: "es", name: "Spanish" }, { name: "no code" }, null, { code: "de", name: "German" }] } };
+        assert.deepEqual(assist.textLanguages().map((one) => one.code), ["es", "de"]);
+        assist.state.bootstrap = { features: {} };
+        assert.deepEqual(assist.textLanguages(), [], "an older server: no select");
+    } finally {
+        assist.state.bootstrap = saved;
+    }
+});

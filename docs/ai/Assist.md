@@ -197,6 +197,7 @@ What the drawer needs before anything else.
 - 13.14: `features.transcribe` is true when a model is bound to the `transcribe` feature (dictation records audio and
   posts `transcribe`); `browserDictation` when none is and the conf allows the browser's speech API
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
+  `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
   `memory.preference` is the user's permanent memory gate (`ASSIST_MEMORY`, else `assist memory-default`).
@@ -584,7 +585,8 @@ the caller's own rows only; anything of another user's is 404.
   it is an `LlmCall` (source `api`, its use estimated: the endpoint reports none). 501 `not_available` when no model is
   bound: the drawer then uses the browser's speech API only with `features.browserDictation`.
 - **`POST textAction`**: `action` (`rewrite`, `shorten`, `translate`, `grammar`), `text` (plain text, at most
-  `limits.maxTextActionChars`), `language` (the target of translate; the user's language by default), `field` (the
+  `limits.maxTextActionChars`), `language` (the target of translate, a code of `features.languages`; the user's language by default; any other value
+  is 400), `field` (the
   field's label). One tool-free call on the `text-action` feature (else the fast tier): the system text is the fixed
   scaffold `framework/prompt/text-action.md` and a task line, and the text is the user message wrapped as
   `<untrusted from="field Note">…</untrusted>`, its markers elided, so it is data to change. `{"action", "text",
@@ -964,7 +966,9 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   not `AgentUse` ([Constitution](Constitution.md)).
 - **Inline text actions**: `m-rich-text` offers Rewrite, Shorten, Translate and Fix grammar in its toolbar when
   `moqui.assist.textActionsOn()` (not on a shared, co-edited document, nor on a field opted out of AI, "AI opt-out"); the selection's text, or the field's as plain
-  text, goes to `POST textAction`, and the proposal shows under the toolbar with Replace, Insert below and Discard. Only
+  text, goes to `POST textAction`, and the proposal shows under the toolbar with Replace, Insert below and Discard. A Translate's proposal also has a
+  language select (`features.languages`, the user's language first) and Translate again, which sends the same text
+  in the language picked. Only
   a click applies it, and a selection that changed meanwhile is never overwritten.
 - **Degrading**: a 501 or 404 from prompts, attachments, transcribe, textAction, memories, skills or a skill draft turns
   that feature off; the drawer goes on.
@@ -987,8 +991,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas"); a language picker for
-Translate (the user's language is the target); the history's filters, rename, export and attach; and the phone's "View
+beside the docked drawer, "The canvas"); the history's filters, rename, export and attach; and the phone's "View
 page" pill.
 The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
 work on its text.

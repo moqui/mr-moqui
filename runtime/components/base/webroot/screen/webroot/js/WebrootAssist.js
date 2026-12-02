@@ -99,7 +99,7 @@
             memoryDays: "Days (empty: always)", forget: "Forget", remembered: "Remembered", forgotten: "Forgotten", lessonKept: "Lesson kept for", until: "until", lessons: "Lessons", noMemories: "Nothing remembered",
             noSkills: "No skills of your own", retire: "Retire", share: "Share for review", shared: "Shared", noLessons: "No lessons",
             deleteLesson: "Delete", textActions: "Assist", rewrite: "Rewrite", shorten: "Shorten", translate: "Translate", grammar: "Fix grammar",
-            replace: "Replace", insertBelow: "Insert below", discard: "Discard", proposing: "Assist is writing", textEmpty: "No text to work on",
+            replace: "Replace", insertBelow: "Insert below", discard: "Discard", language: "Language", translateAgain: "Translate again", proposing: "Assist is writing", textEmpty: "No text to work on",
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
@@ -1600,6 +1600,11 @@
         featureOn(name) { return !!(S().available && assist.features()[name] && !S().off[name]); },
         // whether a rich-text field offers Assist's text actions (m-rich-text's toolbar)
         textActionsOn() { return assist.featureOn("textActions"); },
+        // what a Translate may target ([{code, name}], the user's language first: bootstrap features.languages)
+        textLanguages() {
+            const list = assist.features().languages;
+            return Array.isArray(list) ? list.filter((one) => one && typeof one.code === "string" && one.code) : [];
+        },
         // a call the server does not have (yet): its feature goes away rather than the drawer breaking
         turnOff(name, err) {
             if (!err || (err.status !== 501 && err.status !== 404)) return false;
