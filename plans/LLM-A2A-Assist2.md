@@ -1,7 +1,7 @@
 # LLM, A2A and Assist 2
 
 Status 2026-12-02: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is built but for AS21, closed
-(kept as a marker); the third, AS22 to AS32, the internal pass before archiving, is open ([§2](#2-phases)). A2A, MCP,
+(kept as a marker); the third, AS22 to AS32, the internal pass before archiving, is built ([§2](#2-phases)). A2A, MCP,
 remote clients and the gateway moved to [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
 [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
@@ -33,14 +33,14 @@ its own. Items an AS phase takes are marked with it.
 | "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17, built) | built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
 | "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
 | Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18, built) | built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
-| A language picker for Translate (AS23); the history's filters, rename, export and attach (AS24); the phone's "View page" pill (AS25); `m-rich-text` as the composer (closed Dec 2: the textarea stays, since the agent reads plain text and Markdown) | planned | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
-| The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10; AS22) | planned | small | `WebrootAssist.js`, mr-l10n |
+| A language picker for Translate (AS23); the history's filters, rename, export and attach (AS24); the phone's "View page" pill (AS25); `m-rich-text` as the composer (closed Dec 2: the textarea stays, since the agent reads plain text and Markdown) | built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
+| The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10; AS22) | built | small | `WebrootAssist.js`, mr-l10n |
 
 ### Canvas
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer; AS26: tabs, Page and a Wide border, no swap of sides) | planned | medium | `m-assist-canvas` in `WebrootAssist.js` |
+| The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer; AS26: tabs, Page and a Wide border, no swap of sides) | built | medium | `m-assist-canvas` in `WebrootAssist.js` |
 | The worker renderer for `vue-sfc`; until it is built, `vue-sfc` stays off for an agent that reads untrusted content (self-navigation and WebRTC put back by a component's own code are only mitigated) (closed Dec 2: `vue-sfc` stays off for an agent that reads untrusted content, refused at save by AS27; the sandboxHost frame keeps navigations on the site) | closed | large | `WebrootAssistSandbox.js`, a worker script, `WebrootAssistCanvas.js` |
 | The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need (AS15, fixed: the origin check refused its `Origin: null` script loads) | built | small to medium | `moqui-core/src/web/mod.rs` |
 
@@ -58,11 +58,11 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Lessons proposed from a fail-then-succeed sequence and from repeated Adjust on a canvas; today a lesson comes from `remember` and from a rejection with feedback (AS28) | planned | medium | `run/step.rs` or `memory.rs`, `assist/canvas.rs` |
+| Lessons proposed from a fail-then-succeed sequence and from repeated Adjust on a canvas; today a lesson comes from `remember` and from a rejection with feedback (AS28) | built | medium | `run/step.rs` or `memory.rs`, `assist/canvas.rs` |
 | Agent cards in a room's view: `send#AssistCard` puts approvals, questions and replies on room messages, but neither room view (`BasicComms/Chat.qvue`, `Panel/ChatPanel.qvue`) drew them, and the chat's card was shadowed by the drawer's of the same name (AS11: now `m-chat-assist-card`) | built | | `Chat.qvue`, `ChatPanel.qvue` |
 | Form questions answered in a room: a card with fields cannot be answered there (`canAnswer` is off when `hasFields`) (AS11; a form with a record field is still answered in Assist) | built | | `chat.rs`, `WebrootChat.js` |
-| Feedback from reactions on an agent's message (AS29) | planned | small to medium | `chat.rs` |
-| Manager and worker agents with a shared budget (`AgentRun.parentRunId` is in the entity and read or written nowhere) (AS30) | planned | large | `run/`, `tools/delegate.rs` |
+| Feedback from reactions on an agent's message (AS29) | built | small to medium | `chat.rs` |
+| Manager and worker agents with a shared budget (`AgentRun.parentRunId` is in the entity and read or written nowhere) (AS30) | built | large | `run/`, `tools/delegate.rs` |
 
 ### A2A server, MCP server, remote clients and the gateway
 
@@ -108,17 +108,17 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | built Dec 2 |
 | AS20 | BOSS's drawer design brought up to date | mr-boss | built Dec 2 |
 | AS21 | `allow-remote`: kept as a compatibility marker that nothing reads | mr-moqui | closed Dec 1 |
-| AS22 | The drawer's labels in the l10n catalog, with es and zh | mr-moqui, mr-l10n | open |
-| AS23 | A language picker for Translate | mr-moqui | open |
-| AS24 | The history: filters, rename, export and attach | mr-moqui | open |
-| AS25 | The phone's "View page" pill | mr-moqui | open |
-| AS26 | The canvas's phone tabs, Page mode and the Wide border | mr-moqui | open |
-| AS27 | `vue-sfc` refused for an agent that reads untrusted content | mr-moqui | open |
-| AS28 | Lessons from fail-then-succeed and from a repeated Adjust | mr-moqui | open |
-| AS29 | Reactions as feedback (`AgentScore`) | mr-moqui | open |
-| AS30 | Manager and worker agents with a shared budget | mr-moqui | open |
-| AS31 | The Constitution's sales notes from the app's screens | mr-moqui, mr-marble, mr-boss | open |
-| AS32 | A compact Constitution for small windows, and the `rule` tool | mr-moqui, mr-l10n | open |
+| AS22 | The drawer's labels in the l10n catalog, with es and zh | mr-moqui, mr-l10n | built Dec 2 |
+| AS23 | A language picker for Translate | mr-moqui | built Dec 2 |
+| AS24 | The history: filters, rename, export and attach | mr-moqui | built Dec 2 |
+| AS25 | The phone's "View page" pill | mr-moqui | built Dec 2 |
+| AS26 | The canvas's phone tabs, Page mode and the Wide border | mr-moqui | built Dec 2 |
+| AS27 | `vue-sfc` refused for an agent that reads untrusted content | mr-moqui | built Dec 2 |
+| AS28 | Lessons from fail-then-succeed and from a repeated Adjust | mr-moqui | built Dec 2 |
+| AS29 | Reactions as feedback (`AgentScore`) | mr-moqui | built Dec 2 |
+| AS30 | Manager and worker agents with a shared budget | mr-moqui | built Dec 2 |
+| AS31 | The Constitution's sales notes from the app's screens | mr-moqui, mr-marble, mr-boss | built Dec 2 |
+| AS32 | A compact Constitution for small windows, and the `rule` tool | mr-moqui, mr-l10n | built Dec 2 |
 
 The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
 AS15, AS19, AS20 and AS21 touch separate files; AS16, AS17 and AS18 share the drawer, its guide and `approval/mod.rs`,
@@ -273,6 +273,15 @@ and its prefix carries those notes.
 **AS32 A compact Constitution.** Below `llm-facade/constitution@compact-below-tokens` the prefix carries each rule's id,
 title and level with the instructions, and the core tool `rule` reads a rule's text and notes from the run's snapshot;
 the 40-turn 32k test keeps a set headroom.
+
+As built for the third batch, where it differs: AS27 checks seed data where a run starts, not at load (a run of an
+agent that names `vue-sfc` and reads others' content gets no Vue SFC canvases, with an error naming the agent once);
+AS30's worker tool is a READ that may pause, and a worker's catalog still lists `agent__` tools, refused when called
+("a worker's run calls no workers"); its approvals and questions are cards of the manager's conversation through `GET
+conversation` and `worker.waiting`; AS32's `rule` is a lazy tool (`run_tool`), so it costs no tool-list tokens, and the
+compact section is about a third of the whole. AS22 to AS26 were looked at in a browser only where no model was needed
+(the history's chips, the pill and the Canvas tab's bar at 375 px); the canvas's Page and Wide need a canvas
+([Testing-Needed](Testing-Needed.md)).
 
 As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
 give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the
