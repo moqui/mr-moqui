@@ -1148,7 +1148,10 @@ along with this software (see the LICENSE.md file). If not, see
             meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
             messages waiting for it), and (CM8) radioWaiting (its radio is down: not connected, or nothing from the node
             holding it for 3 minutes, so the room's messages wait for it) and newestInboundDate (when the room's newest
-            message from the mesh came, epoch milliseconds; null for none). The caller has checked access.</description>
+            message from the mesh came, epoch milliseconds; null for none). A mapping to a mesh channel (ch:...) says which
+            kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
+            private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
+            for any other mapping. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1206,6 +1209,12 @@ along with this software (see the LICENSE.md file). If not, see
                         originEnumId: 'CeoInbound'}).selectField('createdDate,eventSeq').orderBy('-eventSeq').limit(1).disableAuthz().list())[0]
                 return {meshLimited: limited, waitingCount: Number(waiting), radioWaiting, newestInboundDate: newest ? toMillis(newest.createdDate) : null}
             }
+            // a mesh channel is shared with everyone who has its secret, whoever is in the room (CM16)
+            const meshChannel = (row) => {
+                const room = String(row.externalRoomId || '')
+                if (!radios[row.chatBridgeId] || !room.startsWith('ch:')) return null
+                return room === 'ch:Public' ? 'public' : room.startsWith('ch:#') ? 'hashtag' : 'private'
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
@@ -1216,7 +1225,8 @@ along with this software (see the LICENSE.md file). If not, see
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
                     encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
-                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null}, meshState(row.chatRoomId, row.chatBridgeId)))
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null, meshChannel: meshChannel(row)},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
                     room.reaction = room.reaction && cap.reaction === true }
@@ -2580,7 +2590,10 @@ along with this software (see the LICENSE.md file). If not, see
             senderActorId (authorization disabled only) sends as an actor: an external actor of a bridge
             (ChatBridgeServices.ingest#Event) posts as a current member of a room that is not archived, with no forward,
             clientRef or mentions and only the files its bridge stored (no uploader), and no link previews; its message reaches the room's agents only when the room's
-            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to.
+            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to. With ownerEcho
+            (authorization disabled only, ChatBridgeServices.process#InboundItem) a local user's actor's message came in on
+            sourceChatBridgeId: the bridge owner's own, sent from another app of theirs (a JMP account's sent carbon); it keeps
+            that source, so it does not go back, and its files are those the bridge stored (no uploader).
 
             In an encrypted room (C7) the browser sends encrypted, the Megolm ciphertext of the message (the m.room.encrypted
             content: algorithm m.megolm.v1.aes-sha2, ciphertext, session_id, sender_key, device_id), with no body, and
@@ -2603,6 +2616,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="forwardOfEventSeq" type="Integer"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (phase 16): one
@@ -2658,8 +2672,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (!sender && !externalActor) { ec.message.addError(ec.l10n.localize('No user to send the message')); return }
             if (privateText && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('A private text is sent by the server')); return }
-            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!senderActorId && !!sourceChatBridgeId
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 sender = null
@@ -2797,7 +2813,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rows = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', 'in', attachmentIds).list())
                 for (const id of attachmentIds) {
                     const row = rows.find((candidate) => candidate.chatAttachmentId === id)
-                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (sender ?? null) || row.eventSeq != null) {
+                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (ownEcho ? null : sender ?? null) || row.eventSeq != null) {
                         ec.message.addError(`Attachment ${id} not found`); return }
                     attachmentRows.push(row)
                 }

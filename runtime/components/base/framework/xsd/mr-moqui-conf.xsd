@@ -2486,6 +2486,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="confirm-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
                         How long a changing command over a mesh waits for the same address to send its confirmation
                         number.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="helper-command" type="xs:string" default="mr-gpl-helper"><xs:annotation><xs:documentation>
+                        The program that drives a radio running Meshtastic (plans/Chat-Mesh.md §4.9): mr-gpl-helper,
+                        GPL-3.0, installed by the operator and not bundled, started as a process of its own and never
+                        linked; a name on the PATH or a path, a program alone (no arguments are read from it). Not
+                        installed, the radio's row says it needs it.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="server-name" type="xs:string" default="localhost"/>
@@ -2689,7 +2694,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="s2s-allow-internal" type="boolean" default="false"><xs:annotation><xs:documentation>true lets outbound streams go to internal addresses (never link-local or a cloud metadata address): a private federation or a test.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-ca-file" type="xs:string"><xs:annotation><xs:documentation>A PEM file of CA certificates peers' certificates are checked against besides the public roots.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-hosts" type="xs:string"><xs:annotation><xs:documentation>Where remote domains' servers are before their SRV records: domain=host:port, comma separated (a private federation's servers that DNS does not name, or a test's).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="s2s-through-edge" type="boolean" default="false"><xs:annotation><xs:documentation>true federates through the edge node this node is paired with (plans/JMP-Chat.md J4): no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut); the edge node serves the domain on edge@xmpp-s2s-port.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="s2s-through-edge" type="boolean" default="false"><xs:annotation><xs:documentation>true federates through the edge node this node is paired with (plans/archive/JMP-Chat.md J4): no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut); the edge node serves the domain on edge@xmpp-s2s-port.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-require-valid-certs" type="boolean" default="false"><xs:annotation><xs:documentation>true federates only with a server whose certificate proves its domain: no dialback inbound, and no outbound stream to a server whose certificate does not prove the domain dialed.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="websocket-enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>true serves XMPP over WebSocket at /xmpp-websocket on the web listeners while the XMPP server runs; otherwise it answers as a path the server does not know (404). Read on each request, so it switches while the server runs, and turned off it ends the WebSocket sessions at once (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="resume-seconds" type="xs:string" default="300"/>
@@ -2738,6 +2743,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="rtp-host" type="xs:string"/>
             <xs:attribute name="public-address" type="xs:string"/>
             <xs:attribute name="domain" type="xs:string"/>
+            <xs:attribute name="stun-server" type="xs:string"><xs:annotation><xs:documentation>A STUN server (host or host:port, 3478 by default) for a Jingle call's server-reflexive candidate behind a NAT; none when empty.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="media-server">
@@ -3109,7 +3115,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="smtp-tunnel-host" type="xs:string"/>
             <xs:attribute name="xmpp-port" type="xs:string"/>
             <xs:attribute name="xmpp-tls-port" type="xs:string"/>
-            <xs:attribute name="xmpp-s2s-port" type="xs:string"><xs:annotation><xs:documentation>On an edge node, the XMPP federation port (5269) of its paired nodes' domains, empty for none (plans/JMP-Chat.md J4); its paired nodes set xmpp-server@s2s-through-edge.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="xmpp-s2s-port" type="xs:string"><xs:annotation><xs:documentation>On an edge node, the XMPP federation port (5269) of its paired nodes' domains, empty for none (plans/archive/JMP-Chat.md J4); its paired nodes set xmpp-server@s2s-through-edge.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="xmpp-s2s-host" type="xs:string"><xs:annotation><xs:documentation>The address edge@xmpp-s2s-port listens on; empty for every address.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="xmpp-host" type="xs:string"/>
             <xs:attribute name="call-legs-per-pairing" type="xs:string"/>

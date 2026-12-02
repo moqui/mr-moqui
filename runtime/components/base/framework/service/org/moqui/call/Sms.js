@@ -419,7 +419,7 @@ function sentToday(counterKey, day) {
   return row ? Number(row.sentCount || 0) : 0
 }
 
-/** Whether a number's texts go through a JMP bridge (sms-jmp, sms-jmp-client: plans/JMP-Chat.md D-J7), a person's number. */
+/** Whether a number's texts go through a JMP bridge (sms-jmp, sms-jmp-client: plans/archive/JMP-Chat.md D-J7), a person's number. */
 function isJmpNumber(number) {
   if (!number || blank(number.messagingBridgeId)) return false
   const bridge = one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
@@ -463,7 +463,7 @@ function checkSend(p) {
   if (dest.destinationClass === 'emergency') return no('emergency', 'Texts to emergency numbers are not sent from here; call them')
   const chatRoomId = blank(p.chatRoomId) ? null : String(p.chatRoomId)
   if (chatRoomId && number.roomTextsEnabled !== 'Y') return no('roomTextsOff', 'This number no longer carries rooms\' texts')
-  // a JMP number takes no automated texts (plans/JMP-Chat.md D-J6): no room's text member, whatever its row says
+  // a JMP number takes no automated texts (plans/archive/JMP-Chat.md D-J6): no room's text member, whatever its row says
   if (chatRoomId && isJmpNumber(number)) return no('jmpNoAutomation', 'A JMP number carries no rooms\' text members')
   // room mode: the room's texts to its member go on the moderator who added them, with their grant, their permissions and
   // their day; when the adder can no longer text, the member's texts stop and the room's moderators hear of it
@@ -712,6 +712,7 @@ function receive(p) {
   }
   if (!number || number.messagingBridgeId !== p.chatBridgeId) return { outcome: 'ignored', reasonCode: 'unknownNumber' }
   if (!theirs) return { outcome: 'ignored', reasonCode: 'badNumber' }
+  if (p.ownerEcho === true) return receiveOwn(p, ours, theirs)
   const threadList = threadNumbers && threadNumbers.length === 2 && threadNumbers[0] === ours ? threadNumbers[1].split(',').filter((n) => n) : null
   // the others it went to: a group's room, the sender and them. Our numbers are left out (two of ours in one group are
   // both ours), the sender is kept whatever is cut (then at most the bridge's group maximum less one others), and a
@@ -883,6 +884,29 @@ function receive(p) {
     duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
 }
 
+/**
+ * A text the number's owner sent from another app of theirs (receive with ownerEcho: a JMP account's sent carbon,
+ * plans/JMP-Chat2.md JC1): their message in the pair room, never judged, keyword-checked, counted or sent again.
+ * ingest#Event takes it as the bridge owner's (ownerEcho), only on a bridge with an owner.
+ */
+function receiveOwn(p, ours, theirs) {
+  const pair = ec.service.sync().name('org.moqui.call.SmsServices.ensure#PairRoom').parameters({ ourNumber: ours, theirNumber: theirs })
+    .requireNewTransaction(true).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: pair.reasonCode || 'failed' }
+  if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
+  const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
+    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    ownerEcho: true, media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null,
+      fileName: file.fileName || null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
+  const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: p.chatBridgeId,
+    transactionId: String(p.eventId), transportVerified: true, itemList: [item] }).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: out.reasonCode || 'failed' }
+  const first = Array.from(out.outcomeList || [])[0] || {}
+  if (first.outcome === 'rejected') ec.logger.warn(`SMS ${p.messageId} (the owner's) on ${p.chatBridgeId} was rejected: ${first.reasonCode} ${first.message || ''}`)
+  return { outcome: out.duplicate === true ? 'duplicate' : first.outcome || 'waiting', reasonCode: first.reasonCode || null, message: first.message || null,
+    duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
+}
+
 /** A text member's text (receive): into its room, or null for the pair room (no member, a failure, a refusal). */
 function memberText(p, ours, theirs, keyword, sub) {
   let mapping = null
@@ -946,7 +970,7 @@ function sendMessage(p) {
   }
   const fromNumber = blank(p.fromNumber) ? smsPolicy().smsSystemNumber : p.fromNumber
   if (blank(fromNumber)) return fail('noMessaging', ec.l10n.localize('No number to send texts from: set the system number in Voice, Fraud'))
-  // the system's own texts never go from a JMP number, a person's (plans/JMP-Chat.md D-J6)
+  // the system's own texts never go from a JMP number, a person's (plans/archive/JMP-Chat.md D-J6)
   const sender = one(NUMBER, { phoneNumber: voice('toE164', { phoneNumber: fromNumber }).number || fromNumber })
   if (sender && isJmpNumber(sender)) return fail('jmpNoAutomation', ec.l10n.localize('The system does not text from a JMP number, a person\'s number'))
   // checked and counted in a transaction of its own (its lock is not held while the provider answers)

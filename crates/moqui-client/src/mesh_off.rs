@@ -78,6 +78,8 @@ pub fn devices(_client: &Client, _kind: &str) -> Result<Value, String> {
 
 pub fn foreground(_client: &Arc<Client>, _in_front: bool) {}
 
+pub fn device_position(_client: &Client, _account: &str, _latitude: f64, _longitude: f64) {}
+
 pub fn status(_client: &Client, _account: &str) -> Value {
     json!({ "available": false })
 }

@@ -12,9 +12,17 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The mesh adapter, `meshcore` (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): a MeshCore
-//! companion radio attached to the server over USB or TCP, as a bridge of type `CbtMeshCore`, one radio a bridge (its
-//! `MeshRadio` row). Built on moqui-mesh; not yet checked against a radio (the plan's CM3 exit check is open).
+//! The mesh adapters, `meshcore` and `meshtastic` (plans/Chat-Mesh.md §4.2, §4.3, §4.9, CM3, CM11b;
+//! docs/interfaces/Chat-Mesh.md): a MeshCore companion radio attached to the server over USB or TCP, as a bridge of type
+//! `CbtMeshCore`, or a radio running Meshtastic through its helper process, as a bridge of type `CbtMeshtastic`; one
+//! radio a bridge (its `MeshRadio` row). Built on moqui-mesh; not yet checked against a radio (the plan's CM3 and CM11
+//! exit checks are open).
+//!
+//! - **Networks** ([`drivers`], CM13): the adapter works through moqui-mesh's `MeshNetwork` trait and the network's
+//!   `NetworkTraits` (text limits, acknowledgements, a channel's sender, what the radio offers); a driver holds what
+//!   is its network's own, and gives the adapter its name, bridge type and address network. One adapter instance runs
+//!   one driver: MeshCore's is the default ([`MeshAdapter::default`]), another network's adapter
+//!   [`MeshAdapter::new`].
 //!
 //! - **The connection** ([`coordinator`], [`radio`]): one coordinator thread a node claims the leases of the mesh
 //!   bridges (`moqui.edge.EdgeSenderLock` rows `mesh:<bridge>`, [`crate::lease`]) and runs a worker for each it holds,
@@ -30,11 +38,11 @@
 //!   user's room with the node. Fitted by [`fit`]; a direct send waits for the radio's acknowledgement (accepted),
 //!   else is tried again ([`RETRY`]: minutes, hours, then daily for a week), first by the known route, then by flood.
 //! - **What it says it is** ([`MeshAdapter::capabilities`]): no edits, deletes or reactions; encryption `Transport`;
-//!   `text_max` [`TEXT_MAX`]; `sender_verified` only where the link to the radio is trusted ([`radio::link_trusted`]:
-//!   serial, a TCP radio on a loopback address, or one whose network an administrator trusts), since the only bridged
-//!   line posted as a local user is a registered address's direct message, authenticated by the radios, and whoever
-//!   holds the link to the radio could post as any registered address (a channel's sender is an external actor, never a
-//!   local user).
+//!   `text_max` the network's answer limit ([`TEXT_MAX`] on MeshCore); `sender_verified` only where the link to the
+//!   radio is trusted ([`radio::link_trusted`]: serial, a TCP radio on a loopback address, or one whose network an
+//!   administrator trusts), since the only bridged line posted as a local user is a registered address's direct
+//!   message, authenticated by the radios, and whoever holds the link to the radio could post as any registered
+//!   address (a channel's sender is an external actor, never a local user).
 //! - **A delivery** takes at most [`DELIVER_BUDGET`], well within the bridge layer's lease: no room in the radio's table
 //!   of acknowledgements is a [`DeliveryOutcome::Wait`], and a message in parts keeps the split it was first cut into
 //!   and the parts acknowledged, so a later attempt sends only the rest.
@@ -46,10 +54,14 @@
 //!   position ([`custody`]); its health on its row and in gauges ([`health`]); a registered address's advertised
 //!   position filed for its user's shares that take it, and a person's coordinates sent only when they allow it
 //!   ([`positions`]).
+//! - **The server's addresses and its clock** (CM15): its local addresses sent unasked to its users' app radios when
+//!   they change ([`whereabouts`]); a radio's clock set only from a sure clock ([`clock`]).
 
 pub mod budget;
+pub mod clock;
 pub mod coordinator;
 pub mod custody;
+pub mod drivers;
 pub mod fit;
 pub mod health;
 pub mod inbound;
@@ -59,6 +71,7 @@ pub mod positions;
 pub mod radio;
 #[cfg(test)]
 mod tests;
+pub mod whereabouts;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,19 +85,22 @@ use moqui_core::service::chat_bridge::{
 };
 use moqui_lib::object::to_plain_string;
 use moqui_lib::sync::lock;
-use moqui_mesh::{MeshError, MeshNetwork, NodeKey};
+use moqui_mesh::{MeshError, NodeKey};
 
 use budget::Hold;
-use fit::{body_of, fit, Fitted, DIRECT_MAX, DIRECT_MAX_LATE};
+use drivers::Driver;
+use fit::{body_of, fit, Fitted};
 use radio::Radio;
 
-/// The adapter's name, a `ChatBridge`'s `adapterName` (and the `CbtMeshCore` enumeration's code).
-pub const ADAPTER: &str = "meshcore";
+/// MeshCore's adapter name, a `ChatBridge`'s `adapterName` (and the `CbtMeshCore` enumeration's code); another
+/// network's adapter is named by its driver.
+pub const ADAPTER: &str = drivers::meshcore::ADAPTER;
 /// The lock rows' prefix: `mesh:<bridge>`.
 pub const LEASE_PREFIX: &str = "mesh";
 /// The characters of a sender's name on the mesh, before its network (`Ana (XMPP)`).
 pub const SENDER_MAX: usize = 20;
-/// The characters of a chat command's answer in one message (a direct message is 160 bytes; `0 ` goes before it).
+/// The characters of a chat command's answer in one message on MeshCore (a direct message is 160 bytes; `0 ` goes
+/// before it): its traits' [`moqui_mesh::NetworkTraits::answer_text_max`].
 pub const TEXT_MAX: u32 = 150;
 /// The waits after each failed direct send: a radio out of range comes back in hours or days (plans/Chat-Mesh.md
 /// §4.3). The last, a day, repeats, to a week in all.
@@ -121,9 +137,21 @@ pub(crate) fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
+/// The network an adapter drives: MeshCore unless it was made for another.
+#[derive(Clone, Copy)]
+struct DriverRef(&'static dyn Driver);
+
+impl Default for DriverRef {
+    fn default() -> Self {
+        DriverRef(&drivers::meshcore::MESHCORE)
+    }
+}
+
 /// What the adapter keeps between calls, shared with its node's coordinator and workers.
 #[derive(Default)]
 pub struct Inner {
+    /// Its network's driver.
+    driver: DriverRef,
     /// This node's radios, by bridge.
     radios: Mutex<HashMap<String, Arc<Radio>>>,
     coordinator: Mutex<Option<Arc<coordinator::Coordinator>>>,
@@ -175,6 +203,11 @@ pub(crate) enum LinkTry {
 }
 
 impl Inner {
+    /// The network's driver.
+    pub fn driver(&self) -> &'static dyn Driver {
+        self.driver.0
+    }
+
     /// This node's radio of bridge `bridge_id`.
     pub fn radio(&self, bridge_id: &str) -> Option<Arc<Radio>> {
         lock(&self.radios).get(bridge_id).cloned()
@@ -349,6 +382,16 @@ pub struct MeshAdapter {
 }
 
 impl MeshAdapter {
+    /// The adapter of `driver`'s network.
+    pub fn new(driver: &'static dyn Driver) -> Self {
+        MeshAdapter {
+            inner: Arc::new(Inner {
+                driver: DriverRef(driver),
+                ..Inner::default()
+            }),
+        }
+    }
+
     pub fn inner(&self) -> &Arc<Inner> {
         &self.inner
     }
@@ -356,6 +399,13 @@ impl MeshAdapter {
     /// An adapter whose bridges start no coordinator: a test opens its radio's session itself ([`radio::Session`]).
     pub fn manual() -> Self {
         let adapter = Self::default();
+        adapter.inner.manual.store(true, Ordering::SeqCst);
+        adapter
+    }
+
+    /// [`MeshAdapter::manual`] of `driver`'s network.
+    pub fn manual_of(driver: &'static dyn Driver) -> Self {
+        let adapter = Self::new(driver);
         adapter.inner.manual.store(true, Ordering::SeqCst);
         adapter
     }
@@ -415,10 +465,11 @@ fn facade() -> Option<EntityFacade> {
 
 impl ChatBridgeAdapter for MeshAdapter {
     fn name(&self) -> &str {
-        ADAPTER
+        self.inner.driver().adapter()
     }
 
     fn capabilities(&self, bridge: &BridgeInfo) -> Capabilities {
+        let traits = self.inner.driver().traits();
         Capabilities {
             edit: false,
             delete: false,
@@ -435,7 +486,7 @@ impl ChatBridgeAdapter for MeshAdapter {
             // channel's sender is always an external actor, plans/Chat-Mesh.md §4.5); and only a trusted link to the
             // radio keeps another from posting as any registered address
             sender_verified: facade().is_some_and(|facade| radio::link_trusted(&facade, &bridge.chat_bridge_id)),
-            text_max: TEXT_MAX,
+            text_max: u32::try_from(traits.answer_text_max()).unwrap_or(TEXT_MAX),
             // a channel is a room other servers may map and relay too (plans/Chat-Mesh.md §4.13, §4.14): a relayed
             // message carries its origin mark as text, so it is not relayed back
             relay_marks: true,
@@ -499,6 +550,16 @@ fn millis_of(airtime: Duration) -> i64 {
 type Classified = (DeliveryRequest, budget::Priority, Option<policy::Policy>);
 
 impl MeshAdapter {
+    /// A part the radio said was not delivered (a helper's radio, CM11b): failed for a reason sending again will not
+    /// change, else tried again.
+    fn not_delivered(&self, radio: &Radio, reason: &str) -> DeliveryOutcome {
+        if radio.core.not_delivered_final(reason) {
+            failed("notDelivered", format!("The radio did not deliver it: {reason}"))
+        } else {
+            retry(format!("Not delivered: {reason}"), false)
+        }
+    }
+
     /// A send for a radio this node does not hold: another node's (it sends it; this one waits), else none's.
     fn not_here(&self, bridge: &BridgeInfo) -> DeliveryOutcome {
         let member = self.coordinator().map(|coordinator| coordinator.member().to_string());
@@ -577,15 +638,18 @@ impl MeshAdapter {
             let sender = request.sender_label(SENDER_MAX).unwrap_or_else(|| "?".to_string());
             // the radio sends `its name: text` within its limit and would cut the rest: it is counted here, and so is
             // the origin mark each part carries, so fitting never cuts it
-            let name = radio.core.identity().map_or(0, |identity| identity.name.len());
+            let traits = radio.traits();
+            let name = if traits.channel_sender_in_text {
+                radio.core.identity().map_or(0, |identity| identity.name.len()) + 2
+            } else {
+                0
+            };
             let mark = request.with_relay_mark("").len();
-            let fitted = fit(
-                &format!(
-                    "{sender}: {}",
-                    body_of(request, positions::coordinates_allowed(request))
-                ),
-                DIRECT_MAX.saturating_sub(name + 2 + mark),
-            );
+            let coordinates = positions::coordinates_allowed(request, radio.driver.network_enum());
+            let max = traits.channel_text_max.saturating_sub(name + mark);
+            // a poll's stub fits one part beside its sender (CM16)
+            let room = max.saturating_sub(sender.len() + 2);
+            let fitted = fit(&format!("{sender}: {}", body_of(request, coordinates, room)), max);
             Fitted {
                 parts: fitted.parts.iter().map(|part| request.with_relay_mark(part)).collect(),
                 rest: fitted.rest,
@@ -608,7 +672,7 @@ impl MeshAdapter {
         };
         for (at, part) in progress.parts.iter().enumerate().skip(progress.done) {
             let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-            match radio.send_channel(slot, part, sent_at) {
+            match radio.send_channel(&slot, part, sent_at) {
                 Ok(()) => self.inner.note_part(id, at + 1),
                 Err(MeshError::NotConnected) => return retry("The radio is not connected", true),
                 Err(error) => return retry(format!("The radio did not take it: {error}"), false),
@@ -672,14 +736,17 @@ impl MeshAdapter {
         let id = &request.chat_bridge_delivery_id;
         // cut once, to the late attempts' limit, so every attempt sends the same parts
         let mut progress = self.inner.progress_of(id, || {
-            let body = body_of(request, positions::coordinates_allowed(request));
-            let text = if tag == 0 {
-                format!("0 {body}")
+            let coordinates = positions::coordinates_allowed(request, radio.driver.network_enum());
+            let max = radio.traits().direct_text_max_late;
+            // what goes before the body; a poll's stub fits one part beside it (CM16)
+            let before = if tag == 0 {
+                "0 ".to_string()
             } else {
                 let sender = request.sender_label(SENDER_MAX).unwrap_or_else(|| "?".to_string());
-                format!("{tag} {sender}: {body}")
+                format!("{tag} {sender}: ")
             };
-            fit(&text, DIRECT_MAX_LATE)
+            let body = body_of(request, coordinates, max.saturating_sub(before.len()));
+            fit(&format!("{before}{body}"), max)
         });
         let busy_line = format!("{tag} {}", budget::BUSY_LINE);
         let need = || {
@@ -730,6 +797,7 @@ impl MeshAdapter {
                         };
                     }
                     radio::AckState::Gone => {}
+                    radio::AckState::Failed(reason) => return self.not_delivered(radio, &reason),
                 }
             }
             if deadline.saturating_duration_since(Instant::now()) < radio::ACK_WAIT_MIN {
@@ -743,6 +811,7 @@ impl MeshAdapter {
                 Ok(sent) => match radio.wait_ack(&sent, deadline) {
                     radio::Acked::Yes => self.inner.note_part(id, at + 1),
                     radio::Acked::No => return retry("No acknowledgement from the radio", false),
+                    radio::Acked::Failed(reason) => return self.not_delivered(radio, &reason),
                     radio::Acked::OutOfTime => {
                         // this round's time is up, not the radio's: asked for again next round, not counted
                         self.inner.note_awaiting(id, Some(sent.ack));
@@ -752,7 +821,7 @@ impl MeshAdapter {
                         };
                     }
                 },
-                Err(error) if radio::busy(&error) => {
+                Err(error @ MeshError::Busy { .. }) => {
                     // the radio's table of expected acknowledgements is full: tried again soon, not counted
                     return DeliveryOutcome::Wait {
                         error: error.to_string(),

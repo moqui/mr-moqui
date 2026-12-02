@@ -12,30 +12,39 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A Jingle leg's media (plans/JMP-Chat.md J5): a str0m `Rtc` as a full ICE agent with DTLS-SRTP on the leg's own UDP
+//! A Jingle leg's media (plans/archive/JMP-Chat.md J5): a str0m `Rtc` as a full ICE agent with DTLS-SRTP on the leg's own UDP
 //! socket from `sip-server@rtp-ports`, in place of `moqui_sip::media::PhoneMedia`'s plain RTP or SDES. The leg's thread
 //! (`leg.rs`) drives it on its tick as it does RTP: datagrams in, a frame out, a frame pulled; the room, prompts,
 //! voicemail, hold and moves are the leg's as for any phone leg.
 //!
 //! The session's codec is the first of Opus, PCMU and PCMA the far end took; what comes in is decoded and resampled to
-//! 48 kHz, what goes out the other way. Telephone events (RFC 4733) are not read yet (JMP-Chat J0 checks what
-//! Cheogram sends).
+//! 48 kHz, what goes out the other way. Telephone events (RFC 4733, `telephone-event` at 48 and 8 kHz) are read into
+//! digits ([`JingleMedia::take_digit`]) and sent for the leg's digits ([`JingleMedia::send_digits`]), so IVR keys and
+//! voicemail PINs work on a Jingle leg (plans/JMP-Chat2.md JC2). Behind a NAT, `sip-server@stun-server` gives the leg a
+//! server-reflexive candidate besides its host one ([`reflexive`]).
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
-use std::time::Instant;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::time::{Duration, Instant};
 
 use moqui_rtc::audio::codec::{by_name, Codec as AudioCodec};
 use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::{FRAME, RATE};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
-use str0m::format::Codec;
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
+use str0m::format::{Codec, CodecExtra, FormatParams};
+use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt, TelephoneEvent};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 /// The frames heard and not yet pulled that are kept; past this the oldest go (a burst after a stall).
 const HEARD_MAX: usize = 10;
+/// The digits heard and not yet taken, and the digits to send, that are kept.
+const DIGITS_MAX: usize = 32;
+/// How long a digit sent lasts, and the time from one digit's start to the next's.
+const DIGIT_LENGTH: Duration = Duration::from_millis(100);
+const DIGIT_EVERY: Duration = Duration::from_millis(180);
+/// How long the STUN server has to answer, each of two tries.
+const STUN_WAIT: Duration = Duration::from_millis(500);
 
 /// The negotiated codec, its payload type and the resamplers to and from 48 kHz.
 struct Negotiated {
@@ -65,18 +74,110 @@ pub(crate) struct JingleMedia {
     /// The RTP time of the next frame sent, in the codec's clock.
     sent_time: u64,
     closed: bool,
+    /// Digits heard (RFC 4733), and the RTP time of the last event taken, so its repeats are one digit.
+    digits_heard: VecDeque<char>,
+    last_event: Option<u64>,
+    /// Digits to send, and when the last one began.
+    digits_out: VecDeque<u8>,
+    last_digit: Option<Instant>,
 }
 
-fn new_rtc(candidate: SocketAddr, now: Instant) -> Result<Rtc, String> {
-    let mut rtc = Rtc::builder()
+fn new_rtc(candidate: SocketAddr, reflexive: Option<SocketAddr>, now: Instant) -> Result<Rtc, String> {
+    let mut config = Rtc::builder()
         .clear_codecs()
         .enable_opus(true, false)
         .enable_pcmu(true, false)
-        .enable_pcma(true, false)
-        .build(now);
-    let candidate = Candidate::host(candidate, "udp").map_err(|err| format!("no host candidate: {err}"))?;
-    rtc.add_local_candidate(candidate);
+        .enable_pcma(true, false);
+    // telephone events beside each audio clock (Opus 48 kHz, G.711 8 kHz), events 0-16
+    for (pt, clock) in [(101u8, Frequency::FORTY_EIGHT_KHZ), (126, Frequency::EIGHT_KHZ)] {
+        config.codec_config().add_config(
+            pt.into(),
+            None,
+            Codec::Tele,
+            clock,
+            None,
+            FormatParams::parse_line("0-16"),
+        );
+    }
+    let mut rtc = config.build(now);
+    let host = Candidate::host(candidate, "udp").map_err(|err| format!("no host candidate: {err}"))?;
+    rtc.add_local_candidate(host);
+    // the address a NAT gives the socket, from the STUN server
+    if let Some(mapped) = reflexive.filter(|mapped| *mapped != candidate && mapped.is_ipv4() == candidate.is_ipv4()) {
+        match Candidate::server_reflexive(mapped, candidate, "udp") {
+            Ok(reflexive) => {
+                rtc.add_local_candidate(reflexive);
+            }
+            Err(err) => tracing::debug!("Jingle: no server-reflexive candidate: {err}"),
+        }
+    }
     Ok(rtc)
+}
+
+/// The digit of a telephone event's code (RFC 4733 §3.2).
+fn digit_of(event: u8) -> Option<char> {
+    match event {
+        0..=9 => char::from_digit(u32::from(event), 10),
+        10 => Some('*'),
+        11 => Some('#'),
+        12..=15 => Some(char::from(b'A' + (event - 12))),
+        _ => None,
+    }
+}
+
+/// A digit's telephone event code.
+fn event_of(digit: char) -> Option<u8> {
+    match digit.to_ascii_uppercase() {
+        digit @ '0'..='9' => digit.to_digit(10).and_then(|d| u8::try_from(d).ok()),
+        '*' => Some(10),
+        '#' => Some(11),
+        digit @ 'A'..='D' => Some(12 + (digit as u8 - b'A')),
+        _ => None,
+    }
+}
+
+/// The address `server` (a STUN server, `host:port` or `host` for 3478) sees `socket` at: its server-reflexive
+/// address, or none when it does not answer in time. Blocks for up to twice [`STUN_WAIT`]; the socket is left blocking
+/// (the leg's thread makes it non-blocking).
+pub(crate) fn reflexive(socket: &UdpSocket, server: &str) -> Option<SocketAddr> {
+    let with_port = server.parse::<SocketAddr>().is_ok()
+        || server
+            .rsplit_once(':')
+            .is_some_and(|(host, port)| !host.is_empty() && !host.contains(':') && port.parse::<u16>().is_ok());
+    let target = if with_port {
+        server.to_string()
+    } else {
+        format!("{server}:3478")
+    };
+    let local = socket.local_addr().ok()?;
+    let to = target
+        .to_socket_addrs()
+        .ok()?
+        .find(|address| address.is_ipv4() == local.is_ipv4())?;
+    socket.set_nonblocking(false).ok()?;
+    socket.set_read_timeout(Some(STUN_WAIT)).ok()?;
+    let mut buf = [0u8; 1024];
+    for _ in 0..2 {
+        let mut transaction = [0u8; 12];
+        aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut transaction).ok()?;
+        socket
+            .send_to(&moqui_sip::stun::binding_request(&transaction), to)
+            .ok()?;
+        let deadline = Instant::now() + STUN_WAIT;
+        while Instant::now() < deadline {
+            let Ok((n, from)) = socket.recv_from(&mut buf) else {
+                break;
+            };
+            if from != to {
+                continue;
+            }
+            if let Some(mapped) = moqui_sip::stun::mapped_address(&buf[..n], &transaction) {
+                return Some(mapped);
+            }
+        }
+    }
+    tracing::info!("Jingle: the STUN server {target} did not answer: no server-reflexive candidate");
+    None
 }
 
 /// The `a=mid` of an SDP's first audio section.
@@ -101,10 +202,11 @@ impl JingleMedia {
     pub(crate) fn answer(
         offer: &str,
         candidate: SocketAddr,
+        reflexive: Option<SocketAddr>,
         local: SocketAddr,
         now: Instant,
     ) -> Result<(JingleMedia, String), String> {
-        let mut rtc = new_rtc(candidate, now)?;
+        let mut rtc = new_rtc(candidate, reflexive, now)?;
         let offer = SdpOffer::from_sdp_string(offer).map_err(|err| format!("the offer is not one: {err}"))?;
         let answer = rtc
             .sdp_api()
@@ -116,13 +218,15 @@ impl JingleMedia {
         Ok((media, answer))
     }
 
-    /// The caller's media: its offer of audio both ways, with the host candidate `candidate`.
+    /// The caller's media: its offer of audio both ways, with the host candidate `candidate` (and the server-reflexive
+    /// one, `reflexive`).
     pub(crate) fn offer(
         candidate: SocketAddr,
+        reflexive: Option<SocketAddr>,
         local: SocketAddr,
         now: Instant,
     ) -> Result<(JingleMedia, String), String> {
-        let mut rtc = new_rtc(candidate, now)?;
+        let mut rtc = new_rtc(candidate, reflexive, now)?;
         let mut change = rtc.sdp_api();
         let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
         let (offer, pending) = change.apply().ok_or_else(|| "no offer was made".to_string())?;
@@ -142,7 +246,25 @@ impl JingleMedia {
             heard: VecDeque::new(),
             sent_time: 0,
             closed: false,
+            digits_heard: VecDeque::new(),
+            last_event: None,
+            digits_out: VecDeque::new(),
+            last_digit: None,
         }
+    }
+
+    /// Queue `digits` to send as telephone events (RFC 4733), one at a time with the frames; others are left out.
+    pub(crate) fn send_digits(&mut self, digits: &str) {
+        for event in digits.chars().filter_map(event_of) {
+            if self.digits_out.len() < DIGITS_MAX {
+                self.digits_out.push_back(event);
+            }
+        }
+    }
+
+    /// The next digit the far end pressed, once.
+    pub(crate) fn take_digit(&mut self) -> Option<char> {
+        self.digits_heard.pop_front()
     }
 
     /// The far end's answer to the offer (a session-accept's SDP).
@@ -236,7 +358,23 @@ impl JingleMedia {
         let (pt, clock) = (negotiated.pt, negotiated.clock);
         let step = u64::from(clock) / 50;
         self.sent_time = time.wrapping_add(step);
-        let Some(writer) = self.rtc.writer(mid) else { return };
+        // a digit to send, its time come: its telephone event with this frame
+        let digit = self.digits_out.front().copied().filter(|_| {
+            self.last_digit
+                .is_none_or(|last| now.duration_since(last) >= DIGIT_EVERY)
+        });
+        let Some(mut writer) = self.rtc.writer(mid) else { return };
+        if let Some(event) = digit {
+            self.digits_out.pop_front();
+            self.last_digit = Some(now);
+            // the whole event: str0m sends its updates and its final report
+            writer = writer.telephone_event(TelephoneEvent {
+                event,
+                end: true,
+                volume: 10,
+                duration: DIGIT_LENGTH,
+            });
+        }
         if let Err(err) = writer.write(
             pt,
             now,
@@ -277,7 +415,13 @@ impl JingleMedia {
                     break;
                 }
                 Ok(Output::Transmit(datagram)) => transmit(datagram.destination, &datagram.contents),
-                Ok(Output::Event(Event::MediaData(data))) => self.heard_data(&data.data, data.params.spec().codec),
+                Ok(Output::Event(Event::MediaData(data))) => {
+                    if let CodecExtra::Tele(event) = data.codec_extra {
+                        self.heard_event(event.event, data.time.numer());
+                    } else {
+                        self.heard_data(&data.data, data.params.spec().codec);
+                    }
+                }
                 Ok(Output::Event(Event::IceConnectionStateChange(IceConnectionState::Disconnected))) => {
                     tracing::info!("Jingle: ICE lost the far end");
                     self.closed = true;
@@ -294,6 +438,20 @@ impl JingleMedia {
             return Driven::Closed;
         }
         Driven::Running
+    }
+
+    /// A telephone event's report: its first report of an event (a new RTP time) is a digit; its updates and its
+    /// repeated end are not.
+    fn heard_event(&mut self, event: u8, time: u64) {
+        if self.last_event == Some(time) {
+            return;
+        }
+        self.last_event = Some(time);
+        if let Some(digit) = digit_of(event) {
+            if self.digits_heard.len() < DIGITS_MAX {
+                self.digits_heard.push_back(digit);
+            }
+        }
     }
 
     fn heard_data(&mut self, data: &[u8], codec: Codec) {

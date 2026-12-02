@@ -13,8 +13,14 @@ is left, by stream; the designs are in the archived plan and the interface guide
   (Telegram's long poll) needs its adapter to run on one node only, by a leader election; today an adapter starts on
   every node that runs the worker.
 - **C3b**, XMPP federation (server to server with TLS and SASL EXTERNAL, dialback), with its edge node split
-  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need. Now planned in
-  [JMP-Chat](JMP-Chat.md) (J2 and J4), with a JMP number's texts on it.
+  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need. Built
+  2026-12-02 by [JMP-Chat](archive/JMP-Chat.md) (J2 and J4), with a JMP number's texts on it. Left from it: an
+  admin screen for blocked domains; receipts sent for remote messages; MAM `with` a remote JID; a remote iq to a user's
+  app; in rooms open to other servers, occupants' presence between local and remote, history and MAM for remote
+  occupants, their iqs and private messages, and occupants of a server that went away; behind an edge node, an iq's
+  answer through the queue (`XmppLink::request`), Jingle calls (the edge node's SIP engine taking them for paired
+  numbers) and a pairing's own rooms domain; stream management resumption (XEP-0198). The JMP work after it is in
+  [JMP-Chat2](JMP-Chat2.md).
 - **C6a, C6b, C6c**: the Matrix client API (Element on C7's key endpoints), federation and the appservice API.
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 

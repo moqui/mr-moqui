@@ -12,25 +12,32 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Jingle calls of a JMP number (plans/JMP-Chat.md J5, D-J8): a call from `<outside>@<gateway>` to a number's JID is a
-//! phone call on that number, a `CltPstn` leg as a trunk's, so its route, voicemail, the pair room, recording and
-//! captions are a SIP call's. Only the signalling differs: Jingle stanzas over the server's federation
-//! (`moqui_core::comms::XmppLink`) in place of SIP, and the media a str0m session (`jingle_media.rs`).
+//! Jingle calls of a JMP number (plans/archive/JMP-Chat.md J5, D-J8): a call from `<outside>@<gateway>` to a number is
+//! a phone call on that number, a `CltPstn` leg as a trunk's, so its route, voicemail, the pair room, recording and
+//! captions are a SIP call's. Only the signalling differs: Jingle stanzas in place of SIP, and the media a str0m
+//! session (`jingle_media.rs`).
 //!
-//! - **In.** The gateway proposes (XEP-0353 `propose`), the number's JID answers `proceed` from its resource `moqui`,
-//!   and the gateway's `session-initiate` goes to `receive#PhoneCall` with `jingle` and the stream's domain, which
-//!   takes it only for a number whose calls are by its JMP bridge (`callsByEnumId` `PcbBridge`) from that bridge's
-//!   gateway. The leg rings (`session-info` ringing); answering it sends `session-accept`.
-//! - **Out.** A dial with `jingle` proposes to `<outside>@<gateway>`; the gateway's `proceed` names its full JID, which
-//!   gets the `session-initiate`; its `session-accept` answers the leg.
+//! - **Two ways in** ([`Via`]): the server's federation (`moqui_core::comms::XmppLink`) for a number's JID here
+//!   (`sms-jmp`), or a bridge's client session on another server (`sms-jmp-client`, plans/JMP-Chat2.md JC2:
+//!   `moqui_core::comms::BridgeLink`, its stanzas handed over by [`super::bridge_jingle`]), where the call goes to the
+//!   person's own JID and the bridge names the number. A leg's stanzas go back the way it came.
+//! - **In.** The gateway proposes (XEP-0353 `propose`), we answer `proceed` (from the number's JID's resource `moqui`, or
+//!   the session's bound JID: the call is then this server's, and the person's other apps stop ringing), and the
+//!   gateway's `session-initiate` goes to `receive#PhoneCall` with `jingle` and the gateway's domain, which takes it only
+//!   for a number whose calls are by its JMP bridge (`callsByEnumId` `PcbBridge`) from that bridge's gateway. The leg
+//!   rings (`session-info` ringing); answering it sends `session-accept`.
+//! - **Out.** A dial with `jingle` proposes to `<outside>@<gateway>` (with `jingleBridge`, on that bridge's session); the
+//!   gateway's `proceed` names its full JID, which gets the `session-initiate`; its `session-accept` answers the leg. A
+//!   proposal not taken up in [`super::RING_TIMEOUT`] is retracted.
 //! - **Both.** `transport-info` candidates go to the session; `session-terminate` ends the leg, and a hangup here sends
 //!   one; hold and resume are `session-info` (the far end hears hold music, as a trunk's caller does).
-//! - The engine and the stream must be on one cluster member: the router hands stanzas only to this process's engine
-//!   ([`super::jingle_stanza`]), and a local node federating through an edge node gets no Jingle iqs (J4 refuses them).
+//! - The engine and the stream must be on one cluster member: the router and the bridge's session hand stanzas only to
+//!   this process's engine, and a local node federating through an edge node gets no Jingle iqs (J4 refuses them).
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Instant;
 
+use moqui_core::comms::JingleFrom;
 use moqui_core::edge::owner::Owner;
 use moqui_sip::sdp::LocalMedia;
 use moqui_xmpp::jids;
@@ -41,36 +48,70 @@ use serde_json::Value as Json;
 
 use super::jingle_media::JingleMedia;
 use super::leg::{self, LegCommand, LegMedia};
-use super::{call_service, number, step_token, text, Engine, Leg, RECEIVE_SERVICE};
+use super::{call_service, number, step_token, text, Command, Engine, Leg, RECEIVE_SERVICE, RING_TIMEOUT};
 
 /// The resource of a number's JID here, which sessions are made with.
 const RESOURCE: &str = "moqui";
+
+/// Which way a Jingle leg's stanzas go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Via {
+    /// The server's federation, from the number's JID here.
+    Federation,
+    /// Bridge `.0`'s client session, from its bound JID.
+    Bridge(String),
+}
+
+impl Via {
+    pub(super) fn of(from: &JingleFrom) -> Via {
+        match from {
+            JingleFrom::Federation { .. } => Via::Federation,
+            JingleFrom::Bridge { bridge_id, .. } => Via::Bridge(bridge_id.clone()),
+        }
+    }
+
+    /// Our full JID on this way: the number's here (its bare JID `number_jid`) at [`RESOURCE`], or the bridge's
+    /// session's bound JID while it is signed in.
+    pub(super) fn ours(&self, number_jid: &str) -> Option<String> {
+        match self {
+            Via::Federation => (!number_jid.is_empty()).then(|| format!("{number_jid}/{RESOURCE}")),
+            Via::Bridge(bridge) => moqui_core::comms::bridge_link(bridge).map(|link| link.bound()),
+        }
+    }
+
+    /// Send `stanza` this way.
+    pub(super) fn send(&self, stanza: &Element) {
+        let sent = match self {
+            Via::Federation => match moqui_core::comms::xmpp_link() {
+                Some(link) => link.send(&String::from(stanza)),
+                None => Err("XMPP federation is off".to_string()),
+            },
+            Via::Bridge(bridge) => match moqui_core::comms::bridge_link(bridge) {
+                Some(link) => link.send(&String::from(stanza)),
+                None => Err(format!("bridge {bridge}'s session is not signed in on this node")),
+            },
+        };
+        if let Err(err) = sent {
+            tracing::warn!("Jingle: a stanza did not go: {err}");
+        }
+    }
+}
 
 /// A Jingle leg's signalling.
 pub(super) struct JingleSignal {
     pub(super) sid: String,
     /// The far end's JID: its full JID once known, the bare one an outbound proposal went to before.
     pub(super) peer: String,
-    /// The number's full JID here.
+    /// Our full JID: the number's here, or the bridge's session's.
     pub(super) ours: String,
+    /// Which way its stanzas go.
+    pub(super) via: Via,
     /// An inbound leg's answer, sent in `session-accept` when the leg is answered.
     pub(super) answer: Option<String>,
     /// An outbound leg's offer, sent in `session-initiate` once the far end proceeds.
     pub(super) offer: Option<String>,
     /// The session was set up (accepted or initiated): a hangup is a `session-terminate`, before it a JMI retract.
     pub(super) begun: bool,
-}
-
-/// Send `stanza` on the server's federation.
-fn send(stanza: &Element) {
-    match moqui_core::comms::xmpp_link() {
-        Some(link) => {
-            if let Err(err) = link.send(&String::from(stanza)) {
-                tracing::warn!("Jingle: a stanza did not go: {err}");
-            }
-        }
-        None => tracing::warn!("Jingle: XMPP federation is off, a stanza did not go"),
-    }
 }
 
 fn next_id(prefix: &str) -> String {
@@ -83,11 +124,12 @@ fn no_sdp() -> LocalMedia {
 }
 
 impl Engine {
-    /// A Jingle stanza (or a JMI message) from `domain` to one of this server's number JIDs.
-    pub(super) async fn jingle(&mut self, domain: &str, stanza: Element) {
+    /// A Jingle stanza (or a JMI message) for one of this server's numbers, from the federation or a bridge's session.
+    pub(super) async fn jingle(&mut self, from: &JingleFrom, stanza: Element) {
+        let via = Via::of(from);
         if stanza.name() == "message" {
             if let Some(jmi) = Jmi::of_message(&stanza) {
-                self.jingle_message(&stanza, jmi);
+                self.jingle_message(&stanza, jmi, &via);
             }
             return;
         }
@@ -95,20 +137,20 @@ impl Engine {
             return;
         }
         let Some(jingle) = Jingle::of_iq(&stanza) else {
-            send(&stanza_error(&stanza, "cancel", "service-unavailable", None));
+            via.send(&stanza_error(&stanza, "cancel", "service-unavailable", None));
             return;
         };
         let leg = self.jingle_leg(&jingle.sid);
         if jingle.action != "session-initiate" && leg.is_none() {
             let mut error = stanza_error(&stanza, "cancel", "item-not-found", None);
             error.append_child(E::new("unknown-session", moqui_xmpp::jingle::ERRORS).build());
-            send(&error);
+            via.send(&error);
             return;
         }
         // the iq is acknowledged at once, whatever it leads to (XEP-0166 §6)
-        send(&iq_result(&stanza).build());
+        via.send(&iq_result(&stanza).build());
         match (jingle.action.as_str(), leg) {
-            ("session-initiate", None) => self.jingle_incoming(domain, &stanza, jingle).await,
+            ("session-initiate", None) => self.jingle_incoming(from, &stanza, jingle).await,
             ("session-initiate", Some(_)) => {}
             ("session-accept", Some(leg)) => {
                 let Some(sdp) = jingle.to_sdp() else { return };
@@ -158,22 +200,22 @@ impl Engine {
 
     /// A JMI message: a proposal here is proceeded (its session-initiate decides); a proceed to ours gets the
     /// session-initiate; a reject or retract ends a proposal not yet a session.
-    fn jingle_message(&mut self, message: &Element, jmi: Jmi) {
+    fn jingle_message(&mut self, message: &Element, jmi: Jmi, via: &Via) {
         let from = attr(message, "from");
         let to = jids::parse(&attr(message, "to"))
             .map(|to| to.bare())
             .unwrap_or_default();
         match jmi {
             Jmi::Propose { id, audio: true } => {
-                let ours = format!("{to}/{RESOURCE}");
-                send(&Jmi::Proceed { id }.message(&next_id("jmi"), &ours, &from));
+                let Some(ours) = via.ours(&to) else { return };
+                via.send(&Jmi::Proceed { id }.message(&next_id("jmi"), &ours, &from));
             }
             Jmi::Proceed { id } => {
                 let Some(leg) = self.jingle_leg(&id) else { return };
                 let Some(signal) = self.jingle.get_mut(&leg) else {
                     return;
                 };
-                if signal.begun {
+                if signal.begun || signal.via != *via {
                     return;
                 }
                 let Some(offer) = signal.offer.take() else { return };
@@ -184,7 +226,7 @@ impl Engine {
                     return;
                 };
                 initiate.initiator = signal.ours.clone();
-                send(&iq(&next_id("ji"), &signal.ours, &from, &initiate));
+                signal.via.send(&iq(&next_id("ji"), &signal.ours, &from, &initiate));
             }
             Jmi::Reject { id } | Jmi::Retract { id } => {
                 let Some(leg) = self.jingle_leg(&id) else { return };
@@ -207,7 +249,8 @@ impl Engine {
     }
 
     /// The gateway's session-initiate: the number's call, as a trunk's INVITE would be (`receive#PhoneCall`).
-    async fn jingle_incoming(&mut self, domain: &str, iq_in: &Element, jingle: Jingle) {
+    async fn jingle_incoming(&mut self, from_way: &JingleFrom, iq_in: &Element, jingle: Jingle) {
+        let via = Via::of(from_way);
         let from = attr(iq_in, "from");
         let to = attr(iq_in, "to");
         let refuse = |reason: &str| {
@@ -217,13 +260,17 @@ impl Engine {
                 reason: Some(reason.to_string()),
                 ..Jingle::default()
             };
-            send(&iq(&next_id("jt"), &to, &from, &terminate));
+            via.send(&iq(&next_id("jt"), &to, &from, &terminate));
         };
         let (Some(caller), Some(called)) = (jids::parse(&from), jids::parse(&to)) else {
             return refuse("failed-application");
         };
         let from_number = caller.node.clone().unwrap_or_default();
-        let to_number = called.node.clone().unwrap_or_default();
+        // the number: the JID's here, or the bridge's for its session (the person's own JID)
+        let (to_number, domain) = match from_way {
+            JingleFrom::Federation { domain } => (called.node.clone().unwrap_or_default(), domain.clone()),
+            JingleFrom::Bridge { number, domain, .. } => (number.clone(), domain.clone()),
+        };
         let Some(offer) = jingle.to_sdp() else {
             return refuse("unsupported-applications");
         };
@@ -242,11 +289,12 @@ impl Engine {
         if room.is_empty() || leg.is_empty() {
             return refuse("decline");
         }
+        let reflexive = self.reflexive_of_port().await;
         let started = (|| {
-            let socket = self.ports.take().ok_or("no free port in sip-server@rtp-ports")?;
+            let socket = reflexive.0.ok_or("no free port in sip-server@rtp-ports")?;
             let candidate = leg::sdp_address(self.public, &socket).ok_or("the media socket has no address")?;
             let local = socket.local_addr().map_err(|err| err.to_string())?;
-            let (media, answer) = JingleMedia::answer(&offer, candidate, local, Instant::now())?;
+            let (media, answer) = JingleMedia::answer(&offer, candidate, reflexive.1, local, Instant::now())?;
             let media = LegMedia::start_jingle(&room, &leg, socket, media, self.notes_sender())?;
             Ok::<_, String>((media, answer))
         })();
@@ -261,7 +309,8 @@ impl Engine {
         let ours = if called.resource.is_some() {
             to.clone()
         } else {
-            format!("{}/{RESOURCE}", called.bare())
+            via.ours(&called.bare())
+                .unwrap_or_else(|| format!("{}/{RESOURCE}", called.bare()))
         };
         self.legs.insert(
             leg.clone(),
@@ -284,6 +333,7 @@ impl Engine {
                 sid: jingle.sid.clone(),
                 peer: from.clone(),
                 ours: ours.clone(),
+                via: via.clone(),
                 answer: Some(answer),
                 offer: None,
                 begun: false,
@@ -295,7 +345,7 @@ impl Engine {
             info: Some("ringing".to_string()),
             ..Jingle::default()
         };
-        send(&iq(&next_id("jr"), &ours, &from, &ringing));
+        via.send(&iq(&next_id("jr"), &ours, &from, &ringing));
         // as a trunk's call: an IVR menu or a queue answers it itself, else voicemail or a ring timer
         if let Some(answer) = out.get("ivr").filter(|a| a.is_object()).cloned() {
             self.start_ivr(&leg, answer);
@@ -311,6 +361,27 @@ impl Engine {
         }
     }
 
+    /// A free media socket, with its server-reflexive address when `sip-server@stun-server` names a STUN server (the
+    /// address a NAT gives it, a second candidate); none when the server does not answer in time.
+    async fn reflexive_of_port(&self) -> (Option<std::net::UdpSocket>, Option<std::net::SocketAddr>) {
+        let Some(socket) = self.ports.take() else {
+            return (None, None);
+        };
+        let server = moqui_core::context::conf_env::setting("sip-server@stun-server");
+        if server.trim().is_empty() {
+            return (Some(socket), None);
+        }
+        let Ok(probe) = socket.try_clone() else {
+            return (Some(socket), None);
+        };
+        let server = server.trim().to_string();
+        let mapped = tokio::task::spawn_blocking(move || super::jingle_media::reflexive(&probe, &server))
+            .await
+            .ok()
+            .flatten();
+        (Some(socket), mapped)
+    }
+
     /// Answer a Jingle leg (`answer_leg`): its `session-accept`, once.
     pub(super) fn jingle_answer(&mut self, leg: &str) -> Result<(), String> {
         let Some(signal) = self.jingle.get_mut(leg) else {
@@ -324,7 +395,9 @@ impl Engine {
         };
         accept.responder = signal.ours.clone();
         signal.begun = true;
-        send(&iq(&next_id("ja"), &signal.ours, &signal.peer, &accept));
+        signal
+            .via
+            .send(&iq(&next_id("ja"), &signal.ours, &signal.peer, &accept));
         Ok(())
     }
 
@@ -341,9 +414,13 @@ impl Engine {
                 reason: Some("success".to_string()),
                 ..Jingle::default()
             };
-            send(&iq(&next_id("jt"), &signal.ours, &signal.peer, &terminate));
+            signal
+                .via
+                .send(&iq(&next_id("jt"), &signal.ours, &signal.peer, &terminate));
         } else if signal.offer.is_some() {
-            send(&Jmi::Retract { id: signal.sid }.message(&next_id("jmi"), &signal.ours, &signal.peer));
+            signal
+                .via
+                .send(&Jmi::Retract { id: signal.sid }.message(&next_id("jmi"), &signal.ours, &signal.peer));
         } else {
             // an inbound call refused before it was answered
             let terminate = Jingle {
@@ -352,7 +429,9 @@ impl Engine {
                 reason: Some("decline".to_string()),
                 ..Jingle::default()
             };
-            send(&iq(&next_id("jt"), &signal.ours, &signal.peer, &terminate));
+            signal
+                .via
+                .send(&iq(&next_id("jt"), &signal.ours, &signal.peer, &terminate));
         }
         true
     }
@@ -369,31 +448,53 @@ impl Engine {
                 info: Some(if hold { "hold" } else { "active" }.to_string()),
                 ..Jingle::default()
             };
-            send(&iq(&next_id("jh"), &signal.ours, &signal.peer, &info));
+            signal.via.send(&iq(&next_id("jh"), &signal.ours, &signal.peer, &info));
         }
         true
     }
 
+    /// An outbound proposal's ring timeout: still not taken up, it is retracted and the leg ends unanswered.
+    pub(super) fn jingle_ring_timeout(&mut self, leg: &str) {
+        if !self.jingle.get(leg).is_some_and(|signal| !signal.begun) {
+            return;
+        }
+        self.jingle_hangup(leg);
+        if let Some(entry) = self.legs.remove(leg) {
+            self.note_leg(&entry.room, leg, "canceled", None, "not answered in time");
+        }
+    }
+
     /// A dial through the number's JMP bridge (`jingle`): proposed to `jingleTo` (`<outside>@<gateway>`) from
-    /// `jingleFrom` (the number's JID), the leg's media offered at once.
-    pub(super) fn dial_jingle(&mut self, body: &Json) {
+    /// `jingleFrom` (the number's JID), or on bridge `jingleBridge`'s client session, the leg's media offered at once.
+    pub(super) async fn dial_jingle(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
         let peer = text(body, "jingleTo");
-        let from = text(body, "jingleFrom");
-        if peer.is_empty() || from.is_empty() {
-            self.note_leg(&room, &leg, "failed", Some(403), "a Jingle dial names its JIDs");
+        let bridge = text(body, "jingleBridge");
+        let via = if bridge.is_empty() {
+            Via::Federation
+        } else {
+            Via::Bridge(bridge)
+        };
+        let Some(ours) = via.ours(&text(body, "jingleFrom")).filter(|_| !peer.is_empty()) else {
+            let why = if via == Via::Federation {
+                "a Jingle dial names its JIDs"
+            } else {
+                "the number's JMP account is not signed in on this node"
+            };
+            self.note_leg(&room, &leg, "failed", Some(403), why);
             return;
-        }
+        };
         if self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
             self.note_leg(&room, &leg, "failed", Some(403), "tooManyCalls");
             return;
         }
+        let reflexive = self.reflexive_of_port().await;
         let started = (|| {
-            let socket = self.ports.take().ok_or("no free port in sip-server@rtp-ports")?;
+            let socket = reflexive.0.ok_or("no free port in sip-server@rtp-ports")?;
             let candidate = leg::sdp_address(self.public, &socket).ok_or("the media socket has no address")?;
             let local = socket.local_addr().map_err(|err| err.to_string())?;
-            let (media, offer) = JingleMedia::offer(candidate, local, Instant::now())?;
+            let (media, offer) = JingleMedia::offer(candidate, reflexive.1, local, Instant::now())?;
             let media = LegMedia::start_jingle(&room, &leg, socket, media, self.notes_sender())?;
             Ok::<_, String>((media, offer))
         })();
@@ -406,7 +507,6 @@ impl Engine {
             }
         };
         let sid = next_id("moqui");
-        let ours = format!("{from}/{RESOURCE}");
         self.legs.insert(
             leg.clone(),
             Leg {
@@ -423,25 +523,23 @@ impl Engine {
             },
         );
         self.jingle.insert(
-            leg,
+            leg.clone(),
             JingleSignal {
                 sid: sid.clone(),
                 peer: peer.clone(),
                 ours: ours.clone(),
+                via: via.clone(),
                 answer: None,
                 offer: Some(offer),
                 begun: false,
             },
         );
-        send(&Jmi::Propose { id: sid, audio: true }.message(&next_id("jmi"), &ours, &peer));
-    }
-}
-
-/// Whether `stanza` to a number's JID is the SIP engine's: a Jingle iq, or a JMI message.
-pub(crate) fn is_jingle(stanza: &Element) -> bool {
-    match stanza.name() {
-        "iq" => stanza.has_child("jingle", moqui_xmpp::jingle::NS),
-        "message" => stanza.children().any(|child| child.ns() == moqui_xmpp::jingle::JMI),
-        _ => false,
+        via.send(&Jmi::Propose { id: sid, audio: true }.message(&next_id("jmi"), &ours, &peer));
+        // not taken up in time: retracted
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(RING_TIMEOUT).await;
+            let _ = commands.send(Command::JingleRingTimeout { leg });
+        });
     }
 }

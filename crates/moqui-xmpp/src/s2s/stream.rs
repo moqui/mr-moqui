@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A server-to-server stream each way (plans/JMP-Chat.md §4.2; RFC 6120 §4 to §6, §13.7; XEP-0220; XEP-0368).
+//! A server-to-server stream each way (plans/archive/JMP-Chat.md §4.2; RFC 6120 §4 to §6, §13.7; XEP-0220; XEP-0368).
 //!
 //! Inbound ([`accept`]): STARTTLS, or TLS at once on the direct port; then the peer's domain is authenticated by SASL
 //! EXTERNAL when its certificate proves the domain its header names, or by dialback (a `<db:result>` this server has

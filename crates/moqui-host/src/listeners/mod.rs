@@ -402,7 +402,7 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
     #[cfg(feature = "edge")]
     if moqui_core::edge::node_role_kind().takes_links() {
         registry.add(edge::EdgeTunnels::default());
-        // its paired nodes' XMPP federation (plans/JMP-Chat.md J4)
+        // its paired nodes' XMPP federation (plans/archive/JMP-Chat.md J4)
         #[cfg(feature = "xmpp")]
         registry.add(xmpp_s2s::EdgeS2s);
     }

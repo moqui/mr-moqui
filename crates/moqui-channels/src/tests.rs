@@ -2556,6 +2556,7 @@ fn a_member_mappings_room_id_reads_as_its_pair_and_its_text_names_its_sender() {
         rich: None,
         location: None,
         text_form: None,
+        poll: None,
         attempt: 1,
     };
     let shaped = member_request(&request, 1600, 10, 5_000_000);

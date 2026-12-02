@@ -102,7 +102,7 @@ pub struct XmppOffer {
     /// The ports of every domain cannot find this node's clients: its last Configure named no XMPP domain and it is
     /// not the one node linked (E16).
     pub needs_node: bool,
-    /// Its XMPP federation port of this node's domain (`edge@xmpp-s2s-port`, plans/JMP-Chat.md J4), for
+    /// Its XMPP federation port of this node's domain (`edge@xmpp-s2s-port`, plans/archive/JMP-Chat.md J4), for
     /// `_xmpp-server._tcp`; 0 while off.
     pub s2s_port: u16,
 }

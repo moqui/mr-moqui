@@ -251,7 +251,7 @@ impl Connection {
     }
 
     /// The browser's own events, those with no session (`Target.targetCreated`, `Target.targetDestroyed`), from now
-    /// on; a later call replaces the listener. The presenter's worker's alone.
+    /// on; a later call replaces the listener. Only the presenter's browser worker listens for them.
     #[cfg(feature = "presenter")]
     pub(crate) fn browser_events(&self) -> mpsc::UnboundedReceiver<Value> {
         let (tx, rx) = mpsc::unbounded_channel();

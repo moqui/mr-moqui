@@ -205,7 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Roster">
         <description>The roster of the current user: the other members of their direct rooms, and the JIDs of other servers
-            in it (remoteList: {jid, name, subscription, askOut, askIn}; federation, plans/JMP-Chat.md J2c).</description>
+            in it (remoteList: {jid, name, subscription, askOut, askIn}; federation, plans/archive/JMP-Chat.md J2c).</description>
         <out-parameters><parameter name="userIdList" type="List"/><parameter name="remoteList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const me = ec.user.userId
@@ -237,7 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="RoomInfo">
         <description>A room the current user may read, for its XMPP view: the room (with encrypted, the C7 flag, when the
             field is there, and disappearing, a room with a timer), whether it is bridged, and its local members with their usernames and roles.
-            remoteJid: the JID on another server a conversation of federation is with (plans/JMP-Chat.md J2c).</description>
+            remoteJid: the JID on another server a conversation of federation is with (plans/archive/JMP-Chat.md J2c).</description>
         <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="room" type="Map"/><parameter name="bridged" type="Boolean"/>
@@ -268,12 +268,12 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <!-- ========== Federation: remote users (plans/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
+    <!-- ========== Federation: remote users (plans/archive/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
 
     <service verb="receive" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::receive_queued_stanza"
             allow-remote="false" transaction="ignore">
         <description>The edge queue's xmppIn handler on a local node that federates through its edge node
-            (xmpp-server@s2s-through-edge; plans/JMP-Chat.md J4): a stanza another server sent the edge node for one of this
+            (xmpp-server@s2s-through-edge; plans/archive/JMP-Chat.md J4): a stanza another server sent the edge node for one of this
             node's JIDs, payload {domain: the domain its stream authenticated, stanza}, routed as one from this node's own
             streams (receive#RemoteStanza, receive#JmpStanza, the sessions) and waited for. retryLater while this node's
             XMPP server does not federate through the edge node. Only the queue's call (the edge user, a receipt here).</description>
@@ -291,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::send_queued_stanza"
             allow-remote="false" transaction="ignore">
-        <description>The edge queue's xmppOut handler on an edge node (plans/JMP-Chat.md J4): a stanza of paired node
+        <description>The edge queue's xmppOut handler on an edge node (plans/archive/JMP-Chat.md J4): a stanza of paired node
             pairedNodeId for another server, payload {stanza}, sent on the edge node's streams when it is from that
             pairing's XMPP domain (its own, rooms. or upload.); refused when it is not, or names this node's own domains.
             retryLater while the streams do not run (edge@xmpp-s2s-port). Only the queue's call.</description>

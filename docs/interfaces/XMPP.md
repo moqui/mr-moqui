@@ -138,7 +138,7 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
 
 ## Federation
 
-Server to server (C3b, [plans/JMP-Chat.md](../../plans/JMP-Chat.md) §4.2, J2a and J2b): `crates/moqui-xmpp/src/s2s/` (the
+Server to server (C3b, [plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) §4.2, J2a and J2b): `crates/moqui-xmpp/src/s2s/` (the
 streams, dialback, the certificate checks, the pool and the limits) and the host's `src/xmpp/s2s.rs` (the settings, the
 s2s port, SRV lookups, the guarded connections, the router and the link).
 
@@ -201,7 +201,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 
 ### Federation behind an edge node
 
-J4 ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) §4.4; host `src/xmpp/wire.rs`, `src/xmpp/edge_s2s.rs`,
+J4 ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) §4.4; host `src/xmpp/wire.rs`, `src/xmpp/edge_s2s.rs`,
 `src/listeners/xmpp_s2s.rs`): the edge node keeps one s2s identity for its paired nodes' domains, answers other
 servers whether a local node is up or away, and the stanzas cross the link on the edge queue.
 
@@ -226,7 +226,7 @@ servers whether a local node is up or away, and the stanzas cross the link on th
 
 - A user is `username@<domain>`, in lower case. The characters a localpart cannot hold are escaped as XEP-0106 has
   them: `jane@example.com` is `jane\40example.com@<domain>`.
-- A localpart beginning with `+` is a phone number's, `+15551234567@<domain>` ([plans/JMP-Chat.md](../../plans/JMP-Chat.md)
+- A localpart beginning with `+` is a phone number's, `+15551234567@<domain>` ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md)
   D-J3), never a user's: a new or changed username beginning with `+` is refused (`moqui_core::user::canonical::claim`),
   an account that already has one keeps it but has no XMPP address (System's Protocols readiness names them), and a
   stanza to a number's JID is answered `item-not-found`, from a session or another server, until the number's JMP

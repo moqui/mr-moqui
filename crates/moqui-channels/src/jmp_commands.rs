@@ -12,14 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! JMP's account commands (plans/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) JMP's gateway offers a number,
+//! JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) JMP's gateway offers a number,
 //! asked and run over the server's federation from the number's JID (`moqui_core::comms::XmppLink::request`), for the
 //! number's person in Settings, Chat (`JmpServices.list#Commands`, `run#Command`). A completed command whose result is
 //! a SIP account (`reset sip account`: a username, a password and a server) becomes the number's JMP trunk
 //! (`JmpServices.apply#SipAccount`).
 //!
-//! Only a federated number's (`sms-jmp`): a number whose JID is on another server (`sms-jmp-client`) runs its commands
-//! from that account's apps.
+//! A federated number's (`sms-jmp`) go from the number's JID over federation; a number whose JID is on another server
+//! (`sms-jmp-client`, J6) asks on its account's session (`jmp_client::request`, JMP-Chat2 JC1), on the node holding it.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -32,6 +32,13 @@ use moqui_xmpp::commands::{self, Answer, Field, Form};
 use moqui_xmpp::minidom::Element;
 
 use crate::jmp::{Account, ADAPTER};
+
+/// How a bridge's commands are asked: over federation from the number's JID, or on its client session.
+enum Via {
+    Federation(String),
+    #[cfg_attr(not(feature = "jmp-client"), allow(dead_code))]
+    Session(String),
+}
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, list_jmp_commands)?;
@@ -59,12 +66,9 @@ fn refused(reason: &str) -> BTreeMap<String, Value> {
     BTreeMap::from([("reasonCode".to_string(), Value::string(reason))])
 }
 
-/// The JMP bridge `chatBridgeId` of the current user (its owner) or of a ChatBridgeAdmin, with its account and the
-/// number's full JID; else the refusal's reason.
-fn mine(
-    facade: &EntityFacade,
-    bridge_id: &str,
-) -> Result<Result<(BridgeInfo, Account, String), &'static str>, LibError> {
+/// The JMP bridge `chatBridgeId` of the current user (its owner) or of a ChatBridgeAdmin, with its account and how its
+/// commands are asked; else the refusal's reason.
+fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Account, Via), &'static str>, LibError> {
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
     let row = facade
@@ -84,24 +88,56 @@ fn mine(
     let Some((bridge, _)) = moqui_core::service::chat_bridge::bridge_row(facade, bridge_id)? else {
         return Ok(Err("notJmp"));
     };
-    if bridge.adapter_name != ADAPTER {
+    #[cfg(feature = "jmp-client")]
+    let client = bridge.adapter_name == crate::jmp_client::ADAPTER;
+    #[cfg(not(feature = "jmp-client"))]
+    let client = false;
+    if bridge.adapter_name != ADAPTER && !client {
         return Ok(Err("notJmp"));
     }
     let Ok(account) = Account::of(&bridge) else {
         return Ok(Err("notJmp"));
     };
+    if client {
+        let id = bridge.chat_bridge_id.clone();
+        return Ok(Ok((bridge, account, Via::Session(id))));
+    }
     let domain = moqui_core::comms::xmpp_domain_by(&moqui_core::context::conf_env::setting).unwrap_or_default();
     if domain.is_empty() {
         return Ok(Err("federationOff"));
     }
     let ours = format!("{}@{}/moqui", account.number, domain.to_lowercase());
-    Ok(Ok((bridge, account, ours)))
+    Ok(Ok((bridge, account, Via::Federation(ours))))
 }
 
-/// Ask over the federation and wait for the answer.
-fn ask(iq: &Element) -> Result<Element, &'static str> {
+impl Via {
+    /// The iq's `from`: the number's JID over federation, none on a client's stream (its server sets it).
+    fn from(&self) -> &str {
+        match self {
+            Via::Federation(ours) => ours,
+            Via::Session(_) => "",
+        }
+    }
+}
+
+/// Ask by `via` and wait for the answer.
+fn ask(via: &Via, iq: Element) -> Result<Element, &'static str> {
+    let Via::Federation(_) = via else {
+        #[cfg(feature = "jmp-client")]
+        if let Via::Session(bridge_id) = via {
+            return crate::jmp_client::request(bridge_id, iq, ANSWER_WAIT).map_err(|err| {
+                tracing::info!("JMP commands: no answer on the account's session: {err}");
+                if err.starts_with("notConnected") {
+                    "notConnected"
+                } else {
+                    "noAnswer"
+                }
+            });
+        }
+        return Err("notJmp");
+    };
     let link = moqui_core::comms::xmpp_link().ok_or("federationOff")?;
-    let answer = link.request(&String::from(iq), ANSWER_WAIT).map_err(|err| {
+    let answer = link.request(&String::from(&iq), ANSWER_WAIT).map_err(|err| {
         tracing::info!("JMP commands: no answer: {err}");
         "noAnswer"
     })?;
@@ -117,12 +153,12 @@ pub fn list_jmp_commands(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let (_, account, ours) = match mine(facade, &text(parameters, "chatBridgeId"))? {
+    let (_, account, via) = match mine(facade, &text(parameters, "chatBridgeId"))? {
         Ok(found) => found,
         Err(reason) => return Ok(refused(reason)),
     };
-    let iq = commands::list(&moqui_xmpp::session::xml::random_id(), &ours, &account.gateway);
-    let answer = match ask(&iq) {
+    let iq = commands::list(&moqui_xmpp::session::xml::random_id(), via.from(), &account.gateway);
+    let answer = match ask(&via, iq) {
         Ok(answer) => answer,
         Err(reason) => return Ok(refused(reason)),
     };
@@ -198,7 +234,7 @@ pub fn run_jmp_command(
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let bridge_id = text(parameters, "chatBridgeId");
-    let (_, account, ours) = match mine(facade, &bridge_id)? {
+    let (_, account, via) = match mine(facade, &bridge_id)? {
         Ok(found) => found,
         Err(reason) => return Ok(refused(reason)),
     };
@@ -235,14 +271,14 @@ pub fn run_jmp_command(
     };
     let iq = commands::execute(
         &moqui_xmpp::session::xml::random_id(),
-        &ours,
+        via.from(),
         &account.gateway,
         &node,
         &action,
         &session,
         form,
     );
-    let answer = match ask(&iq) {
+    let answer = match ask(&via, iq) {
         Ok(answer) => Answer::of(&answer),
         Err(reason) => return Ok(refused(reason)),
     };

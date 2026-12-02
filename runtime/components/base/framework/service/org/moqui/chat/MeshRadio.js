@@ -14,7 +14,12 @@
 const RADIO = "moqui.chat.MeshRadio"
 const BRIDGE = "moqui.chat.ChatBridge"
 const ADDRESS = "moqui.chat.ChatAddress"
-const NETWORK = "MnMeshCore"
+/** The mesh networks, and whether each one's radio gives its key to the server (its traits' custody: a radio running
+ *  Meshtastic keeps its own, CM11b). */
+const CUSTODY = {MnMeshCore: true, MnMeshtastic: false}
+const NETWORKS = Object.keys(CUSTODY)
+/** Whether a radio's network offers key custody (MeshCore for a row that names no network). */
+const custodyOffered = row => CUSTODY[row.networkEnumId || "MnMeshCore"] === true
 const MINUTE = 60000
 /** Not connected for less than this: still connecting (a start, a reconnect's backoff). */
 const CONNECTING_MS = 2 * MINUTE
@@ -219,6 +224,8 @@ function findCare() {
                 meshRadioId: row.meshRadioId,
                 // its key is read or given only over a link no other machine can read (serial, a loopback address)
                 keyLinkSafe: linkSafe(row),
+                // its network gives the key at all (CM11b)
+                keyOffered: custodyOffered(row),
                 keyAllowed: ec.user.hasPermission(KEY_PERMISSION),
                 keyKept: !blank(row.keySealed),
                 keyFingerprint: row.keyPublicKey ? fingerprintOf(row.keyPublicKey) : "",
@@ -281,6 +288,8 @@ function keyCaller() {
  * (expectKey, its key as its row says), within two minutes, and only over a link no other machine can read.
  */
 function askKey(row, op) {
+    if (!custodyOffered(row))
+        return refuse("notOffered", "This radio's network keeps its key in the radio: it is not kept on the server")
     if (!linkSafe(row))
         return refuse(
             "unsafeLink",
@@ -385,7 +394,7 @@ function features(p) {
     // a radio linked to a user is never on the layer: its position is its person's to share
     const linked = new Set(
         Array.from(
-            find(ADDRESS).condition("networkEnumId", NETWORK).condition("thruDate", null).selectField("externalKey").list()
+            find(ADDRESS).condition("networkEnumId", "in", NETWORKS).condition("thruDate", null).selectField("externalKey").list()
         ).map(row => String(row.externalKey || "").toLowerCase())
     )
     const now = nowMs()

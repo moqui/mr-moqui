@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A JMP personal number (plans/JMP-Chat.md §4.3, J3): a `ChatBridge` of type `CbtSms` with adapter `sms-jmp`, one a
+//! A JMP personal number (plans/archive/JMP-Chat.md §4.3, J3): a `ChatBridge` of type `CbtSms` with adapter `sms-jmp`, one a
 //! number, whose texts are XMPP messages between the number's JID on this server (`+15551234567@<domain>`, which the
 //! person registers at JMP by `change jabber id`) and the outside numbers' JIDs at JMP's gateway
 //! (`+15557654321@cheogram.com`), over federation (`moqui_core::comms::XmppLink`, the host's s2s).
@@ -23,7 +23,8 @@
 //!   number's JID): only from the gateway's domain (the stream authenticated it). A message from an outside number is
 //!   the SMS core's text (its pair room, keywords, the spam judge, `ingest#Event` under the bridge's mark), its file
 //!   links (XEP-0066) the text's media, a group text's other numbers from its XEP-0033 addresses; a receipt (XEP-0184)
-//!   marks the delivery it answers; a message from the gateway itself (JMP's bot) goes to the number's bot room.
+//!   marks the delivery it answers, and an error answering a sent text (`type='error'`, its id the delivery's) fails
+//!   it with its condition; a message from the gateway itself (JMP's bot) goes to the number's bot room.
 //! - **Out** ([`JmpAdapter::deliver`]): the SMS core's preflight (`check#SmsSend`: grants, limits, opt-out), then a
 //!   `chat` message from the number's JID asking for a receipt, each file after it as a link to its signed URL. Group
 //!   texts are not sent yet (their form at JMP is J0's to settle). The bot room's messages go to the gateway.
@@ -144,9 +145,6 @@ pub(crate) fn message_xml(id: &str, from: &str, to: &str, body: &str, link: bool
 
 /// The signed URLs of the files of the event `request` sends (`XmppServices.get#BridgeAttachmentUrls`).
 fn file_links(request: &DeliveryRequest) -> Result<Vec<String>, String> {
-    if request.attachments.is_empty() {
-        return Ok(Vec::new());
-    }
     let parameters = BTreeMap::from([
         ("chatRoomId".to_string(), Value::string(&request.chat_room_id)),
         ("eventSeq".to_string(), Value::I64(request.event_seq)),
@@ -210,7 +208,7 @@ impl ChatBridgeAdapter for JmpAdapter {
             };
         }
         let from = format!("{}@{domain}", account.number);
-        deliver_from(bridge, request, &account, &from, send_all)
+        deliver_from(bridge, request, &account, &from, file_links, send_all)
     }
 
     fn fetch_media(&self, bridge: &BridgeInfo, url: &str, max_bytes: u64) -> Result<FetchedMedia, String> {
@@ -233,12 +231,13 @@ pub(crate) fn capabilities(bridge: &BridgeInfo) -> Capabilities {
 
 /// Deliver `request` of `account`'s bridge as messages from JID `from` (the number's here, or the account's elsewhere,
 /// J6), each sent by `send` (stanzas, the delivery's id): the bot room's to the gateway itself, a pair room's after the
-/// SMS core's checks.
+/// SMS core's checks, its files as the links `links` gives (this server's signed URLs, or the account's HTTP upload).
 pub(crate) fn deliver_from(
     bridge: &BridgeInfo,
     request: &DeliveryRequest,
     account: &Account,
     from: &str,
+    links: impl FnOnce(&DeliveryRequest) -> Result<Vec<String>, String>,
     send: impl FnOnce(&[String], &str) -> DeliveryOutcome,
 ) -> DeliveryOutcome {
     let id = format!("moqui-{}", request.chat_bridge_delivery_id);
@@ -262,7 +261,11 @@ pub(crate) fn deliver_from(
             };
         };
         let text = request.text.as_deref().unwrap_or("").trim().to_string();
-        let links = match file_links(request) {
+        let links = match if request.attachments.is_empty() {
+            Ok(Vec::new())
+        } else {
+            links(request)
+        } {
             Ok(links) => links,
             Err(error) => {
                 return DeliveryOutcome::Retry {
@@ -295,7 +298,7 @@ pub(crate) fn deliver_from(
             };
             stanzas.push(message_xml(&file_id, from, &to, link, true));
         }
-        send_all(&stanzas, &id)
+        send(&stanzas, &id)
     })
 }
 
@@ -432,6 +435,8 @@ pub fn receive_jmp_stanza(
         links: list_param(parameters, "oobList"),
         receipt: text_param(parameters, "receivedId"),
         addresses: list_param(parameters, "addressList"),
+        error: text_param(parameters, "errorCondition"),
+        owner_echo: false,
     };
     take(facade, &bridge, &account, &stanza)
 }
@@ -450,6 +455,24 @@ pub(crate) struct Stanza {
     pub(crate) receipt: String,
     /// A group text's JIDs (XEP-0033).
     pub(crate) addresses: Vec<String>,
+    /// An error message's condition (`type='error'`: a sent text refused).
+    pub(crate) error: String,
+    /// A message the number's owner sent from another app of theirs (a `sent` carbon on the client's stream, J6): its
+    /// `from` is the outside number's JID it went to.
+    pub(crate) owner_echo: bool,
+}
+
+/// The delivery id a message's id names: a file's message (`moqui-<delivery>-<n>`) is its text's delivery.
+fn delivery_of(id: &str) -> String {
+    let id = id.trim();
+    if let Some(rest) = id.strip_prefix("moqui-") {
+        if let Some((delivery, n)) = rest.rsplit_once('-') {
+            if !delivery.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                return format!("moqui-{delivery}");
+            }
+        }
+    }
+    id.to_string()
 }
 
 /// Take `stanza` for `account`'s bridge: only from its gateway; a text from an outside number (its pair room, through
@@ -469,8 +492,33 @@ pub(crate) fn take(
     }
     let from = bare(&stanza.from);
     let kind = stanza.kind.as_str();
-    if kind == "error" || kind == "groupchat" {
+    if kind == "groupchat" {
         return Ok(outcome("refused", Some("notTaken")));
+    }
+    let settings = settings(bridge);
+    // a sent text refused: its delivery fails with the error's condition
+    if kind == "error" {
+        if stanza.owner_echo || stanza.id.trim().is_empty() {
+            return Ok(outcome("refused", Some("notTaken")));
+        }
+        let condition = match stanza.error.trim() {
+            "" => "undefined-condition",
+            condition => condition,
+        };
+        let event = SmsEvent::Receipt(Receipt {
+            remote_event_id: delivery_of(&stanza.id),
+            status: ReceiptStatus::Failed,
+            error: Some(format!("JMP refused the text: {condition}")),
+            recipient_number: None,
+            other_remote_event_id: None,
+            receipt_millis: None,
+            opt_signal: None,
+            path: None,
+        });
+        events::with_mark(&bridge.chat_bridge_id, || {
+            events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
+        });
+        return Ok(outcome("accepted", None));
     }
     let id = stanza.id.trim().to_string();
     let body = stanza.body.trim().to_string();
@@ -481,13 +529,12 @@ pub(crate) fn take(
         .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
         .take(10)
         .collect();
-    let settings = settings(bridge);
     // JMP's bot: the gateway itself
     if from == account.gateway {
         if body.is_empty() {
             return Ok(outcome("refused", Some("notTaken")));
         }
-        return to_bot_room(bridge, &id, &body).map(|()| outcome("accepted", None));
+        return to_bot_room(bridge, account, &id, &body, stanza.owner_echo).map(|()| outcome("accepted", None));
     }
     let Some(theirs) = from
         .strip_suffix(&format!("@{}", account.gateway))
@@ -495,11 +542,16 @@ pub(crate) fn take(
     else {
         return Ok(outcome("refused", Some("notTaken")));
     };
-    let receipt = stanza.receipt.trim().to_string();
+    // a receipt the owner's other app sent is not this server's delivery's
+    let receipt = if stanza.owner_echo {
+        String::new()
+    } else {
+        stanza.receipt.trim().to_string()
+    };
     events::with_mark(&bridge.chat_bridge_id, || {
         if !receipt.is_empty() {
             let event = SmsEvent::Receipt(Receipt {
-                remote_event_id: receipt.clone(),
+                remote_event_id: delivery_of(&receipt),
                 status: ReceiptStatus::Delivered,
                 error: None,
                 recipient_number: None,
@@ -534,11 +586,15 @@ pub(crate) fn take(
             }
             let event = SmsEvent::Inbound(Inbound {
                 // the ingest transaction: letters, digits and _ . : - only
-                event_id: format!("jmp:{}:{message_id}", &theirs[1..])
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
-                    .take(128)
-                    .collect(),
+                event_id: format!(
+                    "{}:{}:{message_id}",
+                    if stanza.owner_echo { "jmp-own" } else { "jmp" },
+                    &theirs[1..]
+                )
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
+                .take(128)
+                .collect(),
                 message_id,
                 our_number: account.number.clone(),
                 their_number: theirs.to_string(),
@@ -556,6 +612,7 @@ pub(crate) fn take(
                 location: None,
                 postback: None,
                 account: None,
+                owner_echo: stanza.owner_echo,
             });
             events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
         }
@@ -563,8 +620,9 @@ pub(crate) fn take(
     Ok(outcome("accepted", None))
 }
 
-/// A message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's.
-fn to_bot_room(bridge: &BridgeInfo, id: &str, body: &str) -> Result<(), LibError> {
+/// A message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's; or, `own`, one
+/// the number's owner sent the bot from another app of theirs, stored as the owner's.
+fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own: bool) -> Result<(), LibError> {
     let room = crate::call(
         "org.moqui.chat.JmpServices.ensure#BotRoom",
         BTreeMap::from([("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id))]),
@@ -583,10 +641,17 @@ fn to_bot_room(bridge: &BridgeInfo, id: &str, body: &str) -> Result<(), LibError
     } else {
         id.to_string()
     };
-    let item = moqui_lib::json::from_json(&serde_json::json!({
-        "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
-        "externalUserId": "jmp-bot", "displayName": "JMP", "text": body,
-    }));
+    let item = moqui_lib::json::from_json(&if own {
+        serde_json::json!({
+            "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
+            "externalUserId": account.number, "displayName": account.number, "text": body, "ownerEcho": true,
+        })
+    } else {
+        serde_json::json!({
+            "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
+            "externalUserId": "jmp-bot", "displayName": "JMP", "text": body,
+        })
+    });
     events::with_mark(&bridge.chat_bridge_id, || {
         crate::call(
             "org.moqui.chat.ChatBridgeServices.ingest#Event",
@@ -595,7 +660,7 @@ fn to_bot_room(bridge: &BridgeInfo, id: &str, body: &str) -> Result<(), LibError
                 (
                     "transactionId".to_string(),
                     Value::string(
-                        format!("jmp-bot:{event_id}")
+                        format!("{}:{event_id}", if own { "jmp-bot-own" } else { "jmp-bot" })
                             .chars()
                             .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
                             .take(128)

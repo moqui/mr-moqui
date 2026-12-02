@@ -15,14 +15,16 @@
 //! Fitting a message to the mesh (plans/Chat-Mesh.md §4.3): a text within the network's limit goes whole; a longer one
 //! as up to [`MAX_PARTS`] numbered parts (`1/3 `), each cut on a character boundary (the radio counts bytes and would
 //! cut inside a character, CM0), at a space where one is near; beyond that the last part ends with [`MORE_NOTE`] and
-//! the rest is kept for `more`. A file, a picture or a place goes as a stub (`[photo, 2.1 MB]`).
+//! the rest is kept for `more`. A file, a picture or a place goes as a stub (`[photo, 2.1 MB]`), and a poll as its
+//! question and the count of its options, cut to fit one part (`[poll: Lunch? (3 options)]`, CM16).
 
 use moqui_core::service::chat_bridge::DeliveryRequest;
 
-/// A direct message's text, in bytes (companion firmware v1.18.0, `MAX_TEXT_LEN`).
-pub const DIRECT_MAX: usize = moqui_mesh::meshcore::consts::MAX_TEXT_LEN;
-/// A direct message's text from the fourth attempt on, which carries two bytes more (CM0).
-pub const DIRECT_MAX_LATE: usize = DIRECT_MAX - 2;
+/// A MeshCore direct message's text, in bytes (companion firmware v1.18.0, `MAX_TEXT_LEN`); the adapter reads its
+/// radio's traits, which say the same for MeshCore.
+pub const DIRECT_MAX: usize = moqui_mesh::meshcore::TRAITS.direct_text_max;
+/// A MeshCore direct message's text from the fourth attempt on, which carries two bytes more (CM0).
+pub const DIRECT_MAX_LATE: usize = moqui_mesh::meshcore::TRAITS.direct_text_max_late;
 /// The most parts one message goes as.
 pub const MAX_PARTS: usize = 3;
 /// The end of a message cut past its parts.
@@ -135,11 +137,41 @@ pub fn stub(content_type: Option<&str>, file_name: Option<&str>, size: Option<i6
     }
 }
 
-/// What a message says on the mesh: its words, a place as a stub in place of its words and map link, and a stub for
-/// each file. `[message]` when there is nothing else. A place's coordinates go only when `coordinates` (its sender
-/// lets their position go out on the mesh, CM8: [`super::positions::coordinates_allowed`]): `[location, Gate 3,
+/// A poll as a stub within `max` bytes: `[poll: <question>? (<n> options)]`, its question on one line and cut, with
+/// `…`, so the stub fits; with no room for any of it, `[poll (<n> options)]` (a part holds that whatever its sender).
+pub fn poll_stub(question: &str, options: usize, max: usize) -> String {
+    let question = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    let question = question.trim_end_matches('?').trim_end();
+    let count = if options == 1 {
+        "1 option".to_string()
+    } else {
+        format!("{options} options")
+    };
+    let head = "[poll: ";
+    let tail = format!("? ({count})]");
+    let room = max.saturating_sub(head.len() + tail.len());
+    let asked = if question.len() <= room {
+        question.to_string()
+    } else {
+        const MORE: &str = "…";
+        let kept = cut(question, room.saturating_sub(MORE.len())).trim_end();
+        if kept.is_empty() {
+            return format!("[poll ({count})]");
+        }
+        format!("{kept}{MORE}")
+    };
+    if asked.is_empty() {
+        return format!("[poll ({count})]");
+    }
+    format!("{head}{asked}{tail}")
+}
+
+/// What a message says on the mesh: its words, a place as a stub in place of its words and map link, a poll as its
+/// stub in place of its question ([`poll_stub`], within `room` bytes, what one part leaves for the body), and a stub
+/// for each file. `[message]` when there is nothing else. A place's coordinates go only when `coordinates` (its
+/// sender lets their position go out on the mesh, CM8: [`super::positions::coordinates_allowed`]): `[location, Gate 3,
 /// 45.12345,-111.45678]`; else its label alone, or `[location]`.
-pub fn body_of(request: &DeliveryRequest, coordinates: bool) -> String {
+pub fn body_of(request: &DeliveryRequest, coordinates: bool, room: usize) -> String {
     let mut words: Vec<String> = Vec::new();
     match &request.location {
         Some(place) => {
@@ -160,11 +192,14 @@ pub fn body_of(request: &DeliveryRequest, coordinates: bool) -> String {
                 format!("[location, {}]", parts.join(", "))
             });
         }
-        None => {
-            if let Some(text) = request.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-                words.push(text.to_string());
+        None => match &request.poll {
+            Some(poll) => words.push(poll_stub(&poll.question, poll.options, room)),
+            None => {
+                if let Some(text) = request.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                    words.push(text.to_string());
+                }
             }
-        }
+        },
     }
     for file in &request.attachments {
         words.push(stub(

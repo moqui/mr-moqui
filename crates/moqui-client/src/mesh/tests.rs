@@ -970,3 +970,101 @@ fn a_try_by_mesh_that_did_not_go_waits_and_a_bounded_run_leaves_it() {
     assert_eq!(tries()["attempts"], 2);
     assert_eq!(tries()["nextMs"], now + 60_000 + 120_000);
 }
+
+#[test]
+fn only_the_position_this_app_set_is_cleared_and_advertised_when_off_after_a_restart_too() {
+    let mesh = FakeMesh::new();
+    // another app set a position on the radio
+    let mine = mesh
+        .add(FakeRadioConfig {
+            position: Some((45.5, -111.5)),
+            ..FakeRadioConfig::named("Mine")
+        })
+        .unwrap();
+    let other = mesh.add(FakeRadioConfig::named("Other")).unwrap();
+    // the other radio has Mine's last advert from long ago; an advert since moves it on
+    let heard_long_ago = || {
+        let mut known = mine.contact();
+        known.last_advert = 1;
+        other.add_contact(known);
+    };
+    heard_long_ago();
+    let heard = || {
+        other
+            .contacts()
+            .into_iter()
+            .find(|contact| contact.name == "Mine")
+            .map(|contact| (contact.lat_e6, contact.lon_e6, contact.last_advert > 1))
+            .unwrap_or_default()
+    };
+    let own = || (mine.contact().lat_e6, mine.contact().lon_e6);
+    let config = mesh_config(&hex_of(&other), &hex_of(&mine), &[], json!([]));
+    // off (the default): another app's position stays, and nothing is advertised
+    let app = app("position", &mine, &config, false);
+    // connected (the app waited for it), and a step of the radio's thread taken: it read the mark it keeps
+    let link = app.client.mesh.link_of(ACCOUNT).expect("the radio is open");
+    wait_for("a step of the radio's thread", || {
+        moqui_lib::sync::lock(&link.position).mark.is_some()
+    });
+    assert_eq!(own(), (45_500_000, -111_500_000));
+    assert!(!heard().2, "no advert");
+    // turned on, with a position entered: set and advertised
+    let setting = |on: bool| RadioSetting {
+        kind: "tcp".to_string(),
+        host: "127.0.0.1".to_string(),
+        port: mine.port(),
+        poll: false,
+        position_out: on,
+        latitude_e6: Some(46_000_000),
+        longitude_e6: Some(-112_000_000),
+        ..RadioSetting::default()
+    };
+    set_radio(&app.client, ACCOUNT, Some(setting(true))).unwrap();
+    wait_for("the position set and advertised", || {
+        heard() == (46_000_000, -112_000_000, true)
+    });
+    // turned off: the position this app set is cleared, and advertised
+    heard_long_ago();
+    set_radio(&app.client, ACCOUNT, Some(setting(false))).unwrap();
+    wait_for("the position cleared", || own() == (0, 0) && heard().2);
+
+    // on again, then off while the app is not running: the next start clears it
+    set_radio(&app.client, ACCOUNT, Some(setting(true))).unwrap();
+    wait_for("the position set again", || own() == (46_000_000, -112_000_000));
+    app.client.shutdown();
+    {
+        let mut accounts = app.client.accounts().lock().unwrap();
+        accounts.set_radio(ACCOUNT, Some(setting(false)));
+        accounts.save().unwrap();
+    }
+    heard_long_ago();
+    let keys = Keys::new(Box::new(FileKeyStore::new(&app.dir.join("keys"))), "file");
+    let restarted = Arc::new(Client::new(&app.dir, keys, Box::new(ClientConf::default)).unwrap());
+    let host: Arc<dyn ClientHost> = Arc::new(Pages::default());
+    start(&restarted, &host);
+    wait_for("the position cleared after the restart", || {
+        own() == (0, 0) && heard().2
+    });
+    restarted.shutdown();
+}
+
+#[test]
+fn the_server_is_down_when_its_radio_is_not_heard_and_the_network_when_it_is() {
+    let now = 1_800_000_000_000_i64;
+    // IP reaches the server (by its name or on the LAN): nothing is down
+    assert_eq!(path_down(true, true, Some(now), now), None);
+    // no linked radio connected: nothing to tell by
+    assert_eq!(path_down(false, false, Some(now), now), None);
+    // the server's radio heard within ten minutes: the server is up, the network to it down
+    assert_eq!(path_down(false, true, Some(now - 60_000), now), Some(Down::Network));
+    assert_eq!(
+        path_down(false, true, Some(now - SERVER_HEARD_RECENTLY_MS), now),
+        Some(Down::Network)
+    );
+    // not heard lately, or never: the server
+    assert_eq!(
+        path_down(false, true, Some(now - SERVER_HEARD_RECENTLY_MS - 1), now),
+        Some(Down::Server)
+    );
+    assert_eq!(path_down(false, true, None, now), Some(Down::Server));
+}

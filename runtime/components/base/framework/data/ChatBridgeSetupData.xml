@@ -36,4 +36,14 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.chat\.MeshRadioServices\.(check#RadioReadiness|find#RadioFeatures)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MeshRadioChecksALL" userGroupId="ALL_USERS" artifactGroupId="MeshRadioChecks"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+
+    <!-- The server's clock and its radios (plans/Chat-Mesh.md §4.2, CM15; org.moqui.chat.MeshClockServices): its state for the
+        Mesh section, the readiness provider chat.meshClock (data/AdminConfigurationData.xml) and an administrator's "set the
+        radio's clock anyway". Each checks its caller itself (ChatBridgeAdmin, or ADMIN_CONNECTION_VIEW to read), so every
+        user may call them and anyone else gets a refusal or nothing; not inherited. -->
+    <moqui.security.ArtifactGroup artifactGroupId="MeshClockChecks" description="Mesh radios: the server's clock"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MeshClockChecks" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
+            artifactName="org\.moqui\.chat\.MeshClockServices\.(get#ClockState|check#ClockReadiness|store#RadioClock)"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MeshClockChecksALL" userGroupId="ALL_USERS" artifactGroupId="MeshClockChecks"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>

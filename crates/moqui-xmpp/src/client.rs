@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An XMPP client of an account on another server (plans/JMP-Chat.md J6): the `sms-jmp-client` bridge signs in to the
+//! An XMPP client of an account on another server (plans/archive/JMP-Chat.md J6): the `sms-jmp-client` bridge signs in to the
 //! JID a person keeps elsewhere (where JMP knows it), as an app does, and its stanzas come and go on that stream.
 //!
 //! - **Where.** `_xmpps-client._tcp` (direct TLS) then `_xmpp-client._tcp` (STARTTLS) of the domain, then the domain
@@ -23,6 +23,9 @@
 //! - **Then** resource binding, message carbons (XEP-0280), and presence with a negative priority, so the person's own
 //!   apps take what is sent to the bare JID first. [`ClientReader::next`] gives the stanzas; [`mam_query`] asks the
 //!   account's archive (XEP-0313) for what came while the stream was down.
+//!
+//! - **Files**: the account's HTTP upload service (XEP-0363): [`disco_items`] and [`disco_info`] find it
+//!   ([`upload_service`]), [`upload_request`] asks a slot, [`slot_of`] reads it; the caller PUTs the file.
 //!
 //! Stream management (XEP-0198) is not used: a dropped stream is opened again and the archive fills the gap.
 
@@ -651,6 +654,128 @@ pub fn carbon(message: &Element) -> Option<(&'static str, Element)> {
         }
     }
     None
+}
+
+/// The archive id the account's server gave a live message (XEP-0359, a `stanza-id` by the account's bare JID `by`),
+/// where the next catch-up starts after.
+pub fn stanza_id(message: &Element, by: &str) -> Option<String> {
+    message
+        .children()
+        .filter(|child| child.is("stanza-id", ns::SID))
+        .find(|child| attr(child, "by").eq_ignore_ascii_case(by))
+        .map(|child| attr(child, "id"))
+        .filter(|id| !id.is_empty())
+}
+
+/// A disco#items (XEP-0030) iq to `to`: the account's server's services, where its HTTP upload is.
+pub fn disco_items(id: &str, to: &str) -> Element {
+    E::new("iq", ns::CLIENT)
+        .a("type", "get")
+        .a("id", id.to_string())
+        .a("to", to.to_string())
+        .c(E::new("query", ns::DISCO_ITEMS))
+        .build()
+}
+
+/// A disco#info (XEP-0030) iq to `to`.
+pub fn disco_info(id: &str, to: &str) -> Element {
+    E::new("iq", ns::CLIENT)
+        .a("type", "get")
+        .a("id", id.to_string())
+        .a("to", to.to_string())
+        .c(E::new("query", ns::DISCO_INFO))
+        .build()
+}
+
+/// The JIDs of a disco#items answer's items.
+pub fn items_of(answer: &Element) -> Vec<String> {
+    answer
+        .get_child("query", ns::DISCO_ITEMS)
+        .map(|query| {
+            query
+                .children()
+                .filter(|item| item.is("item", ns::DISCO_ITEMS))
+                .map(|item| attr(item, "jid"))
+                .filter(|jid| !jid.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a disco#info answer is an HTTP upload service (XEP-0363): its largest file in bytes (0 when it names none);
+/// `None` for another entity.
+pub fn upload_service(answer: &Element) -> Option<u64> {
+    let query = answer.get_child("query", ns::DISCO_INFO)?;
+    let upload = query
+        .children()
+        .any(|feature| feature.is("feature", ns::DISCO_INFO) && attr(feature, "var") == ns::UPLOAD);
+    if !upload {
+        return None;
+    }
+    let max = query
+        .children()
+        .filter(|x| x.is("x", ns::DATA))
+        .map(crate::commands::Form::parse)
+        .find(|form| form.field("FORM_TYPE").is_some_and(|field| field.value() == ns::UPLOAD))
+        .and_then(|form| {
+            form.field("max-file-size")
+                .and_then(|field| field.value().trim().parse().ok())
+        })
+        .unwrap_or(0);
+    Some(max)
+}
+
+/// An upload slot's request (XEP-0363) of service `service` for a file.
+pub fn upload_request(id: &str, service: &str, file_name: &str, size: u64, content_type: &str) -> Element {
+    let mut request = E::new("request", ns::UPLOAD)
+        .a("filename", file_name.to_string())
+        .a("size", size.to_string());
+    if !content_type.is_empty() {
+        request = request.a("content-type", content_type.to_string());
+    }
+    E::new("iq", ns::CLIENT)
+        .a("type", "get")
+        .a("id", id.to_string())
+        .a("to", service.to_string())
+        .c(request)
+        .build()
+}
+
+/// An upload slot (XEP-0363): where the file is PUT, with the headers the service asks for (only `Authorization`,
+/// `Cookie` and `Expires`, as the XEP allows), and where it is then got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub put: String,
+    pub headers: Vec<(String, String)>,
+    pub get: String,
+}
+
+/// The slot of an upload request's answer; `None` for a refusal, or URLs that are not https.
+pub fn slot_of(answer: &Element) -> Option<Slot> {
+    let slot = answer.get_child("slot", ns::UPLOAD)?;
+    let put = slot.get_child("put", ns::UPLOAD)?;
+    let get = attr(slot.get_child("get", ns::UPLOAD)?, "url");
+    let put_url = attr(put, "url");
+    if !put_url.starts_with("https://") || !get.starts_with("https://") {
+        return None;
+    }
+    let headers = put
+        .children()
+        .filter(|header| header.is("header", ns::UPLOAD))
+        .filter_map(|header| {
+            let name = attr(header, "name");
+            let allowed = ["Authorization", "Cookie", "Expires"]
+                .iter()
+                .find(|allowed| allowed.eq_ignore_ascii_case(&name))?;
+            let value: String = header.text().chars().filter(|c| *c != '\r' && *c != '\n').collect();
+            Some(((*allowed).to_string(), value))
+        })
+        .collect();
+    Some(Slot {
+        put: put_url,
+        headers,
+        get,
+    })
 }
 
 #[cfg(test)]

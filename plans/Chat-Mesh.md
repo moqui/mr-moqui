@@ -2,8 +2,9 @@
 
 Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
 MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
-[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). CM11 (Meshtastic) and CM12 (Reticulum)
-are not started. Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
+[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). The second pass (CM11 Meshtastic
+through mr-gpl-helper, CM13 to CM16) is built too, the same way, reviewed, its radio checks open; Reticulum and
+LXMF are not pursued (§4.10, decided Dec 2). Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
 are checked on a radio (CM0, results on paper in §6).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
@@ -17,7 +18,7 @@ those allowed run commands on it. Two uses drive it:
   hour or for weeks.
 
 The first network is MeshCore (MIT). Meshtastic follows through a helper that keeps its GPL code out of this
-repository (§4.9), and Reticulum with LXMF after that (§4.10). The name is **Mesh**, a feature of Chat ("Mesh" in
+repository (§4.9). Reticulum with LXMF was planned after that and is not pursued (§4.10). The name is **Mesh**, a feature of Chat ("Mesh" in
 Settings › Chat, a room's "Mesh" mapping), not "MeshChat": Reticulum MeshChat is an existing LXMF client, and
 "Meshtastic" may not be part of a product or feature name (§4.9).
 
@@ -143,7 +144,10 @@ LAN. Both are new here.
 - **Several radios** on one server: one per bridge. Two radios on one mesh for one bridge is not supported.
 - **The clock.** A node with no internet has no NTP. The server sets its radio's clock at connect; where the server's
   own clock is unsure (no NTP since start) the Mesh section says so, and nothing in §4.6 depends on two clocks agreeing
-  closely.
+  closely. Built (CM15): the clock counts as synchronized when systemd says so (its timesync file, else timedatectl's
+  NTPSynchronized), else unknown; a radio's clock is not set from a clock known to be unsynchronized unless an
+  administrator turns on "set it anyway" for that radio, an unknown state still sets it as before, and a radio that
+  keeps its own clock (Meshtastic) is never set.
 
 ### 4.3 The server's adapter
 
@@ -373,6 +377,10 @@ The commonest outage is the provider down with the local network up. It needs no
   pointer and the network carries the data. The app also learns from the mesh that the server is up when the network
   path to it is not, and says which of the two is down.
 - **Shown** as §4.7's status.
+- **Built (CM15):** the server sends its changed local addresses unasked to the app radios linked through a radio (an
+  address an app linked, or one with a command key): only on a real change, at most once in 10 minutes an address,
+  over a trusted link, within the airtime budget; the app takes them only for an account with a pin. With IP failing,
+  the app says the network is down when it heard the server's radio in the last 10 minutes, else the server.
 
 ### 4.9 Meshtastic
 
@@ -397,6 +405,33 @@ those protobufs. No GPL code enters this repository or a binary built from it.
   ways to carry it without a helper (legal advice on our own encoder for the wire format, a change in the project's
   licensing of its protobufs, an ask to its maintainers) against the helper's cost to operators, and record the
   outcome here.
+- **Decided 2026-12-02: the helper, built now.**
+  - **Where:** `mr-gpl-helper` (github.com/moqui/mr-gpl-helper, GPL-3.0), the home for every GPL or similarly
+    licensed dependency kept out of mr-moqui's binaries: one Rust binary with a subcommand per helper, `meshtastic`
+    first.
+  - **Install:** the operator installs it (cargo install, or a release binary), not bundled, as for `signal-cli`.
+  - **The protocol is ours.** It is mr-moqui's (CC0): `moqui-mesh`'s `helper::proto` and
+    [Mesh-Helper](../docs/interfaces/Mesh-Helper.md). The helper depends on that module, so the types have one
+    source. mr-moqui's tests use its own fake helper; the helper repository has its own fake device.
+  - **Trust:** a Meshtastic direct message is a verified sender (§4.5) only when it came PKC-encrypted (firmware
+    2.5+) from a registered key over a trusted link; a node number is never an identity.
+- **Built 2026-12-02 (CM11b), not yet run against the real helper or a radio** ([Chat-Mesh,
+  a radio running Meshtastic](../docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic)): moqui-mesh's
+  `helper::network` starts and watches the helper; the driver `drivers/meshtastic.rs` (bridge type `CbtMeshtastic`,
+  network `MnMeshtastic`), tested against a fake helper of mr-moqui's own. Decided as it was built:
+  - **A registered address is the node's public key**, and a direct message has a sender only by PKC; one without
+    PKC is from no one, heard and not taken.
+  - **A channel's sender** is shown as the node's long name as the radio heard it with its node number
+    (`Ann (!a1b2c3d4)`), unverified, since a channel message names its node in its header and not in its text.
+  - **Relayed is accepted**, logged as relayed: the mesh took it, and sending it again would most likely double a
+    message the recipient has. Not delivered is tried again, unless its reason will not change (too large, a bad
+    request, not authorised: failed); the radio's queue full is a wait.
+  - **Positions are not filed for users**: a Meshtastic position is broadcast unsigned, so anyone could claim a
+    registered radio's. The nodes heard with a position are on the Mesh radios map layer only (a registered one never).
+  - **Airtime by the radio's own share of the last hour** (`air_util_tx`), standing for the budget's window and
+    compared with its share, with the sends since the read before estimated on top; the region gives the legal limit by
+    its frequency where known (EU_868's sub-band, 10%), else the 1% default.
+  - **Not offered:** key custody (the radio keeps its key), the radio's own position and clock from here, datagrams.
 
 ### 4.10 Reticulum and LXMF
 
@@ -406,10 +441,38 @@ so one adapter reaches several carriers.
 - **Library.** With MPL, LGPL and EPL accepted for libraries (§8), FreeTAKTeam's `LXMF-rs` (EPL-2.0, with an embedded
   core) joins Beechat's `Reticulum-rs` (MIT) as a candidate; Leviculum and rsReticulum are AGPL and are not used. The
   Python reference is under a licence with use restrictions and is run only as a test peer.
+- **Decided 2026-12-02: the LXMF-rs stack.**
+  - **The stack:** FreeTAKTeam's LXMF-rs, now "Fabric": the crates `lxmf` and `reticulum-rs`; on crates.io that name
+    is FreeTAKTeam's. It carries its own Reticulum core. Beechat's crate (`reticulum`) is an alternative stack, not a
+    layer under LXMF, and has no LXMF.
+  - **Licence:** EPL-2.0 OR GPL-2.0-or-later, taken under EPL-2.0 as named exceptions.
+  - **Scope:** the server and the apps (desktop and Android) both carry LXMF.
+  - **Trust:** an LXMF message is signed by its sender's identity, so a verified sender (§4.5) rests on the signature
+    from a registered identity, not on the radio link.
+  - **Linking from our apps:** an app links its identity over IP by signing the server's challenge, so the server's
+    radio need not be in range.
 - **First step** is a spike: one of the two crates against the Python reference in a container, sending and receiving
   an LXMF message both ways, with its licence row.
 - **Risks recorded:** the network is small (some hundreds of visible nodes), its founder has stepped back, there is no
   formal specification and no external audit.
+- **Decided later on 2026-12-02: not pursued; LXMF-rs is not a dependency.**
+  - **Why.** Reticulum's author asserts that AI-assisted reimplementations of Reticulum infringe his rights.
+    LXMF-rs's own README answers that assertion, and its transport cites Python `Transport.py` line numbers in 11
+    places, which reads as a close port of code now under the Reticulum License; that licence bars use in
+    harm-capable systems and for AI training data. Getting involved in that dispute is not worth it for a
+    lower-priority network. The moqui/LXMF-rs fork made for it (bzip2 0.6 on its pure-Rust backend) was removed.
+  - **What the spike (CM12a) found, kept for a later look.** It is not merged; the local branch `lxmf-spike-shelved`
+    holds it.
+    - Rust and the Python reference (RNS 1.5.2, LXMF 0.9.6 in a container) exchanged a message each way, signed and
+      with delivery proofs, and it built for Android.
+    - It used only `lxmf`'s wire crate and `reticulum-rs-transport` with storage off, under our own router layer of
+      about 450 lines.
+    - The transport linked bzip2-sys (C), which the fork removed.
+    - A review asked, before any use: bounded event and seen-message memory, a check that a message's destination is
+      ours, a path request for unknown senders, ratchets, and the licence question above.
+  - **Not chosen instead.** Beechat's `reticulum` (MIT) has no LXMF, and its crates.io release lags its repository;
+    Leviculum and rsReticulum are AGPL.
+  - **To take it up again:** a Reticulum stack whose provenance is clear, or a resolution of the dispute.
 
 ### 4.11 Positions
 
@@ -419,7 +482,10 @@ so one adapter reaches several carriers.
 - Other radios heard (repeaters, unlinked contacts) are a map layer, "Mesh radios", for those who may see the bridge.
 - The apps already hold offline map packages, so the map works where the mesh is the only network.
 - A user's position is sent *out* on the mesh only if they turn that on for the radio; the radio's own advert
-  position is set in its setup and is public to the mesh.
+  position is set in its setup and is public to the mesh. Built (CM16) for the apps' radios: off by default, entered
+  on the desktop or from the location share on Android; turning it off clears only a position this app set, never
+  another app's, and cannot erase copies other radios already hold. A Meshtastic radio's positions are never filed
+  for users (they are broadcast unsigned); heard nodes show on the map layer only.
 
 ### 4.12 Radio custody and health
 
@@ -448,6 +514,12 @@ A room mapped to several networks is a simple relay: what one brings in goes out
   message goes by the best network that reaches them now, and the mesh is the last choice while another is up.
 - With C3b and C6b built from their own plans, a federated room is one more source here and nothing in this plan
   changes for it.
+- **Built (CM14):** People takes a JID from the viewer's own federation conversation, never merged automatically.
+  A mesh way is listed only where one of the person's radios follows the viewer's direct room with them or they
+  turned on radio-to-radio; any other radio is never mentioned, nothing makes a follow on someone else's radio, and
+  a radio key is never in People. A way counts as up only by what the viewer can already see (a bridge's or
+  federation's status), never by presence or devices, so a local user's mesh way is listed last and never marked
+  Best.
 
 ### 4.14 Two servers
 
@@ -490,12 +562,21 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 | **CM9** | The desktop app's radio (§4.7) | A message sent with no IP arrives, and is not doubled when IP returns |
 | **CM10** | The Android app's radio: USB, then Bluetooth | The same from a phone, over each |
 | **CM11** | Meshtastic (§4.9): first the second look at a built-in alternative, then the helper or what replaced it | CM3's check against a radio running it, with no GPL crate in `cargo deny` |
-| **CM12** | The Reticulum and LXMF spike (§4.10) | A message each way with the Python reference; a go or no-go |
+| **CM12** | The Reticulum and LXMF spike (§4.10). Spike run 2026-12-02 (a go on the code), then Reticulum not pursued over the LXMF-rs licence dispute (§4.10); CM12b and CM12c are not built | A message each way with the Python reference; a go or no-go |
+| **CM13** | The network-neutral mesh layer: the server adapter and the client over `MeshNetwork` and its traits, a driver per network | Every MeshCore test unchanged |
+| **CM14** | People across networks (§4.13): mesh and XMPP addresses in People, the mesh the last way while another is up | The ranking rule |
+| **CM15** | The server's addresses sent unasked (§4.8); the app says whether the server or the network is down; the server's clock unsure (§4.2) | The address change reaching a linked app; the path rule |
+| **CM16** | An app radio's own position out (§4.11); a channel room's label; poll stubs; per-radio gauges | Each rule |
 
 **Built (first pass, Dec 2026), each with its radio check open:** CM0 on paper (§6, below); CM1 LAN-only operation;
 CM2 `moqui-mesh`; CM3 the server's adapter; CM4 policy and airtime; CM5 chat commands; CM6 admin commands over a mesh,
 with a mesh origin mark that refuses what a session must never widen; CM7 relays with origin marks; CM8 custody,
 health and positions; CM9 the desktop's radio; CM10 the Android app's radio over USB, Bluetooth and Wi-Fi.
+
+**Built (second pass, Dec 2026), each with its radio check open:** CM11 Meshtastic (CM11a the `meshtastic` helper in
+mr-gpl-helper, CM11b the server's driver and the helper network); CM12 the spike only (Reticulum not pursued, §4.10);
+CM13 the network-neutral mesh layer; CM14 People across networks; CM15 the server's addresses unasked, which path is
+down and the clock; CM16 positions out, a channel's label, poll stubs and per-radio gauges.
 
 CM1 and CM5 need no radio and can start at once. CM2 to CM4 are the first usable Mesh. Each phase's commit runs its
 own tests; the full framework run is once at the end of a batch.
@@ -570,7 +651,7 @@ and each is to be checked against frames recorded on a radio.
 
 | Decision | Choice |
 |---|---|
-| The first network | MeshCore, for its MIT licence; then Meshtastic with no GPL dependency; Reticulum and LXMF as a lower priority |
+| The first network | MeshCore, for its MIT licence; then Meshtastic with no GPL dependency; Reticulum and LXMF as a lower priority (not pursued since 2026-12-02: the LXMF-rs licence dispute, §4.10) |
 | Connections | USB and TCP for the server, the desktop app and the phone, and Bluetooth on Android (the radio a person already carries is the Bluetooth build); a headless server with a radio is a first-class use, as the comms hub |
 | The codec | Our own, with `meshcore-rs` as a reference and not a dependency (§4.1) |
 | LAN-only operation | In this plan and first (CM1), for wider private networks too, with the mesh as the locator (§4.8) |

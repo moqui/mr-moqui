@@ -31,8 +31,27 @@ use super::event::{
 };
 use super::session::{ExchangeError, Reply};
 use crate::network::{
-    AuthorPrefix, DirectSend, Identity, MeshContact, MeshError, MeshEvent, MeshNetwork, NodeKey, NodeKind,
-    RadioSettings, RadioState,
+    AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact, MeshError,
+    MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeKey, NodeKind, PrivateKey, RadioSettings, RadioState,
+    SenderMatch,
+};
+
+/// MeshCore's traits (CM0): 160 bytes of text in a direct message (two fewer from the fourth attempt, which carries
+/// more of its own) and on a channel with the sender's name, which the sending radio puts in the text; an
+/// acknowledgement for each direct message, the radio holding 8 at once; the private key exported and imported by
+/// the default builds; positions in adverts; airtime estimated from the region preset, with the radio's own count
+/// from protocol v8.
+pub const TRAITS: NetworkTraits = NetworkTraits {
+    direct_text_max: MAX_TEXT_LEN,
+    direct_text_max_late: MAX_TEXT_LEN - 2,
+    channel_text_max: MAX_TEXT_LEN,
+    ack: AckModel::PerMessage { window: 8 },
+    ack_wait: Duration::from_secs(15),
+    channel_sender_in_text: true,
+    custody: true,
+    positions: true,
+    airtime: AirtimeSource::PresetEstimate,
+    signed_senders: false,
 };
 
 /// The secret of a hashtag channel: the first 16 bytes of SHA-256 of its name with its `#` (companion protocol
@@ -243,6 +262,37 @@ impl MeshCore {
         Ok(())
     }
 
+    /// A channel message on slot `channel`; the radio sends `our name: text`.
+    pub fn send_channel(&self, channel: u8, text: &str, sent_at: u32) -> Result<(), MeshError> {
+        // The radio sends `name: text` within its limit and cuts the rest silently; refuse instead.
+        let name_len = self.connection.status().self_info.map_or(0, |i| i.name.len());
+        let max = MAX_TEXT_LEN.saturating_sub(name_len + 2);
+        if text.len() > max {
+            return Err(MeshError::TooLong { len: text.len(), max });
+        }
+        self.ok(Command::SendChannelText {
+            channel,
+            timestamp: sent_at,
+            text: text.to_string(),
+        })
+    }
+
+    /// A channel datagram on slot `channel` with its data type.
+    pub fn send_data(&self, channel: u8, data_type: u16, payload: &[u8]) -> Result<(), MeshError> {
+        if payload.len() > MAX_GROUP_DATA_LENGTH {
+            return Err(MeshError::TooLong {
+                len: payload.len(),
+                max: MAX_GROUP_DATA_LENGTH,
+            });
+        }
+        self.ok(Command::SendChannelData {
+            channel,
+            route: DataRoute::Flood,
+            data_type,
+            payload: payload.to_vec(),
+        })
+    }
+
     /// Sets a channel slot's name and secret.
     pub fn set_channel(&self, index: u8, name: &str, secret: [u8; CHANNEL_SECRET_SIZE]) -> Result<(), MeshError> {
         self.request(Command::SetChannel {
@@ -345,6 +395,8 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
         // Only plain text is a direct message from its sender; CLI traffic between radios is not chat.
         Event::ContactMessage(m) if m.kind == TextType::Plain => MeshEvent::Direct {
             from: NodeKey(m.from.to_vec()),
+            // the radios authenticate the sender; its prefix is resolved among the contacts (resolve_sender)
+            sender_key: None,
             sent_at: m.sender_timestamp,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
@@ -361,22 +413,24 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
             snr,
         }) => MeshEvent::RoomPost {
             room: NodeKey(from.to_vec()),
-            author: AuthorPrefix(author),
+            author: AuthorPrefix(author.to_vec()),
             posted_at: sender_timestamp,
             text,
             hops: super::event::path_hops(path_len),
             snr,
         },
         Event::ChannelMessage(m) => MeshEvent::Channel {
-            channel: m.channel,
+            channel: ChannelRef::Slot(m.channel),
+            // the sender's name is in the text, as its radio put it
+            from: None,
             sent_at: m.sender_timestamp,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
             snr: m.snr,
         },
         Event::ChannelData(d) => MeshEvent::Data {
-            channel: d.channel,
-            data_type: d.data_type,
+            channel: ChannelRef::Slot(d.channel),
+            app: u32::from(d.data_type),
             payload: d.payload,
             hops: super::event::path_hops(d.path_len),
             snr: Some(d.snr),
@@ -410,8 +464,61 @@ fn public_key(key: &NodeKey) -> Result<PublicKey, MeshError> {
 }
 
 impl MeshNetwork for MeshCore {
-    fn network(&self) -> &'static str {
-        "meshcore"
+    fn network(&self) -> NetworkId {
+        NetworkId::MeshCore
+    }
+
+    fn traits(&self) -> NetworkTraits {
+        TRAITS
+    }
+
+    fn link_status(&self) -> LinkStatus {
+        let status = self.connection.status();
+        LinkStatus {
+            connected: status.connected,
+            link: status.link,
+            connects: status.connects,
+            last_frame: status.last_frame,
+            battery_mv: status.battery_mv,
+            last_error: status.last_error,
+        }
+    }
+
+    /// A direct message names its sender by the first 6 bytes of its key: a prefix two contacts share is refused.
+    fn resolve_sender(&self, from: &NodeKey) -> Result<SenderMatch, MeshError> {
+        let Ok(prefix) = <[u8; PREFIX_SIZE]>::try_from(from.0.as_slice()) else {
+            return Ok(SenderMatch::None);
+        };
+        Ok(match self.resolve_prefix(&prefix)? {
+            PrefixMatch::One(contact) => SenderMatch::One {
+                key: NodeKey(contact.key.0.to_vec()),
+                name: contact.name,
+            },
+            PrefixMatch::None => SenderMatch::None,
+            PrefixMatch::Ambiguous => SenderMatch::Ambiguous,
+        })
+    }
+
+    fn keep_contact(&self, key: &NodeKey, name: &str) -> Result<(), MeshError> {
+        MeshCore::keep_contact(self, key, name).map(|_| ())
+    }
+
+    fn set_position(&self, lat: f64, lon: f64) -> Result<(), MeshError> {
+        MeshCore::set_position(self, lat, lon)
+    }
+
+    fn own_position(&self) -> Option<(i32, i32)> {
+        self.self_info().map(|info| (info.lat_e6, info.lon_e6))
+    }
+
+    fn export_private_key(&self) -> Result<PrivateKey, MeshError> {
+        MeshCore::export_private_key(self).map(|key| PrivateKey::from_slice(key.expose()))
+    }
+
+    /// Refused before the radio is asked when it is not a MeshCore key (64 bytes).
+    fn import_private_key(&self, key: PrivateKey) -> Result<(), MeshError> {
+        let key = SecretKey::from_slice(key.expose()).ok_or(MeshError::InvalidKey)?;
+        MeshCore::import_private_key(self, key)
     }
 
     fn identity(&self) -> Option<Identity> {
@@ -470,33 +577,21 @@ impl MeshNetwork for MeshCore {
         self.ok(Command::ResetPath(public_key(to)?))
     }
 
-    fn send_channel(&self, channel: u8, text: &str, sent_at: u32) -> Result<(), MeshError> {
-        // The radio sends `name: text` within its limit and cuts the rest silently; refuse instead.
-        let name_len = self.connection.status().self_info.map_or(0, |i| i.name.len());
-        let max = MAX_TEXT_LEN.saturating_sub(name_len + 2);
-        if text.len() > max {
-            return Err(MeshError::TooLong { len: text.len(), max });
+    /// A channel by its slot; MeshCore has no named groups.
+    fn send_channel(&self, channel: &ChannelRef, text: &str, sent_at: u32) -> Result<(), MeshError> {
+        match channel {
+            ChannelRef::Slot(slot) => MeshCore::send_channel(self, *slot, text, sent_at),
+            ChannelRef::Group(_) => Err(MeshError::Unsupported),
         }
-        self.ok(Command::SendChannelText {
-            channel,
-            timestamp: sent_at,
-            text: text.to_string(),
-        })
     }
 
-    fn send_data(&self, channel: u8, data_type: u16, payload: &[u8]) -> Result<(), MeshError> {
-        if payload.len() > MAX_GROUP_DATA_LENGTH {
-            return Err(MeshError::TooLong {
-                len: payload.len(),
-                max: MAX_GROUP_DATA_LENGTH,
-            });
-        }
-        self.ok(Command::SendChannelData {
-            channel,
-            route: DataRoute::Flood,
-            data_type,
-            payload: payload.to_vec(),
-        })
+    /// A data type is 16 bits on MeshCore.
+    fn send_data(&self, channel: &ChannelRef, app: u32, payload: &[u8]) -> Result<(), MeshError> {
+        let ChannelRef::Slot(slot) = channel else {
+            return Err(MeshError::Unsupported);
+        };
+        let data_type = u16::try_from(app).map_err(|_| MeshError::Unsupported)?;
+        MeshCore::send_data(self, *slot, data_type, payload)
     }
 
     fn next_event(&self, wait: Duration) -> Option<MeshEvent> {

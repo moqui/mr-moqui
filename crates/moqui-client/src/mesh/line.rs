@@ -22,7 +22,8 @@
 //!   command key: ` ~<counter>.<mac>` (plans/Chat-Mesh.md §4.6, [`command_mac`]).
 //! - **The server's answers**: `~<ref> <eventSeq> <tag>` (posted, or posted before), `~<ref> no <reasonCode>`
 //!   (refused); a followed room's message `<tag> <sender>: <text>`, the node's `0 <answer>`, a digest `<tag> 3 new in
-//!   Ops`; anything else is a line of the radio's own (a link's answer, `help`).
+//!   Ops`; the server's local addresses, `Here: <host:port>, ...` (the `where` answer, also sent unasked when they
+//!   change, CM15); anything else is a line of the radio's own (a link's answer, `help`).
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -102,6 +103,8 @@ pub enum ServerLine {
     Refused { reference: String, reason: String },
     /// `<tag> <sender>: <text>`, or the node's `0 <answer>` and a digest (no sender).
     Room { tag: i64, sender: String, text: String },
+    /// `Here: <host:port>, ...`: the server's local addresses (plans/Chat-Mesh.md §4.8), asked or sent unasked.
+    Where(Vec<String>),
     /// Anything else: the radio's own answer.
     Other(String),
 }
@@ -109,6 +112,9 @@ pub enum ServerLine {
 /// Reads a line from the server's radio.
 pub fn parse_server(text: &str) -> ServerLine {
     let line = text.trim();
+    if let Some(addresses) = where_addresses(line) {
+        return ServerLine::Where(addresses);
+    }
     if let Some(rest) = line.strip_prefix('~') {
         let mut words = rest.split_whitespace();
         let reference = words.next().unwrap_or_default();
@@ -156,6 +162,18 @@ pub fn parse_server(text: &str) -> ServerLine {
             text: rest.to_string(),
         },
     }
+}
+
+/// The addresses of a `Here: a, b` line, each `host:port` (`[v6]:port`) with no space in it; none for another line,
+/// or one with an address that is not one.
+fn where_addresses(line: &str) -> Option<Vec<String>> {
+    let rest = line.strip_prefix("Here: ")?;
+    let addresses: Vec<String> = rest.split(',').map(str::trim).map(str::to_string).collect();
+    let address = |text: &str| {
+        let port = text.rsplit_once(':').map(|(host, port)| (host, port.parse::<u16>()));
+        !text.contains(char::is_whitespace) && matches!(port, Some((host, Ok(port))) if !host.is_empty() && port > 0)
+    };
+    addresses.iter().all(|text| address(text)).then_some(addresses)
 }
 
 #[cfg(test)]

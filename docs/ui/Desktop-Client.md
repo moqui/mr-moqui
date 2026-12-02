@@ -544,6 +544,10 @@ cannot pin a key.
   responder, which is off by default in production ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 - **Shown.** An answer over the LAN carries `X-Moqui-Path: lan` from the host; `moqui.connection.lan` follows it, and
   the shell shows "On the local network" beside where it shows offline.
+- **Told by the mesh** (CM15). An account whose radio is linked is sent the server's local addresses over the mesh
+  when they change (`Here: <host:port>, ...`, [Chat-Mesh](../interfaces/Chat-Mesh.md#an-apps-radio)); the app keeps
+  them as the announced addresses of the accounts of that server with a pin (`Routes::heard_by_mesh`), and the next
+  request scans them at once, without the 15 seconds' wait. The pin is checked on use as always.
 - **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only; there
   is no screen yet for the entered addresses.
 
@@ -613,6 +617,19 @@ shell's account menu, Mesh radio.
 - **Status.** The shell's header shows "By mesh" beside Offline while the radio is linked and connected, its tooltip
   the radio's battery and when the server's radio was last heard; "On the local network" stays the LAN's. The Mesh
   radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key.
+- **Which path is down** (plan §4.8, CM15; `mesh::path_down`, the status's `down`). While neither the configured
+  address nor a local one answers and the radio is linked and connected: the network, when the server's radio was
+  heard in the last 10 minutes (the server is up and the network to it is down), else the server (no network reaches
+  it and its radio has not been heard lately). The Offline chip's tooltip, the By mesh tooltip and the Mesh radio
+  dialog say which.
+- **Its position** (plan §4.11, CM16): Send my position as this radio's advert (off by default; the dialog says everyone
+  on the mesh who hears the radio sees it) with a latitude and longitude entered, kept in the setting (`positionOut`,
+  `latitudeE6`, `longitudeE6`, millionths of a degree). The radio's thread sets it on the radio with a flood advert once
+  connected, and again only after a move of about 110 m and five minutes (`mesh::position`); while it is off, only a
+  position this app set is cleared: the app keeps the position it last set (in the account's store, across a restart),
+  and while the radio's advert still carries it the position is cleared and a flood advert says so, tried again each
+  minute; a position another app set is left alone, and clearing cannot erase the copies other radios already keep of an
+  earlier advert.
 - **The radio's key** (plan §4.12): Keep its key on this computer exports the radio's private key into the key store
   (`<account>.mesh-radio`), offered and not forced, with what it means; Give this radio the kept key puts it into a
   replacement radio, so it keeps the address, once the user confirms it by the radio's name. A key goes only over USB

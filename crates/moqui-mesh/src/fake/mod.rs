@@ -22,6 +22,7 @@
 //! What it does not model: radio range and hops (every radio hears every other at zero hops), airtime limits,
 //! signatures, room servers, and a real key pair (its public key is a hash of its private key).
 
+pub mod helper;
 mod radio;
 
 use std::io::{self, Read, Write};

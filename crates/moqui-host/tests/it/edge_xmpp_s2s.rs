@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! XMPP federation behind an edge node (plans/JMP-Chat.md J4): the local node (`xmpp-server@s2s-through-edge`) has no
+//! XMPP federation behind an edge node (plans/archive/JMP-Chat.md J4): the local node (`xmpp-server@s2s-through-edge`) has no
 //! streams of its own; the edge node (`front_edge`, `edge@xmpp-s2s-port`) serves its domain, `moqui.local`, by its
 //! pairing's Configure, and a remote server, `b.example` (built of `moqui_xmpp::s2s` as in `xmpp_s2s.rs`), federates
 //! with it by dialback both ways.

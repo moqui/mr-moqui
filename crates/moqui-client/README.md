@@ -40,8 +40,9 @@ Each installed client is a device with its own login key. The host keeps the key
   USB and Bluetooth, CM10, open only while the app is in front unless kept in the background), with its thread
   (`radio`, polling on a timer), linking by a code sent from the radio and the command key (`link`), the outbox's chat
   send by mesh with the `clientRef`'s short form, to the other person's radio in a direct room with no server, and the
-  command MAC (`send`, `line`), the server's lines and the peers' messages kept in the store, the radio's key kept in
-  the key store, and the status ([Desktop-Client](../../docs/ui/Desktop-Client.md#the-mesh-radio)). `mesh_off.rs`
+  command MAC (`send`, `line`), all through moqui-mesh's network trait with a driver per network opening the radio
+  (`driver`: MeshCore built in, CM13), the server's lines and the peers' messages kept in the store, the radio's key
+  kept in the key store, and the status ([Desktop-Client](../../docs/ui/Desktop-Client.md#the-mesh-radio)). `mesh_off.rs`
   without it.
 - `socket`: `/notws`, `/callws` and the terminal's `/termws` held by the host for a page, connecting again after a
   drop with jittered waits; `/termws` carries binary frames, keeps every frame the page sent, and is never connected

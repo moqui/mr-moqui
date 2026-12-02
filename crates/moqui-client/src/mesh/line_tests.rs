@@ -99,3 +99,23 @@ fn the_server_s_lines_are_read() {
         assert_eq!(parse_server(other), ServerLine::Other(other.to_string()));
     }
 }
+
+#[test]
+fn the_servers_addresses_are_read_from_its_here_line() {
+    assert_eq!(
+        parse_server("Here: 192.168.7.2:8443, [fd00::1]:8443, moqui.lan:8443"),
+        ServerLine::Where(vec![
+            "192.168.7.2:8443".to_string(),
+            "[fd00::1]:8443".to_string(),
+            "moqui.lan:8443".to_string()
+        ])
+    );
+    // not an address list: the radio's own words
+    for other in [
+        "Here: nowhere",
+        "Here: 192.168.7.2",
+        "No local address is published here.",
+    ] {
+        assert_eq!(parse_server(other), ServerLine::Other(other.to_string()));
+    }
+}

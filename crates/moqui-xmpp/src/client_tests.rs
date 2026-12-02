@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The XMPP client: SCRAM against RFC 5802's and RFC 7677's examples; the archive and carbon helpers; where a domain's
+//! The XMPP client: SCRAM against RFC 5802's and RFC 7677's examples; the archive, carbon and upload helpers (XEP-0363's
+//! examples); where a domain's
 //! client service is; and a sign-in to this crate's own server over TLS (its test backend, a.example's certificate
 //! under the test CA): STARTTLS, SCRAM-SHA-256-PLUS, binding, and a ping answered.
 
@@ -23,7 +24,10 @@ use minidom::Element;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-use super::{carbon, mam_query, mam_result, places, sign_in, ClientConfig, Hash, Place, Scram};
+use super::{
+    carbon, items_of, mam_query, mam_result, places, sign_in, slot_of, stanza_id, upload_request, upload_service,
+    ClientConfig, Hash, Place, Scram,
+};
 use crate::s2s::resolve::{Resolver, Srv};
 use crate::{ns, Config, Server};
 
@@ -247,4 +251,67 @@ async fn the_client_signs_in_to_a_server_over_starttls_with_scram_plus_and_its_p
     .expect("the ping's answer");
     assert_eq!(pong.attr("type"), Some("result"));
     writer.close().await;
+}
+
+#[test]
+fn the_upload_service_is_found_and_its_slot_read() {
+    let items: Element =
+        "<iq xmlns='jabber:client' type='result' id='d1'><query xmlns='http://jabber.org/protocol/disco#items'>\
+        <item jid='upload.example.org'/><item jid='conference.example.org'/></query></iq>"
+            .parse()
+            .unwrap();
+    assert_eq!(items_of(&items), ["upload.example.org", "conference.example.org"]);
+    let info: Element = "<iq xmlns='jabber:client' type='result' id='d2'><query xmlns='http://jabber.org/protocol/disco#info'>\
+        <identity category='store' type='file'/><feature var='urn:xmpp:http:upload:0'/>\
+        <x xmlns='jabber:x:data' type='result'><field var='FORM_TYPE' type='hidden'><value>urn:xmpp:http:upload:0</value></field>\
+        <field var='max-file-size'><value>5242880</value></field></x></query></iq>"
+        .parse()
+        .unwrap();
+    assert_eq!(upload_service(&info), Some(5_242_880));
+    let muc: Element =
+        "<iq xmlns='jabber:client' type='result' id='d3'><query xmlns='http://jabber.org/protocol/disco#info'>\
+        <feature var='http://jabber.org/protocol/muc'/></query></iq>"
+            .parse()
+            .unwrap();
+    assert_eq!(upload_service(&muc), None);
+    let request = upload_request("u1", "upload.example.org", "photo.jpg", 23456, "image/jpeg");
+    let asked = request.get_child("request", ns::UPLOAD).unwrap();
+    assert_eq!(request.attr("to"), Some("upload.example.org"));
+    assert_eq!(
+        (asked.attr("filename"), asked.attr("size"), asked.attr("content-type")),
+        (Some("photo.jpg"), Some("23456"), Some("image/jpeg"))
+    );
+    let slot: Element = "<iq xmlns='jabber:client' type='result' id='u1'><slot xmlns='urn:xmpp:http:upload:0'>\
+        <put url='https://upload.example.org/abc/photo.jpg'><header name='Authorization'>Basic Base64String==</header>\
+        <header name='Host'>evil.example</header></put><get url='https://download.example.org/abc/photo.jpg'/></slot></iq>"
+        .parse()
+        .unwrap();
+    let slot = slot_of(&slot).unwrap();
+    assert_eq!(slot.put, "https://upload.example.org/abc/photo.jpg");
+    assert_eq!(slot.get, "https://download.example.org/abc/photo.jpg");
+    assert_eq!(
+        slot.headers,
+        [("Authorization".to_string(), "Basic Base64String==".to_string())],
+        "only the headers XEP-0363 allows"
+    );
+    let plain: Element = "<iq xmlns='jabber:client' type='result' id='u2'><slot xmlns='urn:xmpp:http:upload:0'>\
+        <put url='http://upload.example.org/a'/><get url='https://download.example.org/a'/></slot></iq>"
+        .parse()
+        .unwrap();
+    assert!(slot_of(&plain).is_none(), "a slot that is not https is refused");
+}
+
+#[test]
+fn a_live_messages_archive_id_is_its_accounts_stanza_id() {
+    let message: Element =
+        "<message xmlns='jabber:client' from='+15550100003@cheogram.com' to='person@example.org/moqui'>\
+        <body>hi</body><stanza-id xmlns='urn:xmpp:sid:0' by='cheogram.com' id='theirs'/>\
+        <stanza-id xmlns='urn:xmpp:sid:0' by='Person@example.org' id='28482-98726-73623'/></message>"
+            .parse()
+            .unwrap();
+    assert_eq!(
+        stanza_id(&message, "person@example.org").as_deref(),
+        Some("28482-98726-73623")
+    );
+    assert_eq!(stanza_id(&message, "other@example.org"), None);
 }

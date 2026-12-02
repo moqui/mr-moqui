@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Jingle calls of a JMP number (plans/JMP-Chat.md J5) on a real server: XMPP federation, the SIP engine and call media,
+//! Jingle calls of a JMP number (plans/archive/JMP-Chat.md J5) on a real server: XMPP federation, the SIP engine and call media,
 //! with john's JMP number `+15550100003` whose calls are by its bridge, the bridge's gateway a fake Cheogram,
 //! `b.example`: a remote server of `moqui_xmpp::s2s` (as in `xmpp_s2s.rs`) with a str0m full ICE agent for its media.
 //!
@@ -20,7 +20,11 @@
 //! (`session-info` ringing); he answers, the gateway gets `session-accept`, ICE and DTLS connect, and his browser hears
 //! the caller and the caller the call. The gateway's `session-terminate` ends the call. Out: john calls an outside
 //! number from it, the gateway gets the proposal, proceeds, takes the `session-initiate`, accepts, and audio goes
-//! each way. The stanzas are hand-made to the documented forms until JMP-Chat J0 captures Cheogram's.
+//! each way. The stanzas are hand-made to the documented forms until JMP-Chat2 JC3 captures Cheogram's.
+//!
+//! A JID elsewhere (plans/JMP-Chat2.md JC2): the same number's calls on its `sms-jmp-client` bridge's session, here a
+//! recording `BridgeLink` in its place: the gateway's stanzas handed over as the session hands them
+//! (`moqui_core::comms::jingle_to_engine`), and the engine's answers, from the session's bound JID, on the link.
 
 #![cfg(all(
     unix,
@@ -63,6 +67,29 @@ use crate::rtc::{call, open_socket, run_until, text, Peer};
 const WAIT: Duration = Duration::from_secs(10);
 const NUMBER: &str = "+15550100003";
 const OUTSIDE: &str = "+15557770003";
+
+/// The bridge of a number whose JID is elsewhere: its session's place, which nothing answers, as the test's link stands in.
+const ELSEWHERE_DATA: &str = r#"<entity-facade-xml type="seed">
+    <moqui.chat.ChatBridge chatBridgeId="JINGLE_JMPC" typeEnumId="CbtSms" adapterName="sms-jmp-client" name="JMP elsewhere"
+        ownerUserId="EX_JOHN_DOE" statusId="CbsNotConnected"
+        configJson="{&quot;number&quot;:&quot;+15550100003&quot;,&quot;gateway&quot;:&quot;b.example&quot;,&quot;jid&quot;:&quot;john@example.org&quot;,&quot;password&quot;:&quot;x&quot;,&quot;host&quot;:&quot;127.0.0.1&quot;,&quot;port&quot;:1,&quot;allowInternalAddresses&quot;:true}"/>
+</entity-facade-xml>"#;
+/// The full JID the stand-in session is bound to.
+const BOUND: &str = "john@example.org/moqui-session";
+
+/// A bridge's session that records what the engine sends on it.
+struct Recording(mpsc::UnboundedSender<Element>);
+
+impl moqui_core::comms::BridgeLink for Recording {
+    fn bound(&self) -> String {
+        BOUND.to_string()
+    }
+
+    fn send(&self, stanza_xml: &str) -> Result<(), String> {
+        let stanza = stanza_xml.parse::<Element>().map_err(|err| err.to_string())?;
+        self.0.send(stanza).map_err(|err| err.to_string())
+    }
+}
 
 /// The JMP bridge of john's number, its gateway the fake Cheogram.
 const DATA: &str = r#"<entity-facade-xml type="seed">
@@ -512,6 +539,186 @@ fn a_jmp_numbers_jingle_calls_ring_and_are_heard_each_way() {
     assert_eq!(Jingle::of_iq(&terminated).unwrap().sid, id);
 
     gateway.stop();
+    drop(gate);
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_jmp_number_at_a_jid_elsewhere_takes_and_places_its_calls_on_the_bridges_session() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let started = Instant::now();
+    let gate = crate::common::start_with_conf_files(
+        "jingle-elsewhere",
+        Some(ELSEWHERE_DATA),
+        "",
+        &[
+            ("moqui_conf__media_server__enabled", "true"),
+            ("moqui_conf__media_server__port", "0"),
+            ("moqui_conf__sip_server__enabled", "true"),
+            ("moqui_conf__sip_server__port", "0"),
+            ("moqui_conf__sip_server__rtp_ports", "42500-42599"),
+            ("moqui_conf__sip_server__rtp_host", "127.0.0.1"),
+        ],
+        &[],
+    );
+    let http = gate.server.address();
+    let factory = Arc::clone(gate.server.factory());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // the session's stand-in: what the engine sends on it comes here
+    let (tx, mut inbox) = mpsc::unbounded_channel();
+    let link: Arc<dyn moqui_core::comms::BridgeLink> = Arc::new(Recording(tx));
+    moqui_core::comms::install_bridge_link("JINGLE_JMPC", Arc::clone(&link));
+    in_context(&factory, || {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut node = String::new();
+        while Instant::now() < until {
+            let status = call("org.moqui.call.VoiceServices.get#VoiceStatus", &[]);
+            if let Some(Value::List(list)) = status.get("sipNodeList") {
+                if let Some(Value::Map(row)) = list.first() {
+                    node = row.get("instanceId").map(to_plain_string).unwrap_or_default();
+                }
+            }
+            if !node.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!node.is_empty(), "the SIP engine runs");
+        let john = moqui_core::user::current_user_id().unwrap().expect("john is signed in");
+        call(
+            "org.moqui.call.VoiceServices.store#PhoneNumber",
+            &[
+                ("phoneNumber", Value::string(NUMBER)),
+                ("messagingBridgeId", Value::string("JINGLE_JMPC")),
+                ("callsByEnumId", Value::string("PcbBridge")),
+                ("routeTypeEnumId", Value::string("PnrUser")),
+                ("routeId", Value::string(&john)),
+            ],
+        );
+        call(
+            "org.moqui.call.VoiceServices.grant#CallerId",
+            &[("phoneNumber", Value::string(NUMBER)), ("userId", Value::string(&john))],
+        );
+        call(
+            "org.moqui.call.VoiceServices.store#VoiceUserSetting",
+            &[
+                ("userId", Value::string(&john)),
+                ("outboundEnabled", Value::string("Y")),
+            ],
+        );
+        // this node holds the bridge's session (its lease), as the client adapter's coordinator claims it
+        let facade = factory.entity().unwrap();
+        let _authz =
+            moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+        let mut lock = facade.make_value("moqui.edge.EdgeSenderLock").unwrap();
+        lock.set("lockName", Value::string("jmp-client:JINGLE_JMPC"));
+        lock.set("instanceId", Value::string(format!("{node}#test")));
+        lock.set(
+            "leaseExpireDate",
+            Value::Timestamp(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(600)),
+        );
+        lock.create_or_update(&facade).unwrap();
+    });
+    let cookie = crate::common::sign_in(http, "john.doe", "moqui");
+    factory.flush_sessions().unwrap();
+    let from_gateway = moqui_core::comms::JingleFrom::Bridge {
+        bridge_id: "JINGLE_JMPC".to_string(),
+        number: NUMBER.to_string(),
+        domain: "b.example".to_string(),
+    };
+    let hand = |stanza: Element| {
+        assert!(moqui_core::comms::jingle_to_engine(
+            &from_gateway,
+            &String::from(&stanza)
+        ))
+    };
+    let caller = format!("{OUTSIDE}@b.example/phone");
+
+    // ---- in: a proposal to john's own JID (a received carbon's) is proceeded from the session's JID ----
+    hand(
+        Jmi::Propose {
+            id: "call-in".to_string(),
+            audio: true,
+        }
+        .message("p1", &caller, "john@example.org"),
+    );
+    let proceed = next(&rt, &mut inbox, |stanza| Jmi::of_message(stanza).is_some());
+    assert_eq!(proceed.attr("from"), Some(BOUND));
+    assert_eq!(proceed.attr("to"), Some(caller.as_str()));
+    let mut media = GatewayMedia::new();
+    let mut initiate = Jingle::from_sdp(&media.offer(), "session-initiate", "call-in", "initiator").unwrap();
+    initiate.initiator = caller.clone();
+    hand(iq("si1", &caller, BOUND, &initiate));
+    let ringing = next(&rt, &mut inbox, |stanza| jingle_action(stanza) == "session-info");
+    assert_eq!(ringing.attr("from"), Some(BOUND));
+    let (call_id, web_leg) = in_context(&factory, || {
+        let active = call("org.moqui.call.CallServices.find#ActiveCalls", &[]);
+        let call_id = match active.get("callList") {
+            Some(Value::List(list)) => match list.first() {
+                Some(Value::Map(row)) => row.get("callSessionId").map(to_plain_string).unwrap_or_default(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        assert!(
+            !call_id.is_empty(),
+            "the call on the bridge's session rings for john: {active:?}"
+        );
+        let answered = call(
+            "org.moqui.call.CallServices.answer#Call",
+            &[("callSessionId", Value::string(&call_id))],
+        );
+        (call_id, text(&answered, "callLegId"))
+    });
+    let accept = next(&rt, &mut inbox, |stanza| jingle_action(stanza) == "session-accept");
+    media.accept_answer(&Jingle::of_iq(&accept).unwrap().to_sdp().expect("an answer"));
+    let mut peer = Peer::new(open_socket(http, &cookie), &call_id, &web_leg);
+    peer.join();
+    talk(&mut media, &mut peer, Duration::from_secs(6), 15);
+    assert!(peer.received >= 15, "john hears the caller: {} frames", peer.received);
+    assert!(media.heard >= 15, "the caller hears john: {} frames", media.heard);
+    let terminate = Jingle {
+        action: "session-terminate".to_string(),
+        sid: "call-in".to_string(),
+        reason: Some("success".to_string()),
+        ..Jingle::default()
+    };
+    hand(iq("st1", &caller, BOUND, &terminate));
+    assert!(run_until(&mut [&mut peer], Duration::from_secs(5), |p| p[0]
+        .frame("ended")
+        .is_some()));
+
+    // ---- out: john's call is proposed on the session, from its JID, and set up there ----
+    in_context(&factory, || {
+        call(
+            "org.moqui.call.VoiceServices.place#PhoneCall",
+            &[
+                ("phoneNumber", Value::string(OUTSIDE)),
+                ("fromNumber", Value::string(NUMBER)),
+            ],
+        )
+    });
+    let propose = next(&rt, &mut inbox, |stanza| {
+        matches!(Jmi::of_message(stanza), Some(Jmi::Propose { .. }))
+    });
+    assert_eq!(propose.attr("from"), Some(BOUND));
+    assert_eq!(propose.attr("to"), Some(format!("{OUTSIDE}@b.example").as_str()));
+    let Some(Jmi::Propose { id, audio: true }) = Jmi::of_message(&propose) else {
+        panic!("an audio proposal: {}", String::from(&propose));
+    };
+    hand(Jmi::Proceed { id: id.clone() }.message("p2", &caller, BOUND));
+    let initiate = next(&rt, &mut inbox, |stanza| jingle_action(stanza) == "session-initiate");
+    assert_eq!(
+        (initiate.attr("from"), initiate.attr("to")),
+        (Some(BOUND), Some(caller.as_str()))
+    );
+
+    moqui_core::comms::remove_bridge_link("JINGLE_JMPC", &link);
     drop(gate);
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
 }

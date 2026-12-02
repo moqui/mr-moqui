@@ -4,14 +4,16 @@ A mesh radio attached to the server carries chat where there is no other network
 to the mesh's channels, and people's own radios, which post as them and get the rooms they follow. It is a chat bridge
 like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3;
 §4.4, CM4; §4.11, §4.12, CM8; §4.7, CM9).
-The first network is MeshCore. **Not yet checked with a radio**: it is built against MeshCore's companion protocol and
-a fake radio (moqui-mesh's `fake`); the plan's CM3 exit check, the stock MeshCore app with the server's internet off,
-is open.
+The first network is MeshCore; a radio running Meshtastic is the second, through a helper process the operator
+installs ([below](#a-radio-running-meshtastic), §4.9, CM11b). **Not yet checked with a radio**: it is built against
+MeshCore's companion protocol and a fake radio (moqui-mesh's `fake`), and against the helper protocol and a fake
+helper; the plan's CM3 and CM11 exit checks are open.
 
 Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a person's radio](#a-persons-radio) ·
 [the line](#the-line) · [what goes out](#what-goes-out) · [delivery](#delivery) · [airtime](#airtime) ·
 [strangers](#strangers) · [custody](#custody) · [health](#health) · [positions](#positions) ·
-[an app's radio](#an-apps-radio) · [code and tests](#code-and-tests)
+[an app's radio](#an-apps-radio) · [a radio running Meshtastic](#a-radio-running-meshtastic) ·
+[code and tests](#code-and-tests)
 
 ## Radios
 
@@ -38,6 +40,15 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   again each minute; the other radios go on. At connect the server sets the radio's clock (the radio refuses to go
   back), sets the channels, and adds every registered address as a favourite contact: a direct message from a key that
   is not a contact cannot be decrypted (CM0), and a full contact table keeps its favourites.
+- **The clock** (CM15). A radio's clock is set from the server's only while that is sure: on Linux systemd-timesyncd's
+  mark (`/run/systemd/timesync/synchronized`) says it is synchronized, else `timedatectl show -p NTPSynchronized
+  --value` (`yes` or `no`, which chrony and ntpd answer too; read at most once a minute, with a two-second limit); where
+  neither says, or on another platform, it is set as before. A server with no NTP since it started does not set it, at
+  connect or later, until its clock is synchronized (then within a minute), or an administrator turns on Set the radio's
+  clock anyway for that radio (`MeshRadio.clockAnyway`, `MeshClockServices.store#RadioClock`, kept in its audit log).
+  The Mesh section says so, and the readiness provider `chat.meshClock` (`check#ClockReadiness`) warns `CLOCK_UNSURE`
+  while a radio is attached. A radio running Meshtastic keeps its own clock (its driver's `takes_clock` is false):
+  nothing is set from here, and the note and the check leave it out.
 
 ## Rooms on the mesh
 
@@ -128,12 +139,18 @@ A person without a registered address reaches only what an external user may: th
   message's delete says that the radios following it already got it.
 - **Fitting.** Cut at the network's limit on a character boundary: 158 bytes for a room's message to a follower (160
   less the 2 a fourth attempt takes, so every attempt sends the same parts), 160 for an answer, the radio name and `: `
-  less for a channel. A longer message goes as up to 3 parts numbered `1/3 `,
-  at a space where one is near; beyond that the last part ends with `… (more in the app)` and `more` gives the rest.
-  A picture, a video, a voice note or a file goes as a stub (`[photo, 2.1 MB]`, `[file report.pdf, 230 KB]`), a
-  location as `[location, Gate 3]`; edits, deletes and reactions are not sent (`Capabilities` says no).
+  less for a channel. A longer message goes as up to 3 parts numbered `1/3 `, at a space where one is near; beyond that
+  the last part ends with `… (more in the app)` and `more` gives the rest. A picture, a video, a voice note or a file
+  goes as a stub (`[photo, 2.1 MB]`, `[file report.pdf, 230 KB]`), a location as `[location, Gate 3]`, a poll as its
+  question and the count of its options cut to fit one part beside its sender (`[poll: Lunch? (3 options)]`, CM16: the
+  delivery's `poll`, filled where a poll is delivered; the other networks send its question as before; a message whose
+  poll is gone, its `ChatPoll` row deleted, goes as its text); edits, deletes and reactions are not sent (`Capabilities`
+  says no).
 - **Encryption.** `Transport`: the radios encrypt a direct message between them; a channel is shared with everyone
-  who has its secret. A mesh room is never end-to-end encrypted on this server.
+  who has its secret. A mesh room is never end-to-end encrypted on this server. A room's bridges say so for a channel
+  (CM16: `get#RoomBridges` `meshChannel`, `public`, `hashtag` or `private`): "Shared with everyone who has the
+  channel's secret" (a hashtag channel's secret is its name; the public channel's is known to all), in the room's
+  Bridges and in the terminal's room line.
 
 ## Delivery
 
@@ -144,7 +161,8 @@ A person without a registered address reaches only what an external user may: th
   whose acknowledgement the radio still awaits when a round ends is not sent again until the radio stops waiting.
 - **A direct send** waits for the radio's acknowledgement up to its suggested timeout (2 to 15 s): acknowledged is accepted. No
   acknowledgement is tried again: the first attempt by the route the radio knows, the next ones by flood (the route
-  reset). At most 8 direct sends wait for an acknowledgement at once, the size of the radio's own table (CM0). A
+  reset). At most 8 direct sends wait for an acknowledgement at once, the size of the radio's own table
+  (CM0; the network's window in its traits), one more answering Wait. A
   message in parts sends, on a retry, the parts not yet acknowledged.
 - **A channel send** is accepted when the radio takes it; a channel has no acknowledgement.
 - **Not connected** (no radio on this node, and no other node holds it) is tried again with the bridge marked not
@@ -303,7 +321,8 @@ otherwise means a new address to all of them.
   stayed connected two minutes, or at once when it comes back after one outage of five minutes or more), not
   connecting again each time, and while connected it warns `RADIO_UNSTABLE` once
   that is five minutes old. A warning while it connects, with a low battery, a full queue, a delivery waiting an hour, or its airtime
-  short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges).
+  short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges: a
+  series for each radio a node holds, by its `meshRadioId`, CM16).
 - **The room says so.** A room's bridges show a mesh radio that is down as waiting ("Its radio is not answering:
   messages wait for it", `get#RoomBridges` `radioWaiting`), and how old the room's newest message from the mesh is
   (`newestInboundDate`).
@@ -352,6 +371,24 @@ in forms a person does not type.
   until then and is sent as always. The other way too: a line whose message the app sent over IP first (its answer
   cut off) is answered with that message, found among the sender's 200 latest messages of the room by the short form
   of its `clientRef`.
+- **The server's addresses, unasked** (§4.8, CM15). Each minute the node holding a radio reads the local addresses
+  the apps' LAN path announces (the `where` answer's text) and, when they changed, sends `Here: <host:port>, ...`
+  (the whole addresses that fit a direct message) to each app's radio linked through that radio: an address an app
+  linked (`ChatAddress.appLinkedDate`, set when it asks for its command key at linking, given or not, with the
+  addresses it learned over IP then as `whereSentText`) or one that holds a command key. At most once in 10 minutes
+  an address (`whereSentDate`), only on a real change, at a command answer's priority within the radio's airtime
+  budget, over a trusted link only (as `where`); one held back goes at a later minute. The app keeps them as the
+  server's announced addresses, for an account with a pin, and its next request scans them at once; the pin is
+  checked on use, so a false line leads nowhere.
+- **Its own position** (§4.11, CM16). The app's radio advertises this device's position only when its user turns that on
+  for it (Send my position as this radio's advert, `RadioSetting.positionOut`, off by default): on a phone the location
+  share's fixes while it sends one, on the desktop a position entered in the Mesh radio dialog. It goes on the radio
+  (`set_position`) with a flood advert the first time and then after a move of about 110 m once five minutes have
+  passed; while it is off, only a position this app set is cleared: the app keeps the position it last set (in the
+  account's store, across a restart), and while the radio's advert still carries it the position is cleared and a flood
+  advert says so, tried again each minute; a position another app set is left alone, and clearing cannot erase the
+  copies other radios already keep of an earlier advert. An advert from a registered address is filed by the server as
+  its user's position only under §4.11's rules ([Positions](#positions)).
 - **Commands.** A line to tag 0 (the room with the node) is a command and passes the replay checks before it is posted,
   as `!<command>` does; an app that holds a command key ends it with ` ~<counter>.<mac>`, the MAC over the line
   before the suffix (`0~<ref> status`): [Chat-Commands](../tools/Chat-Commands.md#admin-over-a-mesh), "The app's command MAC".
@@ -389,18 +426,89 @@ in forms a person does not type.
   filed before hold against filings at once. Only the two members of a direct room can file in it, and only under their
   two keys.
 
+## A radio running Meshtastic
+
+Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various
+licenses, see GitHub for details. No warranty is provided - use at your own risk.
+
+- **Through a helper.** Meshtastic's client API is GPL-3.0 protobufs, so mr-moqui links none of it: a radio running
+  Meshtastic is driven by `mr-gpl-helper meshtastic`, a separate program under the GPL-3.0
+  (github.com/moqui/mr-gpl-helper) that the operator installs (`cargo install --git
+  https://github.com/moqui/mr-gpl-helper`; it is not bundled, as `signal-cli` is not). mr-moqui starts it as a process,
+  with the radio's link on its command line (`--serial <path>`, a path that reads as an option refused, or `--tcp
+  <address:port>`, port 4403 when the row has
+  none; the TCP host resolved and checked local as a MeshCore radio's is at each start, and the helper given the
+  address checked), and speaks the helper protocol to it ([Mesh-Helper](Mesh-Helper.md)). The program is
+  `chat/mesh@helper-command` (`mr-gpl-helper` on the `PATH` by default, or its path: a program alone, no arguments;
+  [Run-Deploy](../Run-Deploy.md#settings-and-the-environment)). It gets the server's `PATH`, `HOME`, `LANG`, `LC_*` and
+  `RUST_LOG` only, none of the rest of its environment.
+- **A radio is a bridge** of type `CbtMeshtastic` (adapter `meshtastic`; "Meshtastic" names only what the radio runs,
+  in data, never a product, crate or feature of ours), its `MeshRadio` of network `MnMeshtastic`. Add a radio, It runs:
+  Meshtastic. Not installed, the radio's row says `needs mr-gpl-helper installed` and the section says how to install
+  it; the other radios go on, and the helper is looked for again with the backoff. Found, the section shows the helper
+  and its version (`helperVersion`), the radio's firmware, its region and preset by name (`US LONG_FAST`) and its
+  channel and transmit utilisation.
+- **The helper's process** is watched: its hello first (a version this side does not speak, or another network, is
+  refused and said on the row), each command answered by its id within its time, its standard error kept as the
+  radio's log (at most 50 lines of 400 bytes, and to the server's log), and when it ends the radio is not connected
+  and the helper started again with backoff. One that stops answering (3 commands in a row with no answer in their
+  time, its input not read, or no answer to its hello) is killed and started again, the row saying why. Its input is
+  written by a thread of its own through a bounded queue, so a helper that does not read never holds up a caller. It
+  is stopped by closing its standard input, then its process group killed after 3 seconds. At most 1,024 nodes are
+  kept, the least recently heard going first; a key the node list puts on two nodes is refused until a PKC message
+  from one settles it (a PKC message's key always wins); events before the hello are dropped.
+- **Who a sender is (trust).** A registered address is a node's public key (`ChatAddress.externalKey`, its 32 bytes
+  in hex), never its node number. A direct message names its sender by that key only when it came encrypted to our
+  radio's key by the sender's (Meshtastic's PKC, firmware 2.5 and later): the helper marks it `pkc` with the key the
+  radio decrypted it with. Only such a message links a radio by its code (the code proves possession of the key), posts
+  as a registered user, or carries a command; a direct message without PKC from the same node number is from no one,
+  heard and not taken, and never answered. As for MeshCore, the bridge declares `sender_verified` only over a trusted
+  link to the radio (serial, TCP on a loopback address literal, or a network an administrator trusts), and admin over
+  a mesh needs that and its seven checks. A channel's message is never verified.
+- **Limits** are the helper's: 200 bytes of text in a direct message and on a channel, 8 sends awaiting their
+  acknowledgement at once (a ninth is a wait), and an acknowledgement within the helper's 120 seconds (150 waited
+  here; a delivery waits across rounds). An app's composer gets its server's radios' limit from their rows
+  (`directTextMax`).
+- **Delivery**: acknowledged by the recipient is accepted; relayed (a neighbour passed it on and the recipient's
+  acknowledgement did not come) is accepted too, logged as relayed, since sending it again would most likely double a
+  message the recipient has; not delivered is tried again on the mesh's schedule, unless its reason will not change
+  (`TOO_LARGE`, `BAD_REQUEST`, `NOT_AUTHORIZED`: failed); a radio with its queue full is a wait, not an attempt. A
+  direct message to a node whose key the radio does not hold is refused by the radio and tried again.
+- **Channels** are the radio's, set up in its own app: mr-moqui never sets one or handles its key. A mapping's
+  `ch:<name>` is the radio's channel of that name, `ch:<index>` by its index, and `ch:Public` the primary (index 0)
+  unless one is named so; one not on the radio is logged and left out. A channel message names its sending node, shown
+  as the node's long name as the radio heard it with its node number (`Ann (!a1b2c3d4)`), an outside person, unverified.
+- **Airtime** by the radio's own share of the last hour it spent sending (`air_util_tx`): it stands for the budget's
+  window and is compared with the budget's share; sends since the read before are estimated on top from the preset
+  (its spreading factor, bandwidth and coding rate by name). The region gives the legal limit where its frequency is
+  known (EU_868 is the 869.4 to 869.65 MHz sub-band, 10%); elsewhere none is known and the default share is 1%.
+- **Not offered:** key custody (the radio keeps its key; a replacement is a new address, linked again), positions
+  filed for users (a Meshtastic position is broadcast unsigned, so anyone could claim a registered radio's: the nodes
+  heard with a position are on the Mesh radios map layer only, a registered one never), the radio's own position and
+  clock from here, datagrams, and a direct message without PKC.
+- **Not checked live:** no radio, and not the real helper. Open for one: the helper against a radio on serial and TCP
+  (its hello, the link up, a PKC message's key against the sender's, an acknowledgement, a relayed and a failed one),
+  the region's frequency and the preset's figures, the utilisation figures' freshness, and linking from the stock
+  Meshtastic app.
+
 ## Code and tests
 
 - moqui-channels `src/mesh` (feature `mesh`, on in moqui-host's `channels`): `mod.rs` (the adapter, capabilities, the
-  schedule, `deliver`), `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the
-  acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
+  schedule, `deliver`), `drivers/` (CM13: the adapter works through moqui-mesh's `MeshNetwork` and its
+  `NetworkTraits`; a driver per network gives the adapter's name, bridge type and address network and opens a radio,
+  and holds what is its network's own: `drivers/meshcore.rs`, the channel slots and their secrets, the airtime estimate
+  and the radio's own count, the advert position and a node's heard one; `drivers/meshtastic.rs`, a radio running
+  Meshtastic through its helper: the helper's arguments, channels by name or index, the preset and region by name, the
+  delivery reasons that are final, the node's label),
+  `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
   channel message), `line.rs` (the line), `fit.rs` (parts and stubs), `policy.rs` (a mapping's filter, priority and
   digest, and what a short budget does), `budget.rs` (a radio's budget and meter), `custody.rs` (the key kept and
   given, the advert's position), `health.rs` (the health fields and the gauges), `positions.rs` (an address's advert
   filed for its user, a place's coordinates only when allowed); `src/lease.rs` (the leases,
   GroupMe's too). moqui-mesh: the codec, the links and the fake radio ([its README](../../crates/moqui-mesh/README.md));
   its `AddUpdateContact` command and `MeshCore::keep_contact` keep an address as a favourite; `airtime.rs` (the time on
-  air and a MeshCore text packet's bytes).
+  air and a MeshCore text packet's bytes); `helper/network.rs` (feature `helper`: the `MeshNetwork` over a helper
+  process, started, watched and restarted) and `fake/helper.rs` (a fake helper of our own over in-memory pipes).
 - Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
   `CbtMeshCore`, `MnMeshCore`; the outbound policy and airtime block: `ChatRoomBridge`'s policy, `MeshRadio`'s budget,
   `ChatBridgeFilter`, `ChatBridgePriority`; the Mesh admin block of CM6; the custody, health and positions block:
@@ -409,9 +517,22 @@ in forms a person does not type.
   `org.moqui.chat.MeshRadioServices` (`MeshRadioServices.xml`, `MeshRadio.js`: custody, the readiness check, the map
   layer, the person's switch), `LocationServices.report#MeshPosition`, the keyring purpose `mesh-radio-key`, the
   readiness provider `chat.meshRadios` and the map layer `MESH_RADIOS`, `ChatBridgeServices.store#RoomBridgePolicy`,
-  the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`, `@admin-session-minutes` and `@confirm-seconds`.
+  the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`, `@admin-session-minutes`, `@confirm-seconds` and
+  `@helper-command`; the block of a radio running Meshtastic: `MeshRadio`'s helper, region, preset, utilisation and
+  `directTextMax`, `CbtMeshtastic`, `MnMeshtastic`.
   Screens: basic-comms `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and
   `BasicComms/Chat.qvue` (a room's bridges).
+- The server's addresses and its clock (CM15): `whereabouts.rs` (the watch, who is due, the line), `clock.rs` (the
+  radio's clock set only from a sure clock), moqui-core `service/clock_sync.rs` (`org.moqui.chat.MeshClockServices`, the
+  reading's rule) and moqui-host `clock_sync.rs` (Linux: timesyncd's mark, `timedatectl`); tests
+  `mesh::whereabouts::tests` (the rule and the line), `mesh::tests::whereabouts` (a change reaching a linked app's radio
+  once in ten minutes, a handheld never told; a radio's clock held back from an unsure clock until set anyway or
+  synchronized) and `cargo test -p moqui-core --lib clock_sync`.
+- CM16: `fit.rs` (`poll_stub`; tests `mesh::tests::a_poll_stub_is_cut_to_fit_its_room_down_to_the_count_alone`),
+  moqui-core `chat_bridge.rs` (`DeliveryRequest.poll`, `PollSummary`), `health.rs` (the per-radio series, `series` and
+  its cap; `mesh::health::tests`), `ChatServices.get#RoomBridges` (`meshChannel`; `mesh::tests::labels`), moqui-client
+  `mesh/position.rs` (`own_position`, `due`; `mesh::position::tests`) and `device_position` (the phone's fixes,
+  moqui-mobile `native.rs` `report_location`).
 - An app's radio (CM9): `line.rs` (`Line::AppPost`), `inbound.rs` (`app_post`), `Mesh.js` (`clientMesh`,
   `fileDirect`; `postLine`'s `clientRef`), `ChatServices.send#Message` (the `mesh.` duplicate, `meshOrigin`),
   `ChatEntities.xml` (`MeshDirectFiled`, `ChatAddress.allowPeer`), `store#AddressPeer` (Settings › Chat › Mesh),
@@ -448,7 +569,16 @@ in forms a person does not type.
   `cargo test -p moqui-core --lib chat_bridge::tests::an_adapters_retry`, and `./moq test basic-comms --spec
   BasicCommsMesh` (link and unlink through the services, another user refused and an administrator allowed, a follow
   stopped by its own user only, a public TCP host refused, admin turned on only with a strong sign-in, the trusted
-  mark never one's own), with the
+  mark never one's own, a radio running Meshtastic saved with its bridge and port and saying it needs mr-gpl-helper);
+  a radio running Meshtastic: `cargo test -p moqui-mesh --lib helper::network` (the hello, the key only from PKC, each
+  delivery outcome, a version or network refused, not installed, restarted after it ends, a link that comes up later,
+  a hung helper killed and started again, one not reading its input holding up no caller nor close, the nodes and the
+  sends awaited bounded, a key on two nodes refused until a PKC message, the process group killed, the environment
+  cut),
+  `cargo test -p moqui-channels mesh::tests::meshtastic` (linking by a PKC code, a line without PKC from the same node
+  posting as no one, a channel's line as its node unverified, a channel not on the radio left out, each delivery
+  outcome, not installed on one radio while another goes on, restarted, another version refused, the airtime by the
+  radio's share) and `mesh::drivers::meshtastic` (the arguments, presets, regions, channels and final reasons), with the
   Mesh sections' renders in `BasicComms` (Settings › Chat) and `BasicCommsBridges` (System › Chat Bridges).
 - **Not checked live:** no radio. Open for one: the stock MeshCore app and a handheld against the node with the
   server's internet off (link, post to a room, get a room's message), real timeouts and hop counts, the channel name

@@ -59,6 +59,8 @@ struct Sent {
     target: Option<String>,
     thread: Option<String>,
     rich: Option<serde_json::Value>,
+    /// A poll's question and option count (CM16).
+    poll: Option<super::PollSummary>,
     /// The sender as the request names them (`Ana (XMPP)`).
     label: Option<String>,
     /// The origin mark it carried.
@@ -193,6 +195,7 @@ impl ChatBridgeAdapter for TestAdapter {
                     target: request.target_remote_id.clone(),
                     thread: request.external_thread_id.clone(),
                     rich: request.rich.clone(),
+                    poll: request.poll.clone(),
                     label: request.sender_label(0),
                     mark: request.relay_mark.clone(),
                 });
@@ -1392,6 +1395,36 @@ fn a_rich_message_goes_to_the_adapter_with_its_fallback_as_its_text() {
 }
 
 #[test]
+fn a_poll_goes_to_the_adapter_with_its_question_and_the_count_of_its_options() {
+    let bed = bed("poll", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let options = Value::List(["Pizza", "Sushi", "Salad"].iter().map(|option| text(option)).collect());
+    ok(
+        "org.moqui.chat.ChatServices.create#Poll",
+        &[
+            ("chatRoomId", text(&bed.room)),
+            ("question", text("Lunch?")),
+            ("optionList", options),
+        ],
+    );
+    bed.round(0);
+    let sent = bed.b.sent();
+    let last = sent.last().expect("sent to the bridge");
+    assert_eq!(
+        last.poll,
+        Some(super::PollSummary {
+            question: "Lunch?".to_string(),
+            options: 3
+        })
+    );
+    // a plain message is no poll
+    bed.send("<p>plain</p>");
+    bed.round(0);
+    assert!(bed.b.sent().last().unwrap().poll.is_none());
+}
+
+#[test]
 fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing_skips_none() {
     let bed = bed("typing", true);
     let _entered = bed.ctx.enter();
@@ -1458,6 +1491,7 @@ fn a_refused_file_goes_as_the_messages_words() {
         rich: None,
         location: None,
         text_form: Some("Sticker 👍".to_string()),
+        poll: None,
         attempt: 1,
     };
     let refused = |reason: &str| super::DeliveryOutcome::Failed {
@@ -1475,6 +1509,7 @@ fn a_refused_file_goes_as_the_messages_words() {
     );
     let silent = super::DeliveryRequest {
         text_form: None,
+        poll: None,
         ..request.clone()
     };
     assert!(

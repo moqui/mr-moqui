@@ -14,9 +14,10 @@
 
 //! Positions on the mesh (plans/Chat-Mesh.md §4.11, CM8; docs/interfaces/Chat-Mesh.md#positions).
 //!
-//! - **In.** A MeshCore advert can carry its radio's position. An advert from a registered address (a person's own
-//!   radio, linked to their user) is passed to `LocationServices.report#MeshPosition` as that user ([`advert`]): only a
-//!   share of theirs that takes the mesh's positions (`LocationShare.takeMeshLocation`, the owner's choice) files it,
+//! - **In.** An advert can carry its radio's position (MeshCore's, read by the driver by the node's key). An advert
+//!   from a registered address (a person's own radio, linked to their user) is passed to
+//!   `LocationServices.report#MeshPosition` as that user ([`advert`]): only a share of theirs that takes the mesh's
+//!   positions (`LocationShare.takeMeshLocation`, the owner's choice) files it,
 //!   under the share's own rules, marked as from the mesh with the advert's time. Only over a trusted link
 //!   ([`super::radio::link_trusted`], as a verified sender's command): on an untrusted network anyone could take the radio
 //!   over and inject a position for any registered address. Nothing is logged of a position.
@@ -31,19 +32,18 @@
 use moqui_core::entity::{Condition, EntityFacade};
 use moqui_core::service::chat_bridge::DeliveryRequest;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_mesh::meshcore::{Command, Event, PublicKey, Reply};
 use moqui_mesh::NodeKey;
 use serde_json::json;
 
 use super::radio::Session;
 
 const ADDRESS: &str = "moqui.chat.ChatAddress";
-const NETWORK: &str = "MnMeshCore";
 
-/// The keys (hex) of every registered mesh address now; none when they cannot be read.
-pub fn linked_keys(facade: &EntityFacade) -> std::collections::HashSet<String> {
+/// The keys (hex) of every registered address of the network `network` (a `ChatAddress.networkEnumId`) now; none when
+/// they cannot be read.
+pub fn linked_keys(facade: &EntityFacade, network: &str) -> std::collections::HashSet<String> {
     let rows = facade.find(ADDRESS).and_then(|find| {
-        find.eq("networkEnumId", Value::string(NETWORK))
+        find.eq("networkEnumId", Value::string(network))
             .condition(Condition::is_null("thruDate"))
             .select_field("externalKey")
             .disable_authz()
@@ -63,10 +63,10 @@ pub fn linked_keys(facade: &EntityFacade) -> std::collections::HashSet<String> {
     }
 }
 
-/// The user a key is a registered address of, if it is one now.
-pub fn address_user(facade: &EntityFacade, key: &NodeKey) -> Option<String> {
+/// The user a key of the network `network` is a registered address of, if it is one now.
+pub fn address_user(facade: &EntityFacade, network: &str, key: &NodeKey) -> Option<String> {
     let row = facade.find(ADDRESS).and_then(|find| {
-        find.eq("networkEnumId", Value::string(NETWORK))
+        find.eq("networkEnumId", Value::string(network))
             .eq("externalKey", Value::string(key.to_hex()))
             .condition(Condition::is_null("thruDate"))
             .disable_authz()
@@ -92,28 +92,19 @@ pub fn advert(session: &Session, facade: &EntityFacade, key: &NodeKey) {
     if !super::radio::link_trusted(facade, &session.row.chat_bridge_id) {
         return;
     }
-    let Some(user) = address_user(facade, key) else {
+    if !session.radio.traits().positions {
+        return;
+    }
+    let Some(user) = address_user(facade, session.radio.driver.network_enum(), key) else {
         return;
     };
-    let Ok(public) = <[u8; 32]>::try_from(key.0.as_slice()) else {
+    let Some(heard) = session.radio.core.heard_position(key) else {
         return;
     };
-    let contact = match session.radio.core.request(Command::GetContactByKey(PublicKey(public))) {
-        Ok(Reply::Frame(Event::Contact(contact))) => contact,
-        Ok(_) => return,
-        Err(error) => {
-            tracing::debug!("Mesh: an address's advert was not read: {error}");
-            return;
-        }
-    };
-    let Some((latitude, longitude)) = contact.position() else {
-        return;
-    };
-    let observed = (contact.last_advert != 0).then(|| i64::from(contact.last_advert) * 1000);
     let parameters = crate::groupme::parameters(&json!({
-        "latitude": format!("{latitude:.6}"),
-        "longitude": format!("{longitude:.6}"),
-        "observedMillis": observed,
+        "latitude": format!("{:.6}", heard.latitude),
+        "longitude": format!("{:.6}", heard.longitude),
+        "observedMillis": heard.observed_ms,
     }));
     let filed = moqui_core::user::as_user(&user, || {
         crate::call("org.moqui.maps.LocationServices.report#MeshPosition", parameters)
@@ -132,9 +123,9 @@ pub fn advert(session: &Session, facade: &EntityFacade, key: &NodeKey) {
 }
 
 /// Whether a place in `request` goes out with its coordinates: only when its sender is a local user who turned on
-/// sending their position on the mesh (an address of theirs with `sendPosition` Y). None of another network's person,
-/// whom no switch of theirs covers here.
-pub fn coordinates_allowed(request: &DeliveryRequest) -> bool {
+/// sending their position on the mesh (an address of theirs on the radio's network `network` with `sendPosition` Y).
+/// None of another network's person, whom no switch of theirs covers here.
+pub fn coordinates_allowed(request: &DeliveryRequest, network: &str) -> bool {
     if request.location.is_none() {
         return false;
     }
@@ -146,7 +137,7 @@ pub fn coordinates_allowed(request: &DeliveryRequest) -> bool {
     };
     let count = facade.find(ADDRESS).and_then(|find| {
         find.eq("userId", Value::string(user))
-            .eq("networkEnumId", Value::string(NETWORK))
+            .eq("networkEnumId", Value::string(network))
             .eq("sendPosition", Value::string("Y"))
             .condition(Condition::is_null("thruDate"))
             .disable_authz()

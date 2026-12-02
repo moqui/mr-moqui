@@ -41,7 +41,7 @@ pub(crate) enum Target {
     Upload,
     /// A JID of another server while federation is on: its bare JID and resource.
     Remote(String, Option<String>),
-    /// A phone number's JID on this server (a localpart beginning with +, plans/JMP-Chat.md D-J3), never a user's.
+    /// A phone number's JID on this server (a localpart beginning with +, plans/archive/JMP-Chat.md D-J3), never a user's.
     Number,
     /// A JID this server does not serve (another server while federation is off) or that does not exist.
     Unknown,

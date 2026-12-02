@@ -826,6 +826,7 @@ fn send_bridge_direct(
         rich: None,
         location: None,
         text_form: None,
+        poll: None,
         attempt: 1,
     };
     match std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(&info, &request))) {

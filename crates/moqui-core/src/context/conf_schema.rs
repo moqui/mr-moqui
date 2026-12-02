@@ -392,7 +392,7 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-port", LISTENERS),
             ("xmpp-tls-port", LISTENERS),
             ("xmpp-host", LISTENERS),
-            // the paired nodes' XMPP federation (plans/JMP-Chat.md J4)
+            // the paired nodes' XMPP federation (plans/archive/JMP-Chat.md J4)
             ("xmpp-s2s-port", LISTENERS),
             ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
@@ -494,7 +494,7 @@ pub static CATALOG: &[Unit] = &[
     single("database-backup", Class::Live),
     // the SIP engine's settings, each taken by its user agent at its start, so the listener registry starts the engine
     // again for a change of any (plans/archive/Runtime-Config.md RC8); a local node's caps on its edge node's blocks and alerts
-    // are read by the voice services at each report
+    // are read by the voice services at each report; the STUN server is read at each Jingle call's start
     single("sip-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -507,6 +507,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("stun-server", Class::Live),
         ])
         .children(&[
             single("limits", LISTENER).attrs(&[
@@ -527,7 +528,7 @@ pub static CATALOG: &[Unit] = &[
     // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
     // next session (plans/archive/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
     // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9); the s2s settings are
-    // what a node is started for, so a change of one starts it again (plans/JMP-Chat.md §4.2)
+    // what a node is started for, so a change of one starts it again (plans/archive/JMP-Chat.md §4.2)
     single("xmpp-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),

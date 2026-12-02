@@ -391,3 +391,46 @@ fn a_listener_opened_later_is_registered_and_advertised_only_when_an_address_cha
     assert_eq!(address(&factory), None);
     *lock(&factory.extension(|_| SipSlot::default()).0) = None;
 }
+
+/// A bridge's session for the Jingle way's test.
+struct Session;
+
+impl moqui_core::comms::BridgeLink for Session {
+    fn bound(&self) -> String {
+        "ann@example.org/moqui-1".to_string()
+    }
+
+    fn send(&self, _stanza_xml: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_jingle_legs_way_is_the_federation_or_its_bridges_session() {
+    use super::jingle::Via;
+    use moqui_core::comms::JingleFrom;
+    let federation = Via::of(&JingleFrom::Federation {
+        domain: "cheogram.com".to_string(),
+    });
+    assert_eq!(federation, Via::Federation);
+    assert_eq!(
+        federation.ours("+15550100003@moqui.local").as_deref(),
+        Some("+15550100003@moqui.local/moqui")
+    );
+    let bridge = Via::of(&JingleFrom::Bridge {
+        bridge_id: "SIP_VIA_TEST".to_string(),
+        number: "+15550100003".to_string(),
+        domain: "cheogram.com".to_string(),
+    });
+    assert_eq!(bridge, Via::Bridge("SIP_VIA_TEST".to_string()));
+    // our JID on a bridge is its session's, while it is signed in
+    assert_eq!(bridge.ours("ann@example.org"), None);
+    let link: std::sync::Arc<dyn moqui_core::comms::BridgeLink> = std::sync::Arc::new(Session);
+    moqui_core::comms::install_bridge_link("SIP_VIA_TEST", std::sync::Arc::clone(&link));
+    assert_eq!(
+        bridge.ours("ann@example.org").as_deref(),
+        Some("ann@example.org/moqui-1")
+    );
+    moqui_core::comms::remove_bridge_link("SIP_VIA_TEST", &link);
+    assert_eq!(bridge.ours("ann@example.org"), None);
+}

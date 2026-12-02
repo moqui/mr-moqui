@@ -611,6 +611,51 @@ impl Routes {
         }
     }
 
+    /// The server `base`'s local addresses as its radio said them over the mesh (`Here: ...`, the `where` answer, sent
+    /// unasked when they change: plans/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its accounts that
+    /// have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The pin is checked
+    /// on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the public name and
+    /// takes nothing. True when an account took them.
+    pub fn heard_by_mesh(&self, base: &str, addresses: &[String]) -> bool {
+        let Some(accounts) = self.accounts.as_ref() else {
+            return false;
+        };
+        let addresses: Vec<String> = addresses
+            .iter()
+            .map(|address| address.trim().to_string())
+            .filter(|address| !address.is_empty())
+            .take(LISTED)
+            .collect();
+        if addresses.is_empty() {
+            return false;
+        }
+        let mut accounts = lock(accounts);
+        let mut taken = false;
+        let mut changed = false;
+        for account in accounts.on_server(base) {
+            if !account.pins.iter().any(|pin| parse_hex(pin).is_some()) {
+                continue;
+            }
+            taken = true;
+            if account.server_local != addresses {
+                account.server_local.clone_from(&addresses);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(err) = accounts.save() {
+                tracing::warn!("The local addresses of {base} heard by mesh were not kept: {err}");
+            }
+        }
+        drop(accounts);
+        if taken {
+            if let Some(state) = lock(&self.state).get_mut(base) {
+                state.failed = None;
+            }
+        }
+        taken
+    }
+
     /// The HTTP client of a local address whose key is one of `pins`, with `timeout` for a whole request: made once.
     ///
     /// # Errors

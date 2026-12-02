@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The server's clock and its radios (plans/Chat-Mesh.md §4.2, CM15; docs/interfaces/Chat-Mesh.md#radios): a node with
+    no internet has no NTP, and a radio's clock set from it never goes back, so a radio's clock is set only from a clock
+    that is synchronized (or whose state the platform cannot read), unless an administrator sets it anyway. The bodies are
+    Rust, crates/moqui-core/src/service/clock_sync.rs, which reads the time service's state through the host (Linux:
+    systemd-timesyncd's mark, else timedatectl's NTPSynchronized).
+    Each checks its caller itself (data/ChatBridgeSetupData.xml MeshClockChecks). No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="ClockState" type="rust" location="moqui_core::service::clock_sync::get_clock_state">
+        <description>For a bridge administrator (ChatBridgeAdmin) or a holder of ADMIN_CONNECTION_VIEW: clockState
+            (synced, unsynced or unknown), unsure (true only when unsynced) and clockText, for System › Chat Bridges' Mesh section; nothing for anyone else.</description>
+        <out-parameters>
+            <parameter name="clockState"/>
+            <parameter name="unsure" type="Boolean"/>
+            <parameter name="clockText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="check" noun="ClockReadiness" type="rust" location="moqui_core::service::clock_sync::check_clock_readiness">
+        <description>The readiness provider chat.meshClock, answering the readiness contract's checks and changing nothing:
+            warning CLOCK_UNSURE while a mesh radio of a bridge not disabled is attached and this server's clock is not
+            synchronized (naming the radios set anyway), else ready with what is known of the clock, or that no radio is
+            attached. Refuses (PERMISSION_DENIED) a caller with neither ChatBridgeAdmin nor ADMIN_CONNECTION_VIEW.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+    </service>
+
+    <service verb="store" noun="RadioClock" type="rust" location="moqui_core::service::clock_sync::store_radio_clock">
+        <description>A bridge administrator's "set the radio's clock anyway" for radio meshRadioId: clockAnyway Y sets its
+            clock from this server's at its next connect, and within a minute while connected, even while the server's
+            clock is not synchronized (a radio's clock never goes back); N (the default) sets it only from a sure clock.
+            The change is kept in the field's audit log, with who made it.</description>
+        <in-parameters>
+            <parameter name="meshRadioId" required="true"/>
+            <parameter name="clockAnyway" required="true"/>
+        </in-parameters>
+    </service>
+</services>

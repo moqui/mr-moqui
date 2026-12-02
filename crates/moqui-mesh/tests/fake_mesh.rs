@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use moqui_mesh::fake::{FakeMesh, FakeRadio, FakeRadioConfig};
 use moqui_mesh::link::TcpConnector;
 use moqui_mesh::meshcore::{hashtag_secret, Command, ConnectOptions, Connection, Contact, MeshCore, PrefixMatch};
-use moqui_mesh::{MeshError, MeshEvent, MeshNetwork, NodeKey};
+use moqui_mesh::{ChannelRef, MeshError, MeshEvent, MeshNetwork, NodeKey, SenderMatch};
 
 const WAIT: Duration = Duration::from_secs(2);
 
@@ -90,6 +90,7 @@ fn a_direct_message_is_acknowledged_and_learns_a_route() {
     let received = wait_for(&b, |e| matches!(e, MeshEvent::Direct { .. }));
     let MeshEvent::Direct {
         from,
+        sender_key,
         sent_at,
         text,
         hops,
@@ -99,6 +100,8 @@ fn a_direct_message_is_acknowledged_and_learns_a_route() {
         unreachable!()
     };
     assert_eq!(from, NodeKey(alpha.public_key().prefix().to_vec()));
+    // MeshCore's radios authenticate the sender and name it by prefix: resolved among the contacts, never carried
+    assert_eq!(sender_key, None);
     assert_eq!(
         (sent_at, text.as_str(), hops, snr),
         (1_764_590_000, "hello bravo", Some(0), Some(8.0))
@@ -168,13 +171,23 @@ fn channel_messages_and_datagrams() {
 
     a.send_channel(0, "hi all", 5).unwrap();
     let event = wait_for(&b, |e| matches!(e, MeshEvent::Channel { .. }));
-    assert!(matches!(event, MeshEvent::Channel { channel: 0, sent_at: 5, ref text, .. } if text == "Alpha: hi all"));
+    assert!(
+        matches!(event, MeshEvent::Channel { channel: ChannelRef::Slot(0), sent_at: 5, ref text, .. } if text == "Alpha: hi all")
+    );
 
     // The same hashtag channel in different slots.
     a.set_channel(1, "#ops", hashtag_secret("#ops")).unwrap();
     b.set_channel(3, "#ops", hashtag_secret("#ops")).unwrap();
     a.send_channel(1, "gate open", 6).unwrap();
-    let event = wait_for(&b, |e| matches!(e, MeshEvent::Channel { channel: 3, .. }));
+    let event = wait_for(&b, |e| {
+        matches!(
+            e,
+            MeshEvent::Channel {
+                channel: ChannelRef::Slot(3),
+                ..
+            }
+        )
+    });
     assert!(matches!(event, MeshEvent::Channel { ref text, .. } if text == "Alpha: gate open"));
 
     a.send_data(1, 0xff01, &[1, 2, 3]).unwrap();
@@ -182,8 +195,8 @@ fn channel_messages_and_datagrams() {
     assert_eq!(
         event,
         MeshEvent::Data {
-            channel: 3,
-            data_type: 0xff01,
+            channel: ChannelRef::Slot(3),
+            app: 0xff01,
             payload: vec![1, 2, 3],
             hops: Some(0),
             snr: Some(8.0)
@@ -606,4 +619,36 @@ fn a_kept_contact_is_a_favourite_and_its_messages_are_read() {
         unreachable!()
     };
     assert_eq!(text, "after");
+}
+
+#[test]
+fn a_sender_resolves_only_by_a_six_byte_prefix() {
+    let (_mesh, alpha, bravo) = pair();
+    let b = connect(&bravo, true);
+    let alpha_key = NodeKey(alpha.public_key().0.to_vec());
+    let prefix = NodeKey(alpha.public_key().prefix().to_vec());
+    assert_eq!(
+        b.resolve_sender(&prefix),
+        Ok(SenderMatch::One {
+            key: alpha_key.clone(),
+            name: "Alpha".into()
+        })
+    );
+    // neither a shorter name nor the whole key is the prefix MeshCore names a sender by
+    assert_eq!(
+        b.resolve_sender(&NodeKey(prefix.0[..4].to_vec())),
+        Ok(SenderMatch::None)
+    );
+    assert_eq!(b.resolve_sender(&alpha_key), Ok(SenderMatch::None));
+}
+
+#[test]
+fn a_key_of_the_wrong_length_is_refused_before_the_radio() {
+    let (_mesh, alpha, _bravo) = pair();
+    let a = connect(&alpha, true);
+    let network: &dyn MeshNetwork = &a;
+    assert_eq!(
+        network.import_private_key(moqui_mesh::PrivateKey::from_slice(&[7; 32])),
+        Err(MeshError::InvalidKey)
+    );
 }

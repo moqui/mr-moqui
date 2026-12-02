@@ -4,10 +4,10 @@
 // org.moqui.chat.ChatPeopleServices, and mailPeople for find#DirectChatMail.
 //
 // A person is one user's grouping of the addresses they reach someone by: user:userId (a user of this server), tel:+E.164
-// (an outside number: its SMS and RCS rooms), email:address and ext:chatExternalUserId (a person on a bridge's network,
-// GroupMe). The people of a user are made, each time, from:
+// (an outside number: its SMS and RCS rooms), email:address, ext:chatExternalUserId (a person on a bridge's network,
+// GroupMe) and xmpp:bare JID (a person on another XMPP server). The people of a user are made, each time, from:
 // 1. the user's rooms: a direct room of two (user:), a pair room of one outside number (tel:), a GroupMe direct
-//    conversation (ext:);
+//    conversation (ext:), a conversation with a JID through XMPP federation (xmpp:, plans/Chat-Mesh.md §4.13, CM14);
 // 2. the user's own rows (ChatPerson, ChatPersonAddress), which win: an address with a row is in that row's person;
 // 3. the contacts hook (find#ContactPeople, the app's contacts the user can see), asked only about the addresses of the
 //    user's rooms that have no row, which joins those it knows into one person and brings their other addresses. Its
@@ -24,7 +24,16 @@
 //   them still shows, with no new direct chat and no nudge;
 // - an address typed into a merge is matched only against what the viewer is shown, and joins a user of this server only
 //   when it is already shown to the viewer, so typing cannot probe what the hook knows;
-// - no other user's rows are read; nothing here reaches the person.
+// - no other user's people rows are read, nor their presence or devices: of another user only their account, whether
+//   they are refused to the viewer, and, for a user the viewer shares a direct room with, their active registered radios
+//   (ChatAddress) and those radios' follows of that room (MeshFollow); nothing here reaches the person;
+// - a JID is an address only through the viewer's own conversation with it, and joins another address only by the
+//   viewer's own merge: never by its name, its local part or its server (no automatic merge of different people);
+// - a user's radios (ChatAddress, plans/Chat-Mesh.md §4.13, CM14) show only to a viewer they share a direct room with,
+//   and only a radio that follows that room (their own choice) or whose user lets the people of their direct rooms write
+//   to it radio to radio (allowPeer): a radio that does neither is not told of at all. Its name and fingerprint only with
+//   allowPeer, as the client config gives those people the keys. A key is never shown here; a user's own radios are
+//   theirs in Settings, Chat, Mesh. A user the viewer blocked, or who blocked the viewer or is refused them, has none.
 //
 // Failure tolerance: the hook failing or skipped (the hour's asks used) leaves the people of the rooms and rows; a change
 // that needs the hook's grouping (merge, rename) is then refused, so no partial rows are written. A room whose mapping
@@ -44,6 +53,10 @@ const NUMBER = 'moqui.call.PhoneNumber'
 const OPT_OUT = 'moqui.call.SmsOptOut'
 const CALLER_LIST = 'moqui.call.CallerList'
 const CALLER_ENTRY = 'moqui.call.CallerListEntry'
+const ROOM = 'moqui.chat.ChatRoom'
+const CHAT_ADDRESS = 'moqui.chat.ChatAddress'
+const FOLLOW = 'moqui.chat.MeshFollow'
+const RADIO = 'moqui.chat.MeshRadio'
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
 const SMS = 'component://framework/service/org/moqui/call/Sms.js'
 
@@ -54,7 +67,13 @@ const MAX_ROOMS = 200
 const HOOK_PER_HOUR = 60
 /** The most new texts a person's number offers (one a number of the user's). */
 const MAX_TEXT_WAYS = 3
-const NETWORKS = { CbtSms: 'sms', CbtRcs: 'rcs', CbtGroupMe: 'groupme' }
+const NETWORKS = { CbtSms: 'sms', CbtRcs: 'rcs', CbtGroupMe: 'groupme', CbtXmpp: 'xmpp' }
+/** The mesh networks of a registered radio (ChatAddress.networkEnumId), by the name an app reads. */
+const MESH_NETWORKS = { MnMeshCore: 'meshcore', MnMeshtastic: 'meshtastic' }
+/** The kinds of address the contacts hook may answer: anything else in its answer is left out. */
+const HOOK_KINDS = new Set(['user', 'tel', 'email'])
+/** A bare JID, as federation keeps it (lower case, no resource). */
+const JID = /^[^\s@\/,<>"]+@[^\s@\/,<>"]+$/
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
@@ -113,6 +132,7 @@ function normalKey(text) {
   }
   if (kind === 'user') return /^[A-Za-z0-9_.@-]{1,64}$/.test(rest) ? 'user:' + rest : null
   if (kind === 'ext') return /^[A-Za-z0-9_.:-]{1,64}$/.test(rest) ? 'ext:' + rest : null
+  if (kind === 'xmpp') { const jid = rest.toLowerCase(); return JID.test(jid) && jid.length <= 250 ? 'xmpp:' + jid : null }
   return null
 }
 
@@ -120,7 +140,7 @@ function normalKey(text) {
 
 /**
  * The rooms of me that are one person's, the MAX_ROOMS newest in sight (one query): each {chatRoomId, addressKey, network
- * (moqui, sms, rcs, groupme), encrypted, fromNumber, lastMessageDate, lastInboundDate, notConnected, chatBridgeId}. A
+ * (moqui, sms, rcs, groupme, xmpp), encrypted, fromNumber, lastMessageDate, lastInboundDate, notConnected, chatBridgeId}. A
  * fixed number of queries whatever the count of rooms: the rooms, the direct rooms' members, the mappings, their
  * bridges, the GroupMe people, the latest message from the other side.
  */
@@ -180,6 +200,11 @@ function roomsOf(me) {
       if (network === 'groupme') {
         const id = external.startsWith('dm:') ? externalOf[mapping.chatBridgeId + '/' + external.slice(3)] : null
         if (id) addressKey = 'ext:' + id
+      } else if (network === 'xmpp') {
+        // a conversation with a JID on another server: "<my bare JID>/<theirs>" (XmppFederation.js); a federated room's
+        // mapping is its own JID, with no '/', and is no one's
+        const [ours, theirs] = external.toLowerCase().split('/')
+        if (room.roomTypeEnumId === 'CrtExternal' && ours && ours.includes('@') && theirs && JID.test(theirs)) addressKey = 'xmpp:' + theirs
       } else if (room.roomTypeEnumId === 'CrtExternal') {
         const [ours, theirs] = external.split('/')
         if (ours && theirs && !theirs.includes(',') && /^\+[0-9]{5,15}$/.test(theirs)) { addressKey = 'tel:' + theirs; fromNumber = ours }
@@ -263,10 +288,11 @@ function groupPeople(me) {
   for (const row of find(PERSON).condition('ownerUserId', me).selectField('chatPersonId,displayName').list()) persons[row.chatPersonId] = row
   const ownerOf = new Map(rows.filter((row) => persons[row.chatPersonId]).map((row) => [row.addressKey, row.chatPersonId]))
   const roomAddresses = Array.from(new Set(rooms.map((room) => room.addressKey)))
-  const unowned = roomAddresses.filter((key) => !ownerOf.has(key) && kindOf(key) !== 'ext')
+  // the hook knows numbers, mail addresses and users: a bridge person and a JID are not asked
+  const unowned = roomAddresses.filter((key) => !ownerOf.has(key) && kindOf(key) !== 'ext' && kindOf(key) !== 'xmpp')
   const hook = contactsFor(me, unowned)
   const contacts = Array.from(hook.contactList || []).map((contact) => ({ name: contact.name || null, url: contact.url || null,
-    keys: Array.from(contact.addressList || []).map(String) }))
+    keys: Array.from(contact.addressList || []).map(String).filter((key) => HOOK_KINDS.has(kindOf(key))) }))
   // the users named anywhere, read and checked once
   const roomUsers = new Set(roomAddresses.filter((key) => kindOf(key) === 'user').map(valueOf))
   const allUsers = Array.from(new Set(roomAddresses.concat(Array.from(ownerOf.keys()), contacts.flatMap((contact) => contact.keys))
@@ -352,7 +378,10 @@ function addressOf(person, key, externalOf) {
   return { addressKey: key, kind, label: value }
 }
 
-/** The person's ways, in order, the best first and marked (plans/archive/Comms-Messaging.md §18.3 phase 22). */
+/**
+ * The person's ways, in order, the best first and marked (plans/archive/Comms-Messaging.md §18.3 phase 22; the mesh,
+ * plans/Chat-Mesh.md §4.13, CM14).
+ */
 function waysOf(person, context) {
   if (person.userId && context.blockedUsers.has(person.userId)) return { ways: [], best: null, blocked: true }
   const usable = (way) => !way.blocked && !way.reasonCode
@@ -393,18 +422,148 @@ function waysOf(person, context) {
     const compose = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox/Compose?to='
     for (const key of shown.filter((found) => kindOf(found) === 'email')) ways.push({ kind: 'mail', network: 'mail', address: valueOf(key), url: compose + encodeURIComponent(valueOf(key)) })
   }
+  // the mesh: a user's radio, through our direct room, always listed last
+  const mesh = meshWayOf(person, context.mesh)
+  if (mesh) ways.push(mesh)
   // the best: Moqui chat; else the network they last wrote on; else the SMS room with the latest message from either side,
-  // else a new text; else mail
+  // else a new text; else an RCS room or an XMPP conversation; else mail
   let best = ways.find((way) => way.network === 'moqui' && usable(way)) || null
   if (!best) {
     const wrote = ways.filter((way) => way.kind === 'room' && way.network !== 'moqui' && usable(way) && way.lastInboundDate)
       .sort((a, b) => b.lastInboundDate - a.lastInboundDate)[0]
     best = wrote || ways.find((way) => way.kind === 'room' && way.network === 'sms' && usable(way))
       || ways.find((way) => way.kind === 'text' && way.network === 'sms' && usable(way))
+      || ways.find((way) => way.kind === 'room' && (way.network === 'rcs' || way.network === 'xmpp') && usable(way))
       || ways.find((way) => way.kind === 'mail') || null
   }
+  // the mesh is the last choice while another way is up, and the best only when none is by what the viewer can see of the
+  // infrastructure (never presence or devices); a user of this server always has Moqui chat, so for them it is never the best
+  if (mesh && usable(mesh) && !ways.some(liveWay)) best = mesh
   if (best) { best.best = true; ways.splice(ways.indexOf(best), 1); ways.unshift(best) }
   return { ways, best: best ? ways[0] : null, blocked: false }
+}
+
+/**
+ * Whether a way is up, by what the viewer can already see (CM14): usable, which says a bridged room's or a new text's
+ * bridge or XMPP federation is connected; Moqui chat always, as this server is. Presence and push devices never decide it:
+ * a ranking that followed them would tell the viewer who is invisible, has no device or has been away an hour. Mail has
+ * no status of its own and is not counted, nor the mesh.
+ */
+function liveWay(way) {
+  return !way.blocked && !way.reasonCode && way.kind !== 'mesh' && way.kind !== 'mail'
+}
+
+/** A mesh follow's state now: null (usable), notFollowed, notConnected (its server radio), quiet (its holder's quiet time). */
+function followState(follow, radios, now) {
+  if (!follow) return 'notFollowed'
+  if (!radios.some((row) => row.chatBridgeId === follow.chatBridgeId)) return 'notConnected'
+  const quietUntil = toMillis(follow.quietUntil)
+  return quietUntil != null && quietUntil > now ? 'quiet' : null
+}
+const FOLLOW_RANK = { notFollowed: 3, notConnected: 2, quiet: 1 }
+
+/** A registered radio that may be told of to the people of its user's direct rooms: it follows the room, or allowPeer. */
+const listedRadio = (address, follow) => !!follow || address.allowPeer === 'Y'
+
+/**
+ * The person's mesh way, or null (plans/Chat-Mesh.md §4.13, CM14): a user of this server with a registered radio and a
+ * plain direct room of ours, reached through that room's follow on the mesh (MeshFollow: what is written there goes to
+ * their radio as "tag sender: text"). Listed only for a radio that follows the room or allows radio to radio (allowPeer);
+ * else there is no way, and nothing says they have a radio. Usable only where it follows the room, by their own choice
+ * (`to <name>` or `follow` from it): else notFollowed, and nothing here makes the follow, which would spend their airtime
+ * without their consent; a follow whose server radio is not connected is notConnected, one in its holder's quiet time
+ * quiet. The radio's name and fingerprint only with allowPeer; never its key.
+ */
+function meshWayOf(person, mesh) {
+  const info = person.userId ? mesh.byUser[person.userId] : null
+  if (!info || !info.room) return null
+  const ranked = info.addresses.filter((address) => listedRadio(address, info.follows[address.chatAddressId])).map((address) => {
+    const follow = info.follows[address.chatAddressId] || null
+    const way = { kind: 'mesh', network: 'mesh', meshNetwork: MESH_NETWORKS[address.networkEnumId] || null, chatRoomId: info.room.chatRoomId,
+      encrypted: false, followed: !!follow }
+    if (address.allowPeer === 'Y') Object.assign(way, { radioName: address.addressName || null, fingerprint: address.fingerprint || null })
+    const state = followState(follow, mesh.radios, mesh.now)
+    if (state) way.reasonCode = state
+    return { way, rank: FOLLOW_RANK[state] || 0, heard: toMillis(address.lastHeardDate) || 0 }
+  })
+  ranked.sort((a, b) => a.rank - b.rank || b.heard - a.heard)
+  return ranked.length ? ranked[0].way : null
+}
+
+/**
+ * The server's radios that are connected now: a MeshRadio its node wrote connected, of a bridge that is not disabled
+ * (a disabled bridge's worker stops and may leave the last status). Each {chatBridgeId, networkEnumId}.
+ */
+function connectedRadios() {
+  const radios = Array.from(find(RADIO).condition('statusId', 'MrsConnected').selectField('chatBridgeId,networkEnumId').list())
+  if (!radios.length) return []
+  const disabled = new Set(Array.from(find(BRIDGE).condition('chatBridgeId', 'in', radios.map((row) => row.chatBridgeId)).condition('statusId', 'CbsDisabled')
+    .selectField('chatBridgeId').list()).map((row) => row.chatBridgeId))
+  return radios.filter((row) => !disabled.has(row.chatBridgeId)).map((row) => ({ chatBridgeId: row.chatBridgeId, networkEnumId: row.networkEnumId || 'MnMeshCore' }))
+}
+
+/**
+ * The mesh of me's people (CM14), read once for all of them: for each reachable user person, their active registered
+ * radios (ChatAddress), whether we share a direct room of two (both in it, not archived) and the latest plain one, which
+ * carries the way; the follows of that room by their radios; and which of the server's radios are connected (MeshRadio).
+ * {byUser: userId to {addresses, room, follows}, radios, now}. A failure is logged and leaves no mesh.
+ */
+function meshContext(me, people) {
+  const none = { byUser: {}, radios: [], now: 0 }
+  const users = Array.from(new Set(people.filter((person) => person.userId && person.reachable && person.rooms.some((room) => room.network === 'moqui'))
+    .map((person) => person.userId)))
+  if (!users.length) return none
+  try {
+    const addressesOf = {}
+    for (const chunk of chunks(users, 500)) {
+      for (const row of find(CHAT_ADDRESS).condition('userId', 'in', chunk).condition('networkEnumId', 'in', Object.keys(MESH_NETWORKS)).condition('thruDate', null)
+        .selectField('chatAddressId,userId,networkEnumId,addressName,fingerprint,chatBridgeId,allowPeer,lastHeardDate').list()) {
+        (addressesOf[row.userId] = addressesOf[row.userId] || []).push(row)
+      }
+    }
+    const withRadio = people.filter((person) => users.includes(person.userId) && addressesOf[person.userId])
+    if (!withRadio.length) return none
+    // the direct rooms with them, as they are now: both still in it, not archived
+    const roomIds = Array.from(new Set(withRadio.flatMap((person) => person.rooms.filter((room) => room.network === 'moqui').map((room) => room.chatRoomId))))
+    const open = new Set(Array.from(find(ROOM).condition('chatRoomId', 'in', roomIds).condition('archivedDate', null).selectField('chatRoomId').list())
+      .map((row) => row.chatRoomId))
+    const membersOf = {}
+    for (const row of find(MEMBER).condition('chatRoomId', 'in', roomIds).condition('leftDate', null).selectField('chatRoomId,userId').list()) {
+      if (row.userId) (membersOf[row.chatRoomId] = membersOf[row.chatRoomId] || new Set()).add(row.userId)
+    }
+    const ours = (room, userId) => {
+      const members = membersOf[room.chatRoomId]
+      return open.has(room.chatRoomId) && !!members && members.size === 2 && members.has(me) && members.has(userId)
+    }
+    const byUser = {}
+    for (const person of withRadio) {
+      const shared = person.rooms.filter((room) => room.network === 'moqui' && ours(room, person.userId))
+      if (!shared.length) continue
+      const plain = shared.filter((room) => !room.encrypted).sort((a, b) => (b.lastMessageDate || 0) - (a.lastMessageDate || 0))[0] || null
+      byUser[person.userId] = { addresses: addressesOf[person.userId], room: plain, follows: {} }
+    }
+    const reached = Object.keys(byUser).filter((userId) => byUser[userId].room)
+    if (!reached.length) return Object.assign(none, { byUser })
+    const infoOf = {}
+    for (const userId of reached) for (const row of byUser[userId].addresses) infoOf[row.chatAddressId] = byUser[userId]
+    for (const row of find(FOLLOW).condition('chatAddressId', 'in', Object.keys(infoOf)).condition('thruDate', null)
+      .condition('chatRoomId', 'in', reached.map((userId) => byUser[userId].room.chatRoomId)).selectField('chatAddressId,chatRoomId,chatBridgeId,quietUntil').list()) {
+      const info = infoOf[row.chatAddressId]
+      if (info && info.room.chatRoomId === row.chatRoomId) info.follows[row.chatAddressId] = row
+    }
+    return { byUser, radios: connectedRadios(), now: toMillis(ec.user.nowTimestamp) }
+  } catch (err) {
+    ec.logger.error(`The mesh of the people of ${me} was not read, it is left out: ${message(err)}`)
+    return none
+  }
+}
+
+/** The radios a person shows (CM14): with allowPeer and a direct room we share, each {network, name, fingerprint}. */
+function radiosOf(person, mesh) {
+  const info = person.userId ? mesh.byUser[person.userId] : null
+  if (!info) return []
+  return info.addresses.filter((row) => row.allowPeer === 'Y')
+    .map((row) => ({ network: MESH_NETWORKS[row.networkEnumId] || null, name: row.addressName || null, fingerprint: row.fingerprint || null }))
 }
 
 /**
@@ -448,7 +607,8 @@ function wayContext(me, people) {
   }
   const blockedNumber = (number) => entries.some((entry) => (entry.endsWith('*') ? number.startsWith(entry.slice(0, -1)) : entry === number))
   const optedOut = (ours, theirs) => optOuts.has(ours + '/' + theirs)
-  return { blockedUsers, blockedNumber, optedOut, textNumbers }
+  const mesh = meshContext(me, people.filter((person) => !(person.userId && blockedUsers.has(person.userId))))
+  return { blockedUsers, blockedNumber, optedOut, textNumbers, mesh }
 }
 
 /** The bridge people (ext: keys) of these people: chatExternalUserId to {displayName, network}. */
@@ -481,6 +641,7 @@ function findPeople() {
       rooms: person.rooms.map((room) => ({ chatRoomId: room.chatRoomId, network: room.network, encrypted: room.encrypted, fromNumber: room.fromNumber,
         lastMessageDate: room.lastMessageDate, lastInboundDate: room.lastInboundDate, notConnected: room.notConnected })),
       ways: routes.ways, best: routes.best, blocked: routes.blocked,
+      meshReachable: routes.ways.some((way) => way.kind === 'mesh' && !way.reasonCode), radios: routes.blocked ? [] : radiosOf(person, context.mesh),
     }
   })
   return { personList, roomPersonMap: grouped.roomRows, hookFailed: grouped.hookFailed, contactsSkipped: grouped.contactsSkipped }
@@ -575,7 +736,7 @@ function keyRefusal(me, key, grouped) {
     if (!reachableOf(me, [userId], accountOf).has(userId)) return refuse('userNotFound', 'No such user')
     return null
   }
-  if (kind === 'ext' && !grouped.people.some((person) => person.roomAddresses.has(key))) return refuse('notYourRoom', 'That person is not in one of your conversations')
+  if ((kind === 'ext' || kind === 'xmpp') && !grouped.people.some((person) => person.roomAddresses.has(key))) return refuse('notYourRoom', 'That person is not in one of your conversations')
   return null
 }
 
@@ -689,7 +850,57 @@ function resetPerson(p) {
   return {}
 }
 
-const operations = { findPeople, mailPeople, mergePeople, separateAddress, renamePerson, resetPerson }
+// ---------- the mesh way ----------
+
+/** What open#MeshWay says of a mesh way that cannot be used now. */
+const MESH_REFUSALS = {
+  notFollowed: 'Their radio does not follow this chat. They can follow it from their radio: "to" and your name, or "follow" and the chat',
+  notConnected: 'The server radio that reaches theirs is not connected',
+  quiet: 'Their radio is quiet now; this chat goes to it when the quiet time ends',
+}
+
+/**
+ * open#MeshWay (plans/Chat-Mesh.md §4.13, CM14), at the moment a mesh way is chosen, by the rule find#ChatPeople lists it
+ * by: the signed-in user's plain direct room with one other user, reached on that user's radio only where a radio of
+ * theirs follows it (their own `to <name>` or `follow`), its server radio is connected and it is not in its quiet time.
+ * No follow is made for them: that would send this room to their radio and spend its airtime without their consent.
+ * Refused: notFound (not a plain direct room of two of mine), notOnMesh (no radio of theirs that follows it or allows
+ * radio to radio, or a user I may not reach: as for one with no radio), notFollowed (the message says how they can
+ * follow it), notConnected, quiet. Out chatRoomId, followed.
+ */
+function openMeshWay(p) {
+  const me = ec.user.userId
+  if (!me) return refuse('notSignedIn', 'Sign in to change your people')
+  const room = blank(p.chatRoomId) ? null : one(ROOM, { chatRoomId: String(p.chatRoomId) })
+  const members = room ? Array.from(find(MEMBER).condition('chatRoomId', room.chatRoomId).condition('leftDate', null).selectField('userId').list())
+    .map((row) => row.userId).filter((id) => id) : []
+  if (!room || room.roomTypeEnumId !== 'CrtDirect' || room.archivedDate || room.encrypted === 'Y' || members.length !== 2 || !members.includes(me)) {
+    return refuse('notFound', 'That chat does not go on the mesh')
+  }
+  const other = members.find((id) => id !== me)
+  const notOnMesh = () => refuse('notOnMesh', 'They cannot be reached on the mesh from this chat')
+  // one I blocked, one an app keeps from me or who blocked me: no way here either
+  if (one(BLOCK, { userId: me, blockedUserId: other })) return notOnMesh()
+  const account = one(ACCOUNT, { userId: other })
+  if (!reachableOf(me, [other], account ? { [other]: account } : {}).has(other)) return notOnMesh()
+  const addresses = Array.from(find(CHAT_ADDRESS).condition('userId', other).condition('networkEnumId', 'in', Object.keys(MESH_NETWORKS))
+    .condition('thruDate', null).selectField('chatAddressId,allowPeer').list())
+  const followOf = {}
+  if (addresses.length) {
+    for (const row of find(FOLLOW).condition('chatAddressId', 'in', addresses.map((address) => address.chatAddressId)).condition('chatRoomId', room.chatRoomId)
+      .condition('thruDate', null).selectField('chatAddressId,chatBridgeId,quietUntil').list()) followOf[row.chatAddressId] = row
+  }
+  const listed = addresses.filter((address) => listedRadio(address, followOf[address.chatAddressId]))
+  if (!listed.length) return notOnMesh()
+  const radios = connectedRadios()
+  const now = toMillis(ec.user.nowTimestamp)
+  const states = listed.map((address) => followState(followOf[address.chatAddressId] || null, radios, now))
+  if (states.includes(null)) return { chatRoomId: room.chatRoomId, followed: true }
+  const state = states.sort((a, b) => FOLLOW_RANK[a] - FOLLOW_RANK[b])[0]
+  return refuse(state, MESH_REFUSALS[state])
+}
+
+const operations = { findPeople, mailPeople, mergePeople, separateAddress, renamePerson, resetPerson, openMeshWay }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown chat people operation ' + op)

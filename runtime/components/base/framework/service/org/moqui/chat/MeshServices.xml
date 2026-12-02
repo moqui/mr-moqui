@@ -293,8 +293,10 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="find" noun="Addresses" allow-remote="false">
-        <description>Internal (the adapter): every registered mesh address, addressList [{externalKey, addressName}], which
-            each radio keeps as a favourite contact (a direct message from a key not in its contacts cannot be read).</description>
+        <description>Internal (the adapter): the registered addresses of bridge chatBridgeId's network (every mesh
+            network's when none), addressList [{externalKey, addressName}], which its radio keeps as favourite contacts
+            (a direct message from a key not in its contacts cannot be read).</description>
+        <in-parameters><parameter name="chatBridgeId"/></in-parameters>
         <out-parameters><parameter name="addressList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findAddresses', context))</script></actions>
     </service>
@@ -309,10 +311,15 @@ along with this software (see the LICENSE.md file). If not, see
             serial, a loopback TCP address, or a network an administrator trusts), and its airtime (CM4): the settings
             airtimeBudgetPct, airtimeWindowMinutes, queueCap (null for the defaults) and, as the node holding it last
             wrote them, airtimeUsedMs and airtimeAllowedMs in the window, airtimeLegalPct (the region's limit for its
-            channel), airtimeMeasured (the radio's own count, else estimated), airtimeDate, queueDepth, droppedCount, limitedDate}] and publicHostsAllowed
+            channel), airtimeMeasured (the radio's own count, else estimated), airtimeDate, queueDepth, droppedCount, limitedDate,
+            and its network (CM11b): networkEnumId, networkText, directTextMax, and for a radio driven through a helper
+            helperName (mr-gpl-helper), helperFound (true, false when not installed, null before it was looked for),
+            helperVersion, regionName, presetName, firmwareVersion, channelUtilPct and airUtilTxPct}], networkList (the
+            networks a radio may run: networkEnumId, name, port, helperName) and publicHostsAllowed
             (chat/mesh@tcp-public-hosts).</description>
         <out-parameters>
             <parameter name="radioList" type="List"/>
+            <parameter name="networkList" type="List"/>
             <parameter name="publicHostsAllowed" type="Boolean"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findRadios', context))</script></actions>
@@ -325,13 +332,16 @@ along with this software (see the LICENSE.md file). If not, see
             airtimeBudgetPct (above 0, never above the region's limit for the radio's channel: reasonCode overLegal),
             airtimeWindowMinutes (1 to 60) and queueCap (1 to 10000), each empty for its default (half the region's duty
             cycle and at most 1%, or 1% where none is known; 60 minutes; 50). Before the radio has reported its channel
-            a share is kept as given, with a warning that it is cut to the region's limit once it does. A new radio is a
-            bridge of type
-            CbtMeshCore (adapter meshcore) with its MeshRadio. A TCP host is a loopback or private address, or a name on
+            a share is kept as given, with a warning that it is cut to the region's limit once it does. A new radio runs
+            networkEnumId's network, MnMeshCore when none (reasonCode badNetwork for another), never changed after: a
+            bridge of type CbtMeshCore (adapter meshcore, TCP port 5000 by default) or CbtMeshtastic (adapter meshtastic,
+            port 4403, a radio running Meshtastic through mr-gpl-helper, which the operator installs: a warning says so)
+            with its MeshRadio. A TCP host is a loopback or private address, or a name on
             the local network (.local, .lan, .home.arpa, .internal, or one with no dot), unless chat/mesh@tcp-public-hosts
             is true (reasonCode publicHost): a TCP companion has no authentication. Out meshRadioId, chatBridgeId.</description>
         <in-parameters>
             <parameter name="meshRadioId"/>
+            <parameter name="networkEnumId"/>
             <parameter name="name"/>
             <parameter name="connectionKind"/>
             <parameter name="serialPath"/>

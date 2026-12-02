@@ -97,7 +97,7 @@
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
         connecting their own GroupMe. jmp-self-service false keeps users from connecting their own JMP number's texts
-        (Settings, Chat; plans/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
+        (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
         (sms-jmp-client, J6) one node signs in to at once.
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
@@ -116,7 +116,9 @@
         registered commands only) or admin (also the command line's commands and assist, inside an unlocked admin
         session of a registered address; logged at start); any other value is off, logged as an error.
         admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
-        number. -->
+        number. helper-command (plans/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
+        mr-gpl-helper (GPL-3.0, installed by the operator, not bundled; started as a process, never linked), by name on
+        the PATH or by its path. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -131,7 +133,8 @@
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
-        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"/>
+        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"
+                helper-command="mr-gpl-helper"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its
@@ -250,7 +253,7 @@
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
         target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
-        Federation (server to server, C3b; plans/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
+        Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
         connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
         SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
         (generated when unset, the same on every node of the domain); xmpp-server@s2s-require-valid-certs true takes only a
@@ -260,7 +263,7 @@
         are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
         xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
         domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
-        s2s setting starts the node again. Behind an edge node (plans/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
+        s2s setting starts the node again. Behind an edge node (plans/archive/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
         federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
         edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own
         certificates and these s2s settings; an all-in-one node's own s2s port takes its paired nodes' domains too. On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
@@ -284,7 +287,9 @@
         5061 by convention), an empty one leaving that transport off (on with both empty, it does not start and says so); sip-server@host and sip-server@tls-host the addresses they bind (loopback by default),
         sip-server@rtp-ports the UDP range of the phone legs' RTP (one port a leg) on sip-server@rtp-host (sip-server@host by default);
         sip-server@public-address the address in Contact headers and SDP when the bound one is not what trunks reach (required when
-        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default).
+        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
+        sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
+        server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -301,7 +306,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="">
+            public-address="" domain="" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
@@ -566,6 +571,15 @@
         <metric name="moqui.security.events" attributes="moqui.security.event"/>
         <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
+        <!-- A node's mesh radios (plans/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
+             rest as one "(other)": crates/moqui-channels/src/mesh/health.rs) -->
+        <metric name="moqui.mesh.radio.connected" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.battery_volts" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.last_frame_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.airtime_used_ratio" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_depth" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_oldest_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.unacknowledged" attributes="moqui.mesh.radio"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>
@@ -1653,7 +1667,7 @@
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->
         <queue-kind name="edgeEcho" service="org.moqui.edge.EdgeServices.receive#EdgeEcho"/>
-        <!-- XMPP federation through the edge node (plans/JMP-Chat.md J4): what other servers send the local node's domains,
+        <!-- XMPP federation through the edge node (plans/archive/JMP-Chat.md J4): what other servers send the local node's domains,
             from the edge node's streams (xmppIn, keyed by the local bare JID), and the local node's stanzas for them
             (xmppOut, keyed by the remote bare JID); the edge node takes only what names one of these JIDs: the users, the
             rooms open to other servers and the JMP numbers -->

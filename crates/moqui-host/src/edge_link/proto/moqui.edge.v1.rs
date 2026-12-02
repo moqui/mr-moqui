@@ -529,7 +529,7 @@ pub struct XmppOffer {
     #[prost(bool, tag = "5")]
     pub needs_node: bool,
     /// The edge node's XMPP federation port of its paired nodes' domains (edge@xmpp-s2s-port, or an all-in-one node's own
-    /// xmpp-server@s2s-port; plans/JMP-Chat.md J4); 0 while off.
+    /// xmpp-server@s2s-port; plans/archive/JMP-Chat.md J4); 0 while off.
     #[prost(uint32, tag = "6")]
     pub s2s_port: u32,
 }

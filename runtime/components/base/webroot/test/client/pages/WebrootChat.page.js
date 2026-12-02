@@ -1327,7 +1327,7 @@ const personState = () => ({
     roomPersonMap: { S1: "p:9", D1: "a:user:bob", S2: "a:user:bob", S3: "a:tel:+15550004" },
 });
 
-test("a person's ways: the server's order, the best first, each with its network and label; a blocked or opted-out way not usable", () => {
+test("a person's ways: the server's order, the best first, each with its network and label; a blocked or opted-out way not usable", async () => {
     const ways = chat.waysOf(personState().personList[0], "S1", null);
     assert.deepEqual(ways.map((way) => way.network + ":" + way.kind), ["sms:room", "sms:text", "rcs:room", "mail:mail"]);
     assert.ok(ways[0].best && ways[0].current, "the room open now");
@@ -1342,6 +1342,40 @@ test("a person's ways: the server's order, the best first, each with its network
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, true).lock, true);
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, null).lock, false);
     assert.equal(chat.wayLabel({ kind: "room", network: "groupme" }).lock, false);
+    // the mesh (plans/Chat-Mesh.md §4.13): the direct room, current there only once their radio follows it; a radio's name
+    // and fingerprint where its user allows them, else only "Their radio"; XMPP and the mesh are not end to end
+    const mesh = chat.waysOf({ ways: [{ kind: "room", network: "moqui", chatRoomId: "D1", best: true },
+        { kind: "mesh", network: "mesh", chatRoomId: "D2", followed: true, radioName: "Ann's radio", fingerprint: "a1b2 c3d4 e5f6 0000" },
+        { kind: "room", network: "xmpp", chatRoomId: "X1" }] }, "D1", null);
+    assert.deepEqual(mesh.map((way) => way.current), [true, false, false]);
+    assert.equal(mesh[1].detail, "Ann's radio a1b2 c3d4 e5f6 0000");
+    assert.equal(mesh[1].usable, true);
+    assert.equal(mesh[1].label.lock, false);
+    assert.equal(mesh[2].name, "XMPP");
+    assert.equal(mesh[2].label.lock, false);
+    // not followed: shown with its reason; choosing a mesh way asks the server again (meshWay), which opens the room or
+    // says why not (how they can follow it), and never makes a follow
+    const hidden = chat.waysOf({ ways: [{ kind: "mesh", network: "mesh", chatRoomId: "D1", followed: true },
+        { kind: "mesh", network: "mesh", chatRoomId: "D2", followed: false, reasonCode: "notFollowed" }] }, "D1", null);
+    assert.equal(hidden[0].current, true);
+    assert.equal(hidden[0].detail, "Their radio");
+    assert.equal(hidden[1].current, false);
+    assert.equal(hidden[1].reason, "Not followed on their radio");
+    assert.equal(hidden[1].usable, true, "chosen, it explains");
+    const posted = [];
+    const said = [];
+    const notify = moqui.notifyMessages;
+    moqui.notifyMessages = (list) => said.push(...list);
+    const refused = await chat.openWay(hidden[1], (name, params) => { posted.push(name + ":" + params.chatRoomId); return Promise.resolve({ reasonCode: "notFollowed" }); })
+        .then(() => null, (err) => err);
+    const quiet = await chat.openWay(hidden[0], () => Promise.resolve({ reasonCode: "quiet" })).then(() => null, (err) => err);
+    moqui.notifyMessages = notify;
+    assert.equal(refused.refused, "notFollowed");
+    assert.deepEqual(posted, ["meshWay:D2"]);
+    assert.match(said[0].message, /does not follow this chat/);
+    assert.equal(quiet.refused, "quiet");
+    assert.match(said[1].message, /quiet/);
+    assert.deepEqual(await chat.openWay(hidden[0], () => Promise.resolve({ chatRoomId: "D1", followed: true })), { chatRoomId: "D1", encrypted: false });
 });
 
 test("a person's name over a room's: mine and a user's name where they apply, the app's contact only where the phone has none", () => {

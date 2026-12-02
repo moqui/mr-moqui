@@ -56,25 +56,8 @@ impl fmt::Display for PublicKey {
     }
 }
 
-/// Lower-case hex of some bytes.
-pub fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-/// Bytes from hex digits, either case; `None` for an odd length or a non-hex digit.
-pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim();
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    let digits: Option<Vec<u8>> = text.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect();
-    Some(digits?.chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect())
-}
+// Hex is every network's: these are the crate's own, kept at this path too.
+pub use crate::network::{hex, unhex};
 
 /// What an advert says a node is (`AdvertDataHelpers.h` `ADV_TYPE_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

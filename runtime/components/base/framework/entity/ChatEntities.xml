@@ -1479,4 +1479,52 @@ along with this software (see the LICENSE.md file). If not, see
             [location], never its coordinates. Set by the user (store#AddressPosition)</description></field>
     </extend-entity>
     <!-- ========== end radio custody, health and positions ========== -->
+
+    <!-- ========== The server's addresses unasked, and its clock (plans/Chat-Mesh.md §4.2, §4.8, CM15;
+        docs/interfaces/Chat-Mesh.md#an-apps-radio, #radios) ===
+        An app's radio is told the server's local addresses when they change, and a radio's clock is set from the server's
+        only while that is synchronized, or when an administrator sets it anyway (org.moqui.chat.MeshClockServices). -->
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="appLinkedDate" type="date-time"><description>When an mr-moqui app linked this radio as its own (it asked
+            for a command key from its device key at linking, create#CommandKey, given or not): the server's radio then
+            sends it the server's local addresses unasked when they change</description></field>
+        <field name="whereSentText" type="text-medium"><description>The server's local addresses as last told to this app's
+            radio (the where answer, Here: ...), or as it learned them over IP when it linked</description></field>
+        <field name="whereSentDate" type="date-time"><description>When they were last sent unasked: at most once in 10
+            minutes</description></field>
+    </extend-entity>
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="clockAnyway" type="text-indicator" enable-audit-log="true"><description>Y: an administrator sets this radio's clock from the
+            server's even while the server's clock is not synchronized (store#RadioClock); N or empty, the default: a radio's
+            clock is set only from a clock that is synchronized, or whose state this platform cannot read</description></field>
+    </extend-entity>
+    <!-- ========== end the server's addresses unasked, and its clock ========== -->
+    <!-- ========== A radio running Meshtastic (plans/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md) ==========
+        A bridge of type CbtMeshtastic (adapter meshtastic) whose MeshRadio (networkEnumId MnMeshtastic) is reached
+        through the helper the operator installed (mr-gpl-helper, GPL-3.0, a process of its own: chat/mesh@helper-command),
+        never linked. Its registered addresses are MnMeshtastic, externalKey a node's 32-byte public key in hex. What the
+        node holding the radio writes of it beyond MeshCore's fields: -->
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="helperFound" type="text-indicator"><description>Y: the helper's program was found when the radio was
+            last opened; N: not installed (the radio's lastErrorText says it needs mr-gpl-helper); empty for a radio its
+            server drives itself (MeshCore)</description></field>
+        <field name="helperVersion" type="text-short"><description>The helper and its version, as its hello said them
+            (mr-gpl-helper meshtastic 0.1.0)</description></field>
+        <field name="regionName" type="text-short"><description>The radio's region by its network's name (US, EU_868), as
+            it last said</description></field>
+        <field name="presetName" type="text-short"><description>The radio's modem preset by name (LONG_FAST, CUSTOM), as
+            it last said; set on the radio, never changed from here</description></field>
+        <field name="firmwareVersion" type="text-short"/>
+        <field name="channelUtilPct" type="number-decimal"><description>Percent of the channel's time in use, by every
+            sender, as the radio measures it</description></field>
+        <field name="airUtilTxPct" type="number-decimal"><description>Percent of the last hour the radio spent sending,
+            its own figure, which its airtime budget compares with its share</description></field>
+        <field name="directTextMax" type="number-integer"><description>The most bytes of text in a direct message on the
+            radio's network (its traits: MeshCore 160, Meshtastic 200), which an app's composer shows</description></field>
+        <seed-data>
+            <moqui.basic.Enumeration description="Meshtastic" enumId="MnMeshtastic" enumCode="meshtastic" enumTypeId="MeshNetwork" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Meshtastic" optionValue="Mesh" enumId="CbtMeshtastic" enumCode="meshtastic" enumTypeId="ChatBridgeType" sequenceNum="15"/>
+        </seed-data>
+    </extend-entity>
+    <!-- ========== end a radio running Meshtastic ========== -->
 </entities>

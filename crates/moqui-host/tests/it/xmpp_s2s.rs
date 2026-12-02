@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! XMPP federation on a real server (C3b, plans/JMP-Chat.md §4.2, J2b): a remote server, `b.example`, built of
+//! XMPP federation on a real server (C3b, plans/archive/JMP-Chat.md §4.2, J2b): a remote server, `b.example`, built of
 //! `moqui_xmpp::s2s` with a certificate under a test CA, beside the host for `moqui.local`.
 //!
 //! The remote's stream to the host is authenticated by SASL EXTERNAL, its certificate checked against the CA of

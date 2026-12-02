@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Server-to-server streams: federation, C3b (plans/JMP-Chat.md §4.2; RFC 6120, XEP-0220, XEP-0185, XEP-0368). Like
+//! Server-to-server streams: federation, C3b (plans/archive/JMP-Chat.md §4.2; RFC 6120, XEP-0220, XEP-0185, XEP-0368). Like
 //! the rest of the crate it knows no ExecutionContext: what arrives goes to a [`Router`], and what leaves comes
 //! through [`crate::Outbound`], which [`S2s`] implements.
 //!

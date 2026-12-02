@@ -2,8 +2,10 @@
 //
 // Mesh's services (org.moqui.chat.MeshServices; plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md). The
 // adapter is crates/moqui-channels/src/mesh: it holds the radio's connection, reads each direct message's line and calls
-// the internal operations here with authorization off. A radio is a ChatBridge of type CbtMeshCore (adapter meshcore)
-// and its MeshRadio row.
+// the internal operations here with authorization off. A radio is a ChatBridge of a mesh network's type (NETWORKS:
+// CbtMeshCore, adapter meshcore; CbtMeshtastic, adapter meshtastic, a radio running Meshtastic through the helper the
+// operator installed, CM11b) and its MeshRadio row, which names its network. A registered address is of its radio's
+// network (ChatAddress.networkEnumId): a key heard by one network's radio is never another network's address.
 //
 // - The user's own (Settings › Chat › Mesh): getMine (their addresses, follows and the current link code), createCode
 //   (a new one-time code), unlinkMine (an address, at once, with its follows), endMyFollow.
@@ -22,7 +24,17 @@
 // memberChatActorId the follower's actor), so the room's messages reach the radio through the delivery queue, never the
 // follower's own; its MeshFollow row keeps its tag, quiet time and last use.
 
-const NETWORK = "MnMeshCore"
+/** The mesh networks (crates/moqui-channels/src/mesh/drivers): each one's bridge type and adapter, its radios' TCP
+ *  port by default, its direct text limit (its traits; a connected radio writes its own to MeshRadio.directTextMax) and
+ *  whether its radio is driven through a helper the operator installs. */
+const NETWORKS = {
+    MnMeshCore: {bridgeType: "CbtMeshCore", adapter: "meshcore", port: 5000, directMax: 160, helper: null},
+    MnMeshtastic: {bridgeType: "CbtMeshtastic", adapter: "meshtastic", port: 4403, directMax: 200, helper: "mr-gpl-helper"}
+}
+/** The network of a radio added with none named, and of an address linked through no bridge. */
+const DEFAULT_NETWORK = "MnMeshCore"
+const NETWORK_IDS = Object.keys(NETWORKS)
+const BRIDGE_TYPES = NETWORK_IDS.map(id => NETWORKS[id].bridgeType)
 const BRIDGE = "moqui.chat.ChatBridge"
 const RADIO = "moqui.chat.MeshRadio"
 const ADDRESS = "moqui.chat.ChatAddress"
@@ -85,11 +97,28 @@ function accountName(userId) {
     return account ? account.userFullName || account.username || userId : userId
 }
 
-/** The active address of a key on the mesh, if a user linked it. */
-function addressOf(key) {
+/** The network of a bridge type, or null for one not a mesh's. */
+const networkOfType = typeEnumId => NETWORK_IDS.find(id => NETWORKS[id].bridgeType === typeEnumId) || null
+
+/** The network of bridge `bridgeId`'s radio: its MeshRadio's, else its bridge type's; null for no mesh bridge. */
+function networkOfBridge(bridgeId) {
+    if (blank(bridgeId)) return null
+    const radio = Array.from(find(RADIO).condition("chatBridgeId", bridgeId).list())[0]
+    if (radio && NETWORKS[radio.networkEnumId]) return radio.networkEnumId
+    const bridge = one(BRIDGE, {chatBridgeId: bridgeId})
+    return bridge ? networkOfType(bridge.typeEnumId) : null
+}
+
+/** The active address of a key on `network` (on any mesh network when none), if a user linked it. */
+function addressOf(key, network) {
     return (
-        Array.from(find(ADDRESS).condition({networkEnumId: NETWORK, externalKey: key}).condition("thruDate", null).list())[0] ||
-        null
+        Array.from(
+            find(ADDRESS)
+                .condition("networkEnumId", "in", network ? [network] : NETWORK_IDS)
+                .condition("externalKey", key)
+                .condition("thruDate", null)
+                .list()
+        )[0] || null
     )
 }
 
@@ -114,7 +143,7 @@ function localActorOf(userId) {
 
 /** Who a key is on a bridge: {address, userId, actorId}. */
 function senderOf(bridgeId, key) {
-    const address = addressOf(key)
+    const address = addressOf(key, networkOfBridge(bridgeId))
     if (address) return {address, userId: address.userId, actorId: localActorOf(address.userId)}
     return {address: null, userId: null, actorId: externalActorOf(bridgeId, key)}
 }
@@ -173,7 +202,7 @@ function getMine() {
     const userId = ec.user.userId
     const out = {enabled: false, radioList: [], addressList: [], followList: [], codeExpireDate: null}
     if (!userId) return out
-    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "CbtMeshCore").list()).filter(
+    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "in", BRIDGE_TYPES).list()).filter(
         row => row.statusId !== "CbsDisabled"
     )
     const radios = bridges.length
@@ -192,7 +221,12 @@ function getMine() {
         fingerprint: row.publicKey ? fingerprintOf(row.publicKey) : ""
     }))
     const addresses = Array.from(
-        find(ADDRESS).condition({userId, networkEnumId: NETWORK}).condition("thruDate", null).orderBy("linkedDate").list()
+        find(ADDRESS)
+            .condition("userId", userId)
+            .condition("networkEnumId", "in", NETWORK_IDS)
+            .condition("thruDate", null)
+            .orderBy("linkedDate")
+            .list()
     )
     out.addressList = addresses.map(row => ({
         chatAddressId: row.chatAddressId,
@@ -249,7 +283,8 @@ function createCode() {
     row.setSequencedIdPrimary()
     const expire = new Date(nowMs() + CODE_MINUTES * 60000)
     row.setFields(
-        {codeHash: codeHash(code), userId, networkEnumId: NETWORK, createdDate: now, expireDate: expire},
+        // a code links a radio of any mesh network: the address takes the network of the radio it came through
+        {codeHash: codeHash(code), userId, networkEnumId: null, createdDate: now, expireDate: expire},
         true,
         null,
         null
@@ -325,7 +360,9 @@ function linkAddress(p) {
             .list()
     )[0]
     if (!code) return {reasonCode: "badCode"}
-    const known = addressOf(key)
+    // the network of the radio the code came through
+    const network = networkOfBridge(p.chatBridgeId) || DEFAULT_NETWORK
+    const known = addressOf(key, network)
     if (known)
         return {
             reasonCode: known.userId === code.userId ? "linkedAlready" : "keyLinked",
@@ -340,7 +377,7 @@ function linkAddress(p) {
     address.setFields(
         {
             userId: code.userId,
-            networkEnumId: NETWORK,
+            networkEnumId: network,
             externalKey: key,
             addressName: String(p.addressName || "").slice(0, 60) || null,
             fingerprint: fingerprintOf(key),
@@ -738,7 +775,7 @@ function reachableOf(rows) {
  *  with the person named personName (kind person), found or made and followed. */
 function openFollowedRoom(p) {
     const key = keyOf(p.externalKey)
-    const address = key ? addressOf(key) : null
+    const address = key ? addressOf(key, networkOfBridge(p.chatBridgeId)) : null
     if (!address || address.userId !== ec.user.userId) return {reasonCode: "notLinked"}
     let chatRoomId = null
     let tagNum = null
@@ -795,11 +832,16 @@ function checkFollowOut(p) {
     return {reasonCode: null, tagNum: Number(follow.tagNum), quietUntil: millis(follow.quietUntil)}
 }
 
-function findAddresses() {
+/** The registered addresses of bridge `chatBridgeId`'s network (of every mesh network when none). */
+function findAddresses(p) {
+    const network = networkOfBridge(p?.chatBridgeId)
     return {
-        addressList: Array.from(find(ADDRESS).condition("networkEnumId", NETWORK).condition("thruDate", null).list()).map(
-            row => ({externalKey: row.externalKey, addressName: row.addressName || row.fingerprint || ""})
-        )
+        addressList: Array.from(
+            find(ADDRESS)
+                .condition("networkEnumId", "in", network ? [network] : NETWORK_IDS)
+                .condition("thruDate", null)
+                .list()
+        ).map(row => ({externalKey: row.externalKey, addressName: row.addressName || row.fingerprint || ""}))
     }
 }
 
@@ -865,7 +907,16 @@ function findRadios() {
     const statuses = {}
     for (const row of find("moqui.basic.StatusItem").condition("statusTypeId", "in", ["MeshRadio", "ChatBridge"]).list())
         statuses[row.statusId] = row.description
+    const networkNames = {}
+    for (const row of find("moqui.basic.Enumeration").condition("enumId", "in", NETWORK_IDS).list())
+        networkNames[row.enumId] = row.description
     return {
+        networkList: NETWORK_IDS.map(id => ({
+            networkEnumId: id,
+            name: networkNames[id] || id,
+            port: NETWORKS[id].port,
+            helperName: NETWORKS[id].helper
+        })),
         publicHostsAllowed: publicHostsAllowed(),
         radioList: radios.map(row => {
             let heard = {}
@@ -884,14 +935,32 @@ function findRadios() {
                 serialPath: row.serialPath || null,
                 tcpHost: row.tcpHost || null,
                 tcpPort: row.tcpPort ?? null,
+                networkEnumId: networkOf(row),
+                networkText: networkNames[networkOf(row)] || networkOf(row),
                 connectionText:
-                    row.connectionKind === "tcp" ? `TCP ${row.tcpHost}:${row.tcpPort || 5000}` : `USB ${row.serialPath || ""}`,
+                    row.connectionKind === "tcp"
+                        ? `TCP ${row.tcpHost}:${row.tcpPort || NETWORKS[networkOf(row)].port}`
+                        : `USB ${row.serialPath || ""}`,
                 publicKey: row.publicKey || null,
                 fingerprint: row.publicKey ? fingerprintOf(row.publicKey) : "",
                 radioName: row.radioName || null,
-                presetText: row.frequencyKhz
-                    ? `${(Number(row.frequencyKhz) / 1000).toFixed(3)} MHz, ${Number(row.bandwidthHz || 0) / 1000} kHz, SF ${row.spreadingFactor}, CR ${row.codingRate}, ${row.txPowerDbm} dBm`
-                    : "",
+                // a radio driven through a helper says its region and preset by name (CM11b)
+                presetText: NETWORKS[networkOf(row)].helper
+                    ? [row.regionName, row.presetName].filter(part => !blank(part)).join(" ")
+                    : row.frequencyKhz
+                      ? `${(Number(row.frequencyKhz) / 1000).toFixed(3)} MHz, ${Number(row.bandwidthHz || 0) / 1000} kHz, SF ${row.spreadingFactor}, CR ${row.codingRate}, ${row.txPowerDbm} dBm`
+                      : "",
+                // a radio driven through a helper (CM11b): whether it was found, its version, the radio's region,
+                // preset and utilisation as the helper said them
+                helperName: NETWORKS[networkOf(row)].helper,
+                helperFound: row.helperFound === "Y" ? true : row.helperFound === "N" ? false : null,
+                helperVersion: row.helperVersion || null,
+                regionName: row.regionName || null,
+                presetName: row.presetName || null,
+                firmwareVersion: row.firmwareVersion || null,
+                channelUtilPct: decimalNumber(row.channelUtilPct),
+                airUtilTxPct: decimalNumber(row.airUtilTxPct),
+                directTextMax: row.directTextMax == null ? NETWORKS[networkOf(row)].directMax : Number(row.directTextMax),
                 strangersEnabled: row.strangersEnabled === "Y",
                 trustNetwork: row.trustNetwork === "Y",
                 linkTrusted: caps[row.chatBridgeId]?.senderVerified === true,
@@ -923,6 +992,9 @@ function findRadios() {
     }
 }
 
+/** A radio row's network (MeshCore for one written before it named one). */
+const networkOf = row => (row && NETWORKS[row.networkEnumId] ? row.networkEnumId : DEFAULT_NETWORK)
+
 function storeRadio(p) {
     if (!admin()) return {}
     const kind = String(p.connectionKind || "")
@@ -930,12 +1002,16 @@ function storeRadio(p) {
         .toLowerCase()
     let row = blank(p.meshRadioId) ? null : one(RADIO, {meshRadioId: p.meshRadioId})
     if (!blank(p.meshRadioId) && !row) return refuse("notFound", "No such radio")
+    // a radio's network is chosen when it is added, never changed after
+    if (!row && !blank(p.networkEnumId) && !NETWORKS[p.networkEnumId])
+        return refuse("badNetwork", "A radio runs MeshCore or Meshtastic")
+    const network = row ? networkOf(row) : blank(p.networkEnumId) ? DEFAULT_NETWORK : p.networkEnumId
     const effectiveKind = kind || row?.connectionKind || ""
     if (!["serial", "tcp"].includes(effectiveKind))
         return refuse("badConnection", "A radio is on USB (a serial path) or TCP (a host and port)")
     const serialPath = blank(p.serialPath) ? row?.serialPath || null : String(p.serialPath).trim()
     const tcpHost = blank(p.tcpHost) ? row?.tcpHost || null : String(p.tcpHost).trim()
-    const tcpPort = blank(p.tcpPort) ? Number(row?.tcpPort || 5000) : Number(p.tcpPort)
+    const tcpPort = blank(p.tcpPort) ? Number(row?.tcpPort || NETWORKS[network].port) : Number(p.tcpPort)
     if (effectiveKind === "serial" && (!serialPath || !/^[A-Za-z0-9_./:\\-]{1,200}$/.test(serialPath)))
         return refuse("badSerialPath", "Give the radio's serial port: /dev/ttyACM0, COM5")
     if (effectiveKind === "tcp") {
@@ -959,8 +1035,8 @@ function storeRadio(p) {
             .parameters({
                 chatBridgeId: row?.chatBridgeId || null,
                 name,
-                typeEnumId: row ? null : "CbtMeshCore",
-                adapterName: row ? null : "meshcore",
+                typeEnumId: row ? null : NETWORKS[network].bridgeType,
+                adapterName: row ? null : NETWORKS[network].adapter,
                 configJson: row ? null : "{}"
             })
             .call() || {}
@@ -976,7 +1052,7 @@ function storeRadio(p) {
         row.setFields(
             {
                 chatBridgeId: stored.chatBridgeId,
-                networkEnumId: NETWORK,
+                networkEnumId: network,
                 statusId: "MrsNotConnected",
                 createdDate: now,
                 strangersEnabled: "N"
@@ -1010,6 +1086,18 @@ function storeRadio(p) {
     if (p.trustNetwork === "Y" || p.trustNetwork === "N") row.set("trustNetwork", p.trustNetwork)
     if (created) row.create()
     else row.update()
+    // a radio driven through a helper: it connects only once the operator installed it (CM11b)
+    if (created && NETWORKS[network].helper)
+        ec.message.addMessage(
+            ec.resource.expand(
+                L(
+                    "This radio needs ${helper} installed on the server (GPL-3.0, not bundled): cargo install --git https://github.com/moqui/mr-gpl-helper"
+                ),
+                "",
+                {helper: NETWORKS[network].helper}
+            ),
+            "warning"
+        )
     return {meshRadioId: row.meshRadioId, chatBridgeId: row.chatBridgeId}
 }
 
@@ -1068,8 +1156,9 @@ function addExternalMember(p) {
     if (!key) return refuse("badKey", "Not a radio's key")
     const bridge = one(BRIDGE, {chatBridgeId: p.chatBridgeId})
     const room = one(ROOM, {chatRoomId: p.chatRoomId})
-    if (!bridge || bridge.typeEnumId !== "CbtMeshCore" || !room) return refuse("notFound", "No such radio or room")
-    if (addressOf(key)) return refuse("keyLinked", "That radio is a user's address: they follow rooms themselves")
+    if (!bridge || !networkOfType(bridge.typeEnumId) || !room) return refuse("notFound", "No such radio or room")
+    if (addressOf(key, networkOfBridge(bridge.chatBridgeId)))
+        return refuse("keyLinked", "That radio is a user's address: they follow rooms themselves")
     if (room.roomTypeEnumId === "CrtDirect" || room.encrypted === "Y")
         return refuse("notBridged", "A direct or encrypted room is not carried on the mesh")
     const now = ec.user.nowTimestamp
@@ -1152,28 +1241,43 @@ const FILE_TEXT_MAX = 160
 const REPORTS_A_DAY = 50
 const FILE_AHEAD_SECONDS = 10 * 60
 const FILE_BACK_SECONDS = 30 * 24 * 3600
-const DIRECT_MAX = 160
 const REF_LENGTH = 10
 const FILED = "moqui.chat.MeshDirectFiled"
 
 const htmlOf = text =>
     "<p>" +
-    String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r?\n/g, "<br>") +
+    String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/\r?\n/g, "<br>") +
     "</p>"
 
-/** The user's active mesh addresses. */
+/** The user's active mesh addresses, of every mesh network. */
 function addressesOfUser(userId) {
     return Array.from(
-        find(ADDRESS).condition({userId, networkEnumId: NETWORK}).condition("thruDate", null).orderBy("linkedDate").list()
+        find(ADDRESS)
+            .condition("userId", userId)
+            .condition("networkEnumId", "in", NETWORK_IDS)
+            .condition("thruDate", null)
+            .orderBy("linkedDate")
+            .list()
     )
 }
+
+/** A network's name as an app reads it (meshcore, meshtastic): its adapter's. */
+const networkName = id => NETWORKS[id]?.adapter || NETWORKS[DEFAULT_NETWORK].adapter
+
+/** A radio's direct text limit: what it wrote from its network's traits, else its network's own. */
+const directMaxOf = row => (row.directTextMax == null ? NETWORKS[networkOf(row)].directMax : Number(row.directTextMax))
 
 /** What the client config gives an app of the current user (a device key's request): null when the server has no mesh
  *  radio and the user no address. */
 function clientMesh() {
     const userId = ec.user.userId
     if (!userId) return {mesh: null}
-    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "CbtMeshCore").list()).filter(
+    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "in", BRIDGE_TYPES).list()).filter(
         row => row.statusId !== "CbsDisabled"
     )
     const radios = bridges.length
@@ -1215,9 +1319,9 @@ function clientMesh() {
           )
         : []
     for (const room of directs) {
-        const others = Array.from(find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list()).filter(
-            row => row.userId !== userId
-        )
+        const others = Array.from(
+            find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list()
+        ).filter(row => row.userId !== userId)
         if (others.length !== 1 || !others[0].userId) continue
         // only radios whose owner lets the people of their direct rooms write to them radio to radio (allowPeer)
         const keys = addressesOfUser(others[0].userId)
@@ -1238,17 +1342,21 @@ function clientMesh() {
                 .filter(row => keyOf(row.publicKey))
                 .map(row => ({
                     key: keyOf(row.publicKey),
-                    name: row.radioName || bridges.find(b => b.chatBridgeId === row.chatBridgeId)?.name || ""
+                    name: row.radioName || bridges.find(b => b.chatBridgeId === row.chatBridgeId)?.name || "",
+                    network: networkName(networkOf(row)),
+                    directMax: directMaxOf(row)
                 })),
             addresses: addresses.map(row => ({
                 chatAddressId: row.chatAddressId,
+                network: networkName(row.networkEnumId),
                 key: row.externalKey,
                 name: row.addressName || row.fingerprint || "",
                 hasCommandKey: !blank(row.commandKey)
             })),
             follows,
             peers,
-            directMax: DIRECT_MAX,
+            // the smallest of the server's radios' direct text limits (their networks' traits), MeshCore's with none
+            directMax: radios.length ? Math.min(...radios.map(directMaxOf)) : NETWORKS[DEFAULT_NETWORK].directMax,
             refLength: REF_LENGTH
         }
     }

@@ -180,6 +180,8 @@ along with this software (see the LICENSE.md file). If not, see
                         : room.bridged ? 'Not end-to-end encrypted on this server. The bridge reads messages to pass them on.'
                         : open ? 'Not end-to-end encrypted: the server can read this room'
                         : 'Not end-to-end encrypted. The server can read these messages.').replace('{network}', plainNetworks)
+                    // a mesh channel is read by whoever has its secret (get#RoomBridges meshChannel, plans/Chat-Mesh.md CM16)
+                    if (roomBridges.some((bridge) => bridge.meshChannel)) e2eeText += ' ' + ec.l10n.localize('A mesh channel shares it with everyone who has its secret.')
                     const STATES = {accepted: 'Delivered', pending: 'Sending', failed: 'Not delivered', uncertain: 'May not have arrived'}
                     const page = out.timeline || {}
                     const names = page.userNames || {}

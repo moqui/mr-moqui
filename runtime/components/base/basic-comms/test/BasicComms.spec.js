@@ -243,7 +243,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })
-        // a number routed to john (plans/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
+        // a number routed to john (plans/archive/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
         const jmpNumber = "+15550009201"
         sys(() => ec.entity.makeValue("moqui.call.PhoneNumber").setAll({phoneNumber: jmpNumber, routeTypeEnumId: "PnrUser", routeId: ec.user.userId}).createOrUpdate())
         const page = render(root, "Settings/Chat", "qvt", {})
@@ -266,6 +266,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("Get a code")
         // JMP: the user's number, not connected, and where its texts would come from
         page.output.includes("+15550009201") && page.output.includes("Address for JMP") && page.output.includes("Not connected")
+        // or at a JID on another server (plans/JMP-Chat2.md JC1): its account's form
+        page.output.includes("My JID is on another server") && page.output.includes("Sign in")
         // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
         page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
         after.dndAllowed.length == 0
@@ -674,7 +676,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
     }
 })
 
-// plans/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
+// plans/archive/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
 // which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
 feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
     when() {

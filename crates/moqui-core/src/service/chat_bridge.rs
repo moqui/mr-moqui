@@ -258,8 +258,19 @@ pub struct DeliveryRequest {
     /// The message's words when its files cannot go (a sticker's "Sticker 👍"; a message's own text): sent alone in
     /// their place when the adapter refuses the files ([`FILE_REFUSALS`]), plans/archive/Comms-Messaging.md §18.3 phase 20.
     pub text_form: Option<String>,
+    /// A poll's question and how many options it has (the event's `content.poll` and its `ChatPollOption` rows), for an
+    /// adapter that sends a short stub in place of the poll (the mesh's `[poll: <question>? (3 options)]`,
+    /// plans/Chat-Mesh.md CM16); the others send `text` as before.
+    pub poll: Option<PollSummary>,
     /// This attempt's number, from 1.
     pub attempt: i64,
+}
+
+/// A poll as a delivery names it: its question and the count of its options.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PollSummary {
+    pub question: String,
+    pub options: usize,
 }
 
 /// The reason codes of an adapter that refuses a message's files, not its words (too large, too many, none taken): the
@@ -1779,6 +1790,24 @@ fn request_of(
     } else {
         text_of(event, "bodyText")
     };
+    // a poll's question and its options' count, for a network that sends a stub of it (CM16); a message whose poll
+    // is gone (no ChatPoll row) goes as its text
+    let poll = match kind {
+        DeliveryKind::Message => match content
+            .get("poll")
+            .and_then(|poll| poll.get("question"))
+            .and_then(|question| question.as_str())
+        {
+            Some(question) => {
+                poll_options(facade, &room_id, int_of(row, "eventSeq").unwrap_or(0))?.map(|options| PollSummary {
+                    question: question.to_string(),
+                    options,
+                })
+            }
+            None => None,
+        },
+        _ => None,
+    };
     Ok(Ok(DeliveryRequest {
         chat_bridge_delivery_id: text_of(row, "chatBridgeDeliveryId").unwrap_or_default(),
         idempotency_key: text_of(row, "idempotencyKey").unwrap_or_default(),
@@ -1799,8 +1828,29 @@ fn request_of(
         rich,
         location,
         text_form,
+        poll,
         attempt: 0,
     }))
+}
+
+/// How many options the poll of a message has; none when the message has no poll row.
+fn poll_options(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<Option<usize>, LibError> {
+    let poll = facade
+        .find("moqui.chat.ChatPoll")?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .one()?;
+    if poll.is_none() {
+        return Ok(None);
+    }
+    let count = facade
+        .find("moqui.chat.ChatPollOption")?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .count()?;
+    Ok(Some(usize::try_from(count).unwrap_or(0)))
 }
 
 /// The files of a message, in their order.

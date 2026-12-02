@@ -19,9 +19,11 @@
 //!   and when the oldest delivery waiting on it was made (`queueOldestDate`). The readiness check
 //!   (`MeshRadioServices.check#RadioReadiness`, provider `chat.meshRadios`) reads the rows, so it sees a radio whose
 //!   node stopped too: a last frame that stops moving.
-//! - **Gauges** ([`register`]), for this node's radios together (a gauge carries no attributes, and the SDK holds at
-//!   most 64): radios connected and down, the lowest battery, the oldest last frame, the highest share of an airtime
-//!   budget used, the deliveries waiting and the oldest of them, and the sends not acknowledged.
+//! - **Gauges** ([`register`]), a series for each radio this node holds (CM16: attribute `moqui.mesh.radio`, its
+//!   `meshRadioId`, kept by the conf's `telemetry/metric` entries): connected (1 or 0), its battery, its last frame's
+//!   age, the share of its airtime budget used, the deliveries waiting on it and the oldest of them, and its sends not
+//!   acknowledged. Seven gauges of the SDK's 64; each gives at most [`RADIO_SERIES_MAX`] series, the radios past it
+//!   folded into one ([`series`]).
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -172,64 +174,100 @@ fn held(gauges: &Gauges) -> Vec<Arc<Radio>> {
         .collect()
 }
 
-fn max_of(values: impl Iterator<Item = f64>) -> Option<f64> {
-    values.fold(None, |max, value| Some(max.map_or(value, |max: f64| max.max(value))))
+/// The most series one gauge gives: past it, the radios after the first `RADIO_SERIES_MAX - 1` (by id) are one series,
+/// [`OTHER`], their values folded as the gauge folds them. A node holds one radio a bridge, so this is a ceiling
+/// against a node with very many bridges, not a limit anyone meets.
+pub const RADIO_SERIES_MAX: usize = 16;
+/// The series of the radios past [`RADIO_SERIES_MAX`]: in parentheses, which no radio's id has.
+pub const OTHER: &str = "(other)";
+/// The attribute that names a gauge's radio (its `meshRadioId`), kept by the conf's `telemetry/metric` entries.
+pub const RADIO_ATTRIBUTE: &str = "moqui.mesh.radio";
+
+/// How a gauge folds the radios past [`RADIO_SERIES_MAX`] into one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    Sum,
+    Min,
+    Max,
+}
+
+/// One series a radio (`(radio id, value)`, a radio with no value left out), in the order of their ids, within
+/// [`RADIO_SERIES_MAX`]: the first `RADIO_SERIES_MAX - 1` each its own and the rest one [`OTHER`] series by `fold`.
+#[must_use]
+pub fn series(mut values: Vec<(String, f64)>, fold: Fold) -> Vec<(String, f64)> {
+    values.sort_by(|a, b| a.0.cmp(&b.0));
+    if values.len() <= RADIO_SERIES_MAX {
+        return values;
+    }
+    let rest = values.split_off(RADIO_SERIES_MAX - 1);
+    let folded = rest.iter().map(|(_, value)| *value).reduce(|a, b| match fold {
+        Fold::Sum => a + b,
+        Fold::Min => a.min(b),
+        Fold::Max => a.max(b),
+    });
+    if let Some(folded) = folded {
+        values.push((OTHER.to_string(), folded));
+    }
+    values
 }
 
 fn observe(factory: &ExecutionContextFactory, gauges: &Arc<Gauges>) {
     let telemetry = moqui_core::telemetry::for_factory(factory);
-    let gauge = |name: &str, read: fn(&[Arc<Radio>]) -> Option<f64>| {
+    let gauge = |name: &str, fold: Fold, read: fn(&Radio) -> Option<f64>| {
         let weak = Arc::downgrade(gauges);
-        telemetry.observe_gauge(name, move || {
-            let gauges = weak.upgrade()?;
-            read(&held(&gauges))
+        telemetry.observe_gauge_series(name, move || {
+            let Some(gauges) = weak.upgrade() else {
+                return Vec::new();
+            };
+            let values = held(&gauges)
+                .iter()
+                .filter_map(|radio| Some((radio.radio_id.clone(), read(radio)?)))
+                .collect();
+            series(values, fold)
+                .into_iter()
+                .map(|(radio, value)| {
+                    let mut attributes = moqui_core::entity::document::Document::default();
+                    attributes.insert(RADIO_ATTRIBUTE.to_string(), Value::string(radio));
+                    (attributes, value)
+                })
+                .collect()
         });
     };
-    gauge("moqui.mesh.radios_connected", |radios| {
-        Some(radios.iter().filter(|radio| radio.is_connected()).count() as f64)
+    // 1 connected, 0 down (the other series: how many of them are connected)
+    gauge("moqui.mesh.radio.connected", Fold::Sum, |radio| {
+        Some(if radio.is_connected() { 1.0 } else { 0.0 })
     });
-    gauge("moqui.mesh.radios_down", |radios| {
-        Some(radios.iter().filter(|radio| !radio.is_connected()).count() as f64)
+    gauge("moqui.mesh.radio.battery_volts", Fold::Min, |radio| {
+        let mv = radio.core.link_status().battery_mv.filter(|_| radio.is_connected())?;
+        Some(f64::from(mv) / 1000.0)
     });
-    gauge("moqui.mesh.battery_min_volts", |radios| {
-        radios
-            .iter()
-            .filter(|radio| radio.is_connected())
-            .filter_map(|radio| radio.core.connection().status().battery_mv)
-            .map(|mv| f64::from(mv) / 1000.0)
-            .reduce(f64::min)
+    gauge("moqui.mesh.radio.last_frame_seconds", Fold::Max, |radio| {
+        Some(radio.core.link_status().last_frame?.elapsed().as_secs_f64())
     });
-    gauge("moqui.mesh.last_frame_max_seconds", |radios| {
-        max_of(radios.iter().filter_map(|radio| {
-            let last = radio.core.connection().status().last_frame?;
-            Some(last.elapsed().as_secs_f64())
-        }))
-        .or(Some(0.0))
+    gauge("moqui.mesh.radio.airtime_used_ratio", Fold::Max, |radio| {
+        let allowed = radio.meter.budget().airtime_ms();
+        Some(if allowed > 0 {
+            radio.meter.used(radio.meter.now()) as f64 / allowed as f64
+        } else {
+            0.0
+        })
     });
-    gauge("moqui.mesh.airtime_used_max_ratio", |radios| {
-        max_of(radios.iter().filter_map(|radio| {
-            let allowed = radio.meter.budget().airtime_ms();
-            (allowed > 0).then(|| radio.meter.used(radio.meter.now()) as f64 / allowed as f64)
-        }))
-        .or(Some(0.0))
+    gauge("moqui.mesh.radio.queue_depth", Fold::Sum, |radio| {
+        Some(radio.queue_seen.depth.load(Ordering::Relaxed) as f64)
     });
-    gauge("moqui.mesh.queue_depth", |radios| {
-        Some(
-            radios
-                .iter()
-                .map(|radio| radio.queue_seen.depth.load(Ordering::Relaxed) as f64)
-                .sum(),
-        )
+    gauge("moqui.mesh.radio.queue_oldest_seconds", Fold::Max, |radio| {
+        let oldest = radio.queue_seen.oldest.load(Ordering::Relaxed);
+        Some(if oldest > 0 {
+            now_millis().saturating_sub(oldest).max(0) as f64 / 1000.0
+        } else {
+            0.0
+        })
     });
-    gauge("moqui.mesh.queue_oldest_seconds", |radios| {
-        let now = now_millis();
-        max_of(radios.iter().filter_map(|radio| {
-            let oldest = radio.queue_seen.oldest.load(Ordering::Relaxed);
-            (oldest > 0).then(|| (now.saturating_sub(oldest)).max(0) as f64 / 1000.0)
-        }))
-        .or(Some(0.0))
-    });
-    gauge("moqui.mesh.unacknowledged", |radios| {
-        Some(radios.iter().map(|radio| radio.unacknowledged() as f64).sum())
+    gauge("moqui.mesh.radio.unacknowledged", Fold::Sum, |radio| {
+        Some(radio.unacknowledged() as f64)
     });
 }
+
+#[cfg(test)]
+#[path = "health_tests.rs"]
+mod tests;

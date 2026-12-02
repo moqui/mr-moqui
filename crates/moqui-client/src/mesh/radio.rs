@@ -12,13 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An account's radio while the app runs: the connection (moqui-mesh, with reconnect), and a thread that reads what
-//! the radio hears (plans/Chat-Mesh.md §4.7). The radio does not fetch its waiting messages by itself: the thread does
+//! An account's radio while the app runs: the connection (moqui-mesh, with reconnect, opened by its network's driver,
+//! [`super::driver`], and used through the network trait), and a thread that reads what the radio hears
+//! (plans/Chat-Mesh.md §4.7). The radio does not fetch its waiting messages by itself: the thread does
 //! when the radio says some wait, and on a timer when the account's setting polls (on by default). What it hears:
 //!
 //! - from the server's radio: an answer to a line of the outbox (`~<ref> …`, the operation's `mesh` noted), a
-//!   followed room's message (kept as a [`MESH_SERVER`] message of the room), or the radio's own answer (kept for the
-//!   link, which waits on it);
+//!   followed room's message (kept as a [`MESH_SERVER`] message of the room), the server's local addresses (`Here:
+//!   ...`, sent unasked when they change: kept for the LAN path, CM15), or the radio's own answer (kept for the link,
+//!   which waits on it);
 //! - from the other person of a direct room (their key in the config's peers): kept as a [`MESH_PEER`] message, filed
 //!   once IP returns;
 //! - an acknowledgement of a send, handed to the sender waiting on it ([`RadioLink::wait_ack`]).
@@ -31,8 +33,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_mesh::link::{Connector, Link, TcpConnector};
-use moqui_mesh::meshcore::{ConnectOptions, Connection, MeshCore};
-use moqui_mesh::{MeshEvent, MeshNetwork, NodeKey};
+use moqui_mesh::{ConnectOptions, MeshEvent, MeshNetwork, NodeKey};
 use serde_json::{json, Value};
 
 use super::line::{parse_server, ServerLine};
@@ -62,10 +63,13 @@ struct Heard {
 pub(crate) struct RadioLink {
     pub(crate) account: String,
     pub(crate) setting: RadioSetting,
-    pub(crate) core: MeshCore,
+    /// The radio, as its network's driver opened it.
+    pub(crate) core: Box<dyn MeshNetwork>,
     heard: Mutex<Heard>,
     signal: Condvar,
     stop: AtomicBool,
+    /// The radio's own advert position from this device (CM16, [`super::position`]).
+    pub(crate) position: Mutex<super::position::State>,
 }
 
 fn now_ms() -> i64 {
@@ -91,35 +95,34 @@ impl RadioLink {
             auto_sync: false,
             ..ConnectOptions::default()
         };
-        let connection = match setting.kind.as_str() {
+        let driver = super::driver::of_setting(&setting);
+        let connector: Box<dyn Connector> = match setting.kind.as_str() {
             #[cfg(feature = "mesh-serial")]
-            "serial" => Connection::start(
-                moqui_mesh::link::SerialConnector::new(setting.path.trim(), moqui_mesh::meshcore::consts::DEFAULT_BAUD),
-                options,
-            ),
-            "tcp" => Connection::start(
-                LocalTcp {
-                    host: setting.host.trim().to_string(),
-                    port: setting.port,
-                },
-                options,
-            ),
+            "serial" => Box::new(moqui_mesh::link::SerialConnector::new(
+                setting.path.trim(),
+                driver.serial_baud(),
+            )),
+            "tcp" => Box::new(LocalTcp {
+                host: setting.host.trim().to_string(),
+                port: setting.port,
+            }),
             // a phone's USB device or Bluetooth radio, on the app's own link (CM10)
             other => match client.mesh.host_radios().and_then(|radios| radios.connector(&setting)) {
-                Some(connector) => Connection::start(connector, options),
+                Some(connector) => Box::new(connector),
                 None => return Err(format!("No radio of kind {other}")),
             },
         };
         let link = Arc::new(RadioLink {
             account: account.to_string(),
             setting,
-            core: MeshCore::new(connection),
+            core: driver.open(connector, options),
             heard: Mutex::new(Heard {
                 config: super::config_of(client, account),
                 ..Heard::default()
             }),
             signal: Condvar::new(),
             stop: AtomicBool::new(false),
+            position: Mutex::new(super::position::State::default()),
         });
         let running = Arc::clone(&link);
         let client = Arc::clone(client);
@@ -234,7 +237,7 @@ impl RadioLink {
 
     /// The radio as the shell shows it ([`super::status`]).
     pub(crate) fn status(&self, config: &MeshConfig) -> Value {
-        let connection = self.core.connection().status();
+        let connection = self.core.link_status();
         let own = self.own_key();
         let address = own.as_deref().and_then(|key| config.address(key));
         let heard = moqui_lib::sync::lock(&self.heard);
@@ -341,6 +344,10 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
                 from, sent_at, text, ..
             }) => heard(client, host, link, &from, sent_at, &text),
             Some(_) | None => {}
+        }
+        // the radio's own advert position, where the user turned it on (CM16)
+        if link.core.is_connected() {
+            super::position::step(client, link, now_ms());
         }
         let due = polls && last_fetch.is_none_or(|at| at.elapsed() >= poll);
         if (fetch || due) && link.core.is_connected() {
@@ -476,6 +483,16 @@ fn from_server(
                 reference: None,
             };
             keep(client, link, &message)
+        }
+        // the server's local addresses (§4.8, CM15), asked or unasked: the LAN path tries them next, its pin checked
+        ServerLine::Where(addresses) => {
+            if !client.addresses_heard(&link.account, &addresses) {
+                tracing::info!(
+                    "Mesh radio of {}: the server's addresses came, but the account has no pin to check them by",
+                    link.account
+                );
+            }
+            false
         }
         ServerLine::Other(text) => {
             link.note(|heard| {

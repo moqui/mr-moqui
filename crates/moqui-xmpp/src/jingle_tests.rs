@@ -13,7 +13,7 @@
  */
 
 //! Jingle against a hand-written session-initiate in the form Cheogram's and Conversations' take
-//! (`jingle_testdata/`, until JMP-Chat J0 captures a real one).
+//! (`jingle_testdata/`, until JMP-Chat2 JC3 captures a real one).
 
 use minidom::Element;
 

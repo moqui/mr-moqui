@@ -189,8 +189,12 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="ConfirmPending" type="rust" location="moqui_core::service::mesh_admin::check_confirm_pending"
             allow-remote="false">
         <description>Internal (the adapter): whether a confirmation waits for the address of key externalKey, so a bare
-            number from it goes to the user's room with the node. Out waiting.</description>
-        <in-parameters><parameter name="externalKey" required="true"/></in-parameters>
+            number from it goes to the user's room with the node; the key is an address of the network of bridge
+            chatBridgeId's radio (of any mesh network when none). Out waiting.</description>
+        <in-parameters>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="chatBridgeId"/>
+        </in-parameters>
         <out-parameters><parameter name="waiting" type="Boolean"/></out-parameters>
     </service>
 </services>

@@ -930,6 +930,7 @@ fn safe_key(key: &str) -> bool {
             | "moqui.edgelink.kind"
             | "moqui.edgelink.direction"
             | "moqui.edgelink.set"
+            | "moqui.mesh.radio"
             | "moqui.operation.outcome"
             | "system.filesystem.mountpoint"
     )
