@@ -1,7 +1,8 @@
 # JMP Chat
 
-Status 2026-12-01: plan; nothing here is built. Its decisions are in §8; the facts about JMP it rests on are checked
-with a live account first (J0). It builds XMPP federation (C3b), designed in
+Status 2026-12-01: plan, checked against the code (Dec 1); J1 is built, the rest is not. Its decisions are in §8. The
+phases are built against JMP's documented forms with hand-written fixtures, and a live account (J0) settles the facts
+they rest on before each phase is called done. It builds XMPP federation (C3b), designed in
 [Comms-Framework §4.3](archive/Comms-Framework.md#43-proposals) and [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node),
 and is where C3b is now planned.
 
@@ -55,12 +56,18 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
   `session/`, `registry.rs`, `conn.rs`), the host's `src/xmpp/`, `XmppServices`. A server for its own users only:
   `Session::target` (`session/iq.rs:46-80`) knows only the domain, `rooms.` and `upload.`; a message elsewhere is
   `remote-server-not-found`; the roster refuses outside JIDs (`iq.rs:353-356`). OOB links become files only from this
-  server's uploads (`chat.rs:286-292`). Push (XEP-0357) waits on federation (`Outbound` has nowhere to send). The
-  conf has `xmpp-server@s2s-port`, empty, nothing listening.
+  server's uploads (`chat.rs:286-292`). Push (XEP-0357) waits on federation (`Outbound` has nowhere to send, and the
+  host builds its server with `Server::sharing_guard`, which hard-codes `NoFederation`: a constructor taking a guard and
+  an outbound comes with J2). The stream code is the client's alone: `framing::stream_header` writes `jabber:client`,
+  the session takes only `jabber:client` stanzas, and the TLS listener asks for no client certificate
+  (`with_no_client_auth`), so s2s is a module of its own rather than a mode of `Session`. Presence to a remote JID is
+  dropped silently (`session/chat.rs`). The conf has `xmpp-server@s2s-port`, empty, a plain string in the XSD, in
+  neither the conf schema's attribute list nor the listener's selectors, and nothing listening.
 - **C3b's design**: s2s on 5269, TLS with SASL EXTERNAL, dialback (XEP-0220) as the fallback, remote users reaching
   only rooms with `ChatRoom.federationEnabled`; with an edge node, s2s on the edge node with `xmppIn`/`xmppOut` queues
   and a replicated list of local JIDs (Edge-Node §5.4 "XMPP federation (C3b) with an edge node"). The data model has
-  `ChatExternalUser` for a native endpoint's remote JID.
+  `ChatExternalUser` for a native endpoint's remote JID, and the `ChatBridgeType` `CbtXmpp` (`xmpp`) exists already;
+  the federation's bridge row is one of it.
 - **Chat bridges** ([Chat-Bridges](../docs/interfaces/Chat-Bridges.md)): `ChatBridgeAdapter`
   (`moqui-core/src/service/chat_bridge.rs:302`), registered by `moqui-channels` (`lib.rs:61-72`); `ingest#Event` with
   `transportVerified`. The SMS core (`moqui-channels/src/sms.rs`, `SmsProvider` at :444) is HTTP-shaped (a request,
@@ -72,14 +79,18 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
 - **SIP trunks** ([SIP](../docs/interfaces/SIP.md)): provider profiles as `VoiceProviderProfile` enumerations
   (`VoiceSetupData.xml:30-35`); `optionValue` Y allows UDP, TCP and plain RTP (D-V4: an explicit profile, never a
   silent downgrade); `Voice.js` `PBX_PROFILES`, `VERIFIED_PROFILES`, `storeTrunk`, `engineConfig`.
-- **Calls**: moqui-rtc carries WebRTC and the SIP engine's legs; no Jingle gateway. XMPP passes Jingle only between
-  local users' sessions.
+- **Calls**: moqui-rtc carries WebRTC (str0m, ICE-lite answers to browsers; one full-ICE agent in the relay link) and
+  the SIP engine's legs (`moqui-sip`'s own SDP, SDES only: no ICE or DTLS attributes); no Jingle gateway. XMPP passes
+  Jingle only between local users' sessions. The phone leg types are `CltPstn` (a number through a trunk) and
+  `CltSipDevice`, with about thirty places in the call services that branch on them.
+- **Usernames**: nothing refuses one beginning `+` today (`create#UserAccount` has no character rules), and `jids.rs`
+  leaves `+` unescaped.
 
 ## 3. Shape
 
 ```
  JMP / Cheogram                                 this server (or its edge node for s2s)
- +1555...@cheogram.com ──s2s (C3b)──▶ +15551234567@<domain> ──▶ bridge "jmp" ──▶ pair room (texts, MMS)
+ +1555...@cheogram.com ──s2s (C3b)──▶ +15551234567@<domain> ──▶ bridge sms-jmp ──▶ pair room (texts, MMS)
  cheogram.com bot      ──s2s─────────▶ the number's JID      ──▶ account commands (J7)
  Jingle call           ──s2s─────────▶ the number's JID      ──▶ Jingle gateway (J5) ──▶ rings the route
  Bandwidth SIP host    ◀─SIP/UDP──────  VoiceTrunk profile JMP (J1) ──▶ rings the route, calls out
@@ -87,7 +98,8 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
 ```
 
 A JMP number is one `PhoneNumber` with its trunk (the SIP profile, while calls are on SIP) and its messaging bridge
-(the `jmp` bridge on federation, or the client adapter). Everything after the bridge is the SMS path as built.
+(a `CbtSms` bridge with adapter `sms-jmp` on federation, or `sms-jmp-client`). Everything after the bridge is the SMS
+path as built.
 
 ## 4. Design
 
@@ -98,7 +110,8 @@ A JMP number is one `PhoneNumber` with its trunk (the SIP profile, while calls a
   public provider whose SIP has no TLS or SRTP.
 - `Voice.js`: `NO_EMERGENCY_PROFILES = ['VppJmp']` beside `PBX_PROFILES`; `storeTrunk` refuses `emergencyCapable` Y
   for one (`emergencyNotOffered`). Not in `PBX_PROFILES` (its credentials are the person's JMP account and never sign
-  a call in). Into `VERIFIED_PROFILES` only after J0's live call.
+  a call in). Into `VERIFIED_PROFILES` (which holds enumCodes: `'jmp'`) only after
+  J0's live call. Built Dec 1: the profile, the refusal and `readiness()` leaving such trunks out.
 - Setup in SIP.md "JMP": `reset sip account`, then host and port as given, transport UDP (TLS and SRTP first if J0
   finds them), plain RTP, register on, emergency off; running the command again changes the password, so update the
   trunk (J7 does it for you). The leg to JMP is not encrypted; the browser leg is. A home that needs emergency calls
@@ -125,27 +138,37 @@ To the archived design, in `moqui-xmpp` (s2s module beside `conn.rs`) and the ho
   (XEP-0363 stays for local clients).
 - **XEP-0184 receipts** both ways, and XEP-0357 push now delivered through `Outbound`.
 - **The number JIDs (J3) are routed here**: a localpart beginning `+` is a number, never a username (new usernames
-  beginning `+` are refused); one with a `jmp` bridge goes to that bridge, any other is `item-not-found`.
+  beginning `+` are refused, and a readiness check lists any that exist); one with an `sms-jmp` bridge goes to that
+  bridge, any other is `item-not-found`.
+- **The federation's bridge.** One `ChatBridge` of `CbtXmpp` with adapter `xmpp` (the host's, registered when the node
+  starts): a DM with a remote JID is a room mapped by `ChatRoomBridge` (`externalRoomId` `local/remote`, as SMS's
+  `ours/theirs`) and a federated room by its JID, so delivery, retries, receipts and the Problems list are the bridges'
+  own. A core hook (`moqui_core::comms`, `XmppLink`: send a stanza, or an iq and wait for its result) lets the
+  adapters of `moqui-channels` and the SIP engine send through it without calling up the crate chain.
 
 ### 4.3 The JMP bridge (J3)
 
-- **Network and adapter.** `CbtJmp` (`ChatBridgeType`), adapter `jmp` in `moqui-channels`, its own
-  `ChatBridgeAdapter` that reuses the SMS core's event types and pair-room path rather than `SmsProvider`'s HTTP
-  shape. `configJson`: the number (E.164), the gateway domain (`cheogram.com`), limits. One bridge per number; the
-  number's JID is `+15551234567@<domain>`, registered with JMP by `change jabber id` (or at sign-up).
-- **In.** A message from `<number>@cheogram.com` to the number's JID becomes an `SmsEvent` for `ingest#Event`
+- **Network and adapter.** `CbtSms` with adapter `sms-jmp` in `moqui-channels` (D-J7), its own `ChatBridgeAdapter` that
+  reuses the SMS core's event types, preflight and pair-room path rather than `SmsProvider`'s HTTP shape (`sms.rs` gives
+  them up as functions first). The SMS screens, `store#PhoneNumber`, the People list and `store#Bridge`'s `sms-` rule
+  take it as they are. `configJson`: the number (E.164), the gateway domain (`cheogram.com`), limits. One bridge per
+  number; the number's JID is `+15551234567@<domain>`, registered with JMP by `change jabber id` (or at sign-up).
+- **In.** A message from `<number>@cheogram.com` to the number's JID (handed by the router to a Rust service of
+  `moqui-channels`, `receive#JmpStanza`) becomes an `SmsEvent` for `ingest#Event`
   (`transportVerified`, as the stanza came over an authenticated s2s stream from `cheogram.com`); the pair room is the
   number's and the outside number's, so texts sit with the SIP or Jingle calls and voicemail. Files by OOB as in §4.2.
   Group texts by J0's form. Anything from another domain to the number's JID is refused.
 - **Out.** `deliver` sends a message stanza from the number's JID to `<outside>@cheogram.com` through `Outbound` (s2s,
   or the edge queue); `check#SmsSend` before it (grants, limits, opt-out); receipts by XEP-0184 to
   `note#DeliveryReceipt`; an s2s failure in time is a failed delivery.
-- **No automation** (JMP's terms): `VoicePolicy.smsSystemNumber` cannot be a JMP number; `roomTextsEnabled` is refused
-  on a number whose bridge is `jmp`; `send#SmsMessage` (system texts) refuses one. Scheduled sends by the person stay.
+- **No automation** (JMP's terms; refused as `jmpNoAutomation` where RCS numbers are refused):
+  `VoicePolicy.smsSystemNumber` cannot be a JMP number; `roomTextsEnabled` is refused on a number whose bridge is `sms-jmp`; `send#SmsMessage`
+  (system texts) refuses one. Scheduled sends by the person stay.
 - **Bot messages** from bare `cheogram.com` go to a room of the number's owner named for the account (J7 adds the
   command UI).
-- **Screens.** System, Voice, Numbers: "Texts through" lists JMP bridges; Settings, Chat lets the number's person set
-  it up (self-service as GroupMe's, behind a `chat@jmp-self-service` setting) with the steps to run at JMP.
+- **Screens.** System, Voice, Numbers: "Texts through" lists JMP bridges, marked " · JMP"; Settings, Chat lets the
+  number's person set it up (self-service as GroupMe's, behind a `chat@jmp-self-service` setting) with the steps to run
+  at JMP.
 
 ### 4.4 Federation behind an edge node (J4)
 
@@ -160,8 +183,12 @@ node runs it for its paired node. The attach wizard (E10) gains the s2s DNS chec
 
 - A Jingle gateway in the host on moqui-rtc: XEP-0353 propose/proceed/accept, XEP-0166/0167 sessions mapped to and from
   SDP (XEP-0176 ICE-UDP, XEP-0320 DTLS-SRTP, XEP-0293/0294, XEP-0215 for TURN), Opus and G.711.
-- A call in from `<outside>@cheogram.com` to the number's JID is a phone call on that number (a new leg type
-  `CltJingle`): call handling, the route, voicemail, the pair room, recording and captions as for a SIP call. A call
+- A call in from `<outside>@cheogram.com` to the number's JID is a phone call on that number, a `CltPstn` leg as a
+  trunk's (D-J8): it is a PSTN call through Cheogram, so call handling, the route, voicemail, the pair room, recording
+  and captions are a SIP call's with no new branches. The SIP engine carries it: its leg thread's transport becomes a
+  trait, with RTP and SDES as today and str0m as a full ICE agent with DTLS-SRTP for Jingle, and its `Leg` says how
+  it is signalled (SIP or Jingle). Jingle maps to str0m's SDP, not `moqui-sip`'s. The engine and the s2s stream must
+  be on one cluster member. A call
   out from the Dialer on a number whose calls are on Jingle goes to `<outside>@cheogram.com`.
 - A number carries calls by its trunk (SIP) or by its bridge (Jingle): a `PhoneNumber` field `callsByEnumId` (Trunk,
   Bridge). With Jingle, the SIP account and its plain RTP are not needed; JMP's `configure calls` sends calls to the JID.
@@ -173,9 +200,13 @@ For a person who keeps their JMP account's JID on another XMPP server.
 - `crates/moqui-xmpp` gains a client side: STARTTLS and direct TLS, SASL SCRAM-SHA-256 (SHA-1 when that is all the
   server has) and PLAIN only over TLS, bind, stream management, carbons (XEP-0280) so the person's own sends from
   their phone show in the room, and MAM (XEP-0313) catch-up after a reconnect.
-- Adapter `jmp-client` (same `CbtJmp` network, `adapterName` picks it): the JID and password in `configJson`
+- The client is Moqui's own, on the crate's framing and SCRAM (`ClientExchange`, made generic over its hash for SHA-1):
+  tokio-xmpp is a dev-dependency only, MPL-2.0, which `deny.toml` would refuse in the linked graph.
+- Adapter `sms-jmp-client` (`CbtSms`, `adapterName` picks it): the JID and password in `configJson`
   (encrypted), one connection per bridge held by one node under a lease, as GroupMe's `push.rs` coordinator does,
-  with `keeps_status`. In and out as §4.3, only from and to `cheogram.com` JIDs; other contacts on that account are
+  with `keeps_status`. A carbon of the person's own text is stored as theirs, which needs an `ingest#Event` item
+  that maps to the bridge's owner (it refuses `localIdentity` today). On another member `deliver` forwards to the
+  lease holder. In and out as §4.3, only from and to `cheogram.com` JIDs; other contacts on that account are
   not bridged.
 - The room says the server stores the texts (as SMS rooms do). Jingle (J5) rides the same connection.
 
@@ -183,9 +214,12 @@ For a person who keeps their JMP account's JID on another XMPP server.
 
 - XEP-0050 ad-hoc commands to `cheogram.com` from the number's JID (both adapters): `reset sip account` fills the
   trunk's username, password and host itself; `configure calls` sets where calls go (the SIP account or the JID);
-  usage and balance on the bridge's page. A command's form rendered in the bridge's screen.
+  usage and balance in Settings, Chat's JMP section. A command's form (a XEP-0004 model in `moqui-xmpp`; nothing in the
+  repository speaks XEP-0050 yet, and its data form helpers are minimal) rendered there, since System, Chat bridges has
+  no page per bridge.
 - Trunk presets in System, Voice, Trunks: choosing a profile fills its transport, media, register and emergency
-  defaults (every profile, not JMP alone).
+  defaults (every profile, not JMP alone): the add dialog reloads for the chosen profile, as other screens'
+  `depends-on` fields do.
 
 ### 4.8 Value and cost
 
@@ -203,10 +237,12 @@ For a person who keeps their JMP account's JID on another XMPP server.
 
 - **Regression** (each under its budget): `Voice.spec.js` one feature for J1 (a JMP trunk on UDP and plain RTP saves,
   emergency refused, `engineConfig` `profile: "jmp"`, `inboundDigest: false`); `moqui-xmpp` unit tests for the s2s
-  stream, SASL EXTERNAL, dialback and the domain checks against an in-process second server; `moqui-channels` tests
-  for the `jmp` adapter against a fake Cheogram on loopback s2s (a text each way, MMS by OOB, a group text, a receipt,
-  a refused sender domain, the no-automation refusals); a `jmp-client` test against an in-process XMPP server; a
-  Jingle offer and answer mapped to SDP and back.
+  stream, SASL EXTERNAL, dialback and the domain checks against an in-process second server; `moqui-channels` tests for
+  the `sms-jmp` adapter against a fake Cheogram on loopback s2s (a text each way, MMS by OOB, a group text, a receipt, a
+  refused sender domain, the no-automation refusals); an `sms-jmp-client` test against the crate's own XMPP server in
+  process; framework specs `XmppFederation.spec.js` (the remote message rules) and `SmsJmp.spec.js` (the no-automation
+  refusals; the SMS specs are `SmsRoomMembers` and `SmsSpam`, there is no `Sms.spec.js`); a Jingle offer and answer
+  mapped to SDP and back.
 - **Integration** (`moqui-host/tests/it`): s2s between two hosts; through an edge node (queued while away, in order
   once); a Jingle call ringing a user and reaching voicemail.
 - **Acceptance**: one federation walk against Prosody in a container (dialback and EXTERNAL), run on request.
@@ -217,7 +253,7 @@ For a person who keeps their JMP account's JID on another XMPP server.
 | Phase | What | Done when |
 | --- | --- | --- |
 | J0 | Facts with a live JMP account: SIP host transports, SRTP, source addresses, codecs; Cheogram's stanzas for texts, MMS, group texts, receipts, voicemail, bot commands and Jingle (captured from a Conversations or Dino session) | §1's *(check)* marks settled, the stanzas kept as test fixtures |
-| J1 | SIP trunk profile (§4.1), SIP.md section, Testing-Needed row | A call each way on a JMP number |
+| J1 | SIP trunk profile (§4.1), SIP.md section, Testing-Needed row. Built Dec 1, not yet run live | A call each way on a JMP number |
 | J2 | C3b in one process (§4.2), XMPP.md and the attack surface docs | DMs and a federated room with a Prosody and a public server; push delivered |
 | J3 | JMP bridge (§4.3), SMS.md and Chat-Bridges.md sections | A JMP number's texts and MMS in its pair room beside its calls |
 | J4 | Edge split (§4.4) | J3 through an edge node, with the local node away and back |
@@ -247,6 +283,9 @@ J1 stands alone and comes first. J2 to J4 are C3b and serve every XMPP user. J5 
 | D-J4 | Jingle calls through Cheogram are a phase after the JMP bridge | 2026-12-01 |
 | D-J5 | The XMPP client adapter is a phase, for a JID kept on another server | 2026-12-01 |
 | D-J6 | No automation on a JMP number: not the system's text sender, no text members relay, no system texts | 2026-12-01 |
+| D-J7 | A JMP number's bridge is `CbtSms` with adapter `sms-jmp` (`sms-jmp-client` for J6), not a network of its own, so the SMS screens and rules take it as they are | 2026-12-01 |
+| D-J8 | A Jingle call is a `CltPstn` leg carried by the SIP engine, with the signalling on the engine's leg, not a new leg type | 2026-12-01 |
+| D-J9 | Build first against the documented forms with hand-written fixtures; J0's live captures replace them before a phase is called done | 2026-12-01 |
 
 ## 9. Sources
 
