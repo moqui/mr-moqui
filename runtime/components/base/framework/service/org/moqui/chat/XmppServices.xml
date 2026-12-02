@@ -204,8 +204,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="Roster">
-        <description>The roster of the current user: the other members of their direct rooms.</description>
-        <out-parameters><parameter name="userIdList" type="List"/></out-parameters>
+        <description>The roster of the current user: the other members of their direct rooms, and the JIDs of other servers
+            in it (remoteList: {jid, name, subscription, askOut, askIn}; federation, plans/JMP-Chat.md J2c).</description>
+        <out-parameters><parameter name="userIdList" type="List"/><parameter name="remoteList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const me = ec.user.userId
             const rooms = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('userId', me).disableAuthz().list()).map((row) => row.chatRoomId)
@@ -215,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (direct.length) for (const row of ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', direct).disableAuthz().list())
                 if (row.userId && row.userId !== me) others.add(row.userId)
             userIdList = Array.from(others)
+            remoteList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteRoster', {}).remoteList || []
         ]]></script></actions>
     </service>
 
@@ -234,11 +236,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="RoomInfo">
         <description>A room the current user may read, for its XMPP view: the room (with encrypted, the C7 flag, when the
-            field is there, and disappearing, a room with a timer), whether it is bridged, and its local members with their usernames and roles.</description>
+            field is there, and disappearing, a room with a timer), whether it is bridged, and its local members with their usernames and roles.
+            remoteJid: the JID on another server a conversation of federation is with (plans/JMP-Chat.md J2c).</description>
         <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="room" type="Map"/><parameter name="bridged" type="Boolean"/>
-            <parameter name="memberList" type="List"/>
+            <parameter name="memberList" type="List"/><parameter name="remoteJid"/>
         </out-parameters>
         <actions><script><![CDATA[
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
@@ -260,7 +263,85 @@ along with this software (see the LICENSE.md file). If not, see
                     .selectField('userId').selectField('username').disableAuthz().list()) names[account.userId] = account.username
             memberList = members.filter((member) => names[member.userId])
                     .map((member) => ({userId: member.userId, username: names[member.userId], roleEnumId: member.roleEnumId || 'CmrMember'}))
+            remoteJid = row.roomTypeEnumId === 'CrtExternal'
+                    ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteJidOf', {chatRoomId}).remoteJid : null
         ]]></script></actions>
+    </service>
+
+    <!-- ========== Federation: remote users (plans/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
+
+    <service verb="receive" noun="RemoteStanza" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>Internal (the federation router, its domain authenticated; an edge node's xmppIn queue later): a stanza
+            from another server to one of this server's users. A message is stored in the user's conversation with its
+            sender (ingest#Event on XMPP_FEDERATION, the sender a member from its first message) when the user takes it
+            (CHAT_XMPP_REMOTE: contacts by default, anyone or nobody; never a blocked JID or domain), and its receipt
+            (receivedId, XEP-0184) noted on the delivery it answers; a presence is applied to the user's roster
+            (RFC 6121). outcome: accepted, route (to the user's XMPP sessions as it is), reply (a presence to send back:
+            reply, show), or refused with reasonCode (badFrom, domainBlocked, noUser, blocked, notContact, notTaken,
+            notAsked, notSubscribed).</description>
+        <in-parameters>
+            <parameter name="domain" required="true"/>
+            <parameter name="from" required="true"/>
+            <parameter name="to" required="true"/>
+            <parameter name="username" required="true"><description>The user the stanza is to (its JID's node, unescaped)</description></parameter>
+            <parameter name="stanza" required="true"><description>message or presence</description></parameter>
+            <parameter name="type"/>
+            <parameter name="id"/>
+            <parameter name="body" allow-html="any"/>
+            <parameter name="receivedId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="userId"/><parameter name="chatRoomId"/>
+            <parameter name="reply"/><parameter name="show"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
+    </service>
+
+    <service verb="ensure" noun="FederationBridge" authenticate="false" allow-remote="false">
+        <description>Internal (an XMPP node that starts federating): the bridge of federation, XMPP_FEDERATION (CbtXmpp, adapter
+            xmpp), made when there is none.</description>
+        <out-parameters><parameter name="chatBridgeId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureFederationBridge', context))</script></actions>
+    </service>
+
+    <service verb="ensure" noun="RemoteRoom" authenticate="false" allow-remote="false">
+        <description>Internal (receive#RemoteStanza, in a transaction of its own): get#RemoteRoom for userId.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/><parameter name="localJid" required="true"/>
+            <parameter name="remoteJid" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="chatRoomId"/><parameter name="externalRoomId"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureRemoteRoom', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RemoteRoom">
+        <description>The current user's conversation with a JID on another server (remoteJid), made with its mapping on
+            XMPP_FEDERATION when there is none; localJid is the user's own bare JID. Refused for a JID of this server
+            (notRemote) or of a blocked domain (domainBlocked).</description>
+        <in-parameters><parameter name="localJid" required="true"/><parameter name="remoteJid" required="true"/></in-parameters>
+        <out-parameters><parameter name="chatRoomId"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureRemoteRoom', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="RosterItem">
+        <description>A JID on another server in the current user's roster, with its name (at most 1000).</description>
+        <in-parameters><parameter name="jid" required="true"/><parameter name="name"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('storeRosterItem', context))</script></actions>
+    </service>
+
+    <service verb="remove" noun="RosterItem">
+        <description>A JID on another server out of the current user's roster.</description>
+        <in-parameters><parameter name="jid" required="true"/></in-parameters>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('removeRosterItem', context)</script></actions>
+    </service>
+
+    <service verb="note" noun="RosterSubscription">
+        <description>A subscription presence the current user sends a JID on another server (type: subscribe, subscribed,
+            unsubscribe, unsubscribed; RFC 6121 §3): the roster item follows.</description>
+        <in-parameters><parameter name="jid" required="true"/><parameter name="type" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('noteSubscription', context))</script></actions>
     </service>
 
     <!-- ========== The archive ========== -->

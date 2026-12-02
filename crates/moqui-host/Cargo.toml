@@ -110,8 +110,9 @@ sip = ["rtc", "dep:moqui-sip"]
 channels = ["dep:moqui-channels"]
 # XMPP for local users (crates/moqui-xmpp, plans/archive/Comms-Framework.md §4.3 C3a, docs/interfaces/XMPP.md): the listeners
 # (src/xmpp/), /xmpp-websocket and /xmpp-upload/ on the HTTP listener. It starts only when xmpp-server@enabled is true, for
-# xmpp-server@domain. In Maximal, Enterprise and Debug; not Lite.
-xmpp = ["axum", "dep:moqui-xmpp"]
+# xmpp-server@domain. Federation (C3b, plans/JMP-Chat.md §4.2) with xmpp-server@s2s-enabled: hickory for remote servers' SRV
+# records, the public roots for their certificates. In Maximal, Enterprise and Debug; not Lite.
+xmpp = ["axum", "dep:moqui-xmpp", "dep:webpki-roots", "dep:hickory-resolver"]
 telemetry = ["moqui-core/telemetry"]
 # gRPC (tonic) on HTTP/2: the cluster's transport (src/cluster_grpc/, plans/archive/Cluster.md), with the generated
 # clients and servers of our own .proto files, and the OTLP/gRPC receiver, opened only when
@@ -195,6 +196,8 @@ moqui-sip = { workspace = true, optional = true }
 moqui-channels = { workspace = true, optional = true }
 # XMPP for local users (crates/moqui-xmpp), under the xmpp feature.
 moqui-xmpp = { workspace = true, optional = true }
+# XMPP federation (C3b, plans/JMP-Chat.md §4.2): the SRV records of remote servers, under the xmpp feature.
+hickory-resolver = { workspace = true, optional = true }
 # The DAV server, the VCard and ICalendar tools and elFinder (crates/moqui-dav), in every build; /dav/ and SFTP serve it.
 moqui-dav = { workspace = true }
 # Vaults (crates/moqui-vault-server) under the vault feature, managed instances (crates/moqui-instance) under the

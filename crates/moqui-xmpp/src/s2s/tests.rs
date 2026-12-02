@@ -77,7 +77,11 @@ impl ResolvesServerCert for OneCert {
 
 fn tls(cert: &str) -> Tls {
     let key = certified(cert);
-    Tls::new(Arc::new(OneCert(Arc::clone(&key))), Some(key), roots())
+    Tls::new(
+        Arc::new(OneCert(Arc::clone(&key))),
+        Some(Arc::new(super::cert::OneCert(key))),
+        roots(),
+    )
 }
 
 /// What the router of a server got.
@@ -255,6 +259,27 @@ async fn dialback_authenticates_a_self_signed_server() {
     let (domain, stanza) = a.next().await;
     assert_eq!(domain, "b.example");
     assert_eq!(body(&stanza), "got it");
+}
+
+#[tokio::test]
+async fn with_valid_certificates_required_a_self_signed_server_is_federated_with_neither_way() {
+    let net = Arc::new(Net::default());
+    let mut a = node(&net, "a.example", "self", |_| {});
+    let mut b = node(&net, "b.example", "b", |config| config.require_valid_certs = true);
+    // a.example's dialback is answered invalid: its stanza comes back to it as an error
+    a.s2s
+        .send(message("alice@a.example", "bob@b.example", "by dialback"))
+        .unwrap();
+    let (_, bounced) = a.next().await;
+    assert_eq!(bounced.attr("type"), Some("error"), "returned: {bounced:?}");
+    assert_eq!(count(&b.s2s.counters.inbound_by_dialback), 0);
+    // and b.example opens no stream to a server whose certificate does not prove it
+    b.s2s
+        .send(message("bob@b.example", "alice@a.example", "not sent"))
+        .unwrap();
+    let (_, bounced) = b.next().await;
+    assert_eq!(bounced.attr("type"), Some("error"), "returned: {bounced:?}");
+    assert_eq!(count(&b.s2s.counters.outbound_external), 0);
 }
 
 /// A raw peer over direct TLS to `server`, presenting `cert`, with its stream open from `from` to `to`; the

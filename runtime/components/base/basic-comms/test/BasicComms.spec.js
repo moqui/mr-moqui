@@ -248,6 +248,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("Calls that ring through") && page.output.includes("Basic Comms basic.comms.spec")
         // the user's own GroupMe (on unless chat@groupme-self-service is false): not connected, its token form
         page.output.includes("Paste your GroupMe access token") && page.output.includes("Access token")
+        // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
+        page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
         after.dndAllowed.length == 0
     }
 })

@@ -29,6 +29,9 @@
 //! What is advertised is one list ([`features`]), so service discovery and the docs' XEP-0479 claims cannot drift
 //! apart from what the session answers.
 
+/// The element type stanzas are, for the host's federation code (moqui-host links no XML crate of its own).
+pub use minidom;
+
 pub mod backend;
 pub mod conn;
 pub mod fast;
@@ -79,6 +82,9 @@ pub struct Config {
     /// (`xmpp-server@routed-burst`) (SEC-COM-19).
     pub routed_rate: f64,
     pub routed_burst: f64,
+    /// Federation is on (an [`Outbound`] that sends): a JID of another server is a [`session`] target, not refused
+    /// `remote-server-not-found` (plans/JMP-Chat.md §4.2, J2c).
+    pub federation: bool,
 }
 
 impl Config {
@@ -98,6 +104,7 @@ impl Config {
             decoy_key: Vec::new(),
             routed_rate: registry::ROUTED_RATE,
             routed_burst: registry::ROUTED_BURST,
+            federation: false,
             domain,
         }
     }

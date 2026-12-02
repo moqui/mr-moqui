@@ -34,7 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="savePrivacy" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
     <transition name="savePreferences">
         <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, typing:typing,
-                linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes, saveFlags:true}"/>
+                linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes,
+                xmppRemote:xmppRemote, saveFlags:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Chat preferences saved</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -120,7 +121,8 @@ along with this software (see the LICENSE.md file). If not, see
             const prefs = prefsOut.prefs
             const yn = (flag) => (flag ? 'Y' : 'N')
             chatPrefs = {notifyDefault: prefs.notifyDefault || '', notifyPreview: yn(prefs.notifyPreview), sounds: yn(prefs.sounds), enterSends: yn(prefs.enterSends), readReceipts: yn(prefs.readReceipts),
-                typing: yn(prefs.typing), linkPreviews: yn(prefs.linkPreviews), autoAwayMinutes: String(prefs.autoAwayMinutes)}
+                typing: yn(prefs.typing), linkPreviews: yn(prefs.linkPreviews), autoAwayMinutes: String(prefs.autoAwayMinutes),
+                xmppRemote: prefs.xmppRemote || 'contacts'}
             dndPrefs = {dndFrom: prefs.dndFrom || '', dndTo: prefs.dndTo || ''}
             privacyPrefs = {screenSecurity: prefs.screenSecurity || 'off', otpDelete: yn(prefs.otpDelete)}
             hasDnd = !!(prefs.dndFrom && prefs.dndTo)
@@ -169,6 +171,9 @@ along with this software (see the LICENSE.md file). If not, see
                             <drop-down><option key="5" text="5 minutes without input"/><option key="10" text="10 minutes without input"/>
                                 <option key="15" text="15 minutes without input"/><option key="30" text="30 minutes without input"/>
                                 <option key="60" text="An hour without input"/></drop-down></default-field></field>
+                        <field name="xmppRemote"><default-field title="Messages from other XMPP servers" tooltip="When this server federates: who on another server may start a conversation with you">
+                            <drop-down><option key="contacts" text="My contacts, and people I have written to"/><option key="anyone" text="Anyone"/>
+                                <option key="nobody" text="Nobody"/></drop-down></default-field></field>
                         <field name="saveButton"><default-field title="Save"><submit/></default-field></field>
                     </form-single>
                     <container style="row items-center q-gutter-x-sm q-mt-sm">

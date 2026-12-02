@@ -1560,3 +1560,144 @@ async fn a_detached_session_keeps_no_location_positions_but_a_shown_shares_end()
     assert_eq!(jane.session.unacked(), before + 1, "the shown share's end");
     assert!(jane.session.resumable().is_some());
 }
+
+/// A server that federates, its stanzas for other servers kept.
+fn federated() -> (Arc<Server>, Arc<Fake>, Arc<std::sync::Mutex<Vec<Element>>>) {
+    let fake = Fake::new();
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = Config::for_domain("moqui.local");
+    config.federation = true;
+    let server = Server::with_outbound(
+        config,
+        Arc::clone(&fake) as Arc<dyn crate::backend::Backend>,
+        Box::new(Recorder(Arc::clone(&sent))),
+    );
+    let _ = fake.server.set(Arc::downgrade(&server));
+    (server, fake, sent)
+}
+
+fn sent_text(sent: &std::sync::Mutex<Vec<Element>>) -> Vec<String> {
+    sent.lock().unwrap().iter().map(crate::framing::write).collect()
+}
+
+#[tokio::test]
+async fn a_message_to_a_remote_jid_goes_into_its_conversation_and_its_answer_comes_from_that_jid() {
+    let (server, fake, sent) = federated();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    john.send("<presence/>").await;
+    john.send("<message type='chat' to='Friend@Remote.test/phone' id='r-1'><body>Hi there</body></message>")
+        .await;
+    let room = {
+        let state = fake.state.lock().unwrap();
+        let (id, jid) = state
+            .remote_rooms
+            .iter()
+            .next()
+            .map(|(id, jid)| (id.clone(), jid.clone()))
+            .expect("a conversation");
+        assert_eq!(jid, "friend@remote.test");
+        let room = state.rooms.iter().find(|room| room.id == id).unwrap();
+        assert_eq!(room.events.len(), 1, "kept, to go out through federation's bridge");
+        id
+    };
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "a kept message leaves through the bridge, not as it came"
+    );
+
+    // a chat state is not kept: it goes to the other server as it is, from the session's full JID
+    john.send("<message type='chat' to='friend@remote.test/phone'><composing xmlns='http://jabber.org/protocol/chatstates'/></message>")
+        .await;
+    let out = sent_text(&sent);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains("from='john.doe@moqui.local/phone") && out[0].contains("composing"),
+        "{out:?}"
+    );
+
+    // the remote's answer, stored as an external actor's, comes from its JID
+    fake.message_from_remote(&room, "Hello back");
+    let got = john.pump().await;
+    let got = find(&got, "message", ns::CLIENT).expect("the answer");
+    assert_eq!(got.attr("from"), Some("friend@remote.test"));
+    assert_eq!(got.attr("type"), Some("chat"));
+    assert_eq!(
+        got.get_child("body", ns::CLIENT).map(Element::text).as_deref(),
+        Some("Hello back")
+    );
+}
+
+#[tokio::test]
+async fn without_federation_a_remote_jid_is_refused() {
+    let (server, _) = server();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let refused = text_of(
+        &john
+            .send("<message type='chat' to='friend@remote.test' id='r-2'><body>Hi</body></message>")
+            .await,
+    );
+    assert!(refused.contains("remote-server-not-found"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_roster_keeps_remote_jids_their_subscriptions_go_out_and_presence_goes_to_subscribers() {
+    let (server, fake, sent) = federated();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    john.send("<presence/>").await;
+    let set = text_of(
+        &john
+            .send("<iq type='set' id='rs1'><query xmlns='jabber:iq:roster'><item jid='friend@remote.test' name='Friend'/></query></iq>")
+            .await,
+    );
+    assert!(
+        set.contains("jid='friend@remote.test'") && set.contains("type='result'"),
+        "pushed and answered: {set}"
+    );
+    john.send("<presence type='subscribe' to='friend@remote.test'/>").await;
+    let out = sent_text(&sent);
+    assert!(
+        out.iter().any(|s| s.contains("type='subscribe'")
+            && s.contains("from='john.doe@moqui.local'")
+            && !s.contains("/phone")),
+        "a subscription goes from the bare JID: {out:?}"
+    );
+    assert!(fake
+        .state
+        .lock()
+        .unwrap()
+        .subscriptions
+        .iter()
+        .any(|(_, jid, kind)| jid == "friend@remote.test" && kind == "subscribe"));
+
+    // once the contact may see the user's presence, it goes to them
+    for item in fake.state.lock().unwrap().remote_roster.iter_mut() {
+        item.2 = "from".to_string();
+    }
+    let roster = text_of(
+        &john
+            .send("<iq type='get' id='rg'><query xmlns='jabber:iq:roster'/></iq>")
+            .await,
+    );
+    assert!(
+        roster.contains("friend@remote.test") && roster.contains("subscription='from'"),
+        "{roster}"
+    );
+    sent.lock().unwrap().clear();
+    john.send("<presence><show>away</show></presence>").await;
+    let out = sent_text(&sent);
+    assert!(
+        out.iter()
+            .any(|s| s.contains("to='friend@remote.test'") && s.contains("<show>away</show>")),
+        "{out:?}"
+    );
+
+    // an iq to another server goes as it is
+    sent.lock().unwrap().clear();
+    john.send("<iq type='get' to='friend@remote.test/phone' id='q1'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>")
+        .await;
+    let out = sent_text(&sent);
+    assert!(
+        out.len() == 1 && out[0].contains("from='john.doe@moqui.local/phone"),
+        "{out:?}"
+    );
+}

@@ -58,8 +58,9 @@ const DECOY_KEY: &str = "xmpp-server@scram-decoy-key";
 /// Why a dedicated edge node runs none.
 const EDGE_NODE: &str = "an edge node starts no XMPP server";
 
-/// The settings the entry reads: what its node is started for, then what applies to the next session.
-const SELECTORS: [&str; 16] = [
+/// The settings the entry reads: what its node is started for (federation's too), then what applies to the next
+/// session.
+const SELECTORS: [&str; 28] = [
     ENABLED,
     moqui_core::comms::XMPP_DOMAIN,
     "xmpp-server@rooms-domain",
@@ -76,6 +77,18 @@ const SELECTORS: [&str; 16] = [
     DECOY_KEY,
     "xmpp-server/upload@url",
     "xmpp-server/upload@max-bytes",
+    crate::xmpp::s2s::ENABLED,
+    crate::xmpp::s2s::PORT,
+    crate::xmpp::s2s::DIALBACK_SECRET,
+    crate::xmpp::s2s::SELECTORS[0],
+    crate::xmpp::s2s::SELECTORS[1],
+    crate::xmpp::s2s::SELECTORS[2],
+    crate::xmpp::s2s::SELECTORS[3],
+    crate::xmpp::s2s::SELECTORS[4],
+    crate::xmpp::s2s::SELECTORS[5],
+    crate::xmpp::s2s::SELECTORS[6],
+    crate::xmpp::s2s::SELECTORS[7],
+    crate::xmpp::s2s::SELECTORS[8],
 ];
 
 /// What the XMPP server wants of the running conf `setting` reads (by selector, trimmed, empty when unset), with its
@@ -86,6 +99,7 @@ pub(super) fn xmpp_wanted(
     setting: &dyn Fn(&str) -> String,
     edge_node: bool,
     decoy_key: &str,
+    dialback_secret: &str,
 ) -> Wanted<XmppBind, XmppLive> {
     if !switch_on(&setting(ENABLED)) {
         return Wanted::Off(format!("{ENABLED} is false"));
@@ -93,7 +107,7 @@ pub(super) fn xmpp_wanted(
     if edge_node {
         return Wanted::Off(EDGE_NODE.to_string());
     }
-    match crate::xmpp::settings(setting, decoy_key) {
+    match crate::xmpp::settings(setting, decoy_key, dialback_secret) {
         Ok((bind, in_place)) => Wanted::On { bind, in_place },
         Err(reason) => Wanted::Failed(reason),
     }
@@ -102,10 +116,14 @@ pub(super) fn xmpp_wanted(
 /// Whether a node for `new` would take a port a node for `old` holds while both run: one of its client ports on the
 /// port of one of `old`'s, on the same host or with either on every address. The old node then stops first.
 pub(super) fn xmpp_overlaps(old: &XmppBind, new: &XmppBind) -> bool {
-    old.ports.iter().flatten().any(|(old_host, old_port)| {
-        new.ports
-            .iter()
-            .flatten()
+    // the client ports and the s2s port
+    let ports = |bind: &XmppBind| {
+        let s2s = bind.s2s.as_ref().and_then(|s2s| s2s.listen.clone());
+        bind.ports.iter().flatten().cloned().chain(s2s).collect::<Vec<_>>()
+    };
+    let (old, new) = (ports(old), ports(new));
+    old.iter().any(|(old_host, old_port)| {
+        new.iter()
             .any(|(new_host, new_port)| super::host_overlaps((old_host, *old_port), (new_host, *new_port)))
     })
 }
@@ -135,9 +153,15 @@ fn target_of(bind: &XmppBind) -> Option<Target> {
         })
 }
 
-/// The row of a node that runs with `live`: its client ports that run and its domain, then the settings that are not
-/// what they should be and the client ports that did not open.
-pub(super) fn state_of(addresses: [Option<SocketAddr>; 2], domain: &str, live: &XmppLive, failed: &[String]) -> State {
+/// The row of a node that runs with `live`: its client ports that run and its domain, its s2s port while it runs, then
+/// the settings that are not what they should be and the ports that did not open.
+pub(super) fn state_of(
+    addresses: [Option<SocketAddr>; 2],
+    s2s: Option<SocketAddr>,
+    domain: &str,
+    live: &XmppLive,
+    failed: &[String],
+) -> State {
     let opened: Vec<String> = CLIENT_PORTS
         .iter()
         .zip(addresses)
@@ -145,6 +169,7 @@ pub(super) fn state_of(addresses: [Option<SocketAddr>; 2], domain: &str, live: &
             let kind = if *direct { "direct TLS" } else { "STARTTLS" };
             address.map(|address| format!("tcp {address} {kind}"))
         })
+        .chain(s2s.map(|address| format!("tcp {address} server to server")))
         .collect();
     let mut text = if opened.is_empty() {
         format!("for {domain}, no client port")
@@ -168,6 +193,13 @@ pub(crate) struct XmppRun {
     state: State,
 }
 
+impl XmppRun {
+    /// What its row names besides its ports: the ports that did not open and why federation did not start.
+    fn notes(&self) -> Vec<String> {
+        self.failed.iter().chain(self.node.notes()).cloned().collect()
+    }
+}
+
 impl Running<XmppLive> for XmppRun {
     fn state(&self) -> State {
         self.state.clone()
@@ -185,7 +217,13 @@ impl Running<XmppLive> for XmppRun {
             tracing::error!("XMPP: {problem}");
         }
         self.node.apply(live);
-        self.state = state_of(self.node.addresses(), self.node.domain(), live, &self.failed);
+        self.state = state_of(
+            self.node.addresses(),
+            self.node.s2s_address(),
+            self.node.domain(),
+            live,
+            &self.notes(),
+        );
     }
 
     /// Stop the node, unless a newer run took it over (it holds it too): that run goes on with it.
@@ -298,19 +336,27 @@ impl Listener for Xmpp {
                 settings.role.as_str()
             );
         }
-        // the secret only while it is wanted, by its handle: the conf's, else the seal's store, where it is generated
-        let decoy_key = if configured && !edge_node {
-            match ctx.factory.secret(DECOY_KEY) {
-                Ok(key) => key.map(|key| key.trim().to_string()).unwrap_or_default(),
-                Err(err) => {
-                    tracing::warn!("XMPP: {DECOY_KEY} could not be read: {err}");
-                    String::new()
-                }
+        // the secrets only while they are wanted, by their handles: the conf's, else the seal's store, where they are
+        // generated
+        let secret = |handle: &str| match ctx.factory.secret(handle) {
+            Ok(key) => key.map(|key| key.trim().to_string()).unwrap_or_default(),
+            Err(err) => {
+                tracing::warn!("XMPP: {handle} could not be read: {err}");
+                String::new()
             }
+        };
+        let decoy_key = if configured && !edge_node {
+            secret(DECOY_KEY)
         } else {
             String::new()
         };
-        let wanted = xmpp_wanted(&setting, edge_node, &decoy_key);
+        let federates = configured && !edge_node && switch_on(&setting(crate::xmpp::s2s::ENABLED));
+        let dialback_secret = if federates {
+            secret(crate::xmpp::s2s::DIALBACK_SECRET)
+        } else {
+            String::new()
+        };
+        let wanted = xmpp_wanted(&setting, edge_node, &decoy_key, &dialback_secret);
         match &wanted {
             Wanted::On { bind, .. } if *ctx.cause == Cause::Boot => {
                 skipped_at_boot(bind, &crate::port_check::busy_ports(NAME)).map_or(wanted, Wanted::Skipped)
@@ -343,8 +389,9 @@ impl Listener for Xmpp {
         }
         *lock(&self.current) = Arc::downgrade(&node);
         node.publish(ctx.factory);
+        let notes: Vec<String> = failed.iter().chain(node.notes()).cloned().collect();
         Ok(Some(XmppRun {
-            state: state_of(node.addresses(), node.domain(), live, &failed),
+            state: state_of(node.addresses(), node.s2s_address(), node.domain(), live, &notes),
             node,
             failed,
             stopped: false,

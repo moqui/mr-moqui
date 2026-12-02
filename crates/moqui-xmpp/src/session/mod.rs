@@ -114,9 +114,12 @@ impl Account {
 /// What the session knows of a room.
 #[derive(Debug, Clone)]
 pub(crate) struct RoomMeta {
+    /// A direct room, or a conversation with a JID on another server.
     pub direct: bool,
     /// A direct room's other member.
     pub peer_user_id: Option<String>,
+    /// A conversation's JID on another server (federation): its messages are from and to it.
+    pub peer_jid: Option<String>,
     pub name: String,
     pub topic: String,
     pub encrypted: bool,
@@ -185,6 +188,9 @@ pub struct Session {
     pub(crate) blocked: crate::registry::SharedBlocks,
     /// Capabilities (XEP-0115) asked of the client: iq id → ver; and what a ver answered.
     pub(crate) caps_asked: HashMap<String, String>,
+    /// The JIDs of other servers subscribed to the user's presence, as the last roster read gave them: the user's
+    /// presence goes to each (federation).
+    pub(crate) remote_subscribers: Vec<String>,
     pub(crate) last_beat: Option<Instant>,
     /// The session ended and was kept for resumption: its offline presence waits. Set through [`Self::set_detached`].
     pub(crate) detached: bool,
@@ -240,6 +246,7 @@ impl Session {
             ids: HashMap::new(),
             blocked: Arc::new(Mutex::new(None)),
             caps_asked: HashMap::new(),
+            remote_subscribers: Vec::new(),
             last_beat: None,
             detached: false,
             detached_shared: Arc::new(AtomicBool::new(false)),
@@ -644,6 +651,20 @@ impl Session {
             .store(detached, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Send a stanza to another server (federation), from this session's full JID; one that cannot go is refused
+    /// `remote-server-not-found` to the session.
+    pub(crate) fn send_remote(&mut self, stanza: Element) {
+        let mut stanza = stanza;
+        xml::set_attr(&mut stanza, "from", self.my_full());
+        let kind = attr(&stanza, "type");
+        if let Err(err) = self.server.outbound.send(stanza.clone()) {
+            tracing::debug!("XMPP: a stanza to {} did not go: {err}", attr(&stanza, "to"));
+            if kind != "error" && kind != "result" {
+                self.refuse(&stanza, "cancel", "remote-server-not-found", None);
+            }
+        }
+    }
+
     pub(crate) fn refuse(&mut self, stanza: &Element, kind: &str, condition: &str, text: Option<&str>) {
         if attr(stanza, "type") == "error" {
             return;
@@ -734,9 +755,11 @@ impl Session {
             self.user_ids.insert(name.to_lowercase(), id.clone());
         }
         let me = self.user_id();
+        let peer_jid = Some(backend::text(&found, "remoteJid")).filter(|jid| !jid.is_empty());
         let meta = RoomMeta {
-            direct: backend::text(room, "roomTypeEnumId") == "CrtDirect",
+            direct: backend::text(room, "roomTypeEnumId") == "CrtDirect" || peer_jid.is_some(),
             peer_user_id: members.iter().map(|(id, _, _)| id.clone()).find(|id| *id != me),
+            peer_jid,
             name: backend::text(room, "roomName"),
             topic: backend::text(room, "topic"),
             encrypted: backend::flag(room, "encrypted"),

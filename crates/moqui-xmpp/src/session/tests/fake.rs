@@ -80,6 +80,12 @@ pub struct State {
     pub location_reports: Vec<Json>,
     /// The JIDs each user blocked (`get#BlockedJids`), by userId.
     pub blocks: HashMap<String, Vec<String>>,
+    /// Federation: each conversation's remote JID, by room id.
+    pub remote_rooms: HashMap<String, String>,
+    /// The roster's outside JIDs: user, JID, subscription, asked.
+    pub remote_roster: Vec<(String, String, String, bool)>,
+    /// The subscription presences users sent (`note#RosterSubscription`): user, JID, type.
+    pub subscriptions: Vec<(String, String, String)>,
 }
 
 /// A location share as `report#XmppPosition` stands in for it: its XMPP contacts' users, and whether it is approximate.
@@ -219,6 +225,34 @@ impl Fake {
         Ok(json!({"eventSeq": seq}))
     }
 
+    /// A message from a conversation's remote JID, as ingest#Event stores it (an external actor: no senderUserId).
+    pub fn message_from_remote(&self, room_id: &str, body: &str) {
+        let mut state = self.state.lock().unwrap();
+        let Some(room) = state.rooms.iter_mut().find(|room| room.id == room_id) else {
+            return;
+        };
+        let seq = room.events.len() as i64 + 1;
+        let event = json!({"chatRoomId": room_id, "eventSeq": seq, "type": "message", "senderUserId": "", "senderActorId": "XA1",
+            "body": format!("<p>{body}</p>"), "bodyText": body, "sentDate": 1_700_000_000_000_i64 + seq * 1000, "content": {}});
+        room.events.push(event.clone());
+        let snapshot = Room {
+            id: room.id.clone(),
+            direct: room.direct,
+            public: room.public,
+            encrypted: room.encrypted,
+            disappearing: room.disappearing,
+            bridged: room.bridged,
+            topic: String::new(),
+            members: room.members.clone(),
+            events: Vec::new(),
+        };
+        drop(state);
+        self.push(
+            &snapshot,
+            json!({"kind": "event", "chatRoomId": room_id, "eventSeq": seq, "event": event}),
+        );
+    }
+
     fn answer(&self, caller: &Caller, service: &str, p: &Json) -> Result<Json, CallError> {
         let me = match caller {
             Caller::User(username) => Fake::user_id_of(username).unwrap_or("").to_string(),
@@ -348,7 +382,78 @@ impl Fake {
                     .flat_map(|room| room.members.clone())
                     .filter(|member| *member != me)
                     .collect();
-                Ok(json!({"userIdList": others}))
+                let remote: Vec<Json> = state
+                    .remote_roster
+                    .iter()
+                    .filter(|(user, ..)| *user == me)
+                    .map(|(_, jid, subscription, ask)| json!({"jid": jid, "subscription": subscription, "askOut": ask}))
+                    .collect();
+                Ok(json!({"userIdList": others, "remoteList": remote}))
+            }
+            services::REMOTE_ROOM => {
+                let jid = text(p, "remoteJid").split('/').next().unwrap_or("").to_lowercase();
+                if jid.ends_with("@moqui.local") {
+                    return refuse("A JID of this server is not a remote one");
+                }
+                let found = state
+                    .remote_rooms
+                    .iter()
+                    .find(|(id, remote)| {
+                        **remote == jid
+                            && state
+                                .rooms
+                                .iter()
+                                .any(|room| room.id == **id && room.members.contains(&me))
+                    })
+                    .map(|(id, _)| id.clone());
+                if let Some(id) = found {
+                    return Ok(json!({"chatRoomId": id}));
+                }
+                let id = format!("X{}", state.rooms.len() + 1);
+                state.rooms.push(Room {
+                    id: id.clone(),
+                    direct: false,
+                    public: false,
+                    encrypted: false,
+                    disappearing: false,
+                    bridged: true,
+                    topic: String::new(),
+                    members: vec![me.clone()],
+                    events: Vec::new(),
+                });
+                state.remote_rooms.insert(id.clone(), jid);
+                Ok(json!({"chatRoomId": id}))
+            }
+            services::STORE_ROSTER_ITEM => {
+                let jid = text(p, "jid").to_lowercase();
+                if !state
+                    .remote_roster
+                    .iter()
+                    .any(|(user, listed, ..)| *user == me && *listed == jid)
+                {
+                    state.remote_roster.push((me.clone(), jid, "none".to_string(), false));
+                }
+                Ok(json!({}))
+            }
+            services::REMOVE_ROSTER_ITEM => {
+                let jid = text(p, "jid").to_lowercase();
+                state
+                    .remote_roster
+                    .retain(|(user, listed, ..)| !(*user == me && *listed == jid));
+                Ok(json!({}))
+            }
+            services::ROSTER_SUBSCRIPTION => {
+                let (jid, kind) = (text(p, "jid").to_lowercase(), text(p, "type"));
+                state.subscriptions.push((me.clone(), jid.clone(), kind.clone()));
+                if kind == "subscribe"
+                    && !state
+                        .remote_roster
+                        .iter()
+                        .any(|(user, listed, ..)| *user == me && *listed == jid)
+                {
+                    state.remote_roster.push((me.clone(), jid, "none".to_string(), true));
+                }
+                Ok(json!({}))
             }
             services::DIRECT_ROOM => {
                 let other = text(p, "userId");
@@ -391,7 +496,8 @@ impl Fake {
                     json!({"room": {"chatRoomId": room.id, "roomTypeEnumId": if room.direct { "CrtDirect" } else { "CrtPrivate" },
                     "roomName": room.id, "topic": room.topic, "encrypted": room.encrypted, "disappearing": room.disappearing,
                     "visibilityEnumId": if room.public { "CrvUsers" } else { "CrvMembers" }},
-                    "bridged": room.bridged, "memberList": members}),
+                    "bridged": room.bridged, "memberList": members,
+                    "remoteJid": state.remote_rooms.get(&room.id).cloned().unwrap_or_default()}),
                 )
             }
             services::FIND_ROOMS => {

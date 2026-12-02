@@ -1,0 +1,205 @@
+// Remote XMPP users in chat (federation, C3b; XmppFederation.js; plans/JMP-Chat.md §4.2, J2c): a message from another server
+// reaches a user only as their CHAT_XMPP_REMOTE choice takes it (contacts by default, anyone, nobody) and never from a
+// blocked JID or domain, and lands in one conversation with its sender (a CrtExternal room mapped on XMPP_FEDERATION); a
+// receipt marks the delivery it answers; subscriptions follow RFC 6121 (presence in only from a contact the user
+// subscribed to, a probe answered only for one subscribed to the user); and get#RemoteRoom refuses this server's JIDs and
+// blocked domains. Every refusal has its positive case with the same parameters. receive#RemoteStanza runs as internal
+// work, as the federation router calls it; the user's services with authorization on, as the XMPP session calls them.
+// Run: ./moq test framework --spec XmppFederation
+const A = "FED_SPEC_A"
+const LOCAL = "fed.spec.a@moqui.local"
+const DOMAIN = "xmpp-server@domain"
+const X = "org.moqui.chat.XmppServices."
+
+function sys(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+/** A call as userId with authorization on (null: internal work, authorization off). */
+function as(userId, name, parameters) {
+    if (userId) ec.user.internalLoginUser("fed.spec.a")
+    let out = {}
+    let thrown = ""
+    const call = () => ec.service.sync().name(name.includes(".") ? name : X + name).parameters(parameters || {}).call() || {}
+    try {
+        out = userId ? call() : sys(call)
+    } catch (err) {
+        thrown = String(err.message || err)
+    }
+    const errors = thrown + (ec.message.hasError() ? ec.message.errorsString : "")
+    ec.message.clearErrors()
+    return Object.assign({errors}, out)
+}
+/** A stanza from `from` on another server to the user, as the federation router hands it over. */
+function from(from, fields) {
+    return as(null, "receive#RemoteStanza", Object.assign({domain: from.split("@").pop().split("/")[0], from, to: LOCAL,
+        username: "fed.spec.a", stanza: "message", type: "chat"}, fields))
+}
+const presence = (jid, type) => from(jid, {stanza: "presence", type})
+const item = (jid) => sys(() => ec.entity.find("moqui.xmpp.XmppRosterItem").condition({userId: A, jid}).one())
+function setPolicy(value) {
+    sys(() => {
+        ec.entity.find("moqui.security.UserPreference").condition({userId: A, preferenceKey: "CHAT_XMPP_REMOTE"}).deleteAll()
+        if (value) {
+            const row = ec.entity.makeValue("moqui.security.UserPreference")
+            row.setFields({userId: A, preferenceKey: "CHAT_XMPP_REMOTE", preferenceValue: value}, true, null, null)
+            row.create()
+        }
+    })
+}
+
+spec({
+    setupSpec() {
+        setConf(DOMAIN, "moqui.local")
+        sys(() => {
+            if (ec.entity.find("moqui.security.UserAccount").condition("userId", A).count() === 0) {
+                const account = ec.entity.makeValue("moqui.security.UserAccount")
+                account.setFields({userId: A, username: "fed.spec.a", userFullName: "Fed A", disabled: "N"}, true, null, null)
+                account.create()
+            }
+            for (const entity of ["moqui.xmpp.XmppRosterItem", "moqui.xmpp.XmppBlockedJid"]) ec.entity.find(entity).condition("userId", A).deleteAll()
+            ec.entity.find("moqui.xmpp.XmppRemoteDomain").condition("remoteDomain", "bad.test").deleteAll()
+        })
+        setPolicy(null)
+    },
+    cleanupSpec() {
+        setPolicy(null)
+        setConf(DOMAIN, null)
+    },
+})
+
+let room = null
+
+feature("a contact's message lands in one conversation with them; a stranger's is refused", {
+    when() {
+        const stranger = from("friend@remote.test/phone", {id: "m0", body: "before"})
+        const stored = as(A, "store#RosterItem", {jid: "Friend@Remote.test", name: "Friend"})
+        const first = from("friend@remote.test/phone", {id: "m1", body: "hello"})
+        const second = from("friend@remote.test/laptop", {id: "m2", body: "again"})
+        const again = from("friend@remote.test/phone", {id: "m1", body: "hello"})
+        room = first.chatRoomId
+        const info = as(A, "get#RoomInfo", {chatRoomId: room})
+        const inbound = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: room, originEnumId: "CeoInbound"}).count())
+        return {stranger, stored, first, second, again, info, inbound}
+    },
+    then({stranger, stored, first, second, again, info, inbound}) {
+        stranger.outcome == "refused" && stranger.reasonCode == "notContact"
+        stored.errors == ""
+        first.outcome == "accepted"
+        first.chatRoomId != null
+        second.chatRoomId == first.chatRoomId
+        again.chatRoomId == first.chatRoomId
+        inbound == 2
+        info.room.roomTypeEnumId == "CrtExternal"
+        info.room.roomName == "friend@remote.test"
+        info.remoteJid == "friend@remote.test"
+    }
+})
+
+feature("a blocked JID or domain is refused whoever may write; anyone takes a stranger, nobody not even a contact", {
+    when() {
+        as(A, "block#Jids", {jidList: ["spam@remote.test"]})
+        setPolicy("anyone")
+        const blocked = from("spam@remote.test", {id: "s1", body: "buy"})
+        const stranger = from("stranger@remote.test", {id: "t1", body: "hi"})
+        sys(() => {
+            const row = ec.entity.makeValue("moqui.xmpp.XmppRemoteDomain")
+            row.setFields({remoteDomain: "bad.test", blockedDate: ec.user.nowTimestamp}, true, null, null)
+            row.create()
+        })
+        const badDomain = from("someone@bad.test", {id: "b1", body: "hi"})
+        setPolicy("nobody")
+        const nobody = from("friend@remote.test", {id: "m3", body: "hello"})
+        setPolicy(null)
+        const contact = from("friend@remote.test", {id: "m3", body: "hello"})
+        return {blocked, stranger, badDomain, nobody, contact}
+    },
+    then({blocked, stranger, badDomain, nobody, contact}) {
+        blocked.reasonCode == "blocked"
+        stranger.outcome == "accepted"
+        badDomain.reasonCode == "domainBlocked"
+        nobody.reasonCode == "notContact"
+        contact.outcome == "accepted"
+    }
+})
+
+feature("subscriptions follow RFC 6121: presence in only once subscribed, a probe answered only for a contact subscribed to the user", {
+    when() {
+        const jid = "pal@remote.test"
+        const early = presence(jid + "/phone", "")
+        const unasked = presence(jid, "subscribed")
+        as(A, "note#RosterSubscription", {jid, type: "subscribe"})
+        const asked = item(jid)
+        const subscribed = presence(jid, "subscribed")
+        const seen = presence(jid + "/phone", "")
+        const probeBefore = presence(jid, "probe")
+        const theyAsk = presence(jid, "subscribe")
+        const askIn = item(jid)
+        as(A, "note#RosterSubscription", {jid, type: "subscribed"})
+        const probe = presence(jid, "probe")
+        const again = presence(jid, "subscribe")
+        const roster = as(A, "get#Roster", {})
+        return {early, unasked, asked, subscribed, seen, probeBefore, theyAsk, askIn, after: item(jid), probe, again, roster}
+    },
+    then({early, unasked, asked, subscribed, seen, probeBefore, theyAsk, askIn, after, probe, again, roster}) {
+        early.reasonCode == "notSubscribed"
+        unasked.reasonCode == "notAsked"
+        asked.askOut == "Y"
+        subscribed.outcome == "route"
+        seen.outcome == "route"
+        probeBefore.reasonCode == "notSubscribed"
+        theyAsk.outcome == "route"
+        askIn.askIn == "Y"
+        after.subscription == "both"
+        probe.outcome == "reply" && (probe.reply == "available" || probe.reply == "unavailable")
+        again.outcome == "reply" && again.reply == "subscribed"
+        roster.remoteList.some((entry) => entry.jid == "pal@remote.test" && entry.subscription == "both")
+    }
+})
+
+feature("a receipt marks the delivery it answers as delivered", {
+    when() {
+        const sent = sys(() => {
+            ec.user.internalLoginUser("fed.spec.a")
+            return ec.service.sync().name("org.moqui.chat.ChatServices.send#Message").parameters({chatRoomId: room, body: "<p>back</p>"}).call()
+        })
+        const delivery = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition({chatRoomId: room, eventSeq: sent.eventSeq}).one())
+        sys(() => {
+            delivery.setFields({statusEnumId: "CdsAccepted", remoteEventId: "moqui-spec-1", acceptedDate: ec.user.nowTimestamp}, true, null, null)
+            delivery.update()
+        })
+        const wrong = from("friend@remote.test", {id: "r0", receivedId: "moqui-spec-0"})
+        const receipt = from("friend@remote.test", {id: "r1", receivedId: "moqui-spec-1"})
+        const after = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatBridgeDeliveryId", delivery.chatBridgeDeliveryId).one())
+        return {delivery, wrong, receipt, after}
+    },
+    then({delivery, wrong, receipt, after}) {
+        delivery != null
+        delivery.chatBridgeId == "XMPP_FEDERATION"
+        wrong.outcome == "accepted"
+        receipt.outcome == "accepted"
+        after.receiptStatus == "delivered"
+    }
+})
+
+feature("get#RemoteRoom refuses this server's JIDs and a blocked domain, and gives the pair's one room", {
+    when() {
+        return {
+            local: as(A, "get#RemoteRoom", {localJid: LOCAL, remoteJid: "b@moqui.local"}),
+            rooms: as(A, "get#RemoteRoom", {localJid: LOCAL, remoteJid: "lobby@rooms.moqui.local"}),
+            blocked: as(A, "get#RemoteRoom", {localJid: LOCAL, remoteJid: "x@bad.test"}),
+            pair: as(A, "get#RemoteRoom", {localJid: LOCAL, remoteJid: "friend@remote.test/other"}),
+        }
+    },
+    then({local, rooms, blocked, pair}) {
+        local.reasonCode == "notRemote"
+        rooms.reasonCode == "notRemote"
+        blocked.reasonCode == "domainBlocked"
+        pair.errors == ""
+        pair.chatRoomId == room
+    }
+})

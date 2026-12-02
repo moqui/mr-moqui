@@ -428,6 +428,13 @@ impl CertStore {
         index.own(server_name).or_else(|| index.fallback(server_name))
     }
 
+    /// The store's own certificate for `name`, never the self-signed one: what XMPP federation presents to another
+    /// server as its domain's (`xmpp/s2s.rs`), looked up at each handshake so a renewed one is taken.
+    #[cfg(feature = "xmpp")]
+    pub(crate) fn own_for(&self, name: &str) -> Option<Arc<CertifiedKey>> {
+        self.index().own(Some(name))
+    }
+
     /// The store's certificates without the self-signed one, for an edge node's pairing, which a self-signed
     /// certificate does not count for (plans/archive/Runtime-Config.md §3.3), and gRPC's own port: a name with none of its
     /// own, and a client that sends none with no `default` pair, is refused.

@@ -239,13 +239,25 @@
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
         target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
-        xmpp-server@s2s-port (5269) is for server-to-server (federation, C3b), which is not built: nothing listens on it yet, and
-        behind an edge node it will be the edge node's (plans/archive/Edge-Node.md §5.4). On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
+        Federation (server to server, C3b; plans/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
+        connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
+        SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
+        (generated when unset, the same on every node of the domain); xmpp-server@s2s-require-valid-certs true takes only a
+        certificate that proves the domain, both ways. Outbound streams find a domain's servers by SRV and connect only to
+        public addresses unless xmpp-server@s2s-allow-internal is true (a private federation or a test), and
+        xmpp-server@s2s-hosts (domain=host:port, comma separated) names a domain's server before its SRV records; peers' certificates
+        are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
+        xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
+        domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
+        s2s setting starts the node again. Behind an edge node the edge node will take 5269 (plans/archive/Edge-Node.md §5.4,
+        JMP-Chat J4). On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
         server starts: its edge@xmpp-port and edge@xmpp-tls-port tunnel clients to the local node. An all-in-one node
         (moqui_conf__instance__node_role=all-in-one) starts its own on these ports, and tunnels the paired node's domain on edge@xmpp-port and
         edge@xmpp-tls-port, which must differ from them (a tunnel port on the same port is off, logged). -->
     <xmpp-server enabled="false" domain="" rooms-domain="" upload-domain="" port="5222" host="0.0.0.0" tls-port="5223"
-            tls-host="" s2s-port=""
+            tls-host="" s2s-enabled="false" s2s-port="5269" s2s-host="" dialback-secret="CHANGEME" s2s-rate="50"
+            s2s-burst="500" s2s-max-domains="1000" s2s-idle-seconds="600" s2s-allow-internal="false" s2s-ca-file=""
+            s2s-require-valid-certs="false" s2s-hosts=""
             websocket-enabled="false" resume-seconds="300" fast-token-days="14" pep-max-bytes="20971520"
             block-max-jids="1000" push-max-registrations="50" turn-enabled="false" turn-per-hour="30"
             routed-rate="20" routed-burst="200" scram-decoy-key="CHANGEME">

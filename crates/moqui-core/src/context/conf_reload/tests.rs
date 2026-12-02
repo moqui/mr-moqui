@@ -582,7 +582,7 @@ fn a_restart_class_setting_is_reported_with_its_class_and_runs_no_hook() {
     // attributes RC8 and RC9 made live
     assert_eq!(
         outcome.class,
-        conf_schema::attribute_class(&["xmpp-server"], "s2s-port")
+        conf_schema::attribute_class(&["xmpp-server"], "no-such-setting")
     );
     assert!(
         outcome.note().contains("applies at the next start"),

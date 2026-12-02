@@ -114,7 +114,12 @@ pub const SWITCHES: [ListenerSwitch; 9] = [
     ListenerSwitch {
         name: "XMPP",
         enabled: "xmpp-server@enabled",
-        ports: &["xmpp-server@domain", "xmpp-server@port", "xmpp-server@tls-port"],
+        ports: &[
+            "xmpp-server@domain",
+            "xmpp-server@port",
+            "xmpp-server@tls-port",
+            "xmpp-server@s2s-port",
+        ],
     },
     ListenerSwitch {
         name: "SIP",

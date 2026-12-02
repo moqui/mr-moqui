@@ -154,3 +154,4 @@ mod web_scripts;
 mod web_streaming;
 mod xmpp;
 mod xmpp_live;
+mod xmpp_s2s;
