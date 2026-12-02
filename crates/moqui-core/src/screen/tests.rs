@@ -785,6 +785,31 @@ fn a_disallowed_origin_is_refused_before_the_request_runs() {
     );
     assert_eq!(send("GET", None).status, 302);
     assert_eq!(send("OPTIONS", Some("https://app.example")).status, 204);
+    // an opaque origin's no-cors load (Chromium 156's script loads in a sandboxed frame send Origin: null) goes on,
+    // with no CORS headers; null's cors fetch, its POST and a null Origin without the fetch mode stay refused
+    let null_from = |method: &str, mode: Option<&str>| {
+        let mut call = request(method, "/go");
+        call.set_header("host", "erp.example:8080");
+        call.set_header("origin", "null");
+        if let Some(mode) = mode {
+            call.set_header("sec-fetch-mode", mode);
+        }
+        serve_at(&world.factory, call, &root)
+    };
+    for method in ["GET", "HEAD"] {
+        let response = null_from(method, Some("no-cors"));
+        assert_eq!(response.status, 302, "{method} {}", response.body_text());
+        assert_eq!(header_value(&response, "Access-Control-Allow-Origin"), None, "{method}");
+    }
+    for (method, mode) in [("GET", Some("cors")), ("POST", Some("no-cors")), ("GET", None)] {
+        let response = null_from(method, mode);
+        assert_eq!(response.status, 401, "{method} {mode:?}");
+        assert_eq!(
+            header_value(&response, "Access-Control-Allow-Origin"),
+            None,
+            "{method} {mode:?}"
+        );
+    }
 
     drop(world);
 

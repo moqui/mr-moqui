@@ -1131,7 +1131,10 @@ manifest-src 'none'; form-action 'none'; frame-ancestors 'self' <origin>; base-u
 with `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, a `Permissions-Policy` that turns the powerful
 features off, and no `X-Frame-Options`. `<origin>` is written out from the request (its `Host`, which must be a plain
 host and port, else 400, and HTTPS on TLS or from a trusted proxy), since `'self'` does not match an opaque origin. The
-`sandbox` directive sandboxes the document even when it is opened on its own. `?x=1` (the user's
+`sandbox` directive sandboxes the document even when it is opened on its own. Some Chromium builds (Debian 13's 156)
+send `Origin: null` with the frame's script, style and font loads; the server lets such a `no-cors` read through with
+no CORS headers (`web::opaque_no_cors_read`, [Attack-Surface](../security/Attack-Surface.md)), where it would otherwise
+refuse the origin and the frame would never start. `?x=1` (the user's
 `ASSIST_CANVAS_EXTERNAL`) adds `https:` to `img-src` only. **Compiled in the frame**: the component's template is compiled
 by Vue 3's full build (`libs/vue/vue.global.prod.js`) inside the frame, the only place `'unsafe-eval'` is allowed, and
 the script is evaluated there as `new Function("module", "exports", script)`; the server compiled both first to report
