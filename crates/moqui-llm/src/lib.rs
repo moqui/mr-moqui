@@ -42,6 +42,7 @@ pub mod gateway;
 pub mod json_mode;
 pub mod mcp;
 pub mod memory;
+pub mod presenter;
 pub mod prompt;
 pub mod provider;
 pub mod registry;

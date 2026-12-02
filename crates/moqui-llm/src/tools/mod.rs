@@ -32,6 +32,7 @@
 
 pub mod apps;
 pub mod ask;
+pub mod browser;
 pub mod catalog;
 pub mod data;
 pub mod dates;
@@ -140,6 +141,9 @@ pub mod caps {
     pub const UI_SCREEN_XML: &str = "ui.write:screen-xml";
     /// The `qvue-screen` canvas dialect (plans/archive/design-dev-aide.md 13.5), beside `screen-xml`.
     pub const UI_QVUE_SCREEN: &str = "ui.write:qvue-screen";
+    /// The presenter's browser (plans/Assist-Presenter.md §2.7): the host installed `BrowserSessions`
+    /// ([`crate::browser`]) and the run is a presenter request.
+    pub const BROWSER: &str = "browser";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower
@@ -161,6 +165,8 @@ impl ClientCaps {
                 caps::QUESTION_INLINE,
             ],
             Surface::Chat => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK],
+            // a chat request with the presenter's browser (plans/Assist-Presenter.md §2.7)
+            Surface::Presenter => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK, caps::BROWSER],
             Surface::A2a => &[caps::QUESTION_DATA, caps::APPROVAL_LINK],
             Surface::Mcp => &[caps::APPROVAL_LINK],
             Surface::Job => &[caps::APPROVAL_POLICY],

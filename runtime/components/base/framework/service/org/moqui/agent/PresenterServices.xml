@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Assist as a presenter in a call (plans/Assist-Presenter.md): a host starts a presenter session with a presenter
+    profile (an agent whose surfaces have presenter); a browser worker runs its Chromium, signed in as the profile's
+    run-as user under the read fence; requests run one at a time, each as its requester. Implemented in moqui-host
+    (src/presenter/services.rs) under its presenter feature. A refusal adds an error and answers a reasonCode. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="start" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::start_presenter_session">
+        <description>A host of the call starts a presenter with a profile they may use (AgentUse and the profile's
+            usePermissionId). Refused: presenterOff (calls/presenter@enabled), notFound (not a host of the call, or no such
+            profile), encrypted (an end-to-end encrypted call, D11), noRoom (a call with no chat room), profile (its run-as
+            user may do more than view, D22), notYet (externalWeb, AP5), busy (no worker has room), exists (the call has a
+            presenter), failed (the worker could not start it).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="agentId" required="true"/>
+            <parameter name="size"><description>A preset (390, 1024, 1440, 1920, with -tall; 2560, 3840) or WIDTHxHEIGHT[x2]; 1440 by default</description></parameter>
+            <parameter name="externalWeb" type="Boolean" default="false"/>
+            <parameter name="guestsView" type="Boolean" default="false"/>
+            <parameter name="agentMayResize" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="presenterSessionId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="end" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::end_presenter_session">
+        <description>A host of the call, or an AgentAdmin, ends the presenter: its browser closes, its queue is dropped,
+            its running request cancelled and its web session ended.</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="pause" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::pause_presenter_session">
+        <description>The presenter stops acting at once: its running request is cancelled; the picture stays.</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="resume" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::resume_presenter_session">
+        <description>A paused presenter acts again; its queue's next request starts.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/></in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="request" noun="Presenter" type="rust" location="moqui_host::presenter::services::request_presenter">
+        <description>A request to the presenter, queued; one runs at a time, each as its requester in their own
+            conversation with the profile (D25).</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="requestText" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="presenterRequestId"/>
+            <parameter name="statusId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="PresenterProfiles" type="rust" location="moqui_host::presenter::services::get_presenter_profiles">
+        <description>The presenter profiles the caller may pick.</description>
+        <out-parameters><parameter name="profiles" type="List"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::get_presenter_sessions">
+        <description>The presenters not ended, on every node (AgentAdmin; System › LLM › Presenters).</description>
+        <out-parameters><parameter name="sessions" type="List"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="endAll" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::end_all_presenter_sessions">
+        <description>End every presenter (AgentAdmin).</description>
+        <out-parameters><parameter name="ended" type="Long"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="signIn" noun="Presenter" type="rust" location="moqui_host::presenter::services::sign_in_presenter"
+            authenticate="anonymous-all" allow-remote="false">
+        <description>The presenter browser's sign-in (/presenter/signin): takes its one-time key once and marks the web
+            session (plans/Assist-Presenter.md §2.3).</description>
+        <in-parameters><parameter name="key" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+</services>

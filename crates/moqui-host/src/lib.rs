@@ -66,6 +66,8 @@ use moqui_channels as _;
 mod acme;
 #[cfg(feature = "presenter")]
 pub mod browser_worker;
+#[cfg(feature = "presenter")]
+pub mod presenter;
 pub mod chromium;
 // The database drivers (crates/moqui-drivers), at their old path.
 pub use moqui_drivers as db;
@@ -2387,6 +2389,9 @@ fn boot_server_factory(
     sso::install();
     #[cfg(all(feature = "axum", feature = "llm", feature = "tui"))]
     llm::screens::install(&factory);
+    // the Assist presenter's browser tool and its workers (calls/presenter@enabled)
+    #[cfg(feature = "presenter")]
+    presenter::install(&factory);
     #[cfg(feature = "print")]
     ipp::install();
     // call media (media-server@enabled), after the cluster so the node registers under its instance id; phone calls
@@ -2592,6 +2597,7 @@ pub fn build_features() -> Vec<&'static str> {
         ("devtools", cfg!(feature = "devtools")),
         ("rtc", cfg!(feature = "rtc")),
         ("speech-local", cfg!(feature = "speech-local")),
+        ("presenter", cfg!(feature = "presenter")),
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),
         ("edge", cfg!(feature = "edge")),

@@ -404,6 +404,11 @@ fn handle(
         Some(_) => (None, false),
         None => authenticate(request, parameters)?,
     };
+    // a presenter's content tab (plans/Assist-Presenter.md §2.3, D22): every request of its web session runs in the
+    // read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
+    let _presenter_fence = user::session::presenter_mark()
+        .filter(|mark| mark.starts_with("content:"))
+        .map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();

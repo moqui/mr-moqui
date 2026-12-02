@@ -1075,6 +1075,40 @@ fn login_key_header_logs_in_and_an_expired_key_does_not() {
     assert_eq!(guard.session_id(), rotated);
 }
 
+/// A presenter's sign-in key (plans/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in takes it
+/// once and marks the session, and the attribute setters app code reaches leave the mark alone.
+#[test]
+fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "presenter.view", "Secret1!");
+    let key = login::make_presenter_key("presenter.view", "content:P1").unwrap();
+    let _request = RequestSessionScope::begin();
+    let _guard = bind(&factory, None, None, false).unwrap();
+    assert!(login::apply_header_keys(Some(&key), None, None).is_err(), "a key login refuses its scope");
+    assert!(login::apply_header_keys(Some(&key), None, Some(login::PRESENTER_KEY_SCOPE)).is_err());
+    assert!(current_username().unwrap().is_none());
+    assert_eq!(login::sign_in_presenter_key(&key).unwrap(), "content:P1");
+    assert_eq!(current_username().unwrap().as_deref(), Some("presenter.view"));
+    assert_eq!(presenter_mark().as_deref(), Some("content:P1"));
+    set_session_attribute(PRESENTER_MARK, None);
+    set_session_attribute_json(PRESENTER_MARK, Some(serde_json::json!("call:P1")));
+    update_session_attribute(PRESENTER_MARK, |_| None);
+    assert_eq!(presenter_mark().as_deref(), Some("content:P1"), "app code cannot lift the mark");
+    login::logout().unwrap();
+    assert!(login::sign_in_presenter_key(&key).is_err(), "taken once");
+    assert!(login::sign_in_presenter_key("not-a-key").is_err());
+    let late = login::make_presenter_key("presenter.view", "content:P2").unwrap();
+    facade
+        .find("moqui.security.UserLoginKey")
+        .unwrap()
+        .eq("loginKey", Value::string(hash_login_key(&late).unwrap()))
+        .update_all([("thruDate".to_string(), stamp(1))])
+        .unwrap();
+    assert!(login::sign_in_presenter_key(&late).is_err(), "past its minute");
+}
+
 #[test]
 fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let (_lock, ctx, facade, _key) = setup();

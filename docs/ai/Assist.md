@@ -1582,6 +1582,44 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   user approves (never by a policy), the record's `lastUpdatedStamp` is compared first (a change meanwhile is a
   conflict), and the write is the entity-auto update as the user.
 
+### Presenter in a call
+
+Assist can present a browser in a call ([Assist-Presenter](../../plans/Assist-Presenter.md)): a server browser worker
+runs a Chromium for the session, signed in to this server as a presenter profile's account, and the agent works it on
+the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-Deploy](../Run-Deploy.md)).
+
+- **A presenter profile** is an agent whose `surfaces` include `presenter` (System › LLM › Agents). Storing one needs a
+  `chatUserId` and a `runAsUserId` that is a service user: no password, and its own groups grant only view (no allow of
+  another action, no permission; `ALL_USERS`'s grants are left to the read fence below). `usePermissionId` limits who
+  may pick it besides `AgentUse`; `sessionMaxTokens` and `sessionMaxCost` cap a session over all its requests.
+- **The browser worker** is `moqui browser-worker --listen ADDR --token-file FILE` (or `--token-env NAME`), a mode of
+  the same binary that loads no conf. The node dials the workers of `calls/presenter@worker-urls` with the bearer token
+  of `@token` or `@token-file`, or starts a child worker on a loopback port when none is named (development: a child
+  runs as the node's user). Each session gets its own Chromium with a fresh profile, its sandbox on, DevTools over a
+  pipe, and a filtering proxy that lets it reach only this server's origin (`calls/presenter@server-url`, else
+  `https://localhost` and the HTTPS port). The workers and their room are in System › LLM › Presenters.
+- **Signing in.** `start#PresenterSession` mints a one-time key of scope `presenter` (a minute, taken once, refused by
+  every key login); the worker posts it in the body of `/presenter/signin`, and the web session is marked
+  (`moqui.presenter`, which app code cannot set or clear). Every request of a marked content session runs inside the
+  entity read fence: nothing it does writes data or reaches outside, whatever the account's groups allow. Ending the
+  session ends that web session.
+- **Starting and stopping** (`org.moqui.agent.PresenterServices`): `start#PresenterSession` by a host of the call, with
+  a profile and a size (presets `390`, `1024`, `1440`, `1920`, each `-tall`, `2560`, `3840`, or `WIDTHxHEIGHT[x2]`);
+  refused `presenterOff`, `notFound`, `encrypted`, `noRoom`, `profile`, `notYet` (external sites), `busy`, `exists`,
+  `failed`. `pause#`, `resume#` and `end#PresenterSession` by a host or an AgentAdmin; Pause cancels the running
+  request. `endAll#PresenterSessions` and the list of `get#PresenterSessions` are System › LLM › Presenters'.
+- **Requests** (`request#Presenter`, a host's for now) are queued; one runs at a time, as its requester, in the
+  requester's own conversation with the profile in the call's room, on the `presenter` surface: the chat surface's
+  capabilities and the `browser` tool. Its context block names the page, the size and the last requests' outcomes.
+  When a run ends its request is done or failed with a one-line outcome, the session's token and cost totals move, and
+  the next request starts; three failures in a row (`@failure-limit`) or the session cap pause the session.
+- **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, or an http(s)
+  URL left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
+  ref of the last read (`click`, `type`, `select`, `check`, `scroll`, `press`; never a password, code or card field),
+  `point`, `back`, `forward`, `find`, `size` (only when the host allowed it). Its page text comes back as
+  `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
+  as the requester, held for approval as any chat run's are.
+
 ## Admin screens
 
 ### Agents
