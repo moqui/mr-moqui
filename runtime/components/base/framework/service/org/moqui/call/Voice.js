@@ -46,6 +46,8 @@ const NODE_STALE_MS = 60000
  * its account's at the provider, which anyone could guess online, so its calls come only from its addresses.
  */
 const PBX_PROFILES = ['VppPlainLan']
+/** The profiles whose provider takes no emergency calls (JMP, plans/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
+const NO_EMERGENCY_PROFILES = ['VppJmp']
 /** The widest inbound ranges a trunk takes: an IPv4 /8, an IPv6 /32 (moqui-sip ua.rs inbound_range). */
 const MIN_V4_PREFIX = 8
 const MIN_V6_PREFIX = 32
@@ -275,7 +277,8 @@ const MISSING_TEXT = {
 
 /** What an emergency call of this user needs, and what is missing (§5.2, D-V2). */
 function readiness(userId) {
-  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && t.statusId !== 'VtsFailed')
+  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && t.statusId !== 'VtsFailed'
+    && !NO_EMERGENCY_PROFILES.includes(t.providerProfileEnumId))
   const location = userId ? locationOf(userId) : null
   const missing = []
   if (!trunks.length) missing.push('noEmergencyTrunk')
@@ -1130,6 +1133,9 @@ function storeTrunk(p) {
   if (!TRANSPORT_CODES[transportEnumId] || !MEDIA_CODES[mediaEncryptionEnumId]) return refuse('badTrunk', 'Choose a transport and a media encryption')
   if ((transportEnumId !== 'VtrTls' || mediaEncryptionEnumId !== 'VmeSrtp') && !profileAllowsInsecure(providerProfileEnumId)) {
     return refuse('insecureNotAllowed', 'UDP or TCP signaling and plain RTP need a provider profile that allows them; TLS with SRTP is the default')
+  }
+  if (flag(pick('emergencyCapable', 'N')) === 'Y' && NO_EMERGENCY_PROFILES.includes(providerProfileEnumId)) {
+    return refuse('emergencyNotOffered', 'This provider takes no emergency calls; mark another trunk emergency-capable')
   }
   const host = String(pick('host', '') || '').trim()
   if (!host || /[\s/@]/.test(host)) return refuse('badTrunk', 'A trunk needs a host name or address')

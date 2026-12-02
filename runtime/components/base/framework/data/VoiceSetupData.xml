@@ -25,12 +25,15 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration description="SRTP" enumId="VmeSrtp" enumCode="srtp" enumTypeId="VoiceMediaEncryption" sequenceNum="1"/>
     <moqui.basic.Enumeration description="Plain RTP" enumId="VmePlain" enumCode="plain" enumTypeId="VoiceMediaEncryption" sequenceNum="2"/>
 
-    <!-- A provider profile: optionValue Y when it allows UDP or TCP signaling and plain RTP. None is verified by an
-        authorized live check yet (docs/interfaces/SIP.md); Voice.js VERIFIED_PROFILES lists those that are. -->
+    <!-- A provider profile: optionValue Y when it allows UDP or TCP signaling and plain RTP: a PBX on a private network,
+        or a named public provider whose SIP has no TLS or SRTP (JMP), chosen by name, never a silent downgrade (D-V4).
+        None is verified by an authorized live check yet (docs/interfaces/SIP.md); Voice.js VERIFIED_PROFILES lists those
+        that are, and NO_EMERGENCY_PROFILES those whose trunks may not be marked emergency-capable. -->
     <moqui.basic.EnumerationType description="Voice Provider Profile" enumTypeId="VoiceProviderProfile"/>
     <moqui.basic.Enumeration description="Telnyx (TLS, SRTP; not yet verified live)" enumId="VppTelnyx" enumCode="telnyx" enumTypeId="VoiceProviderProfile" sequenceNum="1" optionValue="N"/>
     <moqui.basic.Enumeration description="Twilio Elastic SIP (TLS, SRTP; not yet verified live)" enumId="VppTwilio" enumCode="twilio" enumTypeId="VoiceProviderProfile" sequenceNum="2" optionValue="N"/>
     <moqui.basic.Enumeration description="Sinch Elastic SIP Trunking (TLS, SRTP; not yet verified live)" enumId="VppSinch" enumCode="sinch" enumTypeId="VoiceProviderProfile" sequenceNum="3" optionValue="N"/>
+    <moqui.basic.Enumeration description="JMP personal number (UDP, plain RTP; no emergency calls; not yet verified live)" enumId="VppJmp" enumCode="jmp" enumTypeId="VoiceProviderProfile" sequenceNum="4" optionValue="Y"/>
     <moqui.basic.Enumeration description="Other provider (TLS, SRTP)" enumId="VppGeneric" enumCode="generic" enumTypeId="VoiceProviderProfile" sequenceNum="8" optionValue="N"/>
     <moqui.basic.Enumeration description="PBX on a private network (UDP or TCP, plain RTP allowed)" enumId="VppPlainLan" enumCode="plainLan" enumTypeId="VoiceProviderProfile" sequenceNum="9" optionValue="Y"/>
 

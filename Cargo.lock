@@ -5281,6 +5281,7 @@ dependencies = [
  "moqui-lib",
  "pbkdf2 0.13.0",
  "rustls",
+ "rustls-webpki",
  "rxml",
  "serde_json",
  "sha2 0.11.3",

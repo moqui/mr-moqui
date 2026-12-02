@@ -248,6 +248,30 @@ and SRTP for Elastic SIP Trunks); check each against the Sinch dashboard, and th
 - Its certificates are Let's Encrypt's, which the server's roots trust. Codecs: G.711 μ-law and A-law, Opus, G.729.
 - SMS goes through the Conversation API ([SMS](SMS.md#sinch)), not the trunk.
 
+### JMP (not yet verified)
+
+[JMP](https://jmp.chat/) is a personal US or Canadian number, for a person rather than a business's bulk use
+([plans/JMP-Chat.md](../../plans/JMP-Chat.md)). Its texts come by XMPP, not SIP; the trunk carries its calls. From
+JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
+
+- At JMP, in a chat with the bot `cheogram.com`:
+  - `reset sip account` gives the username (all digits), a three-word password and a host on Bandwidth with its port
+    (the hub's example `jmp.cbcbc7.auth.bandwidth.com:5008`). Running it again changes the password, so update the
+    trunk each time.
+  - `configure calls` sends calls in to the SIP account.
+- In Moqui, the trunk:
+  - host and port as given, transport UDP, media plain RTP, profile JMP (it allows UDP and plain RTP by name, never
+    as a silent downgrade);
+  - the username and password the bot gave;
+  - register on;
+  - emergency off: JMP takes no emergency calls (911, 112, 999), and a JMP trunk cannot be marked
+    emergency-capable (`emergencyNotOffered`).
+- The leg to JMP is not encrypted (JMP says its SIP calls are not); the browser's leg is. Use TLS and SRTP instead if
+  the live check finds the host offers them.
+- A home or office that needs emergency calls keeps another trunk marked emergency-capable.
+- The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation, not this trunk
+  ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J3).
+
 ### Other providers
 
 The generic profile, TLS and SRTP, fits providers that take digest-registered or IP-authenticated trunks:
@@ -653,7 +677,8 @@ and limits (D-V2).
 
 Before emergency calling is enabled for a deployment, check off:
 
-1. The trunk's provider takes emergency calls, and the trunk is marked emergency-capable.
+1. The trunk's provider takes emergency calls, and the trunk is marked emergency-capable. A profile whose provider
+   takes none (JMP) cannot be.
 2. Each location's address is validated with the provider, and its provider reference recorded.
 3. Each callback number is provisioned with the provider for its location (Telnyx: emergency calling enabled on the
    number with its address).

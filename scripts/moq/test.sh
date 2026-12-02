@@ -171,6 +171,29 @@ parse_suite_opts() {
         esac
         shift
     done
+    # With no package option every step runs the same one, named here: the release package, which the first step
+    # builds, or with --nobuild the newer binary as the suite starts. Each step's own choice would be the newer binary
+    # when it runs, and the suite's cargo test writes target/debug/moqui, so the specs after it ran on the unoptimized
+    # debug binary, twice as slow, and failed their time budgets.
+    local opt nobuild='' package=''
+    for opt in ${SUITE_MOQ_OPTS[@]+"${SUITE_MOQ_OPTS[@]}"}; do
+        case $opt in
+            --nobuild) nobuild=1 ;;
+            *) package=$opt ;;
+        esac
+    done
+    if [ -z "$package" ]; then
+        package=--release
+        if [ -n "$nobuild" ]; then
+            local release debug
+            release=$(binary_path release)
+            debug=$(binary_path debug)
+            if [ -x "$debug" ] && { [ ! -x "$release" ] || [ "$debug" -nt "$release" ]; }; then
+                package=--debug
+            fi
+        fi
+        SUITE_MOQ_OPTS=("$package" ${SUITE_MOQ_OPTS[@]+"${SUITE_MOQ_OPTS[@]}"})
+    fi
 }
 
 # The framework's suites: cargo test, the tests of this script, and the specs, client specs and security proofs of

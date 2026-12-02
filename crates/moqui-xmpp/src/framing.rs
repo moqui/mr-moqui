@@ -247,16 +247,44 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// The stream header the server sends over TCP.
-pub fn stream_header(from: &str, id: &str, to: Option<&str>) -> String {
+/// The stream header the server sends over TCP, in answer to the initiating entity's: `content` is the stream's
+/// content namespace, [`ns::CLIENT`] for a client and [`ns::SERVER`] for another server, whose stream also declares the
+/// dialback prefix (XEP-0220).
+pub fn stream_header(content: &str, from: &str, id: &str, to: Option<&str>) -> String {
     let to = to.map(|to| format!(" to='{}'", escape(to))).unwrap_or_default();
     format!(
-        "<?xml version='1.0'?><stream:stream xmlns='{}' xmlns:stream='{}' from='{}' id='{}'{to} version='1.0' xml:lang='en'>",
-        ns::CLIENT,
+        "<?xml version='1.0'?><stream:stream xmlns='{}' xmlns:stream='{}'{} from='{}' id='{}'{to} version='1.0' xml:lang='en'>",
+        escape(content),
         ns::STREAM,
+        dialback_prefix(content),
         escape(from),
         escape(id)
     )
+}
+
+/// The stream header an initiating entity sends over TCP (RFC 6120 §4.7): no id, which the receiving entity gives.
+/// `from` is left out when empty.
+pub fn initial_stream_header(content: &str, from: &str, to: &str) -> String {
+    let from = if from.is_empty() {
+        String::new()
+    } else {
+        format!(" from='{}'", escape(from))
+    };
+    format!(
+        "<?xml version='1.0'?><stream:stream xmlns='{}' xmlns:stream='{}'{}{from} to='{}' version='1.0' xml:lang='en'>",
+        escape(content),
+        ns::STREAM,
+        dialback_prefix(content),
+        escape(to)
+    )
+}
+
+fn dialback_prefix(content: &str) -> String {
+    if content == ns::SERVER {
+        format!(" xmlns:db='{}'", ns::DIALBACK)
+    } else {
+        String::new()
+    }
 }
 
 /// The `<open/>` the server sends over WebSocket.

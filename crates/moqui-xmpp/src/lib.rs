@@ -23,6 +23,8 @@
 //! - [`registry`] holds this node's sessions by user, routes the notification bus's chat pushes to them, and keeps a
 //!   detached session for resumption.
 //! - [`conn`] runs a session over a TCP connection (STARTTLS or direct TLS) or WebSocket frames.
+//! - [`s2s`] is federation (C3b): streams to and from other servers, which leave through [`Outbound`] and arrive at a
+//!   [`Router`].
 //!
 //! What is advertised is one list ([`features`]), so service discovery and the docs' XEP-0479 claims cannot drift
 //! apart from what the session answers.
@@ -35,6 +37,7 @@ pub mod framing;
 pub mod jids;
 pub mod ns;
 pub mod registry;
+pub mod s2s;
 pub mod scram;
 pub mod session;
 
@@ -139,6 +142,17 @@ impl Server {
         Server::built(config, backend, Box::new(NoFederation), guard)
     }
 
+    /// A server whose stanzas for other servers leave through `outbound` (federation, [`s2s::S2s`]) and whose failed
+    /// sign-ins are counted in `guard`, as [`Server::sharing_guard`]'s are.
+    pub fn with_outbound_and_guard(
+        config: Config,
+        backend: Arc<dyn backend::Backend>,
+        outbound: Box<dyn Outbound>,
+        guard: Arc<Mutex<SourceGuard>>,
+    ) -> Arc<Server> {
+        Server::built(config, backend, outbound, guard)
+    }
+
     /// A guard of failed sign-ins with the server's policy, for [`Server::sharing_guard`].
     pub fn new_guard() -> Arc<Mutex<SourceGuard>> {
         Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default())))
@@ -198,7 +212,8 @@ impl Server {
     }
 }
 
-/// Where a stanza for another server goes. Server-to-server is C3b; until it is built nothing leaves.
+/// Where a stanza for another server goes, in the client namespace: [`s2s::S2s`] when federation is on, else
+/// [`NoFederation`].
 pub trait Outbound: Send + Sync {
     fn send(&self, stanza: minidom::Element) -> Result<(), String>;
 }
@@ -208,6 +223,13 @@ pub struct NoFederation;
 
 impl Outbound for NoFederation {
     fn send(&self, _stanza: minidom::Element) -> Result<(), String> {
-        Err("server-to-server (federation, C3b) is not built".to_string())
+        Err("server-to-server (federation, C3b) is off".to_string())
     }
+}
+
+/// Where stanzas from other servers go (federation, [`s2s`]): each stanza of an authenticated inbound stream, and
+/// the error returned for a stanza of ours that could not be sent, in the client namespace with the remote domain it
+/// came from. It is called on the stream's task, so it hands the stanza on rather than waiting.
+pub trait Router: Send + Sync {
+    fn route(&self, domain: &str, stanza: minidom::Element);
 }
