@@ -257,7 +257,8 @@ along with this software (see the LICENSE.md file). If not, see
                 lastEventSeq: Number(row.lastEventSeq || 0), lastEventDate: toMillis(row.lastEventDate), lastChangeSeq: Number(row.lastChangeSeq || 0),
                 lastMessageSeq: row.lastMessageSeq != null ? Number(row.lastMessageSeq) : null, lastMessageUserId: row.lastMessageUserId ?? null,
                 lastMessageDate: toMillis(row.lastMessageDate), lastMessageSnippet: row.lastMessageSnippet ?? null,
-                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y'}
+                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
+                federationEnabled: row.federationEnabled === 'Y'}
             if (memberRow) member = {chatRoomId: memberRow.chatRoomId, userId: memberRow.userId, chatActorId: memberRow.chatActorId ?? null,
                 roleEnumId: memberRow.roleEnumId ?? null,
                 agentRef: memberRow.agentRef ?? null, joinedDate: toMillis(memberRow.joinedDate), leftDate: toMillis(memberRow.leftDate),
@@ -1823,7 +1824,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="update" noun="Room">
         <description>Change a room (not a direct room): its name, topic and avatar (a moderator or owner), its visibility
-            (CrvMembers or CrvUsers, CrvRecord for a record room), retention and archive (the owner). A change of name,
+            (CrvMembers or CrvUsers, CrvRecord for a record room), retention, archive and federationEnabled (the owner: users
+            of other XMPP servers may join it, XEP-0045 over federation; refused for an encrypted room, a room with a message
+            timer, a direct or an external room, as a room of another network keeps no timer). A change of name,
             topic or archive is a system event; the members' room lists hear of it on chatUser:userId.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -1833,6 +1836,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="visibilityEnumId"/>
             <parameter name="retentionDays" type="Integer"/>
             <parameter name="archived" type="Boolean"/>
+            <parameter name="federationEnabled" type="Boolean"/>
         </in-parameters>
         <actions><script><![CDATA[
             const VISIBILITIES = {members: 'CrvMembers', users: 'CrvUsers', record: 'CrvRecord'}
@@ -1852,6 +1856,18 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (given(topic) && (topic || null) !== (room.topic || null)) { room.set('topic', topic || null); changes.push({action: 'topic', topic: topic || null}) }
                 if (given(avatarLocation)) room.set('avatarLocation', avatarLocation || null)
+            }
+            if (given(federationEnabled) && federationEnabled !== (room.federationEnabled === 'Y')) {
+                if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may open the room to other servers')); return }
+                if (federationEnabled) {
+                    if (room.roomTypeEnumId === 'CrtExternal') { ec.message.addError(ec.l10n.localize('A room of another network is not opened to other servers')); return }
+                    if (room.encrypted === 'Y') { ec.message.addError(ec.l10n.localize('An encrypted room is for its members only')); return }
+                    // as a bridge: a room with a timer is not federated, and a federated one gets no timer (ChatExpiry.js)
+                    if (Number(room.messageTimerSeconds) > 0) { ec.message.addError(ec.l10n.localize('A room with disappearing messages is not opened to other servers')); return }
+                }
+                room.set('federationEnabled', federationEnabled ? 'Y' : 'N')
+                // closed: its remote occupants are out
+                if (!federationEnabled) ec.entity.find('moqui.xmpp.XmppRemoteOccupant').condition('chatRoomId', chatRoomId).disableAuthz().deleteAll()
             }
             if (given(visibilityEnumId) || given(retentionDays) || given(archived)) {
                 if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may change who may join, the retention or the archive')); return }

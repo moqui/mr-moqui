@@ -283,18 +283,44 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="domain" required="true"/>
             <parameter name="from" required="true"/>
             <parameter name="to" required="true"/>
-            <parameter name="username" required="true"><description>The user the stanza is to (its JID's node, unescaped)</description></parameter>
+            <parameter name="username"><description>The user the stanza is to (its JID's node, unescaped); none to a room</description></parameter>
             <parameter name="stanza" required="true"><description>message or presence</description></parameter>
             <parameter name="type"/>
             <parameter name="id"/>
             <parameter name="body" allow-html="any"/>
             <parameter name="receivedId"/>
+            <parameter name="oobList" type="List"><description>A message's file links (XEP-0066)</description></parameter>
+            <parameter name="chatRoomId"><description>To a room: its id, roomJid and the occupant's nick (XEP-0045)</description></parameter>
+            <parameter name="roomJid"/>
+            <parameter name="nick"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="userId"/><parameter name="chatRoomId"/>
             <parameter name="reply"/><parameter name="show"/>
+            <parameter name="occupantList" type="List"/><parameter name="subject"/><parameter name="nick"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
+    </service>
+
+    <service verb="apply" noun="RoomPresence" authenticate="false" allow-remote="false">
+        <description>Internal (receive#RemoteStanza, in a transaction of its own): a presence of a user of another server to a
+            federated room: a join (outcome joined, with the occupants and the room's subject) when the room is open to
+            other servers and the nickname is free (refused notFederated, badNick, nickTaken), or a leave (left).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/><parameter name="roomJid" required="true"/>
+            <parameter name="nick"/><parameter name="from" required="true"/><parameter name="type"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="occupantList" type="List"/><parameter name="subject"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('roomPresence', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RemoteOccupants" authenticate="false" allow-remote="false">
+        <description>Internal (the federation bridge's adapter): the users of other servers in a federated room, {jid, nick}.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters><parameter name="occupantList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteOccupants', context))</script></actions>
     </service>
 
     <service verb="ensure" noun="FederationBridge" authenticate="false" allow-remote="false">
@@ -908,28 +934,16 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
             if (ec.message.hasError()) return
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
-            const base = String(System.getProperty('xmpp_resolved_upload_url') || '').replace(/\/+$/, '')
-            // the secret never reaches the script: System.secretCodeHash keys the digest with it (SEC-SCR-03)
-            if (!base || !ec.factory.isConfValueSet('xmpp-server/upload@secret')) return
-            // a view-once photo has no URL: it opens only in MR Moqui (plans/archive/Comms-Messaging.md §18.3 phase 16)
-            if (ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: chatRoomId, eventSeq: eventSeq}).viewOnce) return
-            const files = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
-                    .orderBy('chatAttachmentId').disableAuthz().list())
-            for (const file of files) {
-                const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
-                const tokenHash = ec.user.singleUseCodeHash(token)
-                if (!ec.entity.find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).disableAuthz().count()) {
-                    const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')
-                    row.setSequencedIdPrimary()
-                    row.setFields({tokenHash: tokenHash, fileName: file.fileName, contentType: file.contentType, fileSize: file.fileSize,
-                        location: file.location, chatAttachmentId: file.chatAttachmentId, createdDate: ec.user.nowTimestamp,
-                        completedDate: ec.user.nowTimestamp}, true, null, null)
-                    row.create()
-                }
-                const urlName = String(file.fileName || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(-100)
-                urlList.push(`${base}/xmpp-upload/${token}/${urlName}`)
-            }
+            urlList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('attachmentUrls', {chatRoomId: chatRoomId, eventSeq: eventSeq}).urlList
         ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="BridgeAttachmentUrls" authenticate="false" allow-remote="false">
+        <description>Internal (the federation bridge's adapter, sending a message of a conversation with a remote JID):
+            get#AttachmentUrls with no reader to check.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/><parameter name="eventSeq" type="Integer" required="true"/></in-parameters>
+        <out-parameters><parameter name="urlList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('attachmentUrls', context))</script></actions>
     </service>
 
     <service verb="clean" noun="Uploads" authenticate="anonymous-all">

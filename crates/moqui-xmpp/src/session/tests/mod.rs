@@ -1701,3 +1701,20 @@ async fn the_roster_keeps_remote_jids_their_subscriptions_go_out_and_presence_go
         "{out:?}"
     );
 }
+
+#[tokio::test]
+async fn a_localpart_beginning_with_plus_is_a_numbers_never_a_users() {
+    let (server, fake) = server();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let calls_before = fake.state.lock().unwrap().calls.len();
+    let refused = text_of(
+        &john
+            .send("<message type='chat' to='+15550100001@moqui.local' id='n-1'><body>Hi</body></message>")
+            .await,
+    );
+    assert!(refused.contains("item-not-found"), "{refused}");
+    let users_asked = fake.state.lock().unwrap().calls[calls_before..]
+        .iter()
+        .any(|call| call.contains("get#Users"));
+    assert!(!users_asked, "a number's JID is never looked up as a user");
+}

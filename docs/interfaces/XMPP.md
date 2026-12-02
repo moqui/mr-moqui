@@ -2,9 +2,8 @@
 
 The people of a Moqui server can use an XMPP app with their chat: Conversations and Monal on phones, Dino and Gajim on
 desktops, a web client over WebSocket. Moqui is the XMPP server for its own users (C3a), and federates with other
-servers while `xmpp-server@s2s-enabled` is true (C3b, [Federation](#federation)): direct conversations, the roster
-and presence with people on other servers; their rooms are not served yet ([plans/JMP-Chat.md](../../plans/JMP-Chat.md)
-J2d). The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
+servers while `xmpp-server@s2s-enabled` is true (C3b, [Federation](#federation)): direct conversations with files, the
+roster and presence with people on other servers, and rooms their owners open to them. The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
 
 - The protocol is `crates/moqui-xmpp`, on Tokio: the stream reader and writer (`framing.rs`), SCRAM (`scram.rs`), FAST
   (`fast.rs`), the session (`session/`: sign-in, stream management, the iq handlers, chat, the archive, PEP, push),
@@ -165,6 +164,21 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   through the bridge's delivery as a `chat` message from the user's bare JID asking for a receipt (XEP-0184), and the
   remote's `<received>` marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
   the JID. Chat states, markers and Jingle messages to or from a remote JID pass as they are, not kept.
+- **Files.** A remote's file link (XEP-0066 `jabber:x:oob`; a body that is only the link is no text, as XMPP apps send
+  a file) is fetched by the federation bridge's adapter into the message: public addresses over HTTPS only (unless
+  `s2s-allow-internal`), at most the bridge media size, its name from the link, a content type outside the safe list
+  kept as `application/octet-stream`. A file the user sends goes after the text as its own message whose body and link
+  are the file's signed URL on `/xmpp-upload/` (`get#BridgeAttachmentUrls`, the URL XMPP apps get for it); a
+  view-once photo has none and does not go.
+- **Rooms** (J2d). An owner opens a room to other servers in its settings, "Open to people on other XMPP servers"
+  (`ChatServices.update#Room` `federationEnabled`; never an encrypted room, a room with disappearing messages, or an
+  external one, and a federated room takes no timer). Someone of another server joins it at
+  `<chatRoomId>@rooms.<domain>/<nick>` by presence (XEP-0045): refused `registration-required` while it is closed,
+  `conflict` for a nickname another occupant or a member's username has. A joiner is a `moqui.xmpp.XmppRemoteOccupant`
+  and gets the other remote occupants' presence, its own (status 110) and the subject; the room is mapped to the
+  federation bridge by its own JID. An occupant's groupchat message is stored as theirs (a `ChatExternalUser`, a member
+  from its first message) and reflected to every occupant from its nickname; what the room's people write goes to each
+  occupant from the writer's name, text and files. Unavailable leaves; closing the room removes its occupants.
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
   contacts (the default: a JID in their roster, or one they already have a conversation with), anyone, or nobody. Never
   a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
@@ -175,9 +189,11 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   presence goes to the contacts subscribed to the user, from each session as it changes; a probe is answered only for
   one of them; a subscription request from a JID already allowed is answered at once, else passed to the user's apps.
 - **Not yet.** A remote user's iq to a local user's app is answered `service-unavailable`; receipts for remote
-  messages are not sent (the user's app does not see the request); edits, deletes, reactions and files in a
-  conversation with a remote JID are refused (the bridge carries messages); MAM `with` a remote JID; the rooms
-  (`ChatRoom.federationEnabled`) and files are J2d.
+  messages are not sent (the user's app does not see the request); edits, deletes and reactions with remote users are
+  refused (the bridge carries messages and files); MAM `with` a remote JID. In a federated room: the local occupants'
+  presence to remote ones and theirs to local XMPP sessions, the room's history and MAM for a remote occupant, a remote
+  occupant's iqs and private messages, and the occupants of a server that went away (they stay until they leave or the
+  room is closed).
 - **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
   be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
@@ -187,6 +203,11 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 
 - A user is `username@<domain>`, in lower case. The characters a localpart cannot hold are escaped as XEP-0106 has
   them: `jane@example.com` is `jane\40example.com@<domain>`.
+- A localpart beginning with `+` is a phone number's, `+15551234567@<domain>` ([plans/JMP-Chat.md](../../plans/JMP-Chat.md)
+  D-J3), never a user's: a new or changed username beginning with `+` is refused (`moqui_core::user::canonical::claim`),
+  an account that already has one keeps it but has no XMPP address (System's Protocols readiness names them), and a
+  stanza to a number's JID is answered `item-not-found`, from a session or another server, until the number's JMP
+  bridge (J3) takes it.
 - A room is `<chatRoomId>@rooms.<domain>` when the id is already a lower-case localpart, else `x-` and the id's
   bytes in hex.
 - A room occupant's nickname is the member's username. A client that asks for another nickname gets this one (status
@@ -470,7 +491,10 @@ message delivery outside the archive; reactions in the archive; receipts (XEP-01
   chat state sent as it is, the answer from the JID, a remote JID refused with federation off, the roster's outside
   JIDs, a subscription from the bare JID, presence to the contacts subscribed, an iq passed on.
 - `./moq test framework --spec XmppFederation`: who may write (contacts, anyone, nobody), a blocked JID and domain, one
-  conversation a pair, the receipt on a delivery, RFC 6121 subscriptions and probes, and `get#RemoteRoom`'s refusals.
+  conversation a pair, the receipt on a delivery, RFC 6121 subscriptions and probes, `get#RemoteRoom`'s refusals, and a
+  federated room: the owner's switch and its refusals, joins and nicknames, an occupant's message, a leave.
+- `it xmpp_s2s` also takes a remote file into a conversation and sends Ann's out as a link, and runs a federated room:
+  the join's presence and subject, her message to the occupant, and its message reflected and kept.
 - `./moq test basic-comms --spec BasicComms`: Chat apps in qvt and tui, marking an app password made before XMPP
   sign-in, and saying XMPP is not set up while `xmpp-server@enabled` is false.
 

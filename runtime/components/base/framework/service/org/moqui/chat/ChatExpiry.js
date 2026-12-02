@@ -17,8 +17,8 @@
 //   MAX_DOWNLOADS downloads; its sender never gets the file. Once every recipient opened it, the message is due at the
 //   end of that window: its file goes then and the message stands, as Opened, to its viewOnceUntil.
 // - Bridges: a bridged, phone or federated room gets no timer and no view-once (a bridge cannot delete there), and a
-//   room with a timer is not bridged (checkBridge, with the room row locked as setRoomTimer locks it). No service sets
-//   ChatRoom.federationEnabled (it is data only): one that does must refuse a room with a timer, as checkBridge does.
+//   room with a timer is not bridged (checkBridge, with the room row locked as setRoomTimer locks it). ChatServices
+//   update#Room sets ChatRoom.federationEnabled under the same row lock and refuses a room with a timer.
 // - A failing room is skipped for FAILED_SKIP_MILLIS on this node and the worker waits before it tries again, so one
 //   room never spins the worker or holds the others back.
 // - Scheduled send (phase 15): a scheduled message gets its time when it is sent (append#Event), by the room's timer
