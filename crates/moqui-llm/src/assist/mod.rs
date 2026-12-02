@@ -33,6 +33,7 @@
 //! state a turn carries; [`prompts`] is the suggested prompts' registration point; [`audit`] has the admin services of
 //! System › LLM › Conversations, Runs and Approvals.
 
+mod adjust;
 pub mod audit;
 mod canvas;
 mod extras;

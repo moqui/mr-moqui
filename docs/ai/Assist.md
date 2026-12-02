@@ -649,12 +649,17 @@ approval card ("Remember: …"), and it is kept only when the user approves it (
 
 **Lessons** (plan 7.5, 11). A lesson is anchored to a skill, a screen path or a service. It is proposed by `remember`
 with `about` (the user said "remember for next time" about a procedure), by a rejection with feedback (on the write's
-screen path or service; a tool call has none). It is Proposed and its author's alone until an admin
+screen path or service; a tool call has none), by a write that failed and then succeeded in the same run on the same
+screen path or service (`approval::learn`: "A write here failed ("…"); it worked with `quantity` changed.", trigger
+"Failed, then succeeded: …"), and by a repeated Adjust: each canvas Adjust is kept in its message's metadata
+(`adjust {text, dialect, artifactId}`), and a similar request by the same user on another canvas (half their words in
+common, two or more) proposes the request on the dialect's skill (`openui-lang`), which the agent loads when it writes
+a canvas (`assist::adjust`, trigger "Repeated Adjust: …"; plans/LLM-A2A-Assist2.md AS28). It is Proposed and its author's alone until an admin
 approves it in System › LLM › Lessons (`review#AgentLesson`); Reject or Withdraw takes it back. It never enters a
 frozen prefix: a `skill` load shows up to three of the skill's lessons, a `screen` answer that went to a path two of
 the path's (or a screen above it), and `describe_tools` and the errors of a `run_tool` service two of the service's,
-each a `lesson:` line wrapped as `<untrusted from="lesson">`. A rejection's feedback is a lesson only while the
-requester's memory gate is open.
+each a `lesson:` line wrapped as `<untrusted from="lesson">`, and each use counts in its `useCount`. Every proposal
+but `remember`'s is a lesson only while the requester's memory gate is open.
 
 **Learned and personal skills** (4.9, 7.5, answered question 6). Save as skill (`skill op=draft`) drafts a procedure
 from a finished run's successful `screen` calls (go, set, do; secret-named fields left out) and `run_tool` services,

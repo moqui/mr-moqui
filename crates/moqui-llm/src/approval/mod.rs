@@ -30,6 +30,7 @@
 //! reported as not run ([`close_for_call`], [`expire_for_run`]). [`preview`] runs a write in the sim overlay on demand, or always for a tool configured so.
 
 pub mod handoff;
+pub(crate) mod learn;
 pub mod preview;
 pub mod steps;
 pub mod ticket;
@@ -954,6 +955,55 @@ pub fn finish(ctx: &mut TurnContext<'_>, approval_id: &str, ok: bool, result: &J
         ApprovalStatus::Failed
     };
     settle(ctx, approval_id, &[ApprovalStatus::Executing], to, result);
+    if ok {
+        learn_from_success(ctx, approval_id);
+    }
+}
+
+/// After a write succeeded: a lesson when an earlier write of the run failed on the same anchor ([`learn`]), under the
+/// requester's memory gate; a failure is logged and the write stands.
+fn learn_from_success(ctx: &TurnContext<'_>, approval_id: &str) {
+    let (Some(run), Some((factory, facade))) = (ctx.run, factory_and_facade()) else {
+        return;
+    };
+    let _lifted = fence::lift();
+    let found = quietly(|| -> Result<_, Error> {
+        let Some(done) = load(&facade, approval_id)? else {
+            return Ok(None);
+        };
+        Ok(learn::after_success(&facade, &done)?.map(|lesson| (done.user_id.clone(), lesson)))
+    });
+    match found {
+        Ok(Some((user_id, (anchor, lesson, trigger)))) => {
+            if !lesson_gate_open(&factory, &facade, &user_id, &run.conversation_id) {
+                return;
+            }
+            if let Err(error) = crate::memory::propose_lesson(
+                &facade,
+                &user_id,
+                &anchor,
+                &lesson,
+                Some(&trigger),
+                Some(&run.conversation_id),
+            ) {
+                tracing::warn!("the write of approval {approval_id} was not kept as a lesson: {error}");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!("the earlier writes of approval {approval_id}'s run could not be read: {error}"),
+    }
+}
+
+/// Whether `user_id` keeps lessons now: their memory gate (their preference, or the conversation's own) is open.
+pub(crate) fn lesson_gate_open(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: &str, conversation_id: &str) -> bool {
+    let default = crate::facade(factory).conf().assist.memory_default;
+    match crate::memory::gate(facade, user_id, Some(conversation_id), default) {
+        Ok(gate) => gate.effective(),
+        Err(error) => {
+            tracing::warn!("the memory gate of {user_id} could not be read, so no lesson was kept: {error}");
+            false
+        }
+    }
 }
 
 /// Record a conflict found before an approved write ran: the record changed since the snapshot, so nothing ran.
@@ -1465,28 +1515,10 @@ fn propose_lesson_of(
     conversation_id: &str,
     feedback: &str,
 ) {
-    let default = crate::facade(factory).conf().assist.memory_default;
-    match crate::memory::gate(facade, &view.user_id, Some(conversation_id), default) {
-        Ok(gate) if gate.effective() => {}
-        Ok(_) => return,
-        Err(error) => {
-            tracing::warn!(
-                "the memory gate of {} could not be read, so no lesson was kept: {error}",
-                view.user_id
-            );
-            return;
-        }
+    if !lesson_gate_open(factory, facade, &view.user_id, conversation_id) {
+        return;
     }
-    let anchor = match view.target_kind {
-        TargetKind::Screen => view
-            .args
-            .get("path")
-            .and_then(Json::as_str)
-            .and_then(crate::memory::Anchor::parse),
-        TargetKind::Service => crate::memory::Anchor::parse(&view.target_name),
-        TargetKind::Tool | TargetKind::File => None,
-    };
-    let Some(anchor) = anchor else {
+    let Some(anchor) = learn::anchor_of(view) else {
         return;
     };
     let summary = view
