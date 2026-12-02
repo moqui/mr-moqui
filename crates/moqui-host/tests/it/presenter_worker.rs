@@ -211,7 +211,7 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         assert!(text.contains(&format!("url: {origin}/home")), "{text}");
         assert_eq!(read["internal"], true);
         let region = ref_of(&text, "textbox \"Region\"");
-        let password = ref_of(&text, "\"Password\"");
+        let password = ref_of(&text, "textbox \"Password\"");
         let show = ref_of(&text, "button \"Show\"");
 
         let typed = ask(
