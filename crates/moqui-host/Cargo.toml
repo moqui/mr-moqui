@@ -108,7 +108,7 @@ sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # bridge adapters, one for each provider (Telnyx's is sms), GroupMe, and mesh radios (moqui-channels' mesh feature,
 # plans/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only when
 # channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not Lite.
-channels = ["dep:moqui-channels", "moqui-channels/mesh"]
+channels = ["dep:moqui-channels", "moqui-channels/mesh", "moqui-channels/jmp-client"]
 # XMPP for local users (crates/moqui-xmpp, plans/archive/Comms-Framework.md §4.3 C3a, docs/interfaces/XMPP.md): the listeners
 # (src/xmpp/), /xmpp-websocket and /xmpp-upload/ on the HTTP listener. It starts only when xmpp-server@enabled is true, for
 # xmpp-server@domain. Federation (C3b, plans/JMP-Chat.md §4.2) with xmpp-server@s2s-enabled: hickory for remote servers' SRV

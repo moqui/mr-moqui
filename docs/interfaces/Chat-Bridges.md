@@ -84,7 +84,7 @@ whose answer was lost is uncertain, never sent again), and the webhook's POST, r
 `SmsProvider`: its settings, its send request (endpoint, auth, a JSON or form body) and how it reads the answer, its
 group maximum, its webhook signature (and whether an edge node can check it), its event key and its events, and its
 files' fetch auth. Each provider is one adapter, chosen by `ChatBridge.adapterName` (`sms` is Telnyx's,
-`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API, `sms-jmp` a JMP number's over XMPP federation: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
+`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API, `sms-jmp` a JMP number's over XMPP federation, `sms-jmp-client` the same with its JID on another server: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
 same providers' business RCS: [RCS](RCS.md)), so an edge node,
 which sees no `configJson`, picks it too. A provider that signs the URL it posted to checks it against
 `chat_bridge::webhook_public_url`: the bridge's `webhookUrl`, else `channels@public-url` and the request's path and query

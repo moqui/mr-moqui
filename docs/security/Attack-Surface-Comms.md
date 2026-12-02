@@ -633,6 +633,14 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity, a nickname
   clash is refused, and its messages are reflected only to the room's remote occupants. Stanzas are not logged; a
   refusal is logged at debug with the domain and reason.
+- **A JMP number's JID on another server** (J6, `crates/moqui-xmpp/src/client.rs`, moqui-channels `jmp_client.rs`;
+  only for a bridge an administrator or the number's person made with adapter `sms-jmp-client`). The node holding the
+  bridge's lease connects out to the account's server: the host its config names or the domain's SRV targets, at public
+  addresses only unless `allowInternalAddresses`; TLS always, the certificate checked against the public roots and the
+  config's `caPem` for the account's domain; SASL refuses anything weaker than PLAIN over that TLS, and a SCRAM
+  server's signature is checked. The password is kept in the bridge's encrypted `configJson`. From the stream only the
+  gateway's messages (or carbons and archived copies of them) are taken, by the same checks as `receive#JmpStanza`; a
+  server's ping is answered, anything else is dropped.
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the

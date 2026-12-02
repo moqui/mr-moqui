@@ -571,6 +571,17 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   receipt, then each file as its own message with its link (the XMPP upload URL a file of a federated chat has). The
   delivery's id is the first message's id; a lost stream answers nothing back, so a send is accepted once queued.
   Federation off is not connected, and the texts wait.
+- **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
+  moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
+  bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,
+  and optionally `host`, `port` and `directTls` (else the domain's `_xmpps-client._tcp` and `_xmpp-client._tcp` records)
+  and `caPem`. The node holding the bridge's lease (`EdgeSenderLock` `jmp-client:<bridge>`, at most
+  `chat@jmp-client-node-max` a node) signs in as an app does (TLS, SCRAM-SHA-256-PLUS, SCRAM-SHA-256, SCRAM-SHA-1 or
+  PLAIN over TLS; presence at a negative priority, so the person's own apps come first), with message carbons; the
+  gateway's messages, and copies of them the person's other apps were sent, are taken as above, and after a dropped
+  stream the account's archive (XEP-0313) fills the gap. A send on another node waits until the holder's session
+  takes it. Not yet: a text sent from the person's own phone (a `sent` carbon) is not stored in the room, and the
+  archive catch-up runs only after a drop, not across a restart. No server federation is needed for this adapter.
 - **No group texts yet**: how JMP sends one (XEP-0033 addresses) is J0's to check, so the bridge's `groupMax` is 0 and a
   group text that comes in goes to its sender's pair room ([Group texts](#group-texts)).
 - **Tests**: `crates/moqui-channels/src/jmp_tests.rs`, against a recording federation link and hand-written stanzas

@@ -33,6 +33,7 @@
 pub use minidom;
 
 pub mod backend;
+pub mod client;
 pub mod conn;
 pub mod fast;
 pub mod features;

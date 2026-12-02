@@ -29,7 +29,8 @@
 //!   v2; [`providers::sinch`] is `sms-sinch`'s, on the Sinch Conversation API.
 //! - [`groupme`]: one person's GroupMe account (docs/interfaces/GroupMe.md).
 //! - [`jmp`]: a JMP personal number, `sms-jmp`, its texts as XMPP messages through the host's federation
-//!   (plans/JMP-Chat.md, docs/interfaces/SMS.md).
+//!   (plans/JMP-Chat.md, docs/interfaces/SMS.md); `jmp_client` (feature `jmp-client`), `sms-jmp-client`, the same
+//!   number with its JID kept on another server, signed in to as an XMPP app.
 //! - `mesh` (feature `mesh`): a mesh radio attached to the server, `meshcore` (plans/Chat-Mesh.md §4.3,
 //!   docs/interfaces/Chat-Mesh.md), on moqui-mesh. [`lease`] holds one node's claim on each of these connections.
 //! - Business RCS (plans/archive/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
@@ -44,6 +45,8 @@
 
 pub mod groupme;
 pub mod jmp;
+#[cfg(feature = "jmp-client")]
+pub mod jmp_client;
 pub mod lease;
 #[cfg(feature = "mesh")]
 pub mod mesh;
@@ -79,6 +82,9 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
         Arc::new(groupme::GroupMeAdapter::default()),
         // a JMP personal number, its texts over XMPP federation (plans/JMP-Chat.md §4.3)
         Arc::new(jmp::JmpAdapter),
+        // the same number with its JID kept on another server (J6)
+        #[cfg(feature = "jmp-client")]
+        Arc::new(jmp_client::JmpClientAdapter::default()),
         #[cfg(feature = "mesh")]
         Arc::new(mesh::MeshAdapter::default()),
     ]

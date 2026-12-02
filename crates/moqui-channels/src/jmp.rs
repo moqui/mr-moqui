@@ -69,13 +69,13 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct JmpAdapter;
 
 /// A bridge's number and gateway, from its config.
-struct Account {
-    number: String,
-    gateway: String,
+pub(crate) struct Account {
+    pub(crate) number: String,
+    pub(crate) gateway: String,
 }
 
 impl Account {
-    fn of(bridge: &BridgeInfo) -> Result<Account, String> {
+    pub(crate) fn of(bridge: &BridgeInfo) -> Result<Account, String> {
         let text = |key: &str| {
             bridge
                 .config
@@ -185,15 +185,7 @@ impl ChatBridgeAdapter for JmpAdapter {
     }
 
     fn capabilities(&self, bridge: &BridgeInfo) -> Capabilities {
-        let settings = settings(bridge);
-        Capabilities {
-            idempotent: false,
-            sends_per_minute: 0,
-            encryption: Encryption::None,
-            group_max: 0,
-            media_max_bytes: settings.max_media_bytes,
-            ..Capabilities::default()
-        }
+        capabilities(bridge)
     }
 
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
@@ -218,102 +210,133 @@ impl ChatBridgeAdapter for JmpAdapter {
             };
         }
         let from = format!("{}@{domain}", account.number);
-        let id = format!("moqui-{}", request.chat_bridge_delivery_id);
-        // the bot room: commands to JMP's bot, the gateway itself
-        if request.external_room_id == BOT_ROOM {
-            let text = request.text.as_deref().unwrap_or("").trim();
-            if text.is_empty() {
-                return DeliveryOutcome::Failed {
-                    reason_code: "bridgeUnsupported".to_string(),
-                    error: "JMP's bot takes text".to_string(),
-                };
-            }
-            return send_all(&[message_xml(&id, &from, &account.gateway, text, false)], &id);
-        }
-        let settings = settings(bridge);
-        preflight::deliver_checked(bridge, request, "JMP", 0, &settings, |request, _ours, theirs| {
-            let Some(to) = theirs.first().map(|their| format!("{their}@{}", account.gateway)) else {
-                return DeliveryOutcome::Failed {
-                    reason_code: "badMapping".to_string(),
-                    error: "no outside number".to_string(),
-                };
-            };
-            let text = request.text.as_deref().unwrap_or("").trim().to_string();
-            let links = match file_links(request) {
-                Ok(links) => links,
-                Err(error) => {
-                    return DeliveryOutcome::Retry {
-                        error: format!("the files' links: {error}"),
-                        not_connected: false,
-                    }
-                }
-            };
-            if text.is_empty() && links.is_empty() {
-                return DeliveryOutcome::Failed {
-                    reason_code: "bridgeUnsupported".to_string(),
-                    error: "nothing to text: no words, and no file with a link".to_string(),
-                };
-            }
-            if text.chars().count() > settings.max_text_length {
-                return DeliveryOutcome::Failed {
-                    reason_code: "tooLong".to_string(),
-                    error: format!("A text is at most {} characters", settings.max_text_length),
-                };
-            }
-            let mut stanzas = Vec::new();
-            if !text.is_empty() {
-                stanzas.push(message_xml(&id, &from, &to, &text, false));
-            }
-            for (index, link) in links.iter().enumerate() {
-                let file_id = if stanzas.is_empty() {
-                    id.clone()
-                } else {
-                    format!("{id}-{index}")
-                };
-                stanzas.push(message_xml(&file_id, &from, &to, link, true));
-            }
-            send_all(&stanzas, &id)
-        })
+        deliver_from(bridge, request, &account, &from, send_all)
     }
 
     fn fetch_media(&self, bridge: &BridgeInfo, url: &str, max_bytes: u64) -> Result<FetchedMedia, String> {
-        let settings = settings(bridge);
-        let max = max_bytes.min(settings.max_inbound_media_bytes);
-        // JMP's file store, named by its message: public addresses over https only, unless the bridge's
-        // allowInternalAddresses (a test's)
-        let deny = !settings.allow_internal;
-        let response = moqui_lib::http::RestClient::new()
-            .timeout(FETCH_TIMEOUT)
-            .connect_timeout(Duration::from_secs(10))
-            .max_response_bytes(max)
-            .redirects(3, true)
-            .deny_internal_addresses(deny)
-            .https_only(deny)
-            .get(url)
-            .send(false)
-            .map_err(|error| {
-                if error.message().contains("larger than the limit") {
-                    format!("the file is over {max} bytes")
-                } else {
-                    error.message().to_string()
-                }
-            })?;
-        if response.status() != 200 {
-            return Err(format!("the file's address answered {}", response.status()));
-        }
-        if u64::try_from(response.bytes().len()).unwrap_or(u64::MAX) > max {
-            return Err(format!("the file is over {max} bytes"));
-        }
-        let content_type = response
-            .response_headers()
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.clone());
-        Ok(FetchedMedia {
-            bytes: response.bytes().to_vec(),
-            content_type,
-        })
+        fetch(bridge, url, max_bytes)
     }
+}
+
+/// What a JMP number's bridge supports: texts and files, no group sends yet, no end-to-end encryption.
+pub(crate) fn capabilities(bridge: &BridgeInfo) -> Capabilities {
+    let settings = settings(bridge);
+    Capabilities {
+        idempotent: false,
+        sends_per_minute: 0,
+        encryption: Encryption::None,
+        group_max: 0,
+        media_max_bytes: settings.max_media_bytes,
+        ..Capabilities::default()
+    }
+}
+
+/// Deliver `request` of `account`'s bridge as messages from JID `from` (the number's here, or the account's elsewhere,
+/// J6), each sent by `send` (stanzas, the delivery's id): the bot room's to the gateway itself, a pair room's after the
+/// SMS core's checks.
+pub(crate) fn deliver_from(
+    bridge: &BridgeInfo,
+    request: &DeliveryRequest,
+    account: &Account,
+    from: &str,
+    send: impl FnOnce(&[String], &str) -> DeliveryOutcome,
+) -> DeliveryOutcome {
+    let id = format!("moqui-{}", request.chat_bridge_delivery_id);
+    // the bot room: commands to JMP's bot, the gateway itself
+    if request.external_room_id == BOT_ROOM {
+        let text = request.text.as_deref().unwrap_or("").trim();
+        if text.is_empty() {
+            return DeliveryOutcome::Failed {
+                reason_code: "bridgeUnsupported".to_string(),
+                error: "JMP's bot takes text".to_string(),
+            };
+        }
+        return send(&[message_xml(&id, from, &account.gateway, text, false)], &id);
+    }
+    let settings = settings(bridge);
+    preflight::deliver_checked(bridge, request, "JMP", 0, &settings, |request, _ours, theirs| {
+        let Some(to) = theirs.first().map(|their| format!("{their}@{}", account.gateway)) else {
+            return DeliveryOutcome::Failed {
+                reason_code: "badMapping".to_string(),
+                error: "no outside number".to_string(),
+            };
+        };
+        let text = request.text.as_deref().unwrap_or("").trim().to_string();
+        let links = match file_links(request) {
+            Ok(links) => links,
+            Err(error) => {
+                return DeliveryOutcome::Retry {
+                    error: format!("the files' links: {error}"),
+                    not_connected: false,
+                }
+            }
+        };
+        if text.is_empty() && links.is_empty() {
+            return DeliveryOutcome::Failed {
+                reason_code: "bridgeUnsupported".to_string(),
+                error: "nothing to text: no words, and no file with a link".to_string(),
+            };
+        }
+        if text.chars().count() > settings.max_text_length {
+            return DeliveryOutcome::Failed {
+                reason_code: "tooLong".to_string(),
+                error: format!("A text is at most {} characters", settings.max_text_length),
+            };
+        }
+        let mut stanzas = Vec::new();
+        if !text.is_empty() {
+            stanzas.push(message_xml(&id, from, &to, &text, false));
+        }
+        for (index, link) in links.iter().enumerate() {
+            let file_id = if stanzas.is_empty() {
+                id.clone()
+            } else {
+                format!("{id}-{index}")
+            };
+            stanzas.push(message_xml(&file_id, from, &to, link, true));
+        }
+        send_all(&stanzas, &id)
+    })
+}
+
+/// A file of JMP's (an inbound text's), fetched within the bridge's limits.
+pub(crate) fn fetch(bridge: &BridgeInfo, url: &str, max_bytes: u64) -> Result<FetchedMedia, String> {
+    let settings = settings(bridge);
+    let max = max_bytes.min(settings.max_inbound_media_bytes);
+    // JMP's file store, named by its message: public addresses over https only, unless the bridge's
+    // allowInternalAddresses (a test's)
+    let deny = !settings.allow_internal;
+    let response = moqui_lib::http::RestClient::new()
+        .timeout(FETCH_TIMEOUT)
+        .connect_timeout(Duration::from_secs(10))
+        .max_response_bytes(max)
+        .redirects(3, true)
+        .deny_internal_addresses(deny)
+        .https_only(deny)
+        .get(url)
+        .send(false)
+        .map_err(|error| {
+            if error.message().contains("larger than the limit") {
+                format!("the file is over {max} bytes")
+            } else {
+                error.message().to_string()
+            }
+        })?;
+    if response.status() != 200 {
+        return Err(format!("the file's address answered {}", response.status()));
+    }
+    if u64::try_from(response.bytes().len()).unwrap_or(u64::MAX) > max {
+        return Err(format!("the file is over {max} bytes"));
+    }
+    let content_type = response
+        .response_headers()
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    Ok(FetchedMedia {
+        bytes: response.bytes().to_vec(),
+        content_type,
+    })
 }
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -397,28 +420,74 @@ pub fn receive_jmp_stanza(
     if bridge.adapter_name != ADAPTER || account.number != number || status == "CbsDisabled" {
         return Ok(outcome("refused", Some("notFound")));
     }
-    if domain != account.gateway {
-        return Ok(outcome("refused", Some("badDomain")));
-    }
-    let from = bare(&text_param(parameters, "from"));
-    let kind = text_param(parameters, "type");
-    if text_param(parameters, "stanza") != "message" || kind == "error" || kind == "groupchat" {
+    if text_param(parameters, "stanza") != "message" {
         return Ok(outcome("refused", Some("notTaken")));
     }
-    let id = text_param(parameters, "id");
-    let body = text_param(parameters, "body");
-    let links: Vec<String> = list_param(parameters, "oobList")
-        .into_iter()
+    let stanza = Stanza {
+        domain,
+        from: text_param(parameters, "from"),
+        kind: text_param(parameters, "type"),
+        id: text_param(parameters, "id"),
+        body: text_param(parameters, "body"),
+        links: list_param(parameters, "oobList"),
+        receipt: text_param(parameters, "receivedId"),
+        addresses: list_param(parameters, "addressList"),
+    };
+    take(facade, &bridge, &account, &stanza)
+}
+
+/// A message from JMP's gateway, as `receive#JmpStanza` or the client adapter's stream (J6) has it.
+pub(crate) struct Stanza {
+    /// The domain it came from: the federation stream's authenticated one, or its `from`'s on a client's stream.
+    pub(crate) domain: String,
+    pub(crate) from: String,
+    pub(crate) kind: String,
+    pub(crate) id: String,
+    pub(crate) body: String,
+    /// Its files' links (XEP-0066).
+    pub(crate) links: Vec<String>,
+    /// The id a receipt (XEP-0184) answers.
+    pub(crate) receipt: String,
+    /// A group text's JIDs (XEP-0033).
+    pub(crate) addresses: Vec<String>,
+}
+
+/// Take `stanza` for `account`'s bridge: only from its gateway; a text from an outside number (its pair room, through
+/// the SMS core), a receipt, or the bot's message (the bot room). outcome accepted, or refused with reasonCode.
+///
+/// # Errors
+///
+/// Returns why the bot room could not be made.
+pub(crate) fn take(
+    _facade: &EntityFacade,
+    bridge: &BridgeInfo,
+    account: &Account,
+    stanza: &Stanza,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    if stanza.domain.to_lowercase() != account.gateway {
+        return Ok(outcome("refused", Some("badDomain")));
+    }
+    let from = bare(&stanza.from);
+    let kind = stanza.kind.as_str();
+    if kind == "error" || kind == "groupchat" {
+        return Ok(outcome("refused", Some("notTaken")));
+    }
+    let id = stanza.id.trim().to_string();
+    let body = stanza.body.trim().to_string();
+    let links: Vec<String> = stanza
+        .links
+        .iter()
+        .map(|url| url.trim().to_string())
         .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
         .take(10)
         .collect();
-    let settings = settings(&bridge);
+    let settings = settings(bridge);
     // JMP's bot: the gateway itself
     if from == account.gateway {
         if body.is_empty() {
             return Ok(outcome("refused", Some("notTaken")));
         }
-        return to_bot_room(&bridge, &id, &body).map(|()| outcome("accepted", None));
+        return to_bot_room(bridge, &id, &body).map(|()| outcome("accepted", None));
     }
     let Some(theirs) = from
         .strip_suffix(&format!("@{}", account.gateway))
@@ -426,7 +495,7 @@ pub fn receive_jmp_stanza(
     else {
         return Ok(outcome("refused", Some("notTaken")));
     };
-    let receipt = text_param(parameters, "receivedId");
+    let receipt = stanza.receipt.trim().to_string();
     events::with_mark(&bridge.chat_bridge_id, || {
         if !receipt.is_empty() {
             let event = SmsEvent::Receipt(Receipt {
@@ -439,7 +508,7 @@ pub fn receive_jmp_stanza(
                 opt_signal: None,
                 path: None,
             });
-            events::work(&bridge, &settings, event, |_| Handover::Here, |_, _| {});
+            events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
         }
         // a body that is only its file's link is no text, as XMPP apps send a file
         let text = (!body.is_empty() && !links.contains(&body)).then(|| body.clone());
@@ -450,7 +519,8 @@ pub fn receive_jmp_stanza(
                 id.clone()
             };
             // a group text's other numbers (XEP-0033), ours among them
-            let mut recipients: Vec<String> = list_param(parameters, "addressList")
+            let mut recipients: Vec<String> = stanza
+                .addresses
                 .iter()
                 .filter_map(|jid| {
                     bare(jid)
@@ -487,7 +557,7 @@ pub fn receive_jmp_stanza(
                 postback: None,
                 account: None,
             });
-            events::work(&bridge, &settings, event, |_| Handover::Here, |_, _| {});
+            events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
         }
     });
     Ok(outcome("accepted", None))
