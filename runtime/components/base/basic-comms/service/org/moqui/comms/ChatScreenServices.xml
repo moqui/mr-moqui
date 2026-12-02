@@ -896,7 +896,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="ChatThreads">
         <description>The threads the current user is in across rooms (Comms-Messaging §3, the Threads view): each thread whose
-            root the user sent or in which the user replied, with at least one reply, in a room the user can still read
+            root the user sent or in which the user replied, with at least one reply (Reply in thread only opens the thread
+            panel and stores nothing, so a message no one replied to is like any other: nothing marks it as a thread root,
+            and a thread whose replies were all deleted is none either), in a room the user can still read
             (get#RoomAccess, once a room), the one with the latest reply first. Items [{chatRoomId, roomName, roomTypeEnumId,
             threadRootEventSeq, startedByMe, rootSenderName, rootSnippet, replyCount, lastDate, lastEventSeq, lastUserId,
             lastUserName, lastSnippet, replierCount (the other people who replied, not the user), encrypted, and for an
@@ -1028,8 +1030,9 @@ along with this software (see the LICENSE.md file). If not, see
             linked: a message from that address, or with it in its To or Cc as a whole address. Drafts, Spam and Trash are
             left out. mailList: [{userId (empty for an outside person), personKey, chatRoomId, subject, date, threadKey
             (email:rootEmailMessageId), url (the thread in the Inbox under comms@app-root)}], one thread per person with
-            mail. Read-only, in one query of the mail for all of them: the last 180 days, the latest 300 matching messages
-            (a person whose mail is older than those has no line).</description>
+            mail. Read-only, in one query a person (of their own addresses, the newest few messages of the last 180 days),
+            so a busy mailbox hides no one's mail; the 100 people with the latest chat messages are asked, and one whose
+            query fails is left out with an error logged.</description>
         <out-parameters><parameter name="mailList" type="List"><parameter name="mail" type="Map"/></parameter></out-parameters>
         <actions><script><![CDATA[
             mailList = []
@@ -1094,35 +1097,41 @@ along with this software (see the LICENSE.md file). If not, see
                 return [cf.makeCondition(field, 'equals', address).ignoreCase()].concat(['%<' + one + '>%', one + ',%', '%,' + one, '%, ' + one,
                     '%,' + one + ',%', '%, ' + one + ',%'].map((pattern) => cf.makeCondition(field, 'like', pattern).ignoreCase()))
             }
-            const matches = []
-            for (const address of addresses) {
-                matches.push(cf.makeCondition('fromAddress', 'equals', address).ignoreCase())
-                matches.push(...listMatches('toAddresses', address), ...listMatches('ccAddresses', address))
-            }
             const leftOut = Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', 'in', accountIds)
                     .condition('folderKindEnumId', 'in', ['EfkTrash', 'EfkJunk']).selectField('emailFolderId').disableAuthz().list()).map((row) => row.emailFolderId)
             const since = String(Date.now() - 180 * 86400000)
-            let find = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
-                    .condition('messageDate', 'greater-equals', since).condition('statusId', 'not-equals', 'ES_DRAFT', true)
-                    .condition(cf.makeCondition(matches, 'or'))
-            if (leftOut.length) find = find.condition(cf.makeCondition([cf.makeCondition('emailFolderId', 'not-in', leftOut), cf.makeCondition('emailFolderId', 'equals', null)], 'or'))
-            const found = Array.from(find.selectField('emailMessageId').selectField('rootEmailMessageId').selectField('subject').selectField('messageDate')
-                    .selectField('sentDate').selectField('fromAddress').selectField('toAddresses').selectField('ccAddresses')
-                    .orderBy('-messageDate').limit(300).disableAuthz().list())
             const inbox = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox'
-            const done = new Set()
-            for (const message of found) {
-                const involved = [lower(message.fromAddress)].concat(addressesOf(message.toAddresses), addressesOf(message.ccAddresses))
-                for (const address of involved) {
-                    const personKey = addressOwner[address]
-                    if (!personKey || done.has(personKey)) continue
-                    done.add(personKey)
+            // one query a person, of the addresses that are theirs, the newest few: a person's mail is found however much
+            // other mail there is; the people with the latest messages first, at most MAX_PEOPLE of them
+            const MAX_PEOPLE = 100
+            const PER_PERSON = 5
+            const addressesBy = {}
+            for (const address of addresses) (addressesBy[addressOwner[address]] = addressesBy[addressOwner[address]] || []).push(address)
+            for (const personKey of people.filter((key) => addressesBy[key]).slice(0, MAX_PEOPLE)) {
+                try {
+                    const own = new Set(addressesBy[personKey])
+                    const matches = []
+                    for (const address of own) {
+                        matches.push(cf.makeCondition('fromAddress', 'equals', address).ignoreCase())
+                        matches.push(...listMatches('toAddresses', address), ...listMatches('ccAddresses', address))
+                    }
+                    let find = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
+                            .condition('messageDate', 'greater-equals', since).condition('statusId', 'not-equals', 'ES_DRAFT', true)
+                            .condition(cf.makeCondition(matches, 'or'))
+                    if (leftOut.length) find = find.condition(cf.makeCondition([cf.makeCondition('emailFolderId', 'not-in', leftOut), cf.makeCondition('emailFolderId', 'equals', null)], 'or'))
+                    const found = Array.from(find.selectField('emailMessageId').selectField('rootEmailMessageId').selectField('subject').selectField('messageDate')
+                            .selectField('sentDate').selectField('fromAddress').selectField('toAddresses').selectField('ccAddresses')
+                            .orderBy('-messageDate').limit(PER_PERSON).disableAuthz().list())
+                    // each match checked again as whole addresses (a quoted name may hold a comma)
+                    const message = found.find((one) => [lower(one.fromAddress)].concat(addressesOf(one.toAddresses), addressesOf(one.ccAddresses)).some((address) => own.has(address)))
+                    if (!message) continue
                     const threadKey = 'email:' + (message.rootEmailMessageId || message.emailMessageId)
                     for (const chatRoomId of roomsOf[personKey]) mailList.push({userId: userOf[personKey], personKey: personKey, chatRoomId: chatRoomId, subject: message.subject ?? null,
                         date: toMillis(message.messageDate) ?? toMillis(message.sentDate), threadKey: threadKey,
                         url: inbox + '?view=all&thread=' + encodeURIComponent(threadKey)})
+                } catch (err) {
+                    ec.logger.error(`The mail line of chat person ${personKey} was not read, it is left out: ${err && err.message ? err.message : err}`)
                 }
-                if (done.size === people.length) break
             }
         ]]></script></actions>
     </service>
