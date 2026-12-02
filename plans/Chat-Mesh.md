@@ -1,8 +1,10 @@
 # Chat Mesh
 
-Status 2026-12-01: CM0 to CM10 being built without radios, against the companion protocol's document and MeshCore's MIT
-sources with a fake radio; every check that needs a radio stays open until the test radios arrive. Its decisions
-are in §8; the facts it rests on are checked on a radio (CM0).
+Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
+MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
+[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). CM11 (Meshtastic) and CM12 (Reticulum)
+are not started. Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
+are checked on a radio (CM0, results on paper in §6).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
 none worth using. A server, a desktop app or a phone attaches a mesh radio over USB, local TCP or Bluetooth, and Chat
@@ -489,6 +491,11 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 | **CM10** | The Android app's radio: USB, then Bluetooth | The same from a phone, over each |
 | **CM11** | Meshtastic (§4.9): first the second look at a built-in alternative, then the helper or what replaced it | CM3's check against a radio running it, with no GPL crate in `cargo deny` |
 | **CM12** | The Reticulum and LXMF spike (§4.10) | A message each way with the Python reference; a go or no-go |
+
+**Built (first pass, Dec 2026), each with its radio check open:** CM0 on paper (§6, below); CM1 LAN-only operation;
+CM2 `moqui-mesh`; CM3 the server's adapter; CM4 policy and airtime; CM5 chat commands; CM6 admin commands over a mesh,
+with a mesh origin mark that refuses what a session must never widen; CM7 relays with origin marks; CM8 custody,
+health and positions; CM9 the desktop's radio; CM10 the Android app's radio over USB, Bluetooth and Wi-Fi.
 
 CM1 and CM5 need no radio and can start at once. CM2 to CM4 are the first usable Mesh. Each phase's commit runs its
 own tests; the full framework run is once at the end of a batch.
