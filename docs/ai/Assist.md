@@ -1627,7 +1627,8 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   a host decides it (`decide#PresenterAsk`: `once`, `director`, `decline`), drops a waiting one
   (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). Requests are queued; one runs at a
   time, as its requester, in the requester's own conversation with the profile in the call's room (a mention's thread),
-  on the `presenter` surface: the chat surface's capabilities and the `browser` tool. The run's first line before its
+  on the `presenter` surface: approvals by the room's cards and the `browser` tool, and no form questions (a request answers
+  in text rather than holding the call's queue). The run's first line before its
   first browser act is posted in the room as the presenter's; its answer is its reply. After a write the room approved
   the content tab opens its page again. The notice carries the queue, the directors and the act log (the runs'
   `AgentToolCall` rows). Its context block names the page, the size and the last requests' outcomes.

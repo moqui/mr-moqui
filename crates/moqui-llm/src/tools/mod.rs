@@ -165,8 +165,9 @@ impl ClientCaps {
                 caps::QUESTION_INLINE,
             ],
             Surface::Chat => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK],
-            // a chat request with the presenter's browser (plans/Assist-Presenter.md §2.7)
-            Surface::Presenter => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK, caps::BROWSER],
+            // a chat request with the presenter's browser (plans/Assist-Presenter.md §2.7); no questions, so a request
+            // answers in text rather than holding the call's queue on a form
+            Surface::Presenter => &[caps::APPROVAL_LINK, caps::BROWSER],
             Surface::A2a => &[caps::QUESTION_DATA, caps::APPROVAL_LINK],
             Surface::Mcp => &[caps::APPROVAL_LINK],
             Surface::Job => &[caps::APPROVAL_POLICY],

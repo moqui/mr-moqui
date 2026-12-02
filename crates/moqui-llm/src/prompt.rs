@@ -238,13 +238,13 @@ impl PromptTexts {
     }
 
     /// The surface addenda of `surface`, in order: headless surfaces get the headless addendum, chat and jobs theirs
-    /// after it, and a presenter the chat's and its own.
+    /// after it, and a presenter its own (which says what the chat's does).
     pub fn addenda(&self, surface: Surface) -> Vec<&str> {
         match surface {
             Surface::Drawer | Surface::Tui => vec![&self.drawer],
             Surface::A2a | Surface::Mcp => vec![&self.headless],
             Surface::Chat => vec![&self.headless, &self.chat],
-            Surface::Presenter => vec![&self.headless, &self.chat, &self.presenter],
+            Surface::Presenter => vec![&self.headless, &self.presenter],
             Surface::Job => vec![&self.headless, &self.job],
         }
     }
