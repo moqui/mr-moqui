@@ -28,7 +28,7 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use notify::{EventKind, RecursiveMode, Watcher as _};
+use notify::{EventKind, PathOp, Watcher as _};
 
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
@@ -98,21 +98,24 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
         watched: Mutex::new(BTreeSet::new()),
     });
     let started = std::time::Instant::now();
-    for component in factory.components().iter() {
-        dev.watch_tree(&component.location);
-    }
+    let mut trees: Vec<PathBuf> = factory
+        .components()
+        .iter()
+        .map(|component| component.location.clone())
+        .collect();
     let conf = factory.runtime_dir().join("conf");
     if conf.is_dir() {
-        dev.watch_tree(&conf);
+        trees.push(conf.clone());
     }
     // the runtime conf when it is not under runtime/conf: runtime/MoquiConf.xml, or a MOQUI_CONF elsewhere
-    if let Some(parent) = moqui_core::context::runtime_conf_file(factory.runtime_dir())
+    let singles: Vec<PathBuf> = moqui_core::context::runtime_conf_file(factory.runtime_dir())
         .as_deref()
         .and_then(Path::parent)
         .filter(|parent| !parent.starts_with(&conf))
-    {
-        dev.watch_one(parent);
-    }
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    dev.watch_all(&trees, &singles);
     moqui_core::startup::integration(
         factory,
         NAME,
@@ -138,34 +141,56 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
 impl DevWatcher {
     /// Watch `dir` and each directory under it but the skipped ones.
     fn watch_tree(&self, dir: &Path) {
-        let mut pending = vec![dir.to_path_buf()];
-        while let Some(dir) = pending.pop() {
-            if !self.watch_one(&dir) {
-                continue;
+        self.watch_all(&[dir.to_path_buf()], &[]);
+    }
+
+    /// Watch each of `trees` with each directory under it but the skipped ones, and each of `singles` alone, in one
+    /// batch: the FSEvents backend (macOS) rebuilds its stream on every watch call, so a call per directory costs the
+    /// square of their number (a minute and more at the start of a dev runtime's server), and a batch rebuilds it once.
+    /// A directory that cannot be watched is logged and the rest are watched.
+    fn watch_all(&self, trees: &[PathBuf], singles: &[PathBuf]) {
+        let mut ops = Vec::new();
+        {
+            let mut watched = lock(&self.watched);
+            for dir in singles {
+                if watched.insert(dir.clone()) {
+                    ops.push(PathOp::watch_non_recursive(dir));
+                }
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if is_dir && !skipped(&path) {
-                    pending.push(path);
+            let mut pending = trees.to_vec();
+            while let Some(dir) = pending.pop() {
+                if !watched.insert(dir.clone()) {
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    tracing::warn!("Dev reload cannot read {}; its files will not reload", dir.display());
+                    continue;
+                };
+                ops.push(PathOp::watch_non_recursive(&dir));
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                    if is_dir && !skipped(&path) {
+                        pending.push(path);
+                    }
                 }
             }
         }
-    }
-
-    fn watch_one(&self, dir: &Path) -> bool {
-        if !lock(&self.watched).insert(dir.to_path_buf()) {
-            return false;
-        }
-        match lock(&self.watcher).watch(dir, RecursiveMode::NonRecursive) {
-            Ok(()) => true,
-            Err(err) => {
-                tracing::warn!(error = %err, "Dev reload cannot watch {}; its files will not reload", dir.display());
-                false
-            }
+        let mut watcher = lock(&self.watcher);
+        while !ops.is_empty() {
+            let Err(err) = watcher.update_paths(std::mem::take(&mut ops)) else {
+                break;
+            };
+            let Some(failed) = err.origin else {
+                tracing::warn!(error = %err.source, "Dev reload cannot watch its directories; files will not reload");
+                break;
+            };
+            tracing::warn!(
+                error = %err.source,
+                "Dev reload cannot watch {}; its files will not reload",
+                failed.as_path().display()
+            );
+            ops = err.remaining;
         }
     }
 }
@@ -297,5 +322,38 @@ mod tests {
         assert!(ignored_name(Path::new("/x/.#a.xml")));
         assert!(ignored_name(Path::new("/x/4913")));
         assert!(!ignored_name(Path::new("/x/a.xml")));
+    }
+
+    /// A component's directories are watched in one batch: on macOS a watch call per directory rebuilt the FSEvents
+    /// stream each time, and the 266 directories of a dev runtime took 40 s before the server listened.
+    #[test]
+    fn a_tree_of_directories_is_watched_at_once() {
+        let root = std::env::temp_dir().join(format!("moqui-watch-tree-{}", std::process::id()));
+        for a in 0..20 {
+            for b in 0..15 {
+                std::fs::create_dir_all(root.join(format!("d{a}/e{b}"))).unwrap();
+            }
+        }
+        std::fs::create_dir_all(root.join("d0/node_modules/x")).unwrap();
+        let (sender, _events) = channel();
+        let dev = DevWatcher {
+            watcher: Mutex::new(notify::recommended_watcher(sender).unwrap()),
+            watched: Mutex::new(BTreeSet::new()),
+        };
+        let started = Instant::now();
+        dev.watch_tree(&root);
+        let took = started.elapsed();
+        let watched = lock(&dev.watched).len();
+        drop(dev);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            watched,
+            1 + 20 + 20 * 15,
+            "the root, its directories and theirs, not node_modules"
+        );
+        assert!(
+            took < Duration::from_secs(5),
+            "watching {watched} directories took {took:?}"
+        );
     }
 }
