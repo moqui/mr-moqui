@@ -14,6 +14,11 @@
 // domain an administrator blocked (XmppRemoteDomain). The roster's outside JIDs are XmppRosterItem rows with their
 // RFC 6121 subscription; presence comes in only from a contact the user subscribed to, and goes out to those subscribed
 // to the user.
+//
+// A room an owner opened to other servers (ChatRoom.federationEnabled; never an encrypted room or one with a timer) is
+// joined from another server by presence to its JID with a nickname (XEP-0045): the occupant is an XmppRemoteOccupant
+// row, the room is mapped to the federation bridge by its own JID, an occupant's message is stored as theirs and
+// reflected to every occupant, and what the room's people write goes to each occupant through the bridge's adapter.
 
 const BRIDGE = 'moqui.chat.ChatBridge'
 const MAPPING = 'moqui.chat.ChatRoomBridge'
@@ -21,6 +26,9 @@ const ROOM = 'moqui.chat.ChatRoom'
 const MEMBER = 'moqui.chat.ChatRoomMember'
 const ROSTER = 'moqui.xmpp.XmppRosterItem'
 const DOMAIN = 'moqui.xmpp.XmppRemoteDomain'
+const OCCUPANT = 'moqui.xmpp.XmppRemoteOccupant'
+/** The longest nickname in a federated room. */
+const MAX_NICK = 64
 const BLOCKED = 'moqui.xmpp.XmppBlockedJid'
 const PREFERENCE = 'moqui.security.UserPreference'
 /** The bridge of federation. */
@@ -181,6 +189,19 @@ function remoteJidOf(chatRoomId) {
   return key.includes('/') ? key.slice(key.indexOf('/') + 1) : null
 }
 
+/** A file's name from its link's last path segment, as XMPP apps name a file they send; null when it has none. */
+function fileNameOf(url) {
+  const path = String(url).replace(/[?#].*$/, '')
+  let name = path.slice(path.lastIndexOf('/') + 1)
+  try {
+    name = decodeURIComponent(name)
+  } catch (err) {
+    // a name with a broken escape is used as it is
+  }
+  name = name.replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').trim().slice(-120)
+  return name && name !== '.' && name !== '..' ? name : null
+}
+
 /** Whether `userId` (`localJid`) takes a message from `remoteJid` by their CHAT_XMPP_REMOTE choice. */
 function messageAllowed(userId, localJid, remoteJid) {
   const policy = policyOf(userId)
@@ -270,6 +291,17 @@ function receiveRemote(p) {
   const toJid = bare(p.to)
   if (!fromJid || domainOf(fromJid) !== String(p.domain || '').toLowerCase()) return { outcome: 'refused', reasonCode: 'badFrom' }
   if (domainBlocked(domainOf(fromJid))) return { outcome: 'refused', reasonCode: 'domainBlocked' }
+  if (!blank(p.chatRoomId)) {
+    // to a room: a join or leave in a transaction of its own (this service runs outside one), a message stored as ingest#Event stores it
+    if (p.stanza === 'presence') {
+      const done = ec.service.sync().name('org.moqui.chat.XmppServices.apply#RoomPresence').parameters({ chatRoomId: p.chatRoomId,
+        roomJid: p.roomJid, nick: p.nick, from: p.from, type: p.type }).requireNewTransaction(true).disableAuthz().call() || {}
+      ec.message.clearErrors()
+      return done
+    }
+    if (p.stanza === 'message' && p.type === 'groupchat') return roomMessage(p)
+    return { outcome: 'refused', reasonCode: 'notTaken' }
+  }
   const account = ec.service.sync().name('org.moqui.chat.XmppServices.get#Account').parameter('username', String(p.username || ''))
     .disableAuthz().call() || {}
   if (!account.userId || !account.canLogin) return { outcome: 'refused', reasonCode: 'noUser' }
@@ -284,8 +316,13 @@ function receiveRemote(p) {
     if (blank(p.body)) return { outcome: 'accepted', userId }
   }
   if (!messageAllowed(userId, toJid, fromJid)) return { outcome: 'refused', reasonCode: 'notContact' }
-  // a chat state or another message with no body goes to the user's sessions as it is
-  if (blank(p.body)) return { outcome: 'route', userId }
+  // its files (XEP-0066 links), fetched by the federation bridge's adapter when the message is stored; a body that is
+  // only the link (as Conversations sends a file) is no text
+  const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
+    .slice(0, 10)
+  const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
+  // a chat state or another message with no body or file goes to the user's sessions as it is
+  if (blank(text) && !media.length) return { outcome: 'route', userId }
   // the room in a transaction of its own, as an SMS pair's: this service runs outside one, as ingest#Event does
   const room = ec.service.sync().name('org.moqui.chat.XmppServices.ensure#RemoteRoom').parameters({ userId, localJid: toJid,
     remoteJid: fromJid }).requireNewTransaction(true).disableAuthz().call() || {}
@@ -297,9 +334,104 @@ function receiveRemote(p) {
   const name = rosterItem(userId, fromJid)?.name
   const item = { itemId: 'm', type: 'message', externalRoomId: room.externalRoomId,
     externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
-    displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: String(p.body).slice(0, MAX_TEXT), originDate: Date.now() }
+    displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
   const transactionId = ('xmpp:' + fromJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
+  const outcome = ingestMarked(transactionId, item)
+  return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || null,
+    userId, chatRoomId: room.chatRoomId }
+}
+
+// ---------- federated rooms ----------
+
+/** The room, when it is open to other servers now. */
+function federatedRoom(chatRoomId) {
+  const room = one(ROOM, { chatRoomId })
+  if (!room || room.federationEnabled !== 'Y' || room.archivedDate || Number(room.messageTimerSeconds) > 0) return null
+  let encrypted = false
+  try {
+    encrypted = room.encrypted === 'Y'
+  } catch (err) {
+    encrypted = false
+  }
+  return encrypted ? null : room
+}
+
+function occupantsOf(chatRoomId) {
+  return rows(OCCUPANT, { chatRoomId }).map((row) => ({ jid: row.occupantJid, nick: row.nick }))
+}
+
+/** The room's mapping on the federation bridge by its own JID, made the first time someone of another server joins. */
+function ensureRoomMapping(chatRoomId, roomJid) {
+  const externalRoomId = bare(roomJid)
+  if (mappingOf(externalRoomId)) return
+  federationBridge()
+  const mapping = ec.entity.makeValue(MAPPING)
+  mapping.setSequencedIdPrimary()
+  mapping.setFields({ chatRoomId, chatBridgeId: FEDERATION, externalRoomId, externalRoomName: externalRoomId, directionEnumId: 'CrbBoth',
+    fromDate: ec.user.nowTimestamp }, true, null, null)
+  mapping.create()
+}
+
+/**
+ * A presence of a user of another server to a room (XEP-0045), in a transaction: available joins it (or changes the
+ * nickname) when the room is open to other servers and the nickname is free, unavailable leaves it. outcome: joined
+ * (occupants, subject), left, or refused (notFederated, badNick, nickTaken).
+ */
+function roomPresence(p) {
+  const occupantJid = String(p.from || '').trim().toLowerCase()
+  if (p.type === 'unavailable') {
+    find(OCCUPANT).condition('chatRoomId', p.chatRoomId).condition('occupantJid', occupantJid).deleteAll()
+    return { outcome: 'left' }
+  }
+  if (!blank(p.type)) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const room = federatedRoom(p.chatRoomId)
+  if (!room) return { outcome: 'refused', reasonCode: 'notFederated' }
+  // the room's row lock: two joins with one nickname at once take it once
+  find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+  const nick = String(p.nick || '').trim()
+  if (!nick || Array.from(nick).length > MAX_NICK || /[\u0000-\u001f]/.test(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
+  const taken = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).some((row) => row.occupantJid !== occupantJid && String(row.nick).toLowerCase() === nick.toLowerCase())
+  // a local member's nickname is their username (the XMPP sessions')
+  const memberIds = rows(MEMBER, { chatRoomId: p.chatRoomId }).filter((row) => row.userId && !row.leftDate).map((row) => row.userId)
+  const localNick = memberIds.length > 0 && find('moqui.security.UserAccount').condition('userId', 'in', memberIds).condition('username', nick).count() > 0
+  if (taken || localNick) return { outcome: 'refused', reasonCode: 'nickTaken' }
+  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  if (existing) {
+    existing.setFields({ nick }, true, null, null)
+    existing.update()
+  } else {
+    const row = ec.entity.makeValue(OCCUPANT)
+    row.setFields({ chatRoomId: p.chatRoomId, occupantJid, nick, joinedDate: ec.user.nowTimestamp }, true, null, null)
+    row.create()
+  }
+  ensureRoomMapping(p.chatRoomId, p.roomJid)
+  return { outcome: 'joined', occupantList: occupantsOf(p.chatRoomId), subject: room.topic || '' }
+}
+
+/** A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect). */
+function roomMessage(p) {
+  const occupantJid = String(p.from || '').trim().toLowerCase()
+  const occupant = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  if (!occupant) return { outcome: 'refused', reasonCode: 'notOccupant' }
+  if (!federatedRoom(p.chatRoomId)) return { outcome: 'refused', reasonCode: 'notFederated' }
+  const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
+    .slice(0, 10)
+  const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
+  if (blank(text) && !media.length) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const item = { itemId: 'm', type: 'message', externalRoomId: bare(p.roomJid),
+    externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
+    externalUserId: bare(occupantJid), displayName: occupant.nick, text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
+  const transactionId = ('xmpp:' + occupantJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
+  const outcome = ingestMarked(transactionId, item)
+  if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
+  return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId }
+}
+
+/** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome. */
+function ingestMarked(transactionId, item) {
   const shared = ec.context.sharedMap
   const marked = shared._chatBridgeWebhook
   shared._chatBridgeWebhook = FEDERATION
@@ -311,8 +443,39 @@ function receiveRemote(p) {
     shared._chatBridgeWebhook = marked === undefined ? null : marked
   }
   const outcome = Array.from(ingested.outcomeList || [])[0] || {}
-  return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || ingested.reasonCode || null,
-    userId, chatRoomId: room.chatRoomId }
+  return { outcome: outcome.outcome || (ingested.reasonCode ? 'rejected' : null), reasonCode: outcome.reasonCode || ingested.reasonCode || null }
+}
+
+/**
+ * The URLs an XMPP client or another server fetches the files of a message at: made for each chat file, its token
+ * derived from the file and xmpp-server/upload@secret (the same for every reader, so a message has one URL). No
+ * access check: get#AttachmentUrls checks the reader's, the federation bridge's adapter sends what was written to a
+ * conversation's remote JID.
+ */
+function attachmentUrls(p) {
+  const urlList = []
+  const base = String(System.getProperty('xmpp_resolved_upload_url') || '').replace(/\/+$/, '')
+  // the secret never reaches the script: System.secretCodeHash keys the digest with it (SEC-SCR-03)
+  if (!base || !ec.factory.isConfValueSet('xmpp-server/upload@secret')) return { urlList }
+  // a view-once photo has no URL: it opens only in MR Moqui (plans/archive/Comms-Messaging.md §18.3 phase 16)
+  if (ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind',
+    { chatRoomId: p.chatRoomId, eventSeq: p.eventSeq }).viewOnce) return { urlList }
+  const files = Array.from(find('moqui.chat.ChatAttachment').condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq)
+    .orderBy('chatAttachmentId').list())
+  for (const file of files) {
+    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+    const tokenHash = ec.user.singleUseCodeHash(token)
+    if (!find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).count()) {
+      const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')
+      row.setSequencedIdPrimary()
+      row.setFields({ tokenHash, fileName: file.fileName, contentType: file.contentType, fileSize: file.fileSize, location: file.location,
+        chatAttachmentId: file.chatAttachmentId, createdDate: ec.user.nowTimestamp, completedDate: ec.user.nowTimestamp }, true, null, null)
+      row.create()
+    }
+    const urlName = String(file.fileName || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(-100)
+    urlList.push(`${base}/xmpp-upload/${token}/${urlName}`)
+  }
+  return { urlList }
 }
 
 // ---------- the current user's own: their roster and subscriptions ----------
@@ -367,7 +530,8 @@ function noteSubscription(p) {
 const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
-  ensureRemoteRoom, receiveRemote, remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence,
+  remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
 }
 

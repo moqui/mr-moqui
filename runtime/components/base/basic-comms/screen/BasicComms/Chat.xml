@@ -799,7 +799,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.update#Room').parameters({chatRoomId: chatRoomId || '',
                 roomName: roomName != null ? roomName : null, topic: topic != null ? topic : null, visibilityEnumId: visibilityEnumId || null,
-                archived: archived === 'true' ? true : (archived === 'false' ? false : null)}).call()
+                archived: archived === 'true' ? true : (archived === 'false' ? false : null),
+                federationEnabled: federationEnabled === 'true' ? true : (federationEnabled === 'false' ? false : null)}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Saved')}]})
         ]]></script></actions>
         <default-response type="none"/>
