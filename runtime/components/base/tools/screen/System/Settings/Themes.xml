@@ -21,7 +21,9 @@ along with this software (see the LICENSE.md file). If not, see
     - Color schemes: the theme's own ScreenColorScheme rows, their default fonts and extra CSS.
     - Colors: one scheme's ScreenColorSchemeColor rows, a row per mode and token (the tokens get#Appearance lists: brand,
       surface and shape), a #hex value as a color picker; and get#SchemeContrast's check of the scheme's text on its surfaces.
-    A change shows on the next page load. The rows are kept by the entities' store and delete services; the colorSchemeCss sheet
+    A change shows on the next page load.
+    These are the instance administrator's: every transition carries raw() as its condition (tools/template/AdminMount.js), so
+    under an app's mount of Settings the tab only says where themes are edited. The rows are kept by the entities' store and delete services; the colorSchemeCss sheet
     leaves out and logs a token name or value that could end its declaration. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Themes" default-menu-index="3" menu-image="sym_o_palette" menu-image-type="icon">
@@ -29,12 +31,12 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="screenThemeId"/>
     <parameter name="colorSchemeId"/>
 
-    <transition name="storeResource"><service-call name="store#moqui.screen.ScreenThemeResource"/>
+    <transition name="storeResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenThemeResource"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteResource"><service-call name="delete#moqui.screen.ScreenThemeResource"/>
+    <transition name="deleteResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenThemeResource"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
     <!-- a parent's rows of one type, copied into the theme: its own from then on, so they replace the parent's -->
-    <transition name="overrideResource">
+    <transition name="overrideResource"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions><script><![CDATA[
             const rows = ec.entity.find('moqui.screen.ScreenThemeResource')
                     .condition({screenThemeId: fromThemeId, resourceTypeEnumId}).orderBy('sequenceNum').list()
@@ -44,20 +46,21 @@ along with this software (see the LICENSE.md file). If not, see
             }
         ]]></script></actions>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="storeScheme"><service-call name="store#moqui.screen.ScreenColorScheme"/>
+    <transition name="storeScheme"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorScheme"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteScheme">
+    <transition name="deleteScheme"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions>
             <entity-delete-by-condition entity-name="moqui.screen.ScreenColorSchemeColor"><econdition field-name="colorSchemeId"/></entity-delete-by-condition>
             <service-call name="delete#moqui.screen.ScreenColorScheme" in-map="{colorSchemeId:colorSchemeId}"/>
         </actions>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId}"/></transition>
-    <transition name="storeColor"><service-call name="store#moqui.screen.ScreenColorSchemeColor"/>
+    <transition name="storeColor"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="store#moqui.screen.ScreenColorSchemeColor"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
-    <transition name="deleteColor"><service-call name="delete#moqui.screen.ScreenColorSchemeColor"/>
+    <transition name="deleteColor"><condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition><service-call name="delete#moqui.screen.ScreenColorSchemeColor"/>
         <default-response url="." parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></transition>
 
     <actions>
+        <set field="rawAdmin" from="ec.resource.script('component://tools/template/AdminMount.js').raw()"/>
         <script><![CDATA[
             // the theme shown: the one asked for, else the one the shell renders for this user; its appearance (after the theme's
             // appearance services) names its default scheme, the keys its policy locks and the tokens a scheme may set
@@ -114,126 +117,131 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
 
     <widgets>
-        <form-single name="SelectTheme" transition=".">
-            <field name="screenThemeId"><default-field title="Theme"><drop-down submit-on-select="true">
-                <list-options list="themeList" key="${screenThemeId}" text="${description ?? screenThemeId}"/></drop-down></default-field></field>
-        </form-single>
-        <label type="p" style="text-caption q-mb-md" text="${theme?.parentScreenThemeId ? ec.l10n.localize('Built on') + ' ' + theme.parentScreenThemeId + '. ' : ''}${ec.l10n.localize('Default scheme')}: ${defaultSchemeText}. ${ec.l10n.localize('Locked for its users')}: ${lockedText}. ${ec.l10n.localize('A change shows on the next page load.')}"/>
+        <section name="NotRaw" condition="!rawAdmin"><widgets>
+            <label type="p" text="Themes are edited in System, by its administrator."/>
+        </widgets></section>
+        <section name="ThemeEditor" condition="rawAdmin"><widgets>
+            <form-single name="SelectTheme" transition=".">
+                <field name="screenThemeId"><default-field title="Theme"><drop-down submit-on-select="true">
+                    <list-options list="themeList" key="${screenThemeId}" text="${description ?? screenThemeId}"/></drop-down></default-field></field>
+            </form-single>
+            <label type="p" style="text-caption q-mb-md" text="${theme?.parentScreenThemeId ? ec.l10n.localize('Built on') + ' ' + theme.parentScreenThemeId + '. ' : ''}${ec.l10n.localize('Default scheme')}: ${defaultSchemeText}. ${ec.l10n.localize('Locked for its users')}: ${lockedText}. ${ec.l10n.localize('A change shows on the next page load.')}"/>
 
-        <container-box><box-header title="Resources of ${screenThemeId}"/><box-toolbar>
-            <container-dialog id="AddResourceDialog" button-text="Add Resource">
-                <form-single name="AddResource" transition="storeResource">
-                    <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
+            <container-box><box-header title="Resources of ${screenThemeId}"/><box-toolbar>
+                <container-dialog id="AddResourceDialog" button-text="Add Resource">
+                    <form-single name="AddResource" transition="storeResource">
+                        <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
+                        <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
+                        <field name="sequenceNum"><default-field title="Sequence"><text-line size="5"/></default-field></field>
+                        <field name="resourceTypeEnumId"><default-field title="Type">
+                            <drop-down><entity-options key="${enumId}" text="${description}">
+                                <entity-find entity-name="moqui.basic.Enumeration"><econdition field-name="enumTypeId" value="ScreenThemeResourceType"/>
+                                    <order-by field-name="description"/></entity-find></entity-options></drop-down></default-field></field>
+                        <field name="resourceValue"><default-field title="Value" tooltip="A path, a service name, or JSON (Quasar config, appearance policy)">
+                            <text-area rows="3" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar><box-body>
+                <form-list name="ResourceList" list="resourceList" transition="storeResource">
+                    <field name="screenThemeId"><default-field><hidden/></default-field></field>
                     <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
-                    <field name="sequenceNum"><default-field title="Sequence"><text-line size="5"/></default-field></field>
-                    <field name="resourceTypeEnumId"><default-field title="Type">
-                        <drop-down><entity-options key="${enumId}" text="${description}">
-                            <entity-find entity-name="moqui.basic.Enumeration"><econdition field-name="enumTypeId" value="ScreenThemeResourceType"/>
-                                <order-by field-name="description"/></entity-find></entity-options></drop-down></default-field></field>
-                    <field name="resourceValue"><default-field title="Value" tooltip="A path, a service name, or JSON (Quasar config, appearance policy)">
-                        <text-area rows="3" cols="60"/></default-field></field>
-                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
-                </form-single>
-            </container-dialog>
-        </box-toolbar><box-body>
-            <form-list name="ResourceList" list="resourceList" transition="storeResource">
-                <field name="screenThemeId"><default-field><hidden/></default-field></field>
-                <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
-                <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
-                <field name="resourceTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
-                <field name="resourceValue"><default-field title="Value"><text-area rows="1" cols="50"/></default-field></field>
-                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
-                <field name="deleteLink"><default-field title=""><link url="deleteResource" text="Remove" confirmation="Remove this resource?"
-                        parameter-map="{screenThemeId:screenThemeId, sequenceNum:sequenceNum, resourceTypeEnumId:resourceTypeEnumId, colorSchemeId:colorSchemeId}"/></default-field></field>
-            </form-list>
-            <section name="Inherited" condition="inheritedList.length">
+                    <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
+                    <field name="resourceTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
+                    <field name="resourceValue"><default-field title="Value"><text-area rows="1" cols="50"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    <field name="deleteLink"><default-field title=""><link url="deleteResource" text="Remove" confirmation="Remove this resource?"
+                            parameter-map="{screenThemeId:screenThemeId, sequenceNum:sequenceNum, resourceTypeEnumId:resourceTypeEnumId, colorSchemeId:colorSchemeId}"/></default-field></field>
+                </form-list>
+                <section name="Inherited" condition="inheritedList.length">
+                    <widgets>
+                        <label type="p" style="text-caption q-mt-md" text="From its parents: a type the theme has no row of. Override copies the rows of that type here, where they replace the parent's."/>
+                        <form-list name="InheritedList" list="inheritedList">
+                            <field name="fromThemeId"><default-field title="From"><display/></default-field></field>
+                            <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
+                            <field name="resourceTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
+                            <field name="resourceValue"><default-field title="Value"><display/></default-field></field>
+                            <field name="overrideLink"><default-field title=""><link url="overrideResource" text="Override"
+                                    parameter-map="{screenThemeId:screenThemeId, fromThemeId:fromThemeId, resourceTypeEnumId:resourceTypeEnumId, colorSchemeId:colorSchemeId}"/></default-field></field>
+                        </form-list>
+                    </widgets>
+                </section>
+            </box-body></container-box>
+
+            <container-box><box-header title="Color Schemes of ${screenThemeId}"/><box-toolbar>
+                <container-dialog id="AddSchemeDialog" button-text="Add Scheme">
+                    <form-single name="AddScheme" transition="storeScheme">
+                        <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
+                        <field name="colorSchemeId"><default-field title="ID"><text-line size="20"/></default-field></field>
+                        <field name="description"><default-field title="Name"><text-line size="30"/></default-field></field>
+                        <field name="sequenceNum"><default-field title="Sequence"><text-line size="5"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar><box-body>
+                <form-list name="SchemeList" list="schemeList" transition="storeScheme">
+                    <field name="screenThemeId"><default-field><hidden/></default-field></field>
+                    <field name="colorSchemeId"><default-field title="ID"><link url="." text="${colorSchemeId}" link-type="anchor"
+                            parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></default-field></field>
+                    <field name="description"><default-field title="Name"><text-line size="18"/></default-field></field>
+                    <field name="sequenceNum"><default-field title="Sequence"><text-line size="4"/></default-field></field>
+                    <field name="defaultFontBodyId"><default-field title="Text Font"><drop-down allow-empty="true">
+                        <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
+                    <field name="defaultFontHeadingId"><default-field title="Heading Font"><drop-down allow-empty="true">
+                        <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
+                    <field name="defaultFontMonoId"><default-field title="Code Font"><drop-down allow-empty="true">
+                        <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
+                    <field name="extraCss"><default-field title="Extra CSS" tooltip="CSS after the colors, for what is not a token">
+                        <text-area rows="1" cols="30"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    <field name="deleteLink"><default-field title=""><link url="deleteScheme" text="Remove" confirmation="Remove this scheme and its colors?"
+                            parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></default-field></field>
+                </form-list>
+            </box-body></container-box>
+
+            <section name="SchemeColors" condition="colorSchemeId">
                 <widgets>
-                    <label type="p" style="text-caption q-mt-md" text="From its parents: a type the theme has no row of. Override copies the rows of that type here, where they replace the parent's."/>
-                    <form-list name="InheritedList" list="inheritedList">
-                        <field name="fromThemeId"><default-field title="From"><display/></default-field></field>
-                        <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
-                        <field name="resourceTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
-                        <field name="resourceValue"><default-field title="Value"><display/></default-field></field>
-                        <field name="overrideLink"><default-field title=""><link url="overrideResource" text="Override"
-                                parameter-map="{screenThemeId:screenThemeId, fromThemeId:fromThemeId, resourceTypeEnumId:resourceTypeEnumId, colorSchemeId:colorSchemeId}"/></default-field></field>
-                    </form-list>
+                    <container-box><box-header title="Colors of ${colorSchemeId}"/><box-toolbar>
+                        <container-dialog id="AddColorDialog" button-text="Add Color">
+                            <form-single name="AddColor" transition="storeColor">
+                                <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
+                                <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
+                                <field name="colorModeEnumId"><default-field title="Mode">
+                                    <drop-down><option key="SCM_LIGHT" text="Light"/><option key="SCM_DARK" text="Dark"/></drop-down></default-field></field>
+                                <field name="colorName"><default-field title="Token">
+                                    <drop-down><list-options list="tokenOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                <field name="colorValue"><default-field title="Value"
+                                        tooltip="A CSS color (#hex, rgb(), oklch(), var() of another token), or for a shape token any CSS value without ; { } &lt; &gt; quotes or !">
+                                    <text-line size="40"/></default-field></field>
+                                <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                    </box-toolbar><box-body>
+                        <label type="p" style="text-caption q-mb-sm" text="${contrastText}"/>
+                        <form-list name="ContrastList" list="contrastList" skip-form="true">
+                            <field name="mode"><default-field title="Mode"><display/></default-field></field>
+                            <field name="foreground"><default-field title="Text"><display text="${foreground} ${foregroundValue}"/></default-field></field>
+                            <field name="background"><default-field title="On"><display text="${background} ${backgroundValue}"/></default-field></field>
+                            <field name="ratio"><default-field title="Ratio"><display/></default-field></field>
+                            <field name="result"><default-field title=""><display style="${passes ? 'text-positive' : 'text-negative'}"/></default-field></field>
+                        </form-list>
+                        <form-list name="ColorList" list="colorList" transition="storeColor">
+                            <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
+                            <field name="colorSchemeId"><default-field><hidden/></default-field></field>
+                            <field name="colorModeEnumId"><default-field title="Mode"><display text="${colorModeEnumId == 'SCM_DARK' ? 'Dark' : 'Light'}"/></default-field></field>
+                            <field name="colorName"><default-field title="Token"><display/></default-field></field>
+                            <field name="colorValue">
+                                <conditional-field condition="/^#[0-9a-fA-F]{6}$/.test(colorValue ?? '')" title="Value"><text-line input-type="color" size="10"/></conditional-field>
+                                <default-field title="Value"><text-line size="40"/></default-field></field>
+                            <!-- the value as text beside a color picker, which shows only the swatch -->
+                            <field name="colorText" from="colorValue"><default-field title=""><display/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                            <field name="deleteLink"><default-field title=""><link url="deleteColor" text="Remove"
+                                    parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId, colorModeEnumId:colorModeEnumId, colorName:colorName}"/></default-field></field>
+                        </form-list>
+                    </box-body></container-box>
                 </widgets>
             </section>
-        </box-body></container-box>
-
-        <container-box><box-header title="Color Schemes of ${screenThemeId}"/><box-toolbar>
-            <container-dialog id="AddSchemeDialog" button-text="Add Scheme">
-                <form-single name="AddScheme" transition="storeScheme">
-                    <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
-                    <field name="colorSchemeId"><default-field title="ID"><text-line size="20"/></default-field></field>
-                    <field name="description"><default-field title="Name"><text-line size="30"/></default-field></field>
-                    <field name="sequenceNum"><default-field title="Sequence"><text-line size="5"/></default-field></field>
-                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
-                </form-single>
-            </container-dialog>
-        </box-toolbar><box-body>
-            <form-list name="SchemeList" list="schemeList" transition="storeScheme">
-                <field name="screenThemeId"><default-field><hidden/></default-field></field>
-                <field name="colorSchemeId"><default-field title="ID"><link url="." text="${colorSchemeId}" link-type="anchor"
-                        parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></default-field></field>
-                <field name="description"><default-field title="Name"><text-line size="18"/></default-field></field>
-                <field name="sequenceNum"><default-field title="Sequence"><text-line size="4"/></default-field></field>
-                <field name="defaultFontBodyId"><default-field title="Text Font"><drop-down allow-empty="true">
-                    <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
-                <field name="defaultFontHeadingId"><default-field title="Heading Font"><drop-down allow-empty="true">
-                    <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
-                <field name="defaultFontMonoId"><default-field title="Code Font"><drop-down allow-empty="true">
-                    <list-options list="fontList" key="${fontOptionId}" text="${description}"/></drop-down></default-field></field>
-                <field name="extraCss"><default-field title="Extra CSS" tooltip="CSS after the colors, for what is not a token">
-                    <text-area rows="1" cols="30"/></default-field></field>
-                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
-                <field name="deleteLink"><default-field title=""><link url="deleteScheme" text="Remove" confirmation="Remove this scheme and its colors?"
-                        parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId}"/></default-field></field>
-            </form-list>
-        </box-body></container-box>
-
-        <section name="SchemeColors" condition="colorSchemeId">
-            <widgets>
-                <container-box><box-header title="Colors of ${colorSchemeId}"/><box-toolbar>
-                    <container-dialog id="AddColorDialog" button-text="Add Color">
-                        <form-single name="AddColor" transition="storeColor">
-                            <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
-                            <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
-                            <field name="colorModeEnumId"><default-field title="Mode">
-                                <drop-down><option key="SCM_LIGHT" text="Light"/><option key="SCM_DARK" text="Dark"/></drop-down></default-field></field>
-                            <field name="colorName"><default-field title="Token">
-                                <drop-down><list-options list="tokenOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                            <field name="colorValue"><default-field title="Value"
-                                    tooltip="A CSS color (#hex, rgb(), oklch(), var() of another token), or for a shape token any CSS value without ; { } &lt; &gt; quotes or !">
-                                <text-line size="40"/></default-field></field>
-                            <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
-                        </form-single>
-                    </container-dialog>
-                </box-toolbar><box-body>
-                    <label type="p" style="text-caption q-mb-sm" text="${contrastText}"/>
-                    <form-list name="ContrastList" list="contrastList" skip-form="true">
-                        <field name="mode"><default-field title="Mode"><display/></default-field></field>
-                        <field name="foreground"><default-field title="Text"><display text="${foreground} ${foregroundValue}"/></default-field></field>
-                        <field name="background"><default-field title="On"><display text="${background} ${backgroundValue}"/></default-field></field>
-                        <field name="ratio"><default-field title="Ratio"><display/></default-field></field>
-                        <field name="result"><default-field title=""><display style="${passes ? 'text-positive' : 'text-negative'}"/></default-field></field>
-                    </form-list>
-                    <form-list name="ColorList" list="colorList" transition="storeColor">
-                        <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
-                        <field name="colorSchemeId"><default-field><hidden/></default-field></field>
-                        <field name="colorModeEnumId"><default-field title="Mode"><display text="${colorModeEnumId == 'SCM_DARK' ? 'Dark' : 'Light'}"/></default-field></field>
-                        <field name="colorName"><default-field title="Token"><display/></default-field></field>
-                        <field name="colorValue">
-                            <conditional-field condition="/^#[0-9a-fA-F]{6}$/.test(colorValue ?? '')" title="Value"><text-line input-type="color" size="10"/></conditional-field>
-                            <default-field title="Value"><text-line size="40"/></default-field></field>
-                        <!-- the value as text beside a color picker, which shows only the swatch -->
-                        <field name="colorText" from="colorValue"><default-field title=""><display/></default-field></field>
-                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
-                        <field name="deleteLink"><default-field title=""><link url="deleteColor" text="Remove"
-                                parameter-map="{screenThemeId:screenThemeId, colorSchemeId:colorSchemeId, colorModeEnumId:colorModeEnumId, colorName:colorName}"/></default-field></field>
-                    </form-list>
-                </box-body></container-box>
-            </widgets>
-        </section>
+        </widgets></section>
     </widgets>
 </screen>

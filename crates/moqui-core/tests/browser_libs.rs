@@ -119,6 +119,8 @@ fn the_manifest_licenses_are_the_reviewed_set() {
             name if name.starts_with("font-noto-sans") => "OFL-1.1",
             "fontawesome" => "OFL-1.1 AND MIT",
             "atkinson-next" | "atkinson-mono" => "OFL-1.1",
+            // the Lab theme's fonts and font options (plans/archive/License-Review.md)
+            "orbitron" | "barlow" => "OFL-1.1",
             // the map label fonts (Noto Sans from @fontsource/noto-sans)
             "mapfonts" => "OFL-1.1",
             // the TypeScript compiler of the dev-aide's type checker (plans/archive/design-dev-aide.md 5.4)
