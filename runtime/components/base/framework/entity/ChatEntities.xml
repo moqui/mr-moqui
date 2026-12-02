@@ -1224,4 +1224,220 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="MESH_FOLLOW_MAPPING"><index-field name="chatRoomBridgeId"/></index>
     </entity>
     <!-- ========== end mesh ========== -->
+
+    <!-- ========== Mesh admin (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh) ===
+        Admin commands from a registered address: the switches on the address (turned on over IP with a strong sign-in),
+        its replay and backoff state and the app's command key; the trusted mark an admin sets on a user; the unlocked
+        sessions, the lines accepted (each line's hash, seen once) and the confirmations waiting for their number. The
+        logic is crates/moqui-core/src/service/mesh_admin.rs (org.moqui.chat.MeshAdminServices). -->
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="adminEnabled" type="text-indicator"><description>Y: its user turned admin commands on for it, from a
+            signed-in session over IP with a strong sign-in in the last hour (enable#AddressAdmin)</description></field>
+        <field name="adminFromDate" type="date-time"/>
+        <field name="adminThruDate" type="date-time"><description>Admin commands end then, when set</description></field>
+        <field name="lastSenderStamp" type="number-integer"><description>The sender timestamp (seconds, as the sending
+            radio set it) of the last command line accepted from it: a later line's may not be earlier</description></field>
+        <field name="failureCount" type="number-integer"><description>Failures in a row (a wrong code, a bad MAC, a
+            replay, a wrong confirmation): each doubles the wait before the next try, 30 seconds to an hour</description></field>
+        <field name="nextTryDate" type="date-time"/>
+        <field name="commandKey" type="text-medium" encrypt="true"><description>An app's command key, 32 random bytes in
+            base64url (create#CommandKey, over IP): each command line from it ends with ~(counter).(MAC)</description></field>
+        <field name="lastCounter" type="number-integer"><description>The last command counter accepted under the key</description></field>
+    </extend-entity>
+    <extend-entity entity-name="ChatCommand" package="moqui.chat">
+        <field name="changing" type="text-indicator"><description>Y: the command changes something, so over a mesh it runs
+            only when the same address sends its confirmation number</description></field>
+    </extend-entity>
+    <entity entity-name="MeshAdminTrust" package="moqui.chat" use="transactional" cache="never">
+        <description>The trusted mark: an admin other than the user (holding MESH_ADMIN_TRUST) lets the user's registered
+            addresses open an admin session with unlock alone, without a second factor. It trades the second factor's
+            defence of a stolen radio for access: lock all and the notices remain. Ends at thruDate, or when removed.</description>
+        <field name="meshAdminTrustId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="grantedByUserId" type="id"/>
+        <field name="reason" type="text-medium"/>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="endedByUserId" type="id"/>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="GrantedBy" related="moqui.security.UserAccount" short-alias="grantedBy">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
+        <index name="MESH_ADMIN_TRUST_USER"><index-field name="userId"/><index-field name="thruDate"/></index>
+    </entity>
+    <entity entity-name="MeshAdminSession" package="moqui.chat" use="transactional" cache="never">
+        <description>An unlocked admin session of one registered address: open from openedDate until expireDate
+            (chat/mesh@admin-session-minutes), unless ended before (endedDate, endReason: lock, lock all, refused, admin,
+            unlinked). unlockMethod code (a second factor's code) or trusted (the trusted mark).</description>
+        <field name="meshAdminSessionId" type="id" is-pk="true"/>
+        <field name="chatAddressId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="unlockMethod" type="text-short"/>
+        <field name="openedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="endReason" type="text-short"/>
+        <relationship type="one" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="MESH_ADMIN_SESSION_ADDRESS"><index-field name="chatAddressId"/><index-field name="endedDate"/></index>
+    </entity>
+    <entity entity-name="MeshAdminLine" package="moqui.chat" use="transactional" cache="never">
+        <description>A command line accepted from a registered address (the replay checks passed): lineHash, the SHA-256 of
+            the address, the sender timestamp and the text, is seen once (kept until expireDate). externalEventId is the
+            id the adapter posts the line under (its CeoInbound ChatEventExternal), by which the node finds it: a bridged
+            line with no row here met none of the replay checks. agentRunId: the assist run it started.</description>
+        <field name="lineHash" type="id-long" is-pk="true"/>
+        <field name="chatAddressId" type="id"/>
+        <field name="chatBridgeId" type="id"/>
+        <field name="externalEventId" type="text-medium"/>
+        <field name="senderStamp" type="number-integer"/>
+        <field name="commandCounter" type="number-integer"/>
+        <field name="acceptedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="agentRunId" type="id"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <index name="MESH_ADMIN_LINE_EVENT"><index-field name="chatBridgeId"/><index-field name="externalEventId"/></index>
+        <index name="MESH_ADMIN_LINE_ADDRESS"><index-field name="chatAddressId"/><index-field name="expireDate"/></index>
+        <index name="MESH_ADMIN_LINE_RUN"><index-field name="agentRunId"/></index>
+    </entity>
+    <entity entity-name="MeshAdminConfirm" package="moqui.chat" use="transactional" cache="never">
+        <description>A changing command (kind command: lineText, the line to run) or an agent's approval (kind approval:
+            agentApprovalId) waiting for the same address to send confirmNum within chat/mesh@confirm-seconds
+            (expireDate). outcome when settled: ran, approved, denied, wrong, lapsed, refused.</description>
+        <field name="meshAdminConfirmId" type="id" is-pk="true"/>
+        <field name="chatAddressId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="chatRoomId" type="id"/>
+        <field name="meshAdminSessionId" type="id"/>
+        <field name="confirmNum" type="text-short"/>
+        <field name="kind" type="text-short"/>
+        <field name="lineText" type="text-very-long"/>
+        <field name="summaryText" type="text-medium"/>
+        <field name="agentApprovalId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="settledDate" type="date-time"/>
+        <field name="outcome" type="text-short"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <index name="MESH_ADMIN_CONFIRM_ADDRESS"><index-field name="chatAddressId"/><index-field name="settledDate"/></index>
+    </entity>
+    <entity entity-name="MeshAdminRun" package="moqui.chat" use="transactional" cache="never">
+        <description>An agent run started over a mesh (an assist line) or under the mark of a command over a mesh (a
+            child run, ec.llm.startRun): meshMark, which its steps, tool calls and resumes run under for the run's whole
+            life, so its tools are refused what the command line is. Written only by the run's start; a command over a
+            mesh never writes it.</description>
+        <field name="agentRunId" type="id" is-pk="true"/>
+        <field name="meshMark" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+    <!-- ========== end mesh admin ========== -->
+    <!-- ========== Outbound policy and airtime (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
+        docs/interfaces/Chat-Mesh.md#airtime) ==========
+        A mapping's policy is generic, kept for any bridge; only the mesh adapter acts on it now. A radio's airtime
+        budget and what it spent are on its MeshRadio. -->
+    <extend-entity entity-name="ChatRoomBridge" package="moqui.chat">
+        <field name="filterEnumId" type="id"><description>What goes out on it (ChatBridgeFilter): everything (CrfAll, the
+            default), mentions of someone the network reaches (CrfMentions), messages their sender tagged (CrfTagged,
+            starting with @mesh), or nothing but a digest (CrfNone). A command's answer and a direct room's message
+            always go.</description></field>
+        <field name="digestMinutes" type="number-integer"><description>How often a digest of what was held back goes
+            ("3 new in Ops"): the messages the filter keeps out and, when the network's budget is short, the lowest
+            priority's; empty for none (CrfNone: hourly)</description></field>
+        <field name="priorityEnumId" type="id"><description>The least priority of its messages (ChatBridgePriority):
+            CrpDirect or CrpTagged raise a room's messages to a direct or tagged message's; empty or CrpRest for none.
+            A delivery's own priority is a command's answer (CrpCommand), a direct room's message, a tagged message,
+            or the rest.</description></field>
+        <field name="digestCount" type="number-integer"><description>The messages counted into the next digest</description></field>
+        <field name="digestSinceDate" type="date-time"><description>When the first of them was counted: the digest goes
+            digestMinutes after it</description></field>
+        <relationship type="one" title="ChatBridgeFilter" related="moqui.basic.Enumeration" short-alias="filter">
+            <key-map field-name="filterEnumId"/></relationship>
+        <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
+            <key-map field-name="priorityEnumId"/></relationship>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Chat Bridge Filter" enumTypeId="ChatBridgeFilter"/>
+            <moqui.basic.Enumeration description="Everything" enumId="CrfAll" enumCode="all" enumTypeId="ChatBridgeFilter" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Mentions" enumId="CrfMentions" enumCode="mentions" enumTypeId="ChatBridgeFilter" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Tagged" enumId="CrfTagged" enumCode="tagged" enumTypeId="ChatBridgeFilter" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="A digest only" enumId="CrfNone" enumCode="none" enumTypeId="ChatBridgeFilter" sequenceNum="4"/>
+            <moqui.basic.EnumerationType description="Chat Bridge Priority" enumTypeId="ChatBridgePriority"/>
+            <moqui.basic.Enumeration description="Commands and their answers" enumId="CrpCommand" enumCode="command" enumTypeId="ChatBridgePriority" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Direct messages" enumId="CrpDirect" enumCode="direct" enumTypeId="ChatBridgePriority" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Tagged messages" enumId="CrpTagged" enumCode="tagged" enumTypeId="ChatBridgePriority" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="The rest" enumId="CrpRest" enumCode="rest" enumTypeId="ChatBridgePriority" sequenceNum="4"/>
+        </seed-data>
+    </extend-entity>
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="airtimeBudgetPct" type="number-decimal"><description>The share of time the radio may send, in percent,
+            over airtimeWindowMinutes, never above the region's limit (airtimeLegalPct); empty for the default: half that
+            limit and at most 1% (a flood is sent again by every repeater), or 1% where none is known. In the EU (ETSI EN
+            300 220-2 Table 1) 869.4 to 869.65 MHz, MeshCore's EU and UK presets, allows 10%, 865 to 868.6 and 869.7 to 870
+            MHz 1%, 863 to 865 and 868.7 to 869.2 MHz 0.1%, and the alarm bands between them nothing.</description></field>
+        <field name="airtimeWindowMinutes" type="number-integer"><description>The rolling window of the budget, at most 60
+            (a duty cycle is measured over any hour); empty for 60</description></field>
+        <field name="queueCap" type="number-integer"><description>The deliveries that may wait on the radio; past it one
+            is dropped when nothing of a lower priority waits (Failed, airtimeQueueFull). Empty for 50.</description></field>
+        <field name="airtimeLegalPct" type="number-decimal"><description>The region's duty cycle limit for the radio's
+            channel, in percent, as the adapter took it from its preset (written with the preset at connect); 0 for a
+            channel touching an EU alarm band, where the radio sends nothing; empty where none is known</description></field>
+        <field name="airtimeUsedMs" type="number-integer"><description>The airtime spent in the window, as the node holding
+            the radio last wrote it (airtimeDate)</description></field>
+        <field name="airtimeAllowedMs" type="number-integer"><description>The airtime the budget allows in the window,
+            as the adapter last took it from the settings and the radio's frequency</description></field>
+        <field name="airtimeMeasured" type="text-indicator"><description>Y: the radio counts its own airtime (stats,
+            protocol v8); N: estimated from its preset and the bytes sent</description></field>
+        <field name="airtimeDate" type="date-time"/>
+        <field name="queueDepth" type="number-integer"><description>The deliveries waiting on it when last written</description></field>
+        <field name="droppedCount" type="number-integer"><description>The deliveries dropped over the queue cap, in all</description></field>
+        <field name="limitedDate" type="date-time"><description>When a delivery was last held, put in a digest or dropped
+            for the budget</description></field>
+    </extend-entity>
+    <extend-entity entity-name="ChatBridgeDelivery" package="moqui.chat">
+        <field name="priorityEnumId" type="id"><description>The delivery's priority (ChatBridgePriority) as its adapter
+            classified it when it was first tried (only the mesh's now): the queue's priorities are counted in one query
+            when the oldest of the lowest are dropped over a radio's queue cap. Empty until tried.</description></field>
+        <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
+            <key-map field-name="priorityEnumId"/></relationship>
+        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusEnumId"/></index>
+    </extend-entity>
+    <!-- ========== end outbound policy and airtime ========== -->
+
+    <!-- ========== Radio custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8;
+        docs/interfaces/Chat-Mesh.md#custody, #health, #positions) ==========
+        A radio's private key kept sealed for a replacement, what the node holding it last saw of its health, and the
+        position its own advert carries; a person's choice to let their position go out on the mesh. The services are
+        org.moqui.chat.MeshRadioServices. -->
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="keySealed" type="text-long"><description>The radio's private key, sealed by the node that read it under
+            the keyring's mesh-radio-key purpose: keyId:base64 of the AES-256-GCM nonce and ciphertext, with this field's
+            name and the radio's meshRadioId as its associated data, so it opens as this radio's only. Never shown, logged
+            or answered. Empty until an administrator with MESH_RADIO_KEY asks for it (keep#RadioKey), or after
+            forget#RadioKey</description></field>
+        <field name="keyPublicKey" type="text-medium"><description>The public key the kept private key belongs to: the
+            address the radio had when it was read, which a replacement given it takes again</description></field>
+        <field name="keyKeptDate" type="date-time" enable-audit-log="true"/>
+        <field name="keyGivenDate" type="date-time" enable-audit-log="true"><description>When the kept key was last given
+            to the radio attached (a replacement)</description></field>
+        <field name="keyRequestJson" type="text-medium" enable-audit-log="true"><description>What an administrator asked of
+            the key ({op: keep or give, requestedBy, at, expectKey: the radio's public key they saw}), which the node holding
+            the radio does and clears, within two minutes, only for that radio and only over serial or a loopback TCP
+            address; its outcome in keyResultText</description></field>
+        <field name="keyResultText" type="text-medium"/>
+        <field name="advertLatitude" type="number-float"><description>The position the radio's own advert carries, set in its
+            setup by an administrator (set#RadioPosition) and public to everyone on the mesh who hears it; empty for
+            none</description></field>
+        <field name="advertLongitude" type="number-float"/>
+        <field name="unackedCount" type="number-integer"><description>The direct sends waiting for their acknowledgement
+            when last written (at most 8)</description></field>
+        <field name="queueOldestDate" type="date-time"><description>When the oldest delivery waiting on the radio was made,
+            when last written; empty for none</description></field>
+        <field name="downSinceDate" type="date-time"><description>When the radio first lost its link and has not stayed
+            connected two minutes since: kept through a link that drops and comes back, cleared by the node holding it once
+            it has been connected two minutes</description></field>
+    </extend-entity>
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="sendPosition" type="text-indicator"><description>Y: its user lets their position go out on the mesh
+            (a place they post goes with its coordinates); N or empty, the default: a place goes as its label or
+            [location], never its coordinates. Set by the user (store#AddressPosition)</description></field>
+    </extend-entity>
+    <!-- ========== end radio custody, health and positions ========== -->
 </entities>

@@ -29,8 +29,10 @@
 //!   `find#ChatCommands`), run as the user under its service's own authorization; or one of the command line's
 //!   commands (`service`, `entity`, `js`, `cache clear`, `status`), which the host runs through
 //!   [`crate::extension::Extension::chat_command_line`] with the `moqui>` prompt's gates (`SSH_SHELL`,
-//!   `terminal@command-line`) and audit. The command line's commands and `assist` from a bridged sender need an unlocked
-//!   admin session (§4.6, CM6: [`admin_open`]), which is not built: they are refused.
+//!   `terminal@command-line`) and audit. From a bridged sender every command waits on `chat/mesh@admin-commands`, and
+//!   the command line's commands and `assist` on an unlocked admin session of a registered address, with a
+//!   confirmation for a changing command (§4.6, CM6: [`super::mesh_admin`], whose [`super::mesh_admin::gate`] holds
+//!   the checks).
 //! - **Answers.** One message of the node in the room, cut to the origin's text limit ([`cut`]); `more` gives the next
 //!   part, kept per room for [`MORE_KEEP_MINUTES`] (`moqui.chat.ChatCommandMore`). A refusal is one vague line
 //!   ([`REFUSED`]); the audit row (`moqui.terminal.TerminalSession` of kind `chat`) says why.
@@ -89,6 +91,8 @@ const NOT_OFFERED: [&str; 14] = [
 
 const SERVICES: &str = "org.moqui.chat.ChatCommandServices";
 const ASSIST_SERVICE: &str = "org.moqui.agent.AgentServices.start#ChatCommandAssist";
+/// Decides an approval by its confirmation from a mesh admin session (moqui-llm's `Decider::mesh`).
+const DECIDE_MESH_SERVICE: &str = "org.moqui.agent.AgentServices.decide#MeshApproval";
 const EVENT: &str = "moqui.chat.ChatEvent";
 const ROOM: &str = "moqui.chat.ChatRoom";
 const MEMBER: &str = "moqui.chat.ChatRoomMember";
@@ -108,8 +112,11 @@ pub struct CommandLineCall<'a> {
     /// The room, for the audit.
     pub chat_room_id: &'a str,
     /// The bridge the line came through, None from a local session: `js` is then refused outright, as its answer cannot
-    /// be checked for a sealed value by field names.
+    /// be checked for a sealed value by field names, unless `admin_session`.
     pub chat_bridge_id: Option<&'a str>,
+    /// The line came from a bridge inside an unlocked admin session of a registered address (plans/Chat-Mesh.md §4.6),
+    /// whose gate it passed: `js` is offered then, its answer checked as far as it can be.
+    pub admin_session: bool,
 }
 
 /// What the host did with a [`CommandLineCall`].
@@ -251,20 +258,10 @@ pub fn verdict(facts: &LineFacts) -> Verdict {
 /// The refusal of a sender who holds neither `CHAT_COMMAND` nor `SSH_SHELL`: answered once in a room, then logged only.
 pub const NOT_ALLOWED: &str = "a sender without CHAT_COMMAND or SSH_SHELL";
 
-/// Whether the command line's commands and `assist` are open to a line from `origin`: always from a local session;
-/// from a bridge only inside an unlocked admin session of a registered address ([`bridged_admin_open`]).
+/// Whether the command line's commands and `assist` are open to a line from `origin` without an admin session: from a
+/// local session only. A bridged line goes through [`super::mesh_admin::gate`] (plans/Chat-Mesh.md §4.6).
 pub fn admin_open(origin: &Origin) -> bool {
-    match origin {
-        Origin::Local => true,
-        Origin::Bridged { .. } => bridged_admin_open(origin),
-    }
-}
-
-/// The admin session of plans/Chat-Mesh.md §4.6 (CM6): the instance allows it, the user holds `MESH_ADMIN`, turned it
-/// on for this address and unlocked a session. Not built yet, so it is closed: the command line's commands and `assist`
-/// are refused to every bridged sender, verified or not. CM6 replaces this with its check.
-fn bridged_admin_open(_origin: &Origin) -> bool {
-    false
+    matches!(origin, Origin::Local)
 }
 
 // ---- the line ----
@@ -315,6 +312,8 @@ pub struct Registered {
     pub required_permission: String,
     pub description: String,
     pub args_hint: String,
+    /// It changes something (`ChatCommand.changing`): over a mesh it runs once confirmed.
+    pub changing: bool,
 }
 
 /// Where a command goes.
@@ -430,6 +429,8 @@ fn add_error(text: impl Into<String>) {
 struct Message {
     facts: LineFacts,
     text: String,
+    /// The id the bridge posted it under (its `CeoInbound` mapping), by which an accepted mesh line is found.
+    external_event_id: Option<String>,
 }
 
 /// Whether `room_id` is a user's room with the node: a direct room of exactly two members, the node one of them. The
@@ -533,6 +534,7 @@ fn read_message(
         .limit(1)
         .disable_authz()
         .list()?;
+    let external_event_id = inbound.values().first().and_then(|row| text_of(row, "externalEventId"));
     let origin = match inbound.values().first().and_then(|row| text_of(row, "chatBridgeId")) {
         None => Origin::Local,
         Some(chat_bridge_id) => {
@@ -559,6 +561,7 @@ fn read_message(
             origin,
         },
         text: text_of(&event, "bodyText").unwrap_or_default(),
+        external_event_id,
     }))
 }
 
@@ -574,10 +577,8 @@ fn queue_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ) else {
         return Ok(BTreeMap::new());
     };
-    if ExecutionContext::with_current(|ec| ec.agent_origin())
-        .flatten()
-        .is_some()
-    {
+    // an agent's run, and a command over a mesh, never post a command as its user
+    if ExecutionContext::with_current(|ec| ec.agent_origin().is_some() || ec.mesh_origin().is_some()).unwrap_or(false) {
         return Ok(BTreeMap::new());
     }
     let node = facade
@@ -627,6 +628,20 @@ fn handle_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(message) = read_message(&factory, facade, &room_id, seq)? else {
         return Ok(BTreeMap::new());
     };
+    // a line a mesh adapter accepted (its replay checks passed), from an address of the sender
+    let mesh = match (
+        &message.facts.origin,
+        &message.external_event_id,
+        &message.facts.sender_user_id,
+    ) {
+        (Origin::Bridged { chat_bridge_id, .. }, Some(event_id), Some(user_id)) => {
+            super::mesh_admin::line_of(facade, chat_bridge_id, event_id, user_id).unwrap_or_else(|error| {
+                tracing::error!("chat command: the mesh line of {room_id}::{seq} was not read: {error}");
+                None
+            })
+        }
+        _ => None,
+    };
     let node = Node {
         factory: &factory,
         facade,
@@ -634,6 +649,8 @@ fn handle_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         seq,
         origin: &message.facts.origin,
         place: flag(parameters, "commandLinePlace"),
+        mesh: mesh.as_ref(),
+        confirmed: false,
     };
     match verdict(&message.facts) {
         Verdict::Ignore => {}
@@ -654,6 +671,7 @@ fn handle_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 /// The node at work on one line of a room.
+#[derive(Clone, Copy)]
 struct Node<'a> {
     factory: &'a ExecutionContextFactory,
     facade: &'a EntityFacade,
@@ -663,6 +681,10 @@ struct Node<'a> {
     origin: &'a Origin,
     /// The request the line was sent in met the `moqui>` prompt's place rule (`queue#NodeLine`).
     place: bool,
+    /// The mesh line the adapter accepted, for a bridged line from a registered address.
+    mesh: Option<&'a super::mesh_admin::LineRef>,
+    /// This run is the one a confirmation number asked for.
+    confirmed: bool,
 }
 
 /// The user a command runs as.
@@ -691,6 +713,23 @@ impl Node<'_> {
                 return;
             }
         };
+        if self.origin.bridge().is_some() {
+            // from a bridge every command waits on the instance's switch (plans/Chat-Mesh.md §4.6 item 1)
+            if super::mesh_admin::level(self.factory) == super::mesh_admin::Level::Off {
+                self.refuse(&user, "line", "chat/mesh@admin-commands is off");
+                return;
+            }
+            // a confirmation number, when one waits for the address
+            if let (Some(line), Some((yes, number))) = (self.mesh, super::mesh_admin::confirmation_of(text)) {
+                if self.confirmation(&user, line, yes, &number) {
+                    return;
+                }
+            }
+        }
+        self.dispatch(&user, text);
+    }
+
+    fn dispatch(&self, user: &User, text: &str) {
         match parse(text) {
             Line::Empty => {}
             Line::MultiLine => self.answer(
@@ -698,10 +737,174 @@ impl Node<'_> {
                 false,
                 Some(&user.user_id),
             ),
-            Line::More => self.more(&user),
-            Line::Assist(instructions) => self.assist(&user, &instructions),
-            Line::Command { verb, args } => self.command(&user, &verb, &args),
+            Line::More => self.more(user),
+            Line::Assist(instructions) => self.assist(user, &instructions),
+            Line::Command { verb, args } => self.command(user, &verb, &args),
         }
+    }
+
+    /// The vague refusal of a bridged line, audited with `why`; any refusal ends the address's admin session (§4.6).
+    fn refuse(&self, user: &User, what: &str, why: &str) {
+        self.audit(Some(user), &format!("{what} refused: {why}"), 2);
+        if let Some(line) = self.mesh {
+            super::mesh_admin::end_sessions(self.facade, &line.address, "refused", now_millis());
+        }
+        self.answer(REFUSED, false, Some(&user.user_id));
+    }
+
+    /// What the gate of §4.6 says of a bridged line of `kind`; None from a local session.
+    fn mesh_gate(&self, user: &User, kind: super::mesh_admin::Kind) -> Option<super::mesh_admin::Gate> {
+        let Origin::Bridged { verified, .. } = self.origin else {
+            return None;
+        };
+        let facts = super::mesh_admin::gate_facts(
+            self.factory,
+            self.facade,
+            &user.user_id,
+            *verified,
+            self.mesh,
+            self.confirmed,
+            now_millis(),
+        );
+        Some(super::mesh_admin::gate(kind, &facts))
+    }
+
+    /// Mark the context a bridged command runs in as a command over a mesh (`ExecutionContext::set_mesh_origin`): under
+    /// it nothing widens the session's own access (`mesh_admin::guarded_write`, the conf, the mesh admin switches),
+    /// whatever its script does with authorization. Nothing from a local session.
+    fn mark(&self) {
+        let Origin::Bridged { chat_bridge_id, .. } = self.origin else {
+            return;
+        };
+        let session = self
+            .mesh
+            .and_then(|line| {
+                super::mesh_admin::open_session(self.facade, &line.address.chat_address_id, now_millis())
+                    .ok()
+                    .flatten()
+            })
+            .map_or_else(|| format!("bridge {chat_bridge_id}"), |session| session.session_id);
+        ExecutionContext::with_current(|ec| ec.set_mesh_origin(&session));
+    }
+
+    /// Ask the address to confirm `text` (`summary` shown): `confirm <n>: <summary>`.
+    fn ask_confirm(&self, user: &User, text: &str, summary: &str) {
+        let Some(line) = self.mesh else {
+            self.refuse(user, summary, "a changing command from a line that met no replay check");
+            return;
+        };
+        let now = now_millis();
+        let session = super::mesh_admin::open_session(self.facade, &line.address.chat_address_id, now)
+            .ok()
+            .flatten()
+            .map(|session| session.session_id);
+        let shown: String = summary.chars().filter(|c| !c.is_control()).take(100).collect();
+        match super::mesh_admin::new_confirm(
+            self.factory,
+            self.facade,
+            &line.address,
+            self.room_id,
+            session.as_deref(),
+            "command",
+            text,
+            &shown,
+            None,
+            now,
+        ) {
+            Ok(number) => self.answer(&format!("confirm {number}: {shown}"), false, Some(&user.user_id)),
+            Err(error) => {
+                tracing::error!(
+                    "chat command: a confirmation in room {} was not kept: {error}",
+                    self.room_id
+                );
+                self.answer(REFUSED, false, Some(&user.user_id));
+            }
+        }
+    }
+
+    /// `<n>` or `no <n>` from the address a confirmation waits for: true when it was one (handled here).
+    fn confirmation(&self, user: &User, line: &super::mesh_admin::LineRef, yes: bool, number: &str) -> bool {
+        use super::mesh_admin::{settle_confirm, take_confirm, Taken};
+        let taken = match take_confirm(self.facade, &line.address, self.room_id, number, now_millis()) {
+            Ok(taken) => taken,
+            Err(error) => {
+                tracing::error!(
+                    "chat command: the confirmations in room {} were not read: {error}",
+                    self.room_id
+                );
+                Taken::Lapsed
+            }
+        };
+        match taken {
+            Taken::NothingWaiting => return false,
+            Taken::Wrong => {
+                super::mesh_admin::count_failure(self.facade, &line.address, "a wrong confirmation number");
+                self.audit(Some(user), "confirm refused: a wrong number", 2);
+                self.answer(REFUSED, false, Some(&user.user_id));
+            }
+            Taken::Lapsed => self.refuse(user, "confirm", "its time or its session ended"),
+            Taken::Found(confirm) if confirm.kind == "approval" => {
+                // the gate of an assist line again: a trusted link, the instance, MESH_ADMIN, admin on, the session
+                if let Some(super::mesh_admin::Gate::Refuse(why)) =
+                    self.mesh_gate(user, super::mesh_admin::Kind::Assist)
+                {
+                    settle_confirm(self.facade, &confirm.confirm_id, "refused");
+                    self.refuse(user, "approval", why);
+                    return true;
+                }
+                let decision = if yes { "approve" } else { "reject" };
+                let parameters = BTreeMap::from([
+                    ("approvalId".to_string(), Value::string(&confirm.approval_id)),
+                    ("decision".to_string(), Value::string(decision)),
+                    ("meshAdminSessionId".to_string(), Value::string(&confirm.session_id)),
+                ]);
+                let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+                let called = crate::service::sync(DECIDE_MESH_SERVICE, &parameters);
+                let errors = mark
+                    .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+                    .unwrap_or_default();
+                if called.is_err() || !errors.is_empty() {
+                    tracing::info!(
+                        "chat command: approval {} was not decided from the mesh: {}",
+                        confirm.approval_id,
+                        called
+                            .err()
+                            .map(|error| error.message().to_string())
+                            .unwrap_or_else(|| errors.join("; "))
+                    );
+                    settle_confirm(self.facade, &confirm.confirm_id, "refused");
+                    self.refuse(user, "approval", "it could not be decided");
+                } else {
+                    settle_confirm(
+                        self.facade,
+                        &confirm.confirm_id,
+                        if yes { "approved" } else { "denied" },
+                    );
+                    self.audit(Some(user), &format!("approval {decision}d by its confirmation"), 0);
+                    self.answer(
+                        if yes { "Approved." } else { "Not approved." },
+                        false,
+                        Some(&user.user_id),
+                    );
+                }
+            }
+            Taken::Found(confirm) => {
+                if !yes {
+                    settle_confirm(self.facade, &confirm.confirm_id, "denied");
+                    self.audit(Some(user), "confirm declined", 0);
+                    self.answer("Not run.", false, Some(&user.user_id));
+                    return true;
+                }
+                settle_confirm(self.facade, &confirm.confirm_id, "ran");
+                self.audit(Some(user), "confirmed", 0);
+                Node {
+                    confirmed: true,
+                    ..*self
+                }
+                .dispatch(user, &confirm.line_text);
+            }
+        }
+        true
     }
 
     fn command(&self, user: &User, verb: &str, args: &str) {
@@ -709,6 +912,27 @@ impl Node<'_> {
         let permitted = |permission: &str| crate::user::user_has_permission(&user.user_id, permission).unwrap_or(false);
         match route(verb, &registered, &permitted) {
             Route::Registered(command) => {
+                let kind = super::mesh_admin::Kind::Registered {
+                    changing: command.changing,
+                };
+                match self.mesh_gate(user, kind) {
+                    None | Some(super::mesh_admin::Gate::Run) => {}
+                    Some(super::mesh_admin::Gate::Confirm) => {
+                        // the verb, never its arguments' values, as the audit
+                        let line = format!("{verb} {args}");
+                        let summary = if args.trim().is_empty() {
+                            verb.to_string()
+                        } else {
+                            format!("{verb} ...")
+                        };
+                        self.ask_confirm(user, line.trim(), &summary);
+                        return;
+                    }
+                    Some(super::mesh_admin::Gate::Refuse(why)) => {
+                        self.refuse(user, &command.verb, why);
+                        return;
+                    }
+                }
                 let (text, ok) = self.run_registered(user, command, args);
                 self.audit(Some(user), &command.verb, if ok { 0 } else { 1 });
                 self.answer(&text, false, Some(&user.user_id));
@@ -725,10 +949,8 @@ impl Node<'_> {
                     Some(&user.user_id),
                 );
             }
-            Route::Refused => {
-                self.audit(Some(user), &format!("{verb} refused: no permission"), 2);
-                self.answer(REFUSED, false, Some(&user.user_id));
-            }
+            // a refusal from a bridge also ends the address's admin session
+            Route::Refused => self.refuse(user, verb, "no permission"),
             Route::Unknown => {
                 self.audit(Some(user), &format!("{} (unknown)", shown_word(verb)), 1);
                 self.answer(
@@ -750,6 +972,7 @@ impl Node<'_> {
         parameters.insert("bridged".to_string(), Value::Bool(self.origin.bridge().is_some()));
         parameters.insert("commandLine".to_string(), Value::Bool(command_line));
         let ran = crate::user::as_user(&user.user_id, || {
+            self.mark();
             let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
             let called = crate::service::sync(&command.service_name, &parameters);
             let errors = mark
@@ -784,7 +1007,13 @@ impl Node<'_> {
 
     /// Whether the command line's commands are open to the user from here, for `help`.
     fn command_line_open(&self, user: &User) -> bool {
-        if !self.place || !admin_open(self.origin) {
+        // from a bridge: inside an unlocked admin session (§4.6), which stands for the place rule
+        let admin_session = match self.mesh_gate(user, super::mesh_admin::Kind::CommandLine { changing: false }) {
+            None => false,
+            Some(super::mesh_admin::Gate::Refuse(_)) => return false,
+            Some(_) => true,
+        };
+        if !admin_session && (!self.place || !admin_open(self.origin)) {
             return false;
         }
         let Some(hook) = command_line_hook() else {
@@ -795,17 +1024,43 @@ impl Node<'_> {
             line: "",
             chat_room_id: self.room_id,
             chat_bridge_id: self.origin.bridge(),
+            admin_session,
         };
         crate::user::as_user(&user.user_id, || hook(self.factory, &call))
             .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }))
     }
 
     fn command_line(&self, user: &User, verb: &str, args: &str) {
-        let refuse = |why: &str| {
-            self.audit(Some(user), &format!("{verb} refused: {why}"), 2);
-            self.answer(REFUSED, false, Some(&user.user_id));
+        let line = format!("{verb} {args}");
+        let line = line.trim();
+        // from a bridge, the gate of §4.6 stands for the prompt's place rule: an unlocked admin session of the address,
+        // and a confirmation for a changing command
+        let kind = super::mesh_admin::Kind::CommandLine {
+            changing: super::mesh_admin::command_line_changing(verb),
         };
-        if !admin_open(self.origin) {
+        let admin_session = match self.mesh_gate(user, kind) {
+            None => false,
+            Some(super::mesh_admin::Gate::Run) => true,
+            Some(super::mesh_admin::Gate::Confirm) => {
+                // the summary names the command and its target, as the audit does, never its arguments' values
+                let summary = shell_summary(verb, args);
+                self.ask_confirm(user, line, &summary);
+                return;
+            }
+            Some(super::mesh_admin::Gate::Refuse(why)) => {
+                self.refuse(user, verb, why);
+                return;
+            }
+        };
+        let refuse = |why: &str| {
+            if admin_session {
+                self.refuse(user, verb, why);
+            } else {
+                self.audit(Some(user), &format!("{verb} refused: {why}"), 2);
+                self.answer(REFUSED, false, Some(&user.user_id));
+            }
+        };
+        if !admin_session && !admin_open(self.origin) {
             refuse("from a bridge, with no unlocked admin session");
             return;
         }
@@ -819,6 +1074,7 @@ impl Node<'_> {
             line: "",
             chat_room_id: self.room_id,
             chat_bridge_id: self.origin.bridge(),
+            admin_session,
         };
         let open = crate::user::as_user(&user.user_id, || hook(self.factory, &probe))
             .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }));
@@ -827,20 +1083,23 @@ impl Node<'_> {
             return;
         }
         // the prompt's place rule, decided when the line was sent (queue#NodeLine): an XMPP client, an API key or a
-        // scheduled send has no request that meets it
-        if !self.place {
+        // scheduled send has no request that meets it; a bridged line has its admin session instead
+        if !self.place && !admin_session {
             refuse("not from a place the command line is open to");
             return;
         }
-        let line = format!("{verb} {args}");
         let call = CommandLineCall {
             username: &user.username,
-            line: line.trim(),
+            line,
             chat_room_id: self.room_id,
             chat_bridge_id: self.origin.bridge(),
+            admin_session,
         };
         // the host writes the audit row of a command it ran, as the prompt's
-        match crate::user::as_user(&user.user_id, || hook(self.factory, &call)) {
+        match crate::user::as_user(&user.user_id, || {
+            self.mark();
+            hook(self.factory, &call)
+        }) {
             Some(CommandLineAnswer::Done { text, .. }) => {
                 let text = if text.trim().is_empty() {
                     "(no output)".to_string()
@@ -849,8 +1108,13 @@ impl Node<'_> {
                 };
                 self.answer(&text, true, Some(&user.user_id));
             }
-            // the host audited the command and what it withheld: one row a command
-            Some(CommandLineAnswer::Withheld) => self.answer(REFUSED, false, Some(&user.user_id)),
+            // the host audited the command and what it withheld: one row a command; a refusal ends an admin session
+            Some(CommandLineAnswer::Withheld) => {
+                if let (true, Some(mesh)) = (admin_session, self.mesh) {
+                    super::mesh_admin::end_sessions(self.facade, &mesh.address, "refused", now_millis());
+                }
+                self.answer(REFUSED, false, Some(&user.user_id));
+            }
             Some(CommandLineAnswer::NotAvailable) | None => refuse("not offered here"),
         }
     }
@@ -871,10 +1135,13 @@ impl Node<'_> {
 
     /// `assist <instructions>`: a run of an Assist agent as the user, which answers in the room when it ends.
     fn assist(&self, user: &User, instructions: &str) {
-        if !admin_open(self.origin) {
-            self.audit(Some(user), "assist refused", 2);
-            self.answer(REFUSED, false, Some(&user.user_id));
-            return;
+        // from a bridge: inside an unlocked admin session (§4.6); the writes the agent asks for are each confirmed
+        match self.mesh_gate(user, super::mesh_admin::Kind::Assist) {
+            None | Some(super::mesh_admin::Gate::Run | super::mesh_admin::Gate::Confirm) => {}
+            Some(super::mesh_admin::Gate::Refuse(why)) => {
+                self.refuse(user, "assist", why);
+                return;
+            }
         }
         if instructions.is_empty() {
             self.answer(
@@ -890,6 +1157,9 @@ impl Node<'_> {
         parameters.insert("userId".to_string(), Value::string(&user.user_id));
         parameters.insert("nodeUserId".to_string(), Value::string(NODE_USER_ID));
         parameters.insert("text".to_string(), Value::string(instructions));
+        if let Some(line) = self.mesh {
+            parameters.insert("meshLineHash".to_string(), Value::string(&line.line_hash));
+        }
         let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
         let called = crate::service::sync(ASSIST_SERVICE, &parameters);
         let errors = mark
@@ -910,10 +1180,15 @@ impl Node<'_> {
                 tracing::error!("chat command assist of {} failed: {}", user.username, errors.join("; "));
                 Some("Assist could not start on that.".to_string())
             }
-            Ok(out) => out
-                .get("message")
-                .map(to_plain_string)
-                .filter(|text| !text.trim().is_empty()),
+            Ok(out) => {
+                // the run's approvals come back to the address as confirmations
+                if let (Some(line), Some(run_id)) = (self.mesh, param(&out, "runId")) {
+                    super::mesh_admin::note_run(self.facade, &line.line_hash, &run_id);
+                }
+                out.get("message")
+                    .map(to_plain_string)
+                    .filter(|text| !text.trim().is_empty())
+            }
         };
         if let Some(message) = message {
             self.answer(&message, false, Some(&user.user_id));
@@ -1030,9 +1305,36 @@ fn registered_commands() -> Vec<Registered> {
             required_permission: field(row, "requiredPermission"),
             description: field(row, "description"),
             args_hint: field(row, "argsHint"),
+            changing: matches!(field(row, "changing").as_str(), "true" | "Y"),
         })
         .filter(|command| !command.verb.is_empty())
         .collect()
+}
+
+/// What a confirmation of a command line's command shows and audits: the command and its target, never its arguments'
+/// values (a service's name, a cache's, and only the size of a `js` line).
+fn shell_summary(verb: &str, args: &str) -> String {
+    let first = args.split_whitespace().next().unwrap_or_default();
+    let first: String = first.chars().filter(|c| !c.is_control()).take(80).collect();
+    match verb {
+        "js" => format!("js, {} chars", args.chars().count()),
+        "service" if args.trim() != first => format!("service {first} ..."),
+        "cache" => format!(
+            "cache {}",
+            args.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
+        ),
+        _ => format!("{verb} {first}").trim().to_string(),
+    }
+}
+
+/// A line of the node in room `room_id`, as its answers are posted (private: no snippet, push text or search
+/// document): a mesh admin confirmation's ask.
+///
+/// # Errors
+///
+/// Why it was not posted.
+pub fn post_node_line(room_id: &str, text: &str) -> Result<(), String> {
+    post(room_id, text, false)
 }
 
 /// A message of the node in the room.

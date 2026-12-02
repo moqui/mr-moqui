@@ -2155,6 +2155,7 @@ fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
     }
     assert!(crate::user::has_permission("CONF_EDIT").unwrap());
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
         withheld: None,

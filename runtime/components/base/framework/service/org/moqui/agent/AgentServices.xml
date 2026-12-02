@@ -205,6 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId" required="true"/>
             <parameter name="nodeUserId"/>
             <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="meshLineHash"><description>The line over a mesh it came on (MeshAdminLine): the run is noted
+                on it before it starts, so its steps and tools run under the mesh mark (plans/Chat-Mesh.md §4.6)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="runId"/>
@@ -232,6 +234,21 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="valuesJson" allow-html="any"><description>A form question's answer, its values by field name
                 as JSON, checked as the drawer's answer is (ask's check_answer); the card then says only that it was
                 answered</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="status"/></out-parameters>
+    </service>
+
+    <service verb="decide" noun="MeshApproval" type="rust" location="moqui_llm::chat::decide_mesh_approval"
+            allow-remote="false" transaction="ignore">
+        <description>An approval decided by its confirmation number from a registered mesh address (plans/Chat-Mesh.md
+            §4.5, §4.6; docs/tools/Chat-Commands.md#admin-over-a-mesh): approve or reject approvalId, by the holder of the
+            unlocked admin session meshAdminSessionId (Decider::mesh, channel mesh), on their own approval, only while the
+            session is open. Not callable remotely and granted to nobody: the node's handler calls it with authorization
+            disabled, and an agent's run never decides. Out: status.</description>
+        <in-parameters>
+            <parameter name="approvalId" required="true"/>
+            <parameter name="decision" required="true"/>
+            <parameter name="meshAdminSessionId" required="true"/>
         </in-parameters>
         <out-parameters><parameter name="status"/></out-parameters>
     </service>

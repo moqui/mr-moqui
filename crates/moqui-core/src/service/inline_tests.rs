@@ -700,6 +700,7 @@ fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
     super::async_call("inline#Probe", &probe("PR1")).unwrap();
     super::call_future("inline#Probe", &probe("PR2")).unwrap();
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("PROBE_RUN".to_string()),
@@ -740,6 +741,7 @@ fn tx_commit_rules_of_a_narrowed_run_keep_the_narrowing() {
     let _entered = ctx.enter();
     crate::user::internal_login_user("prober").unwrap();
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("PROBE_RUN".to_string()),

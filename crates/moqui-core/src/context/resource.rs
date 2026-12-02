@@ -578,6 +578,8 @@ impl ResourceFacade {
     pub fn write_bytes(&self, location: &str, bytes: &[u8]) -> Result<(), Error> {
         crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
         refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
         if let Some(provider) = self.provider(location) {
             return provider.write_bytes(location, bytes);
@@ -664,6 +666,8 @@ impl ResourceFacade {
         let mut by_root: indexmap::IndexMap<String, Vec<ResourceChange>> = indexmap::IndexMap::new();
         for (location, bytes) in files {
             refuse_cut_write(location)?;
+            let _resource_rows =
+                crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
             let under = location
                 .split_once("://")
                 .and_then(|(scheme, rest)| {
@@ -698,6 +702,8 @@ impl ResourceFacade {
     pub fn write_from(&self, location: &str, input: &mut dyn std::io::Read, size: Option<u64>) -> Result<(), Error> {
         crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
         refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
         if let Some(provider) = self.provider(location) {
             return provider.write_from(location, input, size);
@@ -803,6 +809,8 @@ impl ResourceFacade {
     pub fn make_directory(&self, location: &str) -> Result<(), Error> {
         crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
         refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
         if let Some(provider) = self.provider(location) {
             return provider.make_directory(location);
@@ -818,6 +826,8 @@ impl ResourceFacade {
     pub fn delete(&self, location: &str) -> Result<bool, Error> {
         crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
         refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, true)?;
         let deleted = self.delete_at(location)?;
         self.release_locks(location);
@@ -852,6 +862,8 @@ impl ResourceFacade {
     pub fn rename(&self, location: &str, new_location: &str) -> Result<(), Error> {
         crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
         refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         refuse_cut_write(new_location)?;
         self.check_lock(location, true)?;
         self.check_lock(new_location, false)?;
@@ -1258,7 +1270,37 @@ pub(crate) fn refuse_cut_write(location: &str) -> Result<(), Error> {
             "a resource is not written at a location with '#' in it (a read would stop at the '#'): {location}"
         )));
     }
+    // every write, delete, move and directory of the facade comes here: a command over a mesh changes no file that
+    // decides what the server runs or allows, and nothing on the server's disk but the runtime's tmp
+    // (plans/Chat-Mesh.md §4.6)
+    if crate::service::mesh_admin::mesh_origin().is_some() && guarded_over_mesh(location) {
+        tracing::warn!("a write of {location} was refused: not offered over a mesh");
+        return Err(Error::new(format!(
+            "{location} is not changed by a command over a mesh"
+        )));
+    }
     Ok(())
+}
+
+/// Whether a command over a mesh may not write `location`: by its name on any storage, and a file location
+/// (`file`, `runtime`, `component`, as `scheme:` or `scheme://`) by the path it resolves to, outside the runtime's
+/// `tmp` (`mesh_admin::guarded_path`). A file location that does not resolve is refused.
+fn guarded_over_mesh(location: &str) -> bool {
+    if crate::service::mesh_admin::guarded_location(location) {
+        return true;
+    }
+    if !matches!(scheme_of(location), "file" | "runtime" | "component") {
+        return false;
+    }
+    let Some(factory) = super::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory())) else {
+        return true;
+    };
+    let path = factory
+        .resource()
+        .get(location)
+        .ok()
+        .and_then(|resource| resource.file_path().map(std::path::Path::to_path_buf));
+    path.is_none_or(|path| crate::service::mesh_admin::guarded_path(&path, factory.runtime_dir()))
 }
 
 fn strip_hash(location: &str) -> &str {

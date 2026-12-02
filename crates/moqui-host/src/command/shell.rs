@@ -338,7 +338,17 @@ fn execute(factory: &ExecutionContextFactory, username: &str, command: &str, res
                 return Ok(Outcome::failed("usage: service <name> [json]"));
             }
             let parameters = json_map(json)?;
-            let called = moqui_core::service::sync(name, &parameters);
+            // a command over a mesh calls a service as a generic call does (Tools › Service Run): an entity-auto write
+            // refuses the entities only their own services write and an account's credentials (plans/Chat-Mesh.md §4.6)
+            let called = if moqui_core::service::mesh_admin::mesh_origin().is_some() {
+                let options = moqui_core::service::call::CallOptions {
+                    generic: true,
+                    ..moqui_core::service::call::CallOptions::default()
+                };
+                moqui_core::service::call::sync_with(name, &parameters, &options)
+            } else {
+                moqui_core::service::sync(name, &parameters)
+            };
             let errors = message_errors();
             match called {
                 Ok(results) if errors.is_empty() => {

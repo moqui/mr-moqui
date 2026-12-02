@@ -340,6 +340,12 @@ once; one working stops at its next check, and the text streamed so far is kept.
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
+Archived or not, a conversation is deleted with its runs, messages and files 365 days after its last message
+(`llm-facade/retention@conversation-days`, the daily `clean#AgentData`), unless a run of it has not ended or an
+evaluation cites one; a run with no conversation (a trigger's, an A2A task's) goes 90 days after it ended
+(`run-days`). The audit log, lessons, memories and usage stay, their reference to it left as it was. A harness
+engine's conversations are Agent Code's to keep.
+
 ### `POST summarize`
 
 `conversationId` (required), `summarize` (true by default; false takes the request back). The user's own conversation
@@ -381,6 +387,24 @@ is observed on the server (the transition observer), which resumes the run; the 
 it: `{"handoffId", "approvalId", "runId", "status": "watching|saved|failed|abandoned"}`. With `abandoned` (a reason:
 `navigated`, `skipped`) the watch is abandoned and the run goes on with that; like a decision, only from the browser
 session with its token (403 otherwise).
+
+### `POST returnHandoff`
+
+"Let Assist save it" on a hand-off of the user's own that still waits for a save: `handoffId` (required). The watch is
+Returned and its approval goes back from Handed Off to Approved, and the run resumes and saves what the agent proposed,
+under the hash it was approved with and the same conflict check as an approval (values the user typed in the page are
+not used; the user's own save of that form afterwards is not observed). Another user's watch, or none, is 404; one that
+ended (saved, abandoned, returned) or expired is 409; like a decision, only from the browser session with its token (403
+otherwise). `{"handoffId", "approvalId", "runId", "status": "returned"}`.
+
+### `POST deciderTicket`
+
+A client signed in by its key (the terminal pane over `moqui tui --server`) confirms who the user is: `password`
+(required) and `code` (the second factor's, in a second post when the first answers `codeNeeded`), checked as a recent
+sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (600 seconds), or `{"codeNeeded": true,
+"codeText"}`. The ticket is bound to the user and the hash of that key and held in the node's memory; `decide`,
+`submitted` and `returnHandoff` carry it as `deciderTicket`, and a key login without a valid one is refused with 403
+`decider_ticket`. A browser session gets 400: it decides as it is.
 
 ### `POST decide`
 
@@ -660,6 +684,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `digests, reasoning, canvas, tails, summary, current`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
+| `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
 | `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
@@ -824,12 +849,14 @@ and the conversation when it is this tab's and the tab does not stream that run 
   tab the owner and turns follow on; the tab takes the answer's `follow` (`assist.takeFollow`), so a tab that moved without
   reporting (it was not the owner) applies the hand-off's events too. `handoff.started`, then the agent's `ui.navigate` and `ui.fill`, show the filled form; the hand-off's form
   (its name, with a section entry index, or a form posting to its transition) has its Save ringed (`data-assist-save`), and the
-  drawer shows the values Assist filled with Skip. The client hook `moqui.onFormAnswer(fn)` (called once per background
+  drawer shows the values Assist filled with Let Assist save it and Skip. The client hook `moqui.onFormAnswer(fn)` (called once per background
   submit of `m-form`, after its answer and in its catch for a refused one, with `{form, ok, json, status}`) reports the
   user's own save with `submitted` (`ok`, `messageInfos`, `errors`, `validationErrors`, `screenUrl`; never the form's
   values); a refused save keeps it watching ("The save was refused" in its card), and its form's Save works again at once
   (`m-form` takes its button's 3 s lock off when the answer is a refusal). Skip posts `submitted` with `abandoned: "skipped"`; the user leaving
-  the hand-off's page (not within 3 s after a save that went through) posts `abandoned: "navigated"`.
+  the hand-off's page (not within 3 s after a save that went through) posts `abandoned: "navigated"`. Let Assist save it
+  posts `returnHandoff`; when a field of the form no longer holds the value Assist proposed (`assist.handoffEdited`) it
+  first says that Assist saves what it proposed and that the user saves the form to keep their edits.
 
 **`assist.safePath(path, parameters, {linkBase})`**, the client's one path check (the server is the authority): a path under
 `/apps` or `/qapps`; no scheme or host, no `//`, `..` or `.` segment, backslash, whitespace or control character, also once
@@ -846,9 +873,14 @@ event attributes removed), drawn again at most once a frame while it streams
 new tab with its host shown; a link the server named in `answer.references`, a mail, script, relative or anchor link as text;
 images as placeholders with their host, never fetched (one of this site's own paths stays). A record chip
 `[[record:Entity:id|label]]` is drawn only when the message's chip map (`item.chips`, by `Entity:id`, with `url` and
-`label`) holds it, else it is its label; the user's own chips (from `@`) are drawn without a link. The server sends no chip
-map yet (the model is not told of record chips and no tool returns record references to build one from; with 13.6's
-skills), so an assistant's chip is its label.
+`label`) holds it, else it is its label; the user's own chips (from `@`) are drawn without a link. The server builds an
+assistant message's map only from records a tool showed: `search` writes a hit of a palette source that names its record
+(`recordEntity`, `recordId`) as `[[record:Entity:id|title]] → /apps/...`, and the core prompt tells the model to write
+such a record that way. After the reply, each reference whose `Entity:id` a tool result in the active window showed with
+its path gets a chip with that path (`tools::format::Seen::records`, `record_chips`); an invented one gets none and stays
+its label. The map is stored in the message's `metadataJson.chips`, returned by `GET conversation` as the item's `chips`,
+and sent live as `answer.chips {messageId, chips}`. A `data` list's rows name no entity (the `tui` list carries none), so
+they stay links.
 
 **The composer.** Enter sends, Shift+Enter is a new line, ↑ in an empty composer recalls the last message. `@` searches
 `mentions` with `kind=skills` and `kind=records` (the palette's sources; a row with `recordEntity` and `recordId`): up to
@@ -956,8 +988,8 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
 beside the docked drawer, "The canvas"); a language picker for
-Translate (the user's language is the target); the history's filters, rename, export and attach; "Let Assist save it"
-on a hand-off (the server has no call that turns a hand-off back into an approval) and the phone's "View page" pill.
+Translate (the user's language is the target); the history's filters, rename, export and attach; and the phone's "View
+page" pill.
 The composer is a plain text area rather than `m-rich-text`.
 
 ## The canvas
@@ -1131,7 +1163,10 @@ manifest-src 'none'; form-action 'none'; frame-ancestors 'self' <origin>; base-u
 with `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, a `Permissions-Policy` that turns the powerful
 features off, and no `X-Frame-Options`. `<origin>` is written out from the request (its `Host`, which must be a plain
 host and port, else 400, and HTTPS on TLS or from a trusted proxy), since `'self'` does not match an opaque origin. The
-`sandbox` directive sandboxes the document even when it is opened on its own. `?x=1` (the user's
+`sandbox` directive sandboxes the document even when it is opened on its own. Some Chromium builds (Debian 13's 156)
+send `Origin: null` with the frame's script, style and font loads; the server lets such a `no-cors` read through with
+no CORS headers (`web::opaque_no_cors_read`, [Attack-Surface](../security/Attack-Surface.md)), where it would otherwise
+refuse the origin and the frame would never start. `?x=1` (the user's
 `ASSIST_CANVAS_EXTERNAL`) adds `https:` to `img-src` only. **Compiled in the frame**: the component's template is compiled
 by Vue 3's full build (`libs/vue/vue.global.prod.js`) inside the frame, the only place `'unsafe-eval'` is allowed, and
 the script is evaluated there as `new Function("module", "exports", script)`; the server compiled both first to report

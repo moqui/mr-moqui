@@ -713,6 +713,52 @@ fn the_drawer_calls_over_http_on_postgres() {
     );
     assert_eq!(status, 403, "{text}");
     assert!(text.contains("decided only by its user"), "{text}");
+    // over `moqui tui --server` (a login key): refused for want of a decider ticket until the user confirms who they are
+    // with their password; the ticket then counts only with that key and that user (AS18)
+    let key_of = |username: &str| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::user::internal_login_user(username).unwrap();
+        moqui_core::user::get_login_key(None).unwrap()
+    };
+    let (john_key, other_key, ann_key) = (key_of("john.doe"), key_of("john.doe"), key_of("ann.assist"));
+    let keyed = |key: &str, call: &str, body: &Json| {
+        exchange(
+            address,
+            &http_request(
+                "POST",
+                &format!("/assist/{call}"),
+                &[
+                    ("login_key", key),
+                    ("Accept", "application/json"),
+                    ("Content-Type", "application/json"),
+                ],
+                &body.to_string(),
+            ),
+        )
+    };
+    let (status, _, text) = keyed(&john_key, "decide", &decision);
+    assert_eq!(status, 403, "{text}");
+    assert!(text.contains("decider_ticket"), "{text}");
+    let (status, _, text) = keyed(&john_key, "deciderTicket", &json!({"password": "wrong"}));
+    assert_eq!(status, 403, "a wrong password: {text}");
+    let (status, _, text) = keyed(&john_key, "deciderTicket", &json!({"password": "moqui"}));
+    assert_eq!(status, 200, "{text}");
+    let confirmed: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
+    let ticket = confirmed["ticket"].as_str().unwrap_or_default().to_string();
+    assert!(!ticket.is_empty(), "{text}");
+    // the ticket with another key of the same user, or with another user's key, is refused
+    let elsewhere = json!({"approvalId": "AST_NO_SUCH", "decision": "approve", "deciderTicket": ticket});
+    let (status, _, text) = keyed(&other_key, "decide", &elsewhere);
+    assert_eq!(status, 403, "another key: {text}");
+    let (status, _, text) = keyed(&ann_key, "decide", &elsewhere);
+    assert_eq!(status, 403, "another user: {text}");
+    // with its own key the decider is taken (the approval named is not found, so nothing is decided here)
+    let (status, _, text) = keyed(&john_key, "decide", &elsewhere);
+    assert_eq!(status, 404, "the ticket's own key decides: {text}");
+    // a browser session needs no ticket
+    let (status, _) = john.post("deciderTicket", &json!({"password": "moqui"}));
+    assert_eq!(status, 400);
     let (status, _) = ann.post("decide", &decision);
     assert_eq!(status, 404);
     let (status, _, text) = john.post_raw("decide", &decision, false);
@@ -841,6 +887,23 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_eq!((status, signal["status"].as_str()), (200, Some("watching")), "{signal}");
     let (status, _) = ann.post("submitted", &json!({"handoffId": "AST_WATCH", "ok": true}));
     assert_eq!(status, 404);
+    // "Let Assist save it" (AS17): another user's watch is not found, and a header login may not return one
+    let (status, _) = ann.post("returnHandoff", &json!({"handoffId": "AST_WATCH"}));
+    assert_eq!(status, 404);
+    let (status, _, text) = exchange(
+        address,
+        &http_request(
+            "POST",
+            "/assist/returnHandoff",
+            &[
+                ("Authorization", &basic("john.doe", "moqui")),
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+            ],
+            &json!({"handoffId": "AST_WATCH"}).to_string(),
+        ),
+    );
+    assert_eq!(status, 403, "{text}");
 
     // suggested prompts for the page, the @ pickers, and the calls of later phases
     let (status, prompts) = john.get("prompts", "path=/qapps/system/Llm");

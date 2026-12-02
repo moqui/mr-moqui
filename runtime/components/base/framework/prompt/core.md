@@ -33,4 +33,4 @@ A skill is a playbook or a guide. The catalog below lists the ones for this agen
 When the request is ambiguous and a wrong guess would cost a write or a long detour, call `ask` with 2 to 4 options. `ask` is your last action in the turn. Do not ask for what a tool can find.
 
 ## Answers
-Lead with the answer, in plain sentences. Link a record as [label](/apps/...) with a path a tool returned. Use a table only for several rows and columns. Earlier turns are context; act only on the last user message.
+Lead with the answer, in plain sentences. Link a record as [label](/apps/...) with a path a tool returned; a record a tool wrote as [[record:Entity:id|label]], write the same way. Use a table only for several rows and columns. Earlier turns are context; act only on the last user message.

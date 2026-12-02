@@ -165,6 +165,24 @@ pub struct Assist {
     pub filled: BTreeMap<String, String>,
     /// The run whose events were asked for last.
     pub polling: String,
+    /// The decider ticket the server gave after the user confirmed who they are (over `moqui tui --server`, where every
+    /// request signs in by the key): the decisions carry it while it holds. Memory only.
+    pub decider_ticket: Option<String>,
+    /// The decision the server refused for want of that ticket, sent again once the user confirmed: its lane, call and
+    /// parameters.
+    pub decider_pending: Option<(String, String, BTreeMap<String, String>)>,
+    /// The password of a confirmation in flight, sent again with the code when the account needs one.
+    pub confirming: Option<Secret>,
+}
+
+/// A secret held a moment (a password between its prompt and the code's): its `Debug` never shows it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 static MADE: AtomicU64 = AtomicU64::new(0);
@@ -243,6 +261,17 @@ pub fn error_text(err: &LinkError) -> String {
         .unwrap_or(said)
 }
 
+/// The `code` of the server's refusal (`decider_ticket`, `conflict`), when the error carries one.
+pub fn error_code(err: &LinkError) -> Option<String> {
+    let said = err.to_string();
+    let body = said.split_once(": ").map_or(said.as_str(), |(_, rest)| rest);
+    serde_json::from_str::<serde_json::Value>(body.trim())
+        .ok()?
+        .get("code")?
+        .as_str()
+        .map(str::to_string)
+}
+
 /// A 200 answer that is an error all the same.
 pub fn answered_error(value: &serde_json::Value) -> Option<String> {
     value.get("errorCode")?;
@@ -258,6 +287,15 @@ pub fn answered_error(value: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_for_want_of_a_decider_ticket_is_known_by_its_code() {
+        let err = LinkError::Remote(
+            r#"HTTP 403: {"errorCode": 403, "errors": "confirm your password", "code": "decider_ticket"}"#.into(),
+        );
+        assert_eq!(error_code(&err).as_deref(), Some("decider_ticket"));
+        assert_eq!(error_code(&LinkError::Remote("HTTP 500: not json".into())), None);
+    }
 
     #[test]
     fn the_servers_error_text_shows() {

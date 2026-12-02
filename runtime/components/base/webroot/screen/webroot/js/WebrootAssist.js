@@ -70,6 +70,7 @@
             editArguments: "Edit arguments", approveEdited: "Approve as edited", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "Assist filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
+            letAssistSave: "Let Assist save it", returnEdited: "Assist saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "Assist saves its values",
             working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "Assist opened", filled: "Assist filled", noConversations: "No conversations",
@@ -760,6 +761,12 @@
                 case "answer.references": {
                     const list = Array.isArray(p.invented) ? p.invented : p.invented ? [p.invented] : [];
                     state.references[p.messageId] = (state.references[p.messageId] || []).concat(list.map((item) => (item && typeof item === "object" ? item.href || item.text || "" : String(item))));
+                    break;
+                }
+                case "answer.chips": {
+                    // the record chips of a reply, built by the server from the records a tool showed (the same map a conversation read gives)
+                    const item = state.items.find((one) => one.messageId && one.messageId === p.messageId);
+                    if (item && p.chips && typeof p.chips === "object" && !Array.isArray(p.chips)) item.chips = Object.assign({}, item.chips || {}, p.chips);
                     break;
                 }
                 case "approval.requested": {
@@ -2123,6 +2130,25 @@
                 handoff.status = json.status || "abandoned";
                 assist.resume();
             }, (err) => { handoff.status = "watching"; S().error = err.errors; });
+        },
+        // a hand-off's "Let Assist save it": the watch goes back to its approval, and the run saves what it proposed
+        returnHandoff(handoff) {
+            if (!assist.watching(handoff)) return Promise.resolve(null);
+            handoff.status = "returning";
+            return assist.call("returnHandoff", { handoffId: handoff.handoffId }, "POST").then((json) => {
+                handoff.status = json.status || "returned";
+                assist.resume();
+            }, (err) => { handoff.status = "watching"; S().error = err.errors; });
+        },
+        // Whether the user changed a field of a hand-off's form from the value Assist proposed (forms as gatherForms gives them).
+        handoffEdited(handoff, forms) {
+            if (!handoff || !handoff.form) return false;
+            const form = (forms || []).find((one) => one && (one.name === handoff.form || one.id === handoff.form));
+            if (!form) return false;
+            return (handoff.values || []).some((value) => {
+                const now = assist.valueText((form.values || {})[value.field]);
+                return now !== null && now !== (value.value === null || value.value === undefined ? "" : String(value.value));
+            });
         },
         // a hand-off still waits for the user's save (a refused save keeps it watching)
         watching(handoff) { return !!handoff && (handoff.status === "watching" || handoff.status === "failed"); },
@@ -3535,7 +3561,7 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null }; },
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false }; },
         computed: {
             labels() { return labelsOf(this); },
             busy() { const b = st().busy; return !!(b["approval:" + this.card.approvalId] || b["question:" + this.card.questionId]); },
@@ -3595,7 +3621,13 @@
                 if (this.free) answer.text = this.free;
                 assist.answer(this.card, answer);
             },
-            skip() { assist.abandonHandoff(this.card, "skipped"); }
+            skip() { assist.abandonHandoff(this.card, "skipped"); },
+            // edits made in the page are not what Assist saves: said once before it goes on
+            letAssistSave() {
+                if (!this.confirmReturn && assist.handoffEdited(this.card, assist.gatherForms())) { this.confirmReturn = true; return; }
+                this.confirmReturn = false;
+                assist.returnHandoff(this.card);
+            }
         },
         template:
             '<q-card flat bordered class="m-assist-card q-mb-sm" :data-assist-card="kind" :data-status="status" :data-approval-id="card.approvalId" :data-question-id="card.questionId" :data-handoff-id="card.handoffId">' +
@@ -3652,7 +3684,9 @@
                         '<div class="text-weight-medium">{{card.lastOk === false || status === \'failed\' ? labels.handoffFailed : labels.handoff}}</div>' +
                         '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.value}}</span></div>' +
                     '</q-card-section>' +
-                    '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense :label="labels.skip" :loading="status === \'abandoning\'" data-assist-action="skip" @click="skip"></q-btn></q-card-actions>' +
+                    '<div v-if="confirmReturn" class="text-caption text-warning q-px-sm q-pb-xs" data-assist-return-edited>{{labels.returnEdited}}</div>' +
+                    '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="status === \'returning\'" :disable="status === \'abandoning\'" data-assist-action="return" @click="letAssistSave"></q-btn>' +
+                        '<q-btn flat no-caps dense :label="labels.skip" :loading="status === \'abandoning\'" :disable="status === \'returning\'" data-assist-action="skip" @click="skip"></q-btn></q-card-actions>' +
                 '</template>' +
             '</q-card>'
     };

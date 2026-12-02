@@ -110,7 +110,12 @@
         the stickers a user adds an hour.
         mesh (plans/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md): tcp-public-hosts true lets a mesh radio's TCP host
         be any address; false (the default) keeps it to loopback and private addresses, as a TCP companion radio has no
-        authentication and anyone on its network can use it. -->
+        authentication and anyone on its network can use it. Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6;
+        docs/tools/Chat-Commands.md): admin-commands off (the default: no command from a bridged sender), registered (the
+        registered commands only) or admin (also the command line's commands and assist, inside an unlocked admin
+        session of a registered address; logged at start); any other value is off, logged as an error.
+        admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
+        number. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -125,7 +130,7 @@
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
-        <mesh tcp-public-hosts="false"/>
+        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its
@@ -873,7 +878,7 @@
             to either list with authz child elements, privileged-group and sealed-permission, never by repeating the
             attribute, which would replace these defaults. -->
         <authz privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
-                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
+                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY"/>
     </user-facade>
 
     <!-- use-transaction-cache: the transaction cache (services marked transaction="cache" or "force-cache" hold their
@@ -1112,6 +1117,9 @@
                 user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300"
                 user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
         <content-log enabled="false" redact="true" retention-days="14"/>
+        <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
+            conversation this many days after it ended; 0 keeps them -->
+        <retention run-days="90" conversation-days="365"/>
         <screen-sessions max="64" max-per-user="4" idle-minutes="30"/>
         <!-- the entities the data tool reads directly with authorization off (the agent's other reads go through screen
             lists): a package and an entity regular expression; readable="false" turns one off. Every user of an agent

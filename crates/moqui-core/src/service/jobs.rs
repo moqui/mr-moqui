@@ -752,9 +752,13 @@ fn call_json(
         root.insert("userName".into(), user_name.into());
     }
     if let Some(origin) = origin {
-        // an origin that carries only a narrowing keeps no agent
-        if !origin.is_narrowing_only() {
+        // an origin that carries only a narrowing, or only a mesh mark, keeps no agent
+        if !origin.agent_id.is_empty() {
             root.insert("agentId".into(), origin.agent_id.clone().into());
+        }
+        // a command over a mesh: its stored work runs marked too (plans/Chat-Mesh.md §4.6)
+        if let Some(mesh) = &origin.mesh_session {
+            root.insert("meshSession".into(), mesh.clone().into());
         }
         if let Some(run_id) = &origin.run_id {
             root.insert("agentRunId".into(), run_id.clone().into());
@@ -849,17 +853,20 @@ impl QueuedCall {
         let floor_scope = field("agentFloorScope");
         let origin = match (field("agentId"), withheld) {
             (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
+                mesh_session: None,
                 agent_id,
                 run_id: field("agentRunId"),
                 withheld,
                 floor_scope,
             }),
             (None, Some(withheld)) => Some(crate::context::AgentOrigin {
+                mesh_session: None,
                 floor_scope,
                 ..crate::context::AgentOrigin::narrowing_only(withheld)
             }),
             (None, None) => None,
         };
+        let origin = with_mesh(origin, field("meshSession"));
         Ok(Self {
             service: String::new(),
             parameters: map_json(json.get("parameters")).unwrap_or_default(),
@@ -908,6 +915,8 @@ fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Resu
 /// Store a call the pool queue had no room for, or did not run before it stopped, as a queued job with its caller.
 /// The pass will submit it.
 pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &QueuedCall) -> Result<(), Error> {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let what = format!("queued call of {}", call.service);
     crate::vault_hooks::refuse_leased(&what, &call.parameters).map_err(Error::from)?;
     refuse_secret_named(&what, &call.parameters)?;
@@ -1455,6 +1464,8 @@ fn finish_records(
     forget_run: bool,
     end_fields: &[(&str, Value)],
 ) -> Result<(), Error> {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let tx = facade.transactions_for(JOB_RUN)?;
     tx.run(TransactionAttribute::ForceCache, None, || {
         let mut run = facade.make_value(JOB_RUN)?;
@@ -1484,6 +1495,8 @@ fn finish_records(
 /// Pause a queued job whose stored call does not read, as a job past its repeat count is paused: kept to look at, and
 /// not submitted again.
 fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outcome = (|| -> Result<(), Error> {
         let mut paused = facade.make_value(SERVICE_JOB)?;
         paused.set("jobName", Value::string(job_name));
@@ -1498,6 +1511,8 @@ fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
 }
 
 fn delete_queued(facade: &EntityFacade, job_name: &str) {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outcome = (|| -> Result<(), Error> {
         let tx = facade.transactions_for(SERVICE_JOB)?;
         tx.run(TransactionAttribute::UseOrBegin, None, || {
@@ -1608,12 +1623,33 @@ fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Opt
     let agent_id = take(QUEUED_AGENT_ID);
     let run_id = take(QUEUED_RUN_ID);
     let origin = agent_id.map(|agent_id| crate::context::AgentOrigin {
+        mesh_session: None,
         agent_id,
         run_id,
         withheld: None,
         floor_scope: None,
     });
     (user_name, origin)
+}
+
+/// `origin` with the mark of a command over a mesh it was stored under, kept so the stored work runs marked.
+fn with_mesh(origin: Option<crate::context::AgentOrigin>, mesh: Option<String>) -> Option<crate::context::AgentOrigin> {
+    let Some(mesh) = mesh.filter(|mesh| !mesh.is_empty()) else {
+        return origin;
+    };
+    Some(match origin {
+        Some(origin) => crate::context::AgentOrigin {
+            mesh_session: Some(mesh),
+            ..origin
+        },
+        None => crate::context::AgentOrigin {
+            agent_id: String::new(),
+            run_id: None,
+            withheld: None,
+            floor_scope: None,
+            mesh_session: Some(mesh),
+        },
+    })
 }
 
 /// True only when `errorHistoryOnly` is Y. Empty or N keeps every run.

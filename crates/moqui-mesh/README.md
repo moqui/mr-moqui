@@ -11,6 +11,8 @@ app (through moqui-client) all link it.
   its own with reconnect and backoff, `MeshCore` the `MeshNetwork` trait over it. `fixtures.rs` holds the hand-written
   frames the tests decode, each naming its source.
 - `src/network.rs`: the `MeshNetwork` trait, the same for MeshCore and the networks to come.
+- `src/airtime.rs`: a LoRa packet's time on air (Semtech's formula) and a MeshCore text packet's bytes, for the
+  server's airtime budget ([Chat-Mesh, Airtime](../../docs/interfaces/Chat-Mesh.md#airtime)).
 - `src/link.rs`: serial (feature `serial`, the `serialport` crate, MPL-2.0) and TCP (feature `tcp`) links; both are
   default features. Android's Bluetooth passes whole frames to `Session::handle_frame` and needs neither.
 - `src/fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them, with scripted contacts,

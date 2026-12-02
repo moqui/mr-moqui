@@ -91,6 +91,7 @@ pub(crate) fn test_caps(agent_id: &str) -> Vec<String> {
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, handle_chat_message)?;
     rust_service!(map, decide_chat_card)?;
+    rust_service!(map, decide_mesh_approval)?;
     Ok(())
 }
 
@@ -1011,7 +1012,11 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         &json!({"chatRoomId": room.room_id, "senderUserId": room.agent_user_id, "body": html_of(&text), "bodyText": text,
             "threadRootEventSeq": room.thread_root, "assist": assist}),
     )
-    .map(|_| ())
+    .map(|_| ())?;
+    // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
+    // decide (plans/Chat-Mesh.md §4.5); silence leaves the card for the web
+    moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
+    Ok(())
 }
 
 fn update_approval(facade: &EntityFacade, room: &Room, payload: &Json) -> Result<(), Error> {
@@ -1339,6 +1344,64 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         _ => {
             add_error("this card takes no decision");
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `decide#MeshApproval`: approval `approvalId` decided by its confirmation number from a registered mesh address
+/// (plans/Chat-Mesh.md §4.5, §4.6): `decision` approve or reject, by the holder of the unlocked admin session
+/// `meshAdminSessionId` ([`Decider::mesh`], which lapses with the session), on their own approval. The node's handler
+/// calls it with authorization off; not remote and granted to nobody. Out: `status`.
+fn decide_mesh_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let (Some(approval_id), Some(session_id), Some(factory)) = (
+        param(parameters, "approvalId"),
+        param(parameters, "meshAdminSessionId"),
+        factory(),
+    ) else {
+        add_error("decide#MeshApproval needs approvalId and meshAdminSessionId");
+        return Ok(BTreeMap::new());
+    };
+    // the node's handler alone: never a request (Tools' Service Run by an administrator), never a command over a mesh
+    if moqui_core::web::current_request().is_some() {
+        add_error("an approval is decided over a mesh only by its confirmation number");
+        return Ok(BTreeMap::new());
+    }
+    let decider = match Decider::mesh(facade, &session_id) {
+        Ok(decider) => decider,
+        Err(why) => {
+            add_error(why);
+            return Ok(BTreeMap::new());
+        }
+    };
+    // only an approval of a run that a line of the session's own address started
+    let now = jiff::Timestamp::now().as_millisecond();
+    let address = quietly(|| moqui_core::service::mesh_admin::session_holder(facade, &session_id, now))?
+        .map(|(_, address)| address)
+        .unwrap_or_default();
+    let run_id = quietly(|| approval::load(facade, &approval_id))?
+        .map(|view| view.run_id)
+        .unwrap_or_default();
+    let noted =
+        !run_id.is_empty() && quietly(|| moqui_core::service::mesh_admin::run_noted(facade, &run_id, &address))?;
+    if !noted {
+        add_error("there is no such approval");
+        return Ok(BTreeMap::new());
+    }
+    let decision = match param(parameters, "decision").as_deref() {
+        Some("approve") => Decision::Approve { arguments: None },
+        Some("reject") => Decision::Reject {
+            feedback: "Not approved from the mesh.".to_string(),
+        },
+        _ => {
+            add_error("decide#MeshApproval takes approve or reject");
+            return Ok(BTreeMap::new());
+        }
+    };
+    match approval::decide(&factory, &approval_id, &decider, &decision) {
+        Ok(decided) => Ok(out([("status", Value::string(decided.status.as_str()))])),
+        Err(error) => {
+            add_error(error.to_string());
             Ok(BTreeMap::new())
         }
     }

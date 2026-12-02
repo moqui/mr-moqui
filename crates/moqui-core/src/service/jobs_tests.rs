@@ -406,6 +406,7 @@ fn a_queued_call_keeps_its_narrowing_and_refuses_one_that_does_not_read() {
     });
     for origin in [
         crate::context::AgentOrigin {
+            mesh_session: None,
             floor_scope: None,
             agent_id: "assist".to_string(),
             run_id: Some("R1".to_string()),

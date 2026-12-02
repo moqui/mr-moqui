@@ -1286,6 +1286,8 @@ function liveShares() {
             // the owner's XMPP app feeds it too (to its XMPP contacts only), the age of its last position from there, and
             // where the last position came from (plans/archive/Location-Sharing.md §3.6)
             takeXmppLocation: share.takeXmppLocation === true,
+            // the owner's own mesh radio's advertised position feeds it too (plans/Chat-Mesh.md §4.11): lastSource mesh
+            takeMeshLocation: share.takeMeshLocation === true,
             xmppAgeSeconds: share.xmppAgeSeconds ?? null,
             lastSource: share.lastSource || null,
             latest: livePosition(share.latest)

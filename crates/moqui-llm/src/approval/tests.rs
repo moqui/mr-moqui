@@ -49,6 +49,9 @@ fn bed(name: &str) -> Bed {
     // entity authorization on where a test checks a user's permission for an entity (the test conf has it off)
     let authz = if name == "decider" {
         r#"<artifact-execution-facade><artifact-execution type="AT_ENTITY" authz-enabled="true"/></artifact-execution-facade>"#
+    } else if name == "mesh" {
+        // admin commands over a mesh (plans/Chat-Mesh.md §4.6), which a mesh decider needs
+        r#"<chat><mesh admin-commands="admin"/></chat>"#
     } else {
         ""
     };
@@ -284,6 +287,7 @@ fn only_an_interactive_request_of_the_user_decides() {
     assert!(nested.is_err());
     // a context an agent's run works in never decides, whatever the render
     bed.ctx.set_agent_origin(Some(AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
@@ -605,6 +609,62 @@ fn a_hand_off_watches_for_the_users_own_save() {
         "{text}"
     );
     assert!(events(&bed, &run_id).contains(&"handoff.done".to_string()));
+}
+
+/// AS17 "Let Assist save it": the user's open watch goes back to its approval and the run saves what the agent proposed,
+/// once; another user, an ended watch and an expired one are refused, and the user's own save after it is not observed.
+#[test]
+fn a_hand_off_returned_to_assist_saves_what_it_proposed() {
+    let bed = bed("handoff-return");
+    let _entered = bed.ctx.enter();
+    let (run_id, approval_id) = paused_run(&bed, "test_approve", json!({"key": "return-1", "handoff": true}));
+    let handoff_id = decide(&bed.factory, &approval_id, &user(), &Decision::Edit)
+        .unwrap()
+        .handoff_id
+        .unwrap();
+    let other = Decider::scripted(OTHER, Channel::Drawer);
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &handoff_id, &other),
+        Err(DecideError::NotFound)
+    ));
+    // a refused save of the user's own keeps the watch open, and it can still be returned
+    let refused = outcome(USER, RenderOrigin::Browser, "", &["value: required"]);
+    handoff::observe(&bed.factory, &refused).unwrap();
+    handoff::return_handoff(&bed.factory, &handoff_id, &user()).unwrap();
+    assert_eq!(
+        handoff::of_approval(&bed.facade, &approval_id).unwrap().unwrap().status,
+        handoff::HandoffStatus::Returned
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(calls("return-1").len(), 1, "the agent's proposed write ran once");
+    assert_eq!(view(&bed, &approval_id).status, ApprovalStatus::Executed);
+    assert!(events(&bed, &run_id).contains(&"handoff.done".to_string()));
+    // ended: a second return, and the user's own save afterwards, change nothing
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &handoff_id, &user()),
+        Err(DecideError::Refused(_))
+    ));
+    let late = outcome(USER, RenderOrigin::Browser, "late", &[]);
+    assert_eq!(handoff::observe(&bed.factory, &late).unwrap(), None);
+    assert_eq!(calls("return-1").len(), 1);
+
+    // an expired watch is refused
+    let (_, expiring) = paused_run(&bed, "test_approve", json!({"key": "return-2", "handoff": true}));
+    let expiring_id = decide(&bed.factory, &expiring, &user(), &Decision::Edit)
+        .unwrap()
+        .handoff_id
+        .unwrap();
+    bed.facade
+        .find(HANDOFF)
+        .unwrap()
+        .eq("handoffId", Value::string(&expiring_id))
+        .update_all([("expireDate".to_string(), run::stamp(run::now_millis() - 1000))])
+        .unwrap();
+    assert!(matches!(
+        handoff::return_handoff(&bed.factory, &expiring_id, &user()),
+        Err(DecideError::Refused(text)) if text.contains("expired")
+    ));
+    assert!(calls("return-2").is_empty());
 }
 
 /// The read fence (an admin's READ override of a write service included) and the sim preview's fence stop a resource
@@ -1076,4 +1136,161 @@ fn a_member_approves_only_a_write_they_may_make_themselves() {
     assert!(!may(OTHER, TargetKind::Service, "update#moqui.basic.Enumeration"));
     assert!(!may(USER, TargetKind::Tool, "test#key"));
     assert!(!may(USER, TargetKind::Service, "no.such.Services.do#Nothing"));
+}
+
+/// A mesh admin session of `USER`'s registered address A1, open until `expire` (epoch millis).
+fn mesh_session(bed: &Bed, session_id: &str, expire: i64) {
+    let mut session = bed.facade.make_value("moqui.chat.MeshAdminSession").unwrap();
+    session.set("meshAdminSessionId", Value::string(session_id));
+    session.set("chatAddressId", Value::string("A1"));
+    session.set("userId", Value::string(USER));
+    session.set("openedDate", moqui_core::user::stamp_value(expire - 600_000));
+    session.set("expireDate", moqui_core::user::stamp_value(expire));
+    session.create(&bed.facade).unwrap();
+}
+
+fn set_address_admin(bed: &Bed, on: bool) {
+    bed.facade
+        .find("moqui.chat.ChatAddress")
+        .unwrap()
+        .eq("chatAddressId", Value::string("A1"))
+        .update_all(vec![(
+            "adminEnabled".to_string(),
+            Value::string(if on { "Y" } else { "N" }),
+        )])
+        .unwrap();
+}
+
+#[test]
+fn a_mesh_decider_decides_only_inside_an_unlocked_admin_session() {
+    let bed = bed("mesh");
+    let _entered = bed.ctx.enter();
+    let (run_id, approval_id) = paused_run(&bed, "test_approve", json!({"key": "mesh-1"}));
+    let now = jiff::Timestamp::now().as_millisecond();
+    let _authz = bed.ctx.disable_authz();
+    let mut address = bed.facade.make_value("moqui.chat.ChatAddress").unwrap();
+    for (field, text) in [("chatAddressId", "A1"), ("userId", USER), ("adminEnabled", "Y")] {
+        address.set(field, Value::string(text));
+    }
+    address.create(&bed.facade).unwrap();
+    // the run this session's address started, whose approval it decides
+    let mut line = bed.facade.make_value("moqui.chat.MeshAdminLine").unwrap();
+    for (field, text) in [
+        ("lineHash", "H1"),
+        ("chatAddressId", "A1"),
+        ("agentRunId", run_id.as_str()),
+    ] {
+        line.set(field, Value::string(text));
+    }
+    line.create(&bed.facade).unwrap();
+    assert!(moqui_core::service::mesh_admin::run_noted(&bed.facade, &run_id, "A1").unwrap());
+    assert!(!moqui_core::service::mesh_admin::run_noted(&bed.facade, &run_id, "A2").unwrap());
+    // no session, or one past its time: no decider
+    assert!(Decider::mesh(&bed.facade, "S0").is_err());
+    mesh_session(&bed, "S_OLD", now - 1_000);
+    assert!(Decider::mesh(&bed.facade, "S_OLD").is_err(), "past its time");
+    mesh_session(&bed, "S1", now + 600_000);
+    // the gate again: a user without MESH_ADMIN does not decide
+    assert!(Decider::mesh(&bed.facade, "S1").is_err(), "no MESH_ADMIN");
+    for (entity, fields) in [
+        ("moqui.security.UserGroup", vec![("userGroupId", "MESH_SPEC")]),
+        (
+            "moqui.security.UserPermission",
+            vec![("userPermissionId", "MESH_ADMIN")],
+        ),
+        (
+            "moqui.security.UserGroupPermission",
+            vec![
+                ("userGroupId", "MESH_SPEC"),
+                ("userPermissionId", "MESH_ADMIN"),
+                ("fromDate", "0"),
+            ],
+        ),
+        (
+            "moqui.security.UserGroupMember",
+            vec![("userGroupId", "MESH_SPEC"), ("userId", USER), ("fromDate", "0")],
+        ),
+    ] {
+        let mut value = bed.facade.make_value(entity).unwrap();
+        for (field, text) in fields {
+            value.set(
+                field,
+                if field == "fromDate" {
+                    Value::I64(0)
+                } else {
+                    Value::string(text)
+                },
+            );
+        }
+        value.create(&bed.facade).unwrap();
+    }
+    // a context an agent's run works in never decides
+    bed.ctx.set_agent_origin(Some(AgentOrigin {
+        mesh_session: None,
+        floor_scope: None,
+        agent_id: "assist".to_string(),
+        run_id: Some(run_id.clone()),
+        withheld: None,
+    }));
+    assert!(Decider::mesh(&bed.facade, "S1").is_err(), "the agent's own context");
+    bed.ctx.set_agent_origin(None);
+    let decider = Decider::mesh(&bed.facade, "S1").unwrap();
+    assert_eq!((decider.user_id(), decider.channel()), (USER, Channel::Mesh));
+    let decided = decide(&bed.factory, &approval_id, &decider, &approve()).unwrap();
+    assert_eq!(decided.status, ApprovalStatus::Approved);
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(view(&bed, &approval_id).decision_channel.as_deref(), Some("mesh"));
+    // it lapses with admin turned off for the address, and with the session
+    set_address_admin(&bed, false);
+    assert!(Decider::mesh(&bed.facade, "S1").is_err(), "admin off for the address");
+    set_address_admin(&bed, true);
+    bed.facade
+        .find("moqui.chat.MeshAdminSession")
+        .unwrap()
+        .eq("meshAdminSessionId", Value::string("S1"))
+        .update_all(vec![("endedDate".to_string(), moqui_core::user::stamp_value(now))])
+        .unwrap();
+    assert!(Decider::mesh(&bed.facade, "S1").is_err(), "the session ended");
+    // never a channel a request may name
+    assert_eq!(Channel::parse("mesh"), None);
+    // nor a context a command over a mesh runs in, whose mark nothing clears
+    bed.facade
+        .find("moqui.chat.MeshAdminSession")
+        .unwrap()
+        .eq("meshAdminSessionId", Value::string("S1"))
+        .update_all(vec![("endedDate".to_string(), Value::Null)])
+        .unwrap();
+    assert!(Decider::mesh(&bed.facade, "S1").is_ok());
+    bed.ctx.set_mesh_origin("S1");
+    assert!(Decider::mesh(&bed.facade, "S1").is_err(), "a command over a mesh");
+    bed.ctx.set_agent_origin(None);
+    assert_eq!(
+        bed.ctx.mesh_origin().as_deref(),
+        Some("S1"),
+        "nothing clears the mesh mark"
+    );
+}
+
+#[test]
+fn a_run_a_line_over_a_mesh_started_writes_under_the_mesh_mark() {
+    let bed = bed("mesh-run");
+    let _entered = bed.ctx.enter();
+    // `add me to ADMIN_ADV` from a run started under the mark (a command over a mesh, `ec.llm.startRun` there, or a
+    // child run): start_run keeps the mark on the run for its whole life, its resume after the approval included
+    bed.ctx.set_mesh_origin("S9");
+    let (run_id, approval_id) = paused_run(&bed, "test_approve", json!({"key": "mesh-run-1", "member": true}));
+    assert_eq!(
+        moqui_core::service::mesh_admin::run_mark(&bed.facade, &run_id).as_deref(),
+        Some("S9")
+    );
+    let decided = decide(&bed.factory, &approval_id, &user(), &approve()).unwrap();
+    assert_eq!(decided.status, ApprovalStatus::Approved);
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(calls("mesh-run-1").len(), 1, "the approved write ran");
+    assert_eq!(
+        calls("mesh-run-1:member-refused").len(),
+        1,
+        "the membership write was refused"
+    );
+    assert!(calls("mesh-run-1:member-written").is_empty());
 }

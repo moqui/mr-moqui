@@ -21,7 +21,9 @@
 //!   `more` (the rest of the last message cut), `help`;
 //! - `!<command>` is a chat command (docs/tools/Chat-Commands.md): it goes to the user's room with the node, tag 0, as
 //!   `0 <command>` does, and the node's answer comes back as `0 <answer>`;
-//! - `link <code>`, or the 8 digits alone, from a radio not linked yet.
+//! - `link <code>`, or the 8 digits alone, from a radio not linked yet;
+//! - `unlock [code]`, `lock`, `lock all` and `where`, admin over a mesh (plans/Chat-Mesh.md §4.6, §4.8;
+//!   moqui-core's `mesh_admin`), from a registered address; also as `!unlock`, `!lock`, `!where`.
 //!
 //! The words are read in any case. A line that starts with a number posts to that room, so a message that starts with
 //! a number goes with its tag (`1 5 people here`).
@@ -56,6 +58,14 @@ pub enum Line {
     Command(String),
     /// `link <code>`.
     Link(String),
+    /// `unlock` or `unlock <code>`: an admin session (§4.6).
+    Unlock(Option<String>),
+    /// `lock`, or `lock all`.
+    Lock {
+        all: bool,
+    },
+    /// `where`: the server's local addresses (§4.8).
+    Where,
     /// A command word with what it needs missing: what to say.
     Invalid(&'static str),
 }
@@ -84,6 +94,26 @@ pub fn bare_code(text: &str) -> Option<&str> {
     (text.len() == 8 && text.bytes().all(|b| b.is_ascii_digit())).then_some(text)
 }
 
+/// The admin lines: `unlock` and anything that starts with it (`unlock <code>`, the code's words joined: a code never
+/// reaches a room), `lock`, `lock all`, `where`; another line that starts with `lock` or `where` is a line to a room.
+fn admin_line(text: &str) -> Option<Line> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    // any case, with punctuation after it (`Unlock,` `unlock:`)
+    let first = words
+        .first()?
+        .trim_end_matches(|c: char| c.is_ascii_punctuation())
+        .to_ascii_lowercase();
+    match (first.as_str(), words.get(1..).unwrap_or_default()) {
+        ("unlock", []) => Some(Line::Unlock(None)),
+        // a code is never posted: whatever follows unlock is the code, its words joined
+        ("unlock", code) => Some(Line::Unlock(Some(code.concat()))),
+        ("lock", []) => Some(Line::Lock { all: false }),
+        ("lock", [all]) if all.eq_ignore_ascii_case("all") => Some(Line::Lock { all: true }),
+        ("where", []) => Some(Line::Where),
+        _ => None,
+    }
+}
+
 /// Reads one line. See the module notes.
 pub fn parse(text: &str) -> Line {
     let text = text.trim();
@@ -92,6 +122,9 @@ pub fn parse(text: &str) -> Line {
     }
     if let Some(command) = text.strip_prefix('!') {
         let command = command.trim();
+        if let Some(admin) = admin_line(command) {
+            return admin;
+        }
         return Line::Command(if command.is_empty() {
             "help".to_string()
         } else {
@@ -151,6 +184,10 @@ pub fn parse(text: &str) -> Line {
         }
         "to" => {
             return match rest.split_once(char::is_whitespace) {
+                // a code is never sent on, to a person either
+                Some((_, said)) if matches!(admin_line(said), Some(Line::Unlock(_))) => {
+                    Line::Invalid("unlock goes to the server alone, never to a person")
+                }
                 Some((name, said)) if !said.trim().is_empty() => Line::To {
                     name: name.to_string(),
                     text: said.trim().to_string(),
@@ -161,10 +198,16 @@ pub fn parse(text: &str) -> Line {
         "link" if !rest.is_empty() => return Line::Link(rest.to_string()),
         _ => {}
     }
+    if let Some(admin) = admin_line(text) {
+        return admin;
+    }
     if let Ok(tag) = word.parse::<i64>() {
         if word.bytes().all(|b| b.is_ascii_digit()) && word.len() <= 3 {
             return if rest.is_empty() {
                 Line::Invalid("<n> <text>: what to post after the room's number")
+            } else if let Some(unlock @ Line::Unlock(_)) = admin_line(rest) {
+                // `0 unlock 123456`, a code sent to the room with the node or any other, is the adapter's
+                unlock
             } else {
                 Line::Post {
                     tag,

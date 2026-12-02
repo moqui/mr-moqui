@@ -31,7 +31,13 @@ along with this software (see the LICENSE.md file). If not, see
     JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false. Mesh, when the server has a mesh radio or the user an address
     (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
     a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
-    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet) with Stop. -->
+    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
+    them what goes to the radio: everything, mentions, tagged messages or a digest only, and how often a digest comes
+    (org.moqui.chat.ChatBridgeServices store#RoomBridgePolicy on the follow's own mapping; CM4); for a holder of
+    MESH_ADMIN, admin commands from each radio (org.moqui.chat.MeshAdminServices get#MyMeshAdmin, enable#AddressAdmin
+    with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/Chat-Mesh.md §4.6): Turn on (a
+    dialog with the radio's key, what it opens and an end date), Turn off, Lock all, and the trusted mark when an
+    administrator set one. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
@@ -130,6 +136,39 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- whether a place the user posts goes out on the mesh with its coordinates (CM8; off by default) -->
+    <transition name="storeMeshPosition">
+        <service-call name="org.moqui.chat.MeshRadioServices.store#AddressPosition" in-map="{chatAddressId:chatAddressId, sendPosition:(sendPosition == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: places you post go on the mesh as it says from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- admin over the mesh (plans/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
+    <transition name="enableMeshAdmin">
+        <service-call name="org.moqui.chat.MeshAdminServices.enable#AddressAdmin" in-map="{chatAddressId:chatAddressId, thruDate:thruDate}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are on for this radio</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disableMeshAdmin">
+        <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are off for this radio</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="lockAllMesh">
+        <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all your radios</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="storeMeshFollowPolicy">
+        <service-call name="org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy" in-map="{chatRoomBridgeId:chatRoomBridgeId,
+                filterEnumId:filterEnumId || 'CrfAll', digestMinutes:digestMinutes || 0}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: what goes to your radio changes from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="endMeshFollow">
         <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
         <default-response url="."/>
@@ -157,7 +196,9 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.chat.ChatBlockServices.find#BlockedUsers" out-map="blockedOut"/>
         <service-call name="org.moqui.chat.GroupMeServices.get#MyGroupMe" out-map="groupMe"/>
         <service-call name="org.moqui.chat.MeshServices.get#MyMesh" out-map="mesh"/>
+        <service-call name="org.moqui.chat.MeshAdminServices.get#MyMeshAdmin" out-map="meshAdmin"/>
         <service-call name="org.moqui.chat.JmpServices.get#MyJmp" out-map="jmp"/>
+
         <script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             const prefs = prefsOut.prefs
@@ -206,10 +247,41 @@ along with this software (see the LICENSE.md file). If not, see
                 : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
             meshAddressList = Array.from(mesh.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
                 linkedText: meshWhen(row.linkedDate), heardText: meshWhen(row.lastHeardDate)}))
+            // whether the places the user posts go with their coordinates (CM8), read from the user's own addresses
+            const sending = new Set(!meshAddressList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatAddress')
+                .condition('chatAddressId', 'in', meshAddressList.map((row) => row.chatAddressId)).condition('userId', ec.user.userId)
+                .condition('sendPosition', 'Y').selectField('chatAddressId').disableAuthz().list()).map((row) => row.chatAddressId))
+            for (const row of meshAddressList) Object.assign(row, {
+                positionText: sending.has(row.chatAddressId) ? L('Places you post go with their coordinates') : L('Places you post go by name only'),
+                positionFlag: sending.has(row.chatAddressId) ? 'false' : 'true',
+                positionToggle: sending.has(row.chatAddressId) ? L('Send names only') : L('Send coordinates')})
             meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
                 roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
                 quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
-                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : ''}))
+                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : '',
+                // what goes to the radio (CM4): its follow's filter, and a digest of the rest
+                policyText: Number(row.tagNum) === 0 ? '' : [({CrfMentions: L('Mentions'), CrfTagged: L('Tagged (@mesh)'), CrfNone: L('A digest only')})[row.filterEnumId] || L('Everything'),
+                    row.digestMinutes > 0 ? ec.resource.expand('a digest every ${minutes} min', '', {minutes: row.digestMinutes}) : ''].filter((part) => part).join(', ')}))
+            // each follow's policy, as it is now (the node's room always gets its answers)
+            meshPolicyList = meshFollowList.filter((row) => Number(row.tagNum) !== 0 && row.chatRoomBridgeId)
+                .map((row) => ({chatRoomBridgeId: row.chatRoomBridgeId, roomText: row.tagText + ' ' + row.roomText,
+                    filterEnumId: row.filterEnumId || 'CrfAll', digestMinutes: String(row.digestMinutes || 0)}))
+            // admin over the mesh (plans/Chat-Mesh.md §4.6): a holder of MESH_ADMIN turns it on for a radio here, over IP
+            showMeshAdmin = !!(meshAdmin.mayAdmin && Array.from(meshAdmin.addressList || []).length)
+            meshAdminLevelText = meshAdmin.level === 'admin' ? ''
+                : L('This server does not take admin commands over the mesh now (chat/mesh@admin-commands is not admin): what you turn on here waits for it.')
+            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until}. Reason: ${reason}', '',
+                {by: meshAdmin.trust.grantedByName, reason: meshAdmin.trust.reason || '',
+                 until: meshAdmin.trust.thruDate ? ec.resource.expand(', until ${time}', '', {time: meshWhen(meshAdmin.trust.thruDate)}) : ''}) : ''
+            meshAdminList = Array.from(meshAdmin.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+                stateText: !row.adminOn ? L('Off')
+                    : row.sessionOpen ? ec.resource.expand('On, unlocked until ${time}', '', {time: meshWhen(row.sessionExpireDate)})
+                    : row.adminThruDate ? ec.resource.expand('On until ${time}', '', {time: meshWhen(row.adminThruDate)}) : L('On'),
+                keyText: row.hasCommandKey ? L('App key') : ''}))
+            meshAdminOptions = meshAdminList.filter((row) => !row.adminOn).map((row) => ({key: row.chatAddressId, text: row.nameText + ' (' + row.fingerprint + ')'}))
+            meshAdminForm = {chatAddressId: meshAdminOptions.length ? meshAdminOptions[0].key : '', thruDate: ''}
+            meshOpensText = ec.resource.expand('From the radio with the key you choose (compare it with the one the radio shows): unlock with your authenticator code or a single-use code, then the server command line (service, entity, js, cache clear) and assist, as you, for ${minutes} minutes a session; each change asks for its number. lock ends a session; lock all turns this off for all your radios.', '',
+                {minutes: meshAdmin.sessionMinutes || 10})
         ]]></script>
     </actions>
 
@@ -311,11 +383,15 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
                                 <field name="linkedText"><default-field title="Linked"><display style="text-caption"/></default-field></field>
                                 <field name="heardText"><default-field title="Last heard"><display style="text-caption"/></default-field></field>
+                                <field name="positionText"><default-field title="Your position on the mesh"><display style="text-caption"/>
+                                    <link url="storeMeshPosition" link-type="hidden-form-link" text="${positionToggle}" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId, sendPosition:positionFlag}"
+                                            confirmation="On a mesh a place's coordinates reach everyone who has the room's channel, and every radio between. Change it?"/></default-field></field>
                                 <field name="unlinkLink"><default-field title="">
                                     <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
                                             parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
                                 <columns type="mobile">
-                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/></column>
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/><field-ref name="positionText"/></column>
                                     <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
                                 </columns>
                             </form-list>
@@ -326,13 +402,59 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
                                 <field name="quietText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                                <field name="policyText"><default-field title="Goes"><display style="text-caption"/></default-field></field>
                                 <field name="stopLink"><default-field title="">
                                     <link url="endMeshFollow" link-type="hidden-form-link" icon="sym_o_close" text="Stop" style="m-btn-flat"
                                             parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
                             </form-list>
+                            <section name="MeshFollowPolicies" condition="meshPolicyList.length"><widgets>
+                            <form-list name="MeshFollowPolicyList" list="meshPolicyList" transition="storeMeshFollowPolicy" paginate="false">
+                                <field name="chatRoomBridgeId"><default-field><hidden/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="filterEnumId"><default-field title="Send" tooltip="Tagged: messages that start with @mesh. A direct message and a command's answer always go.">
+                                    <drop-down><option key="CrfAll" text="Everything"/><option key="CrfMentions" text="Mentions of me"/>
+                                        <option key="CrfTagged" text="Tagged (@mesh)"/><option key="CrfNone" text="A digest only"/></drop-down></default-field></field>
+                                <field name="digestMinutes"><default-field title="Digest of the rest" tooltip="What is held back comes as one line: 3 new in Ops">
+                                    <drop-down><option key="0" text="None"/><option key="15" text="Every 15 min"/><option key="60" text="Hourly"/>
+                                        <option key="240" text="Every 4 h"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                            </form-list>
+                            </widgets></section>
                         </widgets></section>
                         <label type="p" text="From your radio, send the server's radio: rooms (the rooms you follow, numbered), follow ROOM, 1 text (to room 1), a line alone (to the room you used last), to NAME text, quiet 2h, more, help, and !status for server commands. Mesh messages are short: a long one comes in parts, and files come as a note."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="MeshAdminSection" condition="showMeshAdmin"><widgets>
+                    <container-box><box-header title="Admin commands from your radios"/><box-body>
+                        <label type="p" text="For an emergency with no network but the mesh. Turning it on needs a sign-in with your second factor in the last hour; it is only ever turned on here."
+                                style="text-caption m-muted"/>
+                        <label type="p" text="${meshAdminLevelText}" style="text-caption text-warning" condition="meshAdminLevelText"/>
+                        <label type="p" text="${meshTrustText}" style="text-body2" condition="meshTrustText"/>
+                        <form-list name="MeshAdminList" list="meshAdminList" skip-form="true" paginate="false">
+                            <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
+                            <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                            <field name="stateText"><default-field title="Admin"><display/></default-field></field>
+                            <field name="keyText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                            <field name="offLink" align="right"><default-field title="">
+                                <link url="disableMeshAdmin" link-type="hidden-form-link" icon="sym_o_block" text="Turn off" style="m-btn-flat"
+                                        parameter-map="{chatAddressId:chatAddressId}" condition="adminOn"/></default-field></field>
+                        </form-list>
+                        <container style="row items-center q-gutter-x-sm q-mt-sm">
+                            <container-dialog id="MeshAdminDialog" button-text="Turn on for a radio" icon="sym_o_admin_panel_settings" width="560" title="Admin commands from a radio">
+                                <label type="p" text="${meshOpensText}" style="text-body2"/>
+                                <label type="p" text="Only a radio you hold should have this: anyone with the radio and your code could run commands as you. Turn it off, or send lock all from any of your radios, when it is not needed."
+                                        style="text-caption m-muted"/>
+                                <form-single name="EnableMeshAdmin" transition="enableMeshAdmin" map="meshAdminForm">
+                                    <field name="chatAddressId"><default-field title="Radio">
+                                        <drop-down><list-options list="meshAdminOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="thruDate"><default-field title="Until" tooltip="Empty: until you turn it off"><date-time type="timestamp"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Turn on"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="lockAllMesh" link-type="hidden-form-link" text="Lock all" icon="sym_o_lock"
+                                    confirmation="End every admin session and turn admin commands off for all your radios?"/>
+                        </container>
                     </box-body></container-box>
                 </widgets></section>
                 <container-box><box-header title="Do not disturb hours"/><box-body>

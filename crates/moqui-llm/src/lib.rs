@@ -45,6 +45,7 @@ pub mod prompt;
 pub mod provider;
 pub mod registry;
 pub mod remote;
+pub mod retention;
 pub mod run;
 pub mod screen;
 mod script;
@@ -63,6 +64,8 @@ pub mod window;
 mod learn_tests;
 #[cfg(test)]
 mod members_tests;
+#[cfg(test)]
+mod retention_tests;
 #[cfg(test)]
 mod tests;
 

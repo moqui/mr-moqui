@@ -475,6 +475,18 @@ test("record chips: drawn only from the chip map (the user's own without a link)
     assert.doesNotMatch(html, /record:/);
 });
 
+test("record chips sent live (answer.chips) join the reply's map, as a conversation read gives them", () => {
+    const state = streaming();
+    assist.apply(state, "R1", ev(1, "message.start", { messageId: "M1", role: "assistant" }), ctx);
+    const chip = { label: "Order 100", url: "/apps/sales/Orders/OrderDetail?orderId=100" };
+    assist.apply(state, "R1", ev(2, "answer.chips", { messageId: "M1", chips: { "mantle.order.OrderHeader:100": chip } }), ctx);
+    assist.apply(state, "R1", ev(3, "answer.chips", { messageId: "M9", chips: { "x:1": chip } }), ctx);
+    assist.apply(state, "R1", ev(4, "answer.chips", { messageId: "M1", chips: ["not a map"] }), ctx);
+    const item = state.items.find((one) => one.messageId === "M1");
+    assert.deepEqual(item.chips, { "mantle.order.OrderHeader:100": chip });
+    assert.equal(state.items.filter((one) => one.messageId === "M9").length, 0, "no row is made for a message not in the thread");
+});
+
 test("the thread's Markdown: remote images as placeholders, links through safePath, external ones with their host, invented ones plain", () => {
     const html = assist.renderMarkdown(marked, [
         "![chart](https://evil.example.com/p.png) ![local](/images/logo.png) ![tracker](//evil.example.com/t.gif)",

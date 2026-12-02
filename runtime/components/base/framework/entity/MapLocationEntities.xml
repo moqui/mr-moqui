@@ -62,6 +62,10 @@ along with this software (see the LICENSE.md file). If not, see
             update#Share; turning it on raises audienceVersion). Those positions go to the share's XMPP contacts only and
             are kept apart, in LocationXmppLatest, never as its LocationLatest or trail (plans/archive/Location-Sharing.md §3.6).
             N or empty: an XMPP publish never reaches it</description></field>
+        <field name="takeMeshLocation" type="text-indicator" enable-audit-log="true"><description>Y: the position its owner's
+            own mesh radio advertises (a registered address, heard by a server radio: report#MeshPosition) feeds this
+            share too, to its whole audience as any position, marked as from the mesh with its age (plans/Chat-Mesh.md
+            §4.11); set only by the owner (create#Share, update#Share). N or empty: an advert never reaches it</description></field>
         <field name="recordAdapterKey" type="id"/>
         <field name="recordKey" type="text-medium"/>
         <field name="recordThruDate" type="date-time"><description>A guest share for a record: the record's end (its
@@ -165,6 +169,9 @@ along with this software (see the LICENSE.md file). If not, see
             minute for an approximate share)</description></field>
         <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When this server took it, for
             location@min-interval-seconds</description></field>
+        <field name="positionSource" type="text-short"><description>mesh: from its owner's mesh radio's advert
+            (report#MeshPosition), observedDate the advert's time; empty: from the device or page that sends the
+            share</description></field>
         <relationship type="one" related="moqui.maps.LocationShare"/>
     </entity>
 

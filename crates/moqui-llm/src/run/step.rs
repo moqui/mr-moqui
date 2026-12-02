@@ -970,8 +970,12 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
     // full authority (plans: assist agent security granularity, phase 2)
     let withheld = narrow::for_run(&run)?;
+    // a run a line over a mesh started runs marked, so its tools are refused what the command line is
+    // (plans/Chat-Mesh.md §4.6)
+    let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(&facade, run_id));
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
+            mesh_session,
             floor_scope: run.narrow_scope.clone(),
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
@@ -1876,25 +1880,41 @@ impl Turn {
             );
             metadata.insert("promptChars".to_string(), json!(sent_chars));
         }
-        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         // links no tool returned are made plain in every assistant text before it is stored, a step's that also calls
         // a tool included, so a conversation read again (a reload, another tab) shows none live (plan 7.7, SEC-AI-92)
         let mut invented = Vec::new();
-        if tools::format::may_link(&reply.text) {
+        let links = tools::format::may_link(&reply.text);
+        let records = reply.text.contains("[[record:");
+        if links || records {
             let seen = quietly(|| seen_references(&facade, &self.run.conversation_id)).unwrap_or_else(|error| {
                 tracing::error!("the references of agent run {run_id} could not be read: {error}");
                 tools::format::Seen::default()
             });
-            let checked = tools::format::check_answer(&reply.text, &seen);
-            if !checked.invented.is_empty() {
-                reply.text = tools::format::stored_text(&checked);
-                self.sink.emit(
-                    "answer.references",
-                    json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
-                );
-                invented = checked.invented;
+            if links {
+                let checked = tools::format::check_answer(&reply.text, &seen);
+                if !checked.invented.is_empty() {
+                    reply.text = tools::format::stored_text(&checked);
+                    self.sink.emit(
+                        "answer.references",
+                        json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
+                    );
+                    invented = checked.invented;
+                }
+            }
+            // the record chips of the records a tool showed with their path; any other reference stays its label
+            // (plans/LLM-A2A-Assist2.md AS16)
+            let chips = if records {
+                tools::format::record_chips(&reply.text, &seen)
+            } else {
+                serde_json::Map::new()
+            };
+            if !chips.is_empty() {
+                self.sink
+                    .emit("answer.chips", json!({"messageId": message_id, "chips": chips}));
+                metadata.insert("chips".to_string(), Json::Object(chips));
             }
         }
+        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         let calls = quietly(|| self.store_reply(target, &reply, &mut message, metadata.as_ref()))?;
         self.budget.steps += 1;
         self.budget.tokens += reply.usage.input + reply.usage.output;
@@ -2796,6 +2816,8 @@ impl Turn {
         }
         let this = &*self;
         let can_ask = this.run.caps.has(caps::APPROVAL_INLINE) || this.run.caps.has(caps::APPROVAL_LINK);
+        // the step's mark of a run over a mesh, kept in each tool call's own context
+        let mesh_session = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
         let results: Vec<(ToolOutcome, EventSink, Budget)> = std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .iter()
@@ -2803,12 +2825,14 @@ impl Turn {
                     let mut sink = this.sink.detached();
                     let mut budget = this.budget.clone();
                     let args = args.clone();
+                    let mesh_session = mesh_session.clone();
                     scope.spawn(framework_thread(move || {
                         let context = this.factory.new_context();
                         let _entered = context.enter();
                         let outcome = match login(&this.user) {
                             Ok(()) => {
                                 context.set_agent_origin(Some(AgentOrigin {
+                                    mesh_session: mesh_session.clone(),
                                     floor_scope: this.run.narrow_scope.clone(),
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),

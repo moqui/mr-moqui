@@ -100,6 +100,11 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                         let text = format!("{}_", prompt.text);
                         text.split('\n').map(|line| format!("{line:<50}")).collect()
                     }
+                    PromptThen::AssistConfirm => {
+                        let dot = if paint.theme.ascii { '*' } else { '•' };
+                        let dots: String = std::iter::repeat_n(dot, prompt.text.chars().count()).collect();
+                        vec![format!("[{:<30}]", format!("{dots}_"))]
+                    }
                     _ => vec![format!("[{:<30}]", format!("{}_", prompt.text))],
                 };
                 lines.push(String::new());
@@ -107,6 +112,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     match prompt.then {
                         PromptThen::SaveFind(_) => "Enter=Save  Esc=Cancel",
                         PromptThen::AssistText => "Alt+Enter=Send  Esc=Back to the composer",
+                        PromptThen::AssistConfirm | PromptThen::AssistCode(_) => "Enter=Confirm  Esc=Cancel",
                         _ => "Enter=Send  Esc=Cancel",
                     }
                     .to_string(),

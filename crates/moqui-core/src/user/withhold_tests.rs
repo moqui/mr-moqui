@@ -802,6 +802,7 @@ fn set_agent_origin_sets_the_narrowing_it_carries() {
     let _entered = world.context.enter();
     session::set_user("nobody", "nobody");
     let origin = crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
@@ -820,6 +821,7 @@ fn set_agent_origin_sets_the_narrowing_it_carries() {
         "an origin without a narrowing leaves it"
     );
     world.context.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: None,

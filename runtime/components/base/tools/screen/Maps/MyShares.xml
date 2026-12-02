@@ -43,6 +43,19 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- the position the owner's own mesh radio advertises, for the share's whole audience, on or off (update#Share
+        takeMeshLocation; plans/Chat-Mesh.md §4.11) -->
+    <transition name="takeMeshShare" method="post">
+        <actions><script><![CDATA[
+            const on = String(takeMeshLocation ?? '') === 'true'
+            ec.service.sync().name('org.moqui.maps.LocationServices.update#Share').parameters({shareId: String(shareId ?? ''),
+                takeMeshLocation: on ? 'true' : 'false'}).requireNewTransaction(true).call()
+            if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize(on ? 'Your mesh radio\'s position now feeds this share'
+                : 'Your mesh radio\'s position no longer feeds this share'), 'success')
+        ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <!-- an hour more from the later of now and the share's end, within location@max-share-hours from now -->
     <transition name="extendShare" method="post">
         <actions><script><![CDATA[
@@ -86,7 +99,12 @@ along with this software (see the LICENSE.md file). If not, see
         const now = ec.user.timestampMillis(ec.user.nowTimestamp)
         const ageText = (seconds) => seconds == null ? L('No position yet') : seconds < 60 ? L('just now') : seconds < 3600
             ? Math.floor(seconds / 60) + ' ' + L('min ago') : Math.floor(seconds / 3600) + ' ' + L('h ago')
+        // a mesh radio linked to the user (plans/Chat-Mesh.md §4.11): its advertised position may feed a share
+        const hasMesh = !!ec.user.userId && ec.entity.find('moqui.chat.ChatAddress').condition('userId', ec.user.userId)
+            .condition('networkEnumId', 'MnMeshCore').condition('thruDate', null).disableAuthz().count() > 0
         shareList = shares.filter((share) => share.active).map((share) => ({shareId: share.shareId, label: share.label || '',
+            hasMesh: hasMesh || share.takeMeshLocation === true, takeMesh: share.takeMeshLocation === true,
+            takeMeshNext: share.takeMeshLocation === true ? 'false' : 'true',
             // the opt-in is offered for a share with an XMPP contact (plans/archive/Location-Sharing.md §3.6)
             hasXmpp: Array.from(share.audienceList || []).some((row) => !row.revoked && row.audienceTypeEnumId === 'LsaXmpp'),
             takeXmpp: share.takeXmppLocation === true, takeXmppNext: share.takeXmppLocation === true ? 'false' : 'true',
@@ -95,7 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
             untilText: share.thruDate ? ec.l10n.format(new Date(Number(share.thruDate)), 'EEE HH:mm') : '',
             // the newest of the page's or phone's and the XMPP app's, with where it came from (plans/archive/Location-Sharing.md §3.6)
             ageText: (share.lastSource === 'xmpp' ? ageText(share.xmppAgeSeconds) + ' · ' + L('from your XMPP app')
-                : ageText(share.latest ? share.latest.ageSeconds : null) + (share.lastSource ? ' · ' + L('from this page or phone') : ''))
+                : ageText(share.latest ? share.latest.ageSeconds : null) + (share.lastSource === 'mesh' ? ' · ' + L('from your mesh radio')
+                    : share.lastSource ? ' · ' + L('from this page or phone') : ''))
                 + (share.approximate ? ' · ' + L('approximate, about 1 km') : '')}))
         // Open in Maps: only for a user whose own grants open the Maps app (Maps.xml carries its grant, as LocalMap asks)
         mapsOpen = !!ec.user.userId && !!ec.artifactExecution.isPermittedOwn('component://tools/screen/Maps.xml', 'AT_XML_SCREEN', 'view')
@@ -118,6 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
                         icon="sym_o_forum"><parameter name="shareId"/><parameter name="takeXmppLocation" from="takeXmppNext"/></link>
                 <link url="takeXmppShare" condition="hasXmpp &amp;&amp; takeXmpp" text="Stop using my XMPP app's location"
                         icon="sym_o_forum"><parameter name="shareId"/><parameter name="takeXmppLocation" from="takeXmppNext"/></link>
+                <link url="takeMeshShare" condition="hasMesh &amp;&amp; !takeMesh" text="Also use my mesh radio's position (to everyone who sees this share)"
+                        icon="sym_o_cell_tower"><parameter name="shareId"/><parameter name="takeMeshLocation" from="takeMeshNext"/></link>
+                <link url="takeMeshShare" condition="hasMesh &amp;&amp; takeMesh" text="Stop using my mesh radio's position"
+                        icon="sym_o_cell_tower"><parameter name="shareId"/><parameter name="takeMeshLocation" from="takeMeshNext"/></link>
                 <link url="stopShare" text="Stop" icon="sym_o_location_off" btn-type="danger" confirmation="Stop sharing your location now?">
                     <parameter name="shareId"/></link>
             </default-field></field>

@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A mesh radio's custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8; docs/interfaces/Chat-Mesh.md
+    #custody, #health, #positions). The logic is MeshRadio.js beside this file; the node holding each radio does what is
+    asked of it (crates/moqui-channels/src/mesh: custody.rs, health.rs, positions.rs). find#RadioCare and
+    set#RadioPosition need ChatBridgeAdmin (System, Chat Bridges, Mesh radios); keep#RadioKey, give#RadioKey and
+    forget#RadioKey also the sealed MESH_RADIO_KEY and a sign-in within 5 minutes (reasonCode notAllowed, reauthRequired);
+    check#RadioReadiness is the readiness provider chat.meshRadios (ChatBridgeAdmin or ADMIN_CONNECTION_VIEW);
+    find#RadioFeatures the Mesh radios map layer's (ChatBridgeAdmin); store#AddressPosition the address's user's own.
+    A radio's private key is never answered, shown or logged by any of them. No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- ========== Custody: the key and the advert's position (ChatBridgeAdmin) ========== -->
+
+    <service verb="find" noun="RadioCare">
+        <description>Each radio's custody and health (ChatBridgeAdmin): radioList [{meshRadioId, keyKept (a key is kept,
+            sealed), keyFingerprint (of the public key it belongs to), keyMatches (it is the attached radio's key now),
+            keyKeptDate, keyGivenDate, keyPending (a request waits for the node holding it), keyResultText,
+            advertLatitude, advertLongitude, unackedCount, queueDepth, queueOldestDate, lastFrameDate, batteryMv,
+            healthState (ready, warning, failed), healthText}]. Never the key.</description>
+        <out-parameters><parameter name="radioList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('findCare', context))</script></actions>
+    </service>
+
+    <service verb="keep" noun="RadioKey">
+        <description>Ask the node holding radio meshRadioId to read its private key and keep it sealed under the keyring's
+            mesh-radio-key purpose (ChatBridgeAdmin), so a replacement radio can be given it and keep the radio's address
+            (give#RadioKey). The key is the radio's identity: whoever holds it can be this radio on the mesh, read what is
+            sent to it and post as it; this server keeps it only sealed, and never shows it. Offered, never done unasked.
+            Only for a radio on serial or on TCP at a loopback address literal (unsafeLink: on a network the key would cross
+            in the clear), and never over a kept key of another radio (otherKeyKept: give or delete it first). The node
+            does it within two minutes and only while the radio it reaches is the one asked about. The outcome comes in
+            keyResultText within a few seconds: kept, or why not (a firmware build that does not give its key, a radio not
+            connected, a server with no keyring, an expired request). Audited (keyRequestJson, keyKeptDate).</description>
+        <in-parameters><parameter name="meshRadioId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('keepKey', context))</script></actions>
+    </service>
+
+    <service verb="give" noun="RadioKey">
+        <description>Ask the node holding radio meshRadioId to give the kept key to the radio attached now (ChatBridgeAdmin):
+            a replacement takes the old radio's identity, so every registered address and every person's radio still knows
+            it, and the replacement's own key is gone. Refused noKeyKept when none is kept, and unsafeLink as keep#RadioKey;
+            done only for the radio attached when asked, within two minutes. The outcome comes in
+            keyResultText (given, the radio has that key already, a build that does not take a key). Audited
+            (keyRequestJson, keyGivenDate).</description>
+        <in-parameters><parameter name="meshRadioId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('giveKey', context))</script></actions>
+    </service>
+
+    <service verb="forget" noun="RadioKey">
+        <description>Delete radio meshRadioId's kept key (ChatBridgeAdmin): a replacement can then not take its identity.
+            Audited (keyKeptDate cleared).</description>
+        <in-parameters><parameter name="meshRadioId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('forgetKey', context))</script></actions>
+    </service>
+
+    <service verb="set" noun="RadioPosition">
+        <description>The position radio meshRadioId's own advert carries (ChatBridgeAdmin): latitude and longitude in degrees
+            (in range, not both 0), or clear true for none. Public: every radio that hears the advert has it, on its map,
+            and passes it on. The node holding the radio sets it within a minute; the radio's own advert schedule sends
+            it. Refused badPosition.</description>
+        <in-parameters>
+            <parameter name="meshRadioId" required="true"/>
+            <parameter name="latitude"/>
+            <parameter name="longitude"/>
+            <parameter name="clear" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('setPosition', context))</script></actions>
+    </service>
+
+    <!-- ========== Health: the readiness provider (data/ChatBridgeSetupData.xml) ========== -->
+
+    <service verb="check" noun="RadioReadiness" allow-remote="false">
+        <description>The readiness provider chat.meshRadios, answering the readiness contract's checks and changing nothing:
+            for each radio of a bridge that is not disabled, failed RADIO_DOWN (not connected for 2 minutes or more:
+            unplugged, no answer, its node holding no lease), failed RADIO_SILENT (connected as last written, but no frame
+            or write for 3 minutes or more: its node may have stopped), warning RADIO_CONNECTING (not connected for less
+            than 2 minutes; both from when it first lost its link, downSinceDate, so a radio that keeps dropping is not
+            connecting again each time), RADIO_UNSTABLE (connected, but losing its link again and again for 5 minutes), warning LOW_BATTERY (under 3.4 V), QUEUE_FULL (as many waiting as its cap), QUEUE_BEHIND
+            (the oldest waiting an hour or more), AIRTIME_SHORT (its budget held a message back in the last 10 minutes),
+            else ready, each with what was seen (last frame, battery, the queue and its oldest, sends not acknowledged,
+            airtime used). With no radio, one ready check that says so. Refuses (PERMISSION_DENIED) a caller with neither
+            ChatBridgeAdmin nor ADMIN_CONNECTION_VIEW.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('readiness', context))</script></actions>
+    </service>
+
+    <!-- ========== Positions ========== -->
+
+    <service verb="find" noun="RadioFeatures">
+        <description>The Mesh radios map layer (adapter meshRadios, layer MESH_RADIOS): the server's radios at their advert
+            positions, and the radios they heard that advertise a position (repeaters, room servers, sensors, people's
+            radios linked to no one) within the viewport, each named with its kind, hops and when it was last heard, at
+            most limit (truncated when there were more). A radio linked to a user is never on it: a person's position is
+            theirs to share (report#MeshPosition). Only for ChatBridgeAdmin; anyone else gets none.</description>
+        <implements service="org.moqui.maps.MapServices.find#LayerFeatures"/>
+        <actions>
+            <set field="answer" from="ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('features', context)"/>
+            <set field="features" from="answer.features"/>
+            <set field="truncated" from="answer.truncated"/>
+        </actions>
+    </service>
+
+    <service verb="store" noun="AddressPosition">
+        <description>Whether a place the current user posts goes out on the mesh with its coordinates (sendPosition true),
+            set on their address chatAddressId (or any, for ChatBridgeAdmin); off by default, when a place goes as its
+            label alone. A channel's position is everyone's who has the channel. Only its own user turns it on; an
+            administrator may only turn it off (notYours). Refused notFound.</description>
+        <in-parameters>
+            <parameter name="chatAddressId" required="true"/>
+            <parameter name="sendPosition" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/MeshRadio.js').execute('storeAddressPosition', context))</script></actions>
+    </service>
+</services>

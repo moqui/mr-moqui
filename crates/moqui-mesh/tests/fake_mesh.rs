@@ -313,6 +313,11 @@ fn a_replacement_radio_keeps_the_identity() {
     let replacement = connect(&new, true);
     replacement.import_private_key(key).unwrap();
     assert_eq!(new.public_key(), old.public_key());
+    // the connection says the identity it has now, with no reconnect
+    assert_eq!(
+        replacement.identity().map(|identity| identity.key),
+        Some(NodeKey(old.public_key().0.to_vec()))
+    );
 
     let mut locked = FakeRadioConfig::named("Locked");
     locked.key_export = false;

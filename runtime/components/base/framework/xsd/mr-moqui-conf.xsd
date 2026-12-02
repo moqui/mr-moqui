@@ -1635,7 +1635,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The model endpoints, models and feature bindings of the agents and the LLM
             services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6). LlmEndpoint, LlmModel and
             LlmFeatureBinding rows override the entries here with the same id. A component or runtime conf merges by
-            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, content-log, screen-sessions, a2a, mcp and gateway merge
+            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, content-log, retention, screen-sessions, a2a, mcp and gateway merge
             their attributes.</xs:documentation></xs:annotation>
         <xs:sequence>
             <xs:element name="endpoint" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
@@ -1771,6 +1771,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="redact" type="boolean-expandable" default="true"/>
                 <xs:attribute name="redact-keys" type="xs:string"/>
                 <xs:attribute name="retention-days" type="xs:string" default="14"/>
+            </xs:complexType></xs:element>
+            <xs:element name="retention" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>How long the run engine's data is kept (clean#AgentData, the daily job
+                    clean_AgentData_daily, read when it runs): a conversation of the native engine goes conversation-days
+                    after its last message with its runs, messages and files, unless a run of it has not ended or an
+                    evaluation cites one; a run with no conversation goes run-days after it ended. The audit log,
+                    lessons, memories and usage are kept. 0 keeps them.</xs:documentation></xs:annotation>
+                <xs:attribute name="run-days" type="xs:string" default="90"/>
+                <xs:attribute name="conversation-days" type="xs:string" default="365"/>
             </xs:complexType></xs:element>
             <xs:element name="screen-sessions" minOccurs="0"><xs:complexType>
                 <xs:attribute name="max" type="xs:string" default="64"/>
@@ -2460,6 +2469,16 @@ along with this software (see the LICENSE.md file). If not, see
                         Whether a mesh radio's TCP host may be any address. False keeps it to loopback and private
                         addresses: a TCP companion radio has no authentication, and anyone on its network can use
                         it (plans/Chat-Mesh.md §4.2).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="admin-commands" type="xs:string" default="off"><xs:annotation><xs:documentation>
+                        Commands from a bridged sender (a registered mesh address; plans/Chat-Mesh.md §4.6): off (none),
+                        registered (the registered commands only) or admin (also the command line's commands and assist,
+                        for a holder of MESH_ADMIN inside an unlocked admin session of an address they turned it on for;
+                        logged at start). Any other value is off, logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="admin-session-minutes" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
+                        How long an admin session a registered address unlocked lasts.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="confirm-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
+                        How long a changing command over a mesh waits for the same address to send its confirmation
+                        number.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="server-name" type="xs:string" default="localhost"/>

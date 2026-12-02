@@ -17,10 +17,12 @@
 //! app and the Android app (through moqui-client) all use it.
 //!
 //! - [`MeshNetwork`]: what any network offers (src/network.rs).
+//! - [`airtime`]: a LoRa packet's time on air and a MeshCore text packet's size, for the airtime budget.
 //! - [`meshcore`]: MeshCore's companion protocol, the first network.
 //! - [`link`]: serial (feature `serial`) and TCP (feature `tcp`) links.
 //! - `fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them.
 
+pub mod airtime;
 #[cfg(feature = "fake")]
 pub mod fake;
 pub mod link;

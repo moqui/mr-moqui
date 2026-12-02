@@ -1290,6 +1290,10 @@ pub struct AgentOrigin {
     /// scope"): [`ExecutionContext::set_agent_origin`] sets its floor on the context, so no narrowing set later there
     /// widens past it.
     pub floor_scope: Option<String>,
+    /// The mesh admin session a command over a mesh runs under (plans/Chat-Mesh.md §4.6,
+    /// [`ExecutionContext::mesh_origin`]): carried with the context's async work as the rest of the origin is, and
+    /// never cleared by a script. An origin with only this (no `agent_id`) is no agent's.
+    pub mesh_session: Option<String>,
 }
 
 impl AgentOrigin {
@@ -1300,12 +1304,13 @@ impl AgentOrigin {
             run_id: None,
             withheld: Some(withheld),
             floor_scope: crate::user::withhold::floor_scope(),
+            mesh_session: None,
         }
     }
 
     /// Whether this origin carries only a narrowing ([`Self::narrowing_only`]).
     pub fn is_narrowing_only(&self) -> bool {
-        self.agent_id.is_empty()
+        self.agent_id.is_empty() && self.mesh_session.is_none()
     }
 }
 
@@ -1378,7 +1383,46 @@ impl ExecutionContext {
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
     /// hook can tell the agent's own writes from others' (the loop guard of plans/archive/LLM-A2A-Assist.md 4.4, 4.14).
     pub fn agent_origin(&self) -> Option<AgentOrigin> {
+        self.state
+            .agent_origin
+            .borrow()
+            .clone()
+            .filter(|origin| !origin.agent_id.is_empty())
+    }
+
+    /// The whole origin this context carries to its async work: an agent run's, or a mesh admin session's alone
+    /// ([`Self::mesh_origin`]).
+    pub fn carried_origin(&self) -> Option<AgentOrigin> {
         self.state.agent_origin.borrow().clone()
+    }
+
+    /// The mesh admin session a command over a mesh runs under (plans/Chat-Mesh.md §4.6): set by the node's handler
+    /// around a bridged command ([`Self::set_mesh_origin`]), carried with async work, never cleared by a script. Under
+    /// it the entity layer refuses the writes that would widen the session's own access (`mesh_admin::guarded_write`),
+    /// a conf setting is not changed, and no mesh admin switch, mark or key is set.
+    pub fn mesh_origin(&self) -> Option<String> {
+        self.state
+            .agent_origin
+            .borrow()
+            .as_ref()
+            .and_then(|origin| origin.mesh_session.clone())
+    }
+
+    /// Mark this context as running a command over a mesh, under `session` (Rust only: no script reaches it).
+    pub fn set_mesh_origin(&self, session: &str) {
+        let mut slot = self.state.agent_origin.borrow_mut();
+        match slot.as_mut() {
+            Some(origin) => origin.mesh_session = Some(session.to_string()),
+            None => {
+                *slot = Some(AgentOrigin {
+                    agent_id: String::new(),
+                    run_id: None,
+                    withheld: None,
+                    floor_scope: None,
+                    mesh_session: Some(session.to_string()),
+                });
+            }
+        }
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
@@ -1396,7 +1440,25 @@ impl ExecutionContext {
         if let Some(withheld) = withheld.filter(|held| !held.is_empty()) {
             crate::user::withhold::narrow_context(self, Some(withheld));
         }
-        *self.state.agent_origin.borrow_mut() = origin.filter(|origin| !origin.is_narrowing_only());
+        // a mesh admin session's mark stays: nothing set later clears it
+        let mesh = self.mesh_origin();
+        let mut origin = origin.filter(|origin| !origin.is_narrowing_only());
+        if let Some(mesh) = mesh {
+            origin = Some(match origin {
+                Some(origin) => AgentOrigin {
+                    mesh_session: Some(mesh),
+                    ..origin
+                },
+                None => AgentOrigin {
+                    agent_id: String::new(),
+                    run_id: None,
+                    withheld: None,
+                    floor_scope: None,
+                    mesh_session: Some(mesh),
+                },
+            });
+        }
+        *self.state.agent_origin.borrow_mut() = origin;
     }
 
     /// The listener this context's work came over, as its host set it ([`Self::set_listener_origin`]); a served

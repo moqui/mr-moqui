@@ -38,6 +38,22 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `system.filesystem.mountpoint`), `moqui.service.pool.active` and `.queued`, and `moqui.request.pool.busy` beside
   `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
+- **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), for the radios a node holds, together (a
+  gauge carries no attributes): `moqui.mesh.radios_connected` and `.radios_down`, `moqui.mesh.battery_min_volts` (the
+  lowest of the connected radios), `moqui.mesh.last_frame_max_seconds` (the oldest last frame), and
+  `moqui.mesh.airtime_used_max_ratio` (the highest share of a radio's airtime budget spent in its window, from 0 to 1),
+  `moqui.mesh.queue_depth` and `moqui.mesh.queue_oldest_seconds` (the deliveries waiting on the radios and the oldest
+  of them, as the last minute's refresh found them) and `moqui.mesh.unacknowledged` (direct sends waiting for their
+  acknowledgement, at most 8 a radio). Each radio's own figures are its readiness check in System › Operations ›
+  Health (provider `chat.meshRadios`, group Transport, for `ADMIN_CONNECTION_VIEW`: `MeshRadioServices
+  check#RadioReadiness`, read from the radios' rows, so a node that stopped shows too) and the Mesh radios section of
+  System › Chat Bridges. A radio's check fails `RADIO_DOWN` once it has not been connected for 2 minutes (unplugged, not
+  answering, no node holding it; counted from when it first lost its link, `downSinceDate`, so a radio that keeps
+  dropping is not connecting again each time) and `RADIO_SILENT` when its row has not moved for 3 (its node may have stopped); it
+  warns `RADIO_CONNECTING` in the first 2 minutes, `LOW_BATTERY` under 3.4 V, `QUEUE_FULL` at its queue cap,
+  `QUEUE_BEHIND` with a delivery waiting an hour and `AIRTIME_SHORT` when its budget held a message back in the last 10
+  minutes, `RADIO_UNSTABLE` connected but losing its link again and again for 5; it is ready again once its node writes
+  it connected and, after a drop, it has stayed so for 2 minutes.
 - **Business operations.** A service call that owns its transaction (the outermost, or a `force-new` one) is an
   operation, named by the service, by its `operation` attribute, or by a `telemetry/operations` rule. Each run counts
   as `moqui.operation.runs`, and its time as `moqui.operation.duration`, by `moqui.operation.name` and `outcome`, taken

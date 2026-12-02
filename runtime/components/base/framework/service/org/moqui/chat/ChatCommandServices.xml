@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="ChatCommands" allow-remote="false">
         <description>The registered chat commands (moqui.chat.ChatCommand) in order, for the node's own callers: each with
-            its verb, service, permission, description and argsHint. A disabled row is left out, and so is a row naming a
+            its verb, service, permission, description, argsHint and changing (over a mesh it is confirmed first). A disabled row is left out, and so is a row naming a
             service that does not exist or does not take the in-parameters of run#ChatCommand, or naming no permission,
             which is logged by name: one bad registration never takes the others with it. verb narrows the list to
             that command.</description>
@@ -71,7 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </if>
                 <script>
                     commandList.push({verb: String(row.verb).toLowerCase(), serviceName: row.serviceName, requiredPermission: row.requiredPermission,
-                        description: row.description ? ec.l10n.localize(row.description) : row.verb, argsHint: row.argsHint || null})
+                        description: row.description ? ec.l10n.localize(row.description) : row.verb, argsHint: row.argsHint || null,
+                        changing: row.changing === 'Y'})
                 </script>
             </iterate>
         </actions>
@@ -103,7 +104,8 @@ along with this software (see the LICENSE.md file). If not, see
             sender who holds neither CHAT_COMMAND nor SSH_SHELL (once in a room; later lines are logged only). Then more, assist (AgentServices.start#ChatCommandAssist), a registered command the user holds the
             permission of (as the user), or one of the command line's commands (service, entity, js, cache clear, status,
             through the host, with SSH_SHELL and terminal@command-line; from a bridge only inside an unlocked admin
-            session, which is not built: refused; and only when commandLinePlace). Each command run or refused is an audit
+            session of a registered address, which stands for commandLinePlace, a changing one once its number is confirmed:
+            mesh_admin.rs; else only when commandLinePlace). From a bridge every command waits on chat/mesh@admin-commands. Each command run or refused is an audit
             row (TerminalSession of kind chat). Not callable remotely and granted to nobody: only the commit hook that
             queue#NodeLine registers runs it, with authorization disabled, so commandLinePlace is the server's.</description>
         <in-parameters>

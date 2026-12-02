@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Admin commands over a mesh (plans/Chat-Mesh.md §4.6, CM6; docs/tools/Chat-Commands.md#admin-over-a-mesh): the
+    switches of a registered address, set only over IP; the trusted mark; lock all; and the adapter's internal calls for
+    the lines it reads (accept#Line, unlock#Session, lock#Session, get#Where, check#ConfirmPending). The bodies are Rust,
+    crates/moqui-core/src/service/mesh_admin.rs, whose module notes list the seven checks and where each is made. The
+    user's own and the administration's are granted to ALL_USERS (ChatCommandData.xml) and check their own rule; the
+    internal ones are not remote and granted to nobody. No Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- ========== The user's own: Settings, Chat, Mesh ========== -->
+
+    <service verb="get" noun="MyMeshAdmin" type="rust" location="moqui_core::service::mesh_admin::get_my_mesh_admin">
+        <description>The current user's admin over the mesh: level (chat/mesh@admin-commands: off, registered or admin),
+            mayAdmin (they hold MESH_ADMIN), addressList [{chatAddressId, addressName, fingerprint, adminOn,
+            adminThruDate, sessionOpen, sessionExpireDate, hasCommandKey}] and trust (the trusted mark in force:
+            grantedByName, reason, thruDate), shown on their addresses, and sessionMinutes
+            (chat/mesh@admin-session-minutes).</description>
+        <out-parameters>
+            <parameter name="level"/>
+            <parameter name="sessionMinutes" type="Integer"/>
+            <parameter name="mayAdmin" type="Boolean"/>
+            <parameter name="addressList" type="List"/>
+            <parameter name="trust" type="Map"/>
+        </out-parameters>
+    </service>
+
+    <service verb="enable" noun="AddressAdmin" type="rust" location="moqui_core::service::mesh_admin::enable_address_admin">
+        <description>Turn admin commands on for the current user's registered address chatAddressId, until thruDate when
+            given: their own linked address, MESH_ADMIN, a signed-in request over IP (never an agent's run or a line over
+            a mesh), and a strong sign-in (a password and a second factor, or SSO) in the last hour. Refused with
+            reasonCode notFound, notAllowed, notOverIp, reauthRequired (with the X-Moqui-Reauth header, so a browser form
+            asks the user to confirm who they are and sends again) or badDate.</description>
+        <in-parameters>
+            <parameter name="chatAddressId" required="true"/>
+            <parameter name="thruDate" type="Timestamp"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="disable" noun="AddressAdmin" type="rust" location="moqui_core::service::mesh_admin::disable_address_admin">
+        <description>Turn admin commands off for the current user's address chatAddressId (or anyone's, for a holder of
+            MESH_ADMIN_TRUST), its open session ended: from a signed-in request over IP (reasonCode notOverIp).</description>
+        <in-parameters><parameter name="chatAddressId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="lock" noun="AllAddresses" type="rust" location="moqui_core::service::mesh_admin::lock_all_addresses">
+        <description>lock all over IP: every admin session of the current user (or of userId, for a holder of
+            MESH_ADMIN_TRUST) ends and admin turns off for all their addresses, until turned on again (enable#AddressAdmin).
+            Out addressCount, the addresses turned off.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <out-parameters>
+            <parameter name="addressCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="create" noun="CommandKey" type="rust" location="moqui_core::service::mesh_admin::create_command_key">
+        <description>A new command key for the current user's registered address chatAddressId, from a signed-in request
+            over IP: an mr-moqui app's, made at linking and kept in the app's secret store. Answered once as commandKey (32
+            random bytes, unpadded base64url) and kept encrypted, with a strong sign-in in the last hour (reasonCode
+            reauthRequired); each command line from the address must then end with
+            ~(counter).(MAC) (docs/tools/Chat-Commands.md#the-apps-command-mac), the counter starting again.</description>
+        <in-parameters><parameter name="chatAddressId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="commandKey"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <!-- ========== Administration: System, Mesh Admin (MESH_ADMIN_TRUST) ========== -->
+
+    <service verb="find" noun="MeshAdmins" type="rust" location="moqui_core::service::mesh_admin::find_mesh_admins">
+        <description>For a holder of MESH_ADMIN_TRUST: the trusted marks in force (trustList [{meshAdminTrustId, userId,
+            userName, grantedByName, reason, fromDate, thruDate}]) and the addresses with admin on (addressList
+            [{chatAddressId, userId, userName, addressName, fingerprint, adminThruDate, sessionOpen}]).</description>
+        <out-parameters>
+            <parameter name="trustList" type="List"/>
+            <parameter name="addressList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="grant" noun="AdminTrust" type="rust" location="moqui_core::service::mesh_admin::grant_admin_trust">
+        <description>The trusted mark on userId: their registered addresses open an admin session with unlock alone,
+            without a second factor. By a holder of MESH_ADMIN_TRUST, never on themselves (reasonCode selfGrant), from a
+            signed-in request over IP (notOverIp), with a reason, after a recent sign-in (require#RecentAuth), until
+            thruDate when given; a mark in force is replaced. Audited (TerminalSession mesh-session) and told to the user
+            and ADMIN.
+            It trades the second factor's defence of a stolen radio for access: lock all and the notices remain. Out
+            meshAdminTrustId; reasonCode notAllowed, selfGrant, noReason, notFound, reauthRequired or badDate.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="reason" required="true"/>
+            <parameter name="thruDate" type="Timestamp"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="meshAdminTrustId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="end" noun="AdminTrust" type="rust" location="moqui_core::service::mesh_admin::end_admin_trust">
+        <description>The trusted mark of userId ends now (MESH_ADMIN_TRUST, from a signed-in request over IP); audited
+            and told to the user and ADMIN.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <!-- ========== Internal: the mesh adapter (crates/moqui-channels/src/mesh/inbound.rs) ========== -->
+
+    <service verb="accept" noun="Line" type="rust" location="moqui_core::service::mesh_admin::accept_line" allow-remote="false">
+        <description>Internal (the adapter): the replay checks of a command line text (as it came, with the sending radio's
+            timestamp senderStamp, in seconds) from the registered address of key externalKey, heard through bridge
+            chatBridgeId: refused unless that bridge's link to its radio is trusted (sender_verified) and while the address
+            waits after failures; dropped with no answer, audited and never counted, when its hash was seen before, its
+            counter is not past the last or its timestamp is earlier than the last accepted; with a command key, its
+            ~(counter).(MAC) suffix must be good (a bad or missing MAC is a failure: the wait doubles, the session ends; a
+            key that does not read refuses every line). With externalEventId, the line is kept under the event id it is
+            then posted as (its CeoInbound ChatEventExternal) and the bridge, which the node looks it up by. Out outcome
+            (accepted, dropped, refused), text (the suffix taken off), lineHash, chatAddressId.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="senderStamp" type="Long"/>
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="externalEventId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/>
+            <parameter name="text"/>
+            <parameter name="lineHash"/>
+            <parameter name="chatAddressId"/>
+        </out-parameters>
+    </service>
+
+    <service verb="unlock" noun="Session" type="rust" location="moqui_core::service::mesh_admin::unlock_session" allow-remote="false">
+        <description>Internal (the adapter): unlock (with code: a TOTP or single-use code of the user's, taken by
+            validate#UserAuthcFactorCode; without: the trusted mark) from the address of key externalKey, its line
+            accepted first, through bridge chatBridgeId, whose link must be trusted. Out text, the answer to send.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="code"/>
+        </in-parameters>
+        <out-parameters><parameter name="text"/></out-parameters>
+    </service>
+
+    <service verb="lock" noun="Session" type="rust" location="moqui_core::service::mesh_admin::lock_session" allow-remote="false">
+        <description>Internal (the adapter): lock (the address's session ends) or lock all (all: every session of the user
+            ends and admin turns off for all their addresses) from the address of key externalKey, whatever its wait or
+            MAC, since it only takes access away; heard through bridge chatBridgeId, whose link must be trusted, and as
+            text with the timestamp senderStamp, dropped with no answer (an empty text) when seen before or older than
+            the last accepted. Out text.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="all" type="Boolean" default="false"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="senderStamp" type="Long"/>
+        </in-parameters>
+        <out-parameters><parameter name="text"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="Where" type="rust" location="moqui_core::service::mesh_admin::get_where" allow-remote="false">
+        <description>Internal (the adapter): where (plans/Chat-Mesh.md §4.8) from the address of key externalKey, its line
+            accepted first, through bridge chatBridgeId, whose link must be trusted: the server's local addresses and port
+            as the apps' LAN path publishes them. Out text.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="text"/></out-parameters>
+    </service>
+
+    <service verb="check" noun="ConfirmPending" type="rust" location="moqui_core::service::mesh_admin::check_confirm_pending"
+            allow-remote="false">
+        <description>Internal (the adapter): whether a confirmation waits for the address of key externalKey, so a bare
+            number from it goes to the user's room with the node. Out waiting.</description>
+        <in-parameters><parameter name="externalKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="waiting" type="Boolean"/></out-parameters>
+    </service>
+</services>

@@ -2126,12 +2126,20 @@ fn an_agent_member_gets_each_message_through_its_entry_point() {
         ("agentRef", text("test.ChatStub.receive#AgentMessage")),
     ];
     refused("set#MemberRole", &named, "is not an agent's entry service");
+    // the entry service is listed while the message is delivered too: deliver#AgentMessage runs an agentRef only when
+    // chat@agent-entry-services names it; cleared when the test ends, however it ends
+    struct EntryServices;
+    impl Drop for EntryServices {
+        fn drop(&mut self) {
+            moqui_lib::env::clear_property("moqui_conf__chat__agent_entry_services");
+        }
+    }
     moqui_lib::env::set_property(
         "moqui_conf__chat__agent_entry_services",
         "test.ChatStub.receive#AgentMessage",
     );
+    let _entry_services = EntryServices;
     ok("set#MemberRole", &named);
-    moqui_lib::env::clear_property("moqui_conf__chat__agent_entry_services");
     send(&chat, "<p>what is due today?</p>");
     let in_transaction = crate::transaction::thread_in_transaction();
     let ran = ctx.factory().service_pools().run_pending();

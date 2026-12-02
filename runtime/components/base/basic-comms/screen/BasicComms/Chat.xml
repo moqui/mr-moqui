@@ -823,7 +823,7 @@ along with this software (see the LICENSE.md file). If not, see
             const refused = ec.message.hasError()
             ec.message.clearErrors()
             ec.web.sendJsonResponse({bridgeList: refused ? [] : Array.from(out.bridgeList || []).filter((b) => b.statusId !== 'CbsDisabled')
-                .map((b) => ({chatBridgeId: b.chatBridgeId, name: b.name, networkName: b.networkName || b.typeEnumId || ''}))})
+                .map((b) => ({chatBridgeId: b.chatBridgeId, name: b.name, networkName: b.networkName || b.typeEnumId || '', adapterName: b.adapterName || ''}))})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -831,7 +831,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#RoomBridge').parameters({chatRoomBridgeId: chatRoomBridgeId || null,
                 chatRoomId: chatRoomId || '', chatBridgeId: chatBridgeId || null, externalRoomId: externalRoomId || null,
-                externalRoomName: externalRoomName || null, externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || null})
+                externalRoomName: externalRoomName || null, externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || null,
+                // a mesh mapping's policy (CM4), when the form sends it
+                filterEnumId: filterEnumId || null, digestMinutes: digestMinutes == null || digestMinutes === '' ? null : Number(digestMinutes),
+                priorityEnumId: priorityEnumId || null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()

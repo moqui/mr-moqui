@@ -264,7 +264,13 @@ impl Protocol for Fake {
         Box::new(FakeDecoder::default())
     }
 
-    fn open(&self, call: &HttpCall, target: &Target, _timeout: Duration) -> Result<OpenResponse, Error> {
+    fn open(
+        &self,
+        call: &HttpCall,
+        target: &Target,
+        _timeout: Duration,
+        _abort: &super::pump::Abort,
+    ) -> Result<OpenResponse, Error> {
         let endpoint = target.endpoint.id.clone();
         let scripted = with_state(|state| {
             let seen = state.requests.entry(endpoint.clone()).or_default();

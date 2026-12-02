@@ -348,6 +348,9 @@ pub fn setting(selector: &str) -> String {
 ///
 /// When the file cannot be written, or a secret cannot be kept (no running server of that runtime, or no seal).
 pub fn keep_in_env(env_path: &Path, set: &[(String, String)], remove: &[&str]) -> Result<(), Error> {
+    if crate::service::mesh_admin::mesh_origin().is_some() {
+        return Err(Error::new("the conf is not changed by a command over a mesh"));
+    }
     // a test's factory has no seal: its secrets stay where they were kept before (the file and a process property)
     let test_factory = super::ExecutionContext::with_current(|ec| ec.factory().keeps_secrets_in_env()).unwrap_or(false);
     let secret = |given: &str| given.contains('@') && selector_secret(given) && !test_factory;

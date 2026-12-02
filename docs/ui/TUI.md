@@ -731,8 +731,10 @@ line per change, and Approve, Edit in screen and Reject. Enter on the card opens
 only Enter on a choice decides (no letter does, and Esc leaves it pending). Reject asks for the feedback, which becomes
 the agent's next task. The server takes a decision only from a person's channel (docs/ai/Assist.md `POST decide`): the
 in-process terminal (local, over SSH, in the browser terminal) renders as `Terminal`, so its decisions count; over
-`--server` the link signs in with a key, a header login a program could use, so a decision (and a hand-off's Skip) is
-refused with 403 and is made in the browser instead. A question card lists its options (the recommended one marked), Enter offers them and "Other:
+`--server` the link signs in with a key, a header login a program could use, so the first decision (or a hand-off's
+Skip) is refused with 403 `decider_ticket` and the pane asks for the password, then the code of the second factor when
+the account has one (`POST deciderTicket`); the server's ticket, bound to the user and to that key and held ten minutes in
+the server's memory, then rides on each decision, which counts as the terminal's. A question card lists its options (the recommended one marked), Enter offers them and "Other:
 type an answer" when the question takes text.
 
 **Not in the terminal.** Canvases are not drawn (the canvas line and `o` open the browser), nor Markdown in the answers

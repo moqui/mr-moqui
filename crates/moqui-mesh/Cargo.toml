@@ -26,6 +26,8 @@ serialport = { workspace = true, optional = true }
 # Hashtag channel secrets, and the fake radio's acknowledgement codes.
 sha2 = { workspace = true }
 tracing = { workspace = true }
+# A radio's private key zeroed when dropped (SecretKey).
+zeroize = { workspace = true }
 
 [dev-dependencies]
 # The fake mesh tests (tests/fake_mesh.rs) run in every `cargo test`, not only with --features fake.

@@ -618,6 +618,12 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.ReadinessProvider providerKey="admin.protocols" version="1" ownerApp="System" title="Protocols"
             healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_CONNECTION_VIEW" fixRoute="adminProtocols" sequenceNum="35"/>
+    <!-- The mesh radios (plans/Chat-Mesh.md §4.12, CM8), org.moqui.chat.MeshRadioServices.check#RadioReadiness (MeshRadio.js;
+        its grant is data/ChatBridgeSetupData.xml MeshRadioChecks): a check for each radio of a bridge not disabled -->
+    <moqui.server.ReadinessProvider providerKey="chat.meshRadios" version="1" ownerApp="System" title="Mesh radios"
+            description="Each mesh radio answers: connected, a frame within 3 minutes, its battery, its queue and its airtime"
+            healthGroupEnumId="AdmHgTransport" scopeEnumId="AdmScInstance" serviceName="org.moqui.chat.MeshRadioServices.check#RadioReadiness"
+            requiredPermission="ADMIN_CONNECTION_VIEW" sequenceNum="37"/>
     <moqui.server.ReadinessProvider providerKey="admin.reportAlertTopic" version="1" ownerApp="System" title="Report alerts"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminTopic" fixId="ReportAlert" sequenceNum="40"/>

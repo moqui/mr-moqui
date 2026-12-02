@@ -162,8 +162,13 @@ pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
             None
         }
     }?;
+    // a command over a mesh keeps its mark in the user's context too (plans/Chat-Mesh.md §4.6)
+    let mesh = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
     let ctx = factory.new_context();
     let _entered = ctx.enter();
     session::set_user(user_id, &username);
+    if let Some(mesh) = mesh {
+        ctx.set_mesh_origin(&mesh);
+    }
     Some(work())
 }

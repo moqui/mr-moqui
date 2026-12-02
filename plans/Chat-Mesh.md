@@ -60,7 +60,9 @@ From MeshCore's documents (§9), which say of themselves that they are still in 
 
 What follows from the limits: a mesh message is one or two short lines of text or a compact record. No files, no
 reactions, no typing, no read receipts, and a long message is split or cut (§4.3). Airtime is shared and, in some
-regions, limited by law (the EU's 868 MHz band has a 1% duty cycle), so every send is budgeted (§4.4).
+regions, limited by law (in the EU's 863–870 MHz band from 0.1% to 10% by sub-band, 10% at 869.4–869.65 MHz where
+MeshCore's EU preset sits; ETSI EN 300 220-2), so every send is budgeted (§4.4), by default at half the limit and
+never above 1% of the time (CM4 review).
 
 ## 2. What this builds on
 
@@ -286,7 +288,11 @@ Around those:
   `moqui-mesh-cmd`, a zero byte, the counter as 4 bytes big-endian and the text before the suffix, in unpadded
   base64url (11 characters).
 - **Not offered:** `sh` and host sessions (§4.5), anything that shows a sealed value, linking a new address,
-  changing a second factor, granting the trusted mark, changing this section's switches.
+  changing a second factor, granting the trusted mark, changing this section's switches. Decided 2026-12-02 (CM6
+  review): a command run from a mesh carries an origin mark a script cannot clear, and under it the writes these
+  would need are refused whatever the command (the mesh admin records, an address's admin fields and key,
+  credentials and second factors, sealed groups' members, these settings); otherwise an unlocked session has the
+  user's full admin power, as emergency administration needs.
 
 **What it defends, and what it does not:**
 

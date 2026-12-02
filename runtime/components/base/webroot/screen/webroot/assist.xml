@@ -106,6 +106,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'submitted').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="returnHandoff" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'returnHandoff').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="deciderTicket" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'deciderTicket').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="decide" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'decide').disableAuthz().call()</script></actions>
         <default-response type="none"/>

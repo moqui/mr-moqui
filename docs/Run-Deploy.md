@@ -803,6 +803,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `media-server/turn-server@enabled`, `media-server/turn-server@port`, `media-server/turn-server@tls-port`, `media-server/turn-server@tls443-host`, `media-server/turn-server@public-host`, `media-server/turn-server@auth-secret`, `media-server/turn-server@external-urls`, ... | `false`, `3478`, empty (5349 by convention), empty; the secret generated | The embedded TURN server, on while its switch is true and call media runs (an empty port leaves that transport closed), or coturn instead ([TURN](interfaces/TURN.md)); applies while the server runs |
 | `calls/recording@enabled`, `calls/recording@ack-required`, `calls/recording@policy-revision` | `false`, `false`, `1` | Call recording by a call's host, with a notice to every leg, and whether each leg must acknowledge it ([Call recording](interfaces/Call-Recording.md)) |
 | `calls/recording@retention-days` | `90` | Recordings are deleted this long after they start; `0` keeps them |
+| `llm-facade/retention@conversation-days`, `llm-facade/retention@run-days` | `365`, `90` | Agent conversations are deleted this long after their last message, and runs with no conversation this long after they ended, with what they wrote (`clean#AgentData`, daily; [Assist](ai/Assist.md#post-archive)); `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
 | `calls/agent@url`, `calls/agent@token`, `calls/agent@token-file` | empty | The agent bridge of voice agents in calls ([Call-Agent](interfaces/Call-Agent.md)): the speech worker's `ws://` URL, and its bearer token (a secret) or a file with it |
@@ -812,6 +813,8 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `chat@groupme-self-service` | `true` | Whether users connect their own GroupMe account in Settings, Chat ([GroupMe](interfaces/GroupMe.md#connect)); `false` leaves it to an administrator (System, Chat Bridges) |
 | `chat@jmp-self-service` | `true` | Whether users connect the texts of their own JMP number in Settings, Chat ([SMS, JMP](interfaces/SMS.md#jmp)); `false` leaves it to an administrator |
 | `chat/mesh@tcp-public-hosts` | `false` | Whether a mesh radio's TCP host may be any address; `false` keeps it to loopback and private addresses, as a TCP companion radio has no authentication and anyone on its network can use it ([Chat-Mesh](interfaces/Chat-Mesh.md#radios)) |
+| `chat/mesh@admin-commands` | `off` | Commands from a bridged sender, a registered mesh address ([Chat-Commands, Admin over a mesh](tools/Chat-Commands.md#admin-over-a-mesh)): `off` none, `registered` the registered commands only, `admin` also the command line's commands and `assist` inside an unlocked admin session (said in the log at start); any other value is `off`, logged as an error |
+| `chat/mesh@admin-session-minutes`, `chat/mesh@confirm-seconds` | `10`, `60` | How long an admin session a registered address unlocked lasts, and how long a changing command over a mesh waits for its confirmation number |
 | `chat@groupme-node-max` | `50` | The most GroupMe bridges one node holds the push connections of; the others go to other nodes ([GroupMe](interfaces/GroupMe.md#how-it-works)) |
 | `channels@public-url`, `channels@media-key`, `channels@media-minutes` | empty, generated, `60` | The https base a provider reaches this server at, for the files of an MMS that goes out (none without it), the key their addresses are signed with, and how long one works |
 | `channels/edge-limits@webhooks-per-minute`, `channels/edge-limits@webhooks-per-client-minute`, `channels/edge-limits@unverified-max-bytes`, `channels/edge-limits@unverified-waiting` | `600`, `120`, `32768`, `500` | On an edge node, for a bridge whose provider signs with a secret it does not hold (the local node checks them): the webhooks a minute it queues for the bridge and from one client address, the largest body, and how many of the bridge's may wait; past them 413 or 429 |
@@ -1709,12 +1712,13 @@ what attested deploys check) among them. A new DKIM key is made only by a runnin
 in `runtime/.env`.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
-vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
+vault items under machine access), `mesh-radio-key` (the mesh radios' kept private keys,
+[Chat-Mesh, Custody](interfaces/Chat-Mesh.md#custody)), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
 `bounce-tag`, `mcp-state`, `lfs-token` (Git LFS tokens), `channels-media` (the addresses a chat bridge's network
 fetches files at) and `xmpp-upload` (the XMPP download addresses of chat files), each made at its first use. `moqui
 operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a version, active at once: the one before
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
-next use) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
+next use, and a radio's kept key within a minute) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
 key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
 an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and

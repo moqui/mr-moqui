@@ -340,7 +340,10 @@ impl<T> Session<T> {
                 result: Err(ExchangeError::NotConnected),
             });
         }
-        self.transmit.clear();
+        // frames never written: zeroed, as a written one is (a key's import)
+        for mut bytes in self.transmit.drain(..) {
+            zeroize::Zeroize::zeroize(&mut bytes);
+        }
         self.decoder.reset();
         self.timeouts_in_a_row = 0;
     }
@@ -360,14 +363,16 @@ impl<T> Session<T> {
             let Some((command, tag)) = self.queue.pop_front() else {
                 return;
             };
-            let payload = command.encode();
+            // zeroed when dropped: a key's import carries the private key (the framed copy the caller writes is zeroed
+            // by it, Connection::pump)
+            let payload = zeroize::Zeroizing::new(command.encode());
             let bytes = match self.framing {
                 Framing::Stream => encode_frame(Direction::ToRadio, &payload),
                 Framing::Datagram => {
                     if payload.len() > super::consts::MAX_FRAME_SIZE {
                         Err(FrameTooLong(payload.len()))
                     } else {
-                        Ok(payload)
+                        Ok(payload.to_vec())
                     }
                 }
             };

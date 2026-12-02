@@ -1294,7 +1294,8 @@ along with this software (see the LICENSE.md file). If not, see
             link, directionEnumId (CrbBoth by default, CrbIn, CrbOut). An external room has one active mapping per bridge
             (reasonCode mappingExists); a room of a direct conversation or an encrypted room is not bridged, nor one with
             disappearing messages (reasonCode timerOn). With
-            chatRoomBridgeId, changes the mapping's name, link and direction.</description>
+            chatRoomBridgeId, changes the mapping's name, link and direction. filterEnumId, digestMinutes and
+            priorityEnumId, when given, are its policy (store#RoomBridgePolicy).</description>
         <in-parameters>
             <parameter name="chatRoomBridgeId"/>
             <parameter name="chatRoomId"/>
@@ -1303,6 +1304,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalRoomName"/>
             <parameter name="externalRoomUrl"/>
             <parameter name="directionEnumId"/>
+            <parameter name="filterEnumId"/>
+            <parameter name="digestMinutes" type="Integer"/>
+            <parameter name="priorityEnumId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="chatRoomBridgeId"/>
@@ -1311,6 +1315,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             reasonCode = null
             if (!ec.user.hasPermission('ChatBridgeAdmin')) { ec.message.addError(ec.l10n.localize('Chat bridges are for administrators')); return }
+            // its policy, once the mapping is stored (CM4)
+            const storePolicy = (id) => {
+                if (filterEnumId == null && digestMinutes == null && priorityEnumId == null) return
+                reasonCode = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy').parameters({chatRoomBridgeId: id,
+                    filterEnumId: filterEnumId, digestMinutes: digestMinutes, priorityEnumId: priorityEnumId}).call()?.reasonCode || null
+            }
             const DIRECTIONS = ['CrbBoth', 'CrbIn', 'CrbOut']
             if (directionEnumId && !DIRECTIONS.includes(directionEnumId)) { ec.message.addError(`Unknown direction ${directionEnumId}`); return }
             if (chatRoomBridgeId) {
@@ -1320,6 +1330,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (externalRoomUrl != null) row.set('externalRoomUrl', externalRoomUrl || null)
                 if (directionEnumId) row.set('directionEnumId', directionEnumId)
                 row.update()
+                storePolicy(chatRoomBridgeId)
                 return
             }
             if (!chatRoomId || !chatBridgeId || !externalRoomId) { ec.message.addError(ec.l10n.localize('A mapping names a room, a bridge and the room there')); return }
@@ -1340,6 +1351,7 @@ along with this software (see the LICENSE.md file). If not, see
                 externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || 'CrbBoth', fromDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
             chatRoomBridgeId = row.chatRoomBridgeId
+            storePolicy(chatRoomBridgeId)
         ]]></script></actions>
     </service>
 
@@ -1351,6 +1363,82 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.user.hasPermission('ChatBridgeAdmin')) { ec.message.addError(ec.l10n.localize('Chat bridges are for administrators')); return }
             ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).condition('thruDate', null)
                     .disableAuthz().updateAll({thruDate: ec.user.nowTimestamp})
+        ]]></script></actions>
+    </service>
+
+    <!-- ========== A mapping's policy (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy) ========== -->
+
+    <service verb="store" noun="RoomBridgePolicy">
+        <description>Set what goes out on a mapping (only the mesh acts on it now): filterEnumId (CrfAll, CrfMentions,
+            CrfTagged, CrfNone), digestMinutes (1 to 10080; 0 for no digest) and priorityEnumId (CrpDirect, CrpTagged,
+            CrpRest). An empty value clears the setting; one not given is left. A bridge administrator sets any mapping's;
+            the user whose own mapping it is (memberChatActorId, a radio's follow of a room) sets its filter and digest,
+            never its priority, which takes airtime from everyone else (reasonCode priorityAdmin). Out reasonCode.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="filterEnumId"/>
+            <parameter name="digestMinutes" type="Integer"/>
+            <parameter name="priorityEnumId"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script><![CDATA[
+            reasonCode = null
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).condition('thruDate', null)
+                    .forUpdate(true).disableAuthz().one()
+            const admin = ec.user.hasPermission('ChatBridgeAdmin')
+            const actor = row && row.memberChatActorId ? ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', row.memberChatActorId)
+                    .disableAuthz().one() : null
+            const own = !!(actor && actor.userId && ec.user.userId && actor.userId === ec.user.userId)
+            if (!row || (!admin && !own)) { reasonCode = 'notFound'; ec.message.addError(ec.l10n.localize('No such mapping')); return }
+            const FILTERS = ['CrfAll', 'CrfMentions', 'CrfTagged', 'CrfNone']
+            const PRIORITIES = ['CrpDirect', 'CrpTagged', 'CrpRest']
+            if (filterEnumId && !FILTERS.includes(filterEnumId)) { reasonCode = 'badFilter'; ec.message.addError(`Unknown filter ${filterEnumId}`); return }
+            if (priorityEnumId && !PRIORITIES.includes(priorityEnumId)) { reasonCode = 'badPriority'; ec.message.addError(`Unknown priority ${priorityEnumId}`); return }
+            if (priorityEnumId != null && !admin && (priorityEnumId || null) !== (row.priorityEnumId || null)) {
+                reasonCode = 'priorityAdmin'; ec.message.addError(ec.l10n.localize('A mapping\'s priority is set by a bridge administrator')); return }
+            if (digestMinutes != null && !(Number(digestMinutes) >= 0 && Number(digestMinutes) <= 10080)) {
+                reasonCode = 'badDigest'; ec.message.addError(ec.l10n.localize('A digest comes every 1 to 10080 minutes')); return }
+            if (filterEnumId != null) row.set('filterEnumId', filterEnumId || null)
+            if (digestMinutes != null) row.set('digestMinutes', Number(digestMinutes) > 0 ? Number(digestMinutes) : null)
+            if (priorityEnumId != null && admin) row.set('priorityEnumId', priorityEnumId || null)
+            row.update()
+        ]]></script></actions>
+    </service>
+
+    <service verb="add" noun="DigestCount" allow-remote="false">
+        <description>Internal (an adapter): one more message held back into a mapping's digest (digestCount), the first of
+            it at atMillis (digestSinceDate), the row locked so two counts do not lose one.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="atMillis" type="Long" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).forUpdate(true)
+                    .useCache(false).disableAuthz().one()
+            if (!row) return
+            const count = Number(row.digestCount || 0)
+            row.set('digestCount', count + 1)
+            if (count === 0 || !row.digestSinceDate) row.set('digestSinceDate', new Date(Number(atMillis)))
+            row.update()
+        ]]></script></actions>
+    </service>
+
+    <service verb="take" noun="DigestCount" allow-remote="false">
+        <description>Internal (an adapter): digestCount of a mapping's digest went out at atMillis; what was counted since
+            stays, from then. The row locked.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="digestCount" type="Long" required="true"/>
+            <parameter name="atMillis" type="Long" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).forUpdate(true)
+                    .useCache(false).disableAuthz().one()
+            if (!row) return
+            const left = Math.max(Number(row.digestCount || 0) - Number(digestCount), 0)
+            row.set('digestCount', left)
+            row.set('digestSinceDate', left > 0 ? new Date(Number(atMillis)) : null)
+            row.update()
         ]]></script></actions>
     </service>
 </services>

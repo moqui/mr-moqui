@@ -23,7 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
     server with its status, last error, battery, key, region preset, what it hears (the latest contacts and messages)
     and a test send; whether it answers strangers; for a TCP radio on another host, whether its network is trusted (its
     linked radios' lines then count as verified senders); a radio added on USB (a serial path) or TCP (a host and port: a local
-    address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room.
+    address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room; its
+    airtime (CM4): what it spent in the window of what its budget allows, the deliveries waiting and dropped, whether it
+    is short now, and the budget's settings (share, window, queue cap).
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
@@ -52,9 +54,43 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="storeRadioBudget">
+        <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, airtimeBudgetPct:airtimeBudgetPct || '',
+                airtimeWindowMinutes:airtimeWindowMinutes || '', queueCap:queueCap || ''}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Airtime budget saved: the radio takes it within a minute</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="sendRadioTest">
         <service-call name="org.moqui.chat.MeshServices.send#RadioTest" in-map="{meshRadioId:meshRadioId, toKey:toKey, text:text}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio sends it within a few seconds</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a radio's custody (CM8, org.moqui.chat.MeshRadioServices): its key kept sealed, given to a replacement, deleted;
+        the position its advert carries -->
+    <transition name="keepRadioKey">
+        <service-call name="org.moqui.chat.MeshRadioServices.keep#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The radio's key is read within a few seconds</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="giveRadioKey">
+        <service-call name="org.moqui.chat.MeshRadioServices.give#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The kept key goes to the radio within a few seconds</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="forgetRadioKey">
+        <service-call name="org.moqui.chat.MeshRadioServices.forget#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The kept key was deleted</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="setRadioPosition">
+        <service-call name="org.moqui.chat.MeshRadioServices.set#RadioPosition" in-map="{meshRadioId:meshRadioId, latitude:latitude,
+                longitude:longitude, clear:(clear == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The radio's advert carries it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -109,8 +145,49 @@ along with this software (see the LICENSE.md file). If not, see
             testOptions: Array.from(r.contactList || []).filter((c) => c.key).map((c) => ({key: c.key, text: (c.name || c.fingerprint) + ' (' + c.fingerprint + ')'})),
             testText: r.testPending ? L('Waiting for the radio') : r.testResultText || '',
             testForm: {meshRadioId: r.meshRadioId, toKey: '', text: ''},
+            // its airtime (CM4): spent in the window of what the budget allows, the queue and the drops
+            airtimeLine: r.airtimeAllowedMs == null ? '' : ec.resource.expand('Airtime ${used} s of ${allowed} s in ${window} min (${how}) · ${waiting} waiting · ${dropped} dropped', '', {
+                used: (Number(r.airtimeUsedMs || 0) / 1000).toFixed(1), allowed: (Number(r.airtimeAllowedMs) / 1000).toFixed(1),
+                window: r.airtimeWindowMinutes || 60, how: r.airtimeMeasured ? L('counted by the radio') : L('estimated'),
+                waiting: r.queueDepth || 0, dropped: r.droppedCount || 0})
+                + (r.airtimeLegalPct != null ? ' · ' + ec.resource.expand('its channel allows ${legal}%', '', {legal: r.airtimeLegalPct}) : '')
+                + (r.airtimeDate ? ' · ' + when(r.airtimeDate) : ''),
+            limitedNow: r.limitedDate != null && Number(ec.user.nowTimestamp) - Number(r.limitedDate) < 600000,
+            // a channel touching an EU alarm band: the radio sends nothing until its preset is changed on the radio
+            channelBlocked: r.airtimeLegalPct != null && Number(r.airtimeLegalPct) <= 0,
+            budgetForm: {meshRadioId: r.meshRadioId, airtimeBudgetPct: r.airtimeBudgetPct ?? '', airtimeWindowMinutes: r.airtimeWindowMinutes ?? '',
+                queueCap: r.queueCap ?? ''},
             memberForm: {chatBridgeId: r.chatBridgeId, externalKey: '', displayName: '', chatRoomId: ''},
         }))
+        // each radio's custody and health (CM8): never its key, only whether one is kept and whose
+        const care = {}
+        if (radioList.length) {
+            const cared = ec.service.sync().name('org.moqui.chat.MeshRadioServices.find#RadioCare').requireNewTransaction(true).call() || {}
+            ec.message.clearErrors()
+            for (const c of Array.from(cared.radioList || [])) care[c.meshRadioId] = c
+        }
+        for (const r of radioList) {
+            const c = care[r.meshRadioId] || {}
+            Object.assign(r, {
+                healthLine: c.healthText || '',
+                healthColor: c.healthState === 'ready' ? 'positive' : c.healthState === 'failed' ? 'negative' : 'warning',
+                keyLine: c.keyKept ? ec.resource.expand('Its key is kept, sealed: the key of ${fingerprint}, since ${since}', '', {fingerprint: c.keyFingerprint,
+                    since: when(c.keyKeptDate)}) + (c.keyMatches ? '' : ' · ' + L('not the key of the radio attached now: give it to make this radio that one'))
+                    + (c.keyGivenDate ? ' · ' + L('last given') + ' ' + when(c.keyGivenDate) : '') : L('Its key is not kept: a replacement radio would be a new address to every radio that knows this one'),
+                keyKept: c.keyKept === true && c.keyAllowed === true,
+                // read or given only over a link no other machine can read, by a holder of MESH_RADIO_KEY (CM8 review)
+                keyKeepable: c.keyAllowed === true && c.keyLinkSafe === true && !(c.keyKept === true && !c.keyMatches),
+                keyGivable: c.keyAllowed === true && c.keyLinkSafe === true && c.keyKept === true && !c.keyMatches,
+                keyLinkNote: c.keyAllowed !== true ? L('Keeping or giving its key needs the Mesh radio key permission and a recent sign-in')
+                    : c.keyLinkSafe !== true ? L('Its key is not read or given over this link: a network link is not encrypted, so the key would cross the network. Attach the radio by USB, or on this machine (a loopback address), to keep or give its key')
+                    : c.keyKept === true && !c.keyMatches ? L('The kept key is of another radio: give it to this one, or delete it before keeping this one\'s') : '',
+                keyResult: c.keyPending ? L('Waiting for the radio') : c.keyResultText || '',
+                positionLine: c.advertLatitude != null && c.advertLongitude != null ? ec.resource.expand('Its advert says it is at ${lat}, ${lon}, for everyone on the mesh to see', '',
+                    {lat: c.advertLatitude, lon: c.advertLongitude}) : L('Its advert carries no position'),
+                positionKept: c.advertLatitude != null,
+                positionForm: {meshRadioId: r.meshRadioId, latitude: c.advertLatitude ?? '', longitude: c.advertLongitude ?? ''},
+            })
+        }
         newRadio = {name: '', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: '5000'}
         roomOptions = !allowed || !radioList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'in', ['CrtPrivate', 'CrtPublic'])
             .condition('archivedDate', null).orderBy('roomName').limit(200).disableAuthz().list()).map((room) => ({key: room.chatRoomId, text: room.roomName || room.chatRoomId}))
@@ -171,6 +248,43 @@ along with this software (see the LICENSE.md file). If not, see
                             <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
                                     confirmation="Anyone on this radio's network can take the radio over and post as any of its linked users. Change whether their lines count as verified (server commands)?"/>
                         </container>
+                    </widgets></section>
+                    <label type="p" text="${radio.airtimeLine}" style="text-caption q-mb-xs" condition="radio.airtimeLine"/>
+                    <label type="p" text="Its airtime is short: room messages wait or come as a digest; commands and direct messages go first." style="text-caption text-warning q-mb-xs" condition="radio.limitedNow"/>
+                    <label type="p" text="Its channel touches an alarm band, where it may not send: nothing goes until its region preset is changed on the radio." style="text-caption text-negative q-mb-xs" condition="radio.channelBlocked"/>
+                    <form-single name="RadioBudget" transition="storeRadioBudget" map="radio.budgetForm">
+                        <field name="meshRadioId"><default-field><hidden/></default-field></field>
+                        <field name="airtimeBudgetPct"><default-field title="Airtime budget (%)" tooltip="The share of time it may send, never above the region's limit for its channel; empty for half that limit and at most 1% (1% where none is known)"><text-line size="6" maxlength="8"/></default-field></field>
+                        <field name="airtimeWindowMinutes"><default-field title="Over (minutes)" tooltip="At most 60, as a duty cycle is measured over an hour; empty for 60"><text-line size="5" maxlength="2"/></default-field></field>
+                        <field name="queueCap"><default-field title="Queue cap" tooltip="Messages that may wait; past it the oldest of the lowest priority are dropped. Empty for 50"><text-line size="5" maxlength="5"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save the budget"><submit/></default-field></field>
+                        <field-layout><field-row><field-ref name="airtimeBudgetPct"/><field-ref name="airtimeWindowMinutes"/><field-ref name="queueCap"/><field-ref name="submitButton"/></field-row></field-layout>
+                    </form-single>
+                    <!-- its health, its key and its advert's position (CM8) -->
+                    <label type="p" text="${radio.healthLine}" style="text-caption text-${radio.healthColor} q-mb-xs" condition="radio.healthLine"/>
+                    <label type="p" text="${radio.keyLine}" style="text-caption q-mb-xs"/>
+                    <label type="p" style="text-caption m-muted q-mb-xs"
+                            text="The key is the radio's identity: whoever has it can be this radio on the mesh, read what is sent to it and post as it. Kept, it is sealed under this server's keyring and never shown; a replacement radio given it keeps this radio's address, and every linked radio still knows it. Some firmware builds do not give or take a key."/>
+                    <label type="p" text="${radio.keyLinkNote}" style="text-caption text-warning q-mb-xs" condition="radio.keyLinkNote"/>
+                    <container style="row items-center q-gutter-x-sm q-mb-sm">
+                        <link url="keepRadioKey" link-type="hidden-form-link" text="Keep its key" condition="radio.keyKeepable" parameter-map="{meshRadioId:radio.meshRadioId}"
+                                confirmation="Read this radio's private key and keep it sealed on this server, to give a replacement radio?"/>
+                        <link url="giveRadioKey" link-type="hidden-form-link" text="Give the kept key to this radio" condition="radio.keyGivable" parameter-map="{meshRadioId:radio.meshRadioId}"
+                                confirmation="The radio attached now takes the kept key and becomes the radio it belonged to; its own key is gone for good. Go on?"/>
+                        <link url="forgetRadioKey" link-type="hidden-form-link" text="Delete the kept key" condition="radio.keyKept" parameter-map="{meshRadioId:radio.meshRadioId}"
+                                confirmation="Delete the kept key? A replacement radio can then not keep this radio's address."/>
+                    </container>
+                    <label type="p" text="${radio.keyResult}" style="text-caption q-mb-xs" condition="radio.keyResult"/>
+                    <label type="p" text="${radio.positionLine}" style="text-caption q-mb-xs"/>
+                    <form-single name="RadioPosition" transition="setRadioPosition" map="radio.positionForm">
+                        <field name="meshRadioId"><default-field><hidden/></default-field></field>
+                        <field name="latitude"><default-field title="Latitude" tooltip="Degrees, north positive"><text-line size="10" maxlength="12"/></default-field></field>
+                        <field name="longitude"><default-field title="Longitude" tooltip="Degrees, east positive"><text-line size="10" maxlength="12"/></default-field></field>
+                        <field name="submitButton"><default-field title="Set its advert's position"><submit confirmation="The radio's position is public: every radio that hears its advert has it. Set it?"/></default-field></field>
+                        <field-layout><field-row><field-ref name="latitude"/><field-ref name="longitude"/><field-ref name="submitButton"/></field-row></field-layout>
+                    </form-single>
+                    <section name="RadioPositionClear" condition="radio.positionKept"><widgets>
+                        <link url="setRadioPosition" link-type="hidden-form-link" text="Advertise no position" parameter-map="{meshRadioId:radio.meshRadioId, clear:'true'}"/>
                     </widgets></section>
                     <section name="RadioContacts" condition="radio.contactRows.length"><widgets>
                         <label type="p" text="What it hears" style="text-weight-medium q-mb-none"/>

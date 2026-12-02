@@ -331,13 +331,25 @@ impl fmt::Debug for DeviceInfo {
     }
 }
 
-/// A radio's 64-byte private key (export and import, plan §4.12). Its `Debug` does not print it.
-#[derive(Clone, PartialEq, Eq)]
+/// A radio's 64-byte private key (export and import, plan §4.12). Its `Debug` does not print it, and its bytes are
+/// zeroed when it is dropped.
+#[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct SecretKey(Box<[u8; PRV_KEY_SIZE]>);
 
 impl SecretKey {
     pub fn new(bytes: [u8; PRV_KEY_SIZE]) -> Self {
         SecretKey(Box::new(bytes))
+    }
+
+    /// The key from `bytes`, copied straight into its own heap block (no copy of it left on the stack); `None` when
+    /// they are not 64.
+    pub fn from_slice(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != PRV_KEY_SIZE {
+            return None;
+        }
+        let mut key = SecretKey(Box::new([0; PRV_KEY_SIZE]));
+        key.0.copy_from_slice(bytes);
+        Some(key)
     }
 
     pub fn expose(&self) -> &[u8; PRV_KEY_SIZE] {
@@ -669,7 +681,8 @@ fn decode_body(code: u8, body: &[u8]) -> Option<Event> {
             total_kb: r.u32(),
         },
         resp::DEVICE_INFO => Event::DeviceInfo(Box::new(device_info(&mut r)?)),
-        resp::PRIVATE_KEY => Event::PrivateKey(SecretKey::new(r.array()?)),
+        // straight into the key's own block, with no copy of it on the stack
+        resp::PRIVATE_KEY => Event::PrivateKey(SecretKey::from_slice(r.bytes(PRV_KEY_SIZE)?)?),
         resp::CHANNEL_INFO => Event::ChannelInfo {
             index: r.u8()?,
             name: r.padded_text(NAME_FIELD_SIZE)?,

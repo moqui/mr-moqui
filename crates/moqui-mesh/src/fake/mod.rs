@@ -564,6 +564,15 @@ impl FakeRadio {
         self.radio.drop_client();
     }
 
+    /// Takes the radio off the mesh for good, as one that died: its app's link closes, it takes no other, and no radio
+    /// reaches it (a replacement given its key is then the one a message to that key finds).
+    pub fn power_off(&self) {
+        if let Some(mesh) = self.radio.mesh() {
+            lock(&mesh.radios).retain(|radio| !Arc::ptr_eq(radio, &self.radio));
+        }
+        self.radio.stop();
+    }
+
     /// Stops answering commands (the link stays open), as a hung radio; or answers again.
     pub fn set_silent(&self, silent: bool) {
         self.radio.silent.store(silent, Ordering::Relaxed);

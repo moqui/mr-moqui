@@ -1142,7 +1142,12 @@ along with this software (see the LICENSE.md file). If not, see
             phase 18) are in neither: they get messages only; textMemberMap counts them. Radios that follow the room on a
             mesh (MeshFollow: mappings follow:...) are one entry of bridgeMap for each mesh bridge, with followerCount and
             no chatRoomBridgeId of its own (meshFollow true: not changed or ended here), so the room shows it is carried
-            there and its encryption; they get messages only, so they narrow no capability. The caller has checked access.</description>
+            there and its encryption; they get messages only, so they narrow no capability. A mapping carries its policy
+            (filterEnumId, digestMinutes, priorityEnumId: CM4), and an entry of a mesh bridge how its radio keeps up:
+            meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
+            messages waiting for it), and (CM8) radioWaiting (its radio is down: not connected, or nothing from the node
+            holding it for 3 minutes, so the room's messages wait for it) and newestInboundDate (when the room's newest
+            message from the mesh came, epoch milliseconds; null for none). The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1176,16 +1181,41 @@ along with this software (see the LICENSE.md file). If not, see
             if (typeIds.length) for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumId', 'in', typeIds).disableAuthz().list()) types[row.enumId] = row
             const caps = ec.service.sync().name('org.moqui.chat.ChatServices.get#BridgeCapabilities').parameter('chatBridgeIdList', bridgeIds)
                     .disableAuthz().call()?.capabilityMap || {}
+            // a mesh radio's state for the room (CM4): its budget held something back lately, and what of the room waits for it
+            const radios = {}
+            for (const row of ec.entity.find('moqui.chat.MeshRadio').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
+            const meshState = (roomId, bridgeId) => {
+                const radio = radios[bridgeId]
+                if (!radio) return {}
+                const toMillis = (value) => {
+                    if (value == null || value === '') return null
+                    const number = Number(value)
+                    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
+                }
+                const limitedAt = toMillis(radio.limitedDate)
+                const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
+                const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusEnumId: 'CdsPending'})
+                        .disableAuthz().count()
+                // the radio down (not connected, or nothing from its node for 3 minutes): the room's messages wait for it;
+                // and how old the room's newest message from the mesh is (CM8)
+                const now = toMillis(ec.user.nowTimestamp)
+                const frameAt = Math.max(toMillis(radio.lastFrameDate) || 0, toMillis(radio.airtimeDate) || 0)
+                const radioWaiting = radio.statusId !== 'MrsConnected' || !frameAt || now - frameAt >= 180000
+                const newest = Array.from(ec.entity.find('moqui.chat.ChatEventExternal').condition({chatRoomId: roomId, chatBridgeId: bridgeId,
+                        originEnumId: 'CeoInbound'}).selectField('createdDate,eventSeq').orderBy('-eventSeq').limit(1).disableAuthz().list())[0]
+                return {meshLimited: limited, waitingCount: Number(waiting), radioWaiting, newestInboundDate: newest ? toMillis(newest.createdDate) : null}
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
                 const cap = caps[row.chatBridgeId] || {}
-                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: row.chatRoomBridgeId,
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: row.chatRoomBridgeId,
                     chatBridgeId: row.chatBridgeId, name: bridge.name ?? null, network: types[bridge.typeEnumId]?.enumCode || null,
                     networkName: types[bridge.typeEnumId]?.description || null, statusId: bridge.statusId ?? null,
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
-                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
+                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null}, meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
                     room.reaction = room.reaction && cap.reaction === true }
@@ -1195,12 +1225,13 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of followed) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const cap = caps[row.chatBridgeId] || {}
-                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: null, meshFollow: true,
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: null, meshFollow: true,
                     followerCount: row.followerCount, chatBridgeId: row.chatBridgeId, name: bridge.name ?? null,
                     network: types[bridge.typeEnumId]?.enumCode || null, networkName: types[bridge.typeEnumId]?.description || null,
                     statusId: bridge.statusId ?? null, connected: bridge.statusId === 'CbsConnected',
                     externalRoomName: ec.resource.expand(row.followerCount === 1 ? '1 radio follows it' : '${count} radios follow it', '', {count: row.followerCount}),
-                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
+                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
             }
         ]]></script></actions>
     </service>
@@ -5136,7 +5167,7 @@ along with this software (see the LICENSE.md file). If not, see
             calling the service its agentRef names with chatRoomId, eventSeq, agentUserId, senderUserId, senderActorId,
             senderName, body, bodyText and threadRootEventSeq (the message is in the parameters, so the agent need not read
             it; an external actor's message, which only a room whose agentsReadExternal is Y hands on, has no senderUserId). send#Message runs it
-            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged).
+            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged), and nor with one chat@agent-entry-services does not name (reasonCode notEntryService).
             The agent replies with send#Message and senderUserId (authorization disabled). Failure tolerant: an error is
             logged.</description>
         <in-parameters>
@@ -5151,7 +5182,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bodyText" allow-html="any"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
         </in-parameters>
+        <out-parameters><parameter name="reasonCode"><description>notEntryService: the member's agentRef is no service
+            chat@agent-entry-services names, so nothing ran</description></parameter></out-parameters>
         <actions><script><![CDATA[
+            reasonCode = null
             if (ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).condition('encrypted', 'Y').disableAuthz().count()) {
                 ec.logger.warn(`Chat message ${chatRoomId}::${eventSeq} of an encrypted room not handed to agent ${agentUserId}`); return }
             if (!agentRef) {
@@ -5159,6 +5193,13 @@ along with this software (see the LICENSE.md file). If not, see
                 agentRef = row ? row.agentRef : null
             }
             if (!agentRef) { ec.logger.info(`Chat agent ${agentUserId} of room ${chatRoomId} has no agentRef; no agent runs in the framework`); return }
+            // the service a member row names runs only when the conf names it too: a row written another way (a script,
+            // a command over a mesh) never picks the service a message runs (plans/Chat-Mesh.md §4.6)
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+                    .split(',').map((name) => name.trim()).filter((name) => name)
+            if (!AGENT_REFS.includes(String(agentRef))) {
+                reasonCode = 'notEntryService'
+                ec.logger.error(`Chat agent ${agentUserId} of room ${chatRoomId} names ${agentRef}, which chat@agent-entry-services does not: not run`); return }
             ec.message.pushErrors()
             try {
                 const parameters = {chatRoomId: chatRoomId, eventSeq: eventSeq, agentUserId: agentUserId,

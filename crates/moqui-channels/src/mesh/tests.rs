@@ -45,6 +45,11 @@ const CHAT: &str = "org.moqui.chat.ChatServices";
 const MESH: &str = "org.moqui.chat.MeshServices";
 const WAIT: Duration = Duration::from_secs(3);
 
+/// The outbound policy and the airtime budget (CM4), on this bed.
+mod airtime;
+/// A radio's custody, health and positions (CM8), on this bed.
+mod care;
+
 fn text(value: &str) -> Value {
     Value::string(value)
 }
@@ -140,8 +145,19 @@ struct Bed {
 /// alice and bob, alice's room Ops; the server's radio HQ as bridge MB1 (radio MR1, on loopback TCP) and Ann's radio,
 /// each a contact of the other; the radio's session opened and connected.
 fn bed() -> Bed {
+    bed_with("")
+}
+
+/// [`bed`] with `chat/mesh@admin-commands` at `level` (off, registered, admin).
+fn bed_at(level: &str) -> Bed {
+    bed_with(&format!(
+        r#"<moqui-conf><chat><mesh admin-commands="{level}" admin-session-minutes="10" confirm-seconds="60"/></chat></moqui-conf>"#
+    ))
+}
+
+fn bed_with(conf: &str) -> Bed {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         moqui_core::service::ServicePools::inline(),
         moqui_core::context::framework_dir(),
     );
@@ -734,7 +750,7 @@ fn a_stranger_is_answered_once_a_day_when_the_radio_says_so_and_silence_otherwis
 
 #[test]
 fn a_registered_keys_command_reaches_the_command_dispatch_as_its_user() {
-    let bed = bed();
+    let bed = bed_at("registered");
     let _entered = bed.ctx.enter();
     for (entity, fields) in [
         ("moqui.security.UserGroup", vec![("userGroupId", text("COMMANDERS"))]),
@@ -1224,7 +1240,18 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
         text_form: None,
         attempt: 1,
     };
-    assert_eq!(body_of(&request), "[location, Gate 3] [photo, 2 KB]");
+    assert_eq!(body_of(&request, false), "[location, Gate 3] [photo, 2 KB]");
+    // a place's coordinates go only when its sender lets their position out on the mesh (CM8)
+    assert_eq!(
+        body_of(&request, true),
+        "[location, Gate 3, 1.00000,2.00000] [photo, 2 KB]"
+    );
+    let unlabelled = DeliveryRequest {
+        location: Some(serde_json::json!({"latitude": 1.0, "longitude": 2.0})),
+        attachments: Vec::new(),
+        ..request
+    };
+    assert_eq!(body_of(&unlabelled, false), "[location]");
 }
 
 #[test]
@@ -1247,3 +1274,6 @@ fn the_mesh_says_what_it_carries() {
     assert!(total > 7 * 24 * 3_600_000 && total < 8 * 24 * 3_600_000, "{total}");
     assert_eq!(RETRY.wait_after(1), 60_000);
 }
+
+#[path = "admin_tests.rs"]
+mod admin;

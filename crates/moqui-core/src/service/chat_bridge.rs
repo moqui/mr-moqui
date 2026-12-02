@@ -959,6 +959,8 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
+    // a server that takes admin commands over a mesh says so (plans/Chat-Mesh.md §4.6)
+    super::mesh_admin::log_at_start(factory);
     if let Some(facade) = factory.entity() {
         let context = factory.new_context();
         let _entered = context.enter();
