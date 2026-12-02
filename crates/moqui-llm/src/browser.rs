@@ -61,7 +61,10 @@ impl BrowserSize {
         if let Some(&(_, width, height, scale)) = SIZE_PRESETS.iter().find(|(preset, ..)| *preset == name) {
             return Some(Self { width, height, scale });
         }
-        let parts: Vec<u32> = name.split('x').map(|part| part.trim().parse().ok()).collect::<Option<_>>()?;
+        let parts: Vec<u32> = name
+            .split('x')
+            .map(|part| part.trim().parse().ok())
+            .collect::<Option<_>>()?;
         let (width, height, scale) = match parts.as_slice() {
             [width, height] => (*width, *height, 1),
             [width, height, scale] => (*width, *height, *scale),
@@ -79,14 +82,28 @@ impl BrowserSize {
     /// From `{width, height, scale}`.
     #[must_use]
     pub fn from_json(value: &Value) -> Option<Self> {
-        let side = |name: &str| value.get(name).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
-        Self::parse(&format!("{}x{}x{}", side("width")?, side("height")?, side("scale").unwrap_or(1)))
+        let side = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        Self::parse(&format!(
+            "{}x{}x{}",
+            side("width")?,
+            side("height")?,
+            side("scale").unwrap_or(1)
+        ))
     }
 }
 
 impl Default for BrowserSize {
     fn default() -> Self {
-        Self { width: 1440, height: 900, scale: 1 }
+        Self {
+            width: 1440,
+            height: 900,
+            scale: 1,
+        }
     }
 }
 
@@ -94,19 +111,34 @@ impl Default for BrowserSize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserCommand {
     /// Go to a URL or an internal screen path.
-    Open { url: String },
+    Open {
+        url: String,
+    },
     /// The page as text with element refs; `max_chars` cuts it.
-    Read { max_chars: Option<u32> },
+    Read {
+        max_chars: Option<u32>,
+    },
     /// An act on a ref of the last read: `kind` one of [`ACT_KINDS`]; `value` the text typed, the option chosen, the
     /// key pressed, `up`/`down` for a scroll, `true`/`false` for a check.
-    Act { reference: String, kind: String, value: Option<String> },
+    Act {
+        reference: String,
+        kind: String,
+        value: Option<String>,
+    },
     /// A pointer, an outline and a short label on a ref, for the viewers; no act.
-    Point { reference: String, label: Option<String> },
+    Point {
+        reference: String,
+        label: Option<String>,
+    },
     Back,
     Forward,
     /// Find text and scroll to it.
-    Find { text: String },
-    Size { size: BrowserSize },
+    Find {
+        text: String,
+    },
+    Size {
+        size: BrowserSize,
+    },
 }
 
 impl BrowserCommand {
@@ -116,13 +148,25 @@ impl BrowserCommand {
     ///
     /// Why the arguments are not a command, said to the model.
     pub fn parse(args: &Value) -> Result<Self, String> {
-        let text = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        let needed = |name: &str| text(name).map(str::to_string).ok_or_else(|| format!("{name} is required"));
+        let text = |name: &str| {
+            args.get(name)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let needed = |name: &str| {
+            text(name)
+                .map(str::to_string)
+                .ok_or_else(|| format!("{name} is required"))
+        };
         let action = text("action").ok_or("action is required")?;
         Ok(match action {
             "open" => Self::Open { url: needed("url")? },
             "read" => Self::Read {
-                max_chars: args.get("max_chars").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()),
+                max_chars: args
+                    .get("max_chars")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
             },
             "act" => {
                 let kind = needed("kind")?;
@@ -138,9 +182,16 @@ impl BrowserCommand {
                 if matches!(kind.as_str(), "type" | "select" | "press") && value.is_none() {
                     return Err(format!("value is required to {kind}"));
                 }
-                Self::Act { reference: needed("ref")?, kind, value }
+                Self::Act {
+                    reference: needed("ref")?,
+                    kind,
+                    value,
+                }
             }
-            "point" => Self::Point { reference: needed("ref")?, label: text("label").map(str::to_string) },
+            "point" => Self::Point {
+                reference: needed("ref")?,
+                label: text("label").map(str::to_string),
+            },
             "back" => Self::Back,
             "forward" => Self::Forward,
             "find" => Self::Find { text: needed("text")? },

@@ -883,7 +883,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentTriggerEvent",
         "moqui.agent.AgentUserWithhold",
         "moqui.agent.BrowserWorker",
-                "moqui.llm.LlmApiClient",
+        "moqui.llm.LlmApiClient",
         "moqui.llm.LlmCallSummary",
         "moqui.llm.LlmEndpoint",
         "moqui.llm.LlmFeatureBinding",
