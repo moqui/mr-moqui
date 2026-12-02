@@ -12,6 +12,9 @@ description: How to build mr-moqui without wasting the build cache or the machin
   path within the workspace, so both trees write the same artifact names, and cargo reports the other tree's binary
   as fresh without rebuilding. Give each worktree its own target directory, or copy a built binary aside before
   switching trees.
+- Worktree agents build with `MOQ_GPL_HELPER=0` (no GPL helper clone or build) unless their work is on the helper
+  itself; when it is, `./moq build` clones it from the main checkout's `helpers/mr-gpl-helper` ([Build-Test, The GPL
+  helper](../../../docs/Build-Test.md#the-gpl-helper)).
 - Rust is built only when `.rs`, `Cargo.toml` or `Cargo.lock` changed; specs and screens run on the binary already
   built (`--nobuild`). After a Rust change, build before a spec run, or it tests the old code.
 

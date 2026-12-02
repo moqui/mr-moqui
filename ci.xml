@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <step name="Get release components" run="./moq component-get"/>
             <step name="Prepare offline sources" run="mkdir -p target/release-source &amp;&amp; ./moq source-archive target/source.tar.gz &amp;&amp; cp target/source.tar.gz target/release-source/mr-moqui-source.tar.gz"/>
             <step run="./moq build-js"/>
-            <step run="./moq build --release"/>
+            <step run="./moq build --release --no-gpl-helper"/>
             <step run="mkdir -p dist &amp;&amp; ./moq archive dist/mr-moqui.zip"/>
             <artifact name="mr-moqui-source" path="target/release-source/*.tar.gz" retention-days="365"/>
             <artifact name="mr-moqui" path="dist/*.zip" retention-days="365"/>

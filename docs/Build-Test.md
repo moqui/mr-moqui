@@ -68,6 +68,41 @@ the module is missing, the vault screens answer that it is not built and the `Va
 so. The desktop and mobile shells will carry their own copy (plans/archive/Vault-Instances.md §3.6); a shell build that
 bundles it runs the script first.
 
+### The GPL helper
+
+A radio running Meshtastic is driven by `mr-gpl-helper` ([Mesh-Helper](interfaces/Mesh-Helper.md)), GPL-3.0, from
+its own repository, [moqui/mr-gpl-helper](https://github.com/moqui/mr-gpl-helper). The server starts it as a process
+of its own and nothing of it is linked into moqui. Its clone lives at `helpers/mr-gpl-helper`, which mr-moqui's git
+ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lockstep as the component repositories do.
+
+`./moq build` of a package with the mesh (Maximal, Debug and Enterprise; not Lite) builds it too:
+
+- It clones the helper over https when the clone is not there, with no credentials prompt. In a git worktree whose
+  main checkout has the clone, it clones that one's `master` instead, points the new clone's origin at GitHub and
+  fetches from there.
+- It builds the helper with cargo in the helper's own directory and target directory, `target/gpl-helper`: dev for
+  Debug, release for the others. Cargo looks for config files upward from there, so the helper's build also reads
+  mr-moqui's `.cargo/config.toml` (its profiles and `[env]`). Cargo runs the build scripts of the clone and its
+  dependencies, as for any crate: the clone is moqui's own repository.
+- The build patches the helper's `moqui-mesh` git dependency to this checkout's `crates/moqui-mesh`, so both sides
+  speak the protocol of the same tree. For that reason it builds without `--locked`. The patch rewrites the helper's
+  tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
+  changes of its own is never put back: the build warns and leaves it as cargo wrote it.
+- It links the binary beside moqui, as `target/<package>/mr-gpl-helper`. The server looks there first
+  ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)).
+
+Only `./moq build` builds the helper. `./moq run`, `test` and the other tasks that build moqui first leave it as it
+is. A helper built for another protocol version is refused by the server's version check ("the helper speaks another
+protocol version"); `./moq build` brings it up to date.
+
+When the helper cannot be cloned or built, the build warns, naming it, and goes on; an interrupted one (Ctrl-C)
+stops the build. An offline build does not clone it.
+`--no-gpl-helper` (or `MOQ_GPL_HELPER=0`) skips it entirely and touches no GPL code. `--gpl-helper` (or
+`MOQ_GPL_HELPER=1`) builds it for any package, and then a failure stops the build. Nothing GPL is packaged: `./moq
+archive`, `podman/build.sh` (which builds with `--no-gpl-helper`) and the desktop app take moqui alone, and
+`crates/moqui-embedded/archive-excludes.txt` keeps out a copy put in the runtime. A server installed from a package
+gets the helper separately ([Run-Deploy, Optional services](Run-Deploy.md#optional-services)).
+
 ### Browser libraries of a component
 
 The JS tasks build every component that has a `build/js-build.json`; the webroot's is the framework's own, built

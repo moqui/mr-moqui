@@ -117,8 +117,9 @@
         session of a registered address; logged at start); any other value is off, logged as an error.
         admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
         number. helper-command (plans/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
-        mr-gpl-helper (GPL-3.0, installed by the operator, not bundled; started as a process, never linked), by name on
-        the PATH or by its path. -->
+        mr-gpl-helper (GPL-3.0, not bundled; started as a process, never linked). The default, or empty, looks for
+        mr-gpl-helper beside the moqui executable first (where ./moq build puts it), then on the PATH; any other value
+        is used as it is, a name on the PATH or a path. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->

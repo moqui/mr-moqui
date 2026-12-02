@@ -641,7 +641,9 @@ stage_desktop_runtime() {
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
             --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' ${no_tests[@]+"${no_tests[@]}"} \
+            # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
+            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude mr-gpl-helper \
+                --exclude mr-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"

@@ -111,8 +111,12 @@ out under `runtime/components/addon/`. The repository, its directory and its `co
 ./moq component-get apps      # The 'apps' set: mr-marble, mr-boss and mr-pass, and mr-mantle, which they depend on
 ./moq component-get mr-boss   # One component and what it depends on
 ./moq component-get mr-l10n mr-home mr-three
-./moq git-pull                # Pull this repository and each component's
+./moq git-pull                # Pull this repository, each component's and the GPL helper's
 ```
+
+`./moq build` also clones [mr-gpl-helper](https://github.com/moqui/mr-gpl-helper) (GPL-3.0, the program that drives a
+radio running Meshtastic) into `helpers/` and builds it beside `moqui`. It runs as a process of its own and is never
+linked or packaged; `--no-gpl-helper` skips it ([Build-Test](docs/Build-Test.md#the-gpl-helper)).
 
 ## Status
 

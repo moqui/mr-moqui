@@ -50,6 +50,7 @@ else
     exit 1
 fi
 binary=$root/target/release/moqui
+# --no-gpl-helper: the images carry moqui alone, never the GPL helper (docs/Build-Test.md, The GPL helper)
 if [ "$in_build_image" -eq 1 ]; then
     # ./moq build --release in the build image, on this tree, with a target directory of its own (the host's target/
     # stays the host's), the host's cargo registry and Postgres archive cache shared; as the container's root, which
@@ -61,10 +62,10 @@ if [ "$in_build_image" -eq 1 ]; then
     mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.theseus"
     "$engine" run --rm -u 0 -v "$root:/src" -v "$root/target/build-image:/src/target" \
         -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.theseus:/workspace/home/.theseus" \
-        -w /src localhost/moqui-build:latest ./moq build --release
+        -w /src localhost/moqui-build:latest ./moq build --release --no-gpl-helper
     binary=$root/target/build-image/release/moqui
 elif [ "$nobuild" -eq 0 ]; then
-    (cd "$root" && ./moq build --release)
+    (cd "$root" && ./moq build --release --no-gpl-helper)
 fi
 # The vault's browser module, which both images carry under components/base and git does not keep: ./moq build made it;
 # with --nobuild it is built here when it is missing or stale.
@@ -92,7 +93,8 @@ fi
 copy_tree() {
     local src=$1 dest=$2
     mkdir -p "$dest"
-    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules -cf - . | tar -C "$dest" -xf -
+    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules --exclude=mr-gpl-helper \
+        --exclude=mr-gpl-helper.exe -cf - . | tar -C "$dest" -xf -
 }
 
 stage=$(mktemp -d)

@@ -70,7 +70,8 @@ Run
 Contents
   moqui, MoquiConf.xml, README.txt, LICENSE.md, and from the runtime:$list
   Left out: log, tmp, save, install, db/install, .git, component target/ directories,${ARCHIVE_LEFT_OUT}
-  OpenSearch logs and pid files.
+  OpenSearch logs and pid files, and the GPL helper (mr-gpl-helper, installed on its own:
+  docs/Run-Deploy.md, Optional services).
 EOF
         if [ -n "$secrets" ]; then
             cat <<EOF
@@ -342,6 +343,8 @@ archive_write() {
     excludes=("${@:count+1}")
     local dir=$stage/top/$name
     mkdir -p "$dir" "$stage/rt" || die "could not stage $name"
+    # the moqui binary alone: nothing else of its target/ directory goes in, the GPL helper ./moq build puts beside it
+    # among them (never packaged; archive-excludes.txt keeps a copy put in the runtime out too)
     ln "$bin" "$dir/moqui" 2>/dev/null || run_cmd cp -p "$bin" "$dir/moqui" || die "could not stage $name/moqui"
     cp "$conf" "$dir/MoquiConf.xml" && ln -s "$RUNTIME_DIR" "$stage/rt/$name" || die "could not stage $name"
     top=("$name/moqui" "$name/MoquiConf.xml" "$name/README.txt")
@@ -419,7 +422,8 @@ directory, never from the binary. On its first start it unpacks the embedded Pos
 The file goes in the current directory unless named elsewhere, with .zip (or .tgz) added when
 the name lacks it; a name ending in .tgz or .tar.gz means --tgz. A directory gets the default
 name inside it. The archive also leaves out .git, the target/ of component crates, OpenSearch
-logs, and pid files. A production archive carries no tests, plans or dev tools: it leaves out each
+logs, pid files, and the GPL helper (mr-gpl-helper, which ./moq build puts beside moqui; it is
+installed on its own). A production archive carries no tests, plans or dev tools: it leaves out each
 component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/ and
 plans/, and the test set, components/test, unless --with-tests, and the dev set, components/dev,
 unless --with-dev. The database is copied as files, so the embedded Postgres must be stopped;

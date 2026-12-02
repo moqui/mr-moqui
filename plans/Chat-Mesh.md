@@ -409,7 +409,19 @@ those protobufs. No GPL code enters this repository or a binary built from it.
   - **Where:** `mr-gpl-helper` (github.com/moqui/mr-gpl-helper, GPL-3.0), the home for every GPL or similarly
     licensed dependency kept out of mr-moqui's binaries: one Rust binary with a subcommand per helper, `meshtastic`
     first.
-  - **Install:** the operator installs it (cargo install, or a release binary), not bundled, as for `signal-cli`.
+  - **Install:** never in mr-moqui's packages, archives or images, as for `signal-cli`; a server installed from a
+    package gets it by `cargo install --git`, or by copying the binary beside `moqui`. *Decided later on 2026-12-02:*
+    a mr-moqui checkout builds it as part of `./moq build`:
+    - The clone lives at `helpers/mr-gpl-helper`, ignored by mr-moqui's git, a repository of its own that
+      `./moq git pull` keeps in lockstep. The build clones it when missing; a worktree clones from the main
+      checkout's copy instead of GitHub.
+    - Every build that includes the mesh (all but lite) builds it with cargo, as a separate program. Its
+      `moqui-mesh` (CC0) is pinned by git to a mr-moqui revision so it builds on its own, and the build patches it
+      to the checkout's `crates/moqui-mesh` so both sides speak the same protocol. The binary goes beside `moqui`.
+    - A failure to clone or build it is a warning, and the build goes on. `--no-gpl-helper` (or
+      `MOQ_GPL_HELPER=0`) leaves the GPL code untouched; CI's release build and the container images use it.
+    - The server looks for `mr-gpl-helper` beside its own executable first, then on the `PATH`; a configured
+      `chat/mesh@helper-command` is used as it is.
   - **The protocol is ours.** It is mr-moqui's (CC0): `moqui-mesh`'s `helper::proto` and
     [Mesh-Helper](../docs/interfaces/Mesh-Helper.md). The helper depends on that module, so the types have one
     source. mr-moqui's tests use its own fake helper; the helper repository has its own fake device.

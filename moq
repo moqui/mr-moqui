@@ -151,7 +151,7 @@ else
 fi
 
 # name|group|arguments|description. Drives the task list, matching, and completion.
-TASKS='build|Run|[--lite/--debug/--release/--enterprise] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
+TASKS='build|Run|[--lite/--debug/--release/--enterprise] [--no-gpl-helper] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
 run|Run|[opts] [moqui-args...]|Run the binary with the dev conf
 run-production|Run|[opts] [moqui-args...]|Run the binary with the production conf
 load|Run|[types] [name=value] [opts]|Load data, all types by default, with the dev conf

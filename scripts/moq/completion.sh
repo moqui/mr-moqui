@@ -256,7 +256,8 @@ complete_task() {
         build)
             case $prev in
                 --embed) filter_prefix "$cur" framework production all ;;
-                *) filter_prefix "$cur" --lite --debug --release --enterprise --embed --embed-opensearch --embed-chromium ;;
+                *) filter_prefix "$cur" --lite --debug --release --enterprise --embed --embed-opensearch --embed-chromium \
+                    --no-gpl-helper --gpl-helper ;;
             esac
             ;;
         run | run-production)

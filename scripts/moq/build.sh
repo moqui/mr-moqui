@@ -623,10 +623,181 @@ apply_run_env() {
     done
 }
 
+# ========== the GPL helper ==========
+
+# mr-gpl-helper (GPL-3.0), the program the server starts as a process of its own for a radio running Meshtastic
+# (docs/interfaces/Mesh-Helper.md): a repository of its own, cloned into helpers/mr-gpl-helper (ignored by this
+# repository's git) and built beside moqui by ./moq build, never linked into it and never packaged (docs/Build-Test.md,
+# The GPL helper).
+# MOQ_GPL_HELPER_URL names another (a mirror, or moq-test.sh's local repository).
+GPL_HELPER_URL=${MOQ_GPL_HELPER_URL:-https://github.com/moqui/mr-gpl-helper}
+# The git source of moqui-mesh in the helper's Cargo.toml, which the build patches to this checkout's crate.
+GPL_HELPER_MESH_SOURCE=https://github.com/moqui/mr-moqui
+
+gpl_helper_dir() {
+    printf '%s\n' "$ROOT/helpers/mr-gpl-helper"
+}
+
+# Whether the package $1 has the mesh (moqui-host's channels feature): Maximal, Debug and Enterprise; not Lite.
+package_has_mesh() {
+    case $1 in
+        lite) return 1 ;;
+    esac
+    return 0
+}
+
+# A step of the helper's build that failed ($1 explicit when it was asked for, then the message): the build stops when
+# it was asked for (--gpl-helper, MOQ_GPL_HELPER=1), else a warning and the build goes on (the moqui binary is built).
+gpl_helper_failed() {
+    local explicit=$1
+    shift
+    [ -z "$explicit" ] || die "$*"
+    warn "$* (the moqui binary is built; the GPL helper is not; --no-gpl-helper skips it)"
+}
+
+# The main checkout's clone of the GPL helper when this checkout is a git worktree of another and that one has it, for a
+# local clone; nothing otherwise.
+gpl_helper_main_clone() {
+    local common main here
+    common=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null) || return 0
+    case $common in
+        /* | [A-Za-z]:*) ;;
+        *) common=$ROOT/$common ;;
+    esac
+    main=$(cd "$common/.." 2>/dev/null && pwd -P) || return 0
+    here=$(cd "$ROOT" && pwd -P) || return 0
+    [ "$main" != "$here" ] && [ -e "$main/helpers/mr-gpl-helper/.git" ] || return 0
+    printf '%s\n' "$main/helpers/mr-gpl-helper"
+}
+
+# Put back the GPL helper's Cargo.lock in $1 as its repository has it (the moqui-mesh patch rewrites it), so its tree
+# stays clean. Run from a trap, so an interrupted build puts it back too.
+gpl_helper_restore_lock() {
+    git -C "$1" diff --quiet -- Cargo.lock 2>/dev/null || git -C "$1" checkout --quiet -- Cargo.lock ||
+        warn "could not put back $(rel "$1")/Cargo.lock (git -C $(rel "$1") checkout -- Cargo.lock)"
+}
+
+# Clone mr-gpl-helper into helpers/mr-gpl-helper when it is not there (https, no credentials prompt; in a git worktree
+# from the main checkout's clone when it has one), build it with the profile family of the package $1 (dev for Debug,
+# else release) in its own target directory, target/gpl-helper, with its moqui-mesh patched to this checkout's
+# crates/moqui-mesh, so both sides speak the same protocol, and put the binary beside the package's moqui. The patch
+# rewrites the helper's tracked Cargo.lock, which a trap puts back when the build ends, however it ends; a lock with
+# changes of its own is left alone. $2 is explicit when it was asked for: a failure then stops the build.
+build_gpl_helper() {
+    local package=$1 explicit=$2 dir profile out_dir name=mr-gpl-helper target_dir mesh restore='' status=0 source=''
+    dir=$(gpl_helper_dir)
+    if [ ! -e "$dir/.git" ]; then
+        if [ "${CARGO_NET_OFFLINE:-}" = true ] && [ -z "$explicit" ]; then
+            info "An offline build: the GPL helper is not in $(rel "$dir"), so it is not built (--gpl-helper clones it)" >&2
+            return 0
+        fi
+        need_tool git
+        source=$(gpl_helper_main_clone)
+        info "Cloning the GPL helper, ${source:-$GPL_HELPER_URL}, into $(rel "$dir")" >&2
+        run_cmd mkdir -p "$ROOT/helpers" || { gpl_helper_failed "$explicit" "could not create $(rel "$ROOT/helpers")"; return 0; }
+        # from the main checkout's clone, its master branch, whatever that clone has checked out
+        local -a branch=()
+        [ -z "$source" ] || branch=(--branch master)
+        if ! run_cmd env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= clone --quiet \
+            ${branch[@]+"${branch[@]}"} "${source:-$GPL_HELPER_URL}" "$dir" >&2; then
+            gpl_helper_failed "$explicit" "could not clone the GPL helper, ${source:-$GPL_HELPER_URL}, into $(rel "$dir")"
+            return 0
+        fi
+        # a clone of the main checkout's pulls from GitHub, as that one does, its origin/* GitHub's branches rather
+        # than the main checkout's local ones (a fetch that fails is a warning: the build needs only the clone)
+        if [ -n "$source" ]; then
+            if ! run_cmd git -C "$dir" remote set-url origin "$GPL_HELPER_URL"; then
+                gpl_helper_failed "$explicit" "could not set the origin of $(rel "$dir") to $GPL_HELPER_URL"
+                return 0
+            fi
+            # every later fetch prunes too (./moq git-pull's plain pull), so the main checkout's local-only branches go
+            run_cmd git -C "$dir" config remote.origin.prune true || true
+            if [ "${CARGO_NET_OFFLINE:-}" = true ]; then
+                warn "an offline build: $(rel "$dir") is not fetched from $GPL_HELPER_URL; its origin/* branches are the main checkout's until ./moq git-pull"
+            else
+                run_cmd env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= -C "$dir" fetch --quiet --prune origin >&2 ||
+                    warn "could not fetch $GPL_HELPER_URL into $(rel "$dir"); its origin/* branches are the main checkout's until ./moq git-pull"
+            fi
+        fi
+    fi
+    case $package in
+        debug) profile=dev out_dir=debug ;;
+        *) profile=release out_dir=release ;;
+    esac
+    ! moq_on_windows || name=mr-gpl-helper.exe
+    target_dir=$ROOT/target/gpl-helper
+    mesh=$(toml_path "$ROOT/crates/moqui-mesh")
+    # the path goes into a TOML string of cargo's --config
+    case $mesh in
+        *\"* | *\\*)
+            gpl_helper_failed "$explicit" "the GPL helper is not built: this checkout's path ($mesh) has a \" or \\, which cargo's --config patch cannot name"
+            return 0
+            ;;
+    esac
+    info "Building the GPL helper ($(rel "$dir")) against $(rel "$ROOT/crates/moqui-mesh")" >&2
+    run_cmd mkdir -p "$target_dir" || { gpl_helper_failed "$explicit" "could not create $(rel "$target_dir")"; return 0; }
+    # Only a tracked lock with no changes of its own is put back; one with changes is left as the build writes it.
+    if dry_run; then
+        restore=1
+    elif git -C "$dir" ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+        if git -C "$dir" diff --quiet -- Cargo.lock; then
+            restore=1
+        else
+            warn "$(rel "$dir")/Cargo.lock has changes of its own: the build's moqui-mesh patch rewrites it and it is not put back"
+        fi
+    fi
+    local -a cargo_cmd
+    cargo_cmd=(cargo build --profile "$profile" --target-dir "$(win_path "$target_dir")"
+        --config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$mesh\"")
+    # in the helper's directory, so its own rust-toolchain.toml picks the toolchain; in a subshell whose trap puts the
+    # lock back when cargo ends, fails or is interrupted
+    if dry_run; then
+        show_cmd cd "$dir"
+        show_cmd "${cargo_cmd[@]}"
+        show_cmd git -C "$dir" checkout -- Cargo.lock
+    else
+        # Only an EXIT trap: bash runs it when a signal kills the subshell too (checked on bash 3.2.57 and 5.3, INT and
+        # TERM), and the subshell still dies of the signal, so a Ctrl-C stops ./moq build as well. A trap on INT or TERM
+        # would turn that death into a plain exit, and the build would go on.
+        (
+            [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
+            cd "$dir" || exit 1
+            "${cargo_cmd[@]}"
+            status=$?
+            exit "$status"
+        ) >&2 || status=$?
+    fi
+    # interrupted (SIGINT or SIGTERM): the build stops, as it would for moqui's own cargo run
+    case $status in
+        130 | 143)
+            warn "the GPL helper's build ($(rel "$dir")) was interrupted"
+            exit "$status"
+            ;;
+    esac
+    if [ "$status" -ne 0 ]; then
+        gpl_helper_failed "$explicit" "cargo build of the GPL helper ($(rel "$dir")) failed"
+        return 0
+    fi
+    local built=$target_dir/$out_dir/$name dest=$ROOT/target/$(package_dir "$package")/$name
+    if ! dry_run && [ ! -f "$built" ]; then
+        gpl_helper_failed "$explicit" "$(rel "$built") is not there after the GPL helper's build"
+        return 0
+    fi
+    run_cmd mkdir -p "$(dirname "$dest")" || { gpl_helper_failed "$explicit" "could not create $(rel "$(dirname "$dest")")"; return 0; }
+    # a link where the file system allows it (a running helper keeps its old file), else a copy
+    if dry_run; then
+        show_cmd ln -f "$built" "$dest"
+    elif ! ln -f "$built" "$dest" 2>/dev/null && ! cp -f "$built" "$dest"; then
+        gpl_helper_failed "$explicit" "could not put $(rel "$built") at $(rel "$dest")"
+        return 0
+    fi
+    info "The GPL helper is at $(rel "$dest")" >&2
+}
+
 # ========== build task ==========
 task_build() {
     local -a cargo_args
-    local took
+    local took gpl_helper=${MOQ_GPL_HELPER:-}
     cargo_args=()
     OPT_PACKAGE=
     OPT_EMBED=
@@ -645,6 +816,8 @@ task_build() {
             --debug) set_package debug ;;
             --release) set_package release ;;
             --enterprise) set_package enterprise ;;
+            --no-gpl-helper) gpl_helper=0 ;;
+            --gpl-helper) gpl_helper=1 ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -654,7 +827,15 @@ task_build() {
         esac
         shift
     done
+    case $gpl_helper in
+        '' | 0 | 1) ;;
+        *) die "MOQ_GPL_HELPER is 0 (skip the GPL helper) or 1 (build it, a failure stopping the build), not '$gpl_helper'" ;;
+    esac
     build_binary "${OPT_PACKAGE:-release}" "${cargo_args[@]}"
+    case $gpl_helper in
+        1) build_gpl_helper "${OPT_PACKAGE:-release}" explicit ;;
+        '') ! package_has_mesh "${OPT_PACKAGE:-release}" || build_gpl_helper "${OPT_PACKAGE:-release}" '' ;;
+    esac
 }
 
 
@@ -687,6 +868,17 @@ runtime/components/dev is linked only into the packages with the dev tools (Maxi
   ./moq build --lite
   ./moq build --enterprise -- --timings
 
+A package with the mesh (Maximal, Debug and Enterprise; not Lite) also gets the GPL helper beside its
+moqui binary: mr-gpl-helper (GPL-3.0), the program the server starts as a process of its own for a
+radio running Meshtastic. The build clones https://github.com/moqui/mr-gpl-helper into
+helpers/mr-gpl-helper when it is not there (a repository of its own, which this one's git ignores
+and ./moq git-pull pulls; a git worktree clones its main checkout's), builds it in target/gpl-helper against this checkout's crates/moqui-mesh
+(debug for Debug, else release), puts its Cargo.lock back as its repository has it, and links the
+binary to target/<package>/mr-gpl-helper. Nothing of it is linked into moqui, and archive, the
+container images and the desktop app leave it out. When it cannot be cloned or built, the build
+warns and goes on. --no-gpl-helper (or MOQ_GPL_HELPER=0) skips it, touching no GPL code;
+--gpl-helper (or MOQ_GPL_HELPER=1) builds it for any package, a failure stopping the build.
+
 A build for distribution also strips psql from the bundled Postgres first; see README.md
 (scripts/pg-payload.sh strip, then check).
 
@@ -708,6 +900,9 @@ from the cache ./moq opensearch-download and ./moq chromium-download fill (got w
 Options:
 $PACKAGE_OPTIONS_HELP
 $EMBED_OPTIONS_HELP
+      --no-gpl-helper  Do not clone or build the GPL helper (MOQ_GPL_HELPER=0)
+      --gpl-helper     Build the GPL helper whatever the package, a failure stopping the build
+                       (MOQ_GPL_HELPER=1)
       --               End of moq options; the rest goes to cargo
 EOF
 }

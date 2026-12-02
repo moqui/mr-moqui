@@ -1,4 +1,7 @@
 /target
+# Helper programs in repositories of their own, cloned and built by ./moq build: helpers/mr-gpl-helper (GPL-3.0, started
+# as a process, never linked or packaged; docs/Build-Test.md, The GPL helper)
+/helpers/
 # Cargo's output of a crate built on its own (crates/moqui-mobile and crates/moqui-desktop are outside the workspace,
 # so cargo there writes crates/<crate>/target), and any other build output directory; the tracked-files test in
 # crates/moqui-devkit (tracked_files_tests.rs) refuses them if one is ever added anyway

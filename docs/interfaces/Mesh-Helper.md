@@ -15,10 +15,16 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 ## The boundary
 
 - **mr-moqui never links GPL code.** The helper is a separate process, in a repository of its own under GPL-3.0
-  (github.com/moqui/mr-gpl-helper), that the operator installs (`cargo install`, or a release binary). It is not
-  bundled in mr-moqui's packages, as `signal-cli` is not.
+  (github.com/moqui/mr-gpl-helper). In a checkout, `./moq build` clones it into `helpers/mr-gpl-helper` and builds it
+  beside `moqui` ([Build-Test](../Build-Test.md#the-gpl-helper)). On a server from a package the operator installs it
+  (`cargo install`, or the binary copied beside `moqui`). It is not bundled in mr-moqui's packages, as `signal-cli` is
+  not.
 - **The helper links mr-moqui's protocol module**, a CC0 crate, by git: moqui-mesh with default features off and
-  `helper-proto` on, which brings only serde and serde_json (and moqui-mesh's own small dependencies).
+  `helper-proto` on, which brings only serde and serde_json (and moqui-mesh's own small dependencies). The helper's
+  `Cargo.toml` pins it to a mr-moqui revision; `./moq build` patches it to the checkout's own `crates/moqui-mesh`, so
+  both sides of a build speak the same protocol.
+- **The server finds the helper** by `chat/mesh@helper-command`: by default `mr-gpl-helper` beside its own executable
+  first, then on the `PATH`; any other value is used as it is.
 - **mr-moqui starts the helper** (CM11b) when a radio names it, with the radio's device on the helper's command line, and
   talks to it over the helper's standard input (commands) and standard output (answers and events). The helper's
   standard error is its log, which mr-moqui keeps as the radio's log lines. The helper exits when its standard input

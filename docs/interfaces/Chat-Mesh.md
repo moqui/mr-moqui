@@ -433,13 +433,16 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
 
 - **Through a helper.** Meshtastic's client API is GPL-3.0 protobufs, so mr-moqui links none of it: a radio running
   Meshtastic is driven by `mr-gpl-helper meshtastic`, a separate program under the GPL-3.0
-  (github.com/moqui/mr-gpl-helper) that the operator installs (`cargo install --git
-  https://github.com/moqui/mr-gpl-helper`; it is not bundled, as `signal-cli` is not). mr-moqui starts it as a process,
+  (github.com/moqui/mr-gpl-helper). `./moq build` builds it beside `moqui`
+  ([Build-Test](../Build-Test.md#the-gpl-helper)); a server from a package or an archive, which never carries it, gets it
+  from the operator (`cargo install --git https://github.com/moqui/mr-gpl-helper`, or the binary copied beside
+  `moqui`), as `signal-cli` is not bundled either. mr-moqui starts it as a process,
   with the radio's link on its command line (`--serial <path>`, a path that reads as an option refused, or `--tcp
   <address:port>`, port 4403 when the row has
   none; the TCP host resolved and checked local as a MeshCore radio's is at each start, and the helper given the
   address checked), and speaks the helper protocol to it ([Mesh-Helper](Mesh-Helper.md)). The program is
-  `chat/mesh@helper-command` (`mr-gpl-helper` on the `PATH` by default, or its path: a program alone, no arguments;
+  `chat/mesh@helper-command`: by default `mr-gpl-helper` beside the server's own executable, else on the `PATH`; any
+  other value is used as it is, a name on the `PATH` or a path (a program alone, no arguments;
   [Run-Deploy](../Run-Deploy.md#settings-and-the-environment)). It gets the server's `PATH`, `HOME`, `LANG`, `LC_*` and
   `RUST_LOG` only, none of the rest of its environment.
 - **A radio is a bridge** of type `CbtMeshtastic` (adapter `meshtastic`; "Meshtastic" names only what the radio runs,

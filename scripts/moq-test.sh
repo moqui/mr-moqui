@@ -10,7 +10,10 @@ set -o pipefail
 # Every command below belongs to the throwaway fixture. A caller's runtime can contain directory symlinks into a
 # live workspace, and its worker override changes the defaults these checks exercise. Explicit env overrides on
 # individual checks still work; unsetting these here affects only this self-test process and its children.
-unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED
+unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED MOQ_GPL_HELPER_URL
+# A build here never clones the GPL helper from GitHub: the checks that build it set MOQ_GPL_HELPER= (the default rule)
+# and give it a local repository or a dry run.
+export MOQ_GPL_HELPER=0
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # The physical path: moq resolves its root with cd -P, so its output names /private/var/... on macOS, where TMPDIR is
@@ -138,11 +141,34 @@ echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 [ -z "${CARGO_STUB_FAIL:-}" ] || exit 1
 [ "$1" != clean ] || exit 0
 p=debug
+t=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
+if [ "${t##*/}" = gpl-helper ]; then
+    # the GPL helper's build, in its clone: the moqui-mesh patch rewrites its lock, and the binary lands in target/gpl-helper
+    echo patched >>Cargo.lock
+    [ -z "${CARGO_STUB_HELPER_FAIL:-}" ] || exit 1
+    # an interrupted build: the signal (INT or TERM) to the subshell that started cargo and to cargo, as a Ctrl-C to
+    # them both would be
+    if [ -n "${CARGO_STUB_HELPER_KILL:-}" ]; then
+        if [ "$CARGO_STUB_HELPER_KILL" = group ]; then
+            # Ctrl-C: SIGINT to the whole process group, moq among them
+            kill -INT 0
+        else
+            kill -"$CARGO_STUB_HELPER_KILL" "$PPID"
+            kill -"$CARGO_STUB_HELPER_KILL" $$
+        fi
+        sleep 1
+        exit 1
+    fi
+    mkdir -p "$t/$p"
+    printf '#!/bin/sh\necho helper\n' >"$t/$p/mr-gpl-helper"
+    chmod +x "$t/$p/mr-gpl-helper"
+    exit 0
+fi
 mkdir -p "$(dirname "$0")/../target/$p"
 cp "$(dirname "$0")/../target/release/moqui.keep" "$(dirname "$0")/../target/$p/moqui"
 EOF
@@ -297,6 +323,34 @@ check "build --enterprise" 0 'cargo build --profile enterprise --no-default-feat
     dry "$M" build --enterprise
 check "build two packages" 1 'ask for two packages' -- dry "$M" build --release --enterprise
 check "build passes cargo args" 0 'moqui --features x$' -- dry "$M" build --debug -- --features x
+# The GPL helper (docs/Build-Test.md, The GPL helper): a package with the mesh clones it when it is not there, builds it
+# against this checkout's moqui-mesh, puts its lock back and links it beside moqui; Lite and --no-gpl-helper do not.
+gplh() {
+    env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$@"
+}
+check "build clones the GPL helper" 0 "env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= clone --quiet https://github.com/moqui/mr-gpl-helper $R/helpers/mr-gpl-helper" -- \
+    gplh "$M" build
+check "build builds the GPL helper against this moqui-mesh" 0 \
+    "cargo build --profile release --target-dir [^ ]*gpl-helper --config .*patch.*https://github.com/moqui/mr-moqui.*moqui-mesh.path=.*$R/crates/moqui-mesh" -- \
+    gplh "$M" build
+check "build puts the GPL helper's lock back" 0 "git -C $R/helpers/mr-gpl-helper checkout -- Cargo.lock" -- \
+    gplh "$M" build
+check "build links the GPL helper beside moqui" 0 "ln -f $R/target/gpl-helper/release/mr-gpl-helper(\.exe)? $R/target/release/mr-gpl-helper" -- \
+    gplh "$M" build
+check "build --debug builds a debug GPL helper" 0 "ln -f $R/target/gpl-helper/debug/mr-gpl-helper(\.exe)? $R/target/debug/mr-gpl-helper" -- \
+    gplh "$M" build --debug
+check "build --enterprise puts a release GPL helper beside it" 0 \
+    "ln -f $R/target/gpl-helper/release/mr-gpl-helper(\.exe)? $R/target/enterprise/mr-gpl-helper" -- gplh "$M" build --enterprise
+lacks "build --lite has no GPL helper" 'gpl-helper' -- gplh "$M" build --lite
+lacks "build --no-gpl-helper skips it" 'gpl-helper' -- gplh "$M" build --no-gpl-helper
+lacks "MOQ_GPL_HELPER=0 skips it" 'gpl-helper' -- env MOQ_GPL_HELPER=0 MOQ_DRY_RUN=1 "$M" build
+check "build --lite --gpl-helper builds it" 0 "ln -f $R/target/gpl-helper/release/mr-gpl-helper(\.exe)? $R/target/lite/mr-gpl-helper" -- \
+    gplh "$M" build --lite --gpl-helper
+check "MOQ_GPL_HELPER takes 0 or 1" 1 'MOQ_GPL_HELPER is 0' -- env MOQ_GPL_HELPER=yes MOQ_DRY_RUN=1 "$M" build
+check "an offline build does not clone the GPL helper" 0 'An offline build: the GPL helper' -- \
+    gplh env CARGO_NET_OFFLINE=true "$M" build
+lacks "an offline build shows no clone" 'git clone' -- gplh env CARGO_NET_OFFLINE=true "$M" build
+check "help build tells of --no-gpl-helper" 0 'no-gpl-helper' -- "$M" help build
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -1258,6 +1312,85 @@ EOF
 
     check "git in each repo" 0 '== runtime/components/addon/comp-a \(master\)' -- "$M" git rev-parse --abbrev-ref HEAD
     check "git failure exit" 1 'git failed in:' -- "$M" git rev-parse --verify nope
+
+    # The GPL helper's clone, helpers/mr-gpl-helper: a repository of its own that the git tasks include, and that a
+    # build builds (the cargo stub) with its tracked lock put back.
+    mkdir -p "$FIX/src/mr-gpl-helper"
+    printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
+    printf '# tracked lock\n' >"$FIX/src/mr-gpl-helper/Cargo.lock"
+    (cd "$FIX/src/mr-gpl-helper" && git init -q && git add . && git commit -qm init) || exit 1
+    git clone -q --bare "$FIX/src/mr-gpl-helper" "$FIX/repos/mr-gpl-helper.git"
+    git clone -q "$FIX/repos/mr-gpl-helper.git" "$R/helpers/mr-gpl-helper"
+    check "git includes the helper repos" 0 '== helpers/mr-gpl-helper \(master\)' -- "$M" git rev-parse HEAD
+    check "git-status includes the helper repos" 0 '== helpers/mr-gpl-helper  master' -- "$M" git-status
+    check "build builds the GPL helper beside moqui" 0 'The GPL helper is at target/debug/mr-gpl-helper' -- \
+        env MOQ_GPL_HELPER= "$M" build --debug
+    check "the GPL helper is beside moqui" 0 '' -- test -x "$R/target/debug/mr-gpl-helper"
+    check "cargo built the GPL helper against this moqui-mesh" 0 \
+        "cargo: build --profile dev --target-dir [^ ]*gpl-helper --config patch.\"https://github.com/moqui/mr-moqui\".moqui-mesh.path=\"$R/crates/moqui-mesh\"" -- \
+        cat "$R/cargo.log"
+    check "the GPL helper's lock is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    rm -f "$R/target/debug/mr-gpl-helper"
+    check "a GPL helper that does not build is a warning" 0 'cargo build of the GPL helper .* failed' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_FAIL=1 "$M" build --debug
+    check "moqui is built when the GPL helper is not" 0 '' -- test -x "$R/target/debug/moqui"
+    check "the failed GPL helper's lock is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    check "a GPL helper asked for that does not build stops the build" 1 'cargo build of the GPL helper .* failed' -- \
+        env CARGO_STUB_HELPER_FAIL=1 "$M" build --debug --gpl-helper
+    printf 'helper update\n' >>"$FIX/src/mr-gpl-helper/Cargo.toml"
+    (cd "$FIX/src/mr-gpl-helper" && git commit -qam "helper update" && git push -q "$FIX/repos/mr-gpl-helper.git" master)
+    # an interrupted helper build stops ./moq build (it is not a warning), with the lock put back by the EXIT trap
+    check "a SIGINT to the GPL helper's build stops the build" 130 'was interrupted' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=INT "$M" build --debug
+    check "the GPL helper's lock is put back after a SIGINT" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    check "a SIGTERM to the GPL helper's build stops the build" 143 'was interrupted' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=TERM "$M" build --debug
+    check "the GPL helper's lock is put back after a SIGTERM" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    if have setsid && setsid -w true 2>/dev/null; then
+        check "a Ctrl-C during the GPL helper's build stops ./moq build" 130 '' -- \
+            setsid -w env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=group "$M" build --debug
+        check "the GPL helper's lock is put back after a Ctrl-C" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    else
+        skipped="$skipped gpl-helper-ctrl-c"
+    fi
+    # a lock with changes of its own is never "put back": it is left as the build writes it
+    printf '# my change\n' >>"$R/helpers/mr-gpl-helper/Cargo.lock"
+    check "a GPL helper lock with changes of its own is left alone" 0 'Cargo.lock has changes of its own' -- \
+        env MOQ_GPL_HELPER= "$M" build --debug
+    check "the changed lock keeps its change and the build's" 0 'my change' -- cat "$R/helpers/mr-gpl-helper/Cargo.lock"
+    check "the changed lock is not checked out" 0 'patched' -- cat "$R/helpers/mr-gpl-helper/Cargo.lock"
+    git -C "$R/helpers/mr-gpl-helper" checkout -q -- Cargo.lock
+    printf 'helper update\n' >>"$FIX/src/mr-gpl-helper/Cargo.toml"
+    (cd "$FIX/src/mr-gpl-helper" && git commit -qam "helper update" && git push -q "$FIX/repos/mr-gpl-helper.git" master)
+    check "git-pull pulls the helper repos" 1 'helper update' -- "$M" git-pull
+    # a git worktree of this checkout clones the main checkout's helper, then points its origin at GitHub
+    (cd "$R" && git worktree add -q "$FIX/wt" 2>/dev/null) || bad "git worktree add"
+    cp -R "$R/scripts" "$FIX/wt/"
+    check "a worktree clones the main checkout's GPL helper, its master" 0 \
+        "git -c credential.helper= clone --quiet --branch master $R/helpers/mr-gpl-helper $FIX/wt/helpers/mr-gpl-helper" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    check "then sets its origin to GitHub" 0 \
+        "git -C $FIX/wt/helpers/mr-gpl-helper remote set-url origin https://github.com/moqui/mr-gpl-helper" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    check "and fetches from it" 0 "git -c credential.helper= -C $FIX/wt/helpers/mr-gpl-helper fetch --quiet --prune origin" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    # For real, the "GitHub" URL the local bare repository (MOQ_GPL_HELPER_URL): the main checkout's clone on a branch
+    # of its own that the remote does not have, which the worktree's clone neither checks out nor keeps as origin/*.
+    git -C "$R/helpers/mr-gpl-helper" checkout -q -b local-only
+    cp -R "$R/runtime" "$R/crates" "$R/.cargo" "$FIX/wt/"
+    check "a worktree build clones the main checkout's GPL helper" 0 'The GPL helper is at target/debug/mr-gpl-helper' -- \
+        env MOQ_GPL_HELPER= MOQ_GPL_HELPER_URL="file://$FIX/repos/mr-gpl-helper.git" "$FIX/wt/moq" build --debug
+    check "the worktree's helper clone has origin at the helper's URL" 0 "^file://$FIX/repos/mr-gpl-helper.git\$" -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" remote get-url origin
+    check "the worktree's helper clone is on master" 0 '^master$' -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" rev-parse --abbrev-ref HEAD
+    lacks "the worktree's helper clone keeps none of the main checkout's own branches" 'local-only' -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" branch -a
+    check "its origin/master is the helper repository's" 0 "^$(git -C "$FIX/repos/mr-gpl-helper.git" rev-parse master)\$" -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" rev-parse origin/master
+    git -C "$R/helpers/mr-gpl-helper" checkout -q master
+    (cd "$R" && git worktree remove --force "$FIX/wt")
+    rm -rf "$R/helpers"
     echo change >>"$R/runtime/components/addon/comp-a/component.xml"
     check "git-status shows change" 0 ' M component.xml' -- "$M" git-status
     lacks "git-status -s hides clean repos" 'comp-b' -- "$M" git-status -s
@@ -1407,6 +1540,9 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/components/base/fw-z/script/__pycache__/x.pyc"
     : >"$R/runtime/components/base/fw-z/src/target/Keep.rs"
     : >"$R/runtime/components/base/fw-z/screen/Edit.xml~"
+    # the GPL helper is never packaged: not the one ./moq build puts beside moqui, nor a copy put in the runtime
+    printf '#!/bin/sh\n' >"$R/target/release/mr-gpl-helper"
+    printf '#!/bin/sh\n' >"$R/runtime/mr-gpl-helper"
     check "archive default name" 0 "Created $O/mr-moqui-[0-9]{8}\.zip .*expands to mr-moqui-[0-9]{8}/" -- \
         sh -c "cd '$O' && '$M' archive"
     # the name moq gave it, so a run across midnight checks the day moq saw
@@ -1434,7 +1570,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
             cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
-            fw-z/target/ __pycache__ 'Edit\.xml~'; do
+            fw-z/target/ __pycache__ 'Edit\.xml~' mr-gpl-helper; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
         rm -rf "$O/x"
