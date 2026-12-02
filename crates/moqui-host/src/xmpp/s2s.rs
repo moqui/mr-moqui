@@ -21,8 +21,10 @@
 //!   Peers' certificates are checked against the public roots and `xmpp-server@s2s-ca-file`'s.
 //! - **Where streams go.** A remote domain's servers by SRV ([`HostResolver`], hickory with the system's
 //!   configuration), connected only at public addresses ([`GuardedConnector`]) unless `xmpp-server@s2s-allow-internal`.
-//! - **What comes in** goes to [`HostRouter`]: the answer to an iq this node asked ([`HostLink::request`]), and the
-//!   server's own iqs (ping, disco). Stanzas to the users, rooms and numbers of this server are J2c's and J2e's.
+//! - **What comes in** goes to [`HostRouter`]: the answer to an iq this node asked ([`HostLink::request`]), the
+//!   server's own iqs (ping, disco), and a message or presence to a user, which `XmppServices.receive#RemoteStanza`
+//!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered.
+//! - **What goes out** of a conversation with a remote JID: the bridge `XMPP_FEDERATION`'s adapter, [`XmppAdapter`].
 //! - **The link.** [`HostLink`] is installed as `moqui_core::comms::XmppLink` while the node federates, so the chat
 //!   bridge adapters and the SIP engine send stanzas through it.
 
@@ -34,17 +36,22 @@ use std::time::Duration;
 
 use moqui_core::comms::XmppLink;
 use moqui_core::context::conf_env::switch_on;
+use moqui_core::service::chat_bridge::{
+    BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest, Encryption,
+};
 use moqui_lib::sync::lock;
+use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::cert::Tls;
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
 use moqui_xmpp::session::xml::{attr, stanza_error, E};
-use moqui_xmpp::{jids, ns, Router};
+use moqui_xmpp::{jids, ns, Router, Server};
 use rustls::client::ResolvesClientCert;
 use rustls::pki_types::CertificateDer;
 use rustls::sign::CertifiedKey;
 use rustls::{RootCertStore, SignatureScheme};
+use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -204,6 +211,7 @@ impl S2sBind {
 /// loop runs.
 pub(crate) struct Federation {
     pub(crate) s2s: Arc<S2s>,
+    router: Arc<HostRouter>,
     link: Arc<dyn XmppLink>,
     address: Mutex<Option<SocketAddr>>,
 }
@@ -229,7 +237,7 @@ impl Federation {
             domain: primary,
         });
         let tls = Tls::new(store, Some(client), roots);
-        let router = Arc::new(HostRouter::default());
+        let router = Arc::new(HostRouter::new(primary_domain(&domains), runtime.clone()));
         let connector: Arc<dyn Connector> = Arc::new(GuardedConnector {
             allow_internal: bind.allow_internal,
         });
@@ -255,8 +263,33 @@ impl Federation {
         moqui_core::comms::install_xmpp_link(Arc::clone(&link));
         Ok(Federation {
             s2s,
+            router,
             link,
             address: Mutex::new(None),
+        })
+    }
+
+    /// What a user's stanzas go to: the node's server, whose sessions take them, and its backend, whose
+    /// `receive#RemoteStanza` decides.
+    pub(crate) fn attach(&self, server: &Arc<Server>, backend: Arc<dyn Backend>) {
+        let _ = self.router.server.set(Arc::downgrade(server));
+        let _ = self.router.backend.set(Arc::clone(&backend));
+        // the federation bridge now, before a first conversation needs it
+        self.router.runtime.spawn(async move {
+            let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            if let Err(err) = backend
+                .call(Caller::Internal, client, services::FEDERATION_BRIDGE, json!({}))
+                .await
+            {
+                tracing::warn!("XMPP s2s: the federation bridge was not made: {err}");
+            }
+        });
+    }
+
+    /// The adapter of the federation bridge, sending through these streams.
+    pub(crate) fn adapter(&self) -> Arc<dyn ChatBridgeAdapter> {
+        Arc::new(XmppAdapter {
+            s2s: Arc::downgrade(&self.s2s),
         })
     }
 
@@ -421,14 +454,37 @@ impl Resolver for HostResolver {
 /// An iq this node asked another server, by whom it was sent to and its id: where its answer goes.
 type Pending = HashMap<(String, String), mpsc::Sender<String>>;
 
+fn primary_domain(domains: &[String]) -> String {
+    domains
+        .first()
+        .map(|domain| domain.trim().to_lowercase())
+        .unwrap_or_default()
+}
+
 /// Where stanzas from other servers go (in the client namespace, from an authenticated domain to one of ours).
-#[derive(Default)]
 pub(crate) struct HostRouter {
+    /// The users' domain.
+    domain: String,
+    runtime: tokio::runtime::Handle,
     s2s: OnceLock<Weak<S2s>>,
+    server: OnceLock<Weak<Server>>,
+    backend: OnceLock<Arc<dyn Backend>>,
     pending: Mutex<Pending>,
 }
 
 impl HostRouter {
+    /// A router for the users of `domain`, its service calls spawned on `runtime`.
+    fn new(domain: String, runtime: tokio::runtime::Handle) -> HostRouter {
+        HostRouter {
+            domain,
+            runtime,
+            s2s: OnceLock::new(),
+            server: OnceLock::new(),
+            backend: OnceLock::new(),
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
     fn attach(&self, s2s: &Arc<S2s>) {
         let _ = self.s2s.set(Arc::downgrade(s2s));
     }
@@ -490,14 +546,173 @@ impl Router for HostRouter {
             if to_server {
                 return self.server_iq(&stanza);
             }
-            // the users', rooms' and numbers' iqs are J2c's and J2e's (plans/JMP-Chat.md §4.2)
+            // an iq to a user's client (a disco, Jingle) is not passed on yet
             return self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
         }
-        tracing::debug!(
-            "XMPP s2s: a {} from {domain} to {} is not taken yet (remote users are J2c)",
-            stanza.name(),
-            attr(&stanza, "to")
-        );
+        let user = to.filter(|to| to.domain == self.domain && to.node.is_some());
+        let (Some(user), "message" | "presence") = (user, stanza.name()) else {
+            // the rooms' are J2d's (plans/JMP-Chat.md §4.2)
+            tracing::debug!(
+                "XMPP s2s: a {} from {domain} to {} is not taken",
+                stanza.name(),
+                attr(&stanza, "to")
+            );
+            return;
+        };
+        self.to_user(domain, user, stanza);
+    }
+}
+
+impl HostRouter {
+    /// A message or presence from `domain` to the local `user`: `receive#RemoteStanza` decides (on a request worker),
+    /// then it goes to the user's sessions, or an answer goes back.
+    fn to_user(&self, domain: &str, user: jids::Address, stanza: Element) {
+        let (Some(backend), Some(node)) = (self.backend.get().cloned(), user.node.clone()) else {
+            return;
+        };
+        let receipt = stanza
+            .get_child("received", ns::RECEIPTS)
+            .map(|received| attr(received, "id"))
+            .unwrap_or_default();
+        let body = stanza
+            .get_child("body", ns::CLIENT)
+            .map(Element::text)
+            .unwrap_or_default();
+        let parameters = json!({
+            "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "username": jids::unescape_node(&node),
+            "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body,
+            "receivedId": receipt,
+        });
+        let server = self.server.get().cloned();
+        let s2s = self.s2s.get().cloned();
+        self.runtime.spawn(async move {
+            let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            let answer = match backend
+                .call(Caller::Internal, client, services::RECEIVE_REMOTE, parameters)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(err) => {
+                    tracing::debug!("XMPP s2s: a stanza from {} was not taken: {err}", attr(&stanza, "from"));
+                    return;
+                }
+            };
+            let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            match text("outcome").as_str() {
+                "route" => {
+                    let Some(server) = server.and_then(|server| server.upgrade()) else {
+                        return;
+                    };
+                    for entry in server.registry.sessions_of(&text("userId")) {
+                        server
+                            .registry
+                            .send(&entry, moqui_xmpp::registry::Inbound::Stanza(stanza.clone()));
+                    }
+                }
+                "reply" => {
+                    let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) else {
+                        return;
+                    };
+                    if let Err(err) = s2s.send(presence_reply(&stanza, &text("reply"), &text("show"))) {
+                        tracing::debug!("XMPP s2s: a presence answer did not go: {err}");
+                    }
+                }
+                outcome => tracing::debug!(
+                    "XMPP s2s: a {} from {} {outcome}: {}",
+                    stanza.name(),
+                    attr(&stanza, "from"),
+                    text("reasonCode")
+                ),
+            }
+        });
+    }
+}
+
+/// The presence `receive#RemoteStanza` answers a presence with: `subscribed` from the user's bare JID, or the user's
+/// availability (`available` with `show`, or `unavailable`) from their JID's `moqui` resource.
+fn presence_reply(presence: &Element, reply: &str, show: &str) -> Element {
+    let user = jids::parse(&attr(presence, "to"))
+        .map(|to| to.bare())
+        .unwrap_or_default();
+    let to = jids::parse(&attr(presence, "from"))
+        .map(|from| from.bare())
+        .unwrap_or_default();
+    let mut answer = E::new("presence", ns::CLIENT).a("to", to);
+    match reply {
+        "subscribed" => answer = answer.a("type", "subscribed").a("from", user),
+        "unavailable" => answer = answer.a("type", "unavailable").a("from", format!("{user}/moqui")),
+        _ => {
+            answer = answer.a("from", format!("{user}/moqui"));
+            if matches!(show, "away" | "dnd" | "xa") {
+                answer = answer.c(moqui_xmpp::session::xml::text_el("show", ns::CLIENT, show));
+            }
+        }
+    }
+    answer.build()
+}
+
+/// The adapter of `XMPP_FEDERATION`: a message of a conversation with a remote JID goes to it from the user's bare JID
+/// (the mapping's `externalRoomId`, `local/remote`), asking for a receipt (XEP-0184), whose answer marks the delivery.
+/// Edits, deletes, reactions and files are not carried yet (J2d).
+struct XmppAdapter {
+    s2s: Weak<S2s>,
+}
+
+impl ChatBridgeAdapter for XmppAdapter {
+    fn name(&self) -> &str {
+        "xmpp"
+    }
+
+    fn capabilities(&self, _bridge: &BridgeInfo) -> Capabilities {
+        Capabilities {
+            idempotent: false,
+            encryption: Encryption::Transport,
+            ..Capabilities::default()
+        }
+    }
+
+    fn deliver(&self, _bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
+        if request.kind != DeliveryKind::Message {
+            return DeliveryOutcome::Failed {
+                reason_code: "bridgeUnsupported".to_string(),
+                error: "XMPP federation carries messages only".to_string(),
+            };
+        }
+        let Some((local, remote)) = request.external_room_id.split_once('/') else {
+            return DeliveryOutcome::Failed {
+                reason_code: "badMapping".to_string(),
+                error: format!("{} is not local/remote", request.external_room_id),
+            };
+        };
+        let text = request.text.as_deref().unwrap_or("").trim();
+        if text.is_empty() {
+            return DeliveryOutcome::Failed {
+                reason_code: "bridgeUnsupported".to_string(),
+                error: "XMPP federation carries no files yet".to_string(),
+            };
+        }
+        let Some(s2s) = self.s2s.upgrade() else {
+            return DeliveryOutcome::Retry {
+                error: "XMPP federation is off".to_string(),
+                not_connected: true,
+            };
+        };
+        let id = format!("moqui-{}", request.chat_bridge_delivery_id);
+        let message = E::new("message", ns::CLIENT)
+            .a("type", "chat")
+            .a("id", id.clone())
+            .a("from", local)
+            .a("to", remote)
+            .c(moqui_xmpp::session::xml::text_el("body", ns::CLIENT, text))
+            .c(E::new("request", ns::RECEIPTS))
+            .build();
+        match s2s.send(message) {
+            Ok(()) => DeliveryOutcome::Accepted { remote_event_id: id },
+            Err(err) => DeliveryOutcome::Retry {
+                error: err,
+                not_connected: false,
+            },
+        }
     }
 }
 

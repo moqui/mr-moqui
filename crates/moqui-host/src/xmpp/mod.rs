@@ -441,7 +441,7 @@ impl XmppNode {
     ///
     /// Returns why when the notification bus refuses its subscription or its runtime does not start.
     pub(crate) fn new(factory: &Arc<ExecutionContextFactory>, bind: &XmppBind, live: &XmppLive) -> Result<Self, Error> {
-        let config = config_of(bind, live);
+        let mut config = config_of(bind, live);
         if config.decoy_key.is_empty() {
             tracing::warn!(
                 "XMPP: xmpp-server@scram-decoy-key is not set; unknown users' SCRAM salts change with each start"
@@ -474,7 +474,18 @@ impl XmppNode {
         let outbound = federation
             .as_ref()
             .map(|federation| Box::new(Arc::clone(&federation.s2s)) as Box<dyn moqui_xmpp::Outbound>);
+        config.federation = federation.is_some();
         let server = new_server(factory, config, outbound);
+        if let Some(federation) = &federation {
+            // remote users' stanzas to the server's sessions and services, and the federation bridge's sends
+            federation.attach(
+                &server,
+                Arc::new(HostBackend {
+                    factory: Arc::downgrade(factory),
+                }),
+            );
+            moqui_core::service::chat_bridge::register_adapter(factory, federation.adapter());
+        }
         let pushed = Arc::downgrade(&server);
         let subscription = moqui_core::notify::subscribe(
             NOTIFICATION_MESSAGE,
@@ -627,7 +638,8 @@ impl XmppNode {
 
     /// Take new settings in place: the sessions that start after this read them ([`Server::apply`]).
     pub(crate) fn apply(&self, live: &XmppLive) {
-        let config = config_of(&self.bind, live);
+        let mut config = config_of(&self.bind, live);
+        config.federation = self.federation.is_some();
         resolved(&config);
         self.server.apply(config);
     }

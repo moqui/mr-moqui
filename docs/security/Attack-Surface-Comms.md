@@ -618,9 +618,16 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   ones closed; a remote's servers come from its SRV records (or `s2s-hosts`), which another domain's owner writes, so
   the connection goes only to public addresses (`moqui_lib::net::public_addresses`, resolved once and connected to
   as checked) unless `s2s-allow-internal`, which still refuses link-local and cloud metadata addresses. What comes in is
-  routed by the host: so far only the server's ping and disco#info are answered and a pending request's answer taken;
-  any other iq is refused `service-unavailable`, and messages and presence to local users are dropped (remote users in
-  chat are J2c, plans/JMP-Chat.md). Stanzas are not logged; a refusal is logged at debug with the domain.
+  routed by the host: the server's ping and disco#info are answered and a pending request's answer taken; any other iq
+  is refused `service-unavailable`. A message or presence to a local user goes to `XmppServices.receive#RemoteStanza`
+  (internal, `allow-remote="false"`, as authorization-off work): its `from` must be of the stream's authenticated
+  domain; refused for a domain an administrator blocked, a JID or domain the user blocked, and a sender the user's
+  `CHAT_XMPP_REMOTE` does not take (contacts by default: a roster JID or an existing conversation), and dropped without
+  an answer, so a stranger cannot tell a user exists. A taken message is stored through `ingest#Event` as the federation
+  bridge's own inbound (it sets the bridge's transport mark only around that one call); its sender is a
+  `ChatExternalUser`, never a local identity. Presence reaches a user only from a contact they subscribed to, and a
+  probe is answered only for a contact subscribed to them. Stanzas are not logged; a refusal is logged at debug with
+  the domain and reason.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random

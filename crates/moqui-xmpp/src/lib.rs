@@ -82,6 +82,9 @@ pub struct Config {
     /// (`xmpp-server@routed-burst`) (SEC-COM-19).
     pub routed_rate: f64,
     pub routed_burst: f64,
+    /// Federation is on (an [`Outbound`] that sends): a JID of another server is a [`session`] target, not refused
+    /// `remote-server-not-found` (plans/JMP-Chat.md §4.2, J2c).
+    pub federation: bool,
 }
 
 impl Config {
@@ -101,6 +104,7 @@ impl Config {
             decoy_key: Vec::new(),
             routed_rate: registry::ROUTED_RATE,
             routed_burst: registry::ROUTED_BURST,
+            federation: false,
             domain,
         }
     }

@@ -96,7 +96,8 @@ fn a_setting_that_is_not_what_it_should_be_is_named() {
 /// id; another server's answer with the same id does not.
 #[test]
 fn an_answer_goes_to_the_request_that_asked() {
-    let router = HostRouter::default();
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let router = HostRouter::new("chat.example".to_string(), runtime.handle().clone());
     let (answer, answered) = mpsc::channel();
     router
         .pending

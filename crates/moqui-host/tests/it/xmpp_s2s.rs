@@ -18,7 +18,9 @@
 //! The remote's stream to the host is authenticated by SASL EXTERNAL, its certificate checked against the CA of
 //! `xmpp-server@s2s-ca-file`; the host's stream to the remote by dialback, since the host's certificate is self-signed,
 //! the remote asking the host back through its s2s port. The host answers the remote's ping, and a request through
-//! `moqui_core::comms::XmppLink` gets the remote's answer.
+//! `moqui_core::comms::XmppLink` gets the remote's answer. Then remote users in chat (J2c): a contact's message lands in
+//! Ann's conversation with it, her answer from the web goes out through the federation bridge asking for a receipt,
+//! and the remote's receipt marks her delivery; a stranger's message is not taken.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp"))]
 
@@ -29,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use moqui_lib::object::Value;
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::cert::{OneCert, Tls};
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
@@ -43,6 +46,11 @@ use tokio::sync::mpsc;
 
 /// How long a stanza may take to come back.
 const WAIT: Duration = Duration::from_secs(10);
+
+/// Ann, a user of the host.
+const DATA: &str = r#"<entity-facade-xml type="seed">
+    <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
+</entity-facade-xml>"#;
 
 fn testdata(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -151,7 +159,7 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
     let hosts = format!("b.example={remote_address}");
     let gate = crate::common::start_with_conf_files(
         "xmpp-s2s",
-        None,
+        Some(DATA),
         // no client port: federation alone
         r#"<xmpp-server port="" tls-port=""/>"#,
         &[
@@ -252,6 +260,116 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         .unwrap();
     let refused = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("u1")));
     assert_eq!(refused.attr("type"), Some("error"), "{refused:?}");
+
+    // a stranger's message is not taken: Ann takes messages from contacts (CHAT_XMPP_REMOTE's default)
+    let factory = Arc::clone(gate.server.factory());
+    remote
+        .send(stanza(
+            "<message xmlns='jabber:client' type='chat' id='s1' from='stranger@b.example' to='xmpp.ann@moqui.local'><body>Hi</body></message>",
+        ))
+        .unwrap();
+    // Ann's contact writes to her: into her conversation with it
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call(
+            "org.moqui.chat.XmppServices.store#RosterItem",
+            &[
+                ("jid", Value::string("friend@b.example")),
+                ("name", Value::string("Friend")),
+            ],
+        )
+    });
+    remote
+        .send(stanza(
+            "<message xmlns='jabber:client' type='chat' id='f1' from='friend@b.example/phone' to='xmpp.ann@moqui.local'><body>Hello Ann</body></message>",
+        ))
+        .unwrap();
+    let room = crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::get(
+            &crate::xmpp::call(
+                "org.moqui.chat.XmppServices.get#RemoteRoom",
+                &[
+                    ("localJid", Value::string("xmpp.ann@moqui.local")),
+                    ("remoteJid", Value::string("friend@b.example")),
+                ],
+            ),
+            "chatRoomId",
+        )
+    });
+    let timeline = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            format!(
+                "{:?}",
+                crate::xmpp::call(
+                    "org.moqui.chat.ChatServices.get#Timeline",
+                    &[("chatRoomId", Value::string(&room))]
+                )
+                .get("eventList")
+            )
+        })
+    };
+    let deadline = Instant::now() + WAIT;
+    while !timeline().contains("Hello Ann") {
+        assert!(
+            Instant::now() < deadline,
+            "the contact's message in Ann's conversation: {}",
+            timeline()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!timeline().contains("Hi\""), "not the stranger's");
+
+    // her answer from the web goes out through the federation bridge, asking for a receipt
+    let sent = crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::get(
+            &crate::xmpp::call(
+                "org.moqui.chat.ChatServices.send#Message",
+                &[
+                    ("chatRoomId", Value::string(&room)),
+                    ("body", Value::string("<p>Hello Friend</p>")),
+                ],
+            ),
+            "eventSeq",
+        )
+    });
+    let answer = runtime.block_on(next(&mut inbox, |stanza| stanza.name() == "message"));
+    assert_eq!(answer.attr("from"), Some("xmpp.ann@moqui.local"));
+    assert_eq!(answer.attr("to"), Some("friend@b.example"));
+    assert_eq!(
+        answer.get_child("body", "jabber:client").map(Element::text).as_deref(),
+        Some("Hello Friend")
+    );
+    assert!(answer.has_child("request", "urn:xmpp:receipts"), "{answer:?}");
+
+    // the remote's receipt marks her delivery
+    let id = answer.attr("id").unwrap_or_default().to_string();
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' id='rc1' from='friend@b.example/phone' to='xmpp.ann@moqui.local'><received xmlns='urn:xmpp:receipts' id='{id}'/></message>"
+        )))
+        .unwrap();
+    let receipt = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            format!(
+                "{:?}",
+                crate::xmpp::call(
+                    "org.moqui.chat.ChatBridgeServices.get#EventDeliveries",
+                    &[
+                        ("chatRoomId", Value::string(&room)),
+                        ("eventSeqList", Value::List(vec![Value::string(&sent)]))
+                    ]
+                )
+            )
+        })
+    };
+    let deadline = Instant::now() + WAIT;
+    while !receipt().contains("delivered") {
+        assert!(
+            Instant::now() < deadline,
+            "the receipt on Ann's delivery: {}",
+            receipt()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     remote.stop();
     drop(gate);

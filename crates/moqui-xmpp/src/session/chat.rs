@@ -153,6 +153,31 @@ impl Session {
                     }
                 }
             }
+            Target::Remote(jid, _) => {
+                // what Moqui keeps goes into the conversation, and out through federation's bridge; the rest (chat
+                // states, markers, Jingle messages) goes to the other server as it is
+                let kept = message.has_child("body", ns::CLIENT)
+                    || message.has_child("replace", ns::CORRECT)
+                    || message.has_child("retract", ns::RETRACT)
+                    || message.has_child("reactions", ns::REACTIONS);
+                if !kept {
+                    return self.send_remote(message);
+                }
+                let found = self
+                    .call(
+                        services::REMOTE_ROOM,
+                        json!({"localJid": self.my_bare(), "remoteJid": jid}),
+                    )
+                    .await;
+                let room = match found {
+                    Ok(found) => backend::text(&found, "chatRoomId"),
+                    Err(err) => return self.refuse(&message, "cancel", "not-allowed", Some(&err.0)),
+                };
+                if room.is_empty() {
+                    return self.refuse(&message, "cancel", "not-allowed", None);
+                }
+                self.message_in(&room, &message, false).await;
+            }
             Target::Unknown => self.refuse(&message, "cancel", "remote-server-not-found", None),
             _ => {}
         }
@@ -445,12 +470,46 @@ impl Session {
                     self.route_to(&user_id, resource.as_deref(), presence).await;
                 }
             },
+            Target::Remote(jid, _) => match kind.as_str() {
+                // a subscription (RFC 6121 §3): the roster follows, and it goes from the bare JID
+                "subscribe" | "subscribed" | "unsubscribe" | "unsubscribed" => {
+                    if let Err(err) = self
+                        .call(services::ROSTER_SUBSCRIPTION, json!({"jid": jid, "type": kind}))
+                        .await
+                    {
+                        return self.refuse(&presence, "cancel", "not-allowed", Some(&err.0));
+                    }
+                    let mut presence = presence;
+                    super::xml::set_attr(&mut presence, "to", jid);
+                    super::xml::set_attr(&mut presence, "from", self.my_bare());
+                    if let Err(err) = self.server.outbound.send(presence) {
+                        tracing::debug!("XMPP: a subscription did not go: {err}");
+                    }
+                    let found = self.call(services::ROSTER, json!({})).await.unwrap_or(Json::Null);
+                    self.remote_subscribers = super::iq::subscribers_of(&found);
+                }
+                "probe" => {}
+                _ => self.send_remote(presence),
+            },
             _ => {}
+        }
+    }
+
+    /// The user's presence to the JIDs of other servers subscribed to it (federation).
+    fn presence_to_remote(&mut self, presence: &Element) {
+        for jid in self.remote_subscribers.clone() {
+            let mut copy = presence.clone();
+            super::xml::set_attr(&mut copy, "to", jid);
+            super::xml::set_attr(&mut copy, "from", self.my_full());
+            if let Err(err) = self.server.outbound.send(copy) {
+                tracing::debug!("XMPP: a presence to a remote contact did not go: {err}");
+            }
         }
     }
 
     async fn own_presence(&mut self, presence: &Element, kind: &str) {
         if kind == "unavailable" {
+            self.presence_to_remote(presence);
             self.available.store(false, Ordering::Relaxed);
             let user_id = self.user_id();
             let others = self
@@ -485,8 +544,13 @@ impl Session {
         let mut own = presence.clone();
         super::xml::set_attr(&mut own, "to", self.my_full());
         self.send(own);
+        if !first {
+            self.presence_to_remote(presence);
+        }
         if first {
             let found = self.call(services::ROSTER, json!({})).await.unwrap_or(Json::Null);
+            self.remote_subscribers = super::iq::subscribers_of(&found);
+            self.presence_to_remote(presence);
             let user_ids: Vec<String> = backend::list(&found, "userIdList")
                 .iter()
                 .filter_map(Json::as_str)
@@ -890,6 +954,16 @@ impl Session {
         event: &Json,
     ) -> Option<(String, String, &'static str)> {
         let sender = backend::text(event, "senderUserId");
+        if let Some(peer) = &meta.peer_jid {
+            // a conversation with a JID on another server: what the user wrote is to it, the rest from it
+            if sender == self.user_id() {
+                return Some((self.my_bare(), peer.clone(), "chat"));
+            }
+            if self.is_blocked(peer).await {
+                return None;
+            }
+            return Some((peer.clone(), self.my_full(), "chat"));
+        }
         if meta.direct {
             let me = self.user_id();
             if sender == me {

@@ -78,6 +78,29 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
 
+    <entity entity-name="XmppRosterItem" package="moqui.xmpp" use="transactional" cache="never">
+        <description>A JID on another server in a user's roster (federation, plans/JMP-Chat.md §4.2, J2c): the local users
+            of the roster are the members of the user's direct rooms, never rows here. subscription (RFC 6121): none, to (the
+            user sees the contact's presence), from (the contact sees the user's) or both. askOut: the user asked to see the
+            contact's presence and has no answer yet; askIn: the contact asked to see the user's. A message from a JID the
+            user has here, or with whom the user has a conversation, passes the user's CHAT_XMPP_REMOTE choice of contacts.</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="jid" type="text-medium" is-pk="true"><description>The bare JID, in lower case</description></field>
+        <field name="name" type="text-medium"/>
+        <field name="subscription" type="text-short"/>
+        <field name="askOut" type="text-indicator"/>
+        <field name="askIn" type="text-indicator"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="XmppRemoteDomain" package="moqui.xmpp" use="configuration" cache="never">
+        <description>A remote XMPP domain an administrator blocked (federation): nothing from it reaches a user, and no
+            conversation with it starts here. blockedDate empty: listed, not blocked.</description>
+        <field name="remoteDomain" type="text-medium" is-pk="true"><description>In lower case</description></field>
+        <field name="blockedDate" type="date-time"/>
+        <field name="note" type="text-medium"/>
+    </entity>
+
     <entity entity-name="XmppPushRegistration" package="moqui.xmpp" use="transactional" cache="never">
         <description>A client's push registration (XEP-0357): its app server (pushJid) and node, and the options of its
             enable form (with the app server's secret), encrypted. A notification says only that something waits: no

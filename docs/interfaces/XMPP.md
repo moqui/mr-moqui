@@ -2,8 +2,9 @@
 
 The people of a Moqui server can use an XMPP app with their chat: Conversations and Monal on phones, Dino and Gajim on
 desktops, a web client over WebSocket. Moqui is the XMPP server for its own users (C3a), and federates with other
-servers while `xmpp-server@s2s-enabled` is true (C3b, [Federation](#federation)); remote users in chat are not taken
-yet ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J2c, J2d). The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
+servers while `xmpp-server@s2s-enabled` is true (C3b, [Federation](#federation)): direct conversations, the roster
+and presence with people on other servers; their rooms are not served yet ([plans/JMP-Chat.md](../../plans/JMP-Chat.md)
+J2d). The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
 
 - The protocol is `crates/moqui-xmpp`, on Tokio: the stream reader and writer (`framing.rs`), SCRAM (`scram.rs`), FAST
   (`fast.rs`), the session (`session/`: sign-in, stream management, the iq handlers, chat, the archive, PEP, push),
@@ -154,10 +155,29 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **Limits.** `s2s-rate` and `s2s-burst` a remote domain (past them a stanza is dropped), stanza size and depth as the
   client streams', `s2s-max-domains` outbound streams, and an idle close. A stanza that cannot go within 30 seconds
   comes back to its sender as `remote-server-timeout`.
-- **What is served so far.** The server's own iqs (XEP-0199 ping, XEP-0030 disco#info), the push notifications to app
-  servers ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (a chat
-  bridge adapter, the JMP bridge). A remote user's iq to a local user is answered `service-unavailable`, and remote
-  users' messages and presence are not taken yet: direct messages, the roster and federated rooms are J2c and J2d.
+- **The server's own.** Its iqs (XEP-0199 ping, XEP-0030 disco#info), push notifications to app servers
+  ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (the JMP bridge).
+- **People on other servers** (J2c, `XmppFederation.js`). A conversation of a user and a remote JID is a room of type
+  `CrtExternal` named for the JID, mapped to the bridge `XMPP_FEDERATION` (type `CbtXmpp`, adapter `xmpp`, the host's,
+  made when federation starts) by `externalRoomId` `<the user's bare JID>/<the remote bare JID>`, as an SMS pair room
+  is. What the remote sends goes through `XmppServices.receive#RemoteStanza` to `ingest#Event` (the sender a member, as
+  a `ChatExternalUser`, from its first message); what the user writes there, from the web or an XMPP app, goes out
+  through the bridge's delivery as a `chat` message from the user's bare JID asking for a receipt (XEP-0184), and the
+  remote's `<received>` marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
+  the JID. Chat states, markers and Jingle messages to or from a remote JID pass as they are, not kept.
+- **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
+  contacts (the default: a JID in their roster, or one they already have a conversation with), anyone, or nobody. Never
+  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
+  with a `blockedDate`; no screen yet). A message not taken is dropped, not answered, so a stranger learns nothing.
+- **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a
+  roster set adds one, a subscription the user sends or receives moves it (`note#RosterSubscription` and
+  `receive#RemoteStanza`). A remote contact's presence reaches the user only once the user subscribed to it; the user's
+  presence goes to the contacts subscribed to the user, from each session as it changes; a probe is answered only for
+  one of them; a subscription request from a JID already allowed is answered at once, else passed to the user's apps.
+- **Not yet.** A remote user's iq to a local user's app is answered `service-unavailable`; receipts for remote
+  messages are not sent (the user's app does not see the request); edits, deletes, reactions and files in a
+  conversation with a remote JID are refused (the bridge carries messages); MAM `with` a remote JID; the rooms
+  (`ChatRoom.federationEnabled`) and files are J2d.
 - **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
   be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
@@ -442,9 +462,15 @@ message delivery outside the archive; reactions in the archive; receipts (XEP-01
   required both ways.
 - `cargo test -p moqui-host --lib xmpp::s2s`: the s2s settings, a setting that is not what it should be, and an iq's
   answer going to the request that asked.
-- `cargo test -p moqui-host --test it xmpp_s2s` (about 10 s): a remote server built of `moqui_xmpp::s2s` and the host
-  federate both ways, the remote in by EXTERNAL against `s2s-ca-file`, the host out by dialback; the host answers a
-  ping, and a request through `XmppLink` gets the remote's answer.
+- `cargo test -p moqui-host --test it xmpp_s2s` (about 4 to 10 s): a remote server built of `moqui_xmpp::s2s` and the
+  host federate both ways, the remote in by EXTERNAL against `s2s-ca-file`, the host out by dialback; the host answers
+  a ping, and a request through `XmppLink` gets the remote's answer; a stranger's message is not taken, a contact's
+  lands in Ann's conversation, her answer from the web goes out asking for a receipt, and the receipt marks it.
+- `cargo test -p moqui-xmpp session` (the federation cases): a message to a remote JID kept in its conversation and a
+  chat state sent as it is, the answer from the JID, a remote JID refused with federation off, the roster's outside
+  JIDs, a subscription from the bare JID, presence to the contacts subscribed, an iq passed on.
+- `./moq test framework --spec XmppFederation`: who may write (contacts, anyone, nobody), a blocked JID and domain, one
+  conversation a pair, the receipt on a delivery, RFC 6121 subscriptions and probes, and `get#RemoteRoom`'s refusals.
 - `./moq test basic-comms --spec BasicComms`: Chat apps in qvt and tui, marking an app password made before XMPP
   sign-in, and saying XMPP is not set up while `xmpp-server@enabled` is false.
 
