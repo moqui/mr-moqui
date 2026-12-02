@@ -4,7 +4,7 @@ A chat room can reach outside Moqui: a connector maps it to a room or conversati
 Telegram, Slack and others), and a native endpoint (XMPP, Matrix) serves Moqui rooms to their clients. This is the layer
 under both: chat actors, the input from a network, and the durable delivery of what goes out. The design is
 [plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §4.1, §4.3 and §4.4, milestone C1. C1 has no network adapter
-of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
+of its own: C4-SMS adds the SMS adapters, one for each provider (`sms` on Telnyx, `sms-twilio` on Twilio, not yet tested with Twilio; [SMS](SMS.md)), and business RCS on the same core (`rcs-twilio`, `rcs-sinch`, bridges of network RCS, not yet tested with the provider; [RCS](RCS.md)). The GroupMe adapter (`groupme`, network GroupMe, not yet tested with GroupMe; [GroupMe](GroupMe.md)) is one person's account, which connects out to GroupMe's push channel. The mesh adapter (`meshcore`, network MeshCore, not yet checked with a radio; [Chat-Mesh](Chat-Mesh.md)) is a radio attached to the server. The user guide is [Comms](../tools/Comms.md#bridged-rooms).
 
 - **Entities:** the C1 block at the end of `framework/entity/ChatEntities.xml` (`ChatActor`, `ChatExternalUser`,
   `ChatBridge`, `ChatRoomBridge`, `ChatEventExternal`, `ChatBridgeInbound`, `ChatBridgeDelivery`), with
@@ -49,6 +49,7 @@ A network adapter implements `ChatBridgeAdapter` (moqui-core `service/chat_bridg
 | `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest), `relay_marks` (the adapter sends and reads relay origin marks, [Relays](#relays): only one whose network rooms other servers relay too; false by default). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too. |
 | `start`, `stop` | Connect the bridge on this node, or disconnect it. An error marks the bridge not connected, with the error as its last error, and the next round tries again. An adapter that keeps a connection of its own (GroupMe's push channel) starts its node's coordinator here, which holds a lease per bridge so one node of a cluster connects (`moqui.edge.EdgeSenderLock`), and keeps the bridge's status itself (`chat_bridge::note_status`). |
 | `keeps_status` | True for an adapter whose own connection's outcome is the bridge's status (GroupMe): a `start` that succeeds then does not mark the bridge connected. The default is false. |
+| `retry_schedule` | When a delivery that answered `Retry` is tried again, and its attempts in all (`RetrySchedule`): the default is `BACKOFF` and `MAX_ATTEMPTS` (below); the mesh's is longer, minutes, hours, then daily for a week ([Chat-Mesh](Chat-Mesh.md#delivery)). |
 | `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the sender's network when they are on another bridge (`origin_network`; `sender_label` gives `Ana (XMPP)`) and a relayed message's origin mark (`relay_mark`), both under [Relays](#relays), the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
 | `webhook` | A request to the bridge's webhook route, `POST /channels/{chatBridgeId}/webhook` (C4-SMS): the raw body, read within its bound, and the headers. The adapter checks the network's signature over those bytes and its replay window before it parses anything, then hands what came to `ingest#Event`. The default answers as an unsigned request (`WebhookResponse::not_signed`). |
 | `verify_webhook` | The signature step alone, for a disabled bridge and behind an edge node: whether the request is the network's. It keeps no replay state. The default refuses every request. |
@@ -212,7 +213,7 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   ran out with no outcome (a crash, or an adapter that panicked) is sent again to a network that dedupes, and ends
   `CdsUncertain` (`lostInFlight`) on one that cannot. Nothing claims exactly-once delivery.
 - **Failures.** A retry waits 5 s, 30 s, 2 min, 10 min, 30 min, then an hour, up to 8 attempts in all, then fails
-  (`attempts`). A permanent failure fails at once with its reason. A failed or uncertain row stays visible, with
+  (`attempts`); an adapter with a schedule of its own (`retry_schedule`: the mesh's) waits and stops by it. A permanent failure fails at once with its reason. A failed or uncertain row stays visible, with
   `retry#Delivery` for the message's sender, a moderator of the room or a user with `ChatBridgeAdmin` (the same key; an
   uncertain one may then arrive twice).
 - **Rate limits.** A node sends at most the bridge's `sendsPerMinute` (else the adapter's) to it a minute; the rest wait
@@ -237,8 +238,8 @@ gets nothing, and a `CrbOut` one takes nothing in (`notInbound`).
   or a person on the same bridge (a room's text members). An adapter that puts its sender's name in the text uses it:
   the SMS adapter's text to a text member is `Ana (XMPP): ...`; a mesh shortens it to fit (§4.3 there).
 - **The origin mark.** It is the contract between adapters that declare `relay_marks` in their `Capabilities`: an
-  adapter whose network rooms other servers may relay too (a mesh channel). None does in production yet; the mesh
-  adapter will. For every other adapter (SMS, GroupMe, XMPP federation) a mark is neither sent nor read, so a person
+  adapter whose network rooms other servers may relay too (a mesh channel). The mesh
+  adapter does ([Chat-Mesh](Chat-Mesh.md#rooms-on-the-mesh)). For every other adapter (SMS, GroupMe, XMPP federation) a mark is neither sent nor read, so a person
   there cannot append one to keep their message out of this server's record or away from a mapping. A message
   relayed from another bridge to an adapter that declares it carries `relay_mark`: the tag of the external room it
   began in, then the mark of each server that relayed it, this one last, joined by `.`, each six characters of
@@ -350,6 +351,9 @@ name it.
   signature, the network's answer shape, the cap on what waits); the rate per client address and per bridge; a
   mapping's thread kept once and carried by its sends.
 - `crates/moqui-channels/src/groupme/tests.rs`: the GroupMe adapter against a fake GroupMe ([GroupMe, Tests](GroupMe.md#tests)).
+- `crates/moqui-channels/src/mesh/tests.rs`: the mesh adapter against fake radios ([Chat-Mesh, Code and tests](Chat-Mesh.md#code-and-tests));
+  `chat_bridge_tests.rs` `an_adapters_retry_schedule_decides_its_waits_and_attempts`: an adapter's own schedule, the
+  others' unchanged.
 - `crates/moqui-channels/src/tests.rs` also: a provider's opt-out signal kept once per event; a provider's opt-out
   refusal marking the pair; a text in a provider's conversation coming to its room.
 - `crates/moqui-host/tests/it/lock_then_insert.rs`: racing first joins make one actor.

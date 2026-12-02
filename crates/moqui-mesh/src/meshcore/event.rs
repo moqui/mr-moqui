@@ -212,6 +212,14 @@ pub struct Contact {
 }
 
 impl Contact {
+    /// The favourite flag (bit 0 of [`Contact::flags`]): a full contact table does not overwrite a favourite.
+    pub const FAVOURITE: u8 = 1;
+
+    /// A contact from the bytes [`Contact::encode_body`] writes (the body of `CMD_ADD_UPDATE_CONTACT` too).
+    pub fn decode_body(body: &[u8]) -> Option<Contact> {
+        contact(&mut Reader { rest: body })
+    }
+
     /// The advertised position in degrees, if any.
     pub fn position(&self) -> Option<(f64, f64)> {
         if self.lat_e6 == 0 && self.lon_e6 == 0 {

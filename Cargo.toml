@@ -121,7 +121,7 @@ moqui-instance = { path = "crates/moqui-instance" }
 moqui-rtc = { path = "crates/moqui-rtc" }
 # Business messaging channels: the SMS adapter on Telnyx (plans/archive/Comms-Framework.md §4.3, §5.6, C4-SMS); the host links it
 # under its channels feature.
-moqui-channels = { path = "crates/moqui-channels" }
+moqui-channels = { path = "crates/moqui-channels", default-features = false }
 # Phone calls: the SIP user agent and B2BUA over moqui-rtc's audio core (plans/archive/Comms-Framework.md §5.2, D-V1); the host
 # links it under its sip feature and owns the RTP sockets.
 moqui-sip = { path = "crates/moqui-sip" }

@@ -59,7 +59,8 @@ use super::events::{Inbound, Rooms};
 use super::{Config, Inner};
 
 const BRIDGE: &str = "moqui.chat.ChatBridge";
-const LOCK: &str = "moqui.edge.EdgeSenderLock";
+/// The lock rows' prefix: `groupme:<bridge>`.
+const PREFIX: &str = "groupme";
 const RESUBSCRIBE: Duration = Duration::from_secs(3600);
 const TOPICS_EVERY: Duration = Duration::from_secs(3600);
 /// The catch-up again soon, when a room did not catch up.
@@ -500,11 +501,11 @@ impl Session {
 
 /// The lock row of bridge `bridge_id`'s connection.
 pub fn lock_name(bridge_id: &str) -> String {
-    format!("groupme:{bridge_id}")
+    crate::lease::lock_name(PREFIX, bridge_id)
 }
 
-/// Claim or renew, for `member`, the connections of `bridge_ids` in one pass: renew those it holds, take those free
-/// or lapsed (by the database's clock) up to `node_max` in all. The bridges it holds now.
+/// Claim or renew, for `member`, the connections of `bridge_ids` in one pass ([`crate::lease::claim_all`], the rows
+/// `groupme:<bridge>`). The bridges it holds now.
 ///
 /// # Errors
 ///
@@ -516,98 +517,7 @@ pub fn claim_all(
     node_max: usize,
     lease: Duration,
 ) -> Result<HashSet<String>, LibError> {
-    if bridge_ids.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let names: Vec<String> = bridge_ids.iter().map(|id| lock_name(id)).collect();
-    let values = |list: &[String]| list.iter().map(Value::string).collect::<Vec<_>>();
-    let now = moqui_core::cluster::db_now(facade);
-    let until = now.saturating_add(i64::try_from(lease.as_millis()).unwrap_or(i64::MAX));
-    let rows = facade
-        .find(LOCK)?
-        .condition(Condition::is_in("lockName", values(&names)))
-        .use_cache(false)
-        .disable_authz()
-        .list()?;
-    let mut seen: HashMap<String, (String, Option<i64>)> = HashMap::new();
-    for row in rows.values() {
-        seen.insert(
-            text(row, "lockName").unwrap_or_default(),
-            (
-                text(row, "instanceId").unwrap_or_default(),
-                row.get("leaseExpireDate").and_then(moqui_core::user::value_millis),
-            ),
-        );
-    }
-    // a bridge's first lock row
-    let missing: Vec<String> = names.iter().filter(|name| !seen.contains_key(*name)).cloned().collect();
-    for name in &missing {
-        let mut row = facade.make_value(LOCK)?;
-        row.set("lockName", Value::string(name));
-        row.create_if_missing(facade)?;
-        seen.insert(name.clone(), (String::new(), None));
-    }
-    let mine: Vec<String> = names
-        .iter()
-        .filter(|name| seen.get(*name).is_some_and(|(holder, _)| holder == member))
-        .cloned()
-        .collect();
-    if !mine.is_empty() {
-        facade
-            .find(LOCK)?
-            .condition(Condition::is_in("lockName", values(&mine)))
-            .eq("instanceId", Value::string(member))
-            .disable_authz()
-            .update_all(vec![(
-                "leaseExpireDate".to_string(),
-                moqui_core::user::stamp_value(until),
-            )])?;
-    }
-    let room = node_max.saturating_sub(mine.len());
-    let free: Vec<String> = names
-        .iter()
-        .filter(|name| {
-            seen.get(*name).is_some_and(|(holder, lease)| {
-                holder != member && (holder.is_empty() || lease.is_none_or(|at| at <= now))
-            })
-        })
-        .take(room)
-        .cloned()
-        .collect();
-    if !free.is_empty() {
-        // taken only while still free or lapsed: another node's claim between the read and here wins
-        facade
-            .find(LOCK)?
-            .condition(Condition::is_in("lockName", values(&free)))
-            .condition(Condition::or(vec![
-                Condition::is_null("instanceId"),
-                Condition::is_null("leaseExpireDate"),
-                Condition::less_equal("leaseExpireDate", moqui_core::user::stamp_value(now)),
-            ]))
-            .disable_authz()
-            .update_all(vec![
-                ("instanceId".to_string(), Value::string(member)),
-                ("claimedDate".to_string(), moqui_core::user::stamp_value(now)),
-                ("leaseExpireDate".to_string(), moqui_core::user::stamp_value(until)),
-            ])?;
-    }
-    let held = facade
-        .find(LOCK)?
-        .condition(Condition::is_in("lockName", values(&names)))
-        .eq("instanceId", Value::string(member))
-        .condition(Condition::greater(
-            "leaseExpireDate",
-            moqui_core::user::stamp_value(now),
-        ))
-        .use_cache(false)
-        .disable_authz()
-        .list()?;
-    Ok(held
-        .values()
-        .iter()
-        .filter_map(|row| text(row, "lockName"))
-        .filter_map(|name| name.strip_prefix("groupme:").map(str::to_string))
-        .collect())
+    crate::lease::claim_all(facade, PREFIX, bridge_ids, member, node_max, lease)
 }
 
 /// Let every GroupMe connection `member` holds go, so another node takes them at its next pass.
@@ -616,16 +526,7 @@ pub fn claim_all(
 ///
 /// When the lock rows cannot be written.
 pub fn release_all(facade: &EntityFacade, member: &str) -> Result<(), LibError> {
-    facade
-        .find(LOCK)?
-        .condition(Condition::like("lockName", Value::string("groupme:%")))
-        .eq("instanceId", Value::string(member))
-        .disable_authz()
-        .update_all(vec![
-            ("instanceId".to_string(), Value::Null),
-            ("leaseExpireDate".to_string(), Value::Null),
-        ])?;
-    Ok(())
+    crate::lease::release_all(facade, PREFIX, member)
 }
 
 // ---- the coordinator ----

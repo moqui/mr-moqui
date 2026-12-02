@@ -69,13 +69,17 @@ mod tcp {
         fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
             Ok((self.host.as_str(), self.port).to_socket_addrs()?.collect())
         }
-    }
 
-    impl Connector for TcpConnector {
-        fn connect(&mut self) -> io::Result<Link> {
-            let mut last = io::Error::new(io::ErrorKind::NotFound, format!("no address for {}", self.host));
-            for addr in self.addresses()? {
-                match TcpStream::connect_timeout(&addr, self.connect_timeout) {
+        /// A link to the first of `addresses` that answers, with no name to resolve: for a caller that checked the
+        /// addresses itself (the server keeps a radio to local addresses) and must reach exactly those.
+        ///
+        /// # Errors
+        ///
+        /// The last address's failure, or none to try.
+        pub fn connect_to(addresses: &[SocketAddr], timeout: Duration) -> io::Result<Link> {
+            let mut last = io::Error::new(io::ErrorKind::NotFound, "no address to connect to");
+            for addr in addresses {
+                match TcpStream::connect_timeout(addr, timeout) {
                     Ok(stream) => {
                         stream.set_nodelay(true)?;
                         let reader = stream.try_clone()?;
@@ -92,6 +96,19 @@ mod tcp {
                 }
             }
             Err(last)
+        }
+    }
+
+    impl Connector for TcpConnector {
+        fn connect(&mut self) -> io::Result<Link> {
+            let addresses = self.addresses()?;
+            if addresses.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("no address for {}", self.host),
+                ));
+            }
+            TcpConnector::connect_to(&addresses, self.connect_timeout)
         }
 
         fn describe(&self) -> String {

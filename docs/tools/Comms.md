@@ -190,6 +190,14 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   go both ways; other files and reactions are not sent. Only your own messages go out, from your account. Disconnect
   stops the syncing and forgets the token; the rooms keep their history. GroupMe has no end-to-end encryption, and the
   room says so. See [GroupMe](../interfaces/GroupMe.md).
+- <a id="mesh"></a>**Mesh** (not yet checked with a radio). When the server has a mesh radio, Settings, Chat, Mesh
+  links your own radio: Get a code (shown once), and send its 8 digits from the radio to the server's radio as a
+  direct message.
+  From then on what your radio sends posts as you: `follow ops` follows a room (it gets a number), `1 running late`
+  posts to room 1, a line alone to the room you used last, `to maria ...` writes to a person, `rooms`, `quiet 2h`,
+  `more` and `help`, and `!status` is a server command (where the server trusts its radio's link). The rooms you follow come to the radio as `1 Bob: ...`, never
+  your own messages, cut to the mesh's short messages (files as a note). The section lists your radios (Unlink, at
+  once) and the rooms on them (Stop). See [Chat Mesh](../interfaces/Chat-Mesh.md).
 - <a id="texts"></a>**Texts** (C4-SMS). A number of ours with messaging has one room for each outside number it texts
   with (the SMS icon, named their number): its texts, pictures, calls and voicemail are there, and everyone our number
   reaches is in it. Calls, Text a number opens it for a number you are granted; a reply goes from that number. A person

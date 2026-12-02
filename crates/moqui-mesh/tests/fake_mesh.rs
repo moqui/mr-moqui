@@ -565,3 +565,40 @@ fn a_radio_that_is_not_there() {
     assert!(!core.is_connected());
     assert!(core.connection().status().last_error.is_some());
 }
+
+#[test]
+fn a_kept_contact_is_a_favourite_and_its_messages_are_read() {
+    let mesh = FakeMesh::new();
+    let alpha = mesh.add(FakeRadioConfig::named("Alpha")).unwrap();
+    let bravo = mesh.add(FakeRadioConfig::named("Bravo")).unwrap();
+    // Bravo knows Alpha; Alpha has never heard Bravo, so it cannot read Bravo's messages yet
+    bravo.add_contact(alpha.contact());
+    let a = connect(&alpha, true);
+    bravo.send_direct(&alpha.public_key(), "before");
+    assert_none(&a, Duration::from_millis(200), |e| {
+        matches!(e, MeshEvent::Direct { .. })
+    });
+
+    assert!(a.keep_contact(&key(&bravo), "Bravo radio").unwrap());
+    let kept = alpha
+        .contacts()
+        .into_iter()
+        .find(|c| c.key == bravo.public_key())
+        .unwrap();
+    assert_eq!(
+        (kept.name.as_str(), kept.flags & Contact::FAVOURITE),
+        ("Bravo radio", Contact::FAVOURITE)
+    );
+    assert!(
+        !a.keep_contact(&key(&bravo), "another name").unwrap(),
+        "a favourite is not written again"
+    );
+    let prefix: [u8; 6] = bravo.public_key().prefix();
+    assert!(matches!(a.resolve_prefix(&prefix).unwrap(), PrefixMatch::One(c) if c.key == bravo.public_key()));
+
+    bravo.send_direct(&alpha.public_key(), "after");
+    let MeshEvent::Direct { text, .. } = wait_for(&a, |e| matches!(e, MeshEvent::Direct { .. })) else {
+        unreachable!()
+    };
+    assert_eq!(text, "after");
+}

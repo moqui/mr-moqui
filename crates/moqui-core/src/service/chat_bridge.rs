@@ -33,7 +33,8 @@
 //!   that takes a lease ([`LEASE_MILLIS`]), so one node sends it; rows of other mappings go on when one fails. Every
 //!   attempt carries the row's stable idempotency key. A row whose last attempt was lost (its lease ran out with no
 //!   outcome: a crash) is sent again to an adapter that dedupes by that key, and ends `CdsUncertain` for one that
-//!   cannot. A failure waits [`BACKOFF`], up to [`MAX_ATTEMPTS`]; a permanent one fails at once. A failed or uncertain
+//!   cannot. A failure waits [`BACKOFF`], up to [`MAX_ATTEMPTS`] (an adapter's own [`RetrySchedule`] where it has one:
+//!   a mesh radio's is longer); a permanent one fails at once. A failed or uncertain
 //!   row stays visible with an authorized retry (`ChatBridgeServices.retry#Delivery`). Sends to a bridge are capped
 //!   per minute on each node (the bridge's `sendsPerMinute`, else the adapter's). An adapter that panics is taken as a
 //!   crash: the row keeps its lease and is tried again when it runs out.
@@ -90,9 +91,9 @@ const UNCERTAIN: &str = "CdsUncertain";
 
 /// How long a worker holds a row it is sending.
 pub const LEASE_MILLIS: i64 = 60_000;
-/// The waits after each failed attempt; the last repeats.
+/// The waits after each failed attempt; the last repeats. The default [`RetrySchedule`].
 pub const BACKOFF: [i64; 6] = [5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000];
-/// Attempts of a row in all, before it fails.
+/// Attempts of a row in all, before it fails. The default [`RetrySchedule`].
 pub const MAX_ATTEMPTS: i64 = 8;
 /// The rows of one mapping a round sends at most, so one busy mapping does not hold the others up.
 const PER_MAPPING: usize = 20;
@@ -309,6 +310,41 @@ pub enum DeliveryOutcome {
     Wait { error: String, retry_after_ms: i64 },
 }
 
+/// When a delivery that answered [`DeliveryOutcome::Retry`] is tried again, and how often: an adapter's own
+/// ([`ChatBridgeAdapter::retry_schedule`]), [`RetrySchedule::DEFAULT`] unless it says otherwise. A mesh radio out of
+/// range comes back in hours or days, so its schedule is longer (plans/Chat-Mesh.md §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetrySchedule {
+    /// The waits in milliseconds after each failed attempt, the first after the first; the last repeats.
+    pub backoff: &'static [i64],
+    /// Attempts of a row in all, before it fails (`attempts`).
+    pub max_attempts: i64,
+}
+
+impl RetrySchedule {
+    /// [`BACKOFF`] and [`MAX_ATTEMPTS`]: 5 s, 30 s, 2 min, 10 min, 30 min, then an hour, 8 attempts in all.
+    pub const DEFAULT: RetrySchedule = RetrySchedule {
+        backoff: &BACKOFF,
+        max_attempts: MAX_ATTEMPTS,
+    };
+
+    /// The wait after failed attempt `attempt` (from 1).
+    pub fn wait_after(&self, attempt: i64) -> i64 {
+        let at = usize::try_from(attempt - 1).unwrap_or(0);
+        self.backoff
+            .get(at)
+            .or_else(|| self.backoff.last())
+            .copied()
+            .unwrap_or(60_000)
+    }
+}
+
+impl Default for RetrySchedule {
+    fn default() -> Self {
+        RetrySchedule::DEFAULT
+    }
+}
+
 /// What [`ChatBridgeAdapter::webhook_event_id`] names of a verified webhook request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WebhookEventKey {
@@ -340,6 +376,11 @@ pub trait ChatBridgeAdapter: Send + Sync {
         let _ = chat_bridge_id;
     }
     fn deliver(&self, bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome;
+    /// When a delivery that answered [`DeliveryOutcome::Retry`] is tried again, and how many attempts it has. The
+    /// default is [`RetrySchedule::DEFAULT`] ([`BACKOFF`], [`MAX_ATTEMPTS`]).
+    fn retry_schedule(&self) -> RetrySchedule {
+        RetrySchedule::DEFAULT
+    }
     /// A request to the bridge's webhook route (`/channels/{chatBridgeId}/webhook` on the host, [`webhook`]): the raw
     /// body, read within its bound, and the headers. The adapter checks the network's signature over the raw bytes
     /// before it parses anything, then hands what came to `ChatBridgeServices.ingest#Event`. Called on a request worker
@@ -1550,7 +1591,8 @@ fn deliver_head(
             if not_connected {
                 set_status(facade, &bridge_id, "CbsNotConnected", Some(&error), now);
             }
-            if attempt >= MAX_ATTEMPTS {
+            let schedule = adapter.retry_schedule();
+            if attempt >= schedule.max_attempts {
                 finish(
                     facade,
                     &delivery_id,
@@ -1563,7 +1605,7 @@ fn deliver_head(
                 )?;
                 Step::Done
             } else {
-                let wait = BACKOFF[usize::try_from(attempt - 1).unwrap_or(0).min(BACKOFF.len() - 1)];
+                let wait = schedule.wait_after(attempt);
                 force_new(facade, DELIVERY, || {
                     // only while the row is still this attempt's (see finish)
                     facade

@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Mesh (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): radios attached to the server, a person's
+    own radio as a registered address of their user, and the rooms it follows on the mesh. The logic is Mesh.js beside
+    this file; the adapter, which holds each radio's connection and reads each line a radio sends, is
+    crates/moqui-channels/src/mesh. get#MyMesh, create#LinkCode, unlink#Address and end#MyFollow are the current user's
+    own (Settings, Chat, Mesh); find#Radios, store#Radio, send#RadioTest and add#ExternalMember need ChatBridgeAdmin
+    (System, Chat Bridges, Mesh); the rest are internal, the adapter's, called with authorization off. No Java
+    counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- ========== The user's own: Settings, Chat, Mesh ========== -->
+
+    <service verb="get" noun="MyMesh">
+        <description>The current user's Mesh: enabled (a radio is attached, or they have an address), radioList [{name,
+            fingerprint}] (the server's radios, to send a code to), addressList [{chatAddressId, addressName, fingerprint,
+            linkedDate, lastHeardDate}], followList [{meshFollowId, tagNum, roomName, quietUntil, lastUsedDate,
+            addressName}] and when the code in force ends (codeExpireDate; the code itself is shown only when made).</description>
+        <out-parameters>
+            <parameter name="enabled" type="Boolean"/>
+            <parameter name="radioList" type="List"/>
+            <parameter name="addressList" type="List"/>
+            <parameter name="followList" type="List"/>
+            <parameter name="codeExpireDate" type="Long"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('getMine', context))</script></actions>
+    </service>
+
+    <service verb="create" noun="LinkCode">
+        <description>A new one-time code (8 digits, good once for 15 minutes) for the current user to send from their radio
+            to the server's radio, which makes the radio's key their address (link#Address). It replaces their earlier
+            unused codes. The code is answered only here: it is kept as its SHA-256.</description>
+        <out-parameters>
+            <parameter name="linkCode"/>
+            <parameter name="codeExpireDate" type="Long"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('createCode', context))</script></actions>
+    </service>
+
+    <service verb="unlink" noun="Address">
+        <description>Unlink an address of the current user (or any, for ChatBridgeAdmin), at once: its later messages are
+            a stranger's, and its follows end.</description>
+        <in-parameters><parameter name="chatAddressId" required="true"/></in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('unlinkMine', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="MyFollow">
+        <description>Stop a room of the current user's addresses going to their radio (or any, for ChatBridgeAdmin).</description>
+        <in-parameters><parameter name="meshFollowId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('endMyFollow', context))</script></actions>
+    </service>
+
+    <!-- ========== Internal: the adapter ========== -->
+
+    <service verb="find" noun="Sender" allow-remote="false">
+        <description>Internal (the adapter): who the key externalKey (hex) is on bridge chatBridgeId: linked (a registered
+            address: chatAddressId, userId, userName, accountOpen; its lastHeardDate is now) or not (the external actor of
+            a key linked to no one, made by its first message into a room it was added to), chatActorId, its followList
+            [{meshFollowId, tagNum, chatRoomId, roomName, chatRoomBridgeId, quietUntil, lastUsedDate, member (the
+            follower is still in the room)}] and memberRoomCount
+            (the rooms the actor is in).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="linked" type="Boolean"/>
+            <parameter name="chatAddressId"/>
+            <parameter name="userId"/>
+            <parameter name="userName"/>
+            <parameter name="accountOpen" type="Boolean"/>
+            <parameter name="chatActorId"/>
+            <parameter name="followList" type="List"/>
+            <parameter name="memberRoomCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findSender', context))</script></actions>
+    </service>
+
+    <service verb="link" noun="Address" allow-remote="false">
+        <description>Internal (the adapter): linkCode came from the radio of key externalKey (its name addressName) through
+            bridge chatBridgeId. A code in force makes the key an address of its user (out chatAddressId, userId,
+            userName, fingerprint) and is used. reasonCode, with no error: badCode (not one in force), linkedAlready
+            (the key is that user's already) or keyLinked (another user's: they unlink it first).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="addressName"/>
+            <parameter name="linkCode" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatAddressId"/>
+            <parameter name="userId"/>
+            <parameter name="userName"/>
+            <parameter name="fingerprint"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('linkAddress', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="Follow" allow-remote="false">
+        <description>Internal (the adapter): the key follows a room on the mesh, chatRoomId or the one named roomName among
+            the rooms its user (or, linked to no one, its external actor) is a current member of: a mapping of the
+            bridge of its own (follow:(key)#(chatRoomId), memberChatActorId the follower's actor) and its MeshFollow with
+            tagNum, else the lowest free tag from 1. One the key follows already is answered (created false). Out
+            meshFollowId, tagNum, chatRoomId, roomName, created; reasonCode, with no error: notFound, ambiguous (with
+            matchList), encryptedRoom, timerOn (disappearing messages), tooMany (20 follows).</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="chatRoomId"/>
+            <parameter name="roomName"/>
+            <parameter name="tagNum" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="meshFollowId"/>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="chatRoomId"/>
+            <parameter name="roomName"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="matchList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('storeFollow', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="Follow" allow-remote="false">
+        <description>Internal (the adapter): the key's follow tagged tagNum ends, with its mapping. Out roomName; reasonCode
+            notFound.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="tagNum" type="Integer" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="roomName"/><parameter name="tagNum" type="Integer"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('endFollow', context))</script></actions>
+    </service>
+
+    <service verb="set" noun="Quiet" allow-remote="false">
+        <description>Internal (the adapter): nothing goes to the key's radio for minutes (0: quiet ends) on its follow
+            tagged tagNum, or on all of them. Out quietUntil, followCount; reasonCode notFound.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="minutes" type="Integer"/>
+        </in-parameters>
+        <out-parameters><parameter name="quietUntil" type="Long"/><parameter name="followCount" type="Integer"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('setQuiet', context))</script></actions>
+    </service>
+
+    <service verb="post" noun="Line" allow-remote="false" transaction="ignore">
+        <description>Internal (the adapter): a line from the key's radio to its follow tagged tagNum, or with none to the one
+            it used last. A registered address posts as its user (send#Message senderUserId), with its ChatEventExternal
+            (CeoInbound, externalEventId) written first in this transaction, so the bridge is the message's origin; a
+            key linked to no one posts through ingest#Event as its external actor (the caller holds the bridge's
+            transport mark), outside any transaction, as ingest#Event stores its batch in one of its own first. One taken out of the room has its follow ended (notMember). Out outcome (accepted,
+            duplicate, rejected), reasonCode (noTag, noRoom, notMember, accountClosed, malformed, refused), eventSeq,
+            chatRoomId, roomName, tagNum.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="externalEventId" required="true"/>
+            <parameter name="originDate" type="Long"/>
+            <parameter name="displayName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/>
+            <parameter name="reasonCode"/>
+            <parameter name="eventSeq" type="Integer"/>
+            <parameter name="chatRoomId"/>
+            <parameter name="roomName"/>
+            <parameter name="tagNum" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('postLine', context))</script></actions>
+    </service>
+
+    <service verb="open" noun="FollowedRoom" allow-remote="false">
+        <description>Internal (the adapter, run as the address's user): kind node, the user's room with the node
+            (open#NodeRoom: CHAT_COMMAND or SSH_SHELL), followed with tag 0; kind person, the direct room with the user
+            named personName (a username, a full name, or the first name when one alone has it) among the people the user
+            could find in the people search (no system account, no external user, no one who refuses them or blocked
+            them; at most 3 names when it is several people's), found or made, followed.
+            Out chatRoomId, tagNum, roomName, created; reasonCode notLinked, notAllowed, notFound, ambiguous (matchList)
+            or one of store#Follow's.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="kind" required="true"/>
+            <parameter name="personName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="roomName"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="matchList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('openFollowedRoom', context))</script></actions>
+    </service>
+
+    <service verb="check" noun="FollowOut" allow-remote="false">
+        <description>Internal (the adapter, before it sends a room's message to a follower): whether the follow of key
+            externalKey on chatRoomId still takes it: in force, its address still linked to an account that is open, its
+            follower still in the room. One that is not is ended, with its mapping. Out tagNum and quietUntil, else
+            reasonCode followGone, notLinked, accountClosed or notMember.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="chatRoomId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="quietUntil" type="Long"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('checkFollowOut', context))</script></actions>
+    </service>
+
+    <service verb="find" noun="Addresses" allow-remote="false">
+        <description>Internal (the adapter): every registered mesh address, addressList [{externalKey, addressName}], which
+            each radio keeps as a favourite contact (a direct message from a key not in its contacts cannot be read).</description>
+        <out-parameters><parameter name="addressList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findAddresses', context))</script></actions>
+    </service>
+
+    <!-- ========== Administration: System, Chat Bridges, Mesh ========== -->
+
+    <service verb="find" noun="Radios">
+        <description>The radios (ChatBridgeAdmin): radioList [{meshRadioId, chatBridgeId, name, connectionText, publicKey,
+            fingerprint, radioName, presetText, strangersEnabled, statusId, statusText, lastErrorText, lastErrorDate,
+            lastFrameDate, batteryMv, contactList, messageList (what it hears, as the adapter last wrote it), heardDate,
+            testResultText, testPending, trustNetwork, linkTrusted (its registered addresses' lines are verified senders:
+            serial, a loopback TCP address, or a network an administrator trusts)}] and publicHostsAllowed
+            (chat/mesh@tcp-public-hosts).</description>
+        <out-parameters>
+            <parameter name="radioList" type="List"/>
+            <parameter name="publicHostsAllowed" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findRadios', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="Radio">
+        <description>Add a radio or change one (ChatBridgeAdmin): name, connectionKind serial (serialPath: /dev/ttyACM0,
+            COM5) or tcp (tcpHost, tcpPort, 5000 by default), strangersEnabled (Y or N), trustNetwork (Y or N: its
+            registered addresses' lines count as verified senders though anyone on its network could take it over). A new radio is a bridge of type
+            CbtMeshCore (adapter meshcore) with its MeshRadio. A TCP host is a loopback or private address, or a name on
+            the local network (.local, .lan, .home.arpa, .internal, or one with no dot), unless chat/mesh@tcp-public-hosts
+            is true (reasonCode publicHost): a TCP companion has no authentication. Out meshRadioId, chatBridgeId.</description>
+        <in-parameters>
+            <parameter name="meshRadioId"/>
+            <parameter name="name"/>
+            <parameter name="connectionKind"/>
+            <parameter name="serialPath"/>
+            <parameter name="tcpHost"/>
+            <parameter name="tcpPort" type="Integer"/>
+            <parameter name="strangersEnabled"/>
+            <parameter name="trustNetwork"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="meshRadioId"/>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('storeRadio', context))</script></actions>
+    </service>
+
+    <service verb="send" noun="RadioTest">
+        <description>A test send from a radio (ChatBridgeAdmin): text (a default line when empty) to the radio of key toKey,
+            or on its public channel when none. The node holding the radio sends it within a few seconds and writes the
+            outcome to testResultText (find#Radios).</description>
+        <in-parameters>
+            <parameter name="meshRadioId" required="true"/>
+            <parameter name="toKey"/>
+            <parameter name="text"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('sendTest', context))</script></actions>
+    </service>
+
+    <service verb="add" noun="ExternalMember">
+        <description>Put a radio linked to no one (externalKey, displayName) into a room (ChatBridgeAdmin): the external
+            user and actor of the key on bridge chatBridgeId, a member of chatRoomId (not a direct or encrypted room), and
+            a follow, so the room's messages go to it and its lines post there as an unverified external person. Out as
+            store#Follow.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="externalKey" required="true"/>
+            <parameter name="displayName"/>
+            <parameter name="chatRoomId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="meshFollowId"/>
+            <parameter name="tagNum" type="Integer"/>
+            <parameter name="roomName"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('addExternalMember', context))</script></actions>
+    </service>
+</services>

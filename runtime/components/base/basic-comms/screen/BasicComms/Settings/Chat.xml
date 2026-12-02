@@ -26,7 +26,10 @@ along with this software (see the LICENSE.md file). If not, see
     status dialog offer (Use sets one now). The Chat screens read these when they open. GroupMe: the user's own GroupMe
     account as a bridge (org.moqui.chat.GroupMeServices get#MyGroupMe, connect#MyGroupMe, disconnect#MyGroupMe;
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
-    chat@groupme-self-service is false. -->
+    chat@groupme-self-service is false. Mesh, when the server has a mesh radio or the user an address
+    (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
+    a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
+    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet) with Stop. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
@@ -95,6 +98,27 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="newMeshCode">
+        <service-call name="org.moqui.chat.MeshServices.create#LinkCode" out-map="codeOut"/>
+        <!-- the code is shown this once: the server keeps only its hash -->
+        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
+            ec.message.addMessage(ec.resource.expand('Your code is ${code}. Send it from your radio, as a direct message, to the server\'s radio within 15 minutes. It is shown only now.', '',
+                {code: codeOut.linkCode}), 'success')
+        ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="unlinkMeshAddress">
+        <service-call name="org.moqui.chat.MeshServices.unlink#Address" in-map="{chatAddressId:chatAddressId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Radio unlinked</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="endMeshFollow">
+        <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="addPreset">
         <service-call name="org.moqui.comms.ChatScreenServices.store#StatusPreset" in-map="{action:'add', emoji:emoji, text:text, clearAfter:clearAfter}"/>
         <default-response url="."/>
@@ -116,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.comms.ChatScreenServices.get#ChatPrefs" out-map="prefsOut"/>
         <service-call name="org.moqui.chat.ChatBlockServices.find#BlockedUsers" out-map="blockedOut"/>
         <service-call name="org.moqui.chat.GroupMeServices.get#MyGroupMe" out-map="groupMe"/>
+        <service-call name="org.moqui.chat.MeshServices.get#MyMesh" out-map="mesh"/>
         <script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             const prefs = prefsOut.prefs
@@ -148,6 +173,19 @@ along with this software (see the LICENSE.md file). If not, see
             groupMeError = groupMe.hasBridge ? (groupMe.errorText || '') : ''
             groupMeForm = {accessToken: ''}
             groupMeButton = groupMe.hasBridge ? L('Connect again') : L('Connect')
+            // Mesh: the user's own radios and what they follow (docs/interfaces/Chat-Mesh.md)
+            const meshWhen = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : L('Not yet'))
+            showMesh = !!mesh.enabled
+            const radios = Array.from(mesh.radioList || []).map((radio) => radio.name + (radio.fingerprint ? ' (' + radio.fingerprint + ')' : ''))
+            meshCodeText = mesh.codeExpireDate ? ec.resource.expand('A code is in force until ${time}: send it from your radio, as a direct message, to ${radios}. Get a new one if you do not have it.', '',
+                {radios: radios.join(L(' or ')) || L("the server's radio"), time: ec.l10n.format(new Date(Number(mesh.codeExpireDate)), 'h:mm a')})
+                : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
+            meshAddressList = Array.from(mesh.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+                linkedText: meshWhen(row.linkedDate), heardText: meshWhen(row.lastHeardDate)}))
+            meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
+                roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
+                quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
+                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : ''}))
         ]]></script>
     </actions>
 
@@ -212,6 +250,41 @@ along with this software (see the LICENSE.md file). If not, see
                                     confirmation="Disconnect GroupMe? Its rooms keep their history and stop syncing, and the token is forgotten."/>
                         </widgets></section>
                         <label type="p" text="Get your token at dev.groupme.com: sign in, then Access Token. GroupMe has no end-to-end encryption, and this server reads the messages it passes on."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="MeshSection" condition="showMesh"><widgets>
+                    <container-box><box-header title="Mesh"/><box-body>
+                        <label type="p" text="${meshCodeText}" style="text-body2"/>
+                        <link url="newMeshCode" link-type="hidden-form-link" text="Get a code" icon="sym_o_key"/>
+                        <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
+                            <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">
+                                <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
+                                <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                                <field name="linkedText"><default-field title="Linked"><display style="text-caption"/></default-field></field>
+                                <field name="heardText"><default-field title="Last heard"><display style="text-caption"/></default-field></field>
+                                <field name="unlinkLink"><default-field title="">
+                                    <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
+                                <columns type="mobile">
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/></column>
+                                    <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
+                                </columns>
+                            </form-list>
+                        </widgets></section>
+                        <section name="MeshFollows" condition="meshFollowList.length"><widgets>
+                            <label type="h6" text="Rooms on your radio" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshFollowList" list="meshFollowList" skip-form="true" paginate="false">
+                                <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="quietText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                                <field name="stopLink"><default-field title="">
+                                    <link url="endMeshFollow" link-type="hidden-form-link" icon="sym_o_close" text="Stop" style="m-btn-flat"
+                                            parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
+                            </form-list>
+                        </widgets></section>
+                        <label type="p" text="From your radio, send the server's radio: rooms (the rooms you follow, numbered), follow ROOM, 1 text (to room 1), a line alone (to the room you used last), to NAME text, quiet 2h, more, help, and !status for server commands. Mesh messages are short: a long one comes in parts, and files come as a note."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
                     </box-body></container-box>
                 </widgets></section>

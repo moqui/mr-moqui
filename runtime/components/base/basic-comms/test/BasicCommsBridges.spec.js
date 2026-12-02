@@ -1,8 +1,8 @@
 // BasicComms and chat bridges (plans/archive/Comms-Framework.md §4.3, C1): a room mapped to a network that is not connected (no
 // adapter of it in this build) shows the bridge and "not connected" in the room list, the room and its terminal twin; an
 // external member from that network has its badge and its message its network; a message of the room shows that it waits to
-// be sent, and System, Chat Bridges lists the bridge with its last error and the delivery that failed, with Send again, for
-// an administrator only; the terminal's Info of the message says its delivery per network and who has read up to it. The
+// be sent, and System, Chat Bridges lists the bridge with its last error and the delivery that failed, with Send again, and
+// a mesh radio in its Mesh section, for an administrator only; the terminal's Info of the message says its delivery per network and who has read up to it. The
 // delivery itself and its failures are crates/moqui-core/src/service/chat_bridge_tests.rs.
 // Run: ./moq test basic-comms --spec BasicCommsBridges
 const root = "component://basic-comms/screen/BasicComms.xml"
@@ -85,8 +85,20 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         call("org.moqui.chat.ChatServices.mark#Read", {chatRoomId: room})
         ec.user.internalLoginUser("john.doe")
         const tuiFailed = render(root, "ChatTui", "tui", {chatRoomId: room, infoSeq: sent.eventSeq})
+        // a mesh radio (docs/interfaces/Chat-Mesh.md), on a disabled bridge so nothing opens it: its section shows it, and
+        // the rows go after the renders
+        sys(() => {
+            ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: "SPEC_MESH", name: "Spec mesh bridge", typeEnumId: "CbtMeshCore",
+                adapterName: "meshcore", statusId: "CbsDisabled"}).create()
+            ec.entity.makeValue("moqui.chat.MeshRadio").setAll({meshRadioId: "SPEC_MESH_RADIO", chatBridgeId: "SPEC_MESH", networkEnumId: "MnMeshCore",
+                connectionKind: "serial", serialPath: "/dev/mesh-spec-none", statusId: "MrsNotConnected"}).create()
+        })
         const adminQvt = render(systemRoot, "ChatBridges", "qvt", {})
         const adminTui = render(systemRoot, "ChatBridges", "tui", {})
+        sys(() => {
+            ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", "SPEC_MESH_RADIO").deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", "SPEC_MESH").deleteAll()
+        })
         const delivery = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", room).one())
         ec.user.internalLoginUser("basic.comms.bridges")
         const strangerList = call(BRIDGES + ".find#Bridges", {})
@@ -135,6 +147,7 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         adminQvt.output.includes("Spec SMS line")
         adminQvt.output.includes("No chat bridge adapter sms-spec-missing")
         adminQvt.output.includes("Spec refusal")
+        adminQvt.output.includes("Spec mesh bridge") && adminQvt.output.includes("USB /dev/mesh-spec-none") && adminQvt.output.includes("Send a test")
         !adminTui.broken
         adminTui.output.includes("Spec SMS line")
         adminTui.output.includes("Send again")
