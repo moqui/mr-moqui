@@ -632,3 +632,26 @@ fn trusted_origins_are_exact_https_origins() {
     assert!(broken.origins.is_empty() && broken.problem.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_small_models_section_lists_the_rules_and_the_rule_tool_reads_one_whole() {
+    let doc = shipped();
+    let full = render::prompt_section(&doc, "en", &[]).text;
+    let compact = render::compact_section(&doc, "en");
+    assert!(
+        compact.chars().count() * 2 < full.chars().count(),
+        "compact {} of {}",
+        compact.chars().count(),
+        full.chars().count()
+    );
+    assert!(compact.contains("run_tool rule"), "{compact}");
+    for rule in document::rules(&doc) {
+        let id = document::id_of(rule);
+        assert!(compact.contains(&format!("\n{id} — ")), "{id} is listed");
+        let text = render::rule_text(&doc, "en", &["dev".to_string()], id).unwrap();
+        assert!(text.starts_with(&format!("{id} — ")) && full.contains(text.lines().nth(1).unwrap()), "{text}");
+    }
+    let with_note = render::rule_text(&doc, "en", &["dev".to_string()], "c01").unwrap();
+    assert!(with_note.starts_with("C01 — "), "ids are matched without case: {with_note}");
+    assert!(render::rule_text(&doc, "en", &[], "C999").is_none());
+}

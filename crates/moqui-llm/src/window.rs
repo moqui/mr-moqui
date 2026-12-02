@@ -348,7 +348,7 @@ pub fn compact(
     outcome
 }
 
-/// Compact `history` as its user asked (the drawer's Summarize earlier messages, plans/LLM-A2A-Assist2.md AS10),
+/// Compact `history` as its user asked (the drawer's Summarize earlier messages, plans/archive/LLM-A2A-Assist2.md AS10),
 /// whatever its watermark: the completed turns' tool results digested, then the turns before the last
 /// [`KEEP_USER_TURNS`] of the user's summarized (`summarize`, else the deterministic summary). A conversation with no
 /// more turns than that is left as it is.

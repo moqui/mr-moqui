@@ -1,8 +1,9 @@
 # LLM, A2A and Assist 2
 
 Status 2026-12-02: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is built but for AS21, closed
-(kept as a marker) ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
-[LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
+(kept as a marker); the third, AS22 to AS32, the internal pass before archiving, is built ([§2](#2-phases)). A2A, MCP,
+remote clients and the gateway moved to [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
+[LLM-A2A-Assist](LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
 The first plan built the agent runtime (`crates/moqui-llm`): providers and the model registry, durable runs with leases
@@ -11,9 +12,9 @@ hash, lazy service tools, skills, the OpenUI and Vue SFC canvases, window accoun
 support and the evaluation harness, chat-room agent members, triggers and AI tasks, the A2A server and client, the MCP
 server and client, the OpenAI-compatible gateway with embeddings, memory and lessons, the TUI pane, and the
 Constitution with organization documents. Its design stays the reference for all of these; the guides are
-[Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md), [Gateway](../docs/ai/Gateway.md) and
-[Constitution](../docs/ai/Constitution.md). Live and platform checks are in
-[Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
+[Assist](../../docs/ai/Assist.md), [A2A](../../docs/ai/A2A.md), [MCP](../../docs/ai/MCP.md), [Gateway](../../docs/ai/Gateway.md) and
+[Constitution](../../docs/ai/Constitution.md). Live and platform checks are in
+[Testing-Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
 
 Contents: [1 open items](#1-open-items) · [2 phases](#2-phases) · [3 the Constitution](#3-the-constitution) ·
 [4 decisions](#4-decisions-that-wait-on-work) · [5 for the review pass](#5-for-the-review-pass)
@@ -28,19 +29,19 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label (AS16, built) | partial | medium | `assist/read.rs`, the core prompt |
-| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17, built) | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
+| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label (AS16, built) | built | medium | `assist/read.rs`, the core prompt |
+| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17, built) | built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
 | "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
-| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18, built) | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
-| A language picker for Translate; the history's filters, rename, export and attach; the phone's "View page" pill; `m-rich-text` as the composer | not built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
-| The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10) | not built | small | `WebrootAssist.js`, mr-l10n |
+| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18, built) | built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
+| A language picker for Translate (AS23); the history's filters, rename, export and attach (AS24); the phone's "View page" pill (AS25); `m-rich-text` as the composer (closed Dec 2: the textarea stays, since the agent reads plain text and Markdown) | built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../../docs/ai/Assist.md#the-drawer)) |
+| The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10; AS22) | built | small | `WebrootAssist.js`, mr-l10n |
 
 ### Canvas
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer) | not built | medium | `m-assist-canvas` in `WebrootAssist.js` |
-| The worker renderer for `vue-sfc`; until it is built, `vue-sfc` stays off for an agent that reads untrusted content (self-navigation and WebRTC put back by a component's own code are only mitigated) | not built | large | `WebrootAssistSandbox.js`, a worker script, `WebrootAssistCanvas.js` |
+| The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer; AS26: tabs, Page and a Wide border, no swap of sides) | built | medium | `m-assist-canvas` in `WebrootAssist.js` |
+| The worker renderer for `vue-sfc`; until it is built, `vue-sfc` stays off for an agent that reads untrusted content (self-navigation and WebRTC put back by a component's own code are only mitigated) (closed Dec 2: `vue-sfc` stays off for an agent that reads untrusted content, refused at save by AS27; the sandboxHost frame keeps navigations on the site) | closed | large | `WebrootAssistSandbox.js`, a worker script, `WebrootAssistCanvas.js` |
 | The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need (AS15, fixed: the origin check refused its `Origin: null` script loads) | built | small to medium | `moqui-core/src/web/mod.rs` |
 
 ### Window, tools and models
@@ -50,64 +51,31 @@ its own. Items an AS phase takes are marked with it.
 | Did-you-mean when the `screen` tool gets a path that is not a screen; the `data` tool already suggests the nearest screens (AS5) | built | | `screen.rs` `check_screen_path`, `tools/screen.rs`, `tools/data.rs` `no_screen` |
 | The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | built | | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
 | An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | built | | `System/Llm/Agents`, `AgentAdminServices` |
-| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13, built) | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
-| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21: kept as a marker) | open | small | `moqui-core` service definition |
+| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13, built) | built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
+| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21: kept as a marker) | closed (marker) | small | `moqui-core` service definition |
 
 ### Learning and chat agents
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Lessons proposed from a fail-then-succeed sequence and from repeated Adjust on a canvas; today a lesson comes from `remember` and from a rejection with feedback | not built | medium | `run/step.rs` or `memory.rs`, `assist/canvas.rs` |
+| Lessons proposed from a fail-then-succeed sequence and from repeated Adjust on a canvas; today a lesson comes from `remember` and from a rejection with feedback (AS28) | built | medium | `run/step.rs` or `memory.rs`, `assist/canvas.rs` |
 | Agent cards in a room's view: `send#AssistCard` puts approvals, questions and replies on room messages, but neither room view (`BasicComms/Chat.qvue`, `Panel/ChatPanel.qvue`) drew them, and the chat's card was shadowed by the drawer's of the same name (AS11: now `m-chat-assist-card`) | built | | `Chat.qvue`, `ChatPanel.qvue` |
 | Form questions answered in a room: a card with fields cannot be answered there (`canAnswer` is off when `hasFields`) (AS11; a form with a record field is still answered in Assist) | built | | `chat.rs`, `WebrootChat.js` |
-| Feedback from reactions on an agent's message | not built | small to medium | `chat.rs` |
-| Manager and worker agents with a shared budget (`AgentRun.parentRunId` is in the entity and read or written nowhere) | not built | large | `run/`, `tools/delegate.rs` |
+| Feedback from reactions on an agent's message (AS29) | built | small to medium | `chat.rs` |
+| Manager and worker agents with a shared budget (`AgentRun.parentRunId` is in the entity and read or written nowhere) (AS30) | built | large | `run/`, `tools/delegate.rs` |
 
-### A2A server
+### A2A server, MCP server, remote clients and the gateway
 
-| Item | State | Size | Where |
-| --- | --- | --- | --- |
-| An admin screen of A2A tasks, with their push configs and deliveries (AS8) | built | | `System/Llm` |
-| CORS for `/a2a` (AS9) | built | | `moqui-host/src/llm/a2a.rs`, the `a2a` conf element |
-| OIDC JWT authentication, and with it `openIdConnect` on the card | not built | large | `a2a/mod.rs`, `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs` |
-| Tenants in the HTTP+JSON paths | not built | medium | `a2a/` |
-
-The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (`LlmEntities.xml` `scopes`,
-`protocol_client` in `a2a/mod.rs` and `mcp/server.rs`).
-
-### MCP server
-
-| Item | State | Size | Where |
-| --- | --- | --- | --- |
-| OAuth 2.1 with Moqui as the authorization server (protected resource metadata, JWT validation) | not built | large | `mcp/mod.rs`, new host routes |
-| `subscriptions/listen` and `listChanged`; resources and prompts; progress notifications; SSE answers | not built | medium each | `mcp/server.rs` |
-| The legacy `initialize` protocol (2025-11-25 and earlier) for older clients | not built | medium | `mcp/server.rs` |
-| An approval path for a client that cannot show a URL elicitation (such a client cannot have a write approved) | not built | needs a design | `mcp/tools.rs` |
-
-### Remote clients
-
-| Item | State | Size | Where |
-| --- | --- | --- | --- |
-| A long remote A2A task as a `RemoteTask` pause resumed by the remote's push (today a delegation waits within its timeout, then cancels) | not built | large | `tools/delegate.rs`, `a2a/client.rs`, a push receiver |
-| Per-user OAuth sign-in for remote MCP servers (an admin sets each user's token as a row) | not built | large | `mcp/client.rs`, `remote.rs`, a sign-in screen |
-| Form elicitations, a legacy server's in-stream requests, and remote resources and prompts | not built | medium to large | `mcp/client.rs`, `tools/mcp_client.rs` |
-
-### Gateway
-
-| Item | State | Size | Where |
-| --- | --- | --- | --- |
-| Making a login key for a client in the admin screen, shown once (AS7) | built | | `Gateway/ClientDetail.xml`, `AgentAdminServices` |
-| Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers (AS14, built) | built | medium | `provider/pump.rs` |
-| Protocol translation (Chat Completions to a Responses or Anthropic Messages model, and back) | not built | large | `gateway.rs` |
-| Cluster-wide requests per minute (counted per node in memory) | not built | needs a design | `usage.rs` |
-| The legacy `/completions`, files, batches, images, audio and stored-response APIs | not built | medium each | `gateway.rs` |
+Built here: the A2A tasks screen (AS8), CORS for `/a2a` (AS9), a gateway client's key shown once (AS7) and the
+interrupt of a blocked upstream call (AS14). What is open moved to
+[Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) on Dec 2, 2026.
 
 ### Apps
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
 | The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory (AS19, built as `contact-info`, `address-entry`, `approve-placed-order`, `change-order-status` and `place-sales-order`) | built | medium | mr-mantle, mr-marble |
-| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20, brought up to date) | done | small | mr-boss |
+| BOSS's design of the drawer, [design-drawers-commons](../../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20, brought up to date) | done | small | mr-boss |
 
 Built since the first plan listed them: Mantle's active-organization user-facts provider
 (`mantle.party.UserFactServices.get#OrganizationFacts`, Nov 13), BOSS's skills, alias list and tool exposures, and
@@ -140,10 +108,26 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | built Dec 2 |
 | AS20 | BOSS's drawer design brought up to date | mr-boss | built Dec 2 |
 | AS21 | `allow-remote`: kept as a compatibility marker that nothing reads | mr-moqui | closed Dec 1 |
+| AS22 | The drawer's labels in the l10n catalog, with es and zh | mr-moqui, mr-l10n | built Dec 2 |
+| AS23 | A language picker for Translate | mr-moqui | built Dec 2 |
+| AS24 | The history: filters, rename, export and attach | mr-moqui | built Dec 2 |
+| AS25 | The phone's "View page" pill | mr-moqui | built Dec 2 |
+| AS26 | The canvas's phone tabs, Page mode and the Wide border | mr-moqui | built Dec 2 |
+| AS27 | `vue-sfc` refused for an agent that reads untrusted content | mr-moqui | built Dec 2 |
+| AS28 | Lessons from fail-then-succeed and from a repeated Adjust | mr-moqui | built Dec 2 |
+| AS29 | Reactions as feedback (`AgentScore`) | mr-moqui | built Dec 2 |
+| AS30 | Manager and worker agents with a shared budget | mr-moqui | built Dec 2 |
+| AS31 | The Constitution's sales notes from the app's screens | mr-moqui, mr-marble, mr-boss | built Dec 2 |
+| AS32 | A compact Constitution for small windows, and the `rule` tool | mr-moqui, mr-l10n | built Dec 2 |
 
 The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
 AS15, AS19, AS20 and AS21 touch separate files; AS16, AS17 and AS18 share the drawer, its guide and `approval/mod.rs`,
 so they go in that order.
+
+The third batch, AS22 to AS32, was chosen Dec 2, 2026: the internal parts left before archiving this plan (the drawer,
+the canvas, learning and the Constitution); the protocol items moved to Future-Plans. AS22, AS24, AS25 and AS26 share
+`WebrootAssist.js`; AS28 and AS30 share `run/step.rs`; AS27 and AS30 share `agent_admin.rs`; AS31 and AS32 share the
+Constitution's code: each pair goes in order. AS23 and AS29 stand alone.
 
 As built, where it differs from the phase text below: AS4's run-as and chat users other than the caller need
 `ADMIN_LOGIN_AS` and an account holding nothing the caller lacks (a trigger may run as any agent's service user), and
@@ -244,6 +228,61 @@ exposures (`get#MyBalances`, `find#Opportunities`, Insights' queries) name one, 
 decided (Dec 1) to keep it as a marker: nothing reads it, as `Attack-Surface-Web.md` and the XSD say, and each remote
 path (a REST file, an agent tool exposure, a transition) is its own control.
 
+**AS22 The drawer's labels.** `start()` localizes `assist.labels` once through the l10n catalog (`moqui.l10n.localize`,
+as the chat card's `localizeTree`), keeping the English in `assist.labelsEn`; the strings go into mr-l10n's es and zh
+webroot data with their `{placeholders}` kept.
+
+**AS23 Translate's language.** The proposal of a Translate (`m-rich-text`'s text action) has a language select (the
+user's language first, then the languages `prompt::language_name` names) and Translate again; `text_action` takes only
+a code from that list.
+
+**AS24 The history.** Filter chips (All, This record, Running, Waiting) and paging over `read::conversations`; drawer
+calls `renameConversation` (the title), `exportConversation` (a Markdown transcript of the redacted lines the audit
+view uses: turns, answers, approvals and decisions, no reasoning) and `attachConversation` (the page's record), each
+for the conversation's own user.
+
+**AS25 View page.** Below 600 px, a hand-off or an applied navigation folds the drawer into a bottom bar with the
+status, and for a hand-off Let Assist save it and Skip; a tap opens it again.
+
+**AS26 Canvas modes.** The canvas is never moved between parents (its frame would reload): below 600 px Chat and
+Canvas tabs switch with `v-show`; Open in page collapses the drawer to a header strip; a draggable border between the
+canvas and the drawer sets the drawer's width. No swap of sides.
+
+**AS27 `vue-sfc` and untrusted content.** Saving an agent that names `vue-sfc` while its tools reach external content
+(remote A2A and MCP tools, inbound mail, web reads) is refused, where it was warned; seed data so made is logged at
+load. This replaces the worker renderer; the guide's residual risks are rewritten for the sandboxHost frame.
+
+**AS28 Lessons from what happened.** A write that fails, then succeeds on the same anchor in the same turn, proposes a
+lesson worded by a template from the error and the changed arguments. Each canvas Adjust is kept in its message's
+metadata; a similar correction by the same user on a second canvas proposes a lesson on the canvas's skill or screen.
+Both under the memory gate, as `AglProposed`; a lesson's `useCount` counts its uses.
+
+**AS29 Reactions.** A 👍 or 👎 on an agent's reply in a room, by any member, is one `AgentScore` per user and run (1 or
+0, scorer `user-feedback`); removing it removes the score; the drawer's thumbs write the same.
+
+**AS30 Workers.** `AgentDefinition.allowedWorkers` names the agents a manager may call, each a lazy tool
+`agent__<id>`. The call starts a child run (`parentRunId`, the parent's conversation, no messages in its thread) and
+pauses the parent until the child ends; the child's caps are the parent's remaining ones within its own agent's, and
+its spend is charged to the parent; it runs as the requester narrowed by its agent's role group, and its approvals and
+questions are decided in the parent's conversation. One level only; canceling the parent cancels the child.
+
+**AS31 The sales notes.** `AgentScreenDomain` maps a screen path prefix to a Constitution domain (Marble's and BOSS's
+order and customer screens to `sales`); a conversation stores its domains at its start, its agent's and its screen's,
+and its prefix carries those notes.
+
+**AS32 A compact Constitution.** Below `llm-facade/constitution@compact-below-tokens` the prefix carries each rule's id,
+title and level with the instructions, and the core tool `rule` reads a rule's text and notes from the run's snapshot;
+the 40-turn 32k test keeps a set headroom.
+
+As built for the third batch, where it differs: AS27 checks seed data where a run starts, not at load (a run of an
+agent that names `vue-sfc` and reads others' content gets no Vue SFC canvases, with an error naming the agent once);
+AS30's worker tool is a READ that may pause, and a worker's catalog still lists `agent__` tools, refused when called
+("a worker's run calls no workers"); its approvals and questions are cards of the manager's conversation through `GET
+conversation` and `worker.waiting`; AS32's `rule` is a lazy tool (`run_tool`), so it costs no tool-list tokens, and the
+compact section is about a third of the whole. AS22 to AS26 were looked at in a browser only where no model was needed
+(the history's chips, the pill and the Canvas tab's bar at 375 px); the canvas's Page and Wide need a canvas
+([Testing-Needed](../Testing-Needed.md)).
+
 As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
 give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the
 node's memory, so a client sent to another node confirms again. AS14 sends on the async client from a `moqui-lib`
@@ -257,33 +296,42 @@ BOSS design, which still has the canvas rendered in the drawer, as it was.
 
 ## 3. The Constitution
 
-Revised Nov 28, 2026 (archived plan [§7.10](archive/LLM-A2A-Assist.md#710-constitution)): four groups, the rules
+Revised Nov 28, 2026 (archived plan [§7.10](LLM-A2A-Assist.md#710-constitution)): four groups, the rules
 renumbered once in group order, `hold` and `note`, and application notes by domain. What is left:
 
 - The opt-in live-model evaluation of the rules: conflict identification, the two levels, the materiality test, the
   acknowledgement rules and the application notes, in en, es and zh.
-- No shipped agent names the `sales` domain, so C11's note is used by no agent yet.
+- No shipped agent names the `sales` domain, so C11's note is used by no agent yet: AS31 takes it from the app's
+  screens.
 - A customized instance document or an organization's document copied before Nov 28 keeps the old numbering, and
-  holds on every rule, until it is reset or edited.
-- The Chinese title is 共同准则, where mr-l10n's [Voice](../runtime/components/addon/mr-l10n/docs/Voice.md) lists 宪章
-  for Constitution.
+  holds on every rule, until it is reset or edited: decided Dec 2 to document it only (the Constitution guide and the
+  upgrade notes).
+- The Chinese title is 共同准则, where mr-l10n's [Voice](../../runtime/components/addon/mr-l10n/docs/Voice.md) lists 宪章
+  for Constitution: decided Dec 2 to keep it (rules people share, not a legal charter); Voice names it (AS32) and a
+  native reader checks it ([Testing-Needed](../Testing-Needed.md)).
 - The prompt section grew by about a quarter; the 40-turn conversation at a 32k window now compacts three times, the
-  test's ceiling, so the prefix has no room left to grow on a 32k model.
+  test's ceiling, so the prefix has no room left to grow on a 32k model: AS32.
 - The Grok anchors' publication and their embedding headers are deployment checks
-  ([Testing-Needed](Testing-Needed.md)).
+  ([Testing-Needed](../Testing-Needed.md)).
 
 ## 4. Decisions that wait on work
 
-- **OAuth for MCP and A2A** (the first plan's question 10): Moqui as the authorization server, and JWTs from an
-  external identity provider through the general JWT tooling SSO will need.
-- **Vue SFC for agents that read untrusted content** (question 2): only after the worker renderer, with link and
-  resource targets kept internal unless the user turns on external ones.
-- **Cluster-wide gateway limits** need a shared store; the first plan chose none.
+- **Vue SFC for agents that read untrusted content** (question 2): decided Dec 2, never; the worker renderer is not
+  built, and saving such an agent is refused (AS27). Link and resource targets stay internal unless the user turns on
+  external ones, as built.
+- OAuth for MCP and A2A and cluster-wide gateway limits moved to
+  [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
 
 ## 5. For the review pass
 
 Decided Dec 1, 2026: the first release takes AS1 to AS21 ([§2](#2-phases)). Decisions from the terminal pane use a
-sign-in ticket; retention keeps runs with no conversation 90 days and conversations 365. After the first release: the
-canvas's Wide, Page and phone modes; the worker renderer; lessons from fail-then-succeed and repeated Adjust; reactions
-as feedback; manager and worker agents; the remaining drawer extras (the labels in the language packs among them);
-and every open A2A, MCP, remote-client and gateway item but AS7 to AS9 and AS14.
+sign-in ticket; retention keeps runs with no conversation 90 days and conversations 365.
+
+Decided Dec 2, 2026: the internal pass AS22 to AS32 before this plan is archived. The language picker is a select in
+the Translate proposal; the history's attach binds a conversation to the page's record; the pill folds by itself; the
+composer stays a textarea; the canvas modes are tabs, Page and a Wide border; the worker renderer is replaced by a
+refusal; a lesson comes from a failed then successful write in one turn (template-worded) and from a similar Adjust on
+a second canvas; any member's 👍/👎 is an `AgentScore`; workers are child runs that pause their manager, with the
+remaining caps charged back, the requester narrowed, and approvals in the manager's conversation; the sales notes come
+from the app's screens; a small window gets a compact Constitution. The A2A, MCP, remote-client and gateway items are
+in [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).

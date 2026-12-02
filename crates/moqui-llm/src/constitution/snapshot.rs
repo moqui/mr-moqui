@@ -202,11 +202,64 @@ pub fn load(facade: &EntityFacade, hash: &str) -> Result<Option<Arc<Value>>, Err
     Ok(Some(document))
 }
 
+/// The domains a conversation started on `path` carries (plans/archive/LLM-A2A-Assist2.md AS31): the agent's own, then those
+/// `AgentScreenDomain` names for a screen path the path is under (`/qapps` read as `/apps`), each once.
+#[must_use]
+pub fn conversation_domains(facade: &EntityFacade, agent_domains: &[String], path: Option<&str>) -> Vec<String> {
+    let mut out = agent_domains.to_vec();
+    let Some(path) = path.map(|path| path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/')) else {
+        return out;
+    };
+    let path = path.strip_prefix("/qapps").map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
+    let rows = crate::run::quietly(|| {
+        facade
+            .find("moqui.agent.AgentScreenDomain")?
+            .use_cache(true)
+            .disable_authz()
+            .list()
+    });
+    let rows = match rows {
+        Ok(rows) => rows.values().to_vec(),
+        Err(error) => {
+            tracing::error!("the screen domains of the Constitution could not be read: {error}");
+            return out;
+        }
+    };
+    for row in rows {
+        let (Some(prefix), Some(domain)) = (crate::text_of(&row, "screenPath"), crate::text_of(&row, "domain")) else {
+            continue;
+        };
+        let prefix = prefix.trim_end_matches('/');
+        let under = path == prefix || path.starts_with(&format!("{prefix}/"));
+        if under && super::document::is_domain(&domain) && !out.contains(&domain) {
+            out.push(domain);
+        }
+    }
+    out
+}
+
+/// The domains a conversation keeps (`constitutionDomains`, set at its start), else `None` for one made before.
+#[must_use]
+pub fn kept_domains(facade: &EntityFacade, conversation_id: &str) -> Option<Vec<String>> {
+    let row = crate::run::quietly(|| {
+        facade
+            .find("moqui.agent.AgentConversation")?
+            .eq("conversationId", moqui_lib::object::Value::string(conversation_id))
+            .disable_authz()
+            .one()
+    })
+    .ok()
+    .flatten()?;
+    crate::text_of(&row, "constitutionDomains").map(|list| super::document::domains_of(&list))
+}
+
 /// The prompt section of a run's Constitution, from its snapshot, with the application notes of the agent's
 /// `domains`; `None` when it has none or it cannot be read.
-pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String]) -> Option<String> {
+/// `compact` (a small model, AS32) writes the rules' ids, titles and levels only ([`render::compact_section`]).
+pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String], compact: bool) -> Option<String> {
     let hash = picked.hash.as_deref()?;
     match load(facade, hash) {
+        Ok(Some(document)) if compact => Some(render::compact_section(&document, &picked.locale)),
         Ok(Some(document)) => Some(render::prompt_section(&document, &picked.locale, domains).text),
         Ok(None) => {
             tracing::error!("the Constitution snapshot {hash} is missing, so the prompt has no Constitution");
@@ -217,4 +270,15 @@ pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[Strin
             None
         }
     }
+}
+
+/// Whether a model with `window` tokens gets the compact section: under `llm-facade/constitution@compact-below-tokens`
+/// (49152 by default; 0 never).
+#[must_use]
+pub fn compact_for(window: Option<u32>) -> bool {
+    let below = moqui_core::context::conf_env::setting("llm-facade/constitution@compact-below-tokens")
+        .trim()
+        .parse::<u32>()
+        .unwrap_or(49_152);
+    below > 0 && window.is_some_and(|window| window < below)
 }

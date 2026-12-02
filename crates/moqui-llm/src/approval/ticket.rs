@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Decider tickets: how the terminal pane decides over `moqui tui --server` (plans/LLM-A2A-Assist2.md AS18).
+//! Decider tickets: how the terminal pane decides over `moqui tui --server` (plans/archive/LLM-A2A-Assist2.md AS18).
 //!
 //! That client signs every request with its `login_key`, a header login a program could use, so a request of it is
 //! never a person's decision by itself ([`super::Decider::from_request`]). The user confirms who they are once (the

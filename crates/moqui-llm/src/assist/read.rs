@@ -68,6 +68,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::RemoteTask => "remote-task",
         PauseKind::Auth => "auth",
         PauseKind::Budget => "budget",
+        PauseKind::Worker => "worker",
     }
 }
 
@@ -182,6 +183,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 tier: Some(crate::conf::Tier::Fast),
                 ..crate::registry::Want::default()
             }).is_ok(),
+            // what a Translate may target, the user's language first (the text action proposal's select)
+            "languages": languages(moqui_core::user::locale().ok().flatten().as_deref()),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
             "admin": caller.has_permission("AgentAdmin"),
@@ -215,6 +218,18 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "sandbox": "/assist/sandboxHost",
         },
     }))
+}
+
+/// The languages a Translate may target (`[{code, name}]`), the user's own (`locale`) first, then the rest in their order.
+pub(crate) fn languages(locale: Option<&str>) -> Json {
+    let own = locale.and_then(crate::prompt::language_code).unwrap_or("en");
+    let mut list: Vec<&(&str, &str)> = crate::prompt::LANGUAGES.iter().collect();
+    list.sort_by_key(|(code, _)| *code != own);
+    Json::Array(
+        list.into_iter()
+            .map(|(code, name)| json!({"code": code, "name": name}))
+            .collect(),
+    )
 }
 
 /// The user preference that lets a Vue SFC canvas reach other sites (its links and images); off unless the user set it.
@@ -285,8 +300,10 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         .map_or(PAGE_SIZE, |size| size.min(MAX_PAGE_SIZE));
     let page_index = params.int("pageIndex").filter(|index| *index >= 0).unwrap_or(0);
     let filter = params.text("filter").unwrap_or_else(|| "all".to_string());
+    // a worker's conversation (AS30) is its manager's to show, not the history's
     let mut find = quietly(|| facade.find(run::CONVERSATION))?
         .eq("userId", Value::string(&caller.user_id))
+        .condition(Condition::is_null("parentRunId"))
         .disable_authz();
     match filter.as_str() {
         "all" => {}
@@ -623,6 +640,13 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         .iter()
         .map(|row| run_json(&RunRow::of(row), Some(row), admin))
         .collect();
+    // the cards of the runs and of their workers' runs: a worker's approval or question is decided here (AS30)
+    let mut card_run_ids = run_ids.clone();
+    card_run_ids.extend(
+        quietly(|| run::workers::worker_runs(facade, &run_ids))?
+            .into_iter()
+            .map(Value::string),
+    );
     let active_id = text_of(&row, "activeRunId");
     let active_row = active_id
         .as_ref()
@@ -685,11 +709,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
     let mut approvals = Vec::new();
     let mut decided: HashMap<String, Json> = HashMap::new();
     let mut approval_rows: HashMap<String, EntityValue> = HashMap::new();
-    if !run_ids.is_empty() {
+    if !card_run_ids.is_empty() {
         let rows = quietly(|| {
             facade
                 .find(APPROVAL)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .order_by("createdDate", false)
                 .disable_authz()
@@ -744,7 +768,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
 
     // the cards that wait for the user
     let (mut questions, mut handoffs) = (Vec::new(), Vec::new());
-    if !run_ids.is_empty() {
+    if !card_run_ids.is_empty() {
         let budget_refs: BTreeSet<String> = run_rows
             .iter()
             .map(RunRow::of)
@@ -754,7 +778,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         let rows = quietly(|| {
             facade
                 .find(run::QUESTION)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .eq("statusId", Value::string("AgqOpen"))
                 .order_by("createdDate", false)
@@ -768,7 +792,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         let rows = quietly(|| {
             facade
                 .find(HANDOFF)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .condition(Condition::is_in(
                     "statusId",

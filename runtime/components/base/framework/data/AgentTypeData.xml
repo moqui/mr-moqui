@@ -188,6 +188,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgpsRemoteTask" enumTypeId="AgentPauseKind" enumCode="remote-task" sequenceNum="4" description="Remote Task"/>
     <moqui.basic.Enumeration enumId="AgpsAuth" enumTypeId="AgentPauseKind" enumCode="auth" sequenceNum="5" description="Authentication"/>
     <moqui.basic.Enumeration enumId="AgpsBudget" enumTypeId="AgentPauseKind" enumCode="budget" sequenceNum="6" description="Budget"/>
+    <moqui.basic.Enumeration enumId="AgpsWorker" enumTypeId="AgentPauseKind" enumCode="worker" sequenceNum="7" description="Worker"/>
 
     <moqui.basic.EnumerationType enumTypeId="AgentApprovalMode" description="Agent Tool Approval Mode"/>
     <moqui.basic.Enumeration enumId="AgamAsk" enumTypeId="AgentApprovalMode" enumCode="ask" sequenceNum="1" description="Ask the User"/>

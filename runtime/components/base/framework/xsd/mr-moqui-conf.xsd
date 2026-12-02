@@ -1781,6 +1781,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="run-days" type="xs:string" default="90"/>
                 <xs:attribute name="conversation-days" type="xs:string" default="365"/>
             </xs:complexType></xs:element>
+            <xs:element name="constitution" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>The Constitution in an agent's prompt: on a model whose context window is
+                    under compact-below-tokens the prompt carries each rule's id, title and level with the instructions,
+                    and the agent reads a rule's text and application notes with the rule tool; read when a conversation's
+                    prompt prefix is built. 0 always writes the whole text.</xs:documentation></xs:annotation>
+                <xs:attribute name="compact-below-tokens" type="xs:string" default="49152"/>
+            </xs:complexType></xs:element>
             <xs:element name="screen-sessions" minOccurs="0"><xs:complexType>
                 <xs:attribute name="max" type="xs:string" default="64"/>
                 <xs:attribute name="max-per-user" type="xs:string" default="4"/>

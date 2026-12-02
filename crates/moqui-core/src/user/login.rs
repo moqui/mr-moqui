@@ -1500,7 +1500,7 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
 
 /// A new key of `user_id` that opens only `scope` (one of [`KEY_SCOPES`]), as [`get_scoped_key`] makes the logged-in
 /// user's own, for an administrator who sets up a client of that account (the LLM gateway's client key,
-/// plans/LLM-A2A-Assist2.md AS7). A key signs in as its account, so another account than the maker's is theirs to key
+/// plans/archive/LLM-A2A-Assist2.md AS7). A key signs in as its account, so another account than the maker's is theirs to key
 /// only as Login as allows: `ADMIN_LOGIN_AS`, and an account holding no access the maker lacks ([`super::held_beyond`],
 /// SEC-TLS-109). Each key made for another account is logged to `moqui.monitor.audit`. The caller asks for a recent
 /// sign-in, as every lasting credential needs.

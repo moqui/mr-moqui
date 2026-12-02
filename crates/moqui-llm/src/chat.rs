@@ -1075,7 +1075,7 @@ pub(crate) struct Answer {
 
 /// The answer of `decider` (the person who asked only) to the question card `room_id::seq`: a form's values are
 /// checked against its fields as the drawer's are (ask's check_answer), the run resumes, and the card is marked
-/// answered with the choice or text, never a form's values, which are the asker's (plans/LLM-A2A-Assist2.md AS11).
+/// answered with the choice or text, never a form's values, which are the asker's (plans/archive/LLM-A2A-Assist2.md AS11).
 /// Out the run's state as A2A names it.
 ///
 /// # Errors

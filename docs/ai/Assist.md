@@ -197,6 +197,7 @@ What the drawer needs before anything else.
 - 13.14: `features.transcribe` is true when a model is bound to the `transcribe` feature (dictation records audio and
   posts `transcribe`); `browserDictation` when none is and the conf allows the browser's speech API
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
+  `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
   `memory.preference` is the user's permanent memory gate (`ASSIST_MEMORY`, else `assist memory-default`).
@@ -340,6 +341,21 @@ once; one working stops at its next check, and the text streamed so far is kept.
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
+### `POST renameConversation`, `POST attachConversation`, `POST exportConversation`
+
+The history's own calls (plans/archive/LLM-A2A-Assist2.md AS24), on the user's own conversation only (another's is 404):
+
+- **`renameConversation`**: `conversationId`, `title` (one line, at most 200 characters). The conversation keeps it;
+  its first message names it only while it has no title. `{"conversationId", "title"}`.
+- **`attachConversation`**: `conversationId`, `recordEntityName` (an entity, else 400) and `recordId` (at most 255
+  characters): the conversation is about that record, so `GET conversations` with `filter=record` and the record
+  finds it (History's This record). `attach` false takes the binding off. Only the user's own list reads it.
+  `{"conversationId", "recordEntityName", "recordId"}`.
+- **`exportConversation`**: `conversationId`. The transcript as Markdown: the title, each message's text (the
+  user's turns and the agent's answers; no reasoning, tool calls or tool results), and each run's approvals after its
+  last message (the target, the decision, who and when, the feedback; never the arguments).
+  `{"conversationId", "fileName", "markdown"}`.
+
 Archived or not, a conversation is deleted with its runs, messages and files 365 days after its last message
 (`llm-facade/retention@conversation-days`, the daily `clean#AgentData`), unless a run of it has not ended or an
 evaluation cites one; a run with no conversation (a trigger's, an A2A task's) goes 90 days after it ended
@@ -441,7 +457,9 @@ run does not wait for an answer.
 ### `POST feedback`
 
 `messageId` (an assistant message of the user's), `rating` (`up`, `down`, or empty to clear), `note` (at most 2000
-characters). Kept in the message's metadata and shown back as the item's `feedback`. `{"messageId", "feedback"}`.
+characters). Kept in the message's metadata and shown back as the item's `feedback`, and the user's score of the
+message's run: one `AgentScore` per user and run of the scorer `USER_FEEDBACK` (up 1, down 0, the note its reason;
+empty removes it), as a reaction in a room gives (below). `{"messageId", "feedback"}`.
 
 ### `GET tasks`
 
@@ -584,7 +602,8 @@ the caller's own rows only; anything of another user's is 404.
   it is an `LlmCall` (source `api`, its use estimated: the endpoint reports none). 501 `not_available` when no model is
   bound: the drawer then uses the browser's speech API only with `features.browserDictation`.
 - **`POST textAction`**: `action` (`rewrite`, `shorten`, `translate`, `grammar`), `text` (plain text, at most
-  `limits.maxTextActionChars`), `language` (the target of translate; the user's language by default), `field` (the
+  `limits.maxTextActionChars`), `language` (the target of translate, a code of `features.languages`; the user's language by default; any other value
+  is 400), `field` (the
   field's label). One tool-free call on the `text-action` feature (else the fast tier): the system text is the fixed
   scaffold `framework/prompt/text-action.md` and a task line, and the text is the user message wrapped as
   `<untrusted from="field Note">…</untrusted>`, its markers elided, so it is data to change. `{"action", "text",
@@ -632,12 +651,17 @@ approval card ("Remember: …"), and it is kept only when the user approves it (
 
 **Lessons** (plan 7.5, 11). A lesson is anchored to a skill, a screen path or a service. It is proposed by `remember`
 with `about` (the user said "remember for next time" about a procedure), by a rejection with feedback (on the write's
-screen path or service; a tool call has none). It is Proposed and its author's alone until an admin
+screen path or service; a tool call has none), by a write that failed and then succeeded in the same run on the same
+screen path or service (`approval::learn`: "A write here failed ("…"); it worked with `quantity` changed.", trigger
+"Failed, then succeeded: …"), and by a repeated Adjust: each canvas Adjust is kept in its message's metadata
+(`adjust {text, dialect, artifactId}`), and a similar request by the same user on another canvas (half their words in
+common, two or more) proposes the request on the dialect's skill (`openui-lang`), which the agent loads when it writes
+a canvas (`assist::adjust`, trigger "Repeated Adjust: …"; plans/archive/LLM-A2A-Assist2.md AS28). It is Proposed and its author's alone until an admin
 approves it in System › LLM › Lessons (`review#AgentLesson`); Reject or Withdraw takes it back. It never enters a
 frozen prefix: a `skill` load shows up to three of the skill's lessons, a `screen` answer that went to a path two of
 the path's (or a screen above it), and `describe_tools` and the errors of a `run_tool` service two of the service's,
-each a `lesson:` line wrapped as `<untrusted from="lesson">`. A rejection's feedback is a lesson only while the
-requester's memory gate is open.
+each a `lesson:` line wrapped as `<untrusted from="lesson">`, and each use counts in its `useCount`. Every proposal
+but `remember`'s is a lesson only while the requester's memory gate is open.
 
 **Learned and personal skills** (4.9, 7.5, answered question 6). Save as skill (`skill op=draft`) drafts a procedure
 from a finished run's successful `screen` calls (go, set, do; secret-named fields left out) and `run_tool` services,
@@ -750,6 +774,19 @@ pushes the page from 1440 px and overlays it below. Inside: the header (agent pi
 a new conversation; the tier unless the agent fixes it; New, History, Tasks with the badge, a menu with Follow on this
 page, Settings, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
 `m-assist-card`s and `m-assist-composer`, or `m-assist-history` or `m-assist-tasks`.
+
+**History** (`m-assist-history`): a search, filter chips (All, This record when the page names a record, Running,
+Waiting: `GET conversations`' `filter`), the user's conversations 50 at a time with Show more, and on each row Archive
+and a menu with Rename (in the row: Enter keeps, Escape drops), Attach to this record (or Detach) and Export as
+Markdown (the calls above). A row bound to a record has a link mark. Hooks: `[data-assist-history-filter=<key>]`,
+`[data-assist-history-menu=<conversationId>]`, `[data-assist-history-action=rename|attach|export]`,
+`[data-assist-history-rename]`, `[data-assist-history-record]`, `[data-assist-history-more]`.
+
+**View page** (below 600 px, plans/archive/LLM-A2A-Assist2.md AS25). On a phone the drawer covers the page, so when this tab
+applies an agent's navigation (`ui.navigate`) or a hand-off (`handoff.started`) while the drawer is open, the drawer
+folds into a bar at the bottom of the screen (`#m-assist-pill`): Assist's status, or for a hand-off "Review it, then
+Save" with Let Assist save it and Skip (`[data-assist-pill-action=return|skip|open]`; an edited form asks again first,
+as the card does). A tap on the bar opens the drawer again. A float and a wider screen never fold.
 
 **Undocked** (plans/archive/Terminal-Fancy.md §10.5, the floats of [Qvt-Client](../ui/Qvt-Client.md#floats)). Undock
 (`#m-assist-undock`, beside Close; not below 600 px nor on a handheld screen) shuts the drawer and shows the body in a
@@ -964,7 +1001,9 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   not `AgentUse` ([Constitution](Constitution.md)).
 - **Inline text actions**: `m-rich-text` offers Rewrite, Shorten, Translate and Fix grammar in its toolbar when
   `moqui.assist.textActionsOn()` (not on a shared, co-edited document, nor on a field opted out of AI, "AI opt-out"); the selection's text, or the field's as plain
-  text, goes to `POST textAction`, and the proposal shows under the toolbar with Replace, Insert below and Discard. Only
+  text, goes to `POST textAction`, and the proposal shows under the toolbar with Replace, Insert below and Discard. A Translate's proposal also has a
+  language select (`features.languages`, the user's language first) and Translate again, which sends the same text
+  in the language picked. Only
   a click applies it, and a selection that changed meanwhile is never overwritten.
 - **Degrading**: a 501 or 404 from prompts, attachments, transcribe, textAction, memories, skills or a skill draft turns
   that feature off; the drawer goes on.
@@ -986,11 +1025,13 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
-**Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas"); a language picker for
-Translate (the user's language is the target); the history's filters, rename, export and attach; and the phone's "View
-page" pill.
-The composer is a plain text area rather than `m-rich-text`.
+The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
+work on its text.
+
+**Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
+through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the
+English stays in `moqui.assist.labelsEn`. mr-l10n carries their es and zh rows (`EsWebrootDelta.xml`,
+`ZhWebrootDelta.xml`); a label's `{placeholders}` are kept in its translation.
 
 ## The canvas
 
@@ -999,6 +1040,18 @@ list, a dashboard of several lists, a batch confirm. The agent writes it with `w
 page while the drawer stays docked beside it (the drawer pushes the page rather than covering it while a canvas is
 shown, from 600 px), and Back to the page shows the screen again, which stayed mounted under it; Show canvas in the
 drawer brings it back.
+
+**Modes** (plans/archive/LLM-A2A-Assist2.md AS26). The canvas is never moved to another parent, since its frame would reload;
+each mode changes the drawer around it:
+
+- **Wide**: beside a canvas, the drawer's handle (the border between them) sets a width of its own, kept as
+  `localStorage` `ASSIST_CANVAS_WIDTH`, from 320 px to 720 px or 45% of the window when that is more; without a canvas
+  the drawer keeps `ASSIST_WIDTH`. The sides do not swap.
+- **Page**: Open in page on the canvas's bar (`#m-assist-canvas-page`, from 600 px) puts the drawer aside while the
+  canvas has the page; Back to chat (`#m-assist-canvas-chat`) opens it again, as Back to the page and Close do.
+- **Phone** (below 600 px, where the drawer is the screen's width): the drawer has Chat and Canvas tabs
+  (`[data-assist-canvas-tabs]`, `[data-assist-tab=chat|canvas]`); Canvas folds the drawer to a bar at the bottom with the
+  same tabs, the canvas under it, and Chat opens the drawer again.
 
 **`write_ui`** (`crates/moqui-llm/src/tools/ui.rs`: `kind` openui, `title`, `program` the whole program, `patch` only
 the changed statements, `run` a Mutation of the canvas to run) is in the tool list from the start with a small schema
@@ -1235,9 +1288,12 @@ action name; a height clamped to 60–4000). What fails is dropped (a read or su
   and revalidated once a version like any other.
 
 **Residual risks**, accepted (answered open question 2: the watchdog and the link and resource restrictions). These are
-why the dialect is **off by default per agent**, and why **the worker renderer is required before Vue SFC is enabled for
-any agent that reads untrusted content** (a component in a worker that sends DOM operations to an allowlist applier with
-no `href`, `action`, `<meta>` or navigation; the watchdog and the checks are not a substitute for it). A component the
+why the dialect is **off by default per agent**, and why **an agent that reads untrusted content never has it**
+(decided Dec 2, 2026, plans/archive/LLM-A2A-Assist2.md AS27, in place of a worker renderer: a component in a worker sending DOM
+operations to an allowlist applier, which Quasar's components, needing the real DOM, could not run in). Saving an agent
+that names `vue-sfc` while it answers A2A or MCP clients, is a chat member, may call a remote A2A agent or MCP server,
+or has a document trigger is refused; a run of such an agent made so by seed data or a later remote row gets no Vue SFC
+canvases, and an error names the agent once. A component the
 model wrote, perhaps steered by text in data it read, can still move data it read out of the page through channels CSP
 does not close, and the watchdog catches a navigation only after the request has left:
 
@@ -1246,11 +1302,13 @@ does not close, and the watchdog catches a navigation only after the request has
   `load` nor a `pagehide`, so it leaves **no watchdog signal at all**; even an ordinary navigation leaves only after the
   request, carrying whatever the component put in the URL, has gone. CSP ships no navigation directive (`navigate-to` was
   dropped) and the Navigation API's `navigate` event does not fire in an opaque-origin document, so the frame cannot be
-  made to cancel it.
+  made to cancel it. The frame is framed by `/assist/sandboxHost`, whose `frame-src` allows only this site's
+  `/assist/sandbox`, so the frame's own navigation cannot load another site's page (a request to this site, a 204 and
+  a download still go unseen).
 - **WebRTC.** `connect-src 'none'` does **not** govern `RTCPeerConnection`, so a STUN/TURN server URL could carry data
   out over DNS/UDP. The runtime deletes `RTCPeerConnection`, `webkitRTCPeerConnection` and `RTCDataChannel` before the
-  component runs and the server's check refuses them, but a renderer the model replaced could restore them; only the
-  worker renderer removes the capability for good.
+  component runs and the server's check refuses them, but a renderer the model replaced could restore them, which is
+  why an agent that reads untrusted content does not write Vue SFC (above).
 - **Other sites' images.** The "Other sites" option adds `https:` to `img-src`, so `new Image().src` could carry a
   read's data to any host. That is why a Vue SFC canvas **cannot read through the proxy while other sites are on** (above):
   the two are mutually exclusive, which closes this channel but does not remove the toggle's own risk for content the
@@ -1408,6 +1466,11 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   before the agent joined or before the conversation began, one the conversation answered already, and one older than
   five minutes that is not its sender's newest are left, so handing the entry point an old message starts no run. Only
   an agent's chat user may be given the `agent` role (`add#Member`, `set#MemberRole`).
+- **Reactions as feedback** (plans/archive/LLM-A2A-Assist2.md AS29). A 👍 or 👎 (any skin tone) a member adds to an agent's
+  reply (its content's `assist.runId`) is that member's score of the run: `react#Message` calls
+  `AgentEvalServices.record#UserFeedback`, which keeps one `AgentScore` per user and run of the scorer `USER_FEEDBACK`
+  (1 or 0, source `AgssReview`; a new thumb replaces the member's own), and taking it back removes it. Other keys, an
+  external actor's reaction and an encrypted room's give none. The Evals screens show them beside the other scorers.
   The sender needs `AgentUse` (else a one-line reply says so).
 - **The run.** As the sender, on the chat surface (`question.inline`, `approval.link`), in the conversation of
   `(room, thread root, sender)` (`AgentConversation.chatRoomId`, `threadRootEventSeq`); the reply's thread is the
@@ -1439,6 +1502,28 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   shows it) draws for a message with `event.assist`; the person who asked answers a form question there too, its values
   checked as the drawer's are and shown to nobody else (`valuesJson` of `decide#ChatCard`), except a form with a record
   field, which is answered in Assist.
+
+### Workers
+
+A manager agent may hand a task to the agents its `allowedWorkers` names (System › LLM › Agents, Workers; plans/LLM-A2A-
+Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools/worker.rs`) the model finds with
+`find_tools` and calls through `run_tool` with a `message`, everything the worker needs, since it sees nothing else.
+
+- **The run.** The call starts the worker's run (`run::workers`): the requesting user's, on the manager's surface, in a
+  conversation of its own whose `parentRunId` names the manager run (the history leaves it out), narrowed as the manager
+  is and bounded by the worker's role group as any of its runs is. The manager pauses (`InputRequired`, pause kind
+  `AgpsWorker`, `pauseRef` the worker's run) and takes no message meanwhile; when the worker's run ends, its last answer,
+  wrapped as `<untrusted from="agent:<id>">`, is the tool's result (an end without an answer is an error the model
+  reads), and the manager goes on.
+- **The budget.** The worker's caps are what the manager has left of its tokens, cost and seconds, within the worker's
+  own agent's; when it ends, its tokens and cost are added to the manager run's totals, which the manager's next step
+  reads its budget from. Two workers at once may each go one step past what was left.
+- **Its questions and approvals.** They are the user's to decide in the manager's conversation: `GET conversation`
+  gives the cards of the conversation's runs and of their workers' runs, and the manager's stream carries
+  `worker.waiting` (`{runId, workerRunId, pauseKind}`) when a worker pauses, so the drawer reads them again.
+- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers. Canceling or ending the
+  manager cancels its workers still at work. An agent is not its own worker, and a name that is not an agent is
+  refused when the agent is saved.
 
 ### Triggers
 
@@ -1506,7 +1591,8 @@ dialects and Constitution domains, a New agent dialog, and each agent's page wit
 Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
-dialects of this server (naming `vue-sfc` saves with a warning: [the worker renderer](#the-canvas) is not built),
+dialects of this server (naming `vue-sfc` is refused for an agent that reads content other people wrote, as
+[Vue SFC canvases](#vue-sfc-canvases) says, and saves with a warning otherwise),
 Constitution domains, budgets above 0, a start path on this server, a2aSkillsJson a JSON list, and the role group and
 users existing. Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
 `chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller

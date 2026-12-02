@@ -872,6 +872,7 @@ fn merge_llm_facade(base: &MNode, over: &MNode) {
         "limits",
         "content-log",
         "retention",
+        "constitution",
         "screen-sessions",
         "mcp",
         "gateway",

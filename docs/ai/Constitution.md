@@ -57,6 +57,10 @@ One whole document, never merged:
 2. **The instance's own document**: `runtime/conf/Constitution.json`.
 3. **The shipped default.**
 
+A document made before the revision of Nov 28, 2026 (an instance document, or an organization's copied from the
+default before then) keeps its own rule ids and has no groups or levels, so every rule in it holds until it is reset to
+the shipped default or edited in System › Constitution › Edit; nothing renumbers it (decided Dec 2, 2026).
+
 A source that cannot be read or is invalid is logged by source and organization and passed over, with a diagnostic
 readers and editors see; a provider failure is never taken for "no organization document". When not even the shipped
 default can be used, no Constitution applies and agent runs go on without the section.
@@ -106,6 +110,15 @@ The prompt section (`render.rs`) comes after the release texts and before the ag
 instructions: `## {title}`, the shared instructions, then the rules, and a hint to find `get#ConstitutionReferences`.
 It is never cut.
 
+**A small model** (plans/archive/LLM-A2A-Assist2.md AS32). On a model whose context window is under
+`llm-facade/constitution@compact-below-tokens` (49152 by default; 0 never) the section carries the shared instructions
+and each rule's id, title and level under its group's heading, about a third of the whole, and says to read a rule
+before relying on it or raising it: the lazy tool `rule` (`run_tool` with `{"name": "rule", "parameters": {"id":
+"C05"}}`, `crates/moqui-llm/src/tools/rule.rs`) answers one rule's text and the notes of the conversation's domains from
+the run's snapshot, as the whole section would have written them. The choice is made when a conversation's prefix is
+built, by the model it is built for. The 40-turn conversation at a 32k window keeps its first prompt within a fifth of
+its budget (`run/tests.rs`), so the next growth of the prefix fails that test before it reaches a user.
+
 ```
 ### {group title}
 
@@ -116,9 +129,12 @@ dev: {the rule's application note for dev}
 
 A group's heading is written where a rule names another group than the rule before it. `[hold]`, `[note]` and a note's
 domain are written as the document has them in every language, as rule ids are, and the shared instructions say what
-they mean; a rule that names no level gets no mark. An agent gets the notes of its own domains only:
-`AgentDefinition.constitutionDomains` is a comma list (dev-aide's Dev Assist has `dev`), and an agent with none gets no
-notes. A change of an agent's domains applies to its new conversations, as a change of its instructions does. A conversation's frozen prefix records the run key it was built for
+they mean; a rule that names no level gets no mark. A conversation gets the notes of its domains, set when it starts
+(`AgentConversation.constitutionDomains`): its agent's (`AgentDefinition.constitutionDomains`, a comma list; dev-aide's
+Dev Assist has `dev`), then those of the screen it started on, where an app's seed data maps a screen path to a domain
+(`moqui.agent.AgentScreenDomain`: Marble's Order and Customer screens and BOSS's Sales and Customer Service apps to
+`sales`; plans/archive/LLM-A2A-Assist2.md AS31), so only a conversation started there pays for those notes. With none, none. A
+change of an agent's domains, or of the screen map, applies to new conversations, as a change of its instructions does. A conversation's frozen prefix records the run key it was built for
 (`AgentConversation.constitutionKey`); a run with another key (an edit, another organization, another language)
 rebuilds the prefix before its first call, and the same key keeps the same bytes. System › LLM › Prompt Preview shows
 the section a new run would get.

@@ -4526,6 +4526,11 @@
                                 '<template v-if="proposal.state === \'ready\'"><q-btn dense unelevated no-caps color="primary" :label="proposal.labels.replace" data-assist-text-apply="replace" @click="useProposal(\'replace\')"></q-btn>' +
                                     '<q-btn dense flat no-caps :label="proposal.labels.insertBelow" data-assist-text-apply="insert" @click="useProposal(\'insert\')"></q-btn></template>' +
                                 '<q-btn dense flat no-caps :label="proposal.labels.discard" data-assist-text-apply="discard" @click="proposal = null"></q-btn>' +
+                                // a Translate's language: the user's own first (bootstrap features.languages), then Translate again
+                                '<template v-if="proposal.key === \'translate\' && proposal.languages.length"><q-space></q-space>' +
+                                    '<q-select dense options-dense borderless emit-value map-options style="min-width: 9em" v-model="proposal.language" :options="proposal.languages"' +
+                                        ' option-value="code" option-label="name" :aria-label="proposal.labels.language" data-assist-text-language></q-select>' +
+                                    '<q-btn dense flat no-caps :label="proposal.labels.translateAgain" :disable="proposal.state === \'loading\'" data-assist-text-apply="again" @click="translateAgain"></q-btn></template>' +
                             '</div>' +
                         '</div>' +
                         '<textarea v-if="isPlain" ref="plainArea" :id="id ? id + \'_plain\' : null" class="m-rich-text-plain" :style="{minHeight: minHeight}" :value="plainText"' +
@@ -4680,14 +4685,28 @@
                     const sel = editor.state.selection;
                     source = { selected: !sel.empty, from: sel.from, to: sel.to, text: sel.empty ? moqui.richText.toPlain(this.local) : editor.state.doc.textBetween(sel.from, sel.to, "\n\n") };
                 } else return;
-                const labels = assist.labels;
+                const languages = item.key === "translate" && assist.textLanguages ? assist.textLanguages() : [];
+                this.proposal = { token: "", key: item.key, state: "loading", label: assist.labels.proposing, source, plain: this.isPlain, text: "",
+                    error: "", labels: assist.labels, languages, language: languages.length ? languages[0].code : "" };
+                this.runProposal();
+            },
+            // The proposal's action on the text it was asked for (its source, whatever the selection is now), in the language
+            // picked for a Translate; a later run replaces an earlier one's answer.
+            runProposal() {
+                const assist = moqui.assist;
+                const proposal = this.proposal;
+                if (!assist || !proposal) return;
+                const labels = proposal.labels;
                 const token = assist.newId("t-");
-                this.proposal = { token, key: item.key, state: "loading", label: labels.proposing, source, plain: this.isPlain, text: "", error: "", labels };
+                Object.assign(proposal, { token, state: "loading", label: labels.proposing, error: "" });
                 const mine = () => this.proposal && this.proposal.token === token;
-                assist.runTextAction(item.key, source.text, { field: this.label }).then((json) => {
+                const options = { field: this.label };
+                if (proposal.key === "translate" && proposal.language) options.language = proposal.language;
+                assist.runTextAction(proposal.key, proposal.source.text, options).then((json) => {
                     if (mine()) Object.assign(this.proposal, { state: "ready", text: String(json.text || "") });
                 }, (err) => { if (mine()) Object.assign(this.proposal, { state: "failed", error: (err && err.errors) || labels.errorTitle }); });
             },
+            translateAgain() { this.runProposal(); },
             useProposal(mode) {
                 const proposal = this.proposal;
                 this.proposal = null;

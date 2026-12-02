@@ -338,7 +338,8 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
             ("enum_find", Classification::Read),
             ("enum_sneaky", Classification::Read),
             ("enum_update", Classification::Write),
-            // the framework's own add-on tool (phase 13.14)
+            // the framework's own add-on tools: a rule of the Constitution (AS32), Save as skill (phase 13.14)
+            ("rule", Classification::Read),
             ("save_skill", Classification::Read),
             ("test_lazy", Classification::Read),
         ],

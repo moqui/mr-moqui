@@ -956,3 +956,75 @@ test("Assist settings: a list filtered by every word, counted, and its rows turn
     const many = Array.from({ length: 1201 }, (_, at) => "T" + at);
     assert.deepEqual(assist.settingsChunks(many, assist.SETTINGS_MAX_IDS).map((chunk) => chunk.length), [500, 500, 201]);
 });
+
+test("the labels in the user's language: each English label through the catalog once, the English kept, a missing one left", () => {
+    const saved = Object.assign({}, assist.labels);
+    const savedEn = assist.labelsEn;
+    try {
+        assist.labelsEn = null;
+        const catalog = { "New conversation": "Nueva conversación", "At most {n} files": "Como máximo {n} archivos" };
+        assist.localizeLabels((text) => catalog[text] || text);
+        assert.equal(assist.labels.newConversation, "Nueva conversación");
+        assert.equal(assist.labels.attachTooMany.replace("{n}", 3), "Como máximo 3 archivos", "a placeholder survives");
+        assert.equal(assist.labels.history, "History", "a label the catalog lacks stays English");
+        assert.equal(assist.labelsEn.newConversation, "New conversation");
+        // again, from the English: a second catalog replaces the first rather than translating a translation
+        assist.localizeLabels((text) => (text === "New conversation" ? "新建对话" : ""));
+        assert.equal(assist.labels.newConversation, "新建对话");
+        assert.equal(assist.labels.attachTooMany, "At most {n} files", "an empty answer keeps the English");
+    } finally {
+        Object.assign(assist.labels, saved);
+        assist.labelsEn = savedEn;
+    }
+});
+
+test("Translate's languages come from bootstrap, the user's first; a row without a code is dropped", () => {
+    const saved = assist.state.bootstrap;
+    try {
+        assist.state.bootstrap = { features: { languages: [{ code: "es", name: "Spanish" }, { name: "no code" }, null, { code: "de", name: "German" }] } };
+        assert.deepEqual(assist.textLanguages().map((one) => one.code), ["es", "de"]);
+        assist.state.bootstrap = { features: {} };
+        assert.deepEqual(assist.textLanguages(), [], "an older server: no select");
+    } finally {
+        assist.state.bootstrap = saved;
+    }
+});
+
+test("the history's params: search, a filter, the page's record for This record, and none without one", () => {
+    const history = { search: "price", filter: "all" };
+    assert.deepEqual(assist.historyParams(history, null, 0), { search: "price", pageSize: 50, pageIndex: 0 });
+    assert.deepEqual(assist.historyParams({ filter: "waiting" }, null, 2), { search: null, pageSize: 50, pageIndex: 2, filter: "waiting" });
+    const record = { entity: "mantle.order.OrderHeader", id: 100, title: "Order 100" };
+    assert.deepEqual(assist.historyParams({ filter: "record" }, record, 0),
+        { search: null, pageSize: 50, pageIndex: 0, filter: "record", recordEntityName: "mantle.order.OrderHeader", recordId: "100" });
+    assert.equal(assist.historyParams({ filter: "record" }, null, 0), null, "This record with no record on the page asks nothing");
+    assert.equal(assist.historyParams({ filter: "record" }, { entity: "x" }, 0), null);
+});
+
+test("the phone's View page pill: a navigation or a hand-off folds the open drawer below 600 px, never a float or a wide screen", () => {
+    const phone = { phone: true, open: true, floated: false };
+    assert.equal(assist.shouldFold("ui.navigate", phone), true);
+    assert.equal(assist.shouldFold("handoff.started", phone), true);
+    assert.equal(assist.shouldFold("ui.fill", phone), false, "a fill on the page shown keeps the drawer");
+    assert.equal(assist.shouldFold("ui.navigate", { phone: false, open: true }), false);
+    assert.equal(assist.shouldFold("ui.navigate", { phone: true, open: false }), false, "nothing to fold");
+    assert.equal(assist.shouldFold("handoff.started", { phone: true, open: true, floated: true }), false);
+});
+
+test("the canvas's modes: Wide lets the drawer reach 45% of the window, the Canvas tab and Open in page put the drawer aside", () => {
+    assert.deepEqual(assist.widthLimits(1280, false), { min: 320, max: 720 });
+    assert.deepEqual(assist.widthLimits(1280, true), { min: 320, max: 720 }, "45% of 1280 is less than 720");
+    assert.deepEqual(assist.widthLimits(2560, true), { min: 320, max: 1152 });
+    const s = assist.state;
+    const saved = { open: s.open, folded: s.folded, canvasPage: s.canvasPage };
+    try {
+        s.open = true;
+        assist.canvasTab();
+        assert.deepEqual([s.open, s.folded], [false, "canvas"], "the phone's Canvas tab folds the drawer to the tabs");
+        s.open = true; s.folded = false;
+        assist.canvasPageMode();
+        assert.deepEqual([s.open, s.canvasPage], [false, true], "Open in page");
+    } finally {
+        Object.assign(s, saved);
+    }
+});

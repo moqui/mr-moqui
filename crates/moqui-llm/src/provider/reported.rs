@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The context a local model server reports it runs a model with (plans/LLM-A2A-Assist2.md AS6), which `probe#Model`
+//! The context a local model server reports it runs a model with (plans/archive/LLM-A2A-Assist2.md AS6), which `probe#Model`
 //! shows beside the configured window, since a window larger than the server runs overflows on the server instead of
 //! being compacted here. Two servers say it:
 //!

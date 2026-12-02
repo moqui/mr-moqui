@@ -33,9 +33,11 @@
 //! state a turn carries; [`prompts`] is the suggested prompts' registration point; [`audit`] has the admin services of
 //! System › LLM › Conversations, Runs and Approvals.
 
+mod adjust;
 pub mod audit;
 mod canvas;
 mod extras;
+mod history;
 pub mod files;
 pub mod prompts;
 mod read;
@@ -78,6 +80,9 @@ pub const CALLS: &[&str] = &[
     "turn",
     "cancel",
     "archive",
+    "renameConversation",
+    "attachConversation",
+    "exportConversation",
     "retry",
     "follow",
     "context",
@@ -399,6 +404,9 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "turn" => write::turn(&caller, params),
         "cancel" => write::cancel(&caller, params),
         "archive" => write::archive(&caller, params),
+        "renameConversation" => history::rename(&caller, params),
+        "attachConversation" => history::attach(&caller, params),
+        "exportConversation" => history::export(&caller, params),
         "summarize" => write::summarize(&caller, params),
         "retry" => write::retry(&caller, params),
         "follow" => write::follow(&caller, params),

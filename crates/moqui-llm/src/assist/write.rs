@@ -585,7 +585,7 @@ pub(super) fn archive(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST summarize`: the user's own conversation (`conversationId`) has its earlier messages summarized by its next
-/// run, before that run's first model call and whatever the window's watermark (plans/LLM-A2A-Assist2.md AS10): all
+/// run, before that run's first model call and whatever the window's watermark (plans/archive/LLM-A2A-Assist2.md AS10): all
 /// but the last three of the user's turns become a summary on the agent's model. With `summarize` false the request is
 /// taken back. Nothing runs now, so the summary is the run's own call, in its lease, budget and call log.
 /// `{"conversationId", "summarizeNext"}`.
@@ -712,7 +712,7 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST returnHandoff`: "Let Assist save it" on a hand-off of the user's own that still waits for a save: the approval
-/// is Approved again and the run saves what the agent proposed (plans/LLM-A2A-Assist2.md AS17). Only from the browser
+/// is Approved again and the run saves what the agent proposed (plans/archive/LLM-A2A-Assist2.md AS17). Only from the browser
 /// session by its cookie with the session token, as a decision.
 pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
     let handoff_id = params.required("handoffId")?;
@@ -905,9 +905,17 @@ pub(super) fn feedback(caller: &Caller, params: &Params) -> Answer {
             }
             message.set("metadataJson", Value::string(metadata.to_string()));
             message.update(facade)?;
-            Ok(Some(feedback))
+            Ok(Some((feedback, text_of(&message, "runId"))))
         })
     })?;
-    let feedback = kept.ok_or_else(|| DrawerError::not_found("assistant message", &message_id))?;
+    let (feedback, run_id) = kept.ok_or_else(|| DrawerError::not_found("assistant message", &message_id))?;
+    // the thumbs are the user's score of the run too (AS29), as a 👍 or 👎 reaction in a room is
+    if let Some(run_id) = run_id {
+        if let Err(error) = quietly(|| {
+            crate::feedback::record(facade, &run_id, &caller.user_id, rating.as_deref(), None, note.as_deref())
+        }) {
+            tracing::warn!("the feedback on message {message_id} was not kept as a score: {error}");
+        }
+    }
     Ok(json!({"messageId": message_id, "feedback": feedback}))
 }
