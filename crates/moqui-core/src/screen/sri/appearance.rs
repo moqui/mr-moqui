@@ -825,7 +825,7 @@ pub fn scheme_contrast(scheme: &ColorScheme) -> Vec<ContrastCheck> {
             }
             colors
                 .iter()
-                .find(|(token, _)| token == name)
+                .find(|(color_name, _)| color_name == name)
                 .map(|(_, value)| value.trim().to_string())
         };
         for (foreground, background, minimum) in CONTRAST_PAIRS {
