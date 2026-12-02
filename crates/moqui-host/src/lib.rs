@@ -64,6 +64,8 @@ use moqui_channels as _;
 // Certificates by ACME from System › Certificates (plans/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
 mod acme;
+#[cfg(feature = "presenter")]
+pub mod browser_worker;
 pub mod chromium;
 // The database drivers (crates/moqui-drivers), at their old path.
 pub use moqui_drivers as db;
@@ -863,7 +865,7 @@ pub fn main() {
 /// The browser terminal's helper modes (plans/archive/Terminal-Fancy.md §7.2): when the first argument names one, run
 /// it and answer its exit status, else `None`. `term-exec` becomes the program of a host session on its pty, and
 /// answers only when it could not; `term-hold` is the holder of host sessions (`term::hold`), which outlives the
-/// server. Every binary that hosts a server calls this before anything else: [`main`], and the Desktop app's, whose
+/// server; `browser-worker` runs the presenter's browsers (plans/Assist-Presenter.md §2.2). Every binary that hosts a server calls this before anything else: [`main`], and the Desktop app's, whose
 /// node in process starts its own executable. It takes no conf and starts no runtime.
 pub fn terminal_helper(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
@@ -871,6 +873,8 @@ pub fn terminal_helper(args: &[String]) -> Option<i32> {
         Some("term-exec") => Some(term::exec::term_exec()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]
         Some("term-hold") => Some(term::hold::term_hold()),
+        #[cfg(feature = "presenter")]
+        Some("browser-worker") => Some(browser_worker::main(&args[1..])),
         _ => None,
     }
 }

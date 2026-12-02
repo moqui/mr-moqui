@@ -22,6 +22,8 @@ inbound-smtp = ["moqui-host/inbound-smtp"]
 rtc = ["moqui-host/rtc"]
 # Local speech to text (not built yet; off in every package).
 speech-local = ["moqui-host/speech-local"]
+# The Assist presenter (plans/Assist-Presenter.md), in Enterprise and Maximal.
+presenter = ["moqui-host/presenter"]
 # Phone calls (crates/moqui-sip), in Enterprise, Maximal and Debug.
 sip = ["moqui-host/sip"]
 # Business messaging channels (crates/moqui-channels: SMS on Telnyx), in Enterprise and Maximal.

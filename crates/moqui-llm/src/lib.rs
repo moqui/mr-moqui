@@ -30,6 +30,7 @@ mod agent_admin;
 pub mod ai_task;
 pub mod approval;
 pub mod assist;
+pub mod browser;
 pub mod chat;
 pub mod chat_command;
 pub mod conf;
