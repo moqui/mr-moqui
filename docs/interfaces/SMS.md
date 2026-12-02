@@ -537,6 +537,46 @@ documentation of the Conversation API ([API reference](https://developers.sinch.
   test takes a queued Sinch text into its room: the in-memory test database cannot store `ingest#Event`'s batch
   inside the queue's transaction.
 
+### JMP
+
+**Not yet tested with JMP** (plans/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
+adapter name `sms-jmp`, network SMS) is a [JMP](https://jmp.chat) personal number, one a bridge, whose texts are XMPP
+messages between the number's address on this server (`+15551234567@<xmpp-server@domain>`) and the outside numbers'
+at JMP's gateway (`+15557654321@cheogram.com`), over the server's XMPP federation ([XMPP, Federation](XMPP.md#federation)).
+No webhook, no provider key: the federation stream authenticates the gateway's domain. Its calls come by the number's
+SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)) into the same pair room.
+
+1. **On this server**: XMPP on with its domain, and federation on (`xmpp-server@s2s-enabled`, its port 5269 open and
+   the domain's `_xmpp-server._tcp` record); System, Readiness warns of a JMP number while federation is off. The
+   number is a `PhoneNumber` routed to its person (`PnrUser`).
+2. **The bridge**: the person connects it in Settings, Chat, JMP (`JmpServices.connect#MyJmp`, unless
+   `chat@jmp-self-service` is `false`), or an administrator makes it: network SMS, adapter `sms-jmp`, `ownerUserId` the
+   person, configuration `number` (E.164, the bridge's one number), `gateway` (`cheogram.com` by default) and the common
+   limits above; then the number's "Texts through" names it.
+3. **At JMP**: text JMP's bot (the gateway itself, which the bot room here reaches once a first message comes, or from
+   any XMPP app) `change jabber id`, and give it the number's address shown in Settings, Chat.
+
+- **A person's own number** (D-J6): JMP takes no automated texts, so a JMP number is never the system's text sender
+  (`update#VoicePolicy`, `store#PhoneNumber`, `store#Bridge` refuse `jmpNoAutomation`) and carries no rooms' text members
+  ([Text members of a room](#text-members-of-a-room); `store#PhoneNumber` and `check#SmsSend` refuse it, and the add
+  dialog leaves it out).
+- **In.** The host's federation router hands a message to the number's address to `SmsServices.receive#JmpStanza`,
+  which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
+  the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a
+  body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers. A
+  message from the gateway itself is JMP's bot's, kept in the number's bot room (its owner's private room, mapped
+  `bot`), whose messages go back to the gateway: commands by hand until J7.
+- **Out.** After `check#SmsSend` (grants, limits, opt-out), a `chat` message from the number's address asking for a
+  receipt, then each file as its own message with its link (the XMPP upload URL a file of a federated chat has). The
+  delivery's id is the first message's id; a lost stream answers nothing back, so a send is accepted once queued.
+  Federation off is not connected, and the texts wait.
+- **No group texts yet**: how JMP sends one (XEP-0033 addresses) is J0's to check, so the bridge's `groupMax` is 0 and a
+  group text that comes in goes to its sender's pair room ([Group texts](#group-texts)).
+- **Tests**: `crates/moqui-channels/src/jmp_tests.rs`, against a recording federation link and hand-written stanzas
+  (J0 replaces them with captured ones): a text each way and its receipt, a file each way, a group text, a stanza not
+  from the gateway refused, the bot room both ways, a text and a call in one pair room; `framework/test/SmsJmp.spec.js`:
+  the `jmpNoAutomation` refusals and the self-service connect and disconnect, each with its positive case.
+
 ## Tests
 
 - `framework/test/SmsSpam.spec.js` (blocked numbers and the spam filter: the rules and the threshold; a spam text out of

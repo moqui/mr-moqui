@@ -105,6 +105,8 @@ pub fn artifacts_changed(factory: &ExecutionContextFactory) {
 const LOCATIONS: &[(&str, &str)] = &[
     ("moqui_git::", "git"),
     ("moqui_collab::", "collab"),
+    // a JMP number's stanzas (crates/moqui-channels), the host's channels feature
+    ("moqui_channels::", "channels"),
     ("moqui_tools::", "tools"),
     // CalcGrid (crates/moqui-calc), linked under the host's xlsx feature
     ("moqui_calc::", "calc"),

@@ -23,7 +23,9 @@
 //!   configuration), connected only at public addresses ([`GuardedConnector`]) unless `xmpp-server@s2s-allow-internal`.
 //! - **What comes in** goes to [`HostRouter`]: the answer to an iq this node asked ([`HostLink::request`]), the
 //!   server's own iqs (ping, disco), and a message or presence to a user, which `XmppServices.receive#RemoteStanza`
-//!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered.
+//!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered; and a message
+//!   to a phone number's JID (`+15551234567@<domain>`), which its JMP bridge takes (`SmsServices.receive#JmpStanza`,
+//!   plans/JMP-Chat.md J3).
 //! - **What goes out** of a conversation with a remote JID: the bridge `XMPP_FEDERATION`'s adapter, [`XmppAdapter`].
 //! - **The link.** [`HostLink`] is installed as `moqui_core::comms::XmppLink` while the node federates, so the chat
 //!   bridge adapters and the SIP engine send stanzas through it.
@@ -563,8 +565,13 @@ impl Router for HostRouter {
             .as_ref()
             .is_some_and(|to| to.domain == self.domain && to.node.as_deref().is_some_and(|node| node.starts_with('+')));
         if to_number {
-            if stanza.name() != "presence" {
-                self.reply(stanza_error(&stanza, "cancel", "item-not-found", None));
+            if stanza.name() == "message" && kind != "error" {
+                if let Some(to) = to {
+                    self.to_number(domain, to, stanza);
+                }
+            } else if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
+                // Jingle and the bot's commands are J5's and J7's
+                self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
             }
             return;
         }
@@ -662,6 +669,71 @@ impl HostRouter {
 }
 
 impl HostRouter {
+    /// A message from `domain` to a phone number's JID: the number's `sms-jmp` bridge takes it
+    /// (`SmsServices.receive#JmpStanza`, on a request worker); a number no JMP bridge has is not found.
+    fn to_number(&self, domain: &str, number: jids::Address, stanza: Element) {
+        let Some(backend) = self.backend.get().cloned() else {
+            return;
+        };
+        let text_of =
+            |name: &str, namespace: &str| stanza.get_child(name, namespace).map(Element::text).unwrap_or_default();
+        let receipt = stanza
+            .get_child("received", ns::RECEIPTS)
+            .map(|received| attr(received, "id"))
+            .unwrap_or_default();
+        let links: Vec<String> = stanza
+            .children()
+            .filter(|child| child.is("x", ns::OOB))
+            .filter_map(|oob| oob.get_child("url", ns::OOB).map(Element::text))
+            .take(10)
+            .collect();
+        // a group text's numbers (XEP-0033)
+        let addresses: Vec<String> = stanza
+            .get_child("addresses", ns::ADDRESSES)
+            .map(|list| {
+                list.children()
+                    .filter(|address| address.is("address", ns::ADDRESSES))
+                    .map(|address| attr(address, "jid"))
+                    .filter(|jid| !jid.is_empty())
+                    .take(20)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parameters = json!({
+            "domain": domain, "from": attr(&stanza, "from"), "number": number.node.clone().unwrap_or_default(),
+            "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"),
+            "body": text_of("body", ns::CLIENT), "receivedId": receipt, "oobList": links, "addressList": addresses,
+        });
+        let s2s = self.s2s.get().cloned();
+        self.runtime.spawn(async move {
+            let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+            let answer = match backend
+                .call(Caller::Internal, client, services::RECEIVE_JMP, parameters)
+                .await
+            {
+                Ok(answer) => answer,
+                Err(err) => {
+                    tracing::warn!("XMPP s2s: a text from {} was not taken: {err}", attr(&stanza, "from"));
+                    return;
+                }
+            };
+            let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            if text("outcome") == "accepted" {
+                return;
+            }
+            tracing::debug!(
+                "XMPP s2s: a message from {} to a number: {}",
+                attr(&stanza, "from"),
+                text("reasonCode")
+            );
+            if text("reasonCode") == "notFound" {
+                if let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) {
+                    let _ = s2s.send(stanza_error(&stanza, "cancel", "item-not-found", None));
+                }
+            }
+        });
+    }
+
     /// A presence or groupchat message from `domain` to a room (XEP-0045): `receive#RemoteStanza` decides, then the
     /// joiner gets the occupants' presence, its own and the subject; a leaver its unavailable presence; a refused join
     /// its error; an occupant's message goes to every occupant from its nickname.

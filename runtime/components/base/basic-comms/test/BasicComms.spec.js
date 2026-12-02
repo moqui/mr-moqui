@@ -243,7 +243,11 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })
+        // a number routed to john (plans/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
+        const jmpNumber = "+15550009201"
+        sys(() => ec.entity.makeValue("moqui.call.PhoneNumber").setAll({phoneNumber: jmpNumber, routeTypeEnumId: "PnrUser", routeId: ec.user.userId}).createOrUpdate())
         const page = render(root, "Settings/Chat", "qvt", {})
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", jmpNumber).deleteAll())
         sys(() => call("org.moqui.chat.MeshServices.unlink#Address", {chatAddressId: mesh.chatAddressId}))
         const removed = store("remove", USER)
         const after = prefsNow()
@@ -260,6 +264,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         // Mesh: the user's radio, its fingerprint, and a code to link another
         page.output.includes("Your radios") && page.output.includes("Spec handheld") && page.output.includes("b1c2 d3e4 f5a6 0000")
         page.output.includes("Get a code")
+        // JMP: the user's number, not connected, and where its texts would come from
+        page.output.includes("+15550009201") && page.output.includes("Address for JMP") && page.output.includes("Not connected")
         // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
         page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
         after.dndAllowed.length == 0

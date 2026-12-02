@@ -192,6 +192,33 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('noteOptSignal', context))</script></actions>
     </service>
 
+    <service verb="receive" noun="JmpStanza" type="rust" location="moqui_channels::jmp::receive_jmp_stanza" authenticate="anonymous-all" allow-remote="false"
+            transaction="ignore">
+        <description>Internal (the host's XMPP federation router, plans/JMP-Chat.md J3): a message from the authenticated remote
+            domain to a phone number's JID on this server. The number's sms-jmp bridge takes it when domain is the bridge's
+            gateway: a text from +outside@gateway goes through receive#Sms's path (the pair room, keywords, the spam judge,
+            ingest#Event), oobList its files' links and addressList a group text's numbers (XEP-0033); receivedId, a receipt
+            (XEP-0184) for the delivery of that stanza id; a message from the bare gateway (JMP's bot) goes to the number's bot
+            room (JmpServices.ensure#BotRoom). outcome accepted, or refused with reasonCode notFound (no JMP bridge has the
+            number), badDomain or notTaken.</description>
+        <in-parameters>
+            <parameter name="domain" required="true"/>
+            <parameter name="number" required="true"/>
+            <parameter name="from" required="true"/>
+            <parameter name="stanza" default-value="message"/>
+            <parameter name="type"/>
+            <parameter name="id"/>
+            <parameter name="body" allow-html="any"/>
+            <parameter name="receivedId"/>
+            <parameter name="oobList" type="List"/>
+            <parameter name="addressList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
     <service verb="receive" noun="Sms" allow-remote="false" transaction="ignore">
         <description>Internal (an SMS adapter's webhook, after it checked the provider's signature): a text from theirNumber to
             ourNumber on bridge chatBridgeId, the provider's webhook eventId (the ingest transaction: a repeated webhook does

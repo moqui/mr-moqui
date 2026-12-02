@@ -472,6 +472,14 @@ const instanceChecks = {
                 ec.resource.expand(numbered === 1 ? "${count} username begins with +, which XMPP reads as a phone number: rename it"
                     : "${count} usernames begin with +, which XMPP reads as phone numbers: rename them", "", {count: numbered})))
         }
+        // a JMP number's texts are XMPP messages with JMP's gateway (plans/JMP-Chat.md J3): without federation none comes
+        if (!switchOnText(ec.factory.getConfValue("xmpp-server@enabled")) || !switchOnText(ec.factory.getConfValue("xmpp-server@s2s-enabled"))) {
+            const jmp = ec.entity.find("moqui.chat.ChatBridge").condition("typeEnumId", "CbtSms").condition("adapterName", "sms-jmp")
+                .condition("statusId", "not-equals", "CbsDisabled").disableAuthz().count()
+            if (jmp > 0) found.push(check("admin.protocols.jmpFederation", "JMP numbers", "warning", "JMP_NEEDS_FEDERATION",
+                ec.resource.expand(jmp === 1 ? "${count} JMP number texts over XMPP federation, which is off (xmpp-server@s2s-enabled)"
+                    : "${count} JMP numbers text over XMPP federation, which is off (xmpp-server@s2s-enabled)", "", {count: jmp})))
+        }
         const running = protocols.filter(protocol => protocol.state === "ready").length
         return found.length
             ? found
