@@ -634,6 +634,17 @@ encrypted as the call is. Others cannot draw over a phone's share.
 
 **Who can present** offers **Anyone can present** (the default), **Hosts can present**, and **Ask a host to present**. Only a host can take over from a host. **Present this screen** lets signed-in members follow the presenter through the application, using their own accounts. Guests can watch when the presenter shares the tab with them. Following pauses when a member has changed a form, opened a dialog of their own, or navigated elsewhere. **Follow again** catches up. Reloading a page that was sharing a screen releases its stage. Choose the screen again to resume.
 
+**Add Assist presenter** (a host's, in the call's **More call actions**) puts Assist on the stage with a browser of its
+own, signed in to the account of the presenter profile the host picks, which only reads; pick its size, and whether
+guests may watch and whether Assist may change its size. Not in an end-to-end encrypted call. The share shows who it is
+signed in as and that it reaches only this server. Hosts and the people a host names direct it: send a request in the
+presenter panel, or mention it in the call's room; requests run one at a time, each as the person who asked, and a
+write waits for that person's approval in the room. Others **Ask the presenter**; a host approves the ask once, approves
+it and names the asker a director, or declines it. The panel shows the queue (a host drops a waiting request or cancels
+the running one), what Assist did, and **Pause**, **Resume**, **Stop presentation** (the picture leaves the stage and
+Assist pauses) and **End**. When Assist shows an application screen, **Open in my view** opens the same screen for you,
+under your own account.
+
 While sharing, **Annotation permissions** controls who may draw; the presenter always may. Unpinned marks fade after five seconds. Use the laser for
 pointing or pin a stroke to keep it visible. **Snapshot to board** creates a board with the captured frame locked and
 each stroke available to edit. Only someone who may draw on the share can ask for one, and the presenter is asked first

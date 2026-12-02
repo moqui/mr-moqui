@@ -597,3 +597,16 @@ the call, and it ends with its page leg (leave, hold, the socket gone, the call'
 which ends only the share. See [Mobile-Client, Sharing the screen](../ui/Mobile-Client.md#sharing-the-screen-in-a-call).
 
 **Present this screen** lets signed-in participants follow the presenter's application screens. Each follower loads the screen with their own account. If the account cannot read a record, the call shows an access message without its parameters. **Stop following** lets the viewer browse independently. **Follow again** opens the current presentation. A guest can watch only when the presenter shares this tab through the browser picker. Phone legs receive no screen-navigation messages.
+
+**The Assist presenter** ([Assist-Presenter](../../plans/Assist-Presenter.md)) is a stage of kind `browser`: its presenter
+is a `CltBrowser` leg of the presenter profile's chat user, which a server browser's call tab
+(`/qapps/BasicComms/Calls/PresenterCall` with `callSessionId`, `callLegId` and `presenterSessionId`) binds with no
+camera or microphone (`call.join` with `publishOnly`), capturing the content tab with `getDisplayMedia` and no picker
+and publishing it as the leg's `screen` (and `screenAudio` when a host turned tab audio on). Every page shows a `browser`
+stage as a screen share (the share's view, pan, zoom, fullscreen and ink), with a banner from the presenter's notice,
+`{rtc: "presenter", presenterSessionId, state, agentName, account, externalWeb, guestsView, size, pauseReason, directors,
+queue, acts}`, which every leg gets; the leg is not a tile. The call tab keeps its capture off the stage (a host's Stop
+presentation pauses the agent, and the stage comes back to it). While the content tab is on an internal screen, the call
+tab sends `rtc: "follow"` `navigate` frames with its path; a member page offers it as **Open in my view**, opening that
+screen in its own shell under the member's account, and never follows it. A guest's page gets the video only when the
+host let guests watch, and says so otherwise.
