@@ -1,0 +1,31 @@
+# moqui-mesh
+
+Mesh radios for Chat ([Chat-Mesh](../../plans/Chat-Mesh.md) §4.1): MeshCore's companion protocol, the links to a
+radio and a fake radio for tests. No framework dependency, so the server's adapter, the desktop app and the Android
+app (through moqui-client) all link it.
+
+- `src/meshcore`: our own codec, written against the
+  [companion protocol](https://docs.meshcore.io/companion_protocol/) and, where it is silent or differs, the companion
+  firmware's sources (v1.18.0). `Command` and `Event` are the typed frames, `frame` the serial and TCP framing,
+  `Session` the exchange (one command in flight, pushes apart, time passed in), `Connection` a session on threads of
+  its own with reconnect and backoff, `MeshCore` the `MeshNetwork` trait over it. `fixtures.rs` holds the hand-written
+  frames the tests decode, each naming its source.
+- `src/network.rs`: the `MeshNetwork` trait, the same for MeshCore and the networks to come.
+- `src/link.rs`: serial (feature `serial`, the `serialport` crate, MPL-2.0) and TCP (feature `tcp`) links; both are
+  default features. Android's Bluetooth passes whole frames to `Session::handle_frame` and needs neither.
+- `src/fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them, with scripted contacts,
+  acknowledgements (delayed or lost), waiting messages, channels, adverts with positions and key export.
+
+## Run and test
+
+```sh
+cargo test -p moqui-mesh                    # the codec against its fixtures, and the fake mesh over TCP
+cargo run -p moqui-mesh --features fake --example fake-radio -- --port 5000
+cargo run -p moqui-mesh --example meshcore -- --tcp 127.0.0.1:5000 --to Echo --text hello
+cargo run -p moqui-mesh --example meshcore -- --serial /dev/ttyACM0 --channel 0 --text hello
+```
+
+`fake-radio` starts a radio on the port with peers ("Echo" answers each direct message, "Rover" posts on the Public
+channel with `--chatter SECS`); an Android emulator reaches it after `adb reverse tcp:5000 tcp:5000`. `meshcore` is
+the command-line check against a real radio: it prints the radio's identity, settings and contacts, sends, and prints
+what comes in.

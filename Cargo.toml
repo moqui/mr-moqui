@@ -28,6 +28,8 @@ members = [
     "crates/moqui-sip",
     "crates/moqui-channels",
     "crates/moqui-xmpp",
+    # Mesh radios for Chat: the MeshCore codec, serial and TCP links, the fake radio (plans/Chat-Mesh.md §4.1, CM2).
+    "crates/moqui-mesh",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -126,6 +128,10 @@ moqui-sip = { path = "crates/moqui-sip" }
 # XMPP for local users: the client stream, SASL2, SCRAM and FAST, and the chat mapping (plans/archive/Comms-Framework.md §4.3,
 # C3a); the host links it under its xmpp feature, owns the listeners and runs the chat services it names.
 moqui-xmpp = { path = "crates/moqui-xmpp" }
+# Mesh radios for Chat: MeshCore's companion protocol with no I/O, serial and TCP links, the MeshNetwork trait and a fake
+# radio (plans/Chat-Mesh.md §4.1, CM2); no framework dependency, so the server, the desktop app and Android link it.
+# default-features off so Android (moqui-client) leaves out the serial port.
+moqui-mesh = { path = "crates/moqui-mesh", default-features = false }
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }
@@ -475,6 +481,9 @@ jid = "0.12"
 tokio-xmpp = { version = "6", default-features = false }
 # The channel binding tokio-xmpp's connector hands its SASL client (the same release it resolves).
 sasl = { version = "0.5", default-features = false }
+# USB mesh radios (moqui-mesh's serial feature, plans/Chat-Mesh.md §4.1): MPL-2.0, used unmodified, a deny.toml exception.
+# default-features off leaves out libudev (a C library); Linux lists ports from sysfs.
+serialport = { version = "4.10", default-features = false }
 
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the
