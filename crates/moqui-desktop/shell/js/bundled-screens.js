@@ -10375,6 +10375,15 @@ module.exports = {
                 this.openRoom(json.chatRoomId);
             }, () => { this.newDirect.busy = false; });
         },
+        // the user's room with the node, where a line is a command (docs/tools/Chat-Commands.md)
+        openNodeRoom() {
+            if (needsConnection()) return;
+            this.post('nodeRoom').then((json) => {
+                if (!json || !json.chatRoomId) return;
+                this.scheduleRooms();
+                this.openRoom(json.chatRoomId);
+            }, () => {});
+        },
         openNewRoom() {
             if (needsConnection()) return;
             this.newRoom = { open: true, type: 'private', name: '', topic: '', userIds: [], busy: false, encrypted: false, touched: false };
@@ -10843,6 +10852,32 @@ module.exports = {
                                       }, 8, ["onClick"])), [
                                         [_directive_close_popup]
                                       ]),
+                                      (_ctx.me.nodeCommands)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 0,
+                                            clickable: "",
+                                            class: "m-chat-node-room",
+                                            onClick: $event => (_ctx.openNodeRoom())
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_terminal" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.t('Server commands')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
                                       _createVNode(_component_q_separator),
                                       _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                         clickable: "",
