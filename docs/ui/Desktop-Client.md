@@ -506,6 +506,47 @@ network provider wants a Google API key CEF builds lack, and macOS wants a locat
 does not declare ([proofs](../security/proofs/clients/README.md), MASVS-PRIVACY-1); with none, Browse says the browser
 gave no location and the share goes stale.
 
+## Reaching the server on the LAN
+
+The commonest outage is the provider down with the local network up (plans/Chat-Mesh.md §4.8). The app then reaches
+its server on a local address, with everything working as online; the browser and the PWA have no part, as a page
+cannot pin a key.
+
+- **What the account learns.** The client config (`/qapps/clientConfig`, `server.features.lan`, given only to a
+  request signed in by a device key) gives the pin of the key the server presents on a local address (SHA-256 of the
+  SubjectPublicKeyInfo of its `edge@link-key`) and its local addresses (`client-lan@addresses`, then its interfaces'
+  own when that is set or DNS-SD is on). The app takes them at sign-in and at each answer of the client config over the
+  public name, which WebPKI checks; an account added before this was built learns them at its next online sync. Over a
+  local address only the addresses are taken, never a new pin. An account keeps up to eight pins, the last learned
+  first, as the nodes behind a load balancer may each answer with their own key; a new pin leaves the remembered
+  addresses alone. An account with no pin never uses a local
+  address. Each account in `accounts.json` keeps `pins`, `localAddresses` (entered by the user, for a routed network
+  with no multicast; `Client::set_local_addresses`), `serverLocal` (announced) and `rememberedLocal` (those that
+  answered with a pinned key, the last first), all absent in a file of an earlier app. A client config with no `lan`
+  at all changes nothing; the server answers an app `lan: {}` when its path is off, and the pins are dropped. Giving the
+  addresses to device keys alone keeps them out of the browsers' and other clients' answers, but it is not access
+  control: anyone with a password can sign in an app and get a device key, and the pin is a public key's digest.
+- **The order.** A request and a socket go to the configured address first. On a failure to connect (no answer, a
+  name that does not resolve, a TLS failure; not an HTTP error) the app scans the local addresses: the remembered ones,
+  then those entered, then those announced, probed a quarter second apart (the earlier win when several answer), and
+  last the first eight that a 1.5-second DNS-SD browse for `_moqui._tcp` finds with a pinned fingerprint. A probe is a
+  TLS handshake by IP with the ALPN `moqui-lan/1` beside `http/1.1`, 3 seconds to connect, the key checked against the
+  pins; one scan runs for a server at a time, and the requests that fail meanwhile wait for its result. The request
+  then goes to the address found, keeping the server's configured name in its `Host` header. A key that does not match
+  is refused as an unreachable address and never remembered. After a scan found nothing the local addresses wait 15
+  seconds from that scan, whatever requests come meanwhile, before they are scanned again.
+- **Staying and going back.** The address that answered is used from then on and remembered. While on it the app
+  checks the configured address every minute on a thread of its own (a TLS handshake the OS trust store takes, within
+  3 seconds, so a captive portal does not count), and the next request goes back to it once it answers.
+- **On the server.** The same HTTPS listener presents the link key for `moqui-lan/1` and its own certificate to
+  everyone else; the connection is a direct one, so its guard, sign-in throttle and rate limits are the server's own,
+  with no edge node in front. `client-lan@enabled` turns the path off, and `client-lan@discovery` the DNS-SD
+  responder, which is off by default in production ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+- **Shown.** An answer over the LAN carries `X-Moqui-Path: lan` from the host; `moqui.connection.lan` follows it, and
+  the shell shows "On the local network" beside where it shows offline.
+- **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only; there
+  is no screen yet for the entered addresses.
+
 ## Offline in the screens
 
 From `moqui.connection`, inert on the web: offline is the host's own unreachable answer

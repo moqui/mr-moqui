@@ -141,6 +141,7 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
             display: String::new(),
             server_name: String::new(),
             device_mode: None,
+            ..Default::default()
         });
         accounts.set_current(&account);
         drop(accounts);

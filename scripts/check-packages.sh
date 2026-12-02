@@ -4,7 +4,7 @@
 # Lite, Maximal (with and without the dev tools) and Enterprise packages of the binary, the host with no features (`cargo lint-min`) and with only
 # the terminal client (the client-only build of `moqui tui --server`) and with only the SMTP listener (which shares the
 # SSH server's request worker handoff and must build without SSH) and with only phone calls (sip, with the call media it
-# joins) and with only XMPP (xmpp, without the call media), the vault crate natively and as its wasm module (whose
+# joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
 # moqui-core with only the features it asks for); the Overture crate alone (its tests, which no host feature set builds); the drivers with no
@@ -34,6 +34,7 @@ run -p moqui-host --no-default-features --features xmpp --all-targets "$@"
 run -p moqui-host --no-default-features --features vault --all-targets "$@"
 run -p moqui-host --no-default-features --features instances --all-targets "$@"
 run -p moqui-host --no-default-features --features manage --all-targets "$@"
+run -p moqui-host --no-default-features --features lan --all-targets "$@"
 run -p moqui-vault --no-default-features --all-targets "$@"
 run -p moqui-vault --no-default-features --features wasm --lib --target wasm32-unknown-unknown "$@"
 # The vault's browser module takes its randomness from the page: no getrandom and no wasm-bindgen in its tree

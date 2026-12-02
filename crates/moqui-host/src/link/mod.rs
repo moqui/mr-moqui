@@ -21,7 +21,8 @@
 //! - [`answer`]: the answer to the role byte, a code and a short message.
 //! - [`backoff`]: the waits between dials, with jitter.
 //! - [`hello`]: the ClientHello read before the HTTPS listener picks a link's TLS settings or its own.
-//! - [`identity`]: a link key, the self-signed certificate made from it, and its fingerprint.
+//! - [`identity`]: a link key, the self-signed certificate made from it, and its fingerprint; the LAN path
+//!   (`crate::lan`) presents the same certificate.
 
 // writing an answer and reading a ClientHello are the accepting end's (an edge node, a manager), and new_key the edge
 // link's: a build that only dials a manager (Lite) uses neither
@@ -32,6 +33,7 @@ pub(crate) mod backoff;
 pub(crate) mod hello;
 pub(crate) mod identity;
 
+#[cfg(feature = "grpc")]
 pub(crate) use crate::grpc_client::H2Channel;
 pub(crate) use answer::{read_answer, write_answer, Answer};
 pub(crate) use backoff::jitter;

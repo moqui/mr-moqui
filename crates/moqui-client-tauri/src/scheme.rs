@@ -394,6 +394,7 @@ pub fn answer(
         Err(upstream) => *upstream,
     };
     let status = upstream.status;
+    let over_lan = upstream.lan;
     let headers = upstream.headers.clone();
     let body = match upstream.body() {
         Ok(body) => body,
@@ -410,7 +411,7 @@ pub fn answer(
     let json = header(&headers, "content-type").is_some_and(|kind| kind.contains("json"));
     if let (Some(kind), true, true) = (kept, status == 200, json) {
         if kind == Kind::Shell && bare == "/qapps/clientConfig" {
-            state.core.config_seen(&account.id, &body);
+            state.core.config_seen(&account.id, &body, over_lan);
         }
         state
             .core
@@ -434,6 +435,10 @@ pub fn answer(
             continue;
         }
         response = response.header(name.as_str(), value.as_str());
+    }
+    // answered on a local address, the server's name out of reach (moqui_client::lan): the shell says so
+    if over_lan {
+        response = response.header("X-Moqui-Path", "lan");
     }
     // a window's or a frame's page: its media for its own origin, its loads of other hosts over https
     let page = html && document;

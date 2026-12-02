@@ -110,6 +110,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::chat_schedule::register(&mut map),
         super::web_push::register(&mut map),
         super::edge::register(&mut map),
+        super::client_lan::register(&mut map),
         super::edge_claims::register(&mut map),
         crate::llm_hooks::get().map_or(Ok(()), |hooks| (hooks.register_services)(&mut map)),
     ] {

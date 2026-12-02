@@ -43,6 +43,8 @@ pub mod histogram;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod json;
+#[cfg(feature = "pin")]
+pub mod lan;
 pub mod markdown;
 pub mod net;
 pub mod node;
@@ -62,6 +64,8 @@ pub mod sigv4;
 pub mod source_guard;
 pub mod string;
 pub mod sync;
+#[cfg(feature = "pin")]
+pub mod tls_pin;
 pub mod vfs;
 pub mod write_root;
 pub mod xml_edit;

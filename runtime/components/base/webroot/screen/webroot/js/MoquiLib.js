@@ -371,7 +371,10 @@
         // X-Moqui-Offline: unreachable), or no answer comes; online again at the server's own answer (a 502 of the server's
         // too), and when its socket opens or brings a message. Never offline on the web, which has no host outbox.
         // Reactive (the screens show it: the offline chip, "needs a connection"); onConnection(fn) hears each change, fn(offline).
-        connection: root.Vue && root.Vue.reactive ? root.Vue.reactive({ offline: false }) : { offline: false },
+        // lan: the last answer came over the LAN, the server's name out of reach (the host's X-Moqui-Path: lan;
+        // plans/Chat-Mesh.md §4.8).
+        connection: root.Vue && root.Vue.reactive ? root.Vue.reactive({ offline: false, lan: false })
+            : { offline: false, lan: false },
         connectionListeners: [],
         onConnection(fn) {
             if (typeof fn !== "function") return () => {};
@@ -392,7 +395,11 @@
         noteAnswer(status, headers) {
             if (!moqui.hostOutbox()) return;
             if (status === 0 || moqui.hostAnswered(headers)) moqui.setOffline(true);
-            else if (status > 0) moqui.setOffline(false);
+            else if (status > 0) {
+                moqui.setOffline(false);
+                moqui.connection.lan = !!(headers && typeof headers.get === "function"
+                    && headers.get("X-Moqui-Path") === "lan");
+            }
         },
         // an error of moqui.request that says the desktop client's server cannot be reached: the host's marked answer or
         // none at all (never on the web)

@@ -22,6 +22,8 @@
 //! - [`location`]: a live location share sent from this device (the Android app's foreground service): the newest
 //!   point only, sent with the device key, and the server's answers handled as the browser's Maps page does.
 //! - [`proxy`]: a request of the page forwarded to the server with the key, its answer made safe for the page.
+//! - [`lan`]: the server reached on a local address, its key pinned, when its public name cannot be reached
+//!   (plans/Chat-Mesh.md §4.8).
 //! - [`socket`]: `/notws` and `/callws` held by the host and bridged to the page.
 //! - [`cache`]: the shell's answers as MD3 kept them in files, moved once into the account's [`store`].
 //! - [`store`]: an account's data on the device for offline reading and writing: cached answers, chat, mail, the
@@ -57,6 +59,7 @@ pub mod conf;
 mod files;
 mod http;
 pub mod keys;
+pub mod lan;
 pub mod location;
 pub mod login;
 pub mod modes;

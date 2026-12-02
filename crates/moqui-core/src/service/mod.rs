@@ -36,6 +36,7 @@ pub mod chat_push;
 pub mod chat_schedule;
 #[cfg(test)]
 mod chat_tests;
+pub mod client_lan;
 mod contacts;
 mod content;
 pub mod coverage;

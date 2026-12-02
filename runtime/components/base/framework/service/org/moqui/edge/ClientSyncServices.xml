@@ -360,4 +360,23 @@ along with this software (see the LICENSE.md file). If not, see
             row.delete()
         ]]></script></actions>
     </service>
+
+    <!-- ========== The LAN path ========== -->
+
+    <service verb="get" noun="ClientLan" type="rust" location="moqui_core::service::client_lan::get_client_lan"
+            allow-remote="false" transaction="ignore">
+        <description>What an app needs to reach this server on a local address when its public name cannot be reached
+            (plans/Chat-Mesh.md §4.8), for /qapps/clientConfig's server.features.lan: pin, the SHA-256 of the
+            SubjectPublicKeyInfo of the key this server presents for the ALPN moqui-lan/1 (its edge@link-key, hex), and
+            addresses, its local addresses as host:port (client-lan@addresses, then its interfaces' own when that is set or
+            DNS-SD is on, virtual ones left out). Only for a request signed in by a device's key (the desktop and mobile
+            apps' login_key, ec.user.loginKeyKind device): empty for any other sign-in, when the server has no LAN path
+            (client-lan@enabled false, HTTPS off, or a build without it), or when nobody is signed in. The device-key rule
+            keeps the addresses out of other clients' answers; it is not access control for them (anyone with a password
+            can sign in an app and get a device key), and the pin is a public key's digest.</description>
+        <out-parameters>
+            <parameter name="pin"/>
+            <parameter name="addresses" type="List"><parameter name="address"/></parameter>
+        </out-parameters>
+    </service>
 </services>

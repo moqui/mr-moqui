@@ -267,7 +267,7 @@ rustls-platform-verifier = "0.7"
 url = "2"
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
-# The public key of a presented certificate, which the edge link pins (moqui-host tls_pin.rs). Already in the graph
+# The public key of a presented certificate, which the edge link and the apps' LAN path pin (moqui-lib tls_pin.rs). Already in the graph
 # under rustls; no crypto provider of its own.
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
 # The Windows API, as the tree's other crates build it (moqui-client's free space, GetDiskFreeSpaceExW); each user names
@@ -455,6 +455,10 @@ turn-client-proto = { version = "0.8.0", default-features = false, features = ["
 # The host's interface addresses, which an XMPP user's TURN credential may not relay to (SEC-COM-18). Already in the
 # graph through rsipstack.
 if-addrs = "0.14"
+# DNS-SD on the LAN (plans/Chat-Mesh.md §4.8, CM1): the server's `_moqui._tcp` responder (moqui-host `lan`, off by default
+# in production) and the apps' short browse for their paired server (crates/moqui-client lan.rs). Pure Rust with no async
+# runtime of its own (a thread and flume channels); default-features off leaves out its async channel and log.
+mdns-sd = { version = "0.22", default-features = false }
 # SFrame (RFC 9605) for the tests of encrypted calls only (W8): moqui-rtc's tests check the RFC's vectors, which the browser's
 # own SFrame (webroot js/WebrootSFrame.js) runs too, against this independent implementation. rust-crypto: the CTR suites
 # as well, on the aes-gcm, hkdf, sha2, ctr and cipher already in the graph; not ring.

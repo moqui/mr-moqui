@@ -1353,6 +1353,8 @@ module.exports = {
         },
         // the server out of reach: the start's answers came from the store, or one since (moqui.connection)
         isOffline() { return !!(moqui.connection && moqui.connection.offline) || (this.offline && this.socketState !== 'open'); },
+        // the host's last answer came from the server on a local address, its name out of reach (moqui.connection.lan)
+        overLan() { return !!(moqui.connection && moqui.connection.lan); },
         // the host's last answer of the shell's requests came from the server (moqui.connection), not from the store
         serverAnswers() { return !(moqui.connection && moqui.connection.offline); },
         // the comms app's path under basePath (BasicComms, or an app's own Comms)
@@ -1927,10 +1929,31 @@ module.exports = {
                                     ]),
                                     _: 1
                                   }))
-                                : _createCommentVNode("", true),
+                                : (_ctx.overLan)
+                                  ? (_openBlock(), _createBlock(_component_q_chip, {
+                                      key: 2,
+                                      dense: "",
+                                      square: "",
+                                      color: "info",
+                                      "text-color": "white",
+                                      icon: "sym_o_lan",
+                                      class: "m-shell-lan"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('On the local network')), 1),
+                                        _createVNode(_component_q_tooltip, null, {
+                                          default: _withCtx(() => [
+                                            _createTextVNode(_toDisplayString(_ctx.t('The server cannot be reached by its internet name; this app is connected to it on the local network.')), 1)
+                                          ]),
+                                          _: 1
+                                        })
+                                      ]),
+                                      _: 1
+                                    }))
+                                  : _createCommentVNode("", true),
                               (_ctx.updateNeeded)
                                 ? (_openBlock(), _createBlock(_component_q_chip, {
-                                    key: 2,
+                                    key: 3,
                                     dense: "",
                                     square: "",
                                     color: "warning",
@@ -1944,7 +1967,7 @@ module.exports = {
                                   }))
                                 : (_ctx.socketState === 'closed')
                                   ? (_openBlock(), _createBlock(_component_q_chip, {
-                                      key: 3,
+                                      key: 4,
                                       dense: "",
                                       square: "",
                                       color: "grey-7",

@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="acme"/>
                 <xs:element minOccurs="0" ref="client-sync"/>
                 <xs:element minOccurs="0" ref="client-pages"/>
+                <xs:element minOccurs="0" ref="client-lan"/>
                 <xs:element minOccurs="0" ref="board"/>
                 <xs:element minOccurs="0" ref="chat"/>
                 <xs:element minOccurs="0" ref="channels"/>
@@ -2403,6 +2404,27 @@ along with this software (see the LICENSE.md file). If not, see
                 moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
                 the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="client-lan">
+        <xs:annotation><xs:documentation>The apps' LAN path (plans/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md): an app
+            that cannot reach this server by its public name connects to one of its local addresses with the ALPN
+            moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
+            /qapps/clientConfig (server.features.lan: the pin and these addresses). The browser has no part. Read when the
+            HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
+                path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
+                false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="discovery" type="xs:string" default="dev"><xs:annotation><xs:documentation>The DNS-SD
+                responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev
+                (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and
+                logged as an error. The apps also try the addresses they remember and those announced or entered, which
+                need no multicast.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="addresses" type="xs:string" default=""><xs:annotation><xs:documentation>Local addresses
+                to announce, comma or space separated: host or host:port (the HTTPS listen port when none), for a routed
+                private network or a name on a site's DNS. The host's own interface addresses (virtual ones left out)
+                follow only when this is set or discovery is on; with neither, none is announced.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="board">

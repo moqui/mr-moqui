@@ -41,6 +41,8 @@ tracing = { workspace = true }
 # The container driver's secret files (src/docker): a tar put into a container, and values zeroized when dropped.
 tar = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+# The public key of a presented certificate (src/tls_pin.rs). Already in the graph under rustls.
+webpki = { workspace = true, optional = true }
 
 [features]
 # A lib-only program leaves this off. Phase 6 enables it on the crate that calls HTTP.
@@ -55,6 +57,9 @@ s3 = ["http", "age", "sigv4"]
 docker = ["http", "dep:tar", "dep:zeroize"]
 # The fake engine (src/docker/fake.rs) for the tests of a crate that uses the driver.
 docker-fake = ["docker"]
+# The TLS verifier that trusts a pinned key or certificate (src/tls_pin.rs), and the LAN path's client settings and DNS-SD
+# records (src/lan.rs): the edge and manager links in the host, and the apps' LAN path (crates/moqui-client).
+pin = ["dep:rustls", "dep:webpki"]
 
 # Opt-in: a container with a secret file on a real Docker or Podman socket (docs/Build-Test.md). Run by name, with
 # MOQUI_CI_DOCKER_SOCKET set: cargo test -p moqui-lib --features docker --test docker_real
@@ -63,6 +68,10 @@ name = "docker_real"
 path = "tests/docker_real.rs"
 test = false
 required-features = ["docker"]
+
+[dev-dependencies]
+# The certificates of the pin tests (src/tls_pin_tests.rs). Already in the graph.
+rcgen = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # Directory junctions (src/fs_link.rs). A symlink needs Developer Mode or an extra privilege; a junction does not.

@@ -29,6 +29,11 @@ Each installed client is a device with its own login key. The host keeps the key
   `post_form` posts a report or a stop within 15 seconds (`POST_TIMEOUT`), not the proxy's ten minutes.
 - `proxy`: a page's request forwarded to the same path on the server with the key. Only plain request headers pass;
   cookies are dropped from the answer and a redirect to the server is pointed back at the app scheme.
+- `lan`: the server reached on a local address when its name cannot be reached (plans/Chat-Mesh.md §4.8): the pin
+  and local addresses learned from the client config over the name, then remembered, entered, announced and
+  DNS-SD-found addresses tried in turn with the ALPN `moqui-lan/1` and the key pinned (moqui-lib's `tls_pin`), the
+  configured name kept in `Host`, the configured address checked again every minute, and the path (`internet`,
+  `lan`, `offline`) for the shell ([Desktop-Client](../../docs/ui/Desktop-Client.md#reaching-the-server-on-the-lan)).
 - `socket`: `/notws`, `/callws` and the terminal's `/termws` held by the host for a page, connecting again after a
   drop with jittered waits; `/termws` carries binary frames, keeps every frame the page sent, and is never connected
   again by the host (its page attaches again with how far it got)

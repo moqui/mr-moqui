@@ -273,7 +273,10 @@ pub fn open_remote(client: &Arc<Client>, host: &Arc<dyn ClientHost>, page: &str,
                 Event::Open | Event::Text(_) | Event::Binary(_) => {}
             }
         });
-        let socket = crate::socket::open(&account.server, &key, path, sink).map_err(|err| err.to_string())?;
+        // on a local address when the server's name cannot be reached (crate::lan)
+        let routes = Some(Arc::clone(client.proxy.routes()));
+        let socket =
+            crate::socket::open_routed(&account.server, &key, path, sink, routes).map_err(|err| err.to_string())?;
         Ok(Box::new(socket) as Box<dyn PageSocket>)
     })
 }
