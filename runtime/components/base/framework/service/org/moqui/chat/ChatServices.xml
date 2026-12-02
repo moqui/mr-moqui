@@ -423,6 +423,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="noUserChanges" type="Boolean" default="false"><description>A membership event whose caller
                 records the users' changes itself (add#Member, one call for all it adds)</description></parameter>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once message (phase 16)</description></parameter>
+            <parameter name="privateText" type="Boolean" default="false"><description>A message whose text is shown in
+                the room only (send#Message privateText): the room's last message snippet is a fixed text</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -467,7 +469,8 @@ along with this software (see the LICENSE.md file). If not, see
                 room.set('lastMessageUserId', senderUserId || null)
                 room.set('lastMessageActorId', senderActorId || null)
                 room.set('lastMessageDate', now)
-                room.set('lastMessageSnippet', encrypted ? null : snippetOf(bodyText, content ? content.attachments : null) || null)
+                room.set('lastMessageSnippet', encrypted ? null : privateText ? ec.l10n.localize('Command answer')
+                        : snippetOf(bodyText, content ? content.attachments : null) || null)
             }
             room.update()
 
@@ -1252,7 +1255,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="index" noun="ChatEvent">
         <description>Internal: put a message in the search index (the MoquiChatEvent document), or take it out (remove,
-            or a message that is redacted). Nothing without search, and nothing of an encrypted event (C7: it has no text). Failure tolerant: an error is logged.</description>
+            or a message that is redacted). Nothing without search, and nothing of an encrypted event (C7: it has no text) or of
+            a private text (a chat command's answer, send#Message privateText). Failure tolerant: an error is logged.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -1263,6 +1267,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!ec.search.isAvailable()) return
                 if (!remove && ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
                         .condition('encrypted', 'Y').disableAuthz().count()) return
+                // a chat command's answer (privateText) is never in the index, however it is asked for
+                if (!remove) {
+                    const indexed = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
+                            .selectField('contentJson').disableAuthz().one()
+                    let privateText = false
+                    try { privateText = !!indexed && JSON.parse(indexed.contentJson || '{}').privateText === true } catch (err) { privateText = false }
+                    if (privateText) return
+                }
                 // a disappearing message is never in the index (phase 16)
                 if (!remove && ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
                         .condition('expireDate', 'not-equals', null).disableAuthz().count()) return
@@ -2536,6 +2548,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (phase 16): one
                 file, no text, not in a bridged room (reasonCode viewOnceFiles, bridged)</description></parameter>
+            <parameter name="privateText" type="Boolean" default="false"><description>Authorization disabled only: a message
+                whose text is shown in the room only (the node's chat command answers, docs/tools/Chat-Commands.md): no
+                snippet in the room list or a device push (a fixed text instead, content.privateText), no search document, no
+                link preview and no links list</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -2578,6 +2594,7 @@ along with this software (see the LICENSE.md file). If not, see
                 else externalActor = actorRow
             }
             if (!sender && !externalActor) { ec.message.addError(ec.l10n.localize('No user to send the message')); return }
+            if (privateText && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('A private text is sent by the server')); return }
             // the bridge a message came from is an external actor's only: a local user's message goes to every bridge
             if (!externalActor) sourceChatBridgeId = null
             let access
@@ -2780,6 +2797,7 @@ along with this software (see the LICENSE.md file). If not, see
             const content = ciphertext ? {encrypted: ciphertext, mentions: mentionIds, attachments: attachments, records: []}
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
+            if (privateText) content.privateText = true
             // a forward is found and shown by its text too
             const storedText = [bodyText, forwardOf ? forwardOf.bodyText : null].filter((part) => part).join('\n') || bodyText
             // The socket and the push worker agree on replies: a reply to my message or in a thread I started or wrote in.
@@ -2795,7 +2813,8 @@ along with this software (see the LICENSE.md file). If not, see
             const appended = ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId,
                 eventTypeEnumId: 'CetMessage', senderUserId: sender, senderActorId: senderActor, content: content, bodyText: ciphertext ? null : storedText,
                 replyToEventSeq: replyTo, threadRootEventSeq: threadRoot, clientRef: clientRef, sourceChatBridgeId: sourceChatBridgeId || null,
-                replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce}).call()
+                replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce,
+                privateText: !!privateText}).call()
             if (ec.message.hasError()) return
             eventSeq = appended.eventSeq
             event = appended.event
@@ -2844,11 +2863,11 @@ along with this software (see the LICENSE.md file). If not, see
                 eventSeq: eventSeq, actorUserId: sender, chatActorId: senderActor || null, activityList: activity}).call()
             // indexed once the transaction commits: the document is read through a view of rows this one may hold to
             // its commit (plans/archive/TX-Cache.md D5), and a message that rolls back is not indexed
-            if (!ciphertext && !expiring) ec.service.special().name('org.moqui.chat.ChatServices.index#ChatEvent').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
-            if (html && !externalActor && !ciphertext) ec.service.sync().name('org.moqui.chat.ChatServices.queue#LinkPreviews').parameters({chatRoomId: chatRoomId,
+            if (!ciphertext && !expiring && !privateText) ec.service.special().name('org.moqui.chat.ChatServices.index#ChatEvent').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
+            if (html && !externalActor && !ciphertext && !privateText) ec.service.sync().name('org.moqui.chat.ChatServices.queue#LinkPreviews').parameters({chatRoomId: chatRoomId,
                 eventSeq: eventSeq, senderUserId: sender, body: html}).call()
             // its links, and a forward's, for the room's Links list (ChatEventLink); none in an encrypted room
-            if (!ciphertext && (html || (forwardOf && forwardOf.body))) ec.service.sync().name('org.moqui.chat.ChatServices.set#EventLinks')
+            if (!ciphertext && !privateText && (html || (forwardOf && forwardOf.body))) ec.service.sync().name('org.moqui.chat.ChatServices.set#EventLinks')
                     .parameters({chatRoomId: chatRoomId, eventSeq: eventSeq, body: [html, forwardOf ? forwardOf.body : null].filter((part) => part).join(' ')}).call()
             // the counts of the members whose count it changes
             const counted = new Set([sender].concat(mentionIds).filter((id) => id))
@@ -3171,7 +3190,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const row = last.length ? last[0] : null
                 roomRow.setFields({lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId : null,
                     lastMessageActorId: row ? row.senderActorId ?? null : null,
-                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row && row.encrypted !== 'Y' ? (snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
+                    // a chat command's answer (privateText) shows a fixed text, never what it read
+                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row && row.encrypted !== 'Y' ? (parse(row.contentJson).privateText === true
+                        ? ec.l10n.localize('Command answer') : snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
                 roomRow.update()
             }
             const counted = new Set(mentioned)
@@ -3925,7 +3946,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const row = last.length ? last[0] : null
                 room.setFields({lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId : null,
                     lastMessageActorId: row ? row.senderActorId ?? null : null,
-                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row ? (snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
+                    // a chat command's answer (privateText) shows a fixed text, never what it read
+                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row ? (parse(row.contentJson).privateText === true
+                        ? ec.l10n.localize('Command answer') : snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
                 room.update()
             }
             for (const row of ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('leftDate', null)

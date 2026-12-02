@@ -32,7 +32,9 @@ along with this software (see the LICENSE.md file). If not, see
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
-        app's web request and media relay). A
+        app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
+        server on a local address when its public name cannot be reached (plans/Chat-Mesh.md §4.8), for a request signed in
+        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path. A
         transition runs none of the pre-actions below. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
@@ -68,6 +70,12 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                // the LAN path's pin and local addresses (plans/Chat-Mesh.md §4.8): an app learns them here, over the public
+                // name, and never uses a local address without them; the service answers a device key's request alone
+                const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
+                if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
+                // an app's own request to a server with the path off: said so, and the app drops its pins
+                else if (ec.user.loginKeyKind === 'device') features.lan = {}
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>

@@ -1,0 +1,1171 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a direct room of a user with the node's user
+//! ([`NODE_USER_ID`], "Node") takes each line as a command and answers in the room, from any network whose sender is
+//! verified. It knows nothing of meshes.
+//!
+//! - **Dispatch.** `ChatCommand.secas.xml` calls `queue#NodeLine` after a message is sent; for a room the node is a
+//!   member of, that has `handle#NodeLine` ([`handle_node_line`]) run once the message commits. The handler reads the
+//!   message, its room, its members and its origin from the database, never from its parameters.
+//! - **Who.** [`verdict`]: the node's own messages are ignored (no loop), and so is a room that is not a direct room
+//!   of the node. A room of more than the two is refused, as is a sender with no local user (an external actor of a
+//!   bridge), and a message that came in through a bridge (its `ChatEventExternal` is `CeoInbound`) is taken only when
+//!   the bridge's adapter declares its sender verified (`Capabilities::sender_verified`). A message from a local session
+//!   (the web, the apps, an XMPP client of a local user) is verified.
+//! - **What.** [`parse`] and [`route`]: `more`; `assist <instructions>`, a run of an Assist agent as the user
+//!   (`AgentServices.start#ChatCommandAssist` in moqui-llm); a registered command (`moqui.chat.ChatCommand`, listed by
+//!   `find#ChatCommands`), run as the user under its service's own authorization; or one of the command line's
+//!   commands (`service`, `entity`, `js`, `cache clear`, `status`), which the host runs through
+//!   [`crate::extension::Extension::chat_command_line`] with the `moqui>` prompt's gates (`SSH_SHELL`,
+//!   `terminal@command-line`) and audit. The command line's commands and `assist` from a bridged sender need an unlocked
+//!   admin session (§4.6, CM6: [`admin_open`]), which is not built: they are refused.
+//! - **Answers.** One message of the node in the room, cut to the origin's text limit ([`cut`]); `more` gives the next
+//!   part, kept per room for [`MORE_KEEP_MINUTES`] (`moqui.chat.ChatCommandMore`). A refusal is one vague line
+//!   ([`REFUSED`]); the audit row (`moqui.terminal.TerminalSession` of kind `chat`) says why.
+
+use std::collections::BTreeMap;
+
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::{to_plain_string, Value};
+
+use super::chat_bridge::{capabilities_of, current_factory, int_of, millis_of, now_millis, param, stamp, text_of};
+use crate::context::{ExecutionContext, ExecutionContextFactory};
+use crate::entity::EntityFacade;
+
+pub(in crate::service) fn register(
+    map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
+) -> Result<(), String> {
+    rust_service!(map, queue_node_line)?;
+    rust_service!(map, handle_node_line)?;
+    rust_service!(map, run_help)?;
+    rust_service!(map, run_status)?;
+    Ok(())
+}
+
+/// The node's user: a service user with no password, the other member of every user's command room (seeded in
+/// `framework/data/ChatCommandData.xml`).
+pub const NODE_USER_ID: &str = "_NODE_";
+/// The one answer of every refusal, whatever the reason, as the terminal gives.
+pub const REFUSED: &str = "That is not available here.";
+/// The most characters of an answer in one message to a local session (the web, the apps, XMPP): a bridge's adapter
+/// sets its own ([`Origin::text_max`]).
+pub const LOCAL_TEXT_MAX: usize = 4000;
+/// How long the rest of a cut answer is kept for `more`.
+pub const MORE_KEEP_MINUTES: i64 = 30;
+/// The most characters of an answer kept for `more`; past it the answer says it was cut.
+const MORE_KEEP_CHARS: usize = 262_144;
+
+/// The command line's commands offered in chat, with the `moqui>` prompt's grammar.
+pub const COMMAND_LINE: [&str; 5] = ["service", "entity", "js", "cache", "status"];
+/// The prompt's commands chat does not offer: a shell, a session, a program, or anything that waits for more.
+const NOT_OFFERED: [&str; 14] = [
+    "sh",
+    "attach",
+    "apps",
+    "agent-apps",
+    "profiles",
+    "sessions",
+    "capture",
+    "send",
+    "wait",
+    "leases",
+    "lease",
+    "exit",
+    "quit",
+    "logout",
+];
+
+const SERVICES: &str = "org.moqui.chat.ChatCommandServices";
+const ASSIST_SERVICE: &str = "org.moqui.agent.AgentServices.start#ChatCommandAssist";
+const EVENT: &str = "moqui.chat.ChatEvent";
+const ROOM: &str = "moqui.chat.ChatRoom";
+const MEMBER: &str = "moqui.chat.ChatRoomMember";
+const EXTERNAL_EVENT: &str = "moqui.chat.ChatEventExternal";
+const MORE: &str = "moqui.chat.ChatCommandMore";
+
+// ---- the host's hook ----
+
+/// One line of the command line's commands, as chat hands it to the host.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandLineCall<'a> {
+    /// The user it runs as; the host logs them in.
+    pub username: &'a str,
+    /// The whole line (`service org.moqui.Foo.get#Bar {"a": 1}`). An empty line asks only whether the command line is
+    /// open to the user (for `help`): [`CommandLineAnswer::Done`] when it is.
+    pub line: &'a str,
+    /// The room, for the audit.
+    pub chat_room_id: &'a str,
+    /// The bridge the line came through, None from a local session: `js` is then refused outright, as its answer cannot
+    /// be checked for a sealed value by field names.
+    pub chat_bridge_id: Option<&'a str>,
+}
+
+/// What the host did with a [`CommandLineCall`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandLineAnswer {
+    /// Not open to this user here: no `SSH_SHELL`, `terminal@command-line` off, a build without the dev tools, a
+    /// command that is not offered, `js` from a bridge. Nothing ran and nothing was audited: the caller audits it.
+    NotAvailable,
+    /// Refused by what it would show: an entity with an encrypted field, or an answer with a field that names a secret.
+    /// The host wrote the command's one audit row, with the refusal.
+    Withheld,
+    /// It ran: its answer, and whether it worked.
+    Done { text: String, ok: bool },
+}
+
+/// The host's runner of the command line's commands for chat ([`crate::extension::Extension::chat_command_line`]):
+/// called in a context logged in as the user, with authorization on. It checks the prompt's gates and writes the
+/// prompt's audit row itself (kind `chat`).
+pub type CommandLineFn = fn(&ExecutionContextFactory, &CommandLineCall<'_>) -> CommandLineAnswer;
+
+/// Whether the `moqui>` prompt's place rule lets the current request open the command line
+/// ([`crate::extension::Extension::chat_command_place`]): this machine, or `terminal@remote` with HTTPS and a recent
+/// sign-in, by the request in place when the message is sent. False with no HTTP request in place (an XMPP app password,
+/// an API key, a scheduled send).
+pub type CommandLinePlaceFn = fn(&ExecutionContextFactory) -> bool;
+
+/// The linked host's runner, if any.
+fn command_line_hook() -> Option<CommandLineFn> {
+    crate::extension::linked().find_map(|extension| extension.chat_command_line)
+}
+
+fn command_line_place_hook() -> Option<CommandLinePlaceFn> {
+    crate::extension::linked().find_map(|extension| extension.chat_command_place)
+}
+
+// ---- who may send a command ----
+
+/// Where a line came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A local session: the web, the apps, an XMPP client of a local user.
+    Local,
+    /// Through a bridge (`ChatEventExternal` `CeoInbound`), with what its adapter declares.
+    Bridged {
+        chat_bridge_id: String,
+        verified: bool,
+        text_max: u32,
+    },
+}
+
+impl Origin {
+    /// The most characters of one answer message: the adapter's limit, else [`LOCAL_TEXT_MAX`].
+    pub fn text_max(&self) -> usize {
+        match self {
+            Origin::Bridged { text_max, .. } if *text_max > 0 => {
+                usize::try_from(*text_max).unwrap_or(LOCAL_TEXT_MAX).min(LOCAL_TEXT_MAX)
+            }
+            _ => LOCAL_TEXT_MAX,
+        }
+    }
+
+    fn bridge(&self) -> Option<&str> {
+        match self {
+            Origin::Local => None,
+            Origin::Bridged { chat_bridge_id, .. } => Some(chat_bridge_id),
+        }
+    }
+
+    /// The audit's name of it (`TerminalSession.clientIp`).
+    fn audit_name(&self) -> String {
+        match self {
+            Origin::Local => "chat".to_string(),
+            Origin::Bridged { chat_bridge_id, .. } => format!("chat bridge {chat_bridge_id}"),
+        }
+    }
+}
+
+/// What the handler knows of a message, for [`verdict`].
+#[derive(Clone, Debug)]
+pub struct LineFacts {
+    /// The room is a direct room (`CrtDirect`).
+    pub direct: bool,
+    /// The node is a member of it.
+    pub node_member: bool,
+    /// Its members, current or not.
+    pub members: usize,
+    /// The member who is not the node, in a room of two.
+    pub other_member: Option<String>,
+    /// The sender's local user; None for an external actor of a bridge.
+    pub sender_user_id: Option<String>,
+    /// The sender holds `CHAT_COMMAND` or `SSH_SHELL`.
+    pub sender_allowed: bool,
+    pub origin: Origin,
+}
+
+/// Whether a line is a command to take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Not for the node: no answer at all.
+    Ignore,
+    /// For no one the node answers here (a room of the node with more than one other member): no answer, logged.
+    Quiet(&'static str),
+    /// For the node, but not from a sender it takes commands from: one vague answer; the reason is the audit's.
+    Refuse(&'static str),
+    /// A command of this user.
+    Take { user_id: String },
+}
+
+/// The sender rule of §4.5: commands only from a verified sender, and never from a room with more than the two.
+pub fn verdict(facts: &LineFacts) -> Verdict {
+    // the node's own answers start nothing
+    if facts.sender_user_id.as_deref() == Some(NODE_USER_ID) {
+        return Verdict::Ignore;
+    }
+    if !facts.direct || !facts.node_member {
+        return Verdict::Ignore;
+    }
+    // not every message of a room someone made with the node and others: one vague answer each would be noise
+    if facts.members != 2 {
+        return Verdict::Quiet("a room of the node with more than one other member");
+    }
+    let Some(user_id) = facts.sender_user_id.clone().filter(|id| !id.is_empty()) else {
+        return Verdict::Refuse("a sender with no local user");
+    };
+    if facts.other_member.as_deref() != Some(user_id.as_str()) {
+        return Verdict::Quiet("a sender who is not the room's member");
+    }
+    if let Origin::Bridged { verified: false, .. } = &facts.origin {
+        return Verdict::Refuse("a bridge whose adapter does not verify its sender");
+    }
+    // the room alone opens nothing: a direct room anyone made with the node (create#Room) is answered only for a user
+    // allowed commands, as open#NodeRoom is
+    if !facts.sender_allowed {
+        return Verdict::Refuse(NOT_ALLOWED);
+    }
+    Verdict::Take { user_id }
+}
+
+/// The refusal of a sender who holds neither `CHAT_COMMAND` nor `SSH_SHELL`: answered once in a room, then logged only.
+pub const NOT_ALLOWED: &str = "a sender without CHAT_COMMAND or SSH_SHELL";
+
+/// Whether the command line's commands and `assist` are open to a line from `origin`: always from a local session;
+/// from a bridge only inside an unlocked admin session of a registered address ([`bridged_admin_open`]).
+pub fn admin_open(origin: &Origin) -> bool {
+    match origin {
+        Origin::Local => true,
+        Origin::Bridged { .. } => bridged_admin_open(origin),
+    }
+}
+
+/// The admin session of plans/Chat-Mesh.md §4.6 (CM6): the instance allows it, the user holds `MESH_ADMIN`, turned it
+/// on for this address and unlocked a session. Not built yet, so it is closed: the command line's commands and `assist`
+/// are refused to every bridged sender, verified or not. CM6 replaces this with its check.
+fn bridged_admin_open(_origin: &Origin) -> bool {
+    false
+}
+
+// ---- the line ----
+
+/// A line as the node reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    Empty,
+    /// More than one line that is not `assist`: one command, one answer.
+    MultiLine,
+    More,
+    /// `assist <instructions>`, which may run over several lines.
+    Assist(String),
+    Command {
+        verb: String,
+        args: String,
+    },
+}
+
+/// Read a message's text as a command.
+pub fn parse(text: &str) -> Line {
+    let text = text.trim();
+    if text.is_empty() {
+        return Line::Empty;
+    }
+    let (first, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let verb = first.to_lowercase();
+    if verb == "assist" {
+        return Line::Assist(rest.trim().to_string());
+    }
+    if text.contains('\n') {
+        return Line::MultiLine;
+    }
+    if verb == "more" && rest.trim().is_empty() {
+        return Line::More;
+    }
+    Line::Command {
+        verb,
+        args: rest.trim().to_string(),
+    }
+}
+
+/// A registered command, as `find#ChatCommands` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registered {
+    pub verb: String,
+    pub service_name: String,
+    pub required_permission: String,
+    pub description: String,
+    pub args_hint: String,
+}
+
+/// Where a command goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route<'a> {
+    Registered(&'a Registered),
+    CommandLine,
+    /// A command of the prompt that chat does not offer (a shell, a session).
+    NotOffered,
+    /// A registered command whose permission the user lacks.
+    Refused,
+    Unknown,
+}
+
+/// The route of `verb` for a user whose permissions `permitted` answers: a registered command the user may use first,
+/// then the command line's (so a user without the registered `status` may still have the prompt's).
+pub fn route<'a>(verb: &str, registered: &'a [Registered], permitted: &dyn Fn(&str) -> bool) -> Route<'a> {
+    let command_line = COMMAND_LINE.contains(&verb);
+    if let Some(command) = registered.iter().find(|command| command.verb == verb) {
+        if permitted(&command.required_permission) {
+            return Route::Registered(command);
+        }
+        if !command_line {
+            return Route::Refused;
+        }
+    }
+    if command_line {
+        Route::CommandLine
+    } else if NOT_OFFERED.contains(&verb) {
+        Route::NotOffered
+    } else {
+        Route::Unknown
+    }
+}
+
+// ---- answers ----
+
+/// An answer cut to fit one message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// What goes in the message, with the note of what is left when there is more.
+    pub shown: String,
+    /// What `more` gives next.
+    pub rest: Option<String>,
+}
+
+/// Cut `text` to `max` characters, at a line end or a space in its second half where there is one, with a note of
+/// the characters left and of `total`, the whole answer's size (more than `text` when `text` is itself a rest).
+pub fn cut(text: &str, max: usize, total: usize) -> Cut {
+    if text.chars().count() <= max {
+        return Cut {
+            shown: text.to_string(),
+            rest: None,
+        };
+    }
+    let note = |left: usize| format!("\n(more: {left} of {total} chars)");
+    let budget = max.saturating_sub(note(total).chars().count()).max(1);
+    let head_end = text.char_indices().nth(budget).map_or(text.len(), |(at, _)| at);
+    let head = text.get(..head_end).unwrap_or(text);
+    let half = head.len() / 2;
+    let at = head
+        .rfind('\n')
+        .filter(|at| *at >= half && *at > 0)
+        .or_else(|| head.rfind(' ').filter(|at| *at >= half && *at > 0))
+        .unwrap_or(head.len());
+    let (shown, rest) = text.split_at(at);
+    let rest = rest.trim_start_matches([' ', '\n', '\r']);
+    if rest.is_empty() {
+        return Cut {
+            shown: shown.to_string(),
+            rest: None,
+        };
+    }
+    Cut {
+        shown: format!("{}{}", shown.trim_end(), note(rest.chars().count())),
+        rest: Some(rest.to_string()),
+    }
+}
+
+/// Escape text for a chat body: in `<pre>` for the command line's answers (JSON keeps its indent), else paragraphs.
+fn html_of(text: &str, preformatted: bool) -> String {
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
+    if preformatted {
+        return format!("<pre>{escaped}</pre>");
+    }
+    escaped
+        .split("\n\n")
+        .filter(|paragraph| !paragraph.trim().is_empty())
+        .map(|paragraph| format!("<p>{}</p>", paragraph.trim().replace('\n', "<br>")))
+        .collect()
+}
+
+/// A word of the sender's shown back in an answer: short, one line, no markup.
+fn shown_word(word: &str) -> String {
+    word.chars().filter(|c| !c.is_control()).take(40).collect()
+}
+
+// ---- the handler ----
+
+type Parameters = BTreeMap<String, Value>;
+type Out = Result<BTreeMap<String, Value>, LibError>;
+
+fn add_error(text: impl Into<String>) {
+    let text = text.into();
+    ExecutionContext::with_current(|ec| ec.message().add_error(text));
+}
+
+/// A message of a room the node may be in, as read from the database.
+struct Message {
+    facts: LineFacts,
+    text: String,
+}
+
+/// Whether `room_id` is a user's room with the node: a direct room of exactly two members, the node one of them. The
+/// one check of it, which moqui-llm's `assist` answers ask too.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool, LibError> {
+    let direct = facade
+        .find(ROOM)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .one()?
+        .and_then(|room| text_of(&room, "roomTypeEnumId"))
+        .as_deref()
+        == Some("CrtDirect");
+    if !direct {
+        return Ok(false);
+    }
+    let members = facade
+        .find(MEMBER)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .list()?;
+    Ok(members.values().len() == 2
+        && members
+            .values()
+            .iter()
+            .any(|row| text_of(row, "userId").as_deref() == Some(NODE_USER_ID)))
+}
+
+/// The message `seq` of `room_id`, when it is a plain message: None for any other event, a redacted, an encrypted or a
+/// forwarded one (a forward's text is another person's, never a command).
+fn read_message(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    room_id: &str,
+    seq: i64,
+) -> Result<Option<Message>, LibError> {
+    let Some(event) = facade
+        .find(EVENT)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    if text_of(&event, "eventTypeEnumId").as_deref() != Some("CetMessage")
+        || text_of(&event, "redactedDate").is_some()
+        || text_of(&event, "encrypted").as_deref() == Some("Y")
+    {
+        return Ok(None);
+    }
+    let forwarded = text_of(&event, "contentJson")
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .is_some_and(|content| content.get("forwardOf").is_some_and(|forward| !forward.is_null()));
+    if forwarded {
+        return Ok(None);
+    }
+    let room = facade
+        .find(ROOM)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .one()?;
+    let direct = room
+        .as_ref()
+        .and_then(|room| text_of(room, "roomTypeEnumId"))
+        .as_deref()
+        == Some("CrtDirect");
+    let members = facade
+        .find(MEMBER)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .list()?;
+    let node_member = members
+        .values()
+        .iter()
+        .any(|row| text_of(row, "userId").as_deref() == Some(NODE_USER_ID));
+    let other_member = (members.values().len() == 2)
+        .then(|| {
+            members
+                .values()
+                .iter()
+                .filter_map(|row| text_of(row, "userId"))
+                .find(|user_id| user_id != NODE_USER_ID)
+        })
+        .flatten();
+    let sender_user_id = text_of(&event, "senderUserId");
+    let sender_allowed = sender_user_id.as_deref().is_some_and(|user_id| {
+        ["CHAT_COMMAND", "SSH_SHELL"]
+            .iter()
+            .any(|permission| crate::user::user_has_permission(user_id, permission).unwrap_or(false))
+    });
+    let inbound = facade
+        .find(EXTERNAL_EVENT)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .eq("originEnumId", Value::string("CeoInbound"))
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let origin = match inbound.values().first().and_then(|row| text_of(row, "chatBridgeId")) {
+        None => Origin::Local,
+        Some(chat_bridge_id) => {
+            // no adapter of the bridge in this build, or one that cannot be read: not verified
+            let caps = capabilities_of(factory, facade, &chat_bridge_id).unwrap_or_else(|error| {
+                tracing::error!("chat command: the capabilities of bridge {chat_bridge_id} were not read: {error}");
+                None
+            });
+            Origin::Bridged {
+                chat_bridge_id,
+                verified: caps.as_ref().is_some_and(|caps| caps.sender_verified),
+                text_max: caps.as_ref().map_or(0, |caps| caps.text_max),
+            }
+        }
+    };
+    Ok(Some(Message {
+        facts: LineFacts {
+            direct,
+            node_member,
+            members: members.values().len(),
+            other_member,
+            sender_user_id,
+            sender_allowed,
+            origin,
+        },
+        text: text_of(&event, "bodyText").unwrap_or_default(),
+    }))
+}
+
+/// `queue#NodeLine`, from the SECA on `send#Message`, in the sender's own context: when the node is a member of the
+/// room, have `handle#NodeLine` run the message once it commits, with whether the request in place meets the `moqui>`
+/// prompt's place rule (`commandLinePlace`, decided here at send time, where the request is; the commit hook runs on a
+/// worker with none). Nothing for a message an agent's run sent: a run never posts a command as its user.
+fn queue_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let (Some(room_id), Some(seq), Some(factory)) = (
+        param(parameters, "chatRoomId"),
+        param(parameters, "eventSeq").and_then(|text| text.parse::<i64>().ok()),
+        current_factory(),
+    ) else {
+        return Ok(BTreeMap::new());
+    };
+    if ExecutionContext::with_current(|ec| ec.agent_origin())
+        .flatten()
+        .is_some()
+    {
+        return Ok(BTreeMap::new());
+    }
+    let node = facade
+        .find(MEMBER)?
+        .eq("chatRoomId", Value::string(&room_id))
+        .eq("userId", Value::string(NODE_USER_ID))
+        .disable_authz()
+        .one()?;
+    if node.is_none() {
+        return Ok(BTreeMap::new());
+    }
+    // the request is the sender's own: a message sent as another (senderUserId, an agent's reply, the node) is no line
+    // of the request's user
+    let sender = facade
+        .find(EVENT)?
+        .eq("chatRoomId", Value::string(&room_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .one()?
+        .and_then(|event| text_of(&event, "senderUserId"));
+    let current = crate::user::current_user_id().ok().flatten();
+    let own = sender.is_some() && sender == current;
+    let place = own && command_line_place_hook().is_some_and(|hook| hook(&factory));
+    let handler = BTreeMap::from([
+        ("chatRoomId".to_string(), Value::string(&room_id)),
+        ("eventSeq".to_string(), Value::I64(seq)),
+        ("commandLinePlace".to_string(), Value::Bool(place)),
+    ]);
+    crate::service::call::register_on_end(&format!("{SERVICES}.handle#NodeLine"), &handler, true)?;
+    Ok(BTreeMap::new())
+}
+
+/// `handle#NodeLine`: message `eventSeq` of room `chatRoomId` was sent; when it is a line for the node, run it and
+/// answer in the room. Everything but the room, the message's number and the place `queue#NodeLine` decided is read
+/// from the database.
+fn handle_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let (Some(room_id), Some(seq), Some(factory)) = (
+        param(parameters, "chatRoomId"),
+        param(parameters, "eventSeq").and_then(|text| text.parse::<i64>().ok()),
+        current_factory(),
+    ) else {
+        add_error("handle#NodeLine needs chatRoomId and eventSeq");
+        return Ok(BTreeMap::new());
+    };
+    // the node's answers are written as the node, whoever queued the line
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(message) = read_message(&factory, facade, &room_id, seq)? else {
+        return Ok(BTreeMap::new());
+    };
+    let node = Node {
+        factory: &factory,
+        facade,
+        room_id: &room_id,
+        seq,
+        origin: &message.facts.origin,
+        place: flag(parameters, "commandLinePlace"),
+    };
+    match verdict(&message.facts) {
+        Verdict::Ignore => {}
+        Verdict::Quiet(why) => {
+            tracing::debug!("chat command: message {room_id}::{seq} not answered: {why}");
+        }
+        // a user not allowed commands is told once in a room, not at every message
+        Verdict::Refuse(NOT_ALLOWED) if node.refused_before(NOT_ALLOWED) => {
+            tracing::debug!("chat command: message {room_id}::{seq} not answered: {NOT_ALLOWED}, told before");
+        }
+        Verdict::Refuse(why) => {
+            node.audit(None, &format!("refused: {why}"), 2);
+            node.answer(REFUSED, false, None);
+        }
+        Verdict::Take { user_id } => node.run(&user_id, &message.text),
+    }
+    Ok(BTreeMap::new())
+}
+
+/// The node at work on one line of a room.
+struct Node<'a> {
+    factory: &'a ExecutionContextFactory,
+    facade: &'a EntityFacade,
+    room_id: &'a str,
+    /// The line's message.
+    seq: i64,
+    origin: &'a Origin,
+    /// The request the line was sent in met the `moqui>` prompt's place rule (`queue#NodeLine`).
+    place: bool,
+}
+
+/// The user a command runs as.
+struct User {
+    user_id: String,
+    username: String,
+}
+
+impl Node<'_> {
+    fn run(&self, user_id: &str, text: &str) {
+        let username = self
+            .facade
+            .find("moqui.security.UserAccount")
+            .and_then(|find| find.eq("userId", Value::string(user_id)).disable_authz().one())
+            .ok()
+            .flatten()
+            .and_then(|row| text_of(&row, "username"));
+        let user = match username {
+            Some(username) if crate::user::account_may_sign_in(&username).unwrap_or(false) => User {
+                user_id: user_id.to_string(),
+                username,
+            },
+            _ => {
+                self.audit(None, "refused: an account that may not sign in", 2);
+                self.answer(REFUSED, false, Some(user_id));
+                return;
+            }
+        };
+        match parse(text) {
+            Line::Empty => {}
+            Line::MultiLine => self.answer(
+                "One line, one command: send help for the commands.",
+                false,
+                Some(&user.user_id),
+            ),
+            Line::More => self.more(&user),
+            Line::Assist(instructions) => self.assist(&user, &instructions),
+            Line::Command { verb, args } => self.command(&user, &verb, &args),
+        }
+    }
+
+    fn command(&self, user: &User, verb: &str, args: &str) {
+        let registered = registered_commands();
+        let permitted = |permission: &str| crate::user::user_has_permission(&user.user_id, permission).unwrap_or(false);
+        match route(verb, &registered, &permitted) {
+            Route::Registered(command) => {
+                let (text, ok) = self.run_registered(user, command, args);
+                self.audit(Some(user), &command.verb, if ok { 0 } else { 1 });
+                self.answer(&text, false, Some(&user.user_id));
+            }
+            Route::CommandLine => self.command_line(user, verb, args),
+            Route::NotOffered => {
+                self.audit(Some(user), &format!("{verb} (not offered)"), 2);
+                self.answer(
+                    &format!(
+                        "{} is not offered in chat: one command, one answer, nothing interactive.",
+                        shown_word(verb)
+                    ),
+                    false,
+                    Some(&user.user_id),
+                );
+            }
+            Route::Refused => {
+                self.audit(Some(user), &format!("{verb} refused: no permission"), 2);
+                self.answer(REFUSED, false, Some(&user.user_id));
+            }
+            Route::Unknown => {
+                self.audit(Some(user), &format!("{} (unknown)", shown_word(verb)), 1);
+                self.answer(
+                    &format!("Unknown command {}: send help for the commands.", shown_word(verb)),
+                    false,
+                    Some(&user.user_id),
+                );
+            }
+        }
+    }
+
+    /// A registered command as the user, under its service's own authorization. A refusal before the call (the user
+    /// may not run the service) is the vague answer; the service's own errors are its answer.
+    fn run_registered(&self, user: &User, command: &Registered, args: &str) -> (String, bool) {
+        let command_line = self.command_line_open(user);
+        let mut parameters = BTreeMap::new();
+        parameters.insert("args".to_string(), Value::string(args));
+        parameters.insert("chatRoomId".to_string(), Value::string(self.room_id));
+        parameters.insert("bridged".to_string(), Value::Bool(self.origin.bridge().is_some()));
+        parameters.insert("commandLine".to_string(), Value::Bool(command_line));
+        let ran = crate::user::as_user(&user.user_id, || {
+            let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+            let called = crate::service::sync(&command.service_name, &parameters);
+            let errors = mark
+                .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+                .unwrap_or_default();
+            match called {
+                Ok(_) if !errors.is_empty() => (errors.join("\n"), false),
+                Ok(out) => {
+                    let text = out.get("text").map(to_plain_string).unwrap_or_default();
+                    (
+                        if text.trim().is_empty() {
+                            "Done.".to_string()
+                        } else {
+                            text
+                        },
+                        true,
+                    )
+                }
+                Err(error) => {
+                    tracing::info!(
+                        "chat command {} of {} refused: {}",
+                        command.verb,
+                        user.username,
+                        error.message()
+                    );
+                    (REFUSED.to_string(), false)
+                }
+            }
+        });
+        ran.unwrap_or_else(|| (REFUSED.to_string(), false))
+    }
+
+    /// Whether the command line's commands are open to the user from here, for `help`.
+    fn command_line_open(&self, user: &User) -> bool {
+        if !self.place || !admin_open(self.origin) {
+            return false;
+        }
+        let Some(hook) = command_line_hook() else {
+            return false;
+        };
+        let call = CommandLineCall {
+            username: &user.username,
+            line: "",
+            chat_room_id: self.room_id,
+            chat_bridge_id: self.origin.bridge(),
+        };
+        crate::user::as_user(&user.user_id, || hook(self.factory, &call))
+            .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }))
+    }
+
+    fn command_line(&self, user: &User, verb: &str, args: &str) {
+        let refuse = |why: &str| {
+            self.audit(Some(user), &format!("{verb} refused: {why}"), 2);
+            self.answer(REFUSED, false, Some(&user.user_id));
+        };
+        if !admin_open(self.origin) {
+            refuse("from a bridge, with no unlocked admin session");
+            return;
+        }
+        let Some(hook) = command_line_hook() else {
+            refuse("not in this build");
+            return;
+        };
+        // the user's own gates first (SSH_SHELL, terminal@command-line), so the row names the reason that holds for them
+        let probe = CommandLineCall {
+            username: &user.username,
+            line: "",
+            chat_room_id: self.room_id,
+            chat_bridge_id: self.origin.bridge(),
+        };
+        let open = crate::user::as_user(&user.user_id, || hook(self.factory, &probe))
+            .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }));
+        if !open {
+            refuse("the command line is not open to the user (SSH_SHELL, terminal@command-line)");
+            return;
+        }
+        // the prompt's place rule, decided when the line was sent (queue#NodeLine): an XMPP client, an API key or a
+        // scheduled send has no request that meets it
+        if !self.place {
+            refuse("not from a place the command line is open to");
+            return;
+        }
+        let line = format!("{verb} {args}");
+        let call = CommandLineCall {
+            username: &user.username,
+            line: line.trim(),
+            chat_room_id: self.room_id,
+            chat_bridge_id: self.origin.bridge(),
+        };
+        // the host writes the audit row of a command it ran, as the prompt's
+        match crate::user::as_user(&user.user_id, || hook(self.factory, &call)) {
+            Some(CommandLineAnswer::Done { text, .. }) => {
+                let text = if text.trim().is_empty() {
+                    "(no output)".to_string()
+                } else {
+                    text
+                };
+                self.answer(&text, true, Some(&user.user_id));
+            }
+            // the host audited the command and what it withheld: one row a command
+            Some(CommandLineAnswer::Withheld) => self.answer(REFUSED, false, Some(&user.user_id)),
+            Some(CommandLineAnswer::NotAvailable) | None => refuse("not offered here"),
+        }
+    }
+
+    /// Whether the node already refused a line of this room for `why` (its audit row).
+    fn refused_before(&self, why: &str) -> bool {
+        self.facade
+            .find("moqui.terminal.TerminalSession")
+            .and_then(|find| {
+                find.eq("kind", Value::string("chat"))
+                    .eq("label", Value::string(format!("chat room {}", self.room_id)))
+                    .eq("commandLine", Value::string(format!("refused: {why}")))
+                    .disable_authz()
+                    .count()
+            })
+            .is_ok_and(|count| count > 0)
+    }
+
+    /// `assist <instructions>`: a run of an Assist agent as the user, which answers in the room when it ends.
+    fn assist(&self, user: &User, instructions: &str) {
+        if !admin_open(self.origin) {
+            self.audit(Some(user), "assist refused", 2);
+            self.answer(REFUSED, false, Some(&user.user_id));
+            return;
+        }
+        if instructions.is_empty() {
+            self.answer(
+                "assist <instructions>: what the agent is to do.",
+                false,
+                Some(&user.user_id),
+            );
+            return;
+        }
+        let mut parameters = BTreeMap::new();
+        parameters.insert("chatRoomId".to_string(), Value::string(self.room_id));
+        parameters.insert("eventSeq".to_string(), Value::I64(self.seq));
+        parameters.insert("userId".to_string(), Value::string(&user.user_id));
+        parameters.insert("nodeUserId".to_string(), Value::string(NODE_USER_ID));
+        parameters.insert("text".to_string(), Value::string(instructions));
+        let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+        let called = crate::service::sync(ASSIST_SERVICE, &parameters);
+        let errors = mark
+            .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+            .unwrap_or_default();
+        self.audit(Some(user), "assist", u32::from(called.is_err() || !errors.is_empty()));
+        let message = match called {
+            // a build without the agents
+            Err(error) => {
+                tracing::info!(
+                    "chat command assist of {} not started: {}",
+                    user.username,
+                    error.message()
+                );
+                Some("No model is reachable for assist here.".to_string())
+            }
+            Ok(_) if !errors.is_empty() => {
+                tracing::error!("chat command assist of {} failed: {}", user.username, errors.join("; "));
+                Some("Assist could not start on that.".to_string())
+            }
+            Ok(out) => out
+                .get("message")
+                .map(to_plain_string)
+                .filter(|text| !text.trim().is_empty()),
+        };
+        if let Some(message) = message {
+            self.answer(&message, false, Some(&user.user_id));
+        }
+    }
+
+    fn more(&self, user: &User) {
+        match take_more(self.facade, self.room_id, &user.user_id) {
+            Ok(Some((rest, total))) => self.post_cut(&rest, total, true, Some(&user.user_id)),
+            Ok(None) => self.answer("Nothing more.", false, Some(&user.user_id)),
+            Err(error) => {
+                tracing::error!("chat command more in room {}: {error}", self.room_id);
+                self.answer("Nothing more.", false, Some(&user.user_id));
+            }
+        }
+    }
+
+    /// Post an answer, cut to the origin's limit with the rest kept for `more` (for `user_id`, when there is one).
+    fn answer(&self, text: &str, preformatted: bool, user_id: Option<&str>) {
+        self.post_cut(text, text.chars().count(), preformatted, user_id);
+    }
+
+    fn post_cut(&self, text: &str, total: usize, preformatted: bool, user_id: Option<&str>) {
+        let piece = cut(text, self.origin.text_max(), total);
+        if let Some(user_id) = user_id {
+            let kept = match &piece.rest {
+                Some(rest) => keep_more(self.facade, self.room_id, user_id, rest, total),
+                None => clear_more(self.facade, self.room_id),
+            };
+            if let Err(error) = kept {
+                tracing::error!(
+                    "chat command: the rest of an answer in room {} was not kept: {error}",
+                    self.room_id
+                );
+            }
+        }
+        if let Err(error) = post(self.room_id, &piece.shown, preformatted) {
+            tracing::error!(
+                "chat command: the node could not answer in room {}: {error}",
+                self.room_id
+            );
+        }
+    }
+
+    /// An audit row of a line the node took or refused, as the terminal's (`TerminalSession` of kind `chat`): the
+    /// command's name, never its arguments. A row that cannot be written is logged.
+    fn audit(&self, user: Option<&User>, text: &str, status: u32) {
+        let username = user.map_or("", |user| user.username.as_str());
+        tracing::info!(
+            "chat command in room {} from {}{}: {text} (exit {status})",
+            self.room_id,
+            self.origin.audit_name(),
+            if username.is_empty() {
+                String::new()
+            } else {
+                format!(" by {username}")
+            }
+        );
+        let written = (|| -> Result<(), LibError> {
+            let mut row = self.facade.make_value("moqui.terminal.TerminalSession")?;
+            row.set("terminalSessionId", Value::string(crate::user::random_string(22)?));
+            if let Some(user) = user {
+                row.set("userId", Value::string(&user.user_id));
+                row.set("username", Value::string(&user.username));
+            }
+            row.set("kind", Value::string("chat"));
+            row.set("commandLine", Value::string(text));
+            row.set("clientIp", Value::string(self.origin.audit_name()));
+            row.set("label", Value::string(format!("chat room {}", self.room_id)));
+            row.set(
+                "remote",
+                Value::string(if self.origin.bridge().is_some() { "Y" } else { "N" }),
+            );
+            let now = crate::user::now_value();
+            row.set("fromDate", now.clone());
+            row.set("thruDate", now);
+            row.set("exitStatus", Value::I64(i64::from(status)));
+            row.create(self.facade)?;
+            Ok(())
+        })();
+        if let Err(error) = written {
+            tracing::error!(
+                "chat command: the audit row of '{text}' in room {} was not written: {error}",
+                self.room_id
+            );
+        }
+    }
+}
+
+/// The registered commands, validated (`find#ChatCommands`); none when they cannot be read (logged).
+fn registered_commands() -> Vec<Registered> {
+    let called = crate::service::sync(&format!("{SERVICES}.find#ChatCommands"), &BTreeMap::new());
+    let list = match called {
+        Ok(out) => out.get("commandList").cloned(),
+        Err(error) => {
+            tracing::error!(
+                "chat command: the registered commands were not read: {}",
+                error.message()
+            );
+            None
+        }
+    };
+    let Some(Value::List(rows)) = list else {
+        return Vec::new();
+    };
+    let field = |row: &Value, name: &str| match row {
+        Value::Map(map) => map.get(name).map(to_plain_string).unwrap_or_default(),
+        _ => String::new(),
+    };
+    rows.iter()
+        .map(|row| Registered {
+            verb: field(row, "verb"),
+            service_name: field(row, "serviceName"),
+            required_permission: field(row, "requiredPermission"),
+            description: field(row, "description"),
+            args_hint: field(row, "argsHint"),
+        })
+        .filter(|command| !command.verb.is_empty())
+        .collect()
+}
+
+/// A message of the node in the room.
+fn post(room_id: &str, text: &str, preformatted: bool) -> Result<(), String> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let mut parameters = BTreeMap::new();
+    parameters.insert("chatRoomId".to_string(), Value::string(room_id));
+    parameters.insert("senderUserId".to_string(), Value::string(NODE_USER_ID));
+    parameters.insert("body".to_string(), Value::string(html_of(text, preformatted)));
+    // an answer may hold what a command read: shown in the room only, never in a snippet, a push or the search index
+    parameters.insert("privateText".to_string(), Value::Bool(true));
+    let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+    let called = crate::service::sync("org.moqui.chat.ChatServices.send#Message", &parameters);
+    let errors = mark
+        .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+        .unwrap_or_default();
+    match called {
+        Err(error) => Err(error.message().to_string()),
+        Ok(_) if !errors.is_empty() => Err(errors.join("; ")),
+        Ok(_) => Ok(()),
+    }
+}
+
+// ---- more ----
+
+/// Keep the rest of a cut answer for the room's next `more`, in place of any kept before.
+fn keep_more(facade: &EntityFacade, room_id: &str, user_id: &str, rest: &str, total: usize) -> Result<(), LibError> {
+    let kept: String = if rest.chars().count() > MORE_KEEP_CHARS {
+        let head: String = rest.chars().take(MORE_KEEP_CHARS).collect();
+        format!("{head}\n(the answer was cut here: {total} chars in all)")
+    } else {
+        rest.to_string()
+    };
+    let mut row = facade.make_value(MORE)?;
+    row.set("chatRoomId", Value::string(room_id));
+    row.set("userId", Value::string(user_id));
+    row.set("restText", Value::string(kept));
+    row.set("totalChars", Value::I64(i64::try_from(total).unwrap_or(i64::MAX)));
+    row.set("expireDate", stamp(now_millis() + MORE_KEEP_MINUTES * 60_000));
+    row.create_or_update(facade)?;
+    Ok(())
+}
+
+fn clear_more(facade: &EntityFacade, room_id: &str) -> Result<(), LibError> {
+    let found = facade
+        .find(MORE)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .one()?;
+    if let Some(row) = found {
+        row.delete(facade)?;
+    }
+    Ok(())
+}
+
+/// The kept rest of the room's last answer to `user_id` and the whole answer's size, taken: None when there is none,
+/// it was another user's, or it expired.
+fn take_more(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<(String, usize)>, LibError> {
+    let Some(row) = facade
+        .find(MORE)?
+        .eq("chatRoomId", Value::string(room_id))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(None);
+    };
+    row.delete(facade)?;
+    let fresh = millis_of(&row, "expireDate").is_some_and(|expire| expire > now_millis());
+    if !fresh || text_of(&row, "userId").as_deref() != Some(user_id) {
+        return Ok(None);
+    }
+    let rest = text_of(&row, "restText").unwrap_or_default();
+    let total = int_of(&row, "totalChars")
+        .and_then(|total| usize::try_from(total).ok())
+        .unwrap_or_else(|| rest.chars().count());
+    Ok((!rest.is_empty()).then_some((rest, total)))
+}
+
+// ---- the framework's registered commands ----
+
+fn flag(parameters: &Parameters, key: &str) -> bool {
+    matches!(parameters.get(key), Some(Value::Bool(true)))
+        || param(parameters, key).is_some_and(|text| text == "true" || text == "Y")
+}
+
+/// `run#Help`: the commands this user may use here: the registered ones whose permission they hold, `more`, `assist`
+/// from a local session for a user of the agents, and the command line's when it is open to them.
+fn run_help(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let bridged = flag(parameters, "bridged");
+    let permitted = |permission: &str| crate::user::has_permission(permission).unwrap_or(false);
+    let mut lines: Vec<String> = Vec::new();
+    for command in registered_commands() {
+        if !permitted(&command.required_permission) {
+            continue;
+        }
+        let usage = if command.args_hint.is_empty() {
+            command.verb.clone()
+        } else {
+            format!("{} {}", command.verb, command.args_hint)
+        };
+        lines.push(format!("{usage}: {}", command.description));
+    }
+    lines.push("more: the rest of a long answer".to_string());
+    if !bridged && permitted("AgentUse") {
+        lines.push("assist <instructions>: hand them to an agent, which answers here".to_string());
+    }
+    if flag(parameters, "commandLine") {
+        lines.push("service <name> [json]: call a service".to_string());
+        lines.push("entity <name> [json]: find up to 100 rows".to_string());
+        lines.push("js <code>: one line of JavaScript with ec".to_string());
+        lines.push("cache clear [name]: clear one cache, or all".to_string());
+    }
+    Ok(BTreeMap::from([("text".to_string(), Value::string(lines.join("\n")))]))
+}
+
+/// `run#Status`: the server and the user, in one short answer.
+fn run_status(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let instance = current_factory()
+        .and_then(|factory| crate::cluster::instance_id(&factory))
+        .unwrap_or_else(|| "(not started)".to_string());
+    let username = crate::user::current_username().ok().flatten().unwrap_or_default();
+    let purpose = if crate::web::is_production() {
+        "production"
+    } else {
+        "not production"
+    };
+    let text = format!(
+        "MR-Moqui {} ({purpose})\ninstance {instance}\nuser {username}",
+        env!("CARGO_PKG_VERSION")
+    );
+    Ok(BTreeMap::from([("text".to_string(), Value::string(text))]))
+}
+
+#[cfg(test)]
+#[path = "chat_command_tests.rs"]
+mod tests;

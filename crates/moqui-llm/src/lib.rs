@@ -31,6 +31,7 @@ pub mod ai_task;
 pub mod approval;
 pub mod assist;
 pub mod chat;
+pub mod chat_command;
 pub mod conf;
 pub mod constitution;
 pub mod conversation;

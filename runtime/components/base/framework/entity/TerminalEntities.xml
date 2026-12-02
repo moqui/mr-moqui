@@ -21,7 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="username" type="text-medium"/>
-        <!-- command, host or thread -->
+        <!-- command, host or thread; chat for a command a user's chat room with the node ran or refused (docs/tools/Chat-Commands.md),
+            its origin in clientIp and its room in label -->
         <field name="kind" type="text-short"/>
         <field name="profileName" type="text-medium"/>
         <!-- the program and its arguments, for a host session -->

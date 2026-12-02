@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md; org.moqui.chat.ChatCommandServices): the node's
+    user, the permission to use commands, the framework's registered commands and the grants of their services. -->
+<entity-facade-xml type="seed">
+    <!-- The node's user: the other member of each user's command room, whose answers are its messages. It has no
+        password, so nobody logs in as it. -->
+    <moqui.security.UserAccount userId="_NODE_" username="_node_" userFullName="Node"/>
+
+    <!-- Commands in the room with the node (open#NodeRoom, and the registered commands that name it); the command
+        line's commands need SSH_SHELL and terminal@command-line as at the moqui> prompt -->
+    <moqui.security.UserPermission userPermissionId="CHAT_COMMAND" description="Chat: commands in the room with the node"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="CHAT_COMMAND" fromDate="0"/>
+
+    <!-- The services of the framework's commands and of the node room, for every signed-in user: each checks its own
+        permission (the node checks a command's requiredPermission first). Inheritable, so help reads the registry. -->
+    <moqui.security.ArtifactGroup artifactGroupId="ChatCommandServices" description="Chat command services"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ChatCommandServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.chat\.ChatCommandServices\.(open#NodeRoom|run#Help|run#Status|run#Jobs)"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="ChatCommandServicesALL" userGroupId="ALL_USERS" artifactGroupId="ChatCommandServices"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+
+    <!-- The framework's registered commands; a component registers its own the same way -->
+    <moqui.chat.ChatCommand verb="help" serviceName="org.moqui.chat.ChatCommandServices.run#Help" requiredPermission="CHAT_COMMAND"
+            description="the commands you may use here" sequenceNum="1"/>
+    <moqui.chat.ChatCommand verb="status" serviceName="org.moqui.chat.ChatCommandServices.run#Status" requiredPermission="CHAT_COMMAND"
+            description="the server, the instance, and you" sequenceNum="2"/>
+    <moqui.chat.ChatCommand verb="jobs" serviceName="org.moqui.chat.ChatCommandServices.run#Jobs" requiredPermission="ADMIN_OPERATION_VIEW"
+            description="the last service job runs" argsHint="[failed]" sequenceNum="3"/>
+</entity-facade-xml>

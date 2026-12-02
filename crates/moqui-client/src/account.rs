@@ -14,7 +14,9 @@
 
 //! The accounts of this device: a server and a user on it, each with its own device key (kept apart, in
 //! [`crate::keys`]). The list and the current account are `accounts.json` in a directory the host gives, so they
-//! survive a restart; the keys never go in it.
+//! survive a restart; the keys never go in it. Each account also keeps what its LAN path needs (plans/Chat-Mesh.md
+//! §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when the server's name cannot be
+//! reached.
 
 use std::path::{Path, PathBuf};
 
@@ -25,7 +27,7 @@ use sha2::{Digest, Sha256};
 use crate::conf::DeviceMode;
 
 /// One server and one user signed in on it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     /// Stable for the server and username ([`account_id`]): the key store's name and the page's storage scope.
@@ -50,6 +52,20 @@ pub struct Account {
         deserialize_with = "device_mode_of"
     )]
     pub device_mode: Option<DeviceMode>,
+    /// The SHA-256 of each key the server presents on a local address (hex), learned from its client config over the
+    /// public name, the last first, up to eight (the nodes behind one name may each have their own). Empty until then,
+    /// and an account with none never uses a local address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
+    /// Local addresses the user entered (`host:port`, `host`), for a routed network with no multicast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_addresses: Vec<String>,
+    /// The local addresses the server announced in its client config.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_local: Vec<String>,
+    /// The local addresses that answered with the pinned key, the last first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_local: Vec<String>,
 }
 
 /// What `accounts.json` holds.
@@ -116,12 +132,23 @@ impl Accounts {
     }
 
     /// Add the account with its device mode, or replace the one with its id. A replaced account keeps a mode that
-    /// keeps more ([`kept_mode`]): a personal account signed in again as shared stays personal.
+    /// keeps more ([`kept_mode`]): a personal account signed in again as shared stays personal. It keeps its LAN path
+    /// (the pins, the addresses entered, announced and remembered) where the new one has none.
     pub fn put(&mut self, mut account: Account) {
         account.device_mode = account.device_mode.filter(|mode| *mode != DeviceMode::Choose);
         match self.stored.accounts.iter_mut().find(|kept| kept.id == account.id) {
             Some(kept) => {
                 account.device_mode = kept_mode(kept.device_mode, account.device_mode);
+                for (new, old) in [
+                    (&mut account.pins, &mut kept.pins),
+                    (&mut account.local_addresses, &mut kept.local_addresses),
+                    (&mut account.server_local, &mut kept.server_local),
+                    (&mut account.remembered_local, &mut kept.remembered_local),
+                ] {
+                    if new.is_empty() {
+                        *new = std::mem::take(old);
+                    }
+                }
                 *kept = account;
             }
             None => self.stored.accounts.push(account),
@@ -140,6 +167,35 @@ impl Accounts {
         let changed = next != kept.device_mode;
         kept.device_mode = next;
         changed
+    }
+
+    /// Set the local addresses the user entered for `id` (blank ones dropped, each once); false when there is no such
+    /// account.
+    pub fn set_local_addresses(&mut self, id: &str, addresses: &[String]) -> bool {
+        let Some(kept) = self.stored.accounts.iter_mut().find(|kept| kept.id == id) else {
+            return false;
+        };
+        let mut entered: Vec<String> = Vec::new();
+        for address in addresses
+            .iter()
+            .map(|address| address.trim())
+            .filter(|address| !address.is_empty())
+        {
+            if !entered.iter().any(|known| known == address) {
+                entered.push(address.to_string());
+            }
+        }
+        kept.local_addresses = entered;
+        true
+    }
+
+    /// The accounts on the server `base`, to change.
+    pub(crate) fn on_server(&mut self, base: &str) -> impl Iterator<Item = &mut Account> {
+        let base = base.to_string();
+        self.stored
+            .accounts
+            .iter_mut()
+            .filter(move |account| account.server == base)
     }
 
     /// Remove the account; when it was current, no account is.

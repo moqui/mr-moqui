@@ -93,6 +93,8 @@ impl TestAdapter {
                 encryption: Encryption::BridgeDecrypted,
                 group_max: 0,
                 media_max_bytes: 0,
+                sender_verified: false,
+                text_max: 0,
             },
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),

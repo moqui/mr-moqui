@@ -272,6 +272,7 @@ build, with no features of its own.
 | `vault` | host (`moqui-vault-server`) | Vaults ([Vault-Instances](../plans/archive/Vault-Instances.md) §3): personal and operational vaults, leases, machine access and recovery. The vault crypto (`moqui-vault`) is in every build, for `moqui vault` and `moqui operator` | yes | yes | yes |
 | `instances` | host (`moqui-instance`; includes `vault`) | Managed instances ([Vault-Instances](../plans/archive/Vault-Instances.md) §4): instance kinds, provisioning on Docker and Podman hosts, deploys, rotation and transit by the manager | | yes | yes |
 | `manage` | host (includes `grpc`, `moqui-vault`) | The manager link ([Vault-Instances](../plans/archive/Vault-Instances.md) §4.4): a managed instance dials its manager on ALPN `moqui-manage/1`; with `instances`, the manager's end on the HTTPS listener | yes | yes | yes |
+| `lan` | host (`mdns-sd`, `if-addrs`; includes `axum`) | The apps' LAN path ([Desktop-Client](ui/Desktop-Client.md#reaching-the-server-on-the-lan), plans/Chat-Mesh.md §4.8): the link key's certificate for ALPN `moqui-lan/1` on the HTTPS listener, the pin and local addresses of `/qapps/clientConfig`, and the `_moqui._tcp` DNS-SD responder (`client-lan@discovery`, `dev` by default) | yes | yes | yes |
 | `devtools` | host, moqui-devkit (`watch`) | What only development needs ([Dev-AIDE](tools/Dev-AIDE.md#loading-and-access)): the framework's file watcher that reloads changed artifacts on a dev instance, and in the binary crates the components/dev crates of `runtime/components/dev`; in Maximal (the default) and Debug | | | yes |
 | `smtp` | host (`moqui-mail`) | Outbound mail: `send#EmailMessage`, `send#EmailTemplate`, password reset and notification mail | yes | yes | yes |
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
@@ -921,7 +922,9 @@ Acceptance tests can be deleted freely, since nothing depends on them.
 - **Rust.** Rust has no such directory: its acceptance tests are `#[ignore = "..."]` (`cargo test-slow`, which runs
   those of the host modules its alias in `.cargo/config.toml` names: `tools_screens`, `gate2`, `tool_components`,
   `qvt_report`, `notws`, `git_storage`, `factory_restart`, `authz_revocation`, `managed_sealed_start` (the
-  framework's ManagedSealedStart, about two minutes) and `monitor_tui` (its sweep of every monitoring and report
+  framework's ManagedSealedStart, about two minutes), `lan_reach` (an app reaching its server on a local address with
+  its key pinned, Chat-Mesh CM1; DNS-SD itself, which needs multicast, is checked by hand with
+  `cargo test -p moqui-client --lib lan::tests::discovery -- --ignored`) and `monitor_tui` (its sweep of every monitoring and report
   screen in the terminal); a new module of them is added there
   and here; and moqui-core's sweep of screen generation on both script engines) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
   regression command does.

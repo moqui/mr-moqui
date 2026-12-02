@@ -58,6 +58,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, store_tool_exposure)?;
     super::agent_admin::register(map)?;
     super::chat::register(map)?;
+    super::chat_command::register(map)?;
     super::trigger::register(map)?;
     super::gateway::register(map)?;
     super::ai_task::register(map)?;

@@ -512,6 +512,45 @@ impl Registry {
         })
     }
 
+    /// Where a call goes when `target`'s endpoint could not be reached at call time (a connect error or a timeout, not
+    /// an answer of the model; plans/Chat-Mesh.md §4.5): its binding's fallback when that is another model that can
+    /// take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
+    /// `fell_back_from` names `target`'s model. None when there is nowhere else to go.
+    pub fn unreachable_fallback(&self, target: &Target, local_only: bool) -> Option<Target> {
+        let to = |model_id: &str| {
+            self.target(model_id, target.reasoning, local_only)
+                .ok()
+                .filter(|next| next.endpoint.id != target.endpoint.id)
+                .map(|mut next| {
+                    next.feature = target.feature.clone();
+                    next.fell_back_from = Some(target.model.id.clone());
+                    next
+                })
+        };
+        let bound = target
+            .feature
+            .as_deref()
+            .and_then(|feature| self.bindings.get(feature))
+            .and_then(|binding| binding.conf.fallback.as_deref())
+            .filter(|fallback| *fallback != target.model.id)
+            .and_then(to);
+        if bound.is_some() {
+            return bound;
+        }
+        let local = |same_tier: bool| {
+            self.models
+                .values()
+                .filter(|model| !same_tier || model.conf.tier == target.model.tier)
+                .filter(|model| {
+                    self.endpoints
+                        .get(&model.conf.endpoint)
+                        .is_some_and(|endpoint| endpoint.conf.local)
+                })
+                .find_map(|model| to(&model.conf.id))
+        };
+        local(true).or_else(|| local(false))
+    }
+
     /// What `want` asks for: its model, else its feature's binding (with the fallback), else its tier.
     ///
     /// # Errors

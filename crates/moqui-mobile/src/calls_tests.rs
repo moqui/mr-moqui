@@ -58,6 +58,7 @@ fn asked_on(id: &str, server: &str) -> Asked {
             display: String::new(),
             server_name: String::new(),
             device_mode: None,
+            ..Default::default()
         },
         key: format!("key-{id}"),
         comms_root: "/qapps/BasicComms".to_string(),

@@ -19,9 +19,9 @@ default = ["maximal", "devtools"]
 # dev = ["lite", "git", "ssh", "devtools"]
 # Lite package (`./moq build --lite`): the web server on embedded Postgres, PDF, outbound mail, the terminal client, and
 # gRPC (the cluster's transport, and the OTLP receiver when it is turned on).
-lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite"]
+lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
-enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite"]
+enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan"]
 # Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded.
 maximal = ["enterprise", "embedded-postgres"]
 
@@ -129,6 +129,10 @@ grpc = [
     "hyper/client",
     "hyper-util/service",
 ]
+# The LAN path (plans/Chat-Mesh.md §4.8, src/lan/): the link key's certificate for the apps' ALPN moqui-lan/1 on the
+# HTTPS listener, the pin and local addresses of /qapps/clientConfig, and the `_moqui._tcp` DNS-SD responder
+# (client-lan@discovery, dev by default). In Lite, Maximal and Enterprise.
+lan = ["axum", "dep:if-addrs", "dep:mdns-sd"]
 # The edge link (plans/archive/Edge-Node.md §5.1, src/edge_link/): the local node's dialer when edge/node@url is set, and on an
 # edge node (instance@node-role front_edge) the ALPN moqui-edge/1 hand-off on the HTTPS listener; gRPC both ways on HTTP/2. In Maximal
 # and Enterprise, whose graph already has all of it (§5.6); not Lite.
@@ -161,7 +165,7 @@ test-client = ["dep:tungstenite", "dep:webpki-roots", "dep:regex", "dep:getrando
 # The workspace entry has default features off (moqui-browser). The host always has HTTP and the cluster
 # certificate; the other core features follow the host's own.
 moqui-core = { workspace = true, features = ["http", "cluster-tls"] }
-moqui-lib = { workspace = true, features = ["http"] }
+moqui-lib = { workspace = true, features = ["http", "pin"] }
 moqui-llm = { workspace = true, optional = true }
 moqui-code = { workspace = true, optional = true }
 moqui-git = { workspace = true, optional = true }
@@ -181,8 +185,11 @@ moqui-rtc = { workspace = true, optional = true }
 # The edge wizard's TURN check, a browser's allocation on the edge node's TURN (src/rtc/turn_probe.rs), under rtc: sans-IO,
 # on the stun-proto and turn-types that turn-server-proto already brings.
 turn-client-proto = { workspace = true, optional = true }
-# The host's interface addresses for the TURN server's XMPP rule (SEC-COM-18); already in the graph through rsipstack.
+# The host's interface addresses for the TURN server's XMPP rule (SEC-COM-18) and the local addresses the LAN path
+# announces (src/lan); already in the graph through rsipstack.
 if-addrs = { workspace = true, optional = true }
+# The `_moqui._tcp` DNS-SD responder of the LAN path (src/lan/advertise.rs), under the lan feature.
+mdns-sd = { workspace = true, optional = true }
 # Phone calls: the SIP user agent and B2BUA (crates/moqui-sip), under the sip feature.
 moqui-sip = { workspace = true, optional = true }
 # Business messaging channels: the SMS adapter (crates/moqui-channels), under the channels feature.
@@ -250,7 +257,8 @@ axum = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true }
 tonic-prost = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
-# The public key of a presented certificate (src/tls_pin.rs). Already in the graph under rustls.
+# The public key of a presented certificate (the TLS tests; the pin itself is moqui-lib's tls_pin). Already in the graph
+# under rustls.
 webpki = { workspace = true }
 opentelemetry-proto = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
@@ -321,6 +329,9 @@ example = { workspace = true }
 calamine = { workspace = true }
 image = { workspace = true }
 tungstenite = { workspace = true }
+# The apps' client (crates/moqui-client): its LAN path to a server whose public name cannot be reached, in
+# tests/it/lan_reach.rs.
+moqui-client = { path = "../moqui-client" }
 # A browser editor's Yjs document in tests/it/collab.rs.
 yrs = { workspace = true }
 

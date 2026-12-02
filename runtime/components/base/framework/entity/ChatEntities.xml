@@ -1048,4 +1048,38 @@ along with this software (see the LICENSE.md file). If not, see
             (the m.room.encrypted content: algorithm, sender_key, ciphertext, session_id, device_id)</description></field>
     </extend-entity>
     <!-- ========== end C7 ========== -->
+
+    <!-- ========== Chat commands (plans/Chat-Mesh.md §4.5; docs/tools/Chat-Commands.md) ==========
+        A user's direct room with the node's user (_NODE_) takes each line as a command and answers in the room
+        (org.moqui.chat.ChatCommandServices, crates/moqui-core/src/service/chat_command.rs). -->
+    <entity entity-name="ChatCommand" package="moqui.chat" use="configuration" cache="true">
+        <description>A registered chat command: seed data of the component that owns the service, never a name an
+            administrator or a chat user enters. The node runs serviceName as the user who sent the line, under the
+            service's own authorization, when the user holds requiredPermission; the service implements
+            org.moqui.chat.ChatCommandServices.run#ChatCommand (args, chatRoomId, bridged, commandLine in; text out) and
+            leaves out of its answer any sealed value when bridged is true. A row naming a service that does not exist or
+            does not take the interface's in-parameters, or naming no permission, is logged by name when read and left
+            out (find#ChatCommands). The registration adds no right: a user calls the service as they would anywhere
+            else.</description>
+        <field name="verb" type="id" is-pk="true"><description>The command's word, in lower case (status, jobs)</description></field>
+        <field name="serviceName" type="text-medium"/>
+        <field name="requiredPermission" type="id"><description>The UserPermission a user needs to be offered and run
+            it</description></field>
+        <field name="description" type="text-medium"/>
+        <field name="argsHint" type="text-short"><description>What follows the verb, for help: [failed]</description></field>
+        <field name="sequenceNum" type="number-integer"/>
+        <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="ChatCommandMore" package="moqui.chat" use="transactional" cache="never">
+        <description>The rest of the last chat command answer in a room that was cut to fit its network, which the room's
+            next more gives: one row per room, replaced by the next answer, taken by more, ignored after expireDate (30
+            minutes) or for another user.</description>
+        <field name="chatRoomId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="restText" type="text-very-long"/>
+        <field name="totalChars" type="number-integer"><description>The whole answer's size, for the note of what is left</description></field>
+        <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
+    </entity>
+    <!-- ========== end chat commands ========== -->
 </entities>

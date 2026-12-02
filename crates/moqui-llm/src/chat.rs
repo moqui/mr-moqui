@@ -58,6 +58,7 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
+use moqui_core::service::chat_command::NODE_USER_ID;
 
 const CHAT: &str = "org.moqui.chat.ChatServices";
 const EVENT: &str = "moqui.chat.ChatEvent";
@@ -67,6 +68,8 @@ const AGENT: &str = "moqui.agent.AgentDefinition";
 
 /// The agent's typing status is sent this often while it works.
 const TYPING_EVERY: Duration = Duration::from_secs(3);
+/// A run of `assist` in a user's room with the node says it is working after this long (plans/Chat-Mesh.md §4.5).
+const WORKING_AFTER: Duration = Duration::from_secs(15);
 /// The earlier messages of a thread the first message of a conversation takes, and their characters in all.
 const THREAD_MESSAGES: usize = 10;
 const THREAD_CHARS: usize = 2000;
@@ -428,7 +431,7 @@ fn external_actor_name(facade: &EntityFacade, actor_id: &str) -> Option<String> 
 }
 
 /// The conversation of `(room, thread root, sender)` with the agent, if there is one.
-fn conversation_of(
+pub(crate) fn conversation_of(
     facade: &EntityFacade,
     room_id: &str,
     thread_root: Option<i64>,
@@ -583,43 +586,49 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
     };
     if prepared.conversation_id.is_none() && !started.existing && !started.queued {
-        let attached = quietly(|| {
-            run::in_tx(facade, || {
-                let Some(mut row) = facade
-                    .find(run::CONVERSATION)?
-                    .eq("conversationId", Value::string(&started.conversation_id))
-                    .for_update(true)
-                    .disable_authz()
-                    .one()?
-                else {
-                    return Ok(());
-                };
-                row.set("chatRoomId", Value::string(&room_id));
-                row.set(
-                    "threadRootEventSeq",
-                    prepared.thread_root.map_or(Value::Null, Value::I64),
-                );
-                if text_of(&row, "title").is_none() {
-                    row.set(
-                        "title",
-                        Value::string(crate::tools::format::cut(&prepared.body_text, 80)),
-                    );
-                }
-                row.update(facade)
-            })
-        });
-        if let Err(error) = attached {
-            tracing::error!(
-                "the conversation {} could not be tied to chat room {room_id}: {error}",
-                started.conversation_id
-            );
-        }
+        tie_conversation(facade, &started, &room_id, prepared.thread_root, &prepared.body_text);
     }
     run::submit_started(&factory, &started)?;
     Ok(out([
         ("runId", Value::string(&started.run_id)),
         ("conversationId", Value::string(&started.conversation_id)),
     ]))
+}
+
+/// Tie a new run's conversation to the room and thread its answer goes to, titled by the message (logged when it
+/// cannot be).
+pub(crate) fn tie_conversation(
+    facade: &EntityFacade,
+    started: &run::Started,
+    room_id: &str,
+    thread_root: Option<i64>,
+    text: &str,
+) {
+    let attached = quietly(|| {
+        run::in_tx(facade, || {
+            let Some(mut row) = facade
+                .find(run::CONVERSATION)?
+                .eq("conversationId", Value::string(&started.conversation_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+            else {
+                return Ok(());
+            };
+            row.set("chatRoomId", Value::string(room_id));
+            row.set("threadRootEventSeq", thread_root.map_or(Value::Null, Value::I64));
+            if text_of(&row, "title").is_none() {
+                row.set("title", Value::string(crate::tools::format::cut(text, 80)));
+            }
+            row.update(facade)
+        })
+    });
+    if let Err(error) = attached {
+        tracing::error!(
+            "the conversation {} could not be tied to chat room {room_id}: {error}",
+            started.conversation_id
+        );
+    }
 }
 
 struct Prepared {
@@ -729,7 +738,16 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
 struct Room {
     room_id: String,
     thread_root: Option<i64>,
+    /// Who posts the run's output: the agent's chat user, or the node in a user's room with it.
     agent_user_id: String,
+    /// A user's room with the node (chat commands' `assist`): a run that takes long says it is working.
+    node: bool,
+}
+
+/// Whether `room_id` is a user's room with the node (plans/Chat-Mesh.md §4.5), where a run of `assist` answers as the
+/// node: core's one check of it (a direct room of exactly the user and the node).
+pub(crate) fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
+    moqui_core::service::chat_command::is_node_room(facade, room_id)
 }
 
 fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
@@ -747,6 +765,14 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
     let Some(room_id) = text_of(&conversation, "chatRoomId") else {
         return Ok(None);
     };
+    if is_node_room(facade, &room_id)? {
+        return Ok(Some(Room {
+            room_id,
+            thread_root: None,
+            agent_user_id: NODE_USER_ID.to_string(),
+            node: true,
+        }));
+    }
     let agent_user_id = facade
         .find(AGENT)?
         .eq("agentId", Value::string(&run.agent_id))
@@ -760,6 +786,7 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
         room_id,
         thread_root: int_of(&conversation, "threadRootEventSeq"),
         agent_user_id,
+        node: false,
     }))
 }
 
@@ -793,6 +820,8 @@ struct TypingRun {
     agent_user_id: String,
     status: String,
     sent: Option<Instant>,
+    /// In a user's room with the node: when it began, and whether it said it is working.
+    node: Option<(Instant, bool)>,
 }
 
 fn typing(factory: &ExecutionContextFactory) -> Arc<Typing> {
@@ -817,6 +846,7 @@ fn start_typing(factory: &ExecutionContextFactory, run_id: &str, room: &Room, st
         agent_user_id: room.agent_user_id.clone(),
         status: String::new(),
         sent: None,
+        node: room.node.then(|| (Instant::now(), false)),
     });
     if !status.is_empty() && entry.status != status {
         entry.status = status.to_string();
@@ -834,24 +864,51 @@ fn stop_typing(factory: &ExecutionContextFactory, run_id: &str) {
     }
 }
 
-/// The typing statuses due at the observer worker's tick: each working run's that has not been sent for 3 seconds, as
-/// `(room, agent user, status)`, marked sent.
-pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Vec<(String, String, String)> {
-    let typing = typing(factory);
-    let mut runs = moqui_lib::sync::lock(&typing.runs);
-    runs.values_mut()
-        .filter(|run| run.sent.is_none_or(|sent| sent.elapsed() >= TYPING_EVERY))
-        .map(|run| {
-            run.sent = Some(Instant::now());
-            (run.room_id.clone(), run.agent_user_id.clone(), run.status.clone())
-        })
-        .collect()
+/// What is due at the observer worker's tick.
+#[derive(Default)]
+pub(crate) struct Due {
+    /// Each working run's typing status that has not been sent for 3 seconds: `(room, agent user, status)`.
+    typing: Vec<(String, String, String)>,
+    /// The runs of `assist` in a user's room with the node working for [`WORKING_AFTER`] that have not said so:
+    /// `(room, node)`.
+    working: Vec<(String, String)>,
 }
 
-/// Send the typing statuses [`typing_due`] gave, in the execution context in place.
-pub(crate) fn send_typing(due: &[(String, String, String)]) {
-    for (room_id, agent_user_id, status) in due {
+impl Due {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.typing.is_empty() && self.working.is_empty()
+    }
+}
+
+/// What is due at the observer worker's tick ([`Due`]), marked sent.
+pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Due {
+    let typing = typing(factory);
+    let mut runs = moqui_lib::sync::lock(&typing.runs);
+    let mut due = Due::default();
+    for run in runs.values_mut() {
+        if run.sent.is_none_or(|sent| sent.elapsed() >= TYPING_EVERY) {
+            run.sent = Some(Instant::now());
+            due.typing
+                .push((run.room_id.clone(), run.agent_user_id.clone(), run.status.clone()));
+        }
+        if let Some((began, said)) = &mut run.node {
+            if !*said && began.elapsed() >= WORKING_AFTER {
+                *said = true;
+                due.working.push((run.room_id.clone(), run.agent_user_id.clone()));
+            }
+        }
+    }
+    due
+}
+
+/// Send what [`typing_due`] gave, in the execution context in place: the typing statuses, and a node's one line that
+/// it is working (a network with no typing indicator, a mesh, shows nothing else).
+pub(crate) fn send_typing(due: &Due) {
+    for (room_id, agent_user_id, status) in &due.typing {
         signal_typing(room_id, agent_user_id, true, status);
+    }
+    for (room_id, node_user_id) in &due.working {
+        post_reply(room_id, node_user_id, None, "Working on it; the answer follows.", None);
     }
 }
 

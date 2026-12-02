@@ -113,6 +113,16 @@ own `/qapps`), never both:
   (`account::base_url`), so the debug app reaches `http://localhost:8080` through `adb reverse tcp:8080 tcp:8080`. Start the server with the loopback HTTP settings in [Build-Test](../Build-Test.md#android-app). When the verifier cannot start the app makes no request, answers from the store, and the
   commands that need the server say so.
 
+## Reaching the server on the LAN
+
+As on the desktop ([Desktop-Client](Desktop-Client.md#reaching-the-server-on-the-lan)): with the server's name out of
+reach and the phone on the server's network (its Wi-Fi, or a routed site network), requests and sockets go to a local
+address whose key matches a pin the account learned over the name, tried in the order remembered, entered,
+announced, then DNS-SD; the shell says "On the local network". The connection is moqui-client's own, so Android's
+network security config is not asked. DNS-SD needs multicast, which Android filters while no app holds a
+`WifiManager.MulticastLock`; the app takes none yet, so on the phone the remembered and announced addresses are what
+finds the server.
+
 ## Offline map packages
 
 The phone keeps downloaded map regions as the desktop does ([Desktop-Client](Desktop-Client.md#offline-map-packages):

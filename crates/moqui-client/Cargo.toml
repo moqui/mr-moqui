@@ -15,7 +15,10 @@ getrandom = { workspace = true }
 # The dates of a quoted message in the offline Compose (src/offline.rs), as moqui-lib's.
 jiff = { workspace = true }
 # http: the sign-in shared with `moqui tui --server` (moqui_lib::remote_login), on this crate's reqwest client.
-moqui-lib = { workspace = true, features = ["http"] }
+# pin: the LAN path's pinned-key TLS and DNS-SD records (src/lan.rs, plans/Chat-Mesh.md §4.8).
+moqui-lib = { workspace = true, features = ["http", "pin"] }
+# The LAN path's short DNS-SD browse for the account's server (src/lan.rs); pure Rust, Android too.
+mdns-sd = { workspace = true }
 # The vault module run natively for the pages (src/vault/, plans/archive/Vault-Instances.md V5): ops::Session, randomness from
 # the OS.
 moqui-vault = { workspace = true, features = ["std", "json"] }

@@ -28,6 +28,7 @@ pub mod call;
 mod call_media;
 mod chat;
 pub mod chat_bridge;
+pub mod chat_command;
 pub mod chat_expiry;
 mod chat_keys;
 mod chat_link;
@@ -35,6 +36,7 @@ pub mod chat_push;
 pub mod chat_schedule;
 #[cfg(test)]
 mod chat_tests;
+pub mod client_lan;
 mod contacts;
 mod content;
 pub mod coverage;

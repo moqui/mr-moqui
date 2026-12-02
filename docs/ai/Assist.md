@@ -1297,6 +1297,12 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
 - **The tier.** `AgentRun.tier` keeps the client's choice; a step uses the agent's feature binding unless the agent
   fixes no tier and the bound model is of another tier, then the first usable model of the chosen one
   (`Registry::tier_model`).
+- **An endpoint that cannot be reached.** A call whose endpoint could not be reached at call time (a connect error or a
+  timeout after the provider's retries, with nothing answered) goes once more to the binding's `fallback`, else to a
+  usable model of another endpoint marked `local="true"` (the same tier first; `Registry::unreachable_fallback`), and
+  the run records it (`AgentRun.fellBackFromModelId`, the event `model.fallback` `{stepSeq, from, to}`). An error status
+  of the model, or a reply that began, is never sent elsewhere. Chat commands' `assist` relies on it to reach a local
+  model when the internet is down ([Chat-Commands](../tools/Chat-Commands.md#assist)).
 - **The tail.** `llm::assist::state::DrawerState::tail_spec` and `llm::prompt::build_tail`: the user's local time and
   week start, the page with its title, the record, selections, filters and form summaries, the conversation's canvas as
   the server has it, capped at 1,200 characters.

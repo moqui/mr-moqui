@@ -116,6 +116,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section>{{t('New room')}}</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="openBrowse()"><q-item-section avatar><q-icon name="sym_o_travel_explore"></q-icon></q-item-section>
                             <q-item-section>{{t('Browse rooms')}}</q-item-section></q-item>
+                        <q-item v-if="me.nodeCommands" clickable v-close-popup class="m-chat-node-room" @click="openNodeRoom()"><q-item-section avatar><q-icon name="sym_o_terminal"></q-icon></q-item-section>
+                            <q-item-section>{{t('Server commands')}}</q-item-section></q-item>
                         <q-separator></q-separator>
                         <q-item clickable v-close-popup @click="markAllRead"><q-item-section avatar><q-icon name="sym_o_done_all"></q-icon></q-item-section>
                             <q-item-section>{{t('Mark all read')}}</q-item-section></q-item>
@@ -6438,6 +6440,15 @@ module.exports = {
                 this.scheduleRooms();
                 this.openRoom(json.chatRoomId);
             }, () => { this.newDirect.busy = false; });
+        },
+        // the user's room with the node, where a line is a command (docs/tools/Chat-Commands.md)
+        openNodeRoom() {
+            if (needsConnection()) return;
+            this.post('nodeRoom').then((json) => {
+                if (!json || !json.chatRoomId) return;
+                this.scheduleRooms();
+                this.openRoom(json.chatRoomId);
+            }, () => {});
         },
         openNewRoom() {
             if (needsConnection()) return;

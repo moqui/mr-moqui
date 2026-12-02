@@ -240,6 +240,7 @@ fn signed_in(
         display: config["userFullName"].as_str().unwrap_or_default().to_string(),
         server_name: config["server"]["name"].as_str().unwrap_or_default().to_string(),
         device_mode: None,
+        ..Default::default()
     };
     state.core.keys().set(&account.id, key).map_err(|err| err.to_string())?;
     let id = account.id.clone();
@@ -262,7 +263,8 @@ fn signed_in(
         moqui_lib::sync::lock(&state.notice).insert(id.clone(), modes::KEPT_PERSONAL.to_string());
     }
     if let Ok(bytes) = serde_json::to_vec(config) {
-        state.core.config_seen(&id, &bytes);
+        // the sign-in's answer came over the public name
+        state.core.config_seen(&id, &bytes, false);
         let kept = state.core.with_store(&id, |store| {
             store.put_answer("/qapps/clientConfig", "", "application/json", &bytes)
         });

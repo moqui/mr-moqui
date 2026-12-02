@@ -51,7 +51,7 @@ From MeshCore's documents (§9), which say of themselves that they are still in 
 - **Channel.** A shared 16-byte secret (a "hashtag" channel derives it from its name). Anyone with the secret reads
   and writes; the sender's name is part of the text. About 133 characters of text, or a 165-byte data datagram with a
   16-bit application type. A radio has 1, 8 or 40 channel slots by build.
-- **Frame.** At most 172 bytes between app and radio. Over serial and TCP a frame is `<` or `>`, a 2-byte length and
+- **Frame.** At most 176 bytes between app and radio (CM0). Over serial and TCP a frame is `<` or `>`, a 2-byte length and
   the payload; over Bluetooth one characteristic write or notification is one frame.
 - **Waiting messages.** The radio keeps received messages until its app asks for them; how many, and for how long
   while no app is connected *(check)*.
@@ -203,6 +203,11 @@ A feature of Chat, built without a radio and usable from any chat client.
     commands for ordinary users, and each is checked by its service's authz as that user.
   - **The command line's commands**, `service`, `entity`, `js`, `cache clear`, `status`, with the grammar of the
     `moqui>` prompt: admin commands, gated by §4.6. A service call and a JS expression are both offered over a mesh.
+    From a local session they keep the terminal's own gates, its place rule included (this machine, or
+    `terminal@remote` with HTTPS and a recent sign-in), decided when the line is sent (decided 2026-12-01, CM5
+    review): a line with no request behind it (an XMPP client on an app password, an API key, a scheduled send) gets
+    the registered commands and `assist` only. An answer that would show a sealed value is refused from any origin,
+    and the node's answers are not indexed or shown in a push preview.
   - **`assist <instructions>`** hands the line to an Assist agent, which runs as the user and answers in the room
     (below).
 - **One command, one answer.** Nothing here is interactive: no shell (`sh` and host sessions are not offered over
@@ -473,6 +478,56 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 
 CM1 and CM5 need no radio and can start at once. CM2 to CM4 are the first usable Mesh. Each phase's commit runs its
 own tests; the full framework run is once at the end of a batch.
+
+### CM0 results on paper (2026-12-01)
+
+From companion firmware v1.18.0 (`MyMesh.cpp`, `BaseChatMesh.cpp`, the serial, Wi-Fi and multi interfaces,
+`platformio.ini`), meshcore_py and the protocol document; no radio yet. Each fixture in `moqui-mesh` names its source,
+and each is to be checked against frames recorded on a radio.
+
+- **Settled on paper.**
+  - **Framing.** `<` (app to radio) or `>` (radio to app), a 2-byte length low byte first, the payload. The same over
+    USB and TCP. The largest frame is 176 bytes. Bluetooth is one frame per write or notification on the Nordic UART
+    UUIDs, and a whole frame needs an MTU of 179.
+  - **Direct text.** 160 bytes (158 from the fourth attempt), counted in bytes; the radio may cut inside a UTF-8
+    character, so the adapter cuts first.
+  - **Channel text.** The radio sends `name: text` within 160 bytes and silently cuts the rest; "133 characters" is an
+    app's convention. A datagram is at most 165 bytes; slots are 1, 8 or 40 (device info byte 3).
+  - **Waiting messages.** In RAM only, lost on reboot, no time limit. 16 by default, 256 in the Bluetooth and Wi-Fi
+    builds of Heltec V3/V4 and RAK. When full, the oldest channel message goes; with none, **the new message is
+    dropped, direct messages included**.
+  - **Sender timestamp.** A direct message carries the sender's 4-byte timestamp, set by the sending app. Two messages
+    in one second can share one, so §4.6 item 6 is "not earlier than the last accepted, and not seen before by its
+    hash".
+  - **TCP.** Port 5000, no authentication, no TLS. A new client takes the radio from the one connected. The link can
+    run the radio's CLI (Wi-Fi password, PIN, reboot, factory reset), and the device query returns the Bluetooth PIN.
+    §4.2's local-only rule and the setup's warning are needed; a takeover is seen as a lost link.
+  - **Airtime.** The radio gives its own transmit and receive airtime (stats, protocol v8+), and the preset
+    (frequency, bandwidth, spreading factor, coding rate, power) is in its self info.
+  - **The serial crate.** `serialport` 4.10 (MPL-2.0) with default features off (no libudev): a named exception.
+- **Partly settled.**
+  - **Builds.** v1.18.0 can build one image with Bluetooth, Wi-Fi, USB and Ethernet, but the released builds are
+    still separate (`_usb`, `_ble`, `_wifi`); ESP32 Bluetooth builds also start Wi-Fi once an SSID is set; RAK4631 has
+    an Ethernet companion build.
+  - **The clock.** Setting the time refuses one earlier than the radio's; a radio whose clock runs ahead cannot be put
+    back through the companion protocol. At boot it takes its clock from its contacts' timestamps.
+- **What it changes for CM3 and CM6.**
+  - A direct message from a key that is not in the radio's contacts cannot be decrypted and is dropped: the server's
+    radio holds every registered address as a contact (marked a favourite so a full table does not evict it), and a
+    stranger reaches the node only if the radio added them from their advert.
+  - The radio's table of expected acknowledgements holds 8: the adapter keeps at most 8 direct sends in flight.
+  - Suggested timeouts: flood 500 + 16 × airtime ms; direct 500 + (6 × airtime + 250) × (hops + 1).
+  - Key export and import are in the default builds; others answer "disabled".
+  - The document is wrong in two places: a channel send is answered OK, not "sent", and the send-confirmed push
+    carries a 4-byte code and a 4-byte round trip.
+- **Open for a radio.** Whether opening the serial port resets ESP32 boards (DTR/RTS); Bluetooth's MTU in practice;
+  real timeouts and hop counts; whether the stock app's timestamps only rise; the clock across a reboot without an
+  RTC; the mesh's own replay table; every fixture against recorded frames.
+- **Reference radios.**
+  - **USB, for the server:** RAK WisBlock RAK4631 (`RAK_4631_companion_radio_usb`). It is nRF52, so opening the port
+    does not reset it, and it also has an Ethernet build.
+  - **Bluetooth, what people carry:** Seeed SenseCAP T1000-E (`t1000e_companion_radio_ble`).
+  - **TCP over Wi-Fi:** Heltec WiFi LoRa 32 V3 or V4 (`Heltec_v3_companion_radio_wifi`).
 
 ## 7. Left out
 

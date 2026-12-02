@@ -817,6 +817,12 @@ test("the desktop client's connection follows its host's answers, and the web ne
         moqui.noteAnswer(0, null);
         moqui.noteAnswer(504, headers(null));
         assert.deepEqual(heard, [true, false, true, false], "each change heard once");
+        // the server answering on a local address, its name out of reach (X-Moqui-Path: lan), and by its name again
+        moqui.noteAnswer(200, { get: (name) => (name === "X-Moqui-Path" ? "lan" : null) });
+        assert.equal(moqui.connection.lan, true);
+        assert.equal(moqui.connection.offline, false);
+        moqui.noteAnswer(200, headers(null));
+        assert.equal(moqui.connection.lan, false);
         assert.equal(moqui.unreachable({ status: 502, headers: headers("unreachable") }), true);
         assert.equal(moqui.unreachable({ status: 502, headers: headers(null) }), false);
         assert.equal(moqui.unreachable({ status: 504 }), false);

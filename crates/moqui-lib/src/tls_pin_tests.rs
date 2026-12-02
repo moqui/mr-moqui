@@ -65,3 +65,19 @@ fn fingerprints_print_as_hex_and_read_back_with_separators() {
     assert_eq!(parse_hex("abc"), None);
     assert_eq!(parse_hex(&"zz".repeat(32)), None);
 }
+
+#[test]
+fn a_verifier_of_several_public_keys_takes_any_of_them_and_no_other() {
+    let keys: Vec<rcgen::KeyPair> = (0..3).map(|_| rcgen::KeyPair::generate().unwrap()).collect();
+    let pins: Vec<[u8; 32]> = keys[..2]
+        .iter()
+        .map(|key| digest(&key.subject_public_key_info()))
+        .collect();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let either = PinVerifier::any_public_key(&pins, &provider);
+    assert!(either.trusted(&cert_of(&keys[0])).is_ok());
+    assert!(either.trusted(&cert_of(&keys[1])).is_ok());
+    assert!(either.trusted(&cert_of(&keys[2])).is_err());
+    let none = PinVerifier::any_public_key(&[], &provider);
+    assert!(none.trusted(&cert_of(&keys[0])).is_err());
+}

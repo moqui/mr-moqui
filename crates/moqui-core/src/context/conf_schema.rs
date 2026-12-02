@@ -419,6 +419,13 @@ pub static CATALOG: &[Unit] = &[
     single("client-sync", Class::Live),
     // the hosts the server's pages may reach through a client app, read at each client config
     single("client-pages", Class::Live),
+    // the apps' LAN path (plans/Chat-Mesh.md §4.8): its switch and DNS-SD's are read when the HTTPS listener starts;
+    // the addresses announced at each client config
+    single(
+        "client-lan",
+        Class::Restart("the LAN certificate and the DNS-SD responder start with the HTTPS listener"),
+    )
+    .attrs(&[("addresses", Class::Live)]),
     single("board", Class::Live),
     single("chat", Class::Live)
         .secrets(&[("store-key-secret", Secret::Generated)])

@@ -89,6 +89,7 @@ mod gateway;
 mod git_hosting;
 mod git_resources;
 mod git_storage;
+mod lan_reach;
 mod listener_control;
 mod llm;
 mod load_feed;

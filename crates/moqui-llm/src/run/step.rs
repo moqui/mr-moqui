@@ -315,6 +315,88 @@ fn resolve_target(
     }
 }
 
+/// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
+/// and nothing came back of it (no text, no call, no output): [`crate::registry::Registry::unreachable_fallback`]. None
+/// for any other reply, so an answer of the model, an error status or a stream cut after it began is never sent twice.
+pub(crate) fn unreachable_fallback(
+    registry: &crate::registry::Registry,
+    target: &Target,
+    reply: &provider::Reply,
+    local_only: bool,
+) -> Option<Target> {
+    let unreachable = reply.finish.error().is_some_and(provider::ProviderError::unreachable);
+    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
+    (unreachable && nothing)
+        .then(|| registry.unreachable_fallback(target, local_only))
+        .flatten()
+}
+
+/// How long a run keeps to the fallback of an endpoint it found down.
+const DOWN_KEEP: Duration = Duration::from_secs(3600);
+
+/// The endpoints runs found down (plans/Chat-Mesh.md §4.5), by run: for the rest of the run a step whose model is on one
+/// of them goes to its fallback at once (following a fallback found down too), so it waits out no connect timeout again,
+/// and its window is the fallback model's. Each endpoint a run found down is kept, so a later failure of the fallback
+/// does not send the run back to the first. Kept in memory for [`DOWN_KEEP`]; a run taken up on another node tries the
+/// endpoints again.
+#[derive(Default)]
+pub(crate) struct DownEndpoints {
+    runs: std::sync::Mutex<HashMap<String, RunDown>>,
+}
+
+/// What one run found down: when it last did, and each endpoint with the fallback it went to.
+struct RunDown {
+    at: Instant,
+    found: Vec<(String, Target)>,
+}
+
+impl DownEndpoints {
+    /// `run_id` found `down` (an endpoint id) unreachable and went to `fallback`; what it found before stays.
+    pub(crate) fn remember(&self, run_id: &str, down: &str, fallback: &Target) {
+        let mut runs = moqui_lib::sync::lock(&self.runs);
+        runs.retain(|_, run| run.at.elapsed() < DOWN_KEEP);
+        let run = runs.entry(run_id.to_string()).or_insert_with(|| RunDown {
+            at: Instant::now(),
+            found: Vec::new(),
+        });
+        run.at = Instant::now();
+        if let Some(kept) = run.found.iter_mut().find(|(endpoint, _)| endpoint == down) {
+            kept.1 = fallback.clone();
+        } else {
+            run.found.push((down.to_string(), fallback.clone()));
+        }
+    }
+
+    /// Where `run_id` goes for `target`: the fallback of its endpoint when the run found that down, and on along the
+    /// fallbacks found down; None when `target`'s endpoint is not one of them.
+    pub(crate) fn recall(&self, run_id: &str, target: &Target) -> Option<Target> {
+        let runs = moqui_lib::sync::lock(&self.runs);
+        let RunDown { at, found } = runs.get(run_id)?;
+        if at.elapsed() >= DOWN_KEEP {
+            return None;
+        }
+        let next = |endpoint: &str| {
+            found
+                .iter()
+                .find(|(down, _)| down == endpoint)
+                .map(|(_, fallback)| fallback)
+        };
+        let mut current = next(&target.endpoint.id)?;
+        // at most once round every endpoint found down, so a loop of fallbacks ends
+        for _ in 0..found.len() {
+            match next(&current.endpoint.id) {
+                Some(further) if further.endpoint.id != target.endpoint.id => current = further,
+                _ => break,
+            }
+        }
+        Some(current.clone())
+    }
+}
+
+fn down_endpoints(factory: &ExecutionContextFactory) -> Arc<DownEndpoints> {
+    factory.extension(|_| DownEndpoints::default())
+}
+
 /// Input for a run not taken yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OpenInput {
@@ -1534,6 +1616,9 @@ impl Turn {
     fn call_model(&mut self, target: &Target, started: Instant) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
+        // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
+        let remembered = down_endpoints(&self.factory).recall(&run_id, target);
+        let target = remembered.as_ref().unwrap_or(target);
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -1677,6 +1762,39 @@ impl Turn {
         let first_request = request.clone();
         let mut reply = provider::call(target, &first_request, &mut options);
         drop(options);
+        // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
+        // endpoint (plans/Chat-Mesh.md §4.5), with no compaction of its own
+        let fallback = unreachable_fallback(&llm.registry(&facade), target, &reply, self.agent.local_only);
+        if let Some(fallback) = &fallback {
+            tracing::warn!(
+                "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
+                target.model.id,
+                reply.finish.error().map(ToString::to_string).unwrap_or_default(),
+                fallback.model.id
+            );
+            let again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            let mut options = CallOptions::new(CallSource::Agent);
+            options.user_id = Some(self.run.user_id.clone());
+            options.run_id = Some(run_id.clone());
+            options.step_seq = Some(step_seq);
+            options.cancel = self.local.cancel.clone();
+            options.deadline = deadline;
+            options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+            options.quota = Some("agent");
+            options.recorder = Some(Recorder {
+                llm: &llm,
+                facade: &facade,
+            });
+            options.sink = Some(&mut on_signal);
+            reply = provider::call(fallback, &again, &mut options);
+        }
+        if let Some(fallback) = &fallback {
+            down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
+        }
+        let target = fallback.as_ref().unwrap_or(target);
+        if let Some(fallback) = &fallback {
+            self.note_fallback(fallback);
+        }
         if let Some(outcome) = overflowed.take() {
             compactions.push(outcome);
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -1879,6 +1997,29 @@ impl Turn {
                 super::engine(&self.factory).forget_if(&run_id, &self.local);
                 ended
             }
+        }
+    }
+
+    /// A call of this step went to `fallback` because its model could not be reached: the run says so
+    /// (`AgentRun.fellBackFromModelId`, the event `model.fallback`). A row that cannot be written is logged.
+    fn note_fallback(&mut self, fallback: &Target) {
+        let from = fallback.fell_back_from.clone().unwrap_or_default();
+        self.sink.emit(
+            "model.fallback",
+            json!({"stepSeq": self.run_ref.step_seq, "from": from, "to": fallback.model.id}),
+        );
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let holder = self.sink.holder().clone();
+        let noted = quietly(|| {
+            in_tx(&facade, || {
+                let mut row = held(&facade, &run_id, &holder, Hold::LeaseOrNone)?;
+                row.set("fellBackFromModelId", Value::string(&from));
+                row.update(&facade)
+            })
+        });
+        if let Err(error) = noted {
+            tracing::error!("agent run {run_id}: its fallback from model {from} was not recorded: {error}");
         }
     }
 

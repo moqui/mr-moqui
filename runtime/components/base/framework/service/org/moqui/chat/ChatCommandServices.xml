@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Chat commands (plans/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): a user's direct room with the node's user
+    (_NODE_, "Node") takes each line as a command and answers in the room, from any network whose sender is verified.
+    ChatCommand.secas.xml queues each message of such a room (queue#NodeLine) and handle#NodeLine
+    (crates/moqui-core/src/service/chat_command.rs) runs it once the message commits: more, assist, a registered command
+    (moqui.chat.ChatCommand) or one of the moqui> command line's commands, through the host. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="run" noun="ChatCommand" type="interface">
+        <description>What a registered chat command's service takes and gives (moqui.chat.ChatCommand): the words after
+            the verb (args), the room, whether the line came through a bridge (bridged: leave out any sealed value, a key,
+            a password or a token, and keep the answer short) and whether the command line's commands are open to the user
+            here (commandLine, for help). It runs as the user who sent the line, with authorization on; it checks what
+            the user may see itself and refuses with an error message, which is the answer. Out: text, the answer, plain
+            text, cut by the node to fit the network (more gives the rest).</description>
+        <in-parameters>
+            <parameter name="args"/>
+            <parameter name="chatRoomId"/>
+            <parameter name="bridged" type="Boolean" default="false"/>
+            <parameter name="commandLine" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters><parameter name="text"/></out-parameters>
+    </service>
+
+    <service verb="find" noun="ChatCommands" allow-remote="false">
+        <description>The registered chat commands (moqui.chat.ChatCommand) in order, for the node's own callers: each with
+            its verb, service, permission, description and argsHint. A disabled row is left out, and so is a row naming a
+            service that does not exist or does not take the in-parameters of run#ChatCommand, or naming no permission,
+            which is logged by name: one bad registration never takes the others with it. verb narrows the list to
+            that command.</description>
+        <in-parameters><parameter name="verb"/></in-parameters>
+        <out-parameters><parameter name="commandList" type="List"/></out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.chat.ChatCommand" list="rowList" cache="true" disable-authz="true">
+                <econdition field-name="verb" ignore-if-empty="true"/>
+                <econdition field-name="disabled" operator="not-equals" value="Y" or-null="true"/>
+                <order-by field-name="sequenceNum"/>
+                <order-by field-name="verb"/>
+            </entity-find>
+            <set field="commandList" from="[]"/>
+            <set field="required" from="Array.from(ec.service.getServiceDefinition('org.moqui.chat.ChatCommandServices.run#ChatCommand').inParameterNames || [])"/>
+            <iterate list="rowList" entry="row">
+                <script><![CDATA[
+                    problem = null
+                    const definition = row.serviceName ? ec.service.getServiceDefinition(row.serviceName) : null
+                    if (!row.serviceName) problem = "names no service"
+                    else if (!definition) problem = "names a missing service " + row.serviceName
+                    else {
+                        const declared = Array.from(definition.inParameterNames || [])
+                        const lacking = required.filter(name => !declared.includes(name))
+                        if (lacking.length) problem = "names " + row.serviceName + ", which does not implement run#ChatCommand (no " + lacking.join(", ") + ")"
+                    }
+                    if (!problem && !row.requiredPermission) problem = "names no permission"
+                ]]></script>
+                <if condition="problem">
+                    <log level="error" message="Chat command ${row.verb} ${problem}: left out"/>
+                    <continue/>
+                </if>
+                <script>
+                    commandList.push({verb: String(row.verb).toLowerCase(), serviceName: row.serviceName, requiredPermission: row.requiredPermission,
+                        description: row.description ? ec.l10n.localize(row.description) : row.verb, argsHint: row.argsHint || null})
+                </script>
+            </iterate>
+        </actions>
+    </service>
+
+    <service verb="queue" noun="NodeLine" type="rust" location="moqui_core::service::chat_command::queue_node_line"
+            allow-remote="false">
+        <description>Internal, from the SECA on send#Message (ChatCommand.secas.xml), in the sender's own context: when the
+            node is a member of the room, have handle#NodeLine run for the message once its transaction commits, with
+            commandLinePlace, whether the request in place meets the moqui> prompt's place rule (the host's
+            Extension::chat_command_place: this machine, or terminal@remote with HTTPS and a recent sign-in; false with no
+            HTTP request: an XMPP app password, an API key, a scheduled send; false too when the request's user is not
+            the message's sender). Nothing for a message an agent's run sent.
+            One indexed read per message for every other room.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Integer" required="true"/>
+        </in-parameters>
+    </service>
+
+    <service verb="handle" noun="NodeLine" type="rust" location="moqui_core::service::chat_command::handle_node_line"
+            allow-remote="false" transaction="ignore">
+        <description>Message eventSeq of room chatRoomId was sent (queue#NodeLine): when it is a line for the node, run it
+            and answer in the room as the node. The message, its sender, the room, its members and the bridge it came
+            through are read from the database, never from the parameters. Ignored: the node's own messages, a room that
+            is not a direct room of the node, a forwarded message, and a room of the node with more than one other member
+            or a sender who is not its member (logged, no answer). Refused with one vague line: a sender with no local
+            user, a bridge whose adapter does not declare its sender verified, an account that may not sign in, and a
+            sender who holds neither CHAT_COMMAND nor SSH_SHELL (once in a room; later lines are logged only). Then more, assist (AgentServices.start#ChatCommandAssist), a registered command the user holds the
+            permission of (as the user), or one of the command line's commands (service, entity, js, cache clear, status,
+            through the host, with SSH_SHELL and terminal@command-line; from a bridge only inside an unlocked admin
+            session, which is not built: refused; and only when commandLinePlace). Each command run or refused is an audit
+            row (TerminalSession of kind chat). Not callable remotely and granted to nobody: only the commit hook that
+            queue#NodeLine registers runs it, with authorization disabled, so commandLinePlace is the server's.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Integer" required="true"/>
+            <parameter name="commandLinePlace" type="Boolean" default="false"/>
+        </in-parameters>
+    </service>
+
+    <service verb="open" noun="NodeRoom">
+        <description>The current user's room with the node, found or made (a direct room of the user and _NODE_): for a
+            user allowed commands, one who holds CHAT_COMMAND or SSH_SHELL; anyone else is refused (reasonCode
+            notAllowed). Out: chatRoomId, created.</description>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions>
+            <if condition="!ec.user.userId || !(ec.user.hasPermission('CHAT_COMMAND') || ec.user.hasPermission('SSH_SHELL'))">
+                <set field="reasonCode" value="notAllowed"/>
+                <message error="true">Commands are not available to you here</message>
+                <return/>
+            </if>
+            <service-call name="org.moqui.chat.ChatServices.create#Room" out-map="made" disable-authz="true"
+                    in-map="{roomTypeEnumId: 'CrtDirect', memberUserIdList: ['_NODE_']}"/>
+            <set field="chatRoomId" from="made.chatRoomId"/>
+            <set field="created" from="made.created == true"/>
+        </actions>
+    </service>
+
+    <!-- ========== The framework's registered commands (framework/data/ChatCommandData.xml) ========== -->
+
+    <service verb="run" noun="Help" type="rust" location="moqui_core::service::chat_command::run_help" allow-remote="false">
+        <description>help: the commands the user may use here, one a line: the registered ones whose permission they hold,
+            more, assist for a user of the agents (not from a bridge), and the command line's when they are open to the
+            user.</description>
+        <implements service="org.moqui.chat.ChatCommandServices.run#ChatCommand"/>
+    </service>
+
+    <service verb="run" noun="Status" type="rust" location="moqui_core::service::chat_command::run_status" allow-remote="false">
+        <description>status: the server's version and purpose, this instance and the user, in three lines.</description>
+        <implements service="org.moqui.chat.ChatCommandServices.run#ChatCommand"/>
+    </service>
+
+    <service verb="run" noun="Jobs" allow-remote="false">
+        <description>jobs [failed]: the last 10 service job runs (or the last 10 that failed), one a line with its time in
+            the user's zone and its first error. For a user with ADMIN_OPERATION_VIEW; refused for anyone else.</description>
+        <implements service="org.moqui.chat.ChatCommandServices.run#ChatCommand"/>
+        <actions>
+            <if condition="!ec.user.hasPermission('ADMIN_OPERATION_VIEW')">
+                <message error="true">That is not available here.</message>
+                <return/>
+            </if>
+            <set field="failed" from="String(args || '').trim().toLowerCase() === 'failed'"/>
+            <entity-find entity-name="moqui.service.job.ServiceJobRun" list="runList" limit="10" disable-authz="true">
+                <econdition field-name="hasError" value="Y" ignore="!failed"/>
+                <select-field field-name="jobName,startTime,endTime,hasError,errors"/>
+                <order-by field-name="-startTime"/>
+            </entity-find>
+            <script><![CDATA[
+                const firstLine = (value) => String(value || '').split('\n')[0].slice(0, 120)
+                const lines = Array.from(runList).map((run) => {
+                    const when = run.startTime ? ec.l10n.format(run.startTime, 'yyyy-MM-dd HH:mm') : '-'
+                    const state = run.hasError === 'Y' ? 'failed: ' + firstLine(run.errors) : run.endTime ? 'done' : 'running'
+                    return `${when} ${run.jobName} ${state}`
+                })
+                text = lines.length ? lines.join('\n') : (failed ? 'No job runs failed.' : 'No job runs.')
+            ]]></script>
+        </actions>
+    </service>
+</services>
