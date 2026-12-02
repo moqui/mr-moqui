@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! XMPP federation for the paired nodes' domains (plans/JMP-Chat.md J4, plans/archive/Edge-Node.md §5.4): what other
+//! XMPP federation for the paired nodes' domains (plans/archive/JMP-Chat.md J4, plans/archive/Edge-Node.md §5.4): what other
 //! servers send to a paired node's domain (its own, `rooms.` and `upload.`, by each pairing's last Configure) is taken
 //! here, whether the node is up or away, and queued to it.
 //!

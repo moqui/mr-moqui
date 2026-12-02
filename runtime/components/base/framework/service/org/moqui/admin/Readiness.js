@@ -464,7 +464,7 @@ const instanceChecks = {
                     protocol.reason || protocol.stateText
                 )
             )
-        // XMPP reads a localpart beginning with + as a phone number's (plans/JMP-Chat.md J2e): a user named so has no
+        // XMPP reads a localpart beginning with + as a phone number's (plans/archive/JMP-Chat.md J2e): a user named so has no
         // XMPP address, so name them for an administrator to rename
         if (switchOnText(ec.factory.getConfValue("xmpp-server@enabled"))) {
             const numbered = ec.entity.find("moqui.security.UserAccount").condition("username", "like", "+%").disableAuthz().count()
@@ -472,7 +472,7 @@ const instanceChecks = {
                 ec.resource.expand(numbered === 1 ? "${count} username begins with +, which XMPP reads as a phone number: rename it"
                     : "${count} usernames begin with +, which XMPP reads as phone numbers: rename them", "", {count: numbered})))
         }
-        // a JMP number's texts are XMPP messages with JMP's gateway (plans/JMP-Chat.md J3): without federation none comes
+        // a JMP number's texts are XMPP messages with JMP's gateway (plans/archive/JMP-Chat.md J3): without federation none comes
         if (!switchOnText(ec.factory.getConfValue("xmpp-server@enabled")) || !switchOnText(ec.factory.getConfValue("xmpp-server@s2s-enabled"))) {
             const jmp = ec.entity.find("moqui.chat.ChatBridge").condition("typeEnumId", "CbtSms").condition("adapterName", "sms-jmp")
                 .condition("statusId", "not-equals", "CbsDisabled").disableAuthz().count()

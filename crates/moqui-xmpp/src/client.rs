@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An XMPP client of an account on another server (plans/JMP-Chat.md J6): the `sms-jmp-client` bridge signs in to the
+//! An XMPP client of an account on another server (plans/archive/JMP-Chat.md J6): the `sms-jmp-client` bridge signs in to the
 //! JID a person keeps elsewhere (where JMP knows it), as an app does, and its stanzas come and go on that stream.
 //!
 //! - **Where.** `_xmpps-client._tcp` (direct TLS) then `_xmpp-client._tcp` (STARTTLS) of the domain, then the domain

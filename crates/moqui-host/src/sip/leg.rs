@@ -499,7 +499,7 @@ impl Worker {
                     media.send_digits(&digits);
                 }
                 Transport::Rtp(None) => {}
-                // telephone events on a Jingle session are JMP-Chat J0's to check
+                // telephone events on a Jingle session are JMP-Chat2 JC3's to check
                 Transport::Jingle(_) => tracing::debug!("Jingle leg {}: digits are not sent yet", self.leg),
             },
             LegCommand::JingleAnswer(answer) => {

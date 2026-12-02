@@ -539,7 +539,7 @@ documentation of the Conversation API ([API reference](https://developers.sinch.
 
 ### JMP
 
-**Not yet tested with JMP** (plans/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
+**Not yet tested with JMP** (plans/archive/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
 adapter name `sms-jmp`, network SMS) is a [JMP](https://jmp.chat) personal number, one a bridge, whose texts are XMPP
 messages between the number's address on this server (`+15551234567@<xmpp-server@domain>`) and the outside numbers'
 at JMP's gateway (`+15557654321@cheogram.com`), over the server's XMPP federation ([XMPP, Federation](XMPP.md#federation)).

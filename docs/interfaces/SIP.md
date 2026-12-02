@@ -251,7 +251,7 @@ and SRTP for Elastic SIP Trunks); check each against the Sinch dashboard, and th
 ### JMP (not yet verified)
 
 [JMP](https://jmp.chat/) is a personal US or Canadian number, for a person rather than a business's bulk use
-([plans/JMP-Chat.md](../../plans/JMP-Chat.md)). Its texts come by XMPP, not SIP; the trunk carries its calls. From
+([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md)). Its texts come by XMPP, not SIP; the trunk carries its calls. From
 JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
 
 - At JMP, in a chat with the bot `cheogram.com`:
@@ -279,7 +279,7 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
 ### Calls by Jingle (JMP, not yet verified)
 
 With no SIP account at all, a JMP number's calls can be Jingle calls through JMP's gateway over XMPP federation
-([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J5): its number's Calls by is "Its JMP bridge" (`callsByEnumId`
+([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J5): its number's Calls by is "Its JMP bridge" (`callsByEnumId`
 `PcbBridge`), its Texts through its `sms-jmp` bridge ([SMS, JMP](SMS.md#jmp)), and at JMP `configure calls` sends
 calls to the number's address. No trunk is needed. Each call is a phone leg like a trunk's (`CltPstn`; D-J8), so its
 route, call handling, voicemail, the pair room, recording and captions are the same.
@@ -299,7 +299,7 @@ route, call handling, voicemail, the pair room, recording and captions are the s
   leg is not sent or read yet, so an IVR menu's keys and a voicemail PIN need the SIP account (J0 checks what Cheogram
   sends). No emergency calls.
 - The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation, not this trunk
-  ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J3).
+  ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3).
 
 ### Other providers
 

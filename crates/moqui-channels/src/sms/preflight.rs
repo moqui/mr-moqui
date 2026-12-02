@@ -15,7 +15,7 @@
 //! The delivery preflight of a text, the same for every SMS adapter (see the [`super`] notes, **Out**): the mapping's
 //! numbers, the group bound, a room's text member, `org.moqui.call.SmsServices.check#SmsSend` reserving a place in the
 //! day's count for each recipient, and those places let go again when the text does not reach the provider. An adapter
-//! that sends no HTTP request (`sms-jmp`, plans/JMP-Chat.md) runs it around its own send.
+//! that sends no HTTP request (`sms-jmp`, plans/archive/JMP-Chat.md) runs it around its own send.
 
 use std::collections::BTreeMap;
 

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The outbound streams, one per remote domain (plans/JMP-Chat.md §4.2). The first stanza for a domain starts its
+//! The outbound streams, one per remote domain (plans/archive/JMP-Chat.md §4.2). The first stanza for a domain starts its
 //! stream ([`super::stream::outbound`]); stanzas queue in its channel while it connects and authenticates, and are
 //! returned `remote-server-timeout` past the timeout or `remote-server-not-found` when it cannot be reached. A stream
 //! closes when idle. At most `max_domains` domains have one at once.

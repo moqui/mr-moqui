@@ -97,7 +97,7 @@
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
         connecting their own GroupMe. jmp-self-service false keeps users from connecting their own JMP number's texts
-        (Settings, Chat; plans/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
+        (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
         (sms-jmp-client, J6) one node signs in to at once.
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
@@ -250,7 +250,7 @@
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
         target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
-        Federation (server to server, C3b; plans/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
+        Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
         connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
         SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
         (generated when unset, the same on every node of the domain); xmpp-server@s2s-require-valid-certs true takes only a
@@ -260,7 +260,7 @@
         are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
         xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
         domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
-        s2s setting starts the node again. Behind an edge node (plans/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
+        s2s setting starts the node again. Behind an edge node (plans/archive/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
         federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
         edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own
         certificates and these s2s settings; an all-in-one node's own s2s port takes its paired nodes' domains too. On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
@@ -1646,7 +1646,7 @@
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->
         <queue-kind name="edgeEcho" service="org.moqui.edge.EdgeServices.receive#EdgeEcho"/>
-        <!-- XMPP federation through the edge node (plans/JMP-Chat.md J4): what other servers send the local node's domains,
+        <!-- XMPP federation through the edge node (plans/archive/JMP-Chat.md J4): what other servers send the local node's domains,
             from the edge node's streams (xmppIn, keyed by the local bare JID), and the local node's stanzas for them
             (xmppOut, keyed by the remote bare JID); the edge node takes only what names one of these JIDs: the users, the
             rooms open to other servers and the JMP numbers -->

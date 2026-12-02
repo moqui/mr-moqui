@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where a node's stanzas for other servers go (plans/JMP-Chat.md J4, plans/archive/Edge-Node.md §5.4 "XMPP federation
+//! Where a node's stanzas for other servers go (plans/archive/JMP-Chat.md J4, plans/archive/Edge-Node.md §5.4 "XMPP federation
 //! with an edge node"): its own streams ([`Wire::Streams`]), or, on a local node that federates through its edge node
 //! (`xmpp-server@s2s-through-edge`), the edge queue ([`Wire::Edge`]): each stanza an item of kind `xmppOut`, keyed by
 //! the remote bare JID so each remote's keep their order, which the edge node sends on its own streams

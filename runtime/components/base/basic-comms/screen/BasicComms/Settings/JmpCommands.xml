@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- JMP account commands (plans/JMP-Chat.md J7; org.moqui.chat.JmpServices list#Commands and run#Command): the commands
+<!-- JMP account commands (plans/archive/JMP-Chat.md J7; org.moqui.chat.JmpServices list#Commands and run#Command): the commands
     JMP's bot offers the number of the user's JMP bridge chatBridgeId (reset sip account, configure calls, the balance),
     each run step by step: the command's form as a row a field, its notes, and Continue or Cancel. A completed command
     whose result is a SIP account sets the number's JMP trunk from it. The command's last answer is kept in the web

@@ -161,7 +161,7 @@ fn a_form_given_alone_must_be_the_usernames() {
     assert!(refused.message().contains("canonicalUsername"), "{refused}");
 }
 
-/// A username beginning with + is a phone number's XMPP address (plans/JMP-Chat.md D-J3): a new or changed one is
+/// A username beginning with + is a phone number's XMPP address (plans/archive/JMP-Chat.md D-J3): a new or changed one is
 /// refused, and an account loaded with one keeps its own name.
 #[test]
 fn a_username_beginning_with_plus_is_refused_but_an_existing_one_is_kept() {

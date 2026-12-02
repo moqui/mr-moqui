@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// A JMP personal number's texts (org.moqui.chat.JmpServices; plans/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp). The
+// A JMP personal number's texts (org.moqui.chat.JmpServices; plans/archive/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp). The
 // adapter is crates/moqui-channels/src/jmp.rs: a JMP number's bridge is a ChatBridge of type CbtSms with adapter
 // sms-jmp, one a number, whose configJson holds the number and JMP's gateway (cheogram.com). Its texts are XMPP
 // messages between the number's JID on this server (+15551234567@<xmpp-server@domain>, which the person registers at

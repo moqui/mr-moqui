@@ -393,7 +393,7 @@ message XmppOffer {
   // edge_xmpp_node names one.
   bool needs_node = 5;
   // The edge node's XMPP federation port of its paired nodes' domains (edge@xmpp-s2s-port, or an all-in-one node's own
-  // xmpp-server@s2s-port; plans/JMP-Chat.md J4); 0 while off.
+  // xmpp-server@s2s-port; plans/archive/JMP-Chat.md J4); 0 while off.
   uint32 s2s_port = 6;
 }
 

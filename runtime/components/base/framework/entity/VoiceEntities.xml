@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="roomTextsEnabled" type="text-indicator"><description>Y: the number may carry the text members of rooms
             (plans/archive/Comms-Messaging.md §18.3 phase 18, org.moqui.call.SmsRoomServices): one room per outside number on it,
             and that number's texts to it go to the room while it is a member; empty: no</description></field>
-        <field name="callsByEnumId" type="id"><description>How its calls come and go (plans/JMP-Chat.md J5): PcbTrunk (or empty)
+        <field name="callsByEnumId" type="id"><description>How its calls come and go (plans/archive/JMP-Chat.md J5): PcbTrunk (or empty)
             by its trunk's SIP; PcbBridge by its messaging bridge, a JMP number's (sms-jmp), as Jingle calls through the
             bridge's gateway over XMPP federation, with no trunk needed</description></field>
         <relationship type="one" related="moqui.call.VoiceTrunk" short-alias="trunk"/>

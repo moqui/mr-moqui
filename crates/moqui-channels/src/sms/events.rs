@@ -15,7 +15,7 @@
 //! The event worker of an SMS bridge, the same for every SMS adapter (see the [`super`] notes, **In**): a text that came
 //! in to `SmsServices.receive#Sms`, a receipt to `ChatBridgeServices.note#DeliveryReceipt`, an opt-out or opt-in to
 //! `SmsServices.note#SmsOptSignal`, a message's path to `ChatBridgeServices.note#DeliveryPath`. An adapter whose events
-//! come other than by a provider's webhook (`sms-jmp`, plans/JMP-Chat.md) runs [`work`] under [`with_mark`].
+//! come other than by a provider's webhook (`sms-jmp`, plans/archive/JMP-Chat.md) runs [`work`] under [`with_mark`].
 
 use std::collections::BTreeMap;
 

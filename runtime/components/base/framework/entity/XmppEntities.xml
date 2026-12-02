@@ -79,7 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="XmppRosterItem" package="moqui.xmpp" use="transactional" cache="never">
-        <description>A JID on another server in a user's roster (federation, plans/JMP-Chat.md §4.2, J2c): the local users
+        <description>A JID on another server in a user's roster (federation, plans/archive/JMP-Chat.md §4.2, J2c): the local users
             of the roster are the members of the user's direct rooms, never rows here. subscription (RFC 6121): none, to (the
             user sees the contact's presence), from (the contact sees the user's) or both. askOut: the user asked to see the
             contact's presence and has no answer yet; askIn: the contact asked to see the user's. A message from a JID the
@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="XmppRemoteOccupant" package="moqui.xmpp" use="transactional" cache="never">
         <description>A user of another server in a federated room (ChatRoom.federationEnabled, XEP-0045 over federation,
-            plans/JMP-Chat.md J2d): the full JID it joined from and its nickname. The room's messages go to each, from any
+            plans/archive/JMP-Chat.md J2d): the full JID it joined from and its nickname. The room's messages go to each, from any
             node; it goes when it leaves.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="occupantJid" type="text-medium" is-pk="true"><description>The full JID, in lower case</description></field>

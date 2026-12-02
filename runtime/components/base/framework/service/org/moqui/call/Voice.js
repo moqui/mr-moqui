@@ -46,7 +46,7 @@ const NODE_STALE_MS = 60000
  * its account's at the provider, which anyone could guess online, so its calls come only from its addresses.
  */
 const PBX_PROFILES = ['VppPlainLan']
-/** The profiles whose provider takes no emergency calls (JMP, plans/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
+/** The profiles whose provider takes no emergency calls (JMP, plans/archive/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
 const NO_EMERGENCY_PROFILES = ['VppJmp']
 /** The widest inbound ranges a trunk takes: an IPv4 /8, an IPv6 /32 (moqui-sip ua.rs inbound_range). */
 const MIN_V4_PREFIX = 8
@@ -1101,7 +1101,7 @@ function inboundEntryProblem(entry) {
   return null
 }
 
-/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/JMP-Chat.md D-J7). */
+/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/archive/JMP-Chat.md D-J7). */
 function isJmpBridge(bridge) {
   return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
 }
@@ -1341,7 +1341,7 @@ function storeNumber(p) {
   // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/archive/Comms-Messaging.md §16: its texts go RCS first)
   const bridge = blank(p.messagingBridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: p.messagingBridgeId })
   if (!blank(p.messagingBridgeId) && (!bridge || !['CbtSms', 'CbtRcs'].includes(bridge.typeEnumId))) return refuse('notFound', 'SMS or RCS bridge not found')
-  // a JMP number (plans/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
+  // a JMP number (plans/archive/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
   // rooms' text members
   if (isJmpBridge(bridge)) {
     if (pol.smsSystemNumber === phoneNumber) {
@@ -1542,7 +1542,7 @@ function updatePolicy(p) {
       if (messaging.typeEnumId === 'CbtRcs') {
         return refuse('systemNumber', 'The system texts from a number on an SMS bridge; this number\'s texts go through RCS')
       }
-      // a JMP number is a person's: JMP takes no automated texts (plans/JMP-Chat.md D-J6)
+      // a JMP number is a person's: JMP takes no automated texts (plans/archive/JMP-Chat.md D-J6)
       if (isJmpBridge(messaging)) return refuse('jmpNoAutomation', 'The system does not text from a JMP number, a person\'s number')
       fields[key] = number
     } else if (/^(max|auth|smsMax|smsRoom)/.test(key)) {

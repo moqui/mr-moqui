@@ -13,7 +13,7 @@
  */
 
 //! A command's result read for the SIP account it names, against a hand-written result in the form JMP's FAQ
-//! describes (JMP-Chat J0 replaces it with the bot's own).
+//! describes (JMP-Chat2 JC3 replaces it with the bot's own).
 
 use moqui_xmpp::commands::Form;
 use moqui_xmpp::minidom::Element;

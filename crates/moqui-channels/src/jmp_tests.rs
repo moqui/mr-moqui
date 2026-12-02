@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A JMP number (plans/JMP-Chat.md J3) against a recording federation link: the gateway's stanzas as the host's router
+//! A JMP number (plans/archive/JMP-Chat.md J3) against a recording federation link: the gateway's stanzas as the host's router
 //! hands them to `receive#JmpStanza` (hand-written to the documented forms until J0 captures real ones), and what the
 //! adapter sends back. A text each way with its receipt, a file each way, a group text (the pair room's, until J0), the refusals of a stanza not
 //! from the number's gateway, the bot's room both ways, and a text and a call sharing the pair room.

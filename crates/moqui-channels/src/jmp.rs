@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A JMP personal number (plans/JMP-Chat.md §4.3, J3): a `ChatBridge` of type `CbtSms` with adapter `sms-jmp`, one a
+//! A JMP personal number (plans/archive/JMP-Chat.md §4.3, J3): a `ChatBridge` of type `CbtSms` with adapter `sms-jmp`, one a
 //! number, whose texts are XMPP messages between the number's JID on this server (`+15551234567@<domain>`, which the
 //! person registers at JMP by `change jabber id`) and the outside numbers' JIDs at JMP's gateway
 //! (`+15557654321@cheogram.com`), over federation (`moqui_core::comms::XmppLink`, the host's s2s).

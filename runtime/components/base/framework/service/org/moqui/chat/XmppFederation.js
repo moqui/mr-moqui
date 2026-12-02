@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Remote XMPP users in chat (federation, C3b; plans/JMP-Chat.md §4.2, J2c): the services of org.moqui.chat.XmppServices
+// Remote XMPP users in chat (federation, C3b; plans/archive/JMP-Chat.md §4.2, J2c): the services of org.moqui.chat.XmppServices
 // that the host's federation router and the users' XMPP sessions call.
 //
 // One ChatBridge, XMPP_FEDERATION (CbtXmpp, adapter xmpp, the host's), is federation. A conversation of a local user

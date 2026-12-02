@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! JMP's account commands (plans/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) JMP's gateway offers a number,
+//! JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) JMP's gateway offers a number,
 //! asked and run over the server's federation from the number's JID (`moqui_core::comms::XmppLink::request`), for the
 //! number's person in Settings, Chat (`JmpServices.list#Commands`, `run#Command`). A completed command whose result is
 //! a SIP account (`reset sip account`: a username, a password and a server) becomes the number's JMP trunk

@@ -243,7 +243,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })
-        // a number routed to john (plans/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
+        // a number routed to john (plans/archive/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
         const jmpNumber = "+15550009201"
         sys(() => ec.entity.makeValue("moqui.call.PhoneNumber").setAll({phoneNumber: jmpNumber, routeTypeEnumId: "PnrUser", routeId: ec.user.userId}).createOrUpdate())
         const page = render(root, "Settings/Chat", "qvt", {})
@@ -674,7 +674,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
     }
 })
 
-// plans/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
+// plans/archive/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
 // which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
 feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
     when() {

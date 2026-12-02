@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What one remote domain may send (plans/JMP-Chat.md §4.2): a rate and a burst of stanzas a second across all of its
+//! What one remote domain may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second across all of its
 //! inbound streams, and a block list an admin keeps. The stanza size and depth limits are the framing's
 //! ([`crate::framing::StreamReader`]).
 

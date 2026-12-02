@@ -1,9 +1,13 @@
 # JMP Chat
 
+> Archived 2026-12-02: J1 to J7 built (J2 as J2a to J2e), tested against hand-written stanzas; nothing run live yet.
+> The open work and the live run are in [JMP-Chat2](../JMP-Chat2.md); the federation leftovers that are not JMP's
+> (J2c, J2d) in [Future-Plans](../Future-Plans.md#comms); the checks in [Testing-Needed](../Testing-Needed.md#comms-with-live-providers).
+
 Status 2026-12-02: plan, checked against the code (Dec 1); J1 to J7 are built (J2 as J2a to J2e); the live checks (J0) are not done. Its decisions are in §8. The
 phases are built against JMP's documented forms with hand-written fixtures, and a live account (J0) settles the facts
 they rest on before each phase is called done. It builds XMPP federation (C3b), designed in
-[Comms-Framework §4.3](archive/Comms-Framework.md#43-proposals) and [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node),
+[Comms-Framework §4.3](Comms-Framework.md#43-proposals) and [Edge-Node §5.4](Edge-Node.md#54-comms-on-the-edge-node),
 and is where C3b is now planned.
 
 JMP ([jmp.chat](https://jmp.chat/), Soprani.ca, on Cheogram) is a personal phone number: US or Canadian, $4.99 a
@@ -18,9 +22,9 @@ brand or campaign, and no automation on its routes. Two uses drive this plan:
 
 The number lives on this server as a `PhoneNumber` routed to its person (`PnrUser`), ringing their tabs and devices,
 with its texts, calls and voicemail in one pair room per outside number, as SMS numbers on Telnyx, Twilio and Sinch
-are today ([SMS](../docs/interfaces/SMS.md)).
+are today ([SMS](../../docs/interfaces/SMS.md)).
 
-**Against the archived decision.** [Comms-Messaging §9 and §13](archive/Comms-Messaging.md#9-the-users-own-phone-number)
+**Against the archived decision.** [Comms-Messaging §9 and §13](Comms-Messaging.md#9-the-users-own-phone-number)
 replaced Cheogram by porting the number to an SMS and SIP provider. That stays the path for a business number. This
 plan adds JMP as the personal path, now that federation is worth building for its own sake.
 
@@ -52,7 +56,7 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
 
 ## 2. What this builds on
 
-- **XMPP for local users (C3a)** ([XMPP](../docs/interfaces/XMPP.md)): `crates/moqui-xmpp` (framing, SCRAM, FAST,
+- **XMPP for local users (C3a)** ([XMPP](../../docs/interfaces/XMPP.md)): `crates/moqui-xmpp` (framing, SCRAM, FAST,
   `session/`, `registry.rs`, `conn.rs`), the host's `src/xmpp/`, `XmppServices`. A server for its own users only:
   `Session::target` (`session/iq.rs:46-80`) knows only the domain, `rooms.` and `upload.`; a message elsewhere is
   `remote-server-not-found`; the roster refuses outside JIDs (`iq.rs:353-356`). OOB links become files only from this
@@ -68,7 +72,7 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
   and a replicated list of local JIDs (Edge-Node §5.4 "XMPP federation (C3b) with an edge node"). The data model has
   `ChatExternalUser` for a native endpoint's remote JID, and the `ChatBridgeType` `CbtXmpp` (`xmpp`) exists already;
   the federation's bridge row is one of it.
-- **Chat bridges** ([Chat-Bridges](../docs/interfaces/Chat-Bridges.md)): `ChatBridgeAdapter`
+- **Chat bridges** ([Chat-Bridges](../../docs/interfaces/Chat-Bridges.md)): `ChatBridgeAdapter`
   (`moqui-core/src/service/chat_bridge.rs:302`), registered by `moqui-channels` (`lib.rs:61-72`); `ingest#Event` with
   `transportVerified`. The SMS core (`moqui-channels/src/sms.rs`, `SmsProvider` at :444) is HTTP-shaped (a request,
   a webhook). GroupMe's `push.rs` is the pattern for a connection held by one node under a lease
@@ -76,7 +80,7 @@ From JMP's FAQ, privacy page and the Soprani.ca hub (§9). None is checked live;
 - **Numbers and pair rooms**: `PhoneNumber` (`voiceTrunkId`, `messagingBridgeId`, route, `roomTextsEnabled`),
   `PhoneNumberUser` grants, `Sms.js` `ensure#PairRoom`, `check#SmsSend`, `receive#Sms`, `usersOf`; calls and voicemail
   as `CetCall` events in the pair room.
-- **SIP trunks** ([SIP](../docs/interfaces/SIP.md)): provider profiles as `VoiceProviderProfile` enumerations
+- **SIP trunks** ([SIP](../../docs/interfaces/SIP.md)): provider profiles as `VoiceProviderProfile` enumerations
   (`VoiceSetupData.xml:30-35`); `optionValue` Y allows UDP, TCP and plain RTP (D-V4: an explicit profile, never a
   silent downgrade); `Voice.js` `PBX_PROFILES`, `VERIFIED_PROFILES`, `storeTrunk`, `engineConfig`.
 - **Calls**: moqui-rtc carries WebRTC (str0m, ICE-lite answers to browsers; one full-ICE agent in the relay link) and
@@ -121,7 +125,7 @@ path as built.
 
 To the archived design, in `moqui-xmpp` (s2s module beside `conn.rs`) and the host's `src/xmpp/`:
 - **Listener and streams.** `xmpp-server@s2s-port` (5269 when on) through the listener registry with an `enabled`
-  switch ([Runtime-Config](archive/Runtime-Config.md)); outbound streams by `_xmpp-server._tcp` SRV (and
+  switch ([Runtime-Config](Runtime-Config.md)); outbound streams by `_xmpp-server._tcp` SRV (and
   `_xmpps-server._tcp` direct TLS, XEP-0368), A/AAAA fallback, one stream each way per remote domain, idle close.
 - **Authentication.** TLS required. SASL EXTERNAL with the remote's certificate checked by WebPKI for its domain;
   dialback (XEP-0220) as the fallback, keyed by `xmpp-server@dialback-secret` (generated when unset, as

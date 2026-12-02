@@ -194,7 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="receive" noun="JmpStanza" type="rust" location="moqui_channels::jmp::receive_jmp_stanza" authenticate="anonymous-all" allow-remote="false"
             transaction="ignore">
-        <description>Internal (the host's XMPP federation router, plans/JMP-Chat.md J3): a message from the authenticated remote
+        <description>Internal (the host's XMPP federation router, plans/archive/JMP-Chat.md J3): a message from the authenticated remote
             domain to a phone number's JID on this server. The number's sms-jmp bridge takes it when domain is the bridge's
             gateway: a text from +outside@gateway goes through receive#Sms's path (the pair room, keywords, the spam judge,
             ingest#Event), oobList its files' links and addressList a group text's numbers (XEP-0033); receivedId, a receipt

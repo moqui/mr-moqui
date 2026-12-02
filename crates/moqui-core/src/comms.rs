@@ -16,7 +16,7 @@
 //! this node's domain only while `xmpp-server@enabled` is true, so a domain alone no longer turns the server on, and every
 //! reader of "this node's XMPP domain" takes it from here.
 //!
-//! [`XmppLink`] is how code below the host sends a stanza to another server (federation, plans/JMP-Chat.md §4.2):
+//! [`XmppLink`] is how code below the host sends a stanza to another server (federation, plans/archive/JMP-Chat.md §4.2):
 //! the host installs it while its XMPP node federates, and the chat bridge adapters of `moqui-channels` and the SIP
 //! engine send through it without calling up the crate chain.
 

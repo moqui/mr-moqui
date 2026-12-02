@@ -13,7 +13,7 @@
  */
 
 //! Ad-hoc commands (XEP-0050) as a client runs another entity's, with their data forms (XEP-0004): JMP's account
-//! commands (plans/JMP-Chat.md J7), which its bot offers its users at the gateway (`reset sip account`, `configure
+//! commands (plans/archive/JMP-Chat.md J7), which its bot offers its users at the gateway (`reset sip account`, `configure
 //! calls`, the balance). No I/O: the stanzas are built and read here, and sent by whoever holds the stream.
 //!
 //! A form is read whole (title, instructions, fields with type, label, required, options and values; reported fields

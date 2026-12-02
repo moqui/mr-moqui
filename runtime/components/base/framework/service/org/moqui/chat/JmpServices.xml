@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A JMP personal number's texts (plans/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp): a ChatBridge of type CbtSms with
+<!-- A JMP personal number's texts (plans/archive/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp): a ChatBridge of type CbtSms with
     adapter sms-jmp, crates/moqui-channels/src/jmp.rs, whose texts are XMPP messages with JMP's gateway over the server's
     federation. The logic is Jmp.js beside this file. ensure#BotRoom is internal (the adapter); get#MyJmp, connect#MyJmp
     and disconnect#MyJmp are the current user's own numbers (Settings, Chat), unless chat@jmp-self-service is false. The
@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="list" noun="Commands" type="rust" location="moqui_channels::jmp_commands::list_jmp_commands" allow-remote="false">
-        <description>JMP's account commands (plans/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) the gateway offers the
+        <description>JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) the gateway offers the
             number of JMP bridge chatBridgeId, asked over the server's federation from the number's JID. The bridge's owner's
             (or a ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, federationOff or noAnswer.</description>
         <in-parameters><parameter name="chatBridgeId" required="true"/></in-parameters>

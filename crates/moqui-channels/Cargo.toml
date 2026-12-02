@@ -17,7 +17,7 @@ default = ["mesh"]
 # Mesh radios (plans/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
 # moqui-mesh's serial and TCP links. moqui-host's channels feature turns it on.
 mesh = ["dep:moqui-mesh"]
-# The sms-jmp-client adapter (plans/JMP-Chat.md J6). moqui-host's channels feature turns it on.
+# The sms-jmp-client adapter (plans/archive/JMP-Chat.md J6). moqui-host's channels feature turns it on.
 jmp-client = ["dep:moqui-xmpp", "dep:tokio", "dep:rustls", "dep:webpki-roots", "dep:hickory-resolver"]
 
 [dependencies]
@@ -29,7 +29,7 @@ base64 = { workspace = true }
 jiff = { workspace = true }
 # The mesh feature's radios: the MeshCore codec and its serial (MPL-2.0 serialport, a deny.toml exception) and TCP links.
 moqui-mesh = { workspace = true, optional = true, features = ["serial", "tcp"] }
-# A JMP number whose JID is on another server (src/jmp_client.rs, plans/JMP-Chat.md J6): moqui-xmpp's client, on its own
+# A JMP number whose JID is on another server (src/jmp_client.rs, plans/archive/JMP-Chat.md J6): moqui-xmpp's client, on its own
 # runtime and TLS, with the public roots and SRV lookups, under the jmp-client feature.
 moqui-xmpp = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }

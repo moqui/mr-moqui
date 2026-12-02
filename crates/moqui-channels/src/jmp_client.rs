@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A JMP number whose JID is kept on another server (plans/JMP-Chat.md J6): the `sms-jmp-client` adapter signs in to
+//! A JMP number whose JID is kept on another server (plans/archive/JMP-Chat.md J6): the `sms-jmp-client` adapter signs in to
 //! that account as an XMPP app does ([`moqui_xmpp::client`]), and the number's texts come and go on that stream instead
 //! of this server's federation. Everything else is the `sms-jmp` adapter's ([`crate::jmp`]): the pair rooms, the bot
 //! room, the SMS core's checks, receipts and files.

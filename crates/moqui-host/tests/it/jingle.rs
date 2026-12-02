@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Jingle calls of a JMP number (plans/JMP-Chat.md J5) on a real server: XMPP federation, the SIP engine and call media,
+//! Jingle calls of a JMP number (plans/archive/JMP-Chat.md J5) on a real server: XMPP federation, the SIP engine and call media,
 //! with john's JMP number `+15550100003` whose calls are by its bridge, the bridge's gateway a fake Cheogram,
 //! `b.example`: a remote server of `moqui_xmpp::s2s` (as in `xmpp_s2s.rs`) with a str0m full ICE agent for its media.
 //!
@@ -20,7 +20,7 @@
 //! (`session-info` ringing); he answers, the gateway gets `session-accept`, ICE and DTLS connect, and his browser hears
 //! the caller and the caller the call. The gateway's `session-terminate` ends the call. Out: john calls an outside
 //! number from it, the gateway gets the proposal, proceeds, takes the `session-initiate`, accepts, and audio goes
-//! each way. The stanzas are hand-made to the documented forms until JMP-Chat J0 captures Cheogram's.
+//! each way. The stanzas are hand-made to the documented forms until JMP-Chat2 JC3 captures Cheogram's.
 
 #![cfg(all(
     unix,

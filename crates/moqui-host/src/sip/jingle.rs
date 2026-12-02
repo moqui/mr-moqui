@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Jingle calls of a JMP number (plans/JMP-Chat.md J5, D-J8): a call from `<outside>@<gateway>` to a number's JID is a
+//! Jingle calls of a JMP number (plans/archive/JMP-Chat.md J5, D-J8): a call from `<outside>@<gateway>` to a number's JID is a
 //! phone call on that number, a `CltPstn` leg as a trunk's, so its route, voicemail, the pair room, recording and
 //! captions are a SIP call's. Only the signalling differs: Jingle stanzas over the server's federation
 //! (`moqui_core::comms::XmppLink`) in place of SIP, and the media a str0m session (`jingle_media.rs`).

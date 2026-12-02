@@ -1,4 +1,4 @@
-// A JMP number (plans/JMP-Chat.md J3, D-J6; Voice.js, Sms.js, SmsRoom.js, ChatBridgeServices store#Bridge, Jmp.js): a
+// A JMP number (plans/archive/JMP-Chat.md J3, D-J6; Voice.js, Sms.js, SmsRoom.js, ChatBridgeServices store#Bridge, Jmp.js): a
 // person's own number, never automation. A number on an sms-jmp bridge is refused jmpNoAutomation as the system's text
 // sender (store#PhoneNumber, update#VoicePolicy, store#Bridge) and as a rooms' text member (store#PhoneNumber,
 // check#SmsSend); and the user's own: connect#MyJmp makes the bridge

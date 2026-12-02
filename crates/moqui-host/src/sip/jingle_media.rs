@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A Jingle leg's media (plans/JMP-Chat.md J5): a str0m `Rtc` as a full ICE agent with DTLS-SRTP on the leg's own UDP
+//! A Jingle leg's media (plans/archive/JMP-Chat.md J5): a str0m `Rtc` as a full ICE agent with DTLS-SRTP on the leg's own UDP
 //! socket from `sip-server@rtp-ports`, in place of `moqui_sip::media::PhoneMedia`'s plain RTP or SDES. The leg's thread
 //! (`leg.rs`) drives it on its tick as it does RTP: datagrams in, a frame out, a frame pulled; the room, prompts,
 //! voicemail, hold and moves are the leg's as for any phone leg.
 //!
 //! The session's codec is the first of Opus, PCMU and PCMA the far end took; what comes in is decoded and resampled to
-//! 48 kHz, what goes out the other way. Telephone events (RFC 4733) are not read yet (JMP-Chat J0 checks what
+//! 48 kHz, what goes out the other way. Telephone events (RFC 4733) are not read yet (JMP-Chat2 JC3 checks what
 //! Cheogram sends).
 
 use std::collections::VecDeque;
