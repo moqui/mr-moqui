@@ -21,13 +21,16 @@ path = "src/main.rs"
 [features]
 # With the dev tools, as the server's own build: the Dev AIDE and the browser terminal's command line and shells, used
 # when the tray's Developer tools makes the node a dev instance (off by default).
-default = ["maximal", "devtools"]
+default = ["maximal", "devtools", "mesh"]
 # The package of the node, as in crates/moqui. Maximal has the edge link and calls.
 maximal = ["moqui-app/maximal"]
 # The Dev package, commented out: the release build (Maximal with the dev tools) is the default now; likely to be
 # removed.
 # dev = ["moqui-app/dev"]
 devtools = ["moqui-app/devtools"]
+# The client's mesh radio (plans/Chat-Mesh.md §4.7, moqui-client's mesh): an account's own radio on USB or TCP, a path to
+# its server when IP cannot reach it. In the default build.
+mesh = ["moqui-client/mesh", "moqui-client/mesh-serial"]
 
 [dependencies]
 moqui-app = { path = "../../target/moqui-app", default-features = false }

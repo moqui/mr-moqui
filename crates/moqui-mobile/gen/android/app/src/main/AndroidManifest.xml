@@ -40,6 +40,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- The live location confirmation hides other apps' overlays while it shows (Android 12+, LocationShare.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- The account's own mesh radio (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
+         location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's
+         reason when a Bluetooth radio is added. USB: the USB host API, the device's permission asked when it is added.
+         A radio kept in the background (off by default) has MeshRadioService, a foreground service of type
+         connectedDevice; Android 14 asks such a service for a device permission, and CHANGE_NETWORK_STATE (granted at
+         install) is the one a Wi-Fi radio's service has. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -104,6 +118,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="org.moqui.mobile" android:path="/join" />
             </intent-filter>
+            <!-- A mesh radio plugged in (MeshRadio.kt, CM10): Android offers the app for the USB serial chips of MeshCore
+                companions (res/xml/mesh_usb_devices.xml); "always" there gives the app the device's permission. -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/mesh_usb_devices" />
         </activity>
 
         <!-- The ring on the screen, over the lock screen; its own task, so it never shows the app's pages. -->
@@ -151,6 +173,12 @@
             android:name=".CallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone|camera" />
+        <!-- The mesh radio kept, and polled, while the app is in the background (MeshRadio.kt): only when the person
+            chose that for the radio, started from the app in front. -->
+        <service
+            android:name=".MeshRadioService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <!-- The media notification of a server page's audio or video (MediaPlayback.kt) -->
         <service
             android:name=".MediaPlaybackService"

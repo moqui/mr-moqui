@@ -14,7 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The desktop client's shell for a signed-in account (js/shell.js, plans/archive/Mobile-Desktop.md §4 configuration 3): the
     server's apps from its shellData, each opening in a window of its own (the server's page through the host); the account
     menu (switch, add, the account's apps and devices to sign out, the notification check of this device with its fixes and
-    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, sign out, with what waits unsent listed first); the counts
+    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, the account's mesh radio, plans/Chat-Mesh.md
+    §4.7, sign out, with what waits unsent listed first); how the server is reached (offline, on the local network, or by
+    mesh with the radio's battery and when the server's radio was last heard); the counts
     and notifications of the account's /notws, which the host holds; the bundled BasicComms ChatPanel (its room opens in
     place); and the bundled BasicComms Chat, Inbox (Mail), Compose, Calls/Call and Calls/Dialer, shown here as the comms app's
     screens under its root (calls.appRoot), so their transitions go to the server, and to the account's store offline; and
@@ -35,6 +37,9 @@ along with this software (see the LICENSE.md file). If not, see
             <q-toolbar-title class="ellipsis">{{viewTitle ? viewTitle + ' · ' + serverName : serverName}}</q-toolbar-title>
             <q-chip v-if="isOffline" dense square color="warning" text-color="black" icon="sym_o_cloud_off" class="m-shell-offline">{{t('Offline: showing what was last seen')}}
                 <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}</q-tooltip></q-chip>
+            <!-- offline, the account's mesh radio linked and connected: what is sent goes by it (plans/Chat-Mesh.md §4.7) -->
+            <q-chip v-if="isOffline && meshUp" dense square color="secondary" text-color="white" icon="sym_o_cell_tower" class="m-shell-mesh"><span class="gt-xs">{{t('By mesh')}}</span>
+                <q-tooltip>{{meshTip}}</q-tooltip></q-chip>
             <!-- the server reached on a local address, its name out of reach (plans/Chat-Mesh.md §4.8) -->
             <q-chip v-else-if="overLan" dense square color="info" text-color="white" icon="sym_o_lan" class="m-shell-lan"><span class="gt-xs">{{t('On the local network')}}</span>
                 <q-tooltip>{{t('The server cannot be reached by its internet name; this app is connected to it on the local network.')}}</q-tooltip></q-chip>
@@ -85,6 +90,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <q-item v-if="pushCheckable" clickable v-close-popup @click="openPushCheck">
                             <q-item-section avatar><q-icon name="sym_o_notifications"></q-icon></q-item-section>
                             <q-item-section>{{t('Notifications on this device')}}</q-item-section>
+                        </q-item>
+                        <q-item v-if="meshOffered" clickable v-close-popup class="m-shell-mesh-radio" @click="openMesh">
+                            <q-item-section avatar><q-icon name="sym_o_cell_tower"></q-icon></q-item-section>
+                            <q-item-section>{{t('Mesh radio')}}</q-item-section>
                         </q-item>
                         <q-item clickable v-close-popup @click="openPrivacy">
                             <q-item-section avatar><q-icon name="sym_o_privacy_tip"></q-icon></q-item-section>
@@ -143,6 +152,55 @@ along with this software (see the LICENSE.md file). If not, see
             </template>
         </q-list>
     </q-drawer>
+    <!-- The account's mesh radio (plans/Chat-Mesh.md §4.7): a USB radio by its serial port or a Wi-Fi radio by its host and
+        port, and on a phone a USB radio or a Bluetooth radio the phone finds (CM10; the host's status names the kinds),
+        linked once while online (its code goes from the radio to the server's), its waiting messages read on a timer
+        (on a phone only while it is kept in the background, by a service with its notification), and its key kept on
+        this computer if the user chooses (§4.12). -->
+    <q-dialog v-model="meshBox.open">
+        <q-card class="m-shell-mesh-box" style="min-width:320px;max-width:480px">
+            <q-card-section class="text-h6">{{t('Mesh radio')}}</q-card-section>
+            <q-card-section class="q-pt-none text-body2 m-muted">{{meshIntro}}</q-card-section>
+            <q-card-section class="q-pt-none q-gutter-sm">
+                <q-btn-toggle v-model="meshBox.kind" no-caps dense unelevated toggle-color="primary" :options="meshKinds" @update:model-value="meshKindChanged"></q-btn-toggle>
+                <q-select v-if="meshBox.kind === 'serial'" v-model="meshBox.path" dense outlined use-input new-value-mode="add-unique" hide-dropdown-icon
+                    :options="meshBox.ports" :label="t('Serial port')" class="m-shell-mesh-path"></q-select>
+                <div v-else-if="meshOwnLink" class="row items-center q-col-gutter-sm">
+                    <q-select v-model="meshBox.device" dense outlined emit-value map-options class="col m-shell-mesh-device" :options="meshDeviceOptions"
+                        :label="meshBox.kind === 'ble' ? t('Bluetooth radio') : t('USB radio')"></q-select>
+                    <div><q-btn flat dense no-caps icon="sym_o_search" class="m-shell-mesh-look" :label="meshBox.kind === 'ble' ? t('Look for radios') : t('Look again')"
+                        :loading="meshBox.looking" @click="meshLook"></q-btn></div>
+                </div>
+                <div v-else class="row q-col-gutter-sm">
+                    <q-input v-model="meshBox.host" dense outlined class="col m-shell-mesh-host" :label="t('Host on the local network')"></q-input>
+                    <q-input v-model.number="meshBox.port" dense outlined type="number" style="width:100px" :label="t('Port')"></q-input>
+                </div>
+                <div v-if="meshBox.kind === 'tcp'" class="text-caption text-warning m-shell-mesh-tcp">{{t('A Wi-Fi radio has no password: anyone on its network can use it. Only a local address or name is taken, and its key never goes over it.')}}</div>
+                <div v-if="meshBox.kind === 'ble'" class="text-caption m-muted m-shell-mesh-pin">{{t('When the radio asks to pair, type the PIN it shows, or its default 123456.')}}</div>
+                <template v-if="meshStatus && meshStatus.backgroundService">
+                    <q-toggle v-model="meshBox.background" dense class="m-shell-mesh-background" :label="t('Keep the radio connected while the app is in the background')"></q-toggle>
+                    <div class="text-caption m-muted">{{t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')}}</div>
+                </template>
+                <q-toggle v-else v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
+            </q-card-section>
+            <q-list v-if="meshStatus && meshStatus.configured" dense class="m-shell-mesh-status">
+                <q-item><q-item-section>{{meshConnectedText}}</q-item-section></q-item>
+                <q-item v-if="meshStatus.radioKey"><q-item-section><q-item-label caption>{{t('Key')}} {{meshStatus.radioKey}}</q-item-label></q-item-section></q-item>
+                <q-item><q-item-section>{{meshLinkedText}}</q-item-section></q-item>
+                <q-item v-if="meshStatus.batteryMv"><q-item-section>{{t('Battery')}} {{(meshStatus.batteryMv / 1000).toFixed(2)}} V</q-item-section></q-item>
+                <q-item v-if="meshStatus.serverHeardMs"><q-item-section>{{t('The server radio last heard')}} {{when(meshStatus.serverHeardMs)}}</q-item-section></q-item>
+            </q-list>
+            <q-card-section v-if="meshBox.result" class="text-body2 m-shell-mesh-result">{{meshBox.result}}</q-card-section>
+            <q-card-actions align="right" class="q-gutter-xs">
+                <q-btn v-if="meshStatus && meshStatus.configured" flat no-caps color="negative" :label="t('Remove')" :loading="meshBox.busy" @click="meshAction('set', null)"></q-btn>
+                <q-btn v-if="meshStatus && meshStatus.connected" flat no-caps :label="meshStatus.keyKept ? t('Give this radio the kept key') : t('Keep its key on this computer')" :loading="meshBox.busy"
+                    @click="meshStatus.keyKept ? meshRestore() : meshAction('keepKey')"><q-tooltip>{{meshKeyTip}}</q-tooltip></q-btn>
+                <q-btn v-if="meshStatus && meshStatus.connected && !isOffline" flat no-caps color="primary" class="m-shell-mesh-link" :label="t('Link this radio')" :loading="meshBox.busy" @click="meshAction('link')"></q-btn>
+                <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="meshBox.busy" @click="saveMesh"></q-btn>
+                <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
     <q-dialog v-model="devicesOpen">
         <q-card class="m-shell-devices">
             <q-card-section class="text-h6">{{t('Apps and devices')}}</q-card-section>
@@ -204,6 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-section class="q-pt-none text-body2">{{signOutBox.shared
                 ? t('Sign out of this account on this computer? Its device key is revoked, and what was kept for it here is deleted.')
                 : t('Sign out of this account on this computer? Its device key is revoked.')}}</q-card-section>
+            <!-- the mesh radio closes and its command key goes; the radio stays linked on the server until its user unlinks it -->
+            <q-card-section v-if="meshStatus && meshStatus.linked" class="q-pt-none text-body2 m-shell-sign-out-mesh">{{t('Your mesh radio stays linked to your account on the server: unlink it in Settings > Chat > Mesh if you no longer use it here.')}}</q-card-section>
             <!-- a personal account keeps its mail, chat and drafts here to sign in to again, unless the user asks
                 (plans/archive/Security-Review.md SEC-CLI-08) -->
             <q-card-section v-if="!signOutBox.shared" class="q-pt-none m-shell-sign-out-forget">
@@ -331,11 +391,58 @@ module.exports = {
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false, assistOn: false,
             signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
-            pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null }
+            pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
+            // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
+            meshStatus: null,
+            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
+                device: '', name: '', devices: [], looking: false, background: false }
         };
     },
     computed: {
         accounts() { return (this.state && this.state.accounts) || []; },
+        // the host has mesh radios (a build with them)
+        meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
+        // the radio linked and connected: offline, what is sent goes by it
+        meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
+        meshTip() {
+            const status = this.meshStatus || {};
+            const parts = [t('The server cannot be reached over the network: messages go by your mesh radio, as text.')];
+            if (status.batteryMv) parts.push(t('Battery') + ' ' + (status.batteryMv / 1000).toFixed(2) + ' V');
+            parts.push(status.serverHeardMs ? t('The server radio last heard') + ' ' + this.when(status.serverHeardMs) : t('The server radio not heard yet'));
+            return parts.join(' · ');
+        },
+        meshIntro() {
+            return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
+        },
+        // the kinds the host offers: serial and Wi-Fi on the desktop; USB, Bluetooth and Wi-Fi on a phone
+        meshKinds() {
+            const labels = { serial: t('USB'), usb: t('USB'), ble: t('Bluetooth'), tcp: t('Wi-Fi') };
+            const kinds = (this.meshStatus && this.meshStatus.kinds) || ['serial', 'tcp'];
+            return kinds.map((value) => ({ label: labels[value] || value, value }));
+        },
+        // a phone's USB or Bluetooth radio, chosen from what the phone finds
+        meshOwnLink() { return this.meshBox.kind === 'usb' || this.meshBox.kind === 'ble'; },
+        meshDeviceOptions() {
+            const label = (name, address) => (name && name !== address ? name + ' (' + address + ')' : address);
+            const list = this.meshBox.devices.map((device) => ({ label: label(device.name, device.address), value: device.address }));
+            if (this.meshBox.device && !list.some((option) => option.value === this.meshBox.device)) {
+                list.unshift({ label: label(this.meshBox.name, this.meshBox.device), value: this.meshBox.device });
+            }
+            return list;
+        },
+        meshKeyTip() {
+            return t('A radio is known by its private key: kept here, a replacement radio can take the old one\u2019s place. Whoever can read this computer\u2019s key store could use it too.');
+        },
+        meshConnectedText() {
+            const status = this.meshStatus || {};
+            if (status.connected) return t('Connected') + (status.radioName ? ': ' + status.radioName : '');
+            return t('Not connected') + (status.lastError ? ': ' + status.lastError : '');
+        },
+        meshLinkedText() {
+            const status = this.meshStatus || {};
+            if (!status.linked) return t('Not linked yet');
+            return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
+        },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
         pushCheckable() { return !!(host() && host().pushCheck); },
         pushFixable() { return !!(host() && host().pushCheckFix); },
@@ -793,6 +900,70 @@ module.exports = {
         },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
+        // the account's mesh radio (moquiDesktop.mesh, plans/Chat-Mesh.md §4.7): its status now and then
+        readMesh() {
+            const desktop = host();
+            if (!desktop || typeof desktop.mesh !== 'function') return Promise.resolve();
+            return Promise.resolve(desktop.mesh('status')).then((answer) => { this.meshStatus = (answer && answer.status) || null; }, () => null);
+        },
+        openMesh() {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            const own = setting.kind === 'usb' || setting.kind === 'ble';
+            // a new radio: Bluetooth on a phone (the radio a person carries), Wi-Fi on the desktop
+            const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
+            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
+                host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false });
+            if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            if (this.meshBox.kind === 'usb') this.meshLook();
+        },
+        meshKindChanged(kind) {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            Object.assign(this.meshBox, { devices: [], result: '', device: setting.kind === kind ? setting.path || '' : '', name: setting.kind === kind ? setting.name || '' : '' });
+            if (kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            // a USB radio is listed at once; a Bluetooth scan asks its permissions first, so it waits for Look for radios
+            if (kind === 'usb') this.meshLook();
+        },
+        // the phone's USB radios, or the Bluetooth radios a short scan finds (its permissions asked the first time)
+        meshLook() {
+            const box = this.meshBox;
+            box.looking = true;
+            box.result = box.kind === 'ble' ? t('Looking for mesh radios nearby') : '';
+            return host().mesh('devices', { kind: box.kind }).then((answer) => {
+                box.devices = (answer && answer.devices) || [];
+                if (!box.device && box.devices.length) box.device = box.devices[0].address;
+                if (box.devices.length) box.result = '';
+                else if (box.kind === 'ble') box.result = t('No mesh radio found nearby: is its Bluetooth on, and is it not connected to another app?');
+                else box.result = t('No USB radio found: plug it in and look again.');
+            }, (err) => { box.result = String((err && err.message) || err || t('That did not work')); }).then(() => { box.looking = false; });
+        },
+        // the kept key goes only to the radio the user confirms by its name
+        meshRestore() {
+            const name = (this.meshStatus && this.meshStatus.radioName) || '';
+            this.$q.dialog({ title: t('Give the kept key'), message: fill(t('Give the kept key to the radio {name}? It takes the address of the radio the key was kept from. The name guards against a mistake (another radio attached), not against a radio that lies about its name.'), { name }),
+                cancel: true, persistent: true }).onOk(() => this.meshAction('restoreKey', { radioName: name }));
+        },
+        saveMesh() {
+            const box = this.meshBox;
+            const own = this.meshOwnLink;
+            const found = box.devices.find((device) => device.address === box.device);
+            this.meshAction('set', { kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+                host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
+        },
+        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
+        meshAction(action, setting) {
+            this.meshBox.busy = true;
+            this.meshBox.result = action === 'link' ? t('Linking: the code goes from your radio to the server radio') : '';
+            const said = { set: t('Saved.'), keepKey: t('The radio key is kept on this computer.'), restoreKey: t('The radio has the kept key.') };
+            return host().mesh(action, setting).then((answer) => {
+                this.meshStatus = (answer && answer.status) || this.meshStatus;
+                const linked = answer && answer.linked;
+                if (!linked) this.meshBox.result = said[action] || '';
+                else if (linked.commandKey === 'kept') this.meshBox.result = t('Linked, with a command key for server commands from it.');
+                else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
+                else this.meshBox.result = t('Linked.');
+            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+        },
         openDevices() {
             this.devicesOpen = true;
             this.devicesLoaded = false;
@@ -874,6 +1045,9 @@ module.exports = {
         const desktop = host();
         if (desktop && desktop.setPresence && moqui.chat) this.$watch(() => moqui.chat.myPresence(), (status) => { if (status) desktop.setPresence(status); },
             { immediate: true });
+        // the mesh radio's status, read again every 15 seconds (the host's, no request)
+        this.readMesh();
+        this.meshTimer = setInterval(() => this.readMesh(), 15000);
         // the counts while the socket is down, every five minutes, as m-qapps-root polls them
         this.countsTimer = setInterval(() => {
             if (this.notificationClient && this.notificationClient.isOpen()) return;
@@ -885,6 +1059,7 @@ module.exports = {
     },
     unmounted() {
         clearInterval(this.countsTimer);
+        clearInterval(this.meshTimer);
         if (this.shellKeysOff) this.shellKeysOff();
         if (this.onShellKeydown) document.removeEventListener('keydown', this.onShellKeydown);
         if (moqui.back && moqui.back.base) moqui.back.base = null;

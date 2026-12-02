@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The USB devices Android offers the app for when one is plugged in (MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10): the
+    serial chips and native USB of MeshCore companions, each by its vendor and product id (decimal), never a whole
+    vendor, whose other devices (keyboards, development boards) are no radio. A device not listed still works once added
+    in the app's Mesh radio dialog, if usb-serial-for-android's prober knows it (any CDC-ACM device too). Each id is to be
+    checked on its radio (plans/Testing-Needed.md). -->
+<resources>
+    <!-- Silicon Labs CP210x (0x10c4:0xea60): Heltec V3, T-Beam and many ESP32 boards -->
+    <usb-device vendor-id="4292" product-id="60000" />
+    <!-- WCH CH340 (0x1a86:0x7523) and CH9102 (0x1a86:0x55d4) -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <usb-device vendor-id="6790" product-id="21972" />
+    <!-- RAK4631 and other nRF52840 companions on Adafruit's nRF52 core (0x239a:0x8029) -->
+    <usb-device vendor-id="9114" product-id="32809" />
+    <!-- ESP32-S3 and C3 native USB serial (Espressif's USB-Serial/JTAG, 0x303a:0x1001) -->
+    <usb-device vendor-id="12346" product-id="4097" />
+</resources>

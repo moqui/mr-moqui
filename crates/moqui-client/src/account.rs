@@ -16,7 +16,7 @@
 //! [`crate::keys`]). The list and the current account are `accounts.json` in a directory the host gives, so they
 //! survive a restart; the keys never go in it. Each account also keeps what its LAN path needs (plans/Chat-Mesh.md
 //! §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when the server's name cannot be
-//! reached.
+//! reached; and its own mesh radio, when it has one (§4.7, [`crate::mesh`]).
 
 use std::path::{Path, PathBuf};
 
@@ -66,6 +66,71 @@ pub struct Account {
     /// The local addresses that answered with the pinned key, the last first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remembered_local: Vec<String>,
+    /// The account's own mesh radio, its path to the server when IP cannot reach it (plans/Chat-Mesh.md §4.7,
+    /// [`crate::mesh`]); none when the user set none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<RadioSetting>,
+}
+
+/// How the app reaches the account's mesh radio, and how it uses it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadioSetting {
+    /// `serial` (a USB companion, by its device path) or `tcp` (a Wi-Fi companion on the local network); on a phone
+    /// also `usb` (a USB companion through Android's USB host API) and `ble` (a Bluetooth companion), the host app's
+    /// own links (plans/Chat-Mesh.md §4.7, CM10).
+    pub kind: String,
+    /// The serial device (`/dev/ttyACM0`, `COM5`); for `usb` the device's vendor and product ids (`6790:29987`), for
+    /// `ble` the radio's Bluetooth address.
+    #[serde(default)]
+    pub path: String,
+    /// A USB or Bluetooth radio's name as the phone found it, for the dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The Wi-Fi companion's host and port (5000 by default).
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_radio_port")]
+    pub port: u16,
+    /// Ask the radio for its waiting messages on a timer while the app runs (plans/Chat-Mesh.md §4.7, decided
+    /// 2026-12-01); off, they are read when the radio says some wait.
+    #[serde(default = "default_true")]
+    pub poll: bool,
+    /// The timer's period, seconds.
+    #[serde(default = "default_poll_seconds")]
+    pub poll_seconds: u32,
+    /// On a phone: the radio is kept, and polled, while the app is in the background, by a foreground service with
+    /// its notification (off by default, plans/Chat-Mesh.md §4.7); off, it is read only while the app is in front,
+    /// and not polled.
+    #[serde(default)]
+    pub background: bool,
+}
+
+impl Default for RadioSetting {
+    fn default() -> Self {
+        RadioSetting {
+            kind: "tcp".to_string(),
+            path: String::new(),
+            name: String::new(),
+            host: String::new(),
+            port: default_radio_port(),
+            poll: true,
+            poll_seconds: default_poll_seconds(),
+            background: false,
+        }
+    }
+}
+
+fn default_poll_seconds() -> u32 {
+    30
+}
+
+fn default_radio_port() -> u16 {
+    5000
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// What `accounts.json` holds.
@@ -149,6 +214,9 @@ impl Accounts {
                         *new = std::mem::take(old);
                     }
                 }
+                if account.radio.is_none() {
+                    account.radio = kept.radio.take();
+                }
                 *kept = account;
             }
             None => self.stored.accounts.push(account),
@@ -186,6 +254,15 @@ impl Accounts {
             }
         }
         kept.local_addresses = entered;
+        true
+    }
+
+    /// Set the account's mesh radio (none: no radio); false when there is no such account.
+    pub fn set_radio(&mut self, id: &str, radio: Option<RadioSetting>) -> bool {
+        let Some(kept) = self.stored.accounts.iter_mut().find(|kept| kept.id == id) else {
+            return false;
+        };
+        kept.radio = radio;
         true
     }
 

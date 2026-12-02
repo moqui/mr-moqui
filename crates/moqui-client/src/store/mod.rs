@@ -46,6 +46,7 @@ mod cap;
 mod chat;
 mod draft;
 mod mail;
+mod mesh;
 mod outbox;
 mod sync;
 
@@ -62,6 +63,7 @@ pub use attach::FILE_GRACE;
 pub use chat::{ChatEvent, ChatRoom, EventPage, EventSlice, ROOM_CURSOR};
 pub use draft::Draft;
 pub use mail::{MailFolder, MailMessage, MailThread};
+pub use mesh::{MeshMessage, MESH_PEER, MESH_SERVER};
 pub use outbox::{new_client_ref, order_group, OutboxOp, OutboxState, OutboxUpdate};
 pub use sync::{SyncCursor, Upload};
 
@@ -159,7 +161,10 @@ const MIGRATIONS: &[&str] = &[
     // sync_cursor: where a feed was read to, by name (`chat`, `chat-heads`, `room:<id>`, `mail`), its seq and a value
     // (`unsupported` for a mail feed the server has none of). upload: a mail send's file sent in chunks, how far it got
     // (resumed from the server's uploadStatus after a restart). outbox status and current: the HTTP status of a refusal
-    // (0 for none) and, for a conflict, the server's state the op met (JSON).
+    // (0 for none) and, for a conflict, the server's state the op met (JSON). mesh_message: what came by the account's
+    // mesh radio (plans/Chat-Mesh.md §4.7, CM9): a followed room's line from the server's radio (source `server`), or a
+    // direct room's message from the other person's app (source `peer`, filed once IP returns); mesh_state: the radio's
+    // command counter and the like, by name.
     "CREATE TABLE sync_cursor (
         name TEXT PRIMARY KEY,
         seq INTEGER,
@@ -175,17 +180,36 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (op_id, file)
     ) WITHOUT ROWID;
     ALTER TABLE outbox ADD COLUMN status INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE outbox ADD COLUMN current TEXT;",
+    ALTER TABLE outbox ADD COLUMN current TEXT;
+    CREATE TABLE mesh_message (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_room_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        sender_key TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        heard_ms INTEGER NOT NULL,
+        reference TEXT,
+        UNIQUE (chat_room_id, sender_key, sent_at, text)
+    );
+    CREATE INDEX mesh_message_room ON mesh_message (chat_room_id, heard_ms);
+    CREATE TABLE mesh_state (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
 ];
 
 /// The revision of the schema in [`MIGRATIONS`] before release 0.1.0, kept in `PRAGMA application_id`: a change of
 /// the steps as they are raises it. A store of an earlier revision (0: made before revisions) is made again when it
 /// opens, with its outbox, drafts and chunked uploads copied across; the rest it cached is read again from the server.
-/// A store of a later revision is a newer client's, and is not opened. 1: chat_event.expire_ms (phase 16).
-pub(crate) const SCHEMA_REV: i32 = 1;
+/// A store of a later revision is a newer client's, and is not opened. 1: chat_event.expire_ms (phase 16). 2: the mesh
+/// tables (CM9). 3: a mesh message's reference (CM9's review).
+pub(crate) const SCHEMA_REV: i32 = 3;
 
-/// The tables a rebuild copies across: what the user made here and the server does not have yet.
-const KEPT_TABLES: [&str; 3] = ["outbox", "draft", "upload"];
+/// The tables a rebuild copies across: what the user made here and the server does not have yet (a direct room's
+/// message from another app by mesh, not yet filed; the radio's command counter).
+const KEPT_TABLES: [&str; 5] = ["outbox", "draft", "upload", "mesh_message", "mesh_state"];
 
 /// What the size cap counts for a row beside its text: keys, indexes and page slack, roughly.
 const ROW_BYTES: i64 = 64;

@@ -41,7 +41,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), and the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 46] = [
+const SHELL_PERMISSIONS: [&str; 48] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -63,6 +63,8 @@ const SHELL_PERMISSIONS: [&str; 46] = [
     "allow-outbox-retry",
     "allow-outbox-discard",
     "allow-outbox-unsent",
+    "allow-outbox-mesh",
+    "allow-client-mesh",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",
@@ -93,7 +95,7 @@ const SHELL_PERMISSIONS: [&str; 46] = [
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
 /// not), the vault module the app runs for its account (V5), and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 22] = [
+const APP_PERMISSIONS: [&str; 23] = [
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -102,6 +104,7 @@ const APP_PERMISSIONS: [&str; 22] = [
     "allow-outbox-kinds",
     "allow-outbox-retry",
     "allow-outbox-discard",
+    "allow-outbox-mesh",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",

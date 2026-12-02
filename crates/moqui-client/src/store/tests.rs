@@ -901,7 +901,8 @@ fn a_store_of_step_one_moves_to_step_two_with_its_rows() {
             .conn
             .execute_batch(
                 "DROP TABLE sync_cursor; DROP TABLE upload; ALTER TABLE outbox DROP COLUMN status;
-                ALTER TABLE outbox DROP COLUMN current; PRAGMA user_version = 1;",
+                ALTER TABLE outbox DROP COLUMN current; DROP TABLE mesh_message; DROP TABLE mesh_state;
+                PRAGMA user_version = 1;",
             )
             .unwrap();
         dir.join("data/a.db")

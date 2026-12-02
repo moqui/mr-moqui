@@ -20,6 +20,9 @@ run() {
     cargo clippy "$@" -- -D warnings
 }
 run --workspace --all-targets "$@"
+# The client without its mesh feature (mesh_off.rs): the workspace's run builds it with mesh, which its own tests turn
+# on; the library alone is the build the mobile app links until CM10.
+run -p moqui-client --lib "$@"
 # The Dev package, commented out: the release build (Maximal with the dev tools) is the default now.
 # run -p moqui --no-default-features --features dev --all-targets "$@"
 run -p moqui --no-default-features --features maximal,devtools --all-targets "$@"

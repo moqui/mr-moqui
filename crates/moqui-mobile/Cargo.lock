@@ -3006,9 +3006,11 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "hmac",
  "jiff 1.0.3",
  "mdns-sd",
  "moqui-lib",
+ "moqui-mesh",
  "moqui-vault",
  "reqwest",
  "rusqlite",
@@ -3063,8 +3065,18 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "moqui-mesh"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.11.3",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3082,6 +3094,7 @@ dependencies = [
  "moqui-client",
  "moqui-client-tauri",
  "moqui-lib",
+ "moqui-mesh",
  "moqui-rtc",
  "ndk-context",
  "p256",

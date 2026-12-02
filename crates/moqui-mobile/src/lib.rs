@@ -45,6 +45,7 @@ mod location;
 mod media;
 mod native;
 mod push;
+mod radio;
 mod scheme;
 mod screen;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -123,6 +124,8 @@ pub fn run() {
             moqui_client_tauri::outbox_retry,
             moqui_client_tauri::outbox_discard,
             moqui_client_tauri::outbox_unsent,
+            moqui_client_tauri::outbox_mesh,
+            moqui_client_tauri::client_mesh,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,
@@ -258,6 +261,10 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     core.warm();
     shell_webview(app, &host)?;
     moqui_client::vault::start(&core);
+    // each account's mesh radio (plans/Chat-Mesh.md §4.7, CM10): USB and Bluetooth through the shell's own links, Wi-Fi
+    // on the client's; a path to the server when IP cannot reach it, so started with or without the network
+    moqui_client::mesh::set_host_radios(&core, Arc::new(radio::PhoneRadios));
+    moqui_client::mesh::start(&core, &client_host);
     if network {
         moqui_client::renewal::start(&core, &client_host);
         moqui_client::sync::flush::start(&core, &client_host);

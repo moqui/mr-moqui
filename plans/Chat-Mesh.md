@@ -1,8 +1,10 @@
 # Chat Mesh
 
-Status 2026-12-01: CM0 to CM10 being built without radios, against the companion protocol's document and MeshCore's MIT
-sources with a fake radio; every check that needs a radio stays open until the test radios arrive. Its decisions
-are in §8; the facts it rests on are checked on a radio (CM0).
+Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
+MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
+[Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). CM11 (Meshtastic) and CM12 (Reticulum)
+are not started. Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
+are checked on a radio (CM0, results on paper in §6).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
 none worth using. A server, a desktop app or a phone attaches a mesh radio over USB, local TCP or Bluetooth, and Chat
@@ -312,7 +314,9 @@ The desktop app (USB, TCP) and the Android app (USB host, Bluetooth, TCP) attach
 cannot be reached over IP.
 
 - **Linking** is §4.3's, done once while online: the app's radio becomes a registered address of its user, and the app
-  learns the server radio's key and the user's room tags.
+  learns the server radio's key and the user's room tags. The code goes from the app's own radio, as from a handheld,
+  so linking needs the server's radio in range once (decided 2026-12-02, CM9): linking a key named over IP would let
+  anyone claim another's radio, since a radio's key is in every advert it sends.
 - **Sending.** The outbox's `chat-send` (text only) goes over the radio as a direct message to the server's radio,
   with a short form of its `clientRef`. The server posts it as the user and answers with the event's sequence. When
   the IP path comes back the same operation is sent again as always and is dropped as a duplicate by its `clientRef`.
@@ -330,7 +334,10 @@ cannot be reached over IP.
   people it shares direct rooms with. With no IP and no acknowledgement from the server's radio, a message in a
   direct room goes to the other person's key; both apps keep it as "by mesh, not filed", and when IP returns each
   files it into the room with its original time through a service that dedupes by sender key, sender timestamp and
-  the text's hash, so it is filed once when both sides file it.
+  the text's hash, so it is filed once when both sides file it. A receiver's filing is the filer's report of the
+  other's message ("Bob reports Alice's mesh message"), never posted as the other, until the sender files their own
+  copy, which replaces it (CM9 review). Only people who turned on radio-to-radio messages have their radio keys given
+  to the apps of those they share direct rooms with.
 - **Polling in the background** (decided 2026-12-01). The desktop app asks its radio for waiting messages on a timer
   while it runs (a client setting, on by default). On Android only the optional foreground service polls; without it
   the radio is read while the app is in the foreground.
@@ -484,6 +491,11 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 | **CM10** | The Android app's radio: USB, then Bluetooth | The same from a phone, over each |
 | **CM11** | Meshtastic (§4.9): first the second look at a built-in alternative, then the helper or what replaced it | CM3's check against a radio running it, with no GPL crate in `cargo deny` |
 | **CM12** | The Reticulum and LXMF spike (§4.10) | A message each way with the Python reference; a go or no-go |
+
+**Built (first pass, Dec 2026), each with its radio check open:** CM0 on paper (§6, below); CM1 LAN-only operation;
+CM2 `moqui-mesh`; CM3 the server's adapter; CM4 policy and airtime; CM5 chat commands; CM6 admin commands over a mesh,
+with a mesh origin mark that refuses what a session must never widen; CM7 relays with origin marks; CM8 custody,
+health and positions; CM9 the desktop's radio; CM10 the Android app's radio over USB, Bluetooth and Wi-Fi.
 
 CM1 and CM5 need no radio and can start at once. CM2 to CM4 are the first usable Mesh. Each phase's commit runs its
 own tests; the full framework run is once at the end of a batch.

@@ -34,8 +34,11 @@ along with this software (see the LICENSE.md file). If not, see
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
         app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
         server on a local address when its public name cannot be reached (plans/Chat-Mesh.md §4.8), for a request signed in
-        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path. A
-        transition runs none of the pre-actions below. 401 without a user. -->
+        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path; and mesh
+        (MeshServices.get#ClientMesh, plans/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
+        has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
+        the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
+        the pre-actions below. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -76,6 +79,12 @@ along with this software (see the LICENSE.md file). If not, see
                 if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
                 // an app's own request to a server with the path off: said so, and the app drops its pins
                 else if (ec.user.loginKeyKind === 'device') features.lan = {}
+                // an app's own radio (plans/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
+                if (ec.user.loginKeyKind === 'device') {
+                    const mesh = ec.service.sync().name('org.moqui.chat.MeshServices.get#ClientMesh').disableAuthz().call()?.mesh
+                    if (ec.message.hasError()) { ec.logger.warn(`Client config mesh: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                    else if (mesh) features.mesh = mesh
+                }
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>
@@ -101,6 +110,59 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey}).disableAuthz().call()
                 if (ec.message.hasError()) ec.web.sendJsonError(400, ec.message.errorsString)
                 else ec.web.sendJsonResponse({revoked: true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- An app's own mesh radio (plans/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
+        radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
+        with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device
+        key's request alone, else 403); and the
+        messages two apps carried with no server, filed (file#DirectMessages, messagesJson a JSON array). The services
+        act for the current user alone. 401 without a user. -->
+    <transition name="meshLinkCode" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.MeshServices.create#LinkCode').disableAuthz().call() || {}
+                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason}) }
+                else ec.web.sendJsonResponse({linkCode: out.linkCode, codeExpireDate: out.codeExpireDate})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="meshCommandKey" method="post">
+        <parameter name="chatAddressId" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            // an app's own key only: the command key goes into the app's secret store, never to a page or a browser session
+            else if (ec.user.loginKeyKind !== 'device') { ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a command key')) }
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.MeshAdminServices.create#CommandKey')
+                    .parameters({chatAddressId: String(chatAddressId)}).disableAuthz().call() || {}
+                if (ec.message.hasError() || !out.commandKey) {
+                    const reason = ec.message.errorsString
+                    ec.message.clearErrors()
+                    ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason})
+                } else ec.web.sendJsonResponse({commandKey: out.commandKey})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="meshFile" method="post">
+        <parameter name="messagesJson" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                let messageList = null
+                try { messageList = JSON.parse(String(messagesJson)) } catch (err) { messageList = null }
+                if (!Array.isArray(messageList)) ec.web.sendJsonError(400, ec.l10n.localize('messagesJson is a JSON array'))
+                else {
+                    const out = ec.service.sync().name('org.moqui.chat.MeshServices.file#DirectMessages')
+                        .parameters({messageList}).disableAuthz().call() || {}
+                    if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason, resultList: []}) }
+                    else ec.web.sendJsonResponse({resultList: out.resultList || []})
+                }
             }
             ]]></script></actions>
         <default-response type="none"/>

@@ -1277,3 +1277,6 @@ fn the_mesh_says_what_it_carries() {
 
 #[path = "admin_tests.rs"]
 mod admin;
+
+#[path = "app_tests.rs"]
+mod app;

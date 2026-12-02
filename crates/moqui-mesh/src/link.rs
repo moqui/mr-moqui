@@ -12,11 +12,17 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Byte links to a radio (plans/Chat-Mesh.md §4.1 "Connections"): a [`Connector`] opens a [`Link`], a reader and a
+//! Links to a radio (plans/Chat-Mesh.md §4.1 "Connections", §4.7): a [`Connector`] opens a [`Link`], a reader and a
 //! writer with blocking I/O, again after each loss. Serial (feature `serial`, the `serialport` crate) and TCP
-//! (feature `tcp`) are here; Bluetooth is the Android shell's, which passes frames, not bytes.
+//! (feature `tcp`) are here, and [`host`]: a link whose device I/O is the host app's (the Android app's USB host and
+//! Bluetooth LE, in Kotlin), bytes on a stream or whole frames on Bluetooth.
 
 use std::io::{self, Read, Write};
+
+pub use crate::meshcore::Framing;
+
+pub mod host;
+pub use host::{HostConnector, HostFeed, HostPort};
 
 /// An open link: blocking halves, and a way to make a blocked read return so the link can be dropped.
 pub struct Link {
@@ -24,6 +30,9 @@ pub struct Link {
     pub writer: Box<dyn Write + Send>,
     /// Ends the link: a blocked read returns (end of stream or an error) soon after.
     pub closer: Box<dyn FnMut() + Send>,
+    /// How frames are delimited: [`Framing::Stream`] for serial and TCP, whose reads are bytes in any pieces;
+    /// [`Framing::Datagram`] for Bluetooth, where each read is one whole frame and each write must be one.
+    pub framing: Framing,
 }
 
 /// Opens a link to one radio; called again after the link is lost.
@@ -42,7 +51,7 @@ mod tcp {
     use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
     use std::time::Duration;
 
-    use super::{Connector, Link};
+    use super::{Connector, Framing, Link};
 
     /// A Wi-Fi companion's TCP port (5000 by default). The link has no authentication or encryption of its own, so
     /// the caller keeps it to local addresses (plan §4.2); this type does not judge the address.
@@ -90,6 +99,7 @@ mod tcp {
                             closer: Box::new(move || {
                                 let _ = closer.shutdown(Shutdown::Both);
                             }),
+                            framing: Framing::Stream,
                         });
                     }
                     Err(e) => last = e,
@@ -127,7 +137,7 @@ mod serial {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{Connector, Link};
+    use super::{Connector, Framing, Link};
 
     /// A USB companion's serial port (`/dev/ttyACM0`, `COM5`). The read timeout is short so a closed link's reader
     /// notices within it; the reader sees the timeouts as `TimedOut` and reads again.
@@ -177,6 +187,7 @@ mod serial {
                 reader: Box::new(SerialReader { port: reader, closed }),
                 writer: Box::new(port),
                 closer: Box::new(move || flag.store(true, Ordering::Relaxed)),
+                framing: Framing::Stream,
             })
         }
 

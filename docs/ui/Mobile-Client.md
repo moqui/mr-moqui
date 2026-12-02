@@ -123,6 +123,66 @@ network security config is not asked. DNS-SD needs multicast, which Android filt
 `WifiManager.MulticastLock`; the app takes none yet, so on the phone the remembered and announced addresses are what
 finds the server.
 
+## The mesh radio
+
+The phone's own mesh radio (plans/Chat-Mesh.md §4.7, CM10) is the desktop's
+([Desktop-Client, The mesh radio](Desktop-Client.md#the-mesh-radio)): moqui-client's `mesh` feature, with the account's
+`radio` setting, linking by a code sent from the radio, the outbox's mesh path (the app's line with the `clientRef`'s
+short form, the peer path of a direct room and its filing, the command MAC and its counter), the store's
+`mesh_message` and `mesh_state`, the status and the pages' `outbox.mesh()`, all unchanged. What the phone adds is two
+links whose device I/O is Kotlin's (`MeshRadio.kt`) while the codec and the session stay Rust's (`src/radio.rs`,
+moqui-mesh's host link), and a way to keep the radio in the background. The account menu's Mesh radio offers USB,
+Bluetooth and Wi-Fi.
+
+- **USB.** Android's USB host API with [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android)
+  (3.12.0, MIT, from JitPack, its files checked by SHA-256 in `gen/android/gradle/verification-metadata.xml`, which
+  verifies that one dependency and trusts the rest as before): CDC-ACM (nRF52 and ESP32-S3 companions), CP210x, CH340
+  and the rest of its prober, at 115200 baud with DTR and RTS set, as a desktop's serial port opens. The dialog lists
+  the USB serial devices plugged in (by vendor and product id, the setting's `path`); Save asks Android's question for
+  the device's permission. A radio plugged in again is a new device without it: the app asks again, once for that
+  plug and only while it is in front; otherwise (in the background, or after a No) the status says "USB permission
+  needed" (after a No, unplugging the radio and plugging it in again asks again). Plugging in one of the devices of `res/xml/mesh_usb_devices.xml` (known companions' chips, by vendor and
+  product id, never a whole vendor) offers the app, and "always" there gives the permission too. The bytes pass
+  through to Rust as they come (`Framing::Stream`), as on the desktop.
+- **Bluetooth LE.** The Nordic UART service of a MeshCore companion (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; the app
+  writes RX, `…0002`, with response, and the radio notifies on TX, `…0003`). Look for radios scans six seconds for the
+  service (and lists radios paired already, which do not advertise while another app holds them); the setting's `path`
+  is the radio's address. The radio must be bonded (paired with its PIN) before its link counts: one not bonded is
+  paired first, Android asking for the PIN (the one the radio shows, or its default 123456; the device query returns
+  it too, and the app never logs it) while the app is in front, and in the background refused with "pair it with its
+  PIN"; a bond removed in Android's settings is caught when the notifications are turned on. Opening it connects, asks
+  an MTU of 512 (a whole 176-byte frame needs 179), finds the service and turns TX's notifications on; each
+  notification is one frame and each write one frame (`Framing::Datagram`). A link whose MTU is under 179 is refused
+  with the MTU in the status, and after three such opens the radio is not tried again until it is saved again. A
+  radio's private key does not go over Bluetooth ("Keep its key" works over USB only). Over USB the app zeroes its
+  own copy of a written frame, but usb-serial-for-android copies a write longer than its first USB packet into a
+  buffer of its own, which is not zeroed: a key given to a radio over USB may stay in that buffer until it is reused.
+- **To check on a phone:** pairing starts from the address the radio was saved with (`getRemoteDevice`, then
+  `createBond`), not over the GATT link; after Bluetooth was turned off and on, a radio not scanned since may be
+  unknown to Android, which can then try classic pairing and fail. If it does, pairing moves onto the GATT link.
+- **Wi-Fi.** moqui-client's own TCP link, with the desktop's rule: a loopback or private address or a local name,
+  checked when saved and at each connect. The emulator reaches a fake radio on the computer through
+  `adb reverse tcp:5000 tcp:5000` as `127.0.0.1`.
+- **Permissions**, asked only when a radio is added: the USB device's (Android's question at Save), and Bluetooth's at
+  the first Look for radios, after the app's dialog that says why (`BLUETOOTH_SCAN` with `neverForLocation` and
+  `BLUETOOTH_CONNECT` on Android 12 and later; before it the precise location, which a scan needs there). Refused, the
+  dialog says so and nothing is saved.
+- **In front and in the background.** Without more, the radio is open only while the app is in front: it closes when
+  the activity stops (`Native.meshForeground`, `moqui_client::mesh::foreground`) and opens again when it starts, and it
+  is not polled; a message whose "waiting" push came while it was closed is fetched at the next push. "Keep the radio
+  connected while the app is in the background" (off by default, the setting's `background`) keeps it with
+  `MeshRadioService`, a foreground service of type `connectedDevice` with its notification ("Mesh radio connected"),
+  started from the app in front while such a radio is open; only then is the radio polled for waiting messages (plan
+  §4.7, decided 2026-12-01), every 30 seconds, as Android lets a process in Doze run. With it, Back takes the app to the
+  background instead of ending it; removing the app from the recent apps still ends the process and the radio.
+- **The JNI surface.** Rust calls `MeshRadio.open(context, conn, kind, address)` (returns once connected, or why not),
+  `write(conn, bytes)` (one frame on Bluetooth), `close(conn)`, `devices(context, kind)`, `prepare(context, kind,
+  address)` and `keepInBackground(context, on)`; Kotlin calls `Native.meshData(conn, bytes)`,
+  `Native.meshClosed(conn, reason)` and `Native.meshForeground(inFront)`. Each open has its own connection number, so a
+  late callback of a closed device goes nowhere.
+- **Not covered.** Classic Bluetooth serial (MeshCore's companions are LE); a radio's own settings; several radios at
+  once (one per account, as on the desktop).
+
 ## Offline map packages
 
 The phone keeps downloaded map regions as the desktop does ([Desktop-Client](Desktop-Client.md#offline-map-packages):
@@ -786,7 +846,16 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the
   contacts' question once; `ChatRules`: channels, tags, links, mute; `LocationRules`: live location's interval moving,
   still and approximate, its stop rules, its start only from the app in front, the provider and the notification's
-  words).
+  words; `MeshRules`: a Bluetooth notification one whole frame up to 176 bytes, a write within the MTU, USB bytes
+  passed through in order, Bluetooth's permissions on each Android, the one write in flight and its late answer
+  ignored, a radio taken only bonded and paired only in front, a USB permission asked once per plug and only in front,
+  a too-small MTU given up after three opens until saved again).
+- The mesh radio's links: `cargo test -p moqui-mesh` (`link::host`'s reader and writer; `tests/host_link.rs`, the
+  connection over a fake Bluetooth link and a fake USB link in front of a fake radio, a 160-byte message each way and a
+  device lost and opened again; a 176-byte frame whole on a Bluetooth session), `cargo test -p moqui-client --lib
+  mesh::host_tests` (a phone's radio on the app's own link: the kinds, the platform's refusal, the radio closed in the
+  background unless kept there and the service told) and `src/radio_tests.rs` here (a connection's data and loss
+  routed by its number).
 - `cargo test -p moqui-client --lib location`: `report_location`'s reporter (the newest point only, 429, a stale point,
   the device's clock, a 410, 404, another device or a sign-out stopping it).
 - Instrumented, on the emulator when asked: `CallTelecomTest` (a joined call in Telecom, held and resumed by the page,

@@ -12,6 +12,9 @@
 //   (a line to a followed room: as the user with its CeoInbound mapping, or through ingest#Event as the external actor),
 //   openFollowedRoom (run as the user: their room with the node, or a direct room with a person, followed),
 //   findAddresses (the keys a radio keeps as contacts).
+// - An mr-moqui app's radio (plans/Chat-Mesh.md §4.7, CM9): clientMesh (what the client config gives an app: the
+//   server's radios, the user's addresses, their follows' tags and the keys of the people of their direct rooms),
+//   fileDirect (messages two apps carried radio to radio with no server, filed once IP returns).
 // - Administration (ChatBridgeAdmin): findRadios, storeRadio (a TCP host is local unless chat/mesh@tcp-public-hosts),
 //   sendTest, addExternalMember (a heard radio's key into a room).
 //
@@ -196,7 +199,8 @@ function getMine() {
         addressName: row.addressName || "",
         fingerprint: row.fingerprint || "",
         linkedDate: millis(row.linkedDate),
-        lastHeardDate: millis(row.lastHeardDate)
+        lastHeardDate: millis(row.lastHeardDate),
+        allowPeer: row.allowPeer === "Y"
     }))
     const actorId = userId
     for (const address of addresses) {
@@ -528,6 +532,9 @@ function postLine(p) {
     const externalEventId = String(p.externalEventId || "")
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(externalEventId)) return {outcome: "rejected", reasonCode: "malformed"}
     const out = {chatRoomId: follow.chatRoomId, roomName, tagNum: Number(follow.tagNum)}
+    // an app's line (plans/Chat-Mesh.md §4.7) carries mesh.<ref>, so its later send over IP is a duplicate
+    const clientRef = blank(p.clientRef) ? null : String(p.clientRef)
+    if (clientRef && !/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) return {outcome: "rejected", reasonCode: "malformed"}
     if (sender.address) {
         // a registered address posts as its user (plans/Chat-Mesh.md §4.3), its CeoInbound mapping written first in the
         // message's transaction, so the bridge is the message's origin wherever it is read (a chat command's sender rule)
@@ -577,6 +584,7 @@ function postLine(p) {
                     .parameters({
                         chatRoomId: follow.chatRoomId,
                         senderUserId: sender.userId,
+                        clientRef,
                         body: "<p>" + escape(text).replace(/\r?\n/g, "<br>") + "</p>"
                     })
                     .disableAuthz()
@@ -584,6 +592,11 @@ function postLine(p) {
             if (ec.message.hasError()) {
                 ec.transaction.rollback(began, "A line from a mesh radio was refused", null)
                 return Object.assign(out, {outcome: "rejected", reasonCode: sent.reasonCode || "refused"})
+            }
+            if (sent.duplicate) {
+                // the app's message posted before (by the mesh with another timestamp, or over IP): not again
+                ec.transaction.rollback(began, "A line from a mesh radio was posted before", null)
+                return Object.assign(out, {outcome: "duplicate", eventSeq: sent.eventSeq ?? null})
             }
             external.set("eventSeq", sent.eventSeq)
             external.update()
@@ -1127,7 +1140,374 @@ function addExternalMember(p) {
     return storeFollow({chatBridgeId: bridge.chatBridgeId, externalKey: key, chatRoomId: room.chatRoomId})
 }
 
+// ---------- an app's radio (plans/Chat-Mesh.md §4.7, CM9) ----------
+
+/** The most direct rooms whose peers' keys the client config gives. */
+const PEER_ROOMS = 200
+/** The most messages of one filing, the longest text, how far ahead and back a sender's timestamp may be. */
+const FILE_MAX = 50
+/** A filed message is what a radio carried: the mesh's direct text limit, in UTF-8 bytes. */
+const FILE_TEXT_MAX = 160
+/** The most reports a user files in one room in a day (another member's messages they say they received). */
+const REPORTS_A_DAY = 50
+const FILE_AHEAD_SECONDS = 10 * 60
+const FILE_BACK_SECONDS = 30 * 24 * 3600
+const DIRECT_MAX = 160
+const REF_LENGTH = 10
+const FILED = "moqui.chat.MeshDirectFiled"
+
+const htmlOf = text =>
+    "<p>" +
+    String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r?\n/g, "<br>") +
+    "</p>"
+
+/** The user's active mesh addresses. */
+function addressesOfUser(userId) {
+    return Array.from(
+        find(ADDRESS).condition({userId, networkEnumId: NETWORK}).condition("thruDate", null).orderBy("linkedDate").list()
+    )
+}
+
+/** What the client config gives an app of the current user (a device key's request): null when the server has no mesh
+ *  radio and the user no address. */
+function clientMesh() {
+    const userId = ec.user.userId
+    if (!userId) return {mesh: null}
+    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "CbtMeshCore").list()).filter(
+        row => row.statusId !== "CbsDisabled"
+    )
+    const radios = bridges.length
+        ? Array.from(
+              find(RADIO)
+                  .condition(
+                      "chatBridgeId",
+                      "in",
+                      bridges.map(row => row.chatBridgeId)
+                  )
+                  .list()
+          )
+        : []
+    const addresses = addressesOfUser(userId)
+    if (!radios.length && !addresses.length) return {mesh: null}
+    const follows = []
+    for (const address of addresses) {
+        for (const row of Array.from(
+            find(FOLLOW).condition("chatAddressId", address.chatAddressId).condition("thruDate", null).orderBy("tagNum").list()
+        )) {
+            const view = followView(row, userId)
+            follows.push({key: address.externalKey, tag: view.tagNum, chatRoomId: view.chatRoomId, roomName: view.roomName})
+        }
+    }
+    // the people of the user's direct rooms with a radio of their own: an app with no server writes to them radio to radio
+    const peers = []
+    const memberRooms = Array.from(find(MEMBER).condition("userId", userId).condition("leftDate", null).list()).map(
+        row => row.chatRoomId
+    )
+    const directs = memberRooms.length
+        ? Array.from(
+              find(ROOM)
+                  .condition("chatRoomId", "in", memberRooms)
+                  .condition("roomTypeEnumId", "CrtDirect")
+                  .condition("archivedDate", null)
+                  .orderBy("chatRoomId")
+                  .limit(PEER_ROOMS)
+                  .list()
+          )
+        : []
+    for (const room of directs) {
+        const others = Array.from(find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list()).filter(
+            row => row.userId !== userId
+        )
+        if (others.length !== 1 || !others[0].userId) continue
+        // only radios whose owner lets the people of their direct rooms write to them radio to radio (allowPeer)
+        const keys = addressesOfUser(others[0].userId)
+            .filter(row => row.allowPeer === "Y")
+            .map(row => row.externalKey)
+        if (!keys.length) continue
+        peers.push({
+            chatRoomId: room.chatRoomId,
+            userId: others[0].userId,
+            name: accountName(others[0].userId),
+            encrypted: room.encrypted === "Y",
+            keys
+        })
+    }
+    return {
+        mesh: {
+            radios: radios
+                .filter(row => keyOf(row.publicKey))
+                .map(row => ({
+                    key: keyOf(row.publicKey),
+                    name: row.radioName || bridges.find(b => b.chatBridgeId === row.chatBridgeId)?.name || ""
+                })),
+            addresses: addresses.map(row => ({
+                chatAddressId: row.chatAddressId,
+                key: row.externalKey,
+                name: row.addressName || row.fingerprint || "",
+                hasCommandKey: !blank(row.commandKey)
+            })),
+            follows,
+            peers,
+            directMax: DIRECT_MAX,
+            refLength: REF_LENGTH
+        }
+    }
+}
+
+/** A filing's room: its two members, or why a message of it is refused. */
+function fileRoomOf(chatRoomId, userId) {
+    const room = blank(chatRoomId) ? null : one(ROOM, {chatRoomId: String(chatRoomId)})
+    if (!room || room.roomTypeEnumId !== "CrtDirect" || room.archivedDate) return {reasonCode: "notFound"}
+    const members = Array.from(find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list())
+        .map(row => row.userId)
+        .filter(id => id)
+    if (!members.includes(userId)) return {reasonCode: "notFound"}
+    if (members.length !== 2) return {reasonCode: "notDirect"}
+    if (room.encrypted === "Y") return {reasonCode: "encryptedRoom"}
+    const timer = ec.resource
+        .script("component://framework/service/org/moqui/chat/ChatExpiry.js")
+        .execute("checkBridge", {chatRoomId: room.chatRoomId}).reasonCode
+    if (timer) {
+        ec.message.clearErrors()
+        return {reasonCode: timer}
+    }
+    return {room, members}
+}
+
+/** The UTF-8 bytes of a text. */
+const utf8Length = text => encodeURIComponent(String(text)).replace(/%[0-9A-F]{2}/gi, "x").length
+
+/** The short form of a clientRef: the first 10 hex digits of its SHA-256 (what an app's line carries). */
+const shortRefOf = clientRef => String(ec.resource.digestText(String(clientRef), "sha256")).slice(0, REF_LENGTH)
+
+/** The current user's address may be written to radio to radio by the people of their direct rooms (allowPeer). */
+function storeAddressPeer(p) {
+    const address = one(ADDRESS, {chatAddressId: p.chatAddressId})
+    if (!address || address.thruDate || address.userId !== ec.user.userId) return refuse("notFound", "No such address")
+    const allow = p.allowPeer === true || String(p.allowPeer) === "true" || String(p.allowPeer) === "Y"
+    address.set("allowPeer", allow ? "Y" : "N")
+    address.update()
+    return {allowPeer: allow}
+}
+
+/** One message of a filing, in a transaction of its own (the room's checks lock it). */
+function fileOne(item, userId, nowSeconds) {
+    const began = ec.transaction.begin(null)
+    let filedOf = () => null
+    try {
+        const out = fileChecked(item, userId, nowSeconds, finder => (filedOf = finder))
+        const withdraw = out.withdraw
+        delete out.withdraw
+        if (out.rollback) {
+            delete out.rollback
+            ec.transaction.rollback(began, "A mesh message was not filed", null)
+        } else {
+            ec.transaction.commit(began)
+            // the report the sender's filing confirmed: withdrawn once the filing is kept, on its own, so a refusal there
+            // (a bridge that takes no deletes, the report gone) never takes the sender's message with it
+            if (withdraw) withdrawReport(withdraw)
+        }
+        return out
+    } catch (err) {
+        ec.transaction.rollback(began, "A mesh message was not filed", err)
+        ec.message.clearErrors()
+        // filed by the other app at once: its unique key stopped this one
+        const raced = filedOf()
+        ec.logger.info(`A mesh message filed in ${item.chatRoomId} stopped: ${err && err.message ? err.message : err}`)
+        if (raced) return {outcome: "duplicate", eventSeq: raced.eventSeq ?? null, verified: raced.verified === "Y"}
+        ec.logger.warn(`A mesh message filed in ${item.chatRoomId} failed: ${err && err.message ? err.message : err}`)
+        return {outcome: "rejected", reasonCode: "failed"}
+    }
+}
+
+/** A report its sender's own filing confirmed, redacted as its filer's and marked as redacted by the sender, in a
+ *  transaction of its own; a failure is logged and the filing stands. */
+function withdrawReport(withdraw) {
+    try {
+        ec.transaction.runRequireNew(30, "A confirmed mesh report was not withdrawn", () => {
+            ec.service
+                .sync()
+                .name("org.moqui.chat.ChatServices.redact#Message")
+                .parameters({
+                    chatRoomId: withdraw.chatRoomId,
+                    eventSeq: Number(withdraw.eventSeq),
+                    senderUserId: withdraw.filedBy,
+                    reason: L("Confirmed by its sender")
+                })
+                .disableAuthz()
+                .call()
+            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
+            find("moqui.chat.ChatEvent")
+                .condition({chatRoomId: withdraw.chatRoomId, eventSeq: Number(withdraw.eventSeq)})
+                .updateAll({redactedByUserId: withdraw.confirmedBy})
+        })
+    } catch (err) {
+        ec.message.clearErrors()
+        ec.logger.warn(
+            `A mesh report ${withdraw.eventSeq} in ${withdraw.chatRoomId} was not withdrawn: ${err && err.message ? err.message : err}`
+        )
+    }
+}
+
+/** A filed text as one line: its white space collapsed (a radio carries a line). */
+const oneLine = text =>
+    String(text ?? "")
+        .split(/\s+/)
+        .filter(word => word)
+        .join(" ")
+
+/** fileOne's checks and its filing, in its transaction; `found` is given how to find the message filed before.
+ *
+ *  Forgery (plans/Chat-Mesh.md §4.7): the radios authenticate a message to the radio that received it, never to the
+ *  server, so a receiver's word that the other member sent something proves nothing. The sender's own filing is their
+ *  message, posted as them and verified. A receiver's filing is a report, posted as the receiver (never as the other
+ *  member), its text saying whose message it reports, with content.mesh.reportedFrom; when the sender files the same
+ *  message their message is posted and the report redacted. */
+function fileChecked(item, userId, nowSeconds, found) {
+    const where = fileRoomOf(item.chatRoomId, userId)
+    if (where.reasonCode) return {outcome: "rejected", reasonCode: where.reasonCode}
+    const key = keyOf(item.senderKey)
+    const address = key ? addressOf(key) : null
+    // only a key of one of the room's two members: never a third person's
+    if (!address || !where.members.includes(address.userId)) return {outcome: "rejected", reasonCode: "notMemberKey"}
+    const stamp = Number(item.senderStamp)
+    if (!Number.isInteger(stamp) || stamp > nowSeconds + FILE_AHEAD_SECONDS) return {outcome: "rejected", reasonCode: "badTime"}
+    if (stamp < nowSeconds - FILE_BACK_SECONDS) return {outcome: "rejected", reasonCode: "tooOld"}
+    const text = oneLine(item.text)
+    if (!text || utf8Length(text) > FILE_TEXT_MAX) return {outcome: "rejected", reasonCode: "badText"}
+    const textHash = String(ec.resource.digestText(text, "sha256"))
+    const own = address.userId === userId
+    const clientRef =
+        own && !blank(item.clientRef) && /^[A-Za-z0-9_.:-]{1,64}$/.test(String(item.clientRef)) ? String(item.clientRef) : null
+    // the sender's own filing names its message by its clientRef alone; a report by the reference it read
+    const given = /^[0-9a-f]{10}$/.test(String(item.reference || "")) ? String(item.reference) : null
+    const reference = own ? (clientRef ? shortRefOf(clientRef) : null) : given
+    const chatRoomId = where.room.chatRoomId
+    // one filing of a room at a time: the day's count of reports and the look for one filed before hold against
+    // another filing at once
+    find(ROOM).condition("chatRoomId", chatRoomId).forUpdate(true).one()
+    // filed before: by the sender's key, timestamp and text, or by the sender's key and the reference
+    const filedOf = () =>
+        Array.from(find(FILED).condition({chatRoomId, senderKey: key, senderStamp: stamp, textHash}).useCache(false).list())[0] ||
+        (reference
+            ? Array.from(find(FILED).condition({chatRoomId, senderKey: key, reference}).useCache(false).list())[0]
+            : null) ||
+        null
+    found(filedOf)
+    // filed before only when its text is this one's: a reference with another text is another message (a confirmation
+    // never withdraws a report of something else)
+    const known = [filedOf()].filter(row => row && row.textHash === textHash)[0] || null
+    const sentDate = stamp * 1000
+    const post = (senderUserId, body, meshOrigin, ref) => {
+        const sent =
+            ec.service
+                .sync()
+                .name("org.moqui.chat.ChatServices.send#Message")
+                .parameters({chatRoomId, senderUserId, clientRef: ref, body: htmlOf(body), meshOrigin})
+                .disableAuthz()
+                .call() || {}
+        if (ec.message.hasError()) {
+            ec.logger.warn(`A mesh message filed in ${chatRoomId} was refused: ${ec.message.errorsString}`)
+            ec.message.clearErrors()
+            return {reasonCode: sent.reasonCode || "refused"}
+        }
+        return sent
+    }
+    if (known) {
+        // the sender files what the other reported: their message posted, the report redacted
+        if (own && known.verified !== "Y") {
+            const sent = post(address.userId, text, {senderKey: key, sentDate, verified: true}, clientRef)
+            if (sent.reasonCode) return {outcome: "rejected", reasonCode: sent.reasonCode, rollback: true}
+            known.setFields(
+                {
+                    eventSeq: sent.eventSeq,
+                    verified: "Y",
+                    confirmedDate: ec.user.nowTimestamp,
+                    reference: known.reference || reference
+                },
+                false,
+                null,
+                null
+            )
+            known.update()
+            const withdraw =
+                known.reportEventSeq != null
+                    ? {chatRoomId, eventSeq: known.reportEventSeq, filedBy: known.filedByUserId, confirmedBy: address.userId}
+                    : null
+            return {outcome: "confirmed", eventSeq: sent.eventSeq ?? null, verified: true, withdraw}
+        }
+        const seq = known.verified === "Y" ? known.eventSeq : known.reportEventSeq
+        return {outcome: "duplicate", eventSeq: seq ?? null, verified: known.verified === "Y"}
+    }
+    let eventSeq = null
+    let reportEventSeq = null
+    let duplicate = false
+    if (own) {
+        const sent = post(address.userId, text, {senderKey: key, sentDate, verified: true}, clientRef)
+        if (sent.reasonCode) return {outcome: "rejected", reasonCode: sent.reasonCode, rollback: true}
+        eventSeq = sent.eventSeq
+        // the sender's message the server's radio posted before (by its clientRef): kept as it was
+        duplicate = !!sent.duplicate
+    } else {
+        const since = new Date(nowMs() - 24 * 3600 * 1000)
+        const reports = find(FILED)
+            .condition({chatRoomId, filedByUserId: userId})
+            .condition("reportEventSeq", "is-not-null", null)
+            .condition("filedDate", "greater-equals", since)
+            .useCache(false)
+            .count()
+        if (reports >= REPORTS_A_DAY) return {outcome: "rejected", reasonCode: "tooMany"}
+        const otherName = accountName(address.userId)
+        const body = L("Reports {name}'s mesh message:").replace("{name}", otherName) + " \u201c" + text + "\u201d"
+        const sent = post(
+            userId,
+            body,
+            {reportedFrom: address.userId, reportedFromName: otherName, senderKey: key, sentDate, verified: false},
+            null
+        )
+        if (sent.reasonCode) return {outcome: "rejected", reasonCode: sent.reasonCode, rollback: true}
+        reportEventSeq = sent.eventSeq
+    }
+    const row = ec.entity.makeValue(FILED)
+    row.setSequencedIdPrimary()
+    row.setFields(
+        {
+            chatRoomId,
+            senderKey: key,
+            senderStamp: stamp,
+            textHash,
+            reference,
+            eventSeq,
+            reportEventSeq,
+            senderUserId: address.userId,
+            filedByUserId: userId,
+            verified: own ? "Y" : "N",
+            filedDate: ec.user.nowTimestamp
+        },
+        true,
+        null,
+        null
+    )
+    row.create()
+    return {outcome: duplicate ? "duplicate" : "filed", eventSeq: own ? eventSeq : reportEventSeq, verified: own}
+}
+
+/** Messages two apps carried radio to radio with no server, filed by the current user's app once IP returns: each on
+ *  its own (one refused or failing leaves the rest), filed once by its sender key, timestamp and text. */
+function fileDirect(p) {
+    const userId = ec.user.userId
+    if (!userId) return refuse("notSignedIn", "Sign in first")
+    const list = Array.from(p.messageList || [])
+    if (list.length > FILE_MAX) return refuse("tooMany", "At most 50 messages at once")
+    const nowSeconds = Math.floor(nowMs() / 1000)
+    const resultList = list.map((item, index) =>
+        Object.assign({index, reasonCode: null, eventSeq: null, verified: false}, fileOne(item || {}, userId, nowSeconds))
+    )
+    return {resultList}
+}
+
 const operations = {
+    storeAddressPeer,
     getMine,
     createCode,
     unlinkMine,
@@ -1144,7 +1524,9 @@ const operations = {
     findRadios,
     storeRadio,
     sendTest,
-    addExternalMember
+    addExternalMember,
+    clientMesh,
+    fileDirect
 }
 
 function execute(op, parameters) {

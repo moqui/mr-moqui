@@ -3,7 +3,7 @@
 A mesh radio attached to the server carries chat where there is no other network, or none worth using: rooms mapped
 to the mesh's channels, and people's own radios, which post as them and get the rooms they follow. It is a chat bridge
 like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3;
-§4.4, CM4; §4.11, §4.12, CM8).
+§4.4, CM4; §4.11, §4.12, CM8; §4.7, CM9).
 The first network is MeshCore. **Not yet checked with a radio**: it is built against MeshCore's companion protocol and
 a fake radio (moqui-mesh's `fake`); the plan's CM3 exit check, the stock MeshCore app with the server's internet off,
 is open.
@@ -11,7 +11,7 @@ is open.
 Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a person's radio](#a-persons-radio) ·
 [the line](#the-line) · [what goes out](#what-goes-out) · [delivery](#delivery) · [airtime](#airtime) ·
 [strangers](#strangers) · [custody](#custody) · [health](#health) · [positions](#positions) ·
-[code and tests](#code-and-tests)
+[an app's radio](#an-apps-radio) · [code and tests](#code-and-tests)
 
 ## Radios
 
@@ -329,6 +329,66 @@ otherwise means a new address to all of them.
   radio by the node holding it within a minute and sent with the radio's own adverts: it is public, to every radio that
   hears it.
 
+## An app's radio
+
+The desktop and Android apps attach a radio of their own and use it when the server cannot be reached over IP (plan
+§4.7, CM9 and CM10; the app's side is [Desktop-Client, The mesh radio](../ui/Desktop-Client.md#the-mesh-radio), and on the
+phone, over USB and Bluetooth too, [Mobile-Client, The mesh radio](../ui/Mobile-Client.md#the-mesh-radio)). The app's radio is a registered
+address linked as any other (a code from `/qapps/meshLinkCode`, sent from the radio), and the server answers the app
+in forms a person does not type.
+
+- **The app's line.** `<room>~<ref> text`: `<room>` a follow's tag (up to 3 digits) or `#<chatRoomId>`, which is
+  followed first (`store#Follow`: a room the user is in, not end-to-end encrypted, with no disappearing timer, at most
+  20); `<ref>` the first 10 lower-case hex digits of SHA-256 of the app's `clientRef` (its outbox operation's). Only a
+  registered address's; from a key linked to no one it is refused. The message is posted as the user through
+  `post#Line` with the `clientRef` `mesh.<ref>`.
+- **The answer.** `~<ref> <eventSeq> <tag>` when it was posted, or posted before (the app's retry with another sender
+  timestamp is a duplicate by its `clientRef`); `~<ref> no <reasonCode>` otherwise (`noTag`, `notFound`,
+  `encryptedRoom`, `timerOn`, `tooMany`, `notMember`, `accountClosed`, `empty`, `refused`). It is an answer, within
+  the answers' limit ([Airtime](#airtime)).
+- **Sent again over IP.** `ChatServices.send#Message` with a `clientRef` X that the sender has not used in the room
+  looks for their message there with `mesh.` and the first 10 hex digits of SHA-256 of X: found, it answers that
+  message as a duplicate and gives it X, so the app's pending copy matches. The app's operation stays in its outbox
+  until then and is sent as always. The other way too: a line whose message the app sent over IP first (its answer
+  cut off) is answered with that message, found among the sender's 200 latest messages of the room by the short form
+  of its `clientRef`.
+- **Commands.** A line to tag 0 (the room with the node) is a command and passes the replay checks before it is posted,
+  as `!<command>` does; an app that holds a command key ends it with ` ~<counter>.<mac>`, the MAC over the line
+  before the suffix (`0~<ref> status`): [Chat-Commands](../tools/Chat-Commands.md#admin-over-a-mesh), "The app's command MAC".
+- **What the app learns.** The client config (`/qapps/clientConfig`) gives a device key's request
+  `server.features.mesh` (`MeshServices.get#ClientMesh`), where the server has a radio or the user an address: the
+  server's radios (`radios`: key and name), the user's addresses (`addresses`: `chatAddressId`, key, name,
+  `hasCommandKey`), their follows (`follows`: the address's key, `tag`, `chatRoomId`, `roomName`, so a follow line's
+  tag names its room), the people of the user's direct rooms whose registered keys allow radio to radio (`allowPeer`) (`peers`: `chatRoomId`,
+  `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms), `directMax` (160) and `refLength` (10). A
+  command key is `/qapps/meshCommandKey` (`create#CommandKey`, with a strong sign-in in the last hour, else
+  `reasonCode` `reauthRequired`).
+- **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
+  to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
+  radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on
+  radio to radio (`ChatAddress.allowPeer`, Settings › Chat › Mesh, `store#AddressPeer`; off by default). Once IP returns
+  each files it (`/qapps/meshFile`, `MeshServices.file#DirectMessages`: the room, the sender's key, the sender radio's
+  timestamp, the text, the reference and the sender's own `clientRef`), and it is filed once by the room, the key, the
+  timestamp and SHA-256 of the text, or by the room, the key and the reference (`moqui.chat.MeshDirectFiled`). The
+  filer is a member of the room, a direct room of two, not archived, not encrypted and with no timer; the key is a
+  registered address of one of the two (a third person's is `notMemberKey`); the timestamp at most 10 minutes ahead and
+  30 days back; the text at most 160 bytes, what a radio carries; at most 50 at once, each on its own.
+- **Forgery.** The radios authenticate a message to the radio that received it, not to the server: an app could claim
+  the other person sent anything. So only the sender's own filing is their message, posted as them with `content.mesh`
+  (`get#Timeline` `mesh`: `senderKey`, `sentDate` by the sender radio's clock, `verified` true). The receiver's filing
+  is a report, posted as the receiver and never as the other member: its text "Reports Ann's mesh message: “…”", the
+  reported text on one line and quoted (so a
+  snippet, a push, a reply's quote, a forward and the terminal's timeline all say who reports whom, and a forward never
+  names the other member as its sender), `content.mesh` `reportedFrom`, `reportedFromName`, `verified` false; at most
+  50 a day from one user in one room (`tooMany`). When the sender's app files the same message (the same text: by its
+  key, timestamp and text, or by its key and the reference, which the sender's filing takes from its own `clientRef`
+  only), theirs is posted and, once that is kept, the report is redacted on its own ("Confirmed by its sender", marked
+  as redacted by the sender, `confirmed`); a redaction that is refused is logged and leaves the sender's message filed.
+  A sender's filing whose text is not the report's is a message of its own, and the report stays. A report of what the
+  sender filed is a duplicate. The room's row is locked for each filing, so the day's count and the look for a message
+  filed before hold against filings at once. Only the two members of a direct room can file in it, and only under their
+  two keys.
+
 ## Code and tests
 
 - moqui-channels `src/mesh` (feature `mesh`, on in moqui-host's `channels`): `mod.rs` (the adapter, capabilities, the
@@ -352,6 +412,16 @@ otherwise means a new address to all of them.
   the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`, `@admin-session-minutes` and `@confirm-seconds`.
   Screens: basic-comms `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and
   `BasicComms/Chat.qvue` (a room's bridges).
+- An app's radio (CM9): `line.rs` (`Line::AppPost`), `inbound.rs` (`app_post`), `Mesh.js` (`clientMesh`,
+  `fileDirect`; `postLine`'s `clientRef`), `ChatServices.send#Message` (the `mesh.` duplicate, `meshOrigin`),
+  `ChatEntities.xml` (`MeshDirectFiled`, `ChatAddress.allowPeer`), `store#AddressPeer` (Settings › Chat › Mesh),
+  `redact#Message`'s `senderUserId`, webroot `qapps.xml` (`clientConfig`'s `mesh`, `meshLinkCode`, `meshCommandKey` to
+  a device key alone, `meshFile`). Tests: `mesh::tests::app` (the app's line and its acknowledgement, the send over IP
+  a duplicate that takes the full `clientRef`, a line for a message sent over IP first answered with it, a room by its
+  id, an encrypted room, a key linked to no one, the parse; filing: a non-member, a third person's key, a time ahead and
+  more than 160 bytes refused, a report posted as its reporter until its sender files the message and it is redacted,
+  the two orders filed once, one reference filed once, the daily cap of reports; a peer's radio given only when its
+  owner allows it) and `mesh::tests::admin` (an app's command line in its own form with its MAC).
 - Tests: `cargo test -p moqui-channels mesh` (fake radios on loopback: linking with a code, a line to a room, a room's
   message to a follower and quiet, a lost acknowledgement and no radio, a shared prefix refused, a stranger, a command
   to the node and the bridge verified only on a trusted link, `to` only to a person the sender could find, an unlinked

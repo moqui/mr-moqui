@@ -75,6 +75,16 @@
     public static void pageServer(java.lang.String);
     public static void fullscreenOrientation(java.lang.String);
 }
+# ... and the mesh radio's USB and Bluetooth links (src/android.rs mesh_open, mesh_write, mesh_close, mesh_devices,
+# mesh_prepare, mesh_keep_in_background; plans/Chat-Mesh.md §4.7, CM10)
+-keep class org.moqui.mobile.MeshRadio {
+    public static java.lang.String open(android.content.Context, long, java.lang.String, java.lang.String);
+    public static java.lang.String write(long, byte[]);
+    public static void close(long);
+    public static java.lang.String devices(android.content.Context, java.lang.String);
+    public static java.lang.String prepare(android.content.Context, java.lang.String, java.lang.String);
+    public static void keepInBackground(android.content.Context, boolean);
+}
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }
 # The sign-in to a known web site, called only through JNI (src/android.rs site_sign_in, SiteSignIn.kt).

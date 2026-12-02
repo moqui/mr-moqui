@@ -531,15 +531,16 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-host/src/acme/challenge.rs", 1),
         ("crates/moqui-host/src/acme/check.rs", 1),
         ("crates/moqui-host/src/acme/mod.rs", 1),
-        ("crates/moqui-host/src/tls_pin.rs", 1),
+        ("crates/moqui-lib/src/tls_pin.rs", 1),
         // an OpenID subject; a value checked after its MAC verified (MCP state); the mail client's own cached tokens
         ("crates/moqui-host/src/sso.rs", 1),
         ("crates/moqui-llm/src/mcp/state.rs", 1),
         ("crates/moqui-mail/src/implementation.rs", 1),
         ("crates/moqui-mail/src/oauth.rs", 2),
         ("crates/moqui-mail/src/sync.rs", 2),
-        // test fakes of a registry and of mail and OAuth servers
+        // test fakes of a registry, of mail and OAuth servers and of a mesh radio
         ("crates/moqui-lib/src/docker/fake.rs", 2),
+        ("crates/moqui-mesh/src/fake/radio.rs", 1),
         ("crates/moqui-mail/src/fake_servers.rs", 4),
     ]
     .into_iter()

@@ -192,6 +192,7 @@ class MainActivity : TauriActivity() {
     if (requestCode == ASK_CALLS) askForFullScreenOnce()
     if (requestCode == PhoneBook.ASK_CONTACTS) PhoneBook.answered(this)
     if (requestCode == LocationShare.ASK_LOCATION) LocationShare.answered()
+    if (requestCode == MeshRadio.ASK_BLUETOOTH) MeshRadio.answered()
   }
 
   private companion object {
@@ -222,8 +223,19 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  override fun onStart() {
+    super.onStart()
+    // the account's mesh radio opens again with the app in front (one not kept in the background closed at onStop);
+    // only now may an open ask for a USB permission or a Bluetooth pairing
+    MeshRadio.inFront = true
+    Native.meshForegroundSafe(true)
+  }
+
   override fun onStop() {
     super.onStop()
+    // a mesh radio not kept in the background closes (plans/Chat-Mesh.md §4.7: read only while the app is in front)
+    MeshRadio.inFront = false
+    Native.meshForegroundSafe(false)
     // the vault locks with the app's screen; a key the phone remembers opens again with the lock or biometrics
     Native.lockVault()
     // the outbox sent in the background (WorkManager)
@@ -283,8 +295,9 @@ class MainActivity : TauriActivity() {
 
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {
-    // in a call the app goes to the background rather than end (its activity's end ends the process, and the call)
-    if (CallManager.inCall()) {
+    // in a call, or with a mesh radio kept in the background, the app goes to the background rather than end (its
+    // activity's end ends the process, and the call or the radio with it)
+    if (CallManager.inCall() || MeshRadio.kept) {
       moveTaskToBack(true)
       return
     }

@@ -17,7 +17,9 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   call, a str0m leg the page signals for (`screen.rs` and the Kotlin `ScreenShare`, `ScreenRules`;
   [Mobile-Client](../../docs/ui/Mobile-Client.md#sharing-the-screen-in-a-call)), and a live location share sent from
   the phone, also in the background, by a foreground service of type location (`location.rs` and the Kotlin
-  `LocationShare`, `LocationRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#live-location)).
+  `LocationShare`, `LocationRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#live-location)), and the account's
+  own mesh radio over USB (usb-serial-for-android) and Bluetooth LE, its device I/O in Kotlin and its codec in Rust
+  (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into

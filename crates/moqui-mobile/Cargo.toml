@@ -17,8 +17,11 @@ path = "src/lib.rs"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
-# The client of a remote server, as the desktop app's client mode, and the Tauri glue the desktop app shares.
-moqui-client = { path = "../moqui-client" }
+# The client of a remote server, as the desktop app's client mode, and the Tauri glue the desktop app shares. mesh: the
+# account's own mesh radio (plans/Chat-Mesh.md §4.7, CM10), without the desktop's serial link (mesh-serial): a phone's
+# USB and Bluetooth radios are the shell's own links (src/radio.rs, moqui-mesh's host link).
+moqui-client = { path = "../moqui-client", features = ["mesh"] }
+moqui-mesh = { path = "../moqui-mesh", default-features = false }
 moqui-client-tauri = { path = "../moqui-client-tauri" }
 # http: PublicOnly, the resolver of the web request and the media relay (src/web.rs)
 moqui-lib = { path = "../moqui-lib", features = ["http"] }

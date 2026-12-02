@@ -403,7 +403,7 @@
         // ---- the store of the page ----
 
         state: reactive({ me: null, presence: {}, unread: {}, levels: {}, roomNames: {}, typing: {}, reads: {}, openRooms: {}, statusDialog: false, outbox: [], sending: {},
-            online: true, connected: null, changes: [], hostKinds: [] }),
+            online: true, connected: null, changes: [], hostKinds: [], meshIn: [], mesh: null }),
         listeners: {},
         vm: null,
         started: false,
@@ -530,8 +530,34 @@
                 const listed = new Set(changes.map((change) => change.clientRef));
                 chat.state.changes = changes.concat(Object.values(chat.addingChanges).filter((change) => !listed.has(change.clientRef)));
                 chat.emit("outbox", {});
-            }, (err) => console.info("chat outbox not read from the app", err));
+            }, (err) => console.info("chat outbox not read from the app", err)).then(() => chat.refreshMesh(host));
         },
+        // What came by the account's mesh radio (plans/Chat-Mesh.md §4.7: the host's outbox.mesh()), shown with the rooms'
+        // messages until their events come, and the mesh's state for the composer's limit; none on the web or a host
+        // without a radio.
+        refreshMesh(host) {
+            if (!host || typeof host.mesh !== "function") return Promise.resolve();
+            return Promise.resolve(host.mesh()).then((answer) => {
+                chat.state.meshIn = answer && Array.isArray(answer.messages) ? answer.messages : [];
+                chat.state.mesh = answer && answer.mesh && answer.mesh.available ? answer.mesh : null;
+                chat.emit("outbox", {});
+            }, (err) => console.info("chat: what came by mesh was not read from the app", err));
+        },
+        // the messages of a room that came by mesh, oldest first: {id, senderName, text, source (server, or peer: from the
+        // other person's radio, not yet filed), heardMs}
+        meshIn(roomId) { return (chat.state.meshIn || []).filter((one) => one.chatRoomId === roomId); },
+        // The mesh's limit of a message's text in a room, in bytes, while the mesh is the path (offline, the radio
+        // connected and linked): the line's 160 less its room (a tag, else #id) and the reference; null otherwise.
+        meshLimit(roomId) {
+            const mesh = chat.state.mesh;
+            if (!mesh || !mesh.connected || !mesh.linked || !(moqui.connection && moqui.connection.offline)) return null;
+            const tag = mesh.follows && mesh.follows[roomId] != null ? String(mesh.follows[roomId]) : "#" + roomId;
+            // the node's room (tag 0) takes commands, which may end with the command MAC: " ~<counter>.<mac>", 24 at most
+            const mac = tag === "0" ? 24 : 0;
+            return Math.max(0, (Number(mesh.directMax) || 160) - (tag.length + 12) - mac);
+        },
+        // the UTF-8 bytes of a text as the mesh counts them (its line breaks as spaces)
+        meshBytes(text) { return new TextEncoder().encode(String(text || "").split(/\s+/).filter((word) => word).join(" ")).length; },
         // A message's change waiting in the host's outbox (chat-edit, chat-redact, chat-react, poll-vote) as the screens show
         // it under its message: {clientRef, kind, chatRoomId, eventSeq, status, error, rejected, createdDate}.
         // Also a vote's optionIds (numbers), and a reaction's key: the payload's, or for an encrypted one (its key only as

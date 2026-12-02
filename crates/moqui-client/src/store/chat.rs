@@ -363,6 +363,10 @@ impl Store {
                 (None, None) => low.max(request.after.unwrap_or(0)),
             };
             store.add_range(chat_room_id, request.thread.unwrap_or(0), low, high, !has_more_after)?;
+            // the room's latest events read from the server: what its radio sent before is among them (§4.7)
+            if !has_more_after && request.thread.is_none() {
+                store.mesh_replaced(chat_room_id, super::now_ms())?;
+            }
             Ok(kept)
         })
     }
@@ -696,6 +700,8 @@ impl Store {
             "UPDATE chat_room SET last_seq = MAX(last_seq, ?1) WHERE chat_room_id = ?2",
             params![event.event_seq, event.chat_room_id],
         )?;
+        // a line the server's radio sent of it is replaced by the event itself (plans/Chat-Mesh.md §4.7)
+        self.mesh_replaced_by(&event.chat_room_id, &event.event)?;
         Ok(size)
     }
 

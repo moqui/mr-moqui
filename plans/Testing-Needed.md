@@ -137,6 +137,25 @@ number or a media host; RCS also needs a vetted brand and a carrier launch. For 
 | GroupMe | The adapter against GroupMe itself, built against a fake: the push channel and its catch-up, groups, Topics and direct messages, likes, pictures, `@all`, and the facts the guide lists as not confirmed | Comms-Messaging phase 14; [GroupMe, Not confirmed](../docs/interfaces/GroupMe.md#not-confirmed) |
 | Call network suite | The browser network suite's first run (`scripts/call-network.sh`, as root); the estimate's reaction to a sudden drop (EDGE, the bandwidth step: 2.3 s and a 1.8 s freeze against 2 s and 1 s); video under 200 ms of jitter; TURN over TLS on 443 live; a recorded cellular trace in the suite; the direct path's profiles with a page per namespace; the picture-in-picture window in the desktop client's CEF | Comms-Messaging §8.4, phases 4 and 5 |
 
+### Chat Mesh on radios
+
+Mesh's first pass (CM0 to CM10, Dec 2026) was built against MeshCore's companion protocol and firmware v1.18.0's
+MIT sources with a fake radio; nothing has run on a radio. The reference radios: a RAK4631 USB companion for the
+server, a SeeedStudio T1000-E (Bluetooth) carried by a person, a Heltec V3 or V4 Wi-Fi companion. Plan
+[Chat-Mesh](Chat-Mesh.md) (its "CM0 results on paper" lists what paper could not settle); guides
+[Chat-Mesh](../docs/interfaces/Chat-Mesh.md), [Chat-Commands](../docs/tools/Chat-Commands.md).
+
+| Area | Item | Source |
+|---|---|---|
+| Facts (CM0) | Every fixture of `moqui-mesh` against frames recorded from a radio; whether opening the serial port resets ESP32 boards (DTR/RTS); the Bluetooth MTU in practice; real suggested timeouts and hop counts; whether the stock app's sender timestamps only rise; the clock across a reboot without an RTC; the 16-symbol preamble and the radio's own airtime count; what a build without key export answers | Chat-Mesh CM0 |
+| Codec and server (CM2, CM3) | `cargo run -p moqui-mesh --example meshcore` lists a real radio's contacts and sends; with the server's internet off, from the stock MeshCore app: link a radio by its code, post to a room, receive a room's message, a channel mapped to a room both ways, a stranger answered once a day when on | Chat-Mesh CM2, CM3 |
+| Airtime (CM4) | A flood of room messages stays within the radio's budget and arrives as a digest, measured by the radio's own airtime count | Chat-Mesh CM4 |
+| Admin over a mesh (CM6) | From a handheld on a trusted link: each of §4.6's seven checks refused when it alone is missing, `unlock` with a TOTP code and with the trusted mark, a confirmed `service` call and an `assist` write, `lock all`, the audit rows and the notices | Chat-Mesh CM6; [Chat-Commands, Admin over a mesh](../docs/tools/Chat-Commands.md) |
+| Custody, health, positions (CM8) | A replaced radio given the kept key keeps its address; a USB radio unplugged raises the readiness check and clears on reconnect; a handheld's GPS advert filed for a sharing user | Chat-Mesh CM8 |
+| The desktop's radio (CM9) | A serial and a Wi-Fi companion on the desktop: link by code over real hops, a message sent with no IP arrives once and is not doubled when IP returns, polling misses nothing, key export and import on a real build; two desktops with no server in range, the message filed once | Chat-Mesh CM9 |
+| The phone's radio (CM10) | USB with each chip (CDC-ACM on RAK4631 and ESP32-S3, CP210x, CH340/CH9102): listed, permission at Save, both ways, unplug and replug, the attach intent; Bluetooth with a T1000-E: scan (and a radio paired to another app), the PIN prompt, the MTU in logcat (≥ 179), a 160-byte message each way, out of range and back, permissions on Android 12+ and 8 to 11, the key refused over Bluetooth; the background service on (hours under Doze, Back keeps the app) and off (Home closes the radio), its type allowed on Android 14 and 15; the PIN pairing prompt and an unpaired radio refused in the background, pairing after Bluetooth is turned off and on (classic pairing from a saved address?), the USB permission asked again after a replug, each attach-filter id on its radio, a too-small MTU refused; the CM10 exit check over USB and over Bluetooth; `scripts/android-smoke.sh` on a release APK for the R8 keep rules | Chat-Mesh CM10; [Mobile-Client, The mesh radio](../docs/ui/Mobile-Client.md) |
+| A week offline | A site with the server's internet off for a week: rooms, direct messages, commands and the outbox over the mesh, the radio's health | Chat-Mesh §5 |
+
 ### Desktop and mobile apps, for v0.1.0
 
 The exit checks of MD1 to MD6 (the archived [Mobile-Desktop](archive/Mobile-Desktop.md)), run by hand on installed apps

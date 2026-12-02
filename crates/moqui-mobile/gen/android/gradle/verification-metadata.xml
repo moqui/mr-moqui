@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Gradle's dependency verification for the Android app (crates/moqui-mobile/README.md), scoped to the dependency from
+    JitPack: usb-serial-for-android (the mesh radio over USB, MeshRadio.kt, plans/Chat-Mesh.md §4.7, CM10), which JitPack
+    builds from its GitHub release, so its files are checked by their SHA-256 here. Every other group is trusted as
+    before (Google's Maven and Maven Central, and the rustls-platform-verifier archive pinned to a commit): the regex
+    trusts each group but com.github.mik3y. A new version of the library needs its three hashes here (the sha256sum of
+    the files JitPack serves, compared with Gradle's cache after a build), or the build fails. -->
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"
+                       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                       xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust group="^(?!com[.]github[.]mik3y$).*$" regex="true" reason="only the JitPack dependency is verified here"/>
+      </trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="com.github.mik3y" name="usb-serial-for-android" version="3.12.0">
+         <artifact name="usb-serial-for-android-3.12.0.aar">
+            <sha256 value="61221d698f71d2e4ac182e7b55ffeee17a01426ebb92e6e3c407b7c6df90f279" origin="JitPack, 2026-12-02"/>
+         </artifact>
+         <artifact name="usb-serial-for-android-3.12.0.module">
+            <sha256 value="930e4dbab85a06ae1f76b694a5edb7c0c66676889eeb1bb75e643ada1e30fff1" origin="JitPack, 2026-12-02"/>
+         </artifact>
+         <artifact name="usb-serial-for-android-3.12.0.pom">
+            <sha256 value="0716b8113de71328f95f7ce0dc5254ceec4bd07773c95fcbfcb5b0272c5727ce" origin="JitPack, 2026-12-02"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>

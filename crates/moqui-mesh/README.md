@@ -14,14 +14,18 @@ app (through moqui-client) all link it.
 - `src/airtime.rs`: a LoRa packet's time on air (Semtech's formula) and a MeshCore text packet's bytes, for the
   server's airtime budget ([Chat-Mesh, Airtime](../../docs/interfaces/Chat-Mesh.md#airtime)).
 - `src/link.rs`: serial (feature `serial`, the `serialport` crate, MPL-2.0) and TCP (feature `tcp`) links; both are
-  default features. Android's Bluetooth passes whole frames to `Session::handle_frame` and needs neither.
+  default features. `src/link/host.rs`: a link whose device I/O is the host app's (the Android app's USB host and
+  Bluetooth LE in Kotlin, CM10): a `HostPort` the host opens, writes and closes, fed back through a `HostFeed`, bytes
+  on a stream or one whole frame per Bluetooth notification (`Framing::Datagram`, which the connection's session then
+  takes frame by frame).
 - `src/fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them, with scripted contacts,
   acknowledgements (delayed or lost), waiting messages, channels, adverts with positions and key export.
 
 ## Run and test
 
 ```sh
-cargo test -p moqui-mesh                    # the codec against its fixtures, and the fake mesh over TCP
+cargo test -p moqui-mesh                    # the codec against its fixtures, the fake mesh over TCP, and the
+                                            # host link over a fake Bluetooth and a fake USB transport
 cargo run -p moqui-mesh --features fake --example fake-radio -- --port 5000
 cargo run -p moqui-mesh --example meshcore -- --tcp 127.0.0.1:5000 --to Echo --text hello
 cargo run -p moqui-mesh --example meshcore -- --serial /dev/ttyACM0 --channel 0 --text hello
