@@ -42,6 +42,7 @@ pub mod lazy;
 pub mod mcp_client;
 pub mod remember;
 pub mod repair;
+pub mod rule;
 pub mod schema;
 pub mod screen;
 pub mod search;

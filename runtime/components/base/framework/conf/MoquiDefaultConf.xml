@@ -1118,6 +1118,9 @@
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
         <retention run-days="90" conversation-days="365"/>
+        <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
+            instructions, and reads a rule's text with the rule tool (plans/LLM-A2A-Assist2.md AS32); 0 never -->
+        <constitution compact-below-tokens="49152"/>
         <screen-sessions max="64" max-per-user="4" idle-minutes="30"/>
         <!-- the entities the data tool reads directly with authorization off (the agent's other reads go through screen
             lists): a package and an entity regular expression; readable="false" turns one off. Every user of an agent

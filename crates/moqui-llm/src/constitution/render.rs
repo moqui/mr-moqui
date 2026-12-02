@@ -142,3 +142,77 @@ pub fn prompt_section(document: &Value, requested: &str, domains: &[String]) -> 
         fallbacks,
     }
 }
+
+/// The compact section of a small model's prompt (plans/LLM-A2A-Assist2.md AS32): the title and instructions, then each
+/// rule's id, title and level under its group's heading, and a line saying where a rule's text is.
+pub fn compact_section(document: &Value, requested: &str) -> String {
+    let default_locale = document::default_locale(document);
+    let locale = locale::normalize(requested).unwrap_or_else(|| default_locale.clone());
+    let text_of = |map: Option<&Value>| -> String {
+        map.and_then(|map| locale::text(map, &locale, &default_locale))
+            .map(|(text, _)| text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let mut out = format!(
+        "## {}\n\n{}\n",
+        text_of(document.get("title")),
+        text_of(document.get("instructions"))
+    );
+    let groups = document::groups(document);
+    let mut current_group = None;
+    for rule in document::rules(document) {
+        let group = document::group_of(rule);
+        if group != current_group {
+            current_group = group;
+            if let Some(found) = groups.iter().find(|candidate| Some(document::id_of(candidate)) == group) {
+                out.push_str("\n### ");
+                out.push_str(&text_of(found.get("title")));
+                out.push('\n');
+            }
+        }
+        out.push_str(document::id_of(rule));
+        out.push_str(" — ");
+        out.push_str(&text_of(rule.get("title")));
+        if let Some(level) = document::enforcement_of(rule) {
+            out.push_str(" [");
+            out.push_str(level);
+            out.push(']');
+        }
+        out.push('\n');
+    }
+    out.push_str("\nThese are the rules' titles. Read a rule's whole text, and its notes for your kind of work, with run_tool rule (its id) before you rely on it or raise it.\n\n");
+    out.push_str(hint(&locale));
+    out.push('\n');
+    out
+}
+
+/// One rule's whole text as the full section writes it (its id, title, level, instructions and the notes of
+/// `domains`), in `requested`; `None` when the document has no rule `id`.
+pub fn rule_text(document: &Value, requested: &str, domains: &[String], id: &str) -> Option<String> {
+    let default_locale = document::default_locale(document);
+    let locale = locale::normalize(requested).unwrap_or_else(|| default_locale.clone());
+    let text_of = |map: Option<&Value>| -> String {
+        map.and_then(|map| locale::text(map, &locale, &default_locale))
+            .map(|(text, _)| text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let rule = document::rules(document)
+        .iter()
+        .find(|rule| document::id_of(rule).eq_ignore_ascii_case(id.trim()))?;
+    let mut out = format!("{} — {}", document::id_of(rule), text_of(rule.get("title")));
+    if let Some(level) = document::enforcement_of(rule) {
+        out.push_str(&format!(" [{level}]"));
+    }
+    out.push('\n');
+    out.push_str(&text_of(rule.get("instructions")));
+    out.push('\n');
+    if let Some(notes) = document::applications(rule) {
+        for domain in domains {
+            let note = text_of(notes.get(domain.as_str()));
+            if !note.is_empty() {
+                out.push_str(&format!("{domain}: {note}\n"));
+            }
+        }
+    }
+    Some(out)
+}

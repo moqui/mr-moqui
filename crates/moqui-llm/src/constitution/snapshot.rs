@@ -255,9 +255,11 @@ pub fn kept_domains(facade: &EntityFacade, conversation_id: &str) -> Option<Vec<
 
 /// The prompt section of a run's Constitution, from its snapshot, with the application notes of the agent's
 /// `domains`; `None` when it has none or it cannot be read.
-pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String]) -> Option<String> {
+/// `compact` (a small model, AS32) writes the rules' ids, titles and levels only ([`render::compact_section`]).
+pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String], compact: bool) -> Option<String> {
     let hash = picked.hash.as_deref()?;
     match load(facade, hash) {
+        Ok(Some(document)) if compact => Some(render::compact_section(&document, &picked.locale)),
         Ok(Some(document)) => Some(render::prompt_section(&document, &picked.locale, domains).text),
         Ok(None) => {
             tracing::error!("the Constitution snapshot {hash} is missing, so the prompt has no Constitution");
@@ -268,4 +270,15 @@ pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[Strin
             None
         }
     }
+}
+
+/// Whether a model with `window` tokens gets the compact section: under `llm-facade/constitution@compact-below-tokens`
+/// (49152 by default; 0 never).
+#[must_use]
+pub fn compact_for(window: Option<u32>) -> bool {
+    let below = moqui_core::context::conf_env::setting("llm-facade/constitution@compact-below-tokens")
+        .trim()
+        .parse::<u32>()
+        .unwrap_or(49_152);
+    below > 0 && window.is_some_and(|window| window < below)
 }

@@ -1494,7 +1494,8 @@ impl Turn {
                         // the conversation's domains, set at its start (its agent's and its screen's, AS31)
                         let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
                             .unwrap_or_else(|| self.agent.constitution_domains.clone());
-                        crate::constitution::snapshot::section(facade, picked, &domains)
+                        let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
                     })
                     .unwrap_or_default();
                 let instructions = self

@@ -110,6 +110,15 @@ The prompt section (`render.rs`) comes after the release texts and before the ag
 instructions: `## {title}`, the shared instructions, then the rules, and a hint to find `get#ConstitutionReferences`.
 It is never cut.
 
+**A small model** (plans/LLM-A2A-Assist2.md AS32). On a model whose context window is under
+`llm-facade/constitution@compact-below-tokens` (49152 by default; 0 never) the section carries the shared instructions
+and each rule's id, title and level under its group's heading, about a third of the whole, and says to read a rule
+before relying on it or raising it: the lazy tool `rule` (`run_tool` with `{"name": "rule", "parameters": {"id":
+"C05"}}`, `crates/moqui-llm/src/tools/rule.rs`) answers one rule's text and the notes of the conversation's domains from
+the run's snapshot, as the whole section would have written them. The choice is made when a conversation's prefix is
+built, by the model it is built for. The 40-turn conversation at a 32k window keeps its first prompt within a fifth of
+its budget (`run/tests.rs`), so the next growth of the prefix fails that test before it reaches a user.
+
 ```
 ### {group title}
 
