@@ -426,14 +426,14 @@ function waysOf(person, context) {
   const mesh = meshWayOf(person, context.mesh)
   if (mesh) ways.push(mesh)
   // the best: Moqui chat; else the network they last wrote on; else the SMS room with the latest message from either side,
-  // else a new text; else an RCS room or an XMPP conversation; else mail
+  // else a new text; else an RCS room, a GroupMe direct conversation or an XMPP conversation; else mail
   let best = ways.find((way) => way.network === 'moqui' && usable(way)) || null
   if (!best) {
     const wrote = ways.filter((way) => way.kind === 'room' && way.network !== 'moqui' && usable(way) && way.lastInboundDate)
       .sort((a, b) => b.lastInboundDate - a.lastInboundDate)[0]
     best = wrote || ways.find((way) => way.kind === 'room' && way.network === 'sms' && usable(way))
       || ways.find((way) => way.kind === 'text' && way.network === 'sms' && usable(way))
-      || ways.find((way) => way.kind === 'room' && (way.network === 'rcs' || way.network === 'xmpp') && usable(way))
+      || ways.find((way) => way.kind === 'room' && ['rcs', 'groupme', 'xmpp'].includes(way.network) && usable(way))
       || ways.find((way) => way.kind === 'mail') || null
   }
   // the mesh is the last choice while another way is up, and the best only when none is by what the viewer can see of the
