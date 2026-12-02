@@ -374,6 +374,10 @@ along with this software (see the LICENSE.md file). If not, see
             description="Whether someone in a call may turn captions on" valueTypeEnumId="IsvText"
             propertyName="calls/captions@enabled" restartRequired="Y" sequenceNum="3270"
             operatorNote="Set moqui_conf__calls__captions__enabled in the environment or runtime/.env, or the attribute in the runtime conf, and restart"/>
+    <moqui.server.InstanceSetting settingKey="protocol.calls.presenterEnabled" title="Assist presenter" settingGroup="Protocols: calls"
+            description="Whether a call's host may add Assist as a presenter, a server browser on the stage" valueTypeEnumId="IsvText"
+            propertyName="calls/presenter@enabled" restartRequired="Y" sequenceNum="3272"
+            operatorNote="Set moqui_conf__calls__presenter__enabled in the environment or runtime/.env, or the attribute in the runtime conf, and restart; name its browser workers in calls/presenter@worker-urls (empty: a child worker on this machine, for development)"/>
     <moqui.server.InstanceSetting settingKey="protocol.sip.enabled" title="Phone calls (SIP)" settingGroup="Protocols: phone"
             description="Whether the SIP engine runs for trunks and phones, with call media; off by default" valueTypeEnumId="IsvText"
             propertyName="sip-server@enabled" sequenceNum="3275"

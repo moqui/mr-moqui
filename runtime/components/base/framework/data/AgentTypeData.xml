@@ -154,6 +154,22 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusItem statusId="AgmForgotten" statusTypeId="AgentMemory" statusCode="forgotten" sequenceNum="2" description="Forgotten"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AgmActive" toStatusId="AgmForgotten" transitionName="Forget"/>
 
+    <!-- ========== The presenter (plans/Assist-Presenter.md) ========== -->
+    <moqui.basic.StatusType statusTypeId="AgentPresenterSession" description="Agent Presenter Session"/>
+    <moqui.basic.StatusItem statusId="AgpnStarting" statusTypeId="AgentPresenterSession" statusCode="starting" sequenceNum="1" description="Starting"/>
+    <moqui.basic.StatusItem statusId="AgpnLive" statusTypeId="AgentPresenterSession" statusCode="live" sequenceNum="2" description="Live"/>
+    <moqui.basic.StatusItem statusId="AgpnPaused" statusTypeId="AgentPresenterSession" statusCode="paused" sequenceNum="3" description="Paused"/>
+    <moqui.basic.StatusItem statusId="AgpnEnded" statusTypeId="AgentPresenterSession" statusCode="ended" sequenceNum="4" description="Ended"/>
+    <moqui.basic.StatusType statusTypeId="AgentPresenterRequest" description="Agent Presenter Request"/>
+    <moqui.basic.StatusItem statusId="AgpqAsked" statusTypeId="AgentPresenterRequest" statusCode="asked" sequenceNum="1" description="Asked"/>
+    <moqui.basic.StatusItem statusId="AgpqQueued" statusTypeId="AgentPresenterRequest" statusCode="queued" sequenceNum="2" description="Queued"/>
+    <moqui.basic.StatusItem statusId="AgpqRunning" statusTypeId="AgentPresenterRequest" statusCode="running" sequenceNum="3" description="Running"/>
+    <moqui.basic.StatusItem statusId="AgpqDone" statusTypeId="AgentPresenterRequest" statusCode="done" sequenceNum="4" description="Done"/>
+    <moqui.basic.StatusItem statusId="AgpqFailed" statusTypeId="AgentPresenterRequest" statusCode="failed" sequenceNum="5" description="Failed"/>
+    <moqui.basic.StatusItem statusId="AgpqDropped" statusTypeId="AgentPresenterRequest" statusCode="dropped" sequenceNum="6" description="Dropped"/>
+    <moqui.basic.StatusItem statusId="AgpqCancelled" statusTypeId="AgentPresenterRequest" statusCode="cancelled" sequenceNum="7" description="Cancelled"/>
+    <moqui.basic.StatusItem statusId="AgpqDeclined" statusTypeId="AgentPresenterRequest" statusCode="declined" sequenceNum="8" description="Declined"/>
+
     <!-- ========== Enumerations ========== -->
     <moqui.basic.EnumerationType enumTypeId="AgentClassification" description="Agent Tool Classification"/>
     <moqui.basic.Enumeration enumId="AgclRead" enumTypeId="AgentClassification" enumCode="read" sequenceNum="1" description="Read"/>
@@ -168,6 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgsfMcp" enumTypeId="AgentSurface" enumCode="mcp" sequenceNum="4" description="MCP"/>
     <moqui.basic.Enumeration enumId="AgsfJob" enumTypeId="AgentSurface" enumCode="job" sequenceNum="5" description="Job or Trigger"/>
     <moqui.basic.Enumeration enumId="AgsfTui" enumTypeId="AgentSurface" enumCode="tui" sequenceNum="6" description="Terminal"/>
+    <moqui.basic.Enumeration enumId="AgsfPresenter" enumTypeId="AgentSurface" enumCode="presenter" sequenceNum="7" description="Call Presenter"/>
 
     <moqui.basic.EnumerationType enumTypeId="AgentTriggerType" description="Agent Trigger Type"/>
     <moqui.basic.Enumeration enumId="AgttCron" enumTypeId="AgentTriggerType" enumCode="cron" sequenceNum="1" description="Schedule"/>

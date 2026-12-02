@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Assist presenters not ended, on every node (plans/Assist-Presenter.md §2.11): the call, the profile, who started
+    it, its worker and node, its status and page, with End each and End all; and the browser workers the nodes hold. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Presenters" default-menu-index="16">
+
+    <transition name="endPresenter">
+        <service-call name="org.moqui.agent.PresenterServices.end#PresenterSession" in-map="[presenterSessionId:presenterSessionId, reason:'admin']"/>
+        <default-response url="."/>
+    </transition>
+    <transition name="endAll">
+        <service-call name="org.moqui.agent.PresenterServices.endAll#PresenterSessions"/>
+        <default-response url="."/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.agent.PresenterServices.get#PresenterSessions" out-map="presenters"/>
+        <set field="sessionList" from="presenters.sessions ?: []"/>
+        <entity-find entity-name="moqui.agent.BrowserWorker" list="workerList">
+            <order-by field-name="instanceId,label"/></entity-find>
+    </actions>
+    <widgets>
+        <container-row><row-col md="12">
+            <link url="endAll" text="End all" btn-type="danger" condition="sessionList" confirmation="End every presenter on every node?"/>
+        </row-col></container-row>
+        <section name="NoneSection" condition="!sessionList"><widgets>
+            <label text="No presenter is running." type="p"/></widgets></section>
+        <form-list name="PresenterList" list="sessionList" skip-form="true" paginate="false">
+            <field name="presenterSessionId"><default-field title="Presenter"><display/></default-field></field>
+            <field name="callSessionId"><default-field title="Call"><display/></default-field></field>
+            <field name="agentId"><default-field title="Profile"><display/></default-field></field>
+            <field name="startedByUserId"><default-field title="Started by">
+                <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
+            <field name="statusId"><default-field title="Status">
+                <display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
+            <field name="pauseReason"><default-field title="Paused for"><display/></default-field></field>
+            <field name="currentTitle"><default-field title="Page"><display/></default-field></field>
+            <field name="ownerInstanceId"><default-field title="Node"><display/></default-field></field>
+            <field name="startDate"><default-field title="Started"><display/></default-field></field>
+            <field name="end"><default-field title="">
+                <link url="endPresenter" text="End" btn-type="danger" parameter-map="[presenterSessionId:presenterSessionId]"
+                        confirmation="End this presenter?"/></default-field></field>
+            <columns type="mobile"><column><field-ref name="agentId"/><field-ref name="statusId"/></column>
+                <column><field-ref name="currentTitle"/><field-ref name="end"/></column></columns>
+        </form-list>
+
+        <container-box><box-header title="Browser workers"/><box-body>
+            <section name="NoWorkerSection" condition="!workerList"><widgets>
+                <label text="No browser worker is connected (calls/presenter@enabled, @worker-urls)." type="p"/></widgets></section>
+            <form-list name="WorkerList" list="workerList" skip-form="true" paginate="false">
+                <field name="label"><default-field title="Worker"><display/></default-field></field>
+                <field name="instanceId"><default-field title="Node"><display/></default-field></field>
+                <field name="sessions"><default-field title="Sessions"><display/></default-field></field>
+                <field name="maxSessions"><default-field title="Room"><display/></default-field></field>
+                <field name="sandbox"><default-field title="Sandbox"><display/></default-field></field>
+                <field name="version"><default-field title="Version"><display/></default-field></field>
+                <field name="heartbeatDate"><default-field title="Last heard"><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
+    </widgets>
+</screen>

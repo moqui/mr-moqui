@@ -752,7 +752,7 @@ pub(crate) fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool,
 }
 
 fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
-    if run.surface != Surface::Chat {
+    if !matches!(run.surface, Surface::Chat | Surface::Presenter) {
         return Ok(None);
     }
     let Some(conversation) = facade
@@ -918,6 +918,7 @@ fn status_of(tool: &str) -> String {
     match tool {
         "search" => "Searching…".to_string(),
         "screen" => "Looking at a screen…".to_string(),
+        "browser" => "Working the browser…".to_string(),
         "data" => "Reading data…".to_string(),
         "skill" => "Reading a guide…".to_string(),
         "" => "Working…".to_string(),
@@ -931,7 +932,7 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         return;
     };
     let run = match run::load_run(&facade, &batch.run_id) {
-        Ok(Some(run)) if run.surface == Surface::Chat => run,
+        Ok(Some(run)) if matches!(run.surface, Surface::Chat | Surface::Presenter) => run,
         Ok(_) => return,
         Err(error) => {
             tracing::error!("chat: agent run {} could not be read: {error}", batch.run_id);

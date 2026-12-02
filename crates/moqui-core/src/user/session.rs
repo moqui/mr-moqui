@@ -1283,10 +1283,30 @@ pub fn session_attribute_values() -> BTreeMap<String, Json> {
 
 /// Replace one session attribute with a JSON value, a map or list kept as one. `None` removes it.
 pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
+    if name == PRESENTER_MARK {
+        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+        return;
+    }
     match value {
         Some(value) => with_session(|session| put_json(session, name, value)),
         None => set_session_attribute(name, None),
     }
+}
+
+/// The session attribute that marks a presenter's web session (plans/Assist-Presenter.md §2.3): `content:<id>` for
+/// the content tab, whose every request runs in the read fence, `call:<id>` for the call tab. Only
+/// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
+pub const PRESENTER_MARK: &str = "moqui.presenter";
+
+/// Mark the bound web session as a presenter's ([`PRESENTER_MARK`]).
+pub fn set_presenter_mark(mark: &str) {
+    with_session(|session| put_json(session, PRESENTER_MARK, Json::String(mark.to_string())));
+}
+
+/// The bound web session's presenter mark, if it is a presenter's.
+#[must_use]
+pub fn presenter_mark() -> Option<String> {
+    session_attribute(PRESENTER_MARK).filter(|mark| !mark.is_empty())
 }
 
 /// One session attribute as text. Maps and lists are returned as JSON.
@@ -1296,6 +1316,10 @@ pub fn session_attribute(name: &str) -> Option<String> {
 
 /// Replace one session attribute. `None` removes it.
 pub fn set_session_attribute(name: &str, value: Option<&str>) {
+    if name == PRESENTER_MARK {
+        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+        return;
+    }
     with_session(|session| match value {
         Some(text) => put_json(session, name, Json::String(text.to_string())),
         None => {
@@ -1315,6 +1339,10 @@ pub fn set_session_attribute(name: &str, value: Option<&str>) {
 /// copy takes the result but is not marked changed, so its write-back at the end of the request
 /// does not put an older value back.
 pub fn update_session_attribute(name: &str, update: impl FnOnce(Option<String>) -> Option<String>) {
+    if name == PRESENTER_MARK {
+        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+        return;
+    }
     let (bound, own) = with_session(|session| {
         let bound = session.bound_id.clone().zip(session.factory.clone());
         // A value this thread set and has not written back is the latest one.

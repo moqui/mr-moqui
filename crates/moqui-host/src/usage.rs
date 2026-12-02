@@ -30,6 +30,7 @@ Server
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
   operator         status | unseal | listener ...           The operator socket: the sealed start and the listeners
   vault            --server URL --user U <command>          A vault client on this machine: your key, vaults and items
+  browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
 
 Data
   load             [name=value ...]                         Load data files into the configured database
@@ -1256,6 +1257,9 @@ pub fn command_usage(command: &str) -> Error {
         "serve" => "moqui serve [options]",
         "test" => "moqui test [component ...] [options]",
         "test-client" => "moqui test-client [component | path ...] [options]",
+        "browser-worker" => {
+            "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR]"
+        }
         "test-load" => "moqui test-load [component | path] [--script Name] [options]",
         "ci-run" => "moqui ci-run [register | poll] [options]",
         "tui" => {

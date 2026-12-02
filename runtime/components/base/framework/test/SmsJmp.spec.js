@@ -239,3 +239,40 @@ feature("a number's calls are by its JMP bridge only on one, and a Jingle call i
         !row.callsByEnumId
     }
 })
+
+feature("a JMP command's SIP account becomes the number's JMP trunk, the same trunk changed next time; only the owner lists commands", {
+    when() {
+        // the owner's own number, its texts through JMP (connected as in Settings, Chat)
+        const bridgeId = xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
+        const apply = (password, server) => sys(() => ec.service.sync().name(JMPS + "apply#SipAccount").parameters({chatBridgeId: bridgeId,
+            username: "15550009103", password, server}).call()) || {}
+        const first = apply("apple banana cherry", "jmp.example.auth.bandwidth.com:5008")
+        const second = apply("delta echo foxtrot", "jmp2.example.auth.bandwidth.com:5008")
+        ec.message.clearErrors()
+        const trunk = sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", second.voiceTrunkId).one())
+        const notJmp = sys(() => ec.service.sync().name(JMPS + "apply#SipAccount").parameters({chatBridgeId: SMS, username: "1",
+            password: "x", server: "h:1"}).call()) || {}
+        ec.message.clearErrors()
+        // the commands are the owner's: another user is refused, and with federation off the owner hears so
+        const other = as(OTHER_USER, JMPS + "list#Commands", {chatBridgeId: bridgeId})
+        const owner = as(OWNER, JMPS + "list#Commands", {chatBridgeId: bridgeId})
+        const presets = admin(VOICE + "get#TrunkPresets").presetList || []
+        const cleanup = () => sys(() => {
+            ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_MINE).updateAll({voiceTrunkId: null})
+            ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", second.voiceTrunkId).deleteAll()
+        })
+        cleanup()
+        return {first, second, trunk, number: numberRow(NUM_MINE), notJmp, other, owner, jmp: presets.find((p) => p.providerProfileEnumId == "VppJmp")}
+    },
+    then({first, second, trunk, notJmp, other, owner, jmp}) {
+        first.voiceTrunkId && second.voiceTrunkId == first.voiceTrunkId
+        trunk.providerProfileEnumId == "VppJmp"
+        trunk.host == "jmp2.example.auth.bandwidth.com" && Number(trunk.port) == 5008
+        trunk.transportEnumId == "VtrUdp" && trunk.mediaEncryptionEnumId == "VmePlain"
+        trunk.registerFlag == "Y" && trunk.emergencyCapable == "N"
+        notJmp.reasonCode == "notJmp"
+        other.reasonCode == "notMine"
+        owner.reasonCode == "federationOff"
+        jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.registerFlag == "Y" && jmp.port == 5008
+    }
+})

@@ -34,6 +34,7 @@ const AUTHZT_ALWAYS: &str = "AUTHZT_ALWAYS";
 const AUTHZT_DENY: &str = "AUTHZT_DENY";
 const AUTHZT_ALLOW: &str = "AUTHZT_ALLOW";
 const AUTHZA_ALL: &str = "AUTHZA_ALL";
+const AUTHZA_VIEW: &str = "AUTHZA_VIEW";
 const AT_ENTITY: &str = "AT_ENTITY";
 
 /// Bumped when authorization tables change, to refresh membership, tarpit and filter caches.
@@ -1308,6 +1309,69 @@ fn basic_long(value: Option<&Value>) -> Option<i64> {
         Value::I64(number) => Some(number),
         _ => None,
     }
+}
+
+/// Why `user_id` may not be a presenter's account (plans/Assist-Presenter.md §2.3, D22), or None: it has a password,
+/// or one of its own groups (with an open membership; `ALL_USERS`, which every account has, is left to the read fence
+/// over the presenter's web session) has an allow or always-allow record of another action than view, or holds a
+/// permission. Checked when a presenter profile is stored and again when a session starts, since a group can change.
+///
+/// # Errors
+///
+/// When the account, its groups or their records cannot be read.
+pub fn view_only_problem(user_id: &str) -> Result<Option<String>, Error> {
+    let _guard = disable_authz_guard()?;
+    let facade = entity_facade()?;
+    let Some(account) = facade
+        .find("moqui.security.UserAccount")?
+        .eq("userId", Value::string(user_id))
+        .use_cache(false)
+        .one()?
+    else {
+        return Ok(Some(format!("there is no user account {user_id}")));
+    };
+    if !text(&account, "currentPassword").is_empty() {
+        return Ok(Some(format!(
+            "{user_id} has a password; a presenter's account is a service user with no other way to sign in"
+        )));
+    }
+    let now = super::login::now_value();
+    let groups: Vec<String> = facade
+        .find("moqui.security.UserGroupMember")?
+        .eq("userId", Value::string(user_id))
+        .use_cache(false)
+        .list()?
+        .values()
+        .iter()
+        .filter(|row| membership_open(row, &now))
+        .map(|row| text(row, "userGroupId"))
+        .filter(|group| !group.is_empty() && group != "ALL_USERS")
+        .collect();
+    let checks = load_group_checks(&facade, groups.iter().collect())?;
+    if let Some(check) = checks.iter().find(|check| {
+        matches!(check.authz_type.as_str(), AUTHZT_ALLOW | AUTHZT_ALWAYS) && check.authz_action != AUTHZA_VIEW
+    }) {
+        return Ok(Some(format!(
+            "{user_id}'s groups grant more than view ({} on {} {}); a presenter's account only reads",
+            check.authz_action, check.artifact_type, check.artifact_name
+        )));
+    }
+    for group in &groups {
+        let granted = facade
+            .find("moqui.security.UserGroupPermission")?
+            .eq("userGroupId", Value::string(group))
+            .use_cache(false)
+            .list()?
+            .values()
+            .iter()
+            .any(|row| membership_open(row, &now));
+        if granted {
+            return Ok(Some(format!(
+                "{user_id}'s group {group} holds permissions; a presenter's account only reads"
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// Bounded delegation for an action taken as or on another account (SEC-ADM-05, Identity.js `heldBeyond`): the reason

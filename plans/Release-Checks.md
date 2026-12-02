@@ -59,6 +59,11 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   issue counts against it.
 - The same pipeline can report the other pinned engines and libraries later; the Rust advisories are `cargo deny`'s
   already.
+- **The server's Chromium** (added Dec 2 for [Assist-Presenter](Assist-Presenter.md) D27): the browser worker browses
+  the web with the server's Chromium (embedded, downloaded or the distribution's), which the CEF pin does not cover.
+  The pipeline also compares the Chromium that `embed-chromium` and `./moq chromium-download` take with Stable's
+  security releases (a snapshot at the branch position misses Stable's merges), and a server's readiness check (RC2)
+  names its worker's Chromium version when it is behind.
 
 ### 2.3 In the apps
 
@@ -164,7 +169,8 @@ hand. Each is checked on its own: one that fails is logged by name and shown as 
 | RC2 | **Servers and components:** the `release-check` conf (off), the check by hand, the job, `ReleaseStatus`, the readiness provider, the notification, the component sources with `source-url` and `release-feed`, the columns on System › Components, a manager's Instances | With the check on, a newer framework or component release is in "Needs attention" and notified once; with it off, the server makes no request |
 | RC3 | **Apps:** the daily feed check, its switch and its description ("About updates…", Privacy), the age notice, the warning on web tabs and the setting that turns them off, the direct-download APK, the client older than its server | An app behind a security release says so in the tray and on every web tab |
 
-RC2 depends on nothing else. RC1 and RC3 are done before Autofill-Tools' web tabs (AT3) are in a release.
+RC2 depends on nothing else. RC1 and RC3 are done before Autofill-Tools' web tabs (AT3) are in a release, and RC1's
+server Chromium watch before Assist-Presenter's external web (AP5).
 
 ## 4. Tests
 

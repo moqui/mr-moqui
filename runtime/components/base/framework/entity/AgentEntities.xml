@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An agent: its instructions (Markdown, inline or at instructionsLocation), the model it uses (a feature
             binding, else a tier), its default reasoning level, the role group that bounds what it may do (its
             authority is the user's, intersected with the group's and the tool policy), the surfaces it serves (a
-            comma list of drawer, chat, a2a, mcp, job, tui; empty is drawer and tui only), the screen a headless
+            comma list of drawer, chat, a2a, mcp, job, tui, presenter; empty is drawer and tui only), the screen a headless
             session starts on, and its budgets. runAsUserId is for jobs and triggers, which have no user of their own.
             requireSkill names skills the agent always loads. a2aSkillsJson describes its skills on the A2A agent
             card. canvasDialects is a comma list of the canvas dialects it may write (openui, vue-sfc); empty is openui
@@ -70,6 +70,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="a2aSkillsJson" type="text-long"/>
         <field name="isSystem" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
+        <!-- A presenter profile (surfaces has presenter; plans/Assist-Presenter.md §2.1): who may pick it besides AgentUse,
+            and the cap of one presenter session over all its requests, which a host may raise once up to the max -->
+        <field name="usePermissionId" type="id"/>
+        <field name="sessionMaxTokens" type="number-integer"/>
+        <field name="sessionMaxCost" type="currency-amount"/>
+        <field name="sessionCapMaxTokens" type="number-integer"/>
+        <field name="sessionCapMaxCost" type="currency-amount"/>
         <relationship type="one-nofk" title="Role" related="moqui.security.UserGroup" short-alias="roleGroup">
             <key-map field-name="roleGroupId" related="userGroupId"/></relationship>
         <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount" short-alias="runAsUser">
@@ -871,6 +878,102 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.agent.AgentMcpServer" short-alias="server"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
+    </entity>
+
+    <!-- ========== The presenter (plans/Assist-Presenter.md) ========== -->
+
+    <entity entity-name="AgentPresenterSession" package="moqui.agent" use="transactional" cache="never">
+        <description>Assist as a presenter in a call (plans/Assist-Presenter.md §2.1): the call, the profile (an agent whose
+            surfaces have presenter), the host who started it, the worker and the node that holds its link, the status
+            (AgpnStarting, AgpnLive, AgpnPaused, AgpnEnded), the content tab's size (WIDTHxHEIGHTxSCALE), whether
+            external sites are allowed and guests may watch, the totals of its requests' runs against the profile's
+            session cap (raised once by a host), the consecutive failed requests, and the end's reason.</description>
+        <field name="presenterSessionId" type="id" is-pk="true"/>
+        <field name="callSessionId" type="id"/>
+        <field name="agentId" type="id"/>
+        <field name="startedByUserId" type="id"/>
+        <field name="workerId" type="text-medium"/>
+        <field name="ownerInstanceId" type="text-medium"><description>The node holding the worker's link: commands go there</description></field>
+        <field name="statusId" type="id"/>
+        <field name="pauseReason" type="text-medium"/>
+        <field name="size" type="text-short"/>
+        <field name="externalWeb" type="text-indicator"/>
+        <field name="guestsView" type="text-indicator"/>
+        <field name="tabAudio" type="text-indicator"/>
+        <field name="agentMayResize" type="text-indicator"/>
+        <field name="callLegId" type="id"><description>The CltBrowser leg of the call tab (AP2)</description></field>
+        <field name="contentVisitId" type="id"><description>The visit of the content tab's web session, ended with it</description></field>
+        <field name="currentUrl" type="text-long"/>
+        <field name="currentTitle" type="text-medium"/>
+        <field name="usedTokens" type="number-integer"/>
+        <field name="usedCost" type="currency-amount"/>
+        <field name="capTokens" type="number-integer"/>
+        <field name="capCost" type="currency-amount"/>
+        <field name="capRaised" type="text-indicator"/>
+        <field name="failedInRow" type="number-integer"/>
+        <field name="lastRequestDate" type="date-time"/>
+        <field name="lastHostDate" type="date-time"><description>Last seen a host in the call (the no-host stop)</description></field>
+        <field name="startDate" type="date-time"/>
+        <field name="endDate" type="date-time"/>
+        <field name="endReason" type="text-short"/>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="call"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
+            <key-map field-name="startedByUserId" related="userId"/></relationship>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="AGPS_CALL"><index-field name="callSessionId"/><index-field name="statusId"/></index>
+    </entity>
+
+    <entity entity-name="AgentPresenterDirector" package="moqui.agent" use="transactional" cache="never">
+        <description>A user a host named to direct a presenter session (plans/Assist-Presenter.md §2.6); the call's hosts
+            direct it without a row.</description>
+        <field name="presenterSessionId" type="id" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="fromDate" type="date-time" is-pk="true"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="grantedByUserId" type="id"/>
+        <relationship type="one" related="moqui.agent.AgentPresenterSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+
+    <entity entity-name="AgentPresenterRequest" package="moqui.agent" use="transactional" cache="never">
+        <description>A request to a presenter session, in order (D25): who asked, the text, an ask's approval, the status
+            (AgpqAsked, AgpqQueued, AgpqRunning, AgpqDone, AgpqFailed, AgpqDropped, AgpqCancelled, AgpqDeclined) and the run
+            that answered it, which runs as the requester in their own conversation.</description>
+        <field name="presenterRequestId" type="id" is-pk="true"/>
+        <field name="presenterSessionId" type="id"/>
+        <field name="requestedByUserId" type="id"/>
+        <field name="requestText" type="text-long"/>
+        <field name="statusId" type="id"/>
+        <field name="isAsk" type="text-indicator"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="agentRunId" type="id"/>
+        <field name="chatMessageId" type="id"/>
+        <field name="outcome" type="text-medium"><description>One line of what the run found, given to later requests</description></field>
+        <field name="requestDate" type="date-time"/>
+        <field name="startDate" type="date-time"/>
+        <field name="endDate" type="date-time"/>
+        <relationship type="one" related="moqui.agent.AgentPresenterSession" short-alias="session"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount" short-alias="requestedBy">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="AGPR_SESSION"><index-field name="presenterSessionId"/><index-field name="statusId"/></index>
+        <index name="AGPR_RUN"><index-field name="agentRunId"/></index>
+    </entity>
+
+    <entity entity-name="BrowserWorker" package="moqui.agent" use="nontransactional" cache="never">
+        <description>A browser worker a node holds a link to (plans/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
+            is: the node refreshes it while the link is up; one whose heartbeat is older than a minute is gone.</description>
+        <field name="workerId" type="text-medium" is-pk="true"/>
+        <field name="instanceId" type="text-medium"><description>The node holding the link</description></field>
+        <field name="label" type="text-medium"><description>child, or the host:port the node dials (no token)</description></field>
+        <field name="maxSessions" type="number-integer"/>
+        <field name="sessions" type="number-integer"/>
+        <field name="sandbox" type="text-medium"><description>ok, or why the worker refuses sessions</description></field>
+        <field name="version" type="text-short"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="heartbeatDate" type="date-time"/>
+        <field name="draining" type="text-indicator"/>
     </entity>
 
     <entity entity-name="AgentMcpUserToken" package="moqui.agent" use="transactional" cache="never">

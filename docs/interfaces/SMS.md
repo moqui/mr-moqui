@@ -571,6 +571,11 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   receipt, then each file as its own message with its link (the XMPP upload URL a file of a federated chat has). The
   delivery's id is the first message's id; a lost stream answers nothing back, so a send is accepted once queued.
   Federation off is not connected, and the texts wait.
+- **The account's commands** (J7; moqui-xmpp `commands.rs`, moqui-channels `jmp_commands.rs`, Settings, Chat, JMP,
+  Account): `JmpServices.list#Commands` and `run#Command` ask the gateway over federation from the number's address,
+  for the bridge's owner (or a ChatBridgeAdmin); a SIP account in a completed command's result becomes the number's
+  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server runs its commands from
+  that account's apps.
 - **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
   moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
   bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,

@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- JMP account commands (plans/JMP-Chat.md J7; org.moqui.chat.JmpServices list#Commands and run#Command): the commands
+    JMP's bot offers the number of the user's JMP bridge chatBridgeId (reset sip account, configure calls, the balance),
+    each run step by step: the command's form as a row a field, its notes, and Continue or Cancel. A completed command
+    whose result is a SIP account sets the number's JMP trunk from it. The command's last answer is kept in the web
+    session (jmpCommand), so a step runs once, in its transition, and a reload shows it again. Reached from Settings,
+    Chat, JMP. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="JMP account" default-menu-include="false">
+
+    <parameter name="chatBridgeId" required="true"/>
+
+    <transition name="startCommand">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.JmpServices.run#Command').parameters({chatBridgeId, node, action: 'execute'}).call() || {}
+            if (!ec.message.hasError()) ec.web.sessionAttributes.put('jmpCommand', JSON.stringify(Object.assign({chatBridgeId, node}, out)))
+        ]]></script></actions>
+        <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
+        <error-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
+    </transition>
+    <transition name="stepCommand">
+        <actions><script><![CDATA[
+            const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
+            if (kept.chatBridgeId !== chatBridgeId || !kept.sessionId) {
+                ec.message.addError(ec.l10n.localize('That command is no longer running: start it again'))
+                return
+            }
+            // the rows' values, var_N with value_N
+            // the form's hidden fields as the command gave them (FORM_TYPE), then the rows' values, var_N with value_N
+            const fieldMap = {}
+            for (const field of Array.from(kept.fieldList || [])) if (field.kind === 'hidden' && field.var) fieldMap[field.var] = field.value || ''
+            for (let n = 0; n < 50 && ec.context.get('var_' + n) != null; n++) fieldMap[String(ec.context.get('var_' + n))] = String(ec.context.get('value_' + n) ?? '')
+            const action = ['next', 'prev', 'complete', 'cancel', 'execute'].includes(stepAction) ? stepAction : 'execute'
+            const out = ec.service.sync().name('org.moqui.chat.JmpServices.run#Command').parameters({chatBridgeId, node: kept.node, action,
+                sessionId: kept.sessionId, fieldMap}).call() || {}
+            if (!ec.message.hasError()) {
+                ec.web.sessionAttributes.put('jmpCommand', JSON.stringify(Object.assign({chatBridgeId, node: kept.node}, out)))
+                if (out.voiceTrunkId) ec.message.addMessage(ec.l10n.localize('Your number\'s JMP trunk now has this SIP account'), 'success')
+            }
+        ]]></script></actions>
+        <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
+        <error-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
+    </transition>
+    <transition name="closeCommand">
+        <actions><script>ec.web.sessionAttributes.remove('jmpCommand')</script></actions>
+        <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.chat.JmpServices.list#Commands" in-map="{chatBridgeId:chatBridgeId}" out-map="listOut"/>
+        <script><![CDATA[
+            const L = (text) => ec.l10n.localize(text)
+            commandList = Array.from(listOut.commandList || []).map((command) => ({node: command.node, name: command.name || command.node}))
+            ec.message.clearErrors()
+            listText = listOut.reasonCode ? L('JMP\'s commands could not be listed: the number\'s texts come through this server\'s XMPP federation, which must be on and reach JMP') : ''
+            const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
+            running = kept.chatBridgeId === chatBridgeId ? kept : null
+            showRunning = !!running
+            commandTitle = running ? (running.title || running.node) : ''
+            noteText = running ? Array.from(running.noteList || []).map((note) => note.text).join(' ') : ''
+            instructionText = running ? Array.from(running.instructionList || []).join(' ') : ''
+            const done = running && running.status !== 'executing'
+            statusText = !running ? '' : done ? (running.status === 'canceled' ? L('Canceled') : L('Done')) : L('Fill in what the command asks, then continue')
+            canStep = !!running && !done
+            stepAction = running ? (Array.from(running.actionList || [])[0] || 'complete') : 'complete'
+            fieldRows = !running ? [] : Array.from(running.fieldList || []).filter((field) => field.kind !== 'hidden' && field.var)
+                .map((field) => ({var: field.var, label: field.label || field.var, kind: field.kind, value: field.value || '',
+                    secret: field.kind === 'text-private', editable: !done && field.kind !== 'fixed',
+                    hint: [field.description || '', Array.from(field.optionList || []).map((option) => (option.label || option.value) + ' (' + option.value + ')').join(', ')]
+                        .filter((text) => text).join(' · ')}))
+            stepForm = {stepAction}
+        ]]></script>
+    </actions>
+
+    <widgets>
+        <label type="h5" text="JMP account" style="q-mt-none q-mb-sm"/>
+        <section name="Running" condition="showRunning"><widgets>
+            <container-box><box-header title="${commandTitle}"/><box-body>
+                <label type="p" text="${statusText}" style="text-body2"/>
+                <section name="Instructions" condition="instructionText"><widgets><label type="p" text="${instructionText}" style="text-caption"/></widgets></section>
+                <section name="Notes" condition="noteText"><widgets><label type="p" text="${noteText}" style="text-body2"/></widgets></section>
+                <form-list name="CommandFields" list="fieldRows" transition="stepCommand" multi="true" skip-form="false" paginate="false">
+                    <field name="chatBridgeId" from="chatBridgeId"><default-field><hidden/></default-field></field>
+                    <field name="stepAction" from="stepAction"><default-field><hidden/></default-field></field>
+                    <field name="var"><default-field><hidden/></default-field></field>
+                    <field name="label"><default-field title="Field"><display style="text-weight-medium"/></default-field></field>
+                    <field name="value">
+                        <conditional-field condition="!editable" title="Value"><display/></conditional-field>
+                        <conditional-field condition="secret" title="Value"><password size="30"/></conditional-field>
+                        <default-field title="Value"><text-line size="30"/></default-field></field>
+                    <field name="hint"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                    <field name="submitButton"><conditional-field condition="canStep" title="Continue"><submit/></conditional-field>
+                        <default-field title=""><display text=""/></default-field></field>
+                </form-list>
+                <section name="Close" condition="!canStep"><widgets>
+                    <link url="closeCommand" link-type="hidden-form-link" text="Close" icon="sym_o_close" parameter-map="{chatBridgeId:chatBridgeId}"/>
+                </widgets></section>
+                <section name="Cancel" condition="canStep"><widgets>
+                    <link url="stepCommand" link-type="hidden-form-link" text="Cancel" icon="sym_o_close" style="m-btn-flat"
+                            parameter-map="{chatBridgeId:chatBridgeId, stepAction:'cancel'}"/>
+                </widgets></section>
+            </box-body></container-box>
+        </widgets></section>
+        <container-box><box-header title="Commands"/><box-body>
+            <section name="ListRefused" condition="listText"><widgets><label type="p" text="${listText}" style="text-caption m-muted"/></widgets></section>
+            <form-list name="JmpCommandList" list="commandList" skip-form="true" paginate="false">
+                <field name="name"><default-field title="Command"><display style="text-weight-medium"/></default-field></field>
+                <field name="runLink"><default-field title="">
+                    <link url="startCommand" link-type="hidden-form-link" text="Run" icon="sym_o_play_arrow" style="m-btn-flat"
+                            parameter-map="{chatBridgeId:chatBridgeId, node:node}"/></default-field></field>
+            </form-list>
+            <label type="p" text="JMP's bot: these commands manage the number's account at JMP. Reset SIP account sets your number's JMP trunk with the account it gives."
+                    style="text-caption m-muted q-mb-none q-mt-sm"/>
+        </box-body></container-box>
+    </widgets>
+</screen>

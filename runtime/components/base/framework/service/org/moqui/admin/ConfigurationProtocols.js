@@ -334,6 +334,15 @@ const protocols = [
         on: facts => ({on: yes(facts.prop("calls/captions@enabled")), reason: ec.l10n.localize("calls/captions@enabled is not true")})
     },
     {
+        protocolKey: "presenter",
+        title: ec.l10n.localize("Assist presenter"),
+        description: ec.l10n.localize("A server browser on a call's stage, worked by an agent"),
+        feature: "presenter",
+        entry: "Assist presenter",
+        settingGroup: "Protocols: calls",
+        on: facts => ({on: yes(facts.prop("calls/presenter@enabled")), reason: ec.l10n.localize("calls/presenter@enabled is not true")})
+    },
+    {
         protocolKey: "speechLocal",
         title: ec.l10n.localize("Local speech to text"),
         description: ec.l10n.localize("Captions without a speech provider"),
