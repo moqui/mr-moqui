@@ -54,8 +54,11 @@
 //!   position ([`custody`]); its health on its row and in gauges ([`health`]); a registered address's advertised
 //!   position filed for its user's shares that take it, and a person's coordinates sent only when they allow it
 //!   ([`positions`]).
+//! - **The server's addresses and its clock** (CM15): its local addresses sent unasked to its users' app radios when
+//!   they change ([`whereabouts`]); a radio's clock set only from a sure clock ([`clock`]).
 
 pub mod budget;
+pub mod clock;
 pub mod coordinator;
 pub mod custody;
 pub mod drivers;
@@ -68,6 +71,7 @@ pub mod positions;
 pub mod radio;
 #[cfg(test)]
 mod tests;
+pub mod whereabouts;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -642,10 +646,10 @@ impl MeshAdapter {
             };
             let mark = request.with_relay_mark("").len();
             let coordinates = positions::coordinates_allowed(request, radio.driver.network_enum());
-            let fitted = fit(
-                &format!("{sender}: {}", body_of(request, coordinates)),
-                traits.channel_text_max.saturating_sub(name + mark),
-            );
+            let max = traits.channel_text_max.saturating_sub(name + mark);
+            // a poll's stub fits one part beside its sender (CM16)
+            let room = max.saturating_sub(sender.len() + 2);
+            let fitted = fit(&format!("{sender}: {}", body_of(request, coordinates, room)), max);
             Fitted {
                 parts: fitted.parts.iter().map(|part| request.with_relay_mark(part)).collect(),
                 rest: fitted.rest,
@@ -732,17 +736,17 @@ impl MeshAdapter {
         let id = &request.chat_bridge_delivery_id;
         // cut once, to the late attempts' limit, so every attempt sends the same parts
         let mut progress = self.inner.progress_of(id, || {
-            let body = body_of(
-                request,
-                positions::coordinates_allowed(request, radio.driver.network_enum()),
-            );
-            let text = if tag == 0 {
-                format!("0 {body}")
+            let coordinates = positions::coordinates_allowed(request, radio.driver.network_enum());
+            let max = radio.traits().direct_text_max_late;
+            // what goes before the body; a poll's stub fits one part beside it (CM16)
+            let before = if tag == 0 {
+                "0 ".to_string()
             } else {
                 let sender = request.sender_label(SENDER_MAX).unwrap_or_else(|| "?".to_string());
-                format!("{tag} {sender}: {body}")
+                format!("{tag} {sender}: ")
             };
-            fit(&text, radio.traits().direct_text_max_late)
+            let body = body_of(request, coordinates, max.saturating_sub(before.len()));
+            fit(&format!("{before}{body}"), max)
         });
         let busy_line = format!("{tag} {}", budget::BUSY_LINE);
         let need = || {

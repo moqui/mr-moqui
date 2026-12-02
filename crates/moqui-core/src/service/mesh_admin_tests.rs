@@ -688,3 +688,58 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         assert!(!guarded_write(entity), "{entity}");
     }
 }
+
+#[test]
+fn an_apps_link_mark_is_kept_when_its_command_key_is_refused() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    made(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", Value::string("ann")), ("username", Value::string("ann"))],
+    )
+    .unwrap();
+    made(
+        &facade,
+        ADDRESS,
+        &[
+            ("chatAddressId", Value::string("CA1")),
+            ("userId", Value::string("ann")),
+            ("networkEnumId", Value::string("MnMeshCore")),
+            ("externalKey", Value::string("ab".repeat(32))),
+        ],
+    )
+    .unwrap();
+    // a signed-in request over IP with no strong sign-in: the key is refused, the mark stays (CM15)
+    let _web = crate::web::install(BTreeMap::new());
+    crate::web::set_request(
+        std::sync::Arc::new(crate::web::WebRequest::new("POST", "/qapps/meshCommandKey")),
+        bytes::Bytes::new(),
+    );
+    crate::user::internal_login_user("ann").unwrap();
+    let parameters: Parameters = [("chatAddressId".to_string(), Value::string("CA1"))].into();
+    let out = create_command_key(&parameters, &facade).unwrap();
+    ExecutionContext::with_current(|ec| ec.message().clear());
+    assert_eq!(out.get("reasonCode"), Some(&Value::string("reauthRequired")));
+    let row = facade
+        .find(ADDRESS)
+        .unwrap()
+        .eq("chatAddressId", Value::string("CA1"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(text_of(&row, "appLinkedDate").is_some(), "the app's mark");
+    assert_eq!(
+        text_of(&row, "whereSentText").as_deref(),
+        Some("No local address is published here."),
+        "what it learned over IP when it linked"
+    );
+    assert!(text_of(&row, "commandKey").is_none());
+}

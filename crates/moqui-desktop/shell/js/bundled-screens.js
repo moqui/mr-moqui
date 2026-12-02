@@ -1272,7 +1272,7 @@ module.exports = {
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
-                device: '', name: '', devices: [], looking: false, background: false }
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' }
         };
     },
     computed: {
@@ -1286,7 +1286,16 @@ module.exports = {
             const parts = [t('The server cannot be reached over the network: messages go by your mesh radio, as text.')];
             if (status.batteryMv) parts.push(t('Battery') + ' ' + (status.batteryMv / 1000).toFixed(2) + ' V');
             parts.push(status.serverHeardMs ? t('The server radio last heard') + ' ' + this.when(status.serverHeardMs) : t('The server radio not heard yet'));
+            if (this.meshDownText) parts.push(this.meshDownText);
             return parts.join(' · ');
+        },
+        // which path is down while offline (plans/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // the network when the server radio was heard in the last 10 minutes, else the server
+        meshDownText() {
+            const down = this.isOffline && this.meshStatus && this.meshStatus.down;
+            if (down === 'network') return t('The server is up (its radio was heard lately): the network to it is down.');
+            if (down === 'server') return t('The server is not answering: no network reaches it and its radio has not been heard lately.');
+            return '';
         },
         meshIntro() {
             return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
@@ -1790,7 +1799,8 @@ module.exports = {
             const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
             Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
                 host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
-                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false });
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false, positionOut: setting.positionOut === true,
+                latitude: setting.latitudeE6 != null ? String(setting.latitudeE6 / 1e6) : '', longitude: setting.longitudeE6 != null ? String(setting.longitudeE6 / 1e6) : '' });
             if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
             if (this.meshBox.kind === 'usb') this.meshLook();
         },
@@ -1824,7 +1834,9 @@ module.exports = {
             const box = this.meshBox;
             const own = this.meshOwnLink;
             const found = box.devices.find((device) => device.address === box.device);
-            this.meshAction('set', { kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+            // degrees entered, kept in millionths (MeshCore's unit); blank or not a number is none
+            const e6 = (text) => { const value = parseFloat(String(text || '').trim()); return Number.isFinite(value) ? Math.round(value * 1e6) : null; };
+            this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
                 host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
         // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
@@ -1948,7 +1960,7 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
                 return function render(_ctx, _cache) {
                   const _component_q_btn = _resolveComponent("q-btn")
@@ -2041,7 +2053,12 @@ module.exports = {
                                       _createTextVNode(_toDisplayString(_ctx.t('Offline: showing what was last seen')) + " ", 1),
                                       _createVNode(_component_q_tooltip, null, {
                                         default: _withCtx(() => [
-                                          _createTextVNode(_toDisplayString(_ctx.shared ? _ctx.t('A shared device keeps only the recent rooms and mail for offline use.') : _ctx.t('What you send waits here and goes when the server can be reached.')), 1)
+                                          _createTextVNode(_toDisplayString(_ctx.shared ? _ctx.t('A shared device keeps only the recent rooms and mail for offline use.') : _ctx.t('What you send waits here and goes when the server can be reached.')), 1),
+                                          (_ctx.meshDownText)
+                                            ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                                _createTextVNode(_toDisplayString(_ctx.meshDownText), 1)
+                                              ], 64))
+                                            : _createCommentVNode("", true)
                                         ]),
                                         _: 1
                                       })
@@ -2817,7 +2834,45 @@ module.exports = {
                                         "onUpdate:modelValue": $event => ((_ctx.meshBox.poll) = $event),
                                         dense: "",
                                         label: _ctx.t('Check the radio for messages while the app runs')
-                                      }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                                      }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])),
+                                  _createVNode(_component_q_toggle, {
+                                    modelValue: _ctx.meshBox.positionOut,
+                                    "onUpdate:modelValue": $event => ((_ctx.meshBox.positionOut) = $event),
+                                    dense: "",
+                                    class: "m-shell-mesh-position",
+                                    label: _ctx.t('Send my position as this radio\'s advert')
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  (_ctx.meshBox.positionOut)
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 7 }, [
+                                        _createElementVNode("div", { class: "text-caption text-warning" }, _toDisplayString(_ctx.t('Everyone on the mesh who hears the radio sees this position.')), 1),
+                                        (_ctx.meshStatus && _ctx.meshStatus.backgroundService)
+                                          ? (_openBlock(), _createElementBlock("div", {
+                                              key: 0,
+                                              class: "text-caption m-muted"
+                                            }, _toDisplayString(_ctx.t('From your location while you share it with someone.')), 1))
+                                          : (_openBlock(), _createElementBlock("div", {
+                                              key: 1,
+                                              class: "row q-col-gutter-sm"
+                                            }, [
+                                              _createVNode(_component_q_input, {
+                                                modelValue: _ctx.meshBox.latitude,
+                                                "onUpdate:modelValue": $event => ((_ctx.meshBox.latitude) = $event),
+                                                dense: "",
+                                                outlined: "",
+                                                class: "col m-shell-mesh-latitude",
+                                                label: _ctx.t('Latitude')
+                                              }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                              _createVNode(_component_q_input, {
+                                                modelValue: _ctx.meshBox.longitude,
+                                                "onUpdate:modelValue": $event => ((_ctx.meshBox.longitude) = $event),
+                                                dense: "",
+                                                outlined: "",
+                                                class: "col m-shell-mesh-longitude",
+                                                label: _ctx.t('Longitude')
+                                              }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                                            ]))
+                                      ], 64))
+                                    : _createCommentVNode("", true)
                                 ]),
                                 _: 1
                               }),
@@ -2887,6 +2942,19 @@ module.exports = {
                                               _createVNode(_component_q_item_section, null, {
                                                 default: _withCtx(() => [
                                                   _createTextVNode(_toDisplayString(_ctx.t('The server radio last heard')) + " " + _toDisplayString(_ctx.when(_ctx.meshStatus.serverHeardMs)), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshDownText)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 3 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-down" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshDownText), 1)
                                                 ]),
                                                 _: 1
                                               })
@@ -7025,7 +7093,7 @@ const roomTemplate = `
                     <q-item-section>
                         <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
-                        <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
+                        <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption, bridge.meshChannel)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
                         <q-item-label v-if="bridge.meshLimited || bridge.waitingCount" caption class="text-warning m-chat-bridge-behind">{{bridgeBehindText(bridge)}}</q-item-label>
                         <q-item-label v-if="bridge.radioWaiting" caption class="text-warning m-chat-bridge-radio-waiting">{{t('Its radio is not answering: messages wait for it')}}</q-item-label>
@@ -7983,7 +8051,11 @@ const chatRoom = {
             else moqui.notifyMessages([{ type: 'warning', message: (err && (err.errors || err.message)) || t('This message could not be encrypted') }]);
         },
         undecryptableText(item) { return moqui.chat.undecryptableText(item.withheld, item.senderName, this.setupNeeded); },
-        bridgeEncryptionText(encryption) {
+        // a mesh channel (get#RoomBridges meshChannel, plans/Chat-Mesh.md CM16) is read by whoever has its secret
+        bridgeEncryptionText(encryption, meshChannel) {
+            if (meshChannel === 'public') return t("Shared with everyone on the mesh: the public channel's secret is known to all");
+            if (meshChannel === 'hashtag') return t("Shared with everyone who has the channel's secret: a hashtag channel's secret is its name");
+            if (meshChannel) return t("Shared with everyone who has the channel's secret");
             if (encryption === 'EndToEnd') return t('End-to-end encrypted through the bridge');
             if (encryption === 'BridgeDecrypted') return t('End-to-end encrypted on that network; the bridge here decrypts it');
             if (encryption === 'Transport') return t('Encrypted in transit only: the network can read it');
@@ -16279,7 +16351,7 @@ module.exports = {
                                               "data-encryption": bridge.encryption
                                             }, {
                                               default: _withCtx(() => [
-                                                _createTextVNode(_toDisplayString(_ctx.bridgeEncryptionText(bridge.encryption)), 1)
+                                                _createTextVNode(_toDisplayString(_ctx.bridgeEncryptionText(bridge.encryption, bridge.meshChannel)), 1)
                                               ]),
                                               _: 2
                                             }, 1032, ["data-encryption"]),

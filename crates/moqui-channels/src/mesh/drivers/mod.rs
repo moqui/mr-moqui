@@ -55,6 +55,11 @@ pub trait Driver: Send + Sync + 'static {
     ///
     /// No way to reach it in the row, or one the rules refuse (a TCP host that is not local).
     fn open(&self, row: &RadioRow, options: ConnectOptions) -> Result<Arc<dyn RadioDriver>, String>;
+    /// Whether its radios take their clock from the server (MeshCore's does; a radio running Meshtastic keeps its own
+    /// from its clients and the mesh), so the clock rule of plans/Chat-Mesh.md §4.2 applies to them (CM15).
+    fn takes_clock(&self) -> bool {
+        true
+    }
 }
 
 /// A position a node advertised, as the radio heard it.

@@ -40,6 +40,15 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   again each minute; the other radios go on. At connect the server sets the radio's clock (the radio refuses to go
   back), sets the channels, and adds every registered address as a favourite contact: a direct message from a key that
   is not a contact cannot be decrypted (CM0), and a full contact table keeps its favourites.
+- **The clock** (CM15). A radio's clock is set from the server's only while that is sure: on Linux systemd-timesyncd's
+  mark (`/run/systemd/timesync/synchronized`) says it is synchronized, else `timedatectl show -p NTPSynchronized
+  --value` (`yes` or `no`, which chrony and ntpd answer too; read at most once a minute, with a two-second limit); where
+  neither says, or on another platform, it is set as before. A server with no NTP since it started does not set it, at
+  connect or later, until its clock is synchronized (then within a minute), or an administrator turns on Set the radio's
+  clock anyway for that radio (`MeshRadio.clockAnyway`, `MeshClockServices.store#RadioClock`, kept in its audit log).
+  The Mesh section says so, and the readiness provider `chat.meshClock` (`check#ClockReadiness`) warns `CLOCK_UNSURE`
+  while a radio is attached. A radio running Meshtastic keeps its own clock (its driver's `takes_clock` is false):
+  nothing is set from here, and the note and the check leave it out.
 
 ## Rooms on the mesh
 
@@ -130,12 +139,18 @@ A person without a registered address reaches only what an external user may: th
   message's delete says that the radios following it already got it.
 - **Fitting.** Cut at the network's limit on a character boundary: 158 bytes for a room's message to a follower (160
   less the 2 a fourth attempt takes, so every attempt sends the same parts), 160 for an answer, the radio name and `: `
-  less for a channel. A longer message goes as up to 3 parts numbered `1/3 `,
-  at a space where one is near; beyond that the last part ends with `… (more in the app)` and `more` gives the rest.
-  A picture, a video, a voice note or a file goes as a stub (`[photo, 2.1 MB]`, `[file report.pdf, 230 KB]`), a
-  location as `[location, Gate 3]`; edits, deletes and reactions are not sent (`Capabilities` says no).
+  less for a channel. A longer message goes as up to 3 parts numbered `1/3 `, at a space where one is near; beyond that
+  the last part ends with `… (more in the app)` and `more` gives the rest. A picture, a video, a voice note or a file
+  goes as a stub (`[photo, 2.1 MB]`, `[file report.pdf, 230 KB]`), a location as `[location, Gate 3]`, a poll as its
+  question and the count of its options cut to fit one part beside its sender (`[poll: Lunch? (3 options)]`, CM16: the
+  delivery's `poll`, filled where a poll is delivered; the other networks send its question as before; a message whose
+  poll is gone, its `ChatPoll` row deleted, goes as its text); edits, deletes and reactions are not sent (`Capabilities`
+  says no).
 - **Encryption.** `Transport`: the radios encrypt a direct message between them; a channel is shared with everyone
-  who has its secret. A mesh room is never end-to-end encrypted on this server.
+  who has its secret. A mesh room is never end-to-end encrypted on this server. A room's bridges say so for a channel
+  (CM16: `get#RoomBridges` `meshChannel`, `public`, `hashtag` or `private`): "Shared with everyone who has the
+  channel's secret" (a hashtag channel's secret is its name; the public channel's is known to all), in the room's
+  Bridges and in the terminal's room line.
 
 ## Delivery
 
@@ -306,7 +321,8 @@ otherwise means a new address to all of them.
   stayed connected two minutes, or at once when it comes back after one outage of five minutes or more), not
   connecting again each time, and while connected it warns `RADIO_UNSTABLE` once
   that is five minutes old. A warning while it connects, with a low battery, a full queue, a delivery waiting an hour, or its airtime
-  short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges).
+  short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges: a
+  series for each radio a node holds, by its `meshRadioId`, CM16).
 - **The room says so.** A room's bridges show a mesh radio that is down as waiting ("Its radio is not answering:
   messages wait for it", `get#RoomBridges` `radioWaiting`), and how old the room's newest message from the mesh is
   (`newestInboundDate`).
@@ -355,6 +371,24 @@ in forms a person does not type.
   until then and is sent as always. The other way too: a line whose message the app sent over IP first (its answer
   cut off) is answered with that message, found among the sender's 200 latest messages of the room by the short form
   of its `clientRef`.
+- **The server's addresses, unasked** (§4.8, CM15). Each minute the node holding a radio reads the local addresses
+  the apps' LAN path announces (the `where` answer's text) and, when they changed, sends `Here: <host:port>, ...`
+  (the whole addresses that fit a direct message) to each app's radio linked through that radio: an address an app
+  linked (`ChatAddress.appLinkedDate`, set when it asks for its command key at linking, given or not, with the
+  addresses it learned over IP then as `whereSentText`) or one that holds a command key. At most once in 10 minutes
+  an address (`whereSentDate`), only on a real change, at a command answer's priority within the radio's airtime
+  budget, over a trusted link only (as `where`); one held back goes at a later minute. The app keeps them as the
+  server's announced addresses, for an account with a pin, and its next request scans them at once; the pin is
+  checked on use, so a false line leads nowhere.
+- **Its own position** (§4.11, CM16). The app's radio advertises this device's position only when its user turns that on
+  for it (Send my position as this radio's advert, `RadioSetting.positionOut`, off by default): on a phone the location
+  share's fixes while it sends one, on the desktop a position entered in the Mesh radio dialog. It goes on the radio
+  (`set_position`) with a flood advert the first time and then after a move of about 110 m once five minutes have
+  passed; while it is off, only a position this app set is cleared: the app keeps the position it last set (in the
+  account's store, across a restart), and while the radio's advert still carries it the position is cleared and a flood
+  advert says so, tried again each minute; a position another app set is left alone, and clearing cannot erase the
+  copies other radios already keep of an earlier advert. An advert from a registered address is filed by the server as
+  its user's position only under §4.11's rules ([Positions](#positions)).
 - **Commands.** A line to tag 0 (the room with the node) is a command and passes the replay checks before it is posted,
   as `!<command>` does; an app that holds a command key ends it with ` ~<counter>.<mac>`, the MAC over the line
   before the suffix (`0~<ref> status`): [Chat-Commands](../tools/Chat-Commands.md#admin-over-a-mesh), "The app's command MAC".
@@ -488,6 +522,17 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   `directTextMax`, `CbtMeshtastic`, `MnMeshtastic`.
   Screens: basic-comms `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and
   `BasicComms/Chat.qvue` (a room's bridges).
+- The server's addresses and its clock (CM15): `whereabouts.rs` (the watch, who is due, the line), `clock.rs` (the
+  radio's clock set only from a sure clock), moqui-core `service/clock_sync.rs` (`org.moqui.chat.MeshClockServices`, the
+  reading's rule) and moqui-host `clock_sync.rs` (Linux: timesyncd's mark, `timedatectl`); tests
+  `mesh::whereabouts::tests` (the rule and the line), `mesh::tests::whereabouts` (a change reaching a linked app's radio
+  once in ten minutes, a handheld never told; a radio's clock held back from an unsure clock until set anyway or
+  synchronized) and `cargo test -p moqui-core --lib clock_sync`.
+- CM16: `fit.rs` (`poll_stub`; tests `mesh::tests::a_poll_stub_is_cut_to_fit_its_room_down_to_the_count_alone`),
+  moqui-core `chat_bridge.rs` (`DeliveryRequest.poll`, `PollSummary`), `health.rs` (the per-radio series, `series` and
+  its cap; `mesh::health::tests`), `ChatServices.get#RoomBridges` (`meshChannel`; `mesh::tests::labels`), moqui-client
+  `mesh/position.rs` (`own_position`, `due`; `mesh::position::tests`) and `device_position` (the phone's fixes,
+  moqui-mobile `native.rs` `report_location`).
 - An app's radio (CM9): `line.rs` (`Line::AppPost`), `inbound.rs` (`app_post`), `Mesh.js` (`clientMesh`,
   `fileDirect`; `postLine`'s `clientRef`), `ChatServices.send#Message` (the `mesh.` duplicate, `meshOrigin`),
   `ChatEntities.xml` (`MeshDirectFiled`, `ChatAddress.allowPeer`), `store#AddressPeer` (Settings › Chat › Mesh),

@@ -748,6 +748,12 @@ pub struct Session {
     pub(crate) care: super::custody::Care,
     /// Since when the link has been up, this time (CM8): two minutes up clears the row's `downSinceDate`.
     pub(crate) up_since: Option<Instant>,
+    /// The server's addresses as last read, for its app radios (CM15, [`super::whereabouts`]).
+    pub(crate) watch: super::whereabouts::Watch,
+    /// The radio's clock was set on this connection, or held back from an unsure clock and said so (CM15,
+    /// [`super::clock`]).
+    pub(crate) clock_set: bool,
+    pub(crate) clock_held: bool,
 }
 
 impl Session {
@@ -759,6 +765,11 @@ impl Session {
     pub fn open(inner: &Inner, row: RadioRow, bridge: BridgeInfo, options: ConnectOptions) -> Result<Session, String> {
         let meter = inner.meter(&row.chat_bridge_id);
         meter.set_budget(row.budget);
+        // the session sets the radio's clock itself, only from a sure clock (CM15, [`super::clock`])
+        let options = ConnectOptions {
+            set_clock: false,
+            ..options
+        };
         let radio = Radio::open(inner.driver(), &row, Arc::clone(&meter), options)?;
         inner.add_radio(&radio);
         super::health::register(&radio);
@@ -776,6 +787,9 @@ impl Session {
             directs: 0,
             care: super::custody::Care::default(),
             up_since: None,
+            watch: super::whereabouts::Watch::default(),
+            clock_set: false,
+            clock_held: false,
         })
     }
 
@@ -820,6 +834,8 @@ impl Session {
             MeshEvent::Disconnected { reason } => {
                 self.connected = false;
                 self.up_since = None;
+                self.clock_set = false;
+                self.clock_held = false;
                 let now = now_millis();
                 // when it first went down, kept through a link that comes back and drops again (CM8)
                 super::health::note_down(facade, &self.row.mesh_radio_id, now);
@@ -948,6 +964,7 @@ impl Session {
         self.sync_channels(facade);
         self.keep_addresses();
         self.heard.read = None;
+        super::clock::step(self, facade);
     }
 
     /// Every registered address as a favourite contact of the radio: a direct message from a key not in its contacts
@@ -1043,6 +1060,9 @@ impl Session {
         }
         // a kept key under an earlier keyring version sealed again, the advert's position as the setup says (CM8)
         super::custody::refresh(self, facade);
+        // the clock once it may be set, and the server's addresses to its app radios when they changed (CM15)
+        super::clock::step(self, facade);
+        super::whereabouts::step(self, facade);
         if !self.radio.is_connected() {
             update_radio(facade, &self.row.mesh_radio_id, self.report_fields());
             self.write_airtime(facade);

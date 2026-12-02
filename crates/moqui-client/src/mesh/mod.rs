@@ -35,12 +35,15 @@
 //!   for the shell's "by mesh".
 //! - **The radio's key** ([`link::keep_key`]): kept in the app's key store when the user chooses (plan §4.12), and
 //!   given to a replacement radio, where its network's custody allows.
+//! - **Its own position** ([`position`], CM16): the radio's advert position from this device, only when the user turns
+//!   it on for the radio: a phone's location share's fixes ([`device_position`]), or the desktop's position entered.
 //! - **Networks** ([`driver`], CM13): all of this works through moqui-mesh's `MeshNetwork` and its traits; a driver
 //!   opens a radio of its network on the link the app chose. MeshCore is the one built in.
 
 mod driver;
 pub mod line;
 mod link;
+pub mod position;
 mod radio;
 mod send;
 
@@ -437,6 +440,18 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
             _ => return Err("A radio needs its port or device, or its host and port".to_string()),
         }
     }
+    if let Some(setting) = &setting {
+        // a position the radio advertises: in range, and on the desktop entered (a phone's comes from its share)
+        let entered = setting.latitude_e6.zip(setting.longitude_e6);
+        let in_range =
+            entered.is_none_or(|(lat, lon)| lat.unsigned_abs() <= 90_000_000 && lon.unsigned_abs() <= 180_000_000);
+        if !in_range {
+            return Err("A position is a latitude from -90 to 90 and a longitude from -180 to 180".to_string());
+        }
+        if setting.position_out && entered.is_none() && client.mesh.host_radios().is_none() {
+            return Err("Enter the position the radio is to advertise".to_string());
+        }
+    }
     {
         let mut accounts = moqui_lib::sync::lock(client.accounts());
         if !accounts.set_radio(account, setting) {
@@ -446,6 +461,20 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
     }
     apply(client, account);
     Ok(())
+}
+
+/// A fix of this device's location (a phone's location share, the feed its service hands Rust): kept for the account's
+/// radio's own advert position when the user turned that on for it (CM16, [`position`]); dropped otherwise.
+pub fn device_position(client: &Client, account: &str, latitude: f64, longitude: f64) {
+    let Some(link) = client.mesh.link_of(account) else {
+        return;
+    };
+    if !link.setting.position_out || !latitude.is_finite() || !longitude.is_finite() {
+        return;
+    }
+    // millionths of a degree, MeshCore's unit; a value out of range is left out by the position's own check
+    let e6 = |degrees: f64| (degrees * 1e6).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+    moqui_lib::sync::lock(&link.position).fix = Some((e6(latitude), e6(longitude)));
 }
 
 /// A client config's `server.features.mesh` seen for an account: kept, and the radio's contacts brought up to it. A
@@ -574,9 +603,48 @@ pub fn devices(client: &Client, kind: &str) -> Result<Value, String> {
     Ok(json!({ "devices": devices }))
 }
 
+/// How recently the server's radio must have been heard for the server to count as up while IP cannot reach it.
+pub const SERVER_HEARD_RECENTLY_MS: i64 = 10 * 60_000;
+
+/// Which path is down while the app is offline (plans/Chat-Mesh.md §4.8, CM15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Down {
+    /// IP fails, but the server's radio was heard within [`SERVER_HEARD_RECENTLY_MS`]: the server is up, the network
+    /// to it is down.
+    Network,
+    /// IP fails and the account's radio, connected and linked, has not heard the server's radio lately: the server
+    /// itself is likely down (or out of range).
+    Server,
+}
+
+impl Down {
+    /// `network` or `server`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Down::Network => "network",
+            Down::Server => "server",
+        }
+    }
+}
+
+/// Which path is down: none while IP reaches the server (`ip_reached`, the public name or a local address), or while
+/// there is no linked radio connected to tell by (`radio_up`); else the network when the server's radio was heard
+/// within [`SERVER_HEARD_RECENTLY_MS`] of `now_ms`, the server when it was not.
+#[must_use]
+pub fn path_down(ip_reached: bool, radio_up: bool, server_heard_ms: Option<i64>, now_ms: i64) -> Option<Down> {
+    if ip_reached || !radio_up {
+        return None;
+    }
+    match server_heard_ms {
+        Some(heard) if now_ms.saturating_sub(heard) <= SERVER_HEARD_RECENTLY_MS => Some(Down::Network),
+        _ => Some(Down::Server),
+    }
+}
+
 /// The radio of an account as the shell shows it: `{available, configured, setting, connected, link, radioName,
 /// radioKey, linked, chatAddressId, commandKey, keyKept, batteryMv, serverHeardMs, lastError, directMax, follows
-/// {chatRoomId: tag}, peerRooms}`.
+/// {chatRoomId: tag}, peerRooms, down}`; `down` ([`path_down`]) `network` or `server` while IP fails, else null.
 pub fn status(client: &Client, account: &str) -> Value {
     let setting = moqui_lib::sync::lock(client.accounts())
         .get(account)
@@ -600,6 +668,14 @@ pub fn status(client: &Client, account: &str) -> Value {
     status["setting"] = json!(setting);
     status["keyKept"] = json!(key_kept);
     status["commandKey"] = json!(command_key);
+    let radio_up = status["connected"].as_bool() == Some(true) && status["linked"].as_bool() == Some(true);
+    let down = path_down(
+        client.path_of(account) != crate::lan::Path::Offline,
+        radio_up,
+        status["serverHeardMs"].as_i64(),
+        crate::store::now_ms(),
+    );
+    status["down"] = json!(down.map(Down::as_str));
     status
 }
 

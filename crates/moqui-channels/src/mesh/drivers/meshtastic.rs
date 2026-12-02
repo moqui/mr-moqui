@@ -161,6 +161,11 @@ impl Driver for MeshtasticDriver {
         NetworkId::Meshtastic
     }
 
+    /// The radio keeps its own clock from its clients and the mesh: none is set from here.
+    fn takes_clock(&self) -> bool {
+        false
+    }
+
     fn adapter(&self) -> &'static str {
         ADAPTER
     }

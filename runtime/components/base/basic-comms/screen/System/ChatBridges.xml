@@ -71,6 +71,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- a radio's clock set from this server's even while that is not synchronized (CM15, org.moqui.chat.MeshClockServices) -->
+    <transition name="storeRadioClock">
+        <service-call name="org.moqui.chat.MeshClockServices.store#RadioClock" in-map="{meshRadioId:meshRadioId, clockAnyway:clockAnyway}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: the radio takes it within a minute</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <!-- a radio's custody (CM8, org.moqui.chat.MeshRadioServices): its key kept sealed, given to a replacement, deleted;
         the position its advert carries -->
     <transition name="keepRadioKey">
@@ -206,6 +213,18 @@ along with this software (see the LICENSE.md file). If not, see
                 positionForm: {meshRadioId: r.meshRadioId, latitude: c.advertLatitude ?? '', longitude: c.advertLongitude ?? ''},
             })
         }
+        // this server's clock (CM15): a radio's clock is set from it only while it is synchronized, or set anyway
+        clockState = radioList.length ? (ec.service.sync().name('org.moqui.chat.MeshClockServices.get#ClockState').requireNewTransaction(true).call() || {}) : {}
+        ec.message.clearErrors()
+        for (const r of radioList) {
+            const row = ec.entity.find('moqui.chat.MeshRadio').condition('meshRadioId', r.meshRadioId).disableAuthz().one() || {}
+            const anyway = row.clockAnyway === 'Y'
+            // a radio running Meshtastic keeps its own clock: nothing is set from here
+            const takesClock = (row.networkEnumId || 'MnMeshCore') === 'MnMeshCore'
+            Object.assign(r, {clockShown: takesClock && (clockState.unsure === true || anyway),
+                clockText: anyway ? L('Its clock is set from this server\'s even while that is not synchronized') : L('Its clock is not set from this server\'s until that is synchronized'),
+                clockFlag: anyway ? 'N' : 'Y', clockToggle: anyway ? L('Set its clock only from a synchronized clock') : L('Set the radio\'s clock anyway')})
+        }
         newRadio = {name: '', networkEnumId: 'MnMeshCore', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: ''}
         networkOptions = Array.from(mesh.networkList || []).map((n) => ({key: n.networkEnumId, text: n.helperName
             ? ec.resource.expand('${name}, through ${helper} (installed separately)', '', {name: n.name, helper: n.helperName}) : n.name}))
@@ -251,6 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body-nopad></container-box></widgets></section>
             <label type="h6" text="Mesh radios" style="q-mt-md"/>
             <label type="p" style="m-muted" text="A radio attached to this server carries chat over a mesh when there is no other network: channels mapped to rooms (ch:#name, ch:Public), and people's own radios, which they link in Settings, Chat, Mesh. A radio on TCP has no password: anyone on its network can use it, so keep it on a network you trust."/>
+            <label type="p" text="${clockState.clockText}. A radio's clock never goes back." style="text-caption text-warning m-mesh-clock" condition="clockState.unsure"/>
             <label type="p" style="m-muted" text="A radio running Meshtastic is driven through mr-gpl-helper, a separate program under the GPL-3.0 that you install on this server; it is not bundled. Only a direct message encrypted to this radio's key (firmware 2.5 or later) counts as from a linked radio; a channel's sender is never verified. Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk."/>
             <section-iterate name="Radios" list="radioList" entry="radio"><widgets>
                 <container-box><box-header title="${radio.name}"/><box-body>
@@ -270,6 +290,13 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="span" text="${radio.trustText}" style="text-caption"/>
                             <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
                                     confirmation="Anyone on this radio's network can take the radio over and post as any of its linked users. Change whether their lines count as verified (server commands)?"/>
+                        </container>
+                    </widgets></section>
+                    <section name="RadioClock" condition="radio.clockShown"><widgets>
+                        <container style="row items-center q-gutter-x-sm q-mb-sm">
+                            <label type="span" text="${radio.clockText}" style="text-caption"/>
+                            <link url="storeRadioClock" link-type="hidden-form-link" text="${radio.clockToggle}" parameter-map="{meshRadioId:radio.meshRadioId, clockAnyway:radio.clockFlag}"
+                                    confirmation="A radio's clock never goes back: set from a wrong clock it stays wrong. Change how its clock is set?"/>
                         </container>
                     </widgets></section>
                     <label type="p" text="${radio.airtimeLine}" style="text-caption q-mb-xs" condition="radio.airtimeLine"/>

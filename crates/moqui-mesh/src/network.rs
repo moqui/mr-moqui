@@ -550,6 +550,11 @@ pub trait MeshNetwork: Send + Sync {
         let _ = (lat, lon);
         Err(MeshError::Unsupported)
     }
+    /// The position the radio's own advert carries as it last said, millionths of a degree ((0, 0): none); none when
+    /// it cannot say.
+    fn own_position(&self) -> Option<(i32, i32)> {
+        None
+    }
     /// The radio's private key ([`NetworkTraits::custody`]), where its build gives it.
     fn export_private_key(&self) -> Result<PrivateKey, MeshError> {
         Err(MeshError::Unsupported)

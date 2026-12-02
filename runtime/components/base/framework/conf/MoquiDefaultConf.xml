@@ -571,6 +571,15 @@
         <metric name="moqui.security.events" attributes="moqui.security.event"/>
         <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
+        <!-- A node's mesh radios (plans/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
+             rest as one "(other)": crates/moqui-channels/src/mesh/health.rs) -->
+        <metric name="moqui.mesh.radio.connected" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.battery_volts" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.last_frame_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.airtime_used_ratio" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_depth" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_oldest_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.unacknowledged" attributes="moqui.mesh.radio"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>

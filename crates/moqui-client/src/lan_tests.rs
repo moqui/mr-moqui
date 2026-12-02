@@ -415,6 +415,43 @@ fn pins_are_learned_over_the_public_name_kept_several_and_never_changed_over_a_l
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn addresses_heard_by_mesh_are_announced_for_a_pinned_account_and_scanned_at_once() {
+    let dir = scratch("mesh");
+    let base = "https://erp.example.test";
+    let accounts = accounts_with(&dir, base, &[hex(&[1; 32])], &[], &["10.0.0.5:443"]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let routes = Routes::with_parts(
+        Some(Arc::clone(&accounts)),
+        Box::new(|_| Vec::new()),
+        probe_of(&["10.0.0.9:443"], &asked),
+    )
+    .retrying_after(Duration::from_secs(3600));
+    // the public name and the old address both fail: offline, and the next scan would wait an hour
+    let unreachable = |_: &Target| -> Result<(), Tried<()>> { Err(Tried::Unreachable("no route".to_string())) };
+    assert!(routes.route(base, unreachable).is_err());
+    assert_eq!(routes.path(base), Path::Offline);
+    // the server's radio says where it is now: kept, and the next request scans it at once
+    assert!(routes.heard_by_mesh(base, &["10.0.0.9:443".to_string()]));
+    assert_eq!(lock(&accounts).get("acct").unwrap().server_local, vec!["10.0.0.9:443"]);
+    let reached = routes.route(base, |target: &Target| -> Result<(), Tried<()>> {
+        match target {
+            Target::Lan { address, .. } if *address == self::address("10.0.0.9:443") => Ok(()),
+            _ => Err(Tried::Unreachable("no route".to_string())),
+        }
+    });
+    assert!(reached.is_ok());
+    assert_eq!(routes.path(base), Path::Lan);
+    // an account with no pin takes nothing: it never leaves its public name
+    let other = scratch("mesh-nopin");
+    let unpinned = accounts_with(&other, base, &[], &[], &[]);
+    let routes = Routes::with_discovery(Some(Arc::clone(&unpinned)), Box::new(|_| Vec::new()));
+    assert!(!routes.heard_by_mesh(base, &["10.0.0.9:443".to_string()]));
+    assert!(lock(&unpinned).get("acct").unwrap().server_local.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
 /// A TLS server on loopback presenting a certificate of `key`, answering each request `200 ok` and keeping its head.
 fn lan_server(key: &rcgen::KeyPair) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     let cert = rcgen::CertificateParams::new(Vec::<String>::new())

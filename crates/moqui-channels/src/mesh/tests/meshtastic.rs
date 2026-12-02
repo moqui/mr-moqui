@@ -589,3 +589,21 @@ fn a_radios_airtime_is_its_own_share_of_the_last_hour() {
     assert_eq!(radio.meter.budget().share_pct, 1.0);
     assert_eq!(field("airtimeUsedMs"), "18000");
 }
+
+#[test]
+fn a_meshtastic_radios_clock_is_never_set_from_here_and_it_has_its_gauges() {
+    let bed = bed_of(config(), true);
+    let _entered = bed.ctx.enter();
+    // the server's clock sure: a MeshCore radio's would be set; this network keeps its own (CM15)
+    moqui_core::service::clock_sync::set_for_factory(
+        bed.ctx.factory(),
+        Some(moqui_core::service::clock_sync::ClockSync::Synced),
+    );
+    bed.refresh();
+    let sessions = bed.sessions.borrow();
+    let (session, _) = sessions.first().expect("the radio's session");
+    assert!(!session.radio.driver.takes_clock());
+    assert!(!session.clock_set, "no clock set on a radio that keeps its own");
+    // its per-radio gauges, as a MeshCore radio's (CM16)
+    assert_eq!(crate::mesh::health::gauged(), 1);
+}

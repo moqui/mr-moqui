@@ -106,6 +106,7 @@ fn bot_request() -> DeliveryRequest {
         rich: None,
         location: None,
         text_form: None,
+        poll: None,
         attempt: 1,
     }
 }

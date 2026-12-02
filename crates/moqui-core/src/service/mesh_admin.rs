@@ -2173,6 +2173,19 @@ fn create_command_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(address) = own_address(facade, &user_id, &address_id)? else {
         return refuse("notFound", "No such radio of yours");
     };
+    // an app links this radio, key or no key: it is told the server's addresses when they change, from those it has now
+    // over IP (CM15, moqui-channels mesh::whereabouts); kept even when the key is refused below
+    let linked = vec![
+        ("appLinkedDate", stamp(now_millis())),
+        (
+            "whereSentText",
+            factory_now().map_or(Value::Null, |factory| Value::string(where_text(&factory))),
+        ),
+        ("whereSentDate", Value::Null),
+    ];
+    super::chat_bridge::force_new(facade, ADDRESS, || {
+        update_address(facade, &address.chat_address_id, linked)
+    })?;
     // the key replaces the one the app holds: as turning admin on, it needs a strong sign-in in the last hour
     if !crate::user::strong_recent_auth(ENABLE_STRONG_AUTH_MILLIS) {
         crate::web::set_header(super::recent_auth::REAUTH_HEADER, Some("required"));

@@ -2624,7 +2624,7 @@ const roomTemplate = `
                     <q-item-section>
                         <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
-                        <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
+                        <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption, bridge.meshChannel)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
                         <q-item-label v-if="bridge.meshLimited || bridge.waitingCount" caption class="text-warning m-chat-bridge-behind">{{bridgeBehindText(bridge)}}</q-item-label>
                         <q-item-label v-if="bridge.radioWaiting" caption class="text-warning m-chat-bridge-radio-waiting">{{t('Its radio is not answering: messages wait for it')}}</q-item-label>
@@ -3582,7 +3582,11 @@ const chatRoom = {
             else moqui.notifyMessages([{ type: 'warning', message: (err && (err.errors || err.message)) || t('This message could not be encrypted') }]);
         },
         undecryptableText(item) { return moqui.chat.undecryptableText(item.withheld, item.senderName, this.setupNeeded); },
-        bridgeEncryptionText(encryption) {
+        // a mesh channel (get#RoomBridges meshChannel, plans/Chat-Mesh.md CM16) is read by whoever has its secret
+        bridgeEncryptionText(encryption, meshChannel) {
+            if (meshChannel === 'public') return t("Shared with everyone on the mesh: the public channel's secret is known to all");
+            if (meshChannel === 'hashtag') return t("Shared with everyone who has the channel's secret: a hashtag channel's secret is its name");
+            if (meshChannel) return t("Shared with everyone who has the channel's secret");
             if (encryption === 'EndToEnd') return t('End-to-end encrypted through the bridge');
             if (encryption === 'BridgeDecrypted') return t('End-to-end encrypted on that network; the bridge here decrypts it');
             if (encryption === 'Transport') return t('Encrypted in transit only: the network can read it');

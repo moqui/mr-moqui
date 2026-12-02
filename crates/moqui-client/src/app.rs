@@ -328,6 +328,16 @@ impl Client {
         }
     }
 
+    /// The server of the account `id` said its local addresses over the mesh ([`Routes::heard_by_mesh`]): whether they
+    /// were taken.
+    #[cfg_attr(not(feature = "mesh"), allow(dead_code))]
+    pub(crate) fn addresses_heard(&self, id: &str, addresses: &[String]) -> bool {
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        server.is_some_and(|server| self.proxy.routes().heard_by_mesh(&server, addresses))
+    }
+
     /// The path the server of the account `id` was last reached on: its name, a local address, or neither.
     pub fn path_of(&self, id: &str) -> Reached {
         let server = moqui_lib::sync::lock(&self.accounts)

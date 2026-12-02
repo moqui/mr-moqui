@@ -18,8 +18,9 @@
 //! when the radio says some wait, and on a timer when the account's setting polls (on by default). What it hears:
 //!
 //! - from the server's radio: an answer to a line of the outbox (`~<ref> …`, the operation's `mesh` noted), a
-//!   followed room's message (kept as a [`MESH_SERVER`] message of the room), or the radio's own answer (kept for the
-//!   link, which waits on it);
+//!   followed room's message (kept as a [`MESH_SERVER`] message of the room), the server's local addresses (`Here:
+//!   ...`, sent unasked when they change: kept for the LAN path, CM15), or the radio's own answer (kept for the link,
+//!   which waits on it);
 //! - from the other person of a direct room (their key in the config's peers): kept as a [`MESH_PEER`] message, filed
 //!   once IP returns;
 //! - an acknowledgement of a send, handed to the sender waiting on it ([`RadioLink::wait_ack`]).
@@ -67,6 +68,8 @@ pub(crate) struct RadioLink {
     heard: Mutex<Heard>,
     signal: Condvar,
     stop: AtomicBool,
+    /// The radio's own advert position from this device (CM16, [`super::position`]).
+    pub(crate) position: Mutex<super::position::State>,
 }
 
 fn now_ms() -> i64 {
@@ -119,6 +122,7 @@ impl RadioLink {
             }),
             signal: Condvar::new(),
             stop: AtomicBool::new(false),
+            position: Mutex::new(super::position::State::default()),
         });
         let running = Arc::clone(&link);
         let client = Arc::clone(client);
@@ -341,6 +345,10 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
             }) => heard(client, host, link, &from, sent_at, &text),
             Some(_) | None => {}
         }
+        // the radio's own advert position, where the user turned it on (CM16)
+        if link.core.is_connected() {
+            super::position::step(client, link, now_ms());
+        }
         let due = polls && last_fetch.is_none_or(|at| at.elapsed() >= poll);
         if (fetch || due) && link.core.is_connected() {
             last_fetch = Some(Instant::now());
@@ -475,6 +483,16 @@ fn from_server(
                 reference: None,
             };
             keep(client, link, &message)
+        }
+        // the server's local addresses (§4.8, CM15), asked or unasked: the LAN path tries them next, its pin checked
+        ServerLine::Where(addresses) => {
+            if !client.addresses_heard(&link.account, &addresses) {
+                tracing::info!(
+                    "Mesh radio of {}: the server's addresses came, but the account has no pin to check them by",
+                    link.account
+                );
+            }
+            false
         }
         ServerLine::Other(text) => {
             link.note(|heard| {

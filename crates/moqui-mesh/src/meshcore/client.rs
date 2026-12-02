@@ -507,6 +507,10 @@ impl MeshNetwork for MeshCore {
         MeshCore::set_position(self, lat, lon)
     }
 
+    fn own_position(&self) -> Option<(i32, i32)> {
+        self.self_info().map(|info| (info.lat_e6, info.lon_e6))
+    }
+
     fn export_private_key(&self) -> Result<PrivateKey, MeshError> {
         MeshCore::export_private_key(self).map(|key| PrivateKey::from_slice(key.expose()))
     }

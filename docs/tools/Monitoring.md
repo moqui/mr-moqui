@@ -38,13 +38,14 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `system.filesystem.mountpoint`), `moqui.service.pool.active` and `.queued`, and `moqui.request.pool.busy` beside
   `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
-- **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), for the radios a node holds, together (a
-  gauge carries no attributes): `moqui.mesh.radios_connected` and `.radios_down`, `moqui.mesh.battery_min_volts` (the
-  lowest of the connected radios), `moqui.mesh.last_frame_max_seconds` (the oldest last frame), and
-  `moqui.mesh.airtime_used_max_ratio` (the highest share of a radio's airtime budget spent in its window, from 0 to 1),
-  `moqui.mesh.queue_depth` and `moqui.mesh.queue_oldest_seconds` (the deliveries waiting on the radios and the oldest
-  of them, as the last minute's refresh found them) and `moqui.mesh.unacknowledged` (direct sends waiting for their
-  acknowledgement, at most 8 a radio). Each radio's own figures are its readiness check in System › Operations ›
+- **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), a series for each radio a node holds
+  (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as
+  one series `(other)`, summed, or their lowest or highest as the gauge reads): `moqui.mesh.radio.connected` (1, or 0
+  when down), `moqui.mesh.radio.battery_volts` (while connected), `moqui.mesh.radio.last_frame_seconds`,
+  `moqui.mesh.radio.airtime_used_ratio` (the share of its airtime budget spent in its window, from 0 to 1),
+  `moqui.mesh.radio.queue_depth` and `moqui.mesh.radio.queue_oldest_seconds` (the deliveries waiting on it and the
+  oldest of them, as the last minute's refresh found them) and `moqui.mesh.radio.unacknowledged` (direct sends waiting
+  for their acknowledgement, at most 8). Each radio's own figures are also its readiness check in System › Operations ›
   Health (provider `chat.meshRadios`, group Transport, for `ADMIN_CONNECTION_VIEW`: `MeshRadioServices
   check#RadioReadiness`, read from the radios' rows, so a node that stopped shows too) and the Mesh radios section of
   System › Chat Bridges. A radio's check fails `RADIO_DOWN` once it has not been connected for 2 minutes (unplugged, not

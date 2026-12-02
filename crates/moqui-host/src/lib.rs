@@ -185,6 +185,9 @@ mod worker;
 
 mod cluster_edge;
 mod cluster_notify;
+// whether the kernel's clock is synchronized (plans/Chat-Mesh.md §4.2), read where a server boots
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod clock_sync;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).
 #[cfg(any(feature = "ssh", all(feature = "devtools", feature = "tui")))]
 mod command;
@@ -2383,6 +2386,8 @@ fn boot_server_factory(
         tracing::error!("The cluster port did not start, the server starts without it: {err}");
     }
     notws::install_push().map_err(moqui_lib::error::Error::from)?;
+    // whether the kernel's clock is synchronized: a mesh radio's clock is not set from an unsure one (Chat-Mesh §4.2)
+    clock_sync::install();
     #[cfg(feature = "ssh")]
     ssh::install_client(&factory, &runtime_dir);
     #[cfg(feature = "sso")]

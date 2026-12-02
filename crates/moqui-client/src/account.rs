@@ -104,6 +104,16 @@ pub struct RadioSetting {
     /// and not polled.
     #[serde(default)]
     pub background: bool,
+    /// Send this device's position as the radio's own advert position (plans/Chat-Mesh.md §4.11, CM16): public to
+    /// everyone on the mesh who hears it, so off by default. On a phone the position is its location share's while it
+    /// sends one; on the desktop the one entered below ([`crate::mesh`] `own_position`).
+    #[serde(default)]
+    pub position_out: bool,
+    /// The position entered by hand, millionths of a degree (MeshCore's unit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude_e6: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude_e6: Option<i32>,
 }
 
 impl Default for RadioSetting {
@@ -117,6 +127,9 @@ impl Default for RadioSetting {
             poll: true,
             poll_seconds: default_poll_seconds(),
             background: false,
+            position_out: false,
+            latitude_e6: None,
+            longitude_e6: None,
         }
     }
 }

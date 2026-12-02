@@ -1148,7 +1148,10 @@ along with this software (see the LICENSE.md file). If not, see
             meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
             messages waiting for it), and (CM8) radioWaiting (its radio is down: not connected, or nothing from the node
             holding it for 3 minutes, so the room's messages wait for it) and newestInboundDate (when the room's newest
-            message from the mesh came, epoch milliseconds; null for none). The caller has checked access.</description>
+            message from the mesh came, epoch milliseconds; null for none). A mapping to a mesh channel (ch:...) says which
+            kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
+            private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
+            for any other mapping. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1206,6 +1209,12 @@ along with this software (see the LICENSE.md file). If not, see
                         originEnumId: 'CeoInbound'}).selectField('createdDate,eventSeq').orderBy('-eventSeq').limit(1).disableAuthz().list())[0]
                 return {meshLimited: limited, waitingCount: Number(waiting), radioWaiting, newestInboundDate: newest ? toMillis(newest.createdDate) : null}
             }
+            // a mesh channel is shared with everyone who has its secret, whoever is in the room (CM16)
+            const meshChannel = (row) => {
+                const room = String(row.externalRoomId || '')
+                if (!radios[row.chatBridgeId] || !room.startsWith('ch:')) return null
+                return room === 'ch:Public' ? 'public' : room.startsWith('ch:#') ? 'hashtag' : 'private'
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
@@ -1216,7 +1225,8 @@ along with this software (see the LICENSE.md file). If not, see
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
                     encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
-                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null}, meshState(row.chatRoomId, row.chatBridgeId)))
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null, meshChannel: meshChannel(row)},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
                     room.reaction = room.reaction && cap.reaction === true }

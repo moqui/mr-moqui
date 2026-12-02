@@ -91,6 +91,12 @@ fn meshcore_traits_are_the_adapters_limits() {
 }
 
 #[test]
+fn only_a_network_whose_radios_take_the_servers_clock_has_it_set() {
+    assert!(by_network(NetworkId::MeshCore).unwrap().takes_clock());
+    assert!(!by_network(NetworkId::Meshtastic).unwrap().takes_clock());
+}
+
+#[test]
 fn a_row_with_no_way_to_its_radio_is_not_opened() {
     let row = RadioRow {
         mesh_radio_id: "MR1".into(),

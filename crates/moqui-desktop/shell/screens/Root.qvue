@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn v-if="view && !atStart" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back')" @click="goBack"><q-tooltip>{{t('Back')}}</q-tooltip></q-btn>
             <q-toolbar-title class="ellipsis">{{viewTitle ? viewTitle + ' · ' + serverName : serverName}}</q-toolbar-title>
             <q-chip v-if="isOffline" dense square color="warning" text-color="black" icon="sym_o_cloud_off" class="m-shell-offline">{{t('Offline: showing what was last seen')}}
-                <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}</q-tooltip></q-chip>
+                <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}<template v-if="meshDownText"> {{meshDownText}}</template></q-tooltip></q-chip>
             <!-- offline, the account's mesh radio linked and connected: what is sent goes by it (plans/Chat-Mesh.md §4.7) -->
             <q-chip v-if="isOffline && meshUp" dense square color="secondary" text-color="white" icon="sym_o_cell_tower" class="m-shell-mesh"><span class="gt-xs">{{t('By mesh')}}</span>
                 <q-tooltip>{{meshTip}}</q-tooltip></q-chip>
@@ -182,6 +182,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-caption m-muted">{{t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')}}</div>
                 </template>
                 <q-toggle v-else v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
+                <!-- the radio's own advert position (plans/Chat-Mesh.md §4.11, CM16): public to the mesh, so off unless turned on -->
+                <q-toggle v-model="meshBox.positionOut" dense class="m-shell-mesh-position" :label="t('Send my position as this radio\'s advert')"></q-toggle>
+                <template v-if="meshBox.positionOut">
+                    <div class="text-caption text-warning">{{t('Everyone on the mesh who hears the radio sees this position.')}}</div>
+                    <div v-if="meshStatus && meshStatus.backgroundService" class="text-caption m-muted">{{t('From your location while you share it with someone.')}}</div>
+                    <div v-else class="row q-col-gutter-sm">
+                        <q-input v-model="meshBox.latitude" dense outlined class="col m-shell-mesh-latitude" :label="t('Latitude')"></q-input>
+                        <q-input v-model="meshBox.longitude" dense outlined class="col m-shell-mesh-longitude" :label="t('Longitude')"></q-input>
+                    </div>
+                </template>
             </q-card-section>
             <q-list v-if="meshStatus && meshStatus.configured" dense class="m-shell-mesh-status">
                 <q-item><q-item-section>{{meshConnectedText}}</q-item-section></q-item>
@@ -189,6 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-item><q-item-section>{{meshLinkedText}}</q-item-section></q-item>
                 <q-item v-if="meshStatus.batteryMv"><q-item-section>{{t('Battery')}} {{(meshStatus.batteryMv / 1000).toFixed(2)}} V</q-item-section></q-item>
                 <q-item v-if="meshStatus.serverHeardMs"><q-item-section>{{t('The server radio last heard')}} {{when(meshStatus.serverHeardMs)}}</q-item-section></q-item>
+                <q-item v-if="meshDownText"><q-item-section class="text-warning m-shell-mesh-down">{{meshDownText}}</q-item-section></q-item>
             </q-list>
             <q-card-section v-if="meshBox.result" class="text-body2 m-shell-mesh-result">{{meshBox.result}}</q-card-section>
             <q-card-actions align="right" class="q-gutter-xs">
@@ -395,7 +406,7 @@ module.exports = {
             // the account's mesh radio (plans/Chat-Mesh.md §4.7): its status from the host, and its dialog
             meshStatus: null,
             meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
-                device: '', name: '', devices: [], looking: false, background: false }
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' }
         };
     },
     computed: {
@@ -409,7 +420,16 @@ module.exports = {
             const parts = [t('The server cannot be reached over the network: messages go by your mesh radio, as text.')];
             if (status.batteryMv) parts.push(t('Battery') + ' ' + (status.batteryMv / 1000).toFixed(2) + ' V');
             parts.push(status.serverHeardMs ? t('The server radio last heard') + ' ' + this.when(status.serverHeardMs) : t('The server radio not heard yet'));
+            if (this.meshDownText) parts.push(this.meshDownText);
             return parts.join(' · ');
+        },
+        // which path is down while offline (plans/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // the network when the server radio was heard in the last 10 minutes, else the server
+        meshDownText() {
+            const down = this.isOffline && this.meshStatus && this.meshStatus.down;
+            if (down === 'network') return t('The server is up (its radio was heard lately): the network to it is down.');
+            if (down === 'server') return t('The server is not answering: no network reaches it and its radio has not been heard lately.');
+            return '';
         },
         meshIntro() {
             return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
@@ -913,7 +933,8 @@ module.exports = {
             const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
             Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
                 host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
-                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false });
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false, positionOut: setting.positionOut === true,
+                latitude: setting.latitudeE6 != null ? String(setting.latitudeE6 / 1e6) : '', longitude: setting.longitudeE6 != null ? String(setting.longitudeE6 / 1e6) : '' });
             if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
             if (this.meshBox.kind === 'usb') this.meshLook();
         },
@@ -947,7 +968,9 @@ module.exports = {
             const box = this.meshBox;
             const own = this.meshOwnLink;
             const found = box.devices.find((device) => device.address === box.device);
-            this.meshAction('set', { kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+            // degrees entered, kept in millionths (MeshCore's unit); blank or not a number is none
+            const e6 = (text) => { const value = parseFloat(String(text || '').trim()); return Number.isFinite(value) ? Math.round(value * 1e6) : null; };
+            this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
                 host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
         // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said

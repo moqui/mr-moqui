@@ -49,6 +49,10 @@ const WAIT: Duration = Duration::from_secs(3);
 mod airtime;
 /// A radio's custody, health and positions (CM8), on this bed.
 mod care;
+/// A room's bridges marking a mesh channel (CM16), on this bed.
+mod labels;
+/// The server's addresses unasked and its clock (CM15), on this bed.
+mod whereabouts;
 /// A radio running Meshtastic through a fake helper (CM11b), on a bed of its own.
 mod meshtastic;
 
@@ -1240,12 +1244,13 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
         rich: None,
         location: Some(serde_json::json!({"latitude": 1.0, "longitude": 2.0, "label": "Gate 3"})),
         text_form: None,
+        poll: None,
         attempt: 1,
     };
-    assert_eq!(body_of(&request, false), "[location, Gate 3] [photo, 2 KB]");
+    assert_eq!(body_of(&request, false, DIRECT_MAX), "[location, Gate 3] [photo, 2 KB]");
     // a place's coordinates go only when its sender lets their position out on the mesh (CM8)
     assert_eq!(
-        body_of(&request, true),
+        body_of(&request, true, DIRECT_MAX),
         "[location, Gate 3, 1.00000,2.00000] [photo, 2 KB]"
     );
     let unlabelled = DeliveryRequest {
@@ -1253,7 +1258,38 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
         attachments: Vec::new(),
         ..request
     };
-    assert_eq!(body_of(&unlabelled, false), "[location]");
+    assert_eq!(body_of(&unlabelled, false, DIRECT_MAX), "[location]");
+    // a poll goes as its stub in place of its question (CM16), cut to the room one part leaves
+    let poll = DeliveryRequest {
+        location: None,
+        text: Some("Where shall we meet for lunch on Friday?".to_string()),
+        poll: Some(moqui_core::service::chat_bridge::PollSummary {
+            question: "Where shall we meet for lunch on Friday?".to_string(),
+            options: 3,
+        }),
+        ..unlabelled
+    };
+    assert_eq!(
+        body_of(&poll, false, DIRECT_MAX),
+        "[poll: Where shall we meet for lunch on Friday? (3 options)]"
+    );
+    assert_eq!(body_of(&poll, false, 36), "[poll: Where shall…? (3 options)]");
+}
+
+#[test]
+fn a_poll_stub_is_cut_to_fit_its_room_down_to_the_count_alone() {
+    use super::fit::poll_stub;
+    assert_eq!(poll_stub("Lunch?", 2, 160), "[poll: Lunch? (2 options)]");
+    assert_eq!(poll_stub("Lunch", 1, 160), "[poll: Lunch? (1 option)]");
+    // its question on one line, cut on a character boundary with its end marked
+    let cut = poll_stub("Café\nor\tthé, which one do you prefer this week?", 4, 40);
+    assert!(cut.len() <= 40, "{cut}");
+    assert_eq!(cut, "[poll: Café or thé, w…? (4 options)]");
+    for max in 0..60 {
+        let stub = poll_stub("Où déjeunons-nous vendredi à midi ?", 3, max);
+        assert!(stub.len() <= max || stub == "[poll (3 options)]", "{max}: {stub}");
+    }
+    assert_eq!(poll_stub("Lunch?", 3, 10), "[poll (3 options)]");
 }
 
 #[test]

@@ -1480,6 +1480,25 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end radio custody, health and positions ========== -->
 
+    <!-- ========== The server's addresses unasked, and its clock (plans/Chat-Mesh.md §4.2, §4.8, CM15;
+        docs/interfaces/Chat-Mesh.md#an-apps-radio, #radios) ===
+        An app's radio is told the server's local addresses when they change, and a radio's clock is set from the server's
+        only while that is synchronized, or when an administrator sets it anyway (org.moqui.chat.MeshClockServices). -->
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="appLinkedDate" type="date-time"><description>When an mr-moqui app linked this radio as its own (it asked
+            for a command key from its device key at linking, create#CommandKey, given or not): the server's radio then
+            sends it the server's local addresses unasked when they change</description></field>
+        <field name="whereSentText" type="text-medium"><description>The server's local addresses as last told to this app's
+            radio (the where answer, Here: ...), or as it learned them over IP when it linked</description></field>
+        <field name="whereSentDate" type="date-time"><description>When they were last sent unasked: at most once in 10
+            minutes</description></field>
+    </extend-entity>
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="clockAnyway" type="text-indicator" enable-audit-log="true"><description>Y: an administrator sets this radio's clock from the
+            server's even while the server's clock is not synchronized (store#RadioClock); N or empty, the default: a radio's
+            clock is set only from a clock that is synchronized, or whose state this platform cannot read</description></field>
+    </extend-entity>
+    <!-- ========== end the server's addresses unasked, and its clock ========== -->
     <!-- ========== A radio running Meshtastic (plans/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md) ==========
         A bridge of type CbtMeshtastic (adapter meshtastic) whose MeshRadio (networkEnumId MnMeshtastic) is reached
         through the helper the operator installed (mr-gpl-helper, GPL-3.0, a process of its own: chat/mesh@helper-command),
