@@ -1128,7 +1128,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "e602a6d9", make: function (Vue) {
+        "m-assist-card": { hash: "90f0809c", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1580,17 +1580,36 @@
                               ]),
                               _: 1
                             }),
+                            (_ctx.confirmReturn)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: "text-caption text-warning q-px-sm q-pb-xs",
+                                  "data-assist-return-edited": ""
+                                }, _toDisplayString(_ctx.labels.returnEdited), 1))
+                              : _createCommentVNode("", true),
                             _createVNode(_component_q_card_actions, { class: "q-pt-none q-px-sm q-pb-sm" }, {
                               default: _withCtx(() => [
                                 _createVNode(_component_q_btn, {
                                   flat: "",
                                   "no-caps": "",
                                   dense: "",
+                                  color: "primary",
+                                  label: _ctx.confirmReturn ? _ctx.labels.saveAnyway : _ctx.labels.letAssistSave,
+                                  loading: _ctx.status === 'returning',
+                                  disable: _ctx.status === 'abandoning',
+                                  "data-assist-action": "return",
+                                  onClick: _ctx.letAssistSave
+                                }, null, 8, ["label", "loading", "disable", "onClick"]),
+                                _createVNode(_component_q_btn, {
+                                  flat: "",
+                                  "no-caps": "",
+                                  dense: "",
                                   label: _ctx.labels.skip,
                                   loading: _ctx.status === 'abandoning',
+                                  disable: _ctx.status === 'returning',
                                   "data-assist-action": "skip",
                                   onClick: _ctx.skip
-                                }, null, 8, ["label", "loading", "onClick"])
+                                }, null, 8, ["label", "loading", "disable", "onClick"])
                               ]),
                               _: 1
                             })

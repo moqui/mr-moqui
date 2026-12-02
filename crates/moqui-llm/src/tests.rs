@@ -1093,6 +1093,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::ai_task::run_summarize",
         "moqui_llm::ai_task::run_translate",
         "moqui_llm::chat::decide_chat_card",
+        "moqui_llm::chat::decide_mesh_approval",
         "moqui_llm::chat::handle_chat_message",
         "moqui_llm::chat_command::start_chat_command_assist",
         "moqui_llm::constitution::services::create_constitution_customization",
