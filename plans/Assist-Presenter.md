@@ -1,7 +1,7 @@
 # Assist presenter
 
-Status 2026-12-02: plan, checked against the code (Dec 2); nothing built. Decisions D1 to D21 are the user's of
-2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 waits on AP0. The facts of §1 were read from the
+Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; nothing else built. Decisions D1 to D21 are the user's of
+2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 is decided by AP0. The facts of §1 were read from the
 code on Dec 2; the items marked "to check" are checked in AP0 before anything depends on them.
 
 The goal: a host adds Assist to a call as a presenter. Assist runs a browser on the server, shows it on the call's
@@ -71,8 +71,8 @@ size (§2.5), whether external sites are allowed (off) and whether guests may wa
   `chat` with the browser tool's cap.
 - `org.moqui.agent.PresenterServices.start#PresenterSession` (new): the call, the profile, the size, `externalWeb`,
   `guestsView`. It refuses with a reason code when the switch is off (`presenterOff`), the user is not a host of the
-  call (`notFound`), the call is end-to-end encrypted (`encrypted`, D11), no worker has room (`busy`), or the call
-  already has a presenter session (`exists`).
+  call (`notFound`), the call is end-to-end encrypted (`encrypted`, D11), the call has no chat room (`noRoom`), no
+  worker has room (`busy`), or the call already has a presenter session (`exists`).
 - **`AgentPresenterSession`** (new): the call, the profile (`agentId`), the host who started it, the worker, the
   status (`starting`, `live`, `paused`, `ended`), the size, `externalWeb`, `guestsView`, the conversation, the start and
   end and the end's reason. **`AgentPresenterDirector`**: the session, a user, who granted it, from and thru dates.
@@ -318,9 +318,30 @@ for CONNECT and plain HTTP, with no reqwest underneath.
 ### 2.12 Resources
 
 One Chromium per session, started on demand and stopped at the end, with no warm pool by default
-(`@warm-browsers`, 0), since a quiet instance favours memory. `calls/presenter@max-sessions` (2) per worker. AP0
-records the memory and CPU of a session at the 1920 × 1080 and the 1080 × 1920 scale-2 presets, plain and sharp, and
-sets the defaults from them.
+(`@warm-browsers`, 0), since a quiet instance favours memory. `calls/presenter@max-sessions` (2) per worker, from
+AP0's numbers below.
+
+**AP0's results** (Dec 2; Chromium 156 `--headless=new`, Debian trixie's build in an arm64 Linux container as user 1000
+with all capabilities dropped but `SYS_CHROOT`, `no-new-privileges` and `podman/chromium-seccomp.json`, and Google
+Chrome on macOS; a scratch script, not kept):
+- **Capture.** A call tab captures the content tab with no picker by `--auto-select-tab-capture-source-by-title`,
+  with the content tab in the same browser context and in another one (`getDisplayMedia` with `preferCurrentTab`
+  false, `selfBrowserSurface` `exclude`, under a user gesture from `Runtime.evaluate`). The title is needed only at
+  selection: the worker sets it to a session token, then puts the page's own back, and the capture follows the tab's
+  later navigations and titles. Open point 1 is decided: the new headless mode, no virtual display, D3 holds.
+- **The sandbox** reports "adequately sandboxed" in the container (PID and network namespaces, seccomp-BPF with
+  TSYNC), with no `--no-sandbox`.
+- **Size.** A window's bounds include its frame, so the content size is set by `Emulation.setDeviceMetricsOverride`
+  on a window at least that big; a capture is the CSS size whatever the device scale (1080 × 1920 at scale 2 is sent
+  as 1080 × 1920), so **sharp** needs the window at device pixels and is left to AP2's measurement.
+- **Cost**, worst case (a full-screen canvas redrawn every frame), the capture encoded by libvpx (VP8) to a loopback
+  peer: 1920 × 1080 at 30 fps, about 400 kbit/s and 1.4 cores; 1080 × 1920 at scale 2, 28 fps and 1.6 cores; about
+  1.7 GB of resident memory summed over Chromium's processes (shared pages counted in each). An app screen at rest
+  costs little; the default of two sessions per worker stands for a 4-core worker.
+- **Guests** of a call are `CallParticipant`s, not members of the call's chat room, so the external-member rule does
+  not fire for them (it can for a room bridged to another network). A call with no chat room (a meeting link made
+  without one) cannot take requests: `start#PresenterSession` refuses it (`noRoom`).
+- The one-time key, the proxy and the `Fetch` hold are proved by AP1's tests rather than the spike.
 
 ### 2.13 Voice
 
@@ -442,12 +463,11 @@ D22 and D23 are the user's of 2026-12-02; D24 to D27 follow from the check again
 
 ## 6. Open points
 
-1. **Headless capture,** after AP0's numbers: the new headless mode if a call tab captures the content tab without a
-   picker (the user's of Dec 2); otherwise decided with the user between headful under a virtual display (Xvfb or a headless Wayland compositor), or the Rust leg from a DevTools
-   screencast with a VP8 encoder on the server, which would revisit D3.
+1. **Headless capture:** decided by AP0 (Dec 2): the new headless mode captures the content tab without a picker, in
+   another browser context too (§2.12), as the user's rule of Dec 2 asked; no virtual display, and D3 holds.
 
-The other points of the first pass are decided: encrypted calls (D15), the role check (D16), many workers (D17),
-host takeover (D18), cost (D19), bot checks (D20) and pointing (D21).
+No point is open. The other points of the first pass are decided: encrypted calls (D15), the role check (D16, revised
+by D22), many workers (D17, D23), host takeover (D18), cost (D19), bot checks (D20) and pointing (D21).
 
 ## 7. Later and not in scope
 
