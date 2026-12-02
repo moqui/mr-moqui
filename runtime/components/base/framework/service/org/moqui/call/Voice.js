@@ -1116,6 +1116,47 @@ function jingleGateway(number) {
   return String(config.gateway || 'cheogram.com').trim().toLowerCase()
 }
 
+/**
+ * The settings a provider profile starts a trunk with (J7): what docs/interfaces/SIP.md says of each; the host, the
+ * account and anything not named are the administrator's. JMP: UDP and plain RTP, registering, never emergency-capable,
+ * its account by the bot's `reset sip account` (port 5008 as JMP's hub shows it).
+ */
+const PROFILE_PRESETS = {
+  VppTelnyx: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppTwilio: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppSinch: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppJmp: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'Y', emergencyCapable: 'N', port: 5008 },
+  VppGeneric: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppPlainLan: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'N', emergencyCapable: 'N' },
+}
+
+/** The provider profiles' presets (get#TrunkPresets). */
+function trunkPresets() {
+  return { presetList: Object.keys(PROFILE_PRESETS).map((providerProfileEnumId) => Object.assign({ providerProfileEnumId },
+    PROFILE_PRESETS[providerProfileEnumId], { port: PROFILE_PRESETS[providerProfileEnumId].port || null })) }
+}
+
+/**
+ * Internal (JmpServices.apply#SipAccount, J7; its caller checked the number is the user's own): the SIP account of the
+ * JMP number phoneNumber as its trunk: the JMP trunk the number has changed (or a new one), profile JMP with its
+ * preset, registering with username and password at host:port, and the number's trunk set to it.
+ */
+function storeJmpTrunk(p) {
+  const number = one(NUMBER, { phoneNumber: p.phoneNumber })
+  if (!number) return refuse('notFound', 'No such number')
+  const current = blank(number.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: number.voiceTrunkId })
+  const keep = current && current.providerProfileEnumId === 'VppJmp' ? current.voiceTrunkId : null
+  const out = saveTrunk(Object.assign({}, PROFILE_PRESETS.VppJmp, { voiceTrunkId: keep, name: 'JMP ' + p.phoneNumber,
+    providerProfileEnumId: 'VppJmp', host: p.host, port: p.port || PROFILE_PRESETS.VppJmp.port, username: p.username,
+    password: p.password, disabled: 'N' }))
+  if (out.reasonCode) return out
+  if (number.voiceTrunkId !== out.voiceTrunkId) {
+    number.set('voiceTrunkId', out.voiceTrunkId)
+    number.update()
+  }
+  return { voiceTrunkId: out.voiceTrunkId }
+}
+
 function profileAllowsInsecure(enumId) {
   return one('moqui.basic.Enumeration', { enumId, enumTypeId: 'VoiceProviderProfile' })?.optionValue === 'Y'
 }
@@ -1151,6 +1192,11 @@ function findTrunks() {
 function storeTrunk(p) {
   const denied = notAdmin()
   if (denied) return denied
+  return saveTrunk(p)
+}
+
+/** A trunk made or changed with storeTrunk's checks, whoever asks (the caller decided they may). */
+function saveTrunk(p) {
   let trunk = blank(p.voiceTrunkId) ? null : find(TRUNK).condition('voiceTrunkId', p.voiceTrunkId).forUpdate(true).one()
   if (!blank(p.voiceTrunkId) && !trunk) return refuse('notFound', 'Trunk not found')
   const pick = (key, fallback) => (p[key] !== undefined && p[key] !== null ? p[key] : trunk ? trunk[key] : fallback)
@@ -1615,6 +1661,8 @@ const operations = {
   deleteTrunk, findNumbers, storeNumber, deleteNumber, findGrants, grantCallerId, revokeCallerId, findLocations,
   storeLocation, deleteLocation, getPolicy, updatePolicy, findUserSettings, storeUserSetting, findAuthBlocks,
   clearAuthBlock,
+  // J7: the profiles' presets, and a JMP number's trunk from its bot's SIP account (JmpServices.apply#SipAccount)
+  trunkPresets, storeJmpTrunk,
 }
 
 function execute(op, parameters) {

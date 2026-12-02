@@ -47,6 +47,8 @@ pub mod groupme;
 pub mod jmp;
 #[cfg(feature = "jmp-client")]
 pub mod jmp_client;
+#[cfg(feature = "jmp-client")]
+pub mod jmp_commands;
 pub mod lease;
 #[cfg(feature = "mesh")]
 pub mod mesh;
@@ -92,7 +94,11 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
 
 /// The crate's Rust services: a JMP number's inbound stanzas.
 fn register_services(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
-    jmp::register(map)
+    jmp::register(map)?;
+    // JMP's account commands (J7)
+    #[cfg(feature = "jmp-client")]
+    jmp_commands::register(map)?;
+    Ok(())
 }
 
 /// Call a framework service with authorization off (the adapters' internal calls), its recorded errors an error here and

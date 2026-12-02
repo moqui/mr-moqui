@@ -268,6 +268,12 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
     emergency-capable (`emergencyNotOffered`).
 - The leg to JMP is not encrypted (JMP says its SIP calls are not); the browser's leg is. Use TLS and SRTP instead if
   the live check finds the host offers them.
+- **From Moqui** (J7): with the number's texts through its JMP bridge, Settings, Chat, JMP, Account lists the bot's
+  commands (XEP-0050, asked over federation from the number's address) and runs one step by step, its form a row a
+  field. A completed command whose result names a SIP account (a username, a password and a server) makes or changes
+  the number's JMP trunk with it (`JmpServices.apply#SipAccount`: the JMP preset, registering) and sets the number's
+  trunk, so `reset sip account` needs no copying. System, Voice, Trunks also starts its add dialog from a provider's
+  preset (`get#TrunkPresets`; JMP: UDP, plain RTP, registering, port 5008, not emergency-capable).
 - A home or office that needs emergency calls keeps another trunk marked emergency-capable.
 
 ### Calls by Jingle (JMP, not yet verified)

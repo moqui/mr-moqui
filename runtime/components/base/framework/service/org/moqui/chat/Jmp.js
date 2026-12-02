@@ -204,7 +204,26 @@ function disconnectMine(p) {
   return { chatBridgeId: bridge.chatBridgeId }
 }
 
-const operations = { ensureBotRoom, getMine, connectMine, disconnectMine }
+/**
+ * Internal (run#Command, J7): the SIP account a JMP command's result names (`reset sip account`) as the number's JMP
+ * trunk: made or changed through Voice.js (profile JMP: UDP, plain RTP, registering, never emergency-capable), and the
+ * number's trunk set to it. The server is host:port (JMP gives a Bandwidth host and its port).
+ */
+function applySipAccount(p) {
+  const bridge = one(BRIDGE, { chatBridgeId: p.chatBridgeId })
+  if (!isJmp(bridge)) return refuse('notJmp', 'Not a JMP bridge')
+  const number = String(configOf(bridge).number || '')
+  if (!one(NUMBER, { phoneNumber: number })) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
+  const server = String(p.server || '').trim().replace(/^sips?:/i, '')
+  const match = /^\[?([A-Za-z0-9.:-]+?)\]?(?::(\d{1,5}))?$/.exec(server)
+  if (!match) return refuse('badServer', 'The SIP account\'s server is not a host and port')
+  const out = ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('storeJmpTrunk', {
+    phoneNumber: number, host: match[1], port: match[2] ? Number(match[2]) : 5060, username: String(p.username || '').trim(),
+    password: String(p.password || '') }) || {}
+  return { voiceTrunkId: out.voiceTrunkId || null, reasonCode: out.reasonCode || null }
+}
+
+const operations = { ensureBotRoom, getMine, connectMine, disconnectMine, applySipAccount }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown JMP operation ' + op)

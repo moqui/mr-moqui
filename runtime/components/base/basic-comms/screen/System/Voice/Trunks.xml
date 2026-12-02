@@ -17,9 +17,13 @@ along with this software (see the LICENSE.md file). If not, see
     Reachable or Failed) and its last error, its provider profile (and whether a live check verified it), whether it takes
     emergency calls. Add and Edit are dialogs; TLS with SRTP is the default, and UDP, TCP or plain RTP only with a profile that
     allows them. The password is never shown: an empty one keeps the old. org.moqui.call.VoiceServices find#, store# and
-    delete#VoiceTrunk. -->
+    delete#VoiceTrunk. A provider's link (JMP, Telnyx, ...) starts the add dialog from its profile's preset (presetProfile,
+    get#TrunkPresets; plans/JMP-Chat.md J7). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Trunks" default-menu-index="2">
+
+    <!-- J7: the add dialog starts from this provider profile's preset (get#TrunkPresets) -->
+    <parameter name="presetProfile"/>
 
     <transition name="storeTrunk">
         <service-call name="org.moqui.call.VoiceServices.store#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId || null, name:name, host:host,
@@ -54,11 +58,27 @@ along with this software (see the LICENSE.md file). If not, see
         }))
         newTrunk = {transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', providerProfileEnumId: 'VppGeneric', registerFlag: 'Y',
             emergencyCapable: 'N', algorithms: 'SHA-256,MD5', disabled: 'N'}
+        // J7: a provider profile's preset fills the add dialog (what docs/interfaces/SIP.md says of the provider)
+        const presets = Array.from((ec.service.sync().name('org.moqui.call.VoiceServices.get#TrunkPresets').disableAuthz().call() || {}).presetList || [])
+        const preset = presets.find((p) => p.providerProfileEnumId === presetProfile)
+        if (preset) {
+            for (const key of ['providerProfileEnumId', 'transportEnumId', 'mediaEncryptionEnumId', 'registerFlag', 'emergencyCapable']) newTrunk[key] = preset[key]
+            if (preset.port) newTrunk.port = String(preset.port)
+            presetText = ec.resource.expand(L('The add dialog starts from ${profile}\'s settings'), '', {profile: preset.providerProfileEnumId === 'VppJmp' ? 'JMP' : preset.providerProfileEnumId.replace(/^Vpp/, '')})
+        } else {
+            presetText = ''
+        }
+        presetLinks = [{presetProfile: 'VppJmp', text: 'JMP'}, {presetProfile: 'VppTelnyx', text: 'Telnyx'}, {presetProfile: 'VppTwilio', text: 'Twilio'},
+            {presetProfile: 'VppSinch', text: 'Sinch'}, {presetProfile: 'VppPlainLan', text: L('A PBX')}]
     ]]></script></actions>
     <widgets>
         <container style="row items-center q-mb-sm">
             <label type="h6" text="Trunks" style="q-my-none"/>
             <container style="col"/>
+            <section-iterate name="PresetLinks" list="presetLinks" entry="presetLink"><widgets>
+                <link url="." text="${presetLink.text}" style="m-btn-flat" parameter-map="{presetProfile:presetLink.presetProfile}"/>
+            </widgets></section-iterate>
+            <section name="PresetNote" condition="presetText"><widgets><label text="${presetText}" style="text-caption m-muted q-mx-sm"/></widgets></section>
             <container-dialog id="NewTrunkDialog" button-text="Add a trunk" icon="sym_o_add" width="720" title="Add a trunk" type="primary">
                 <form-single name="NewTrunk" transition="storeTrunk" map="newTrunk" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>

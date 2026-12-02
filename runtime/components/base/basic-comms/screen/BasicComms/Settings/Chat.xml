@@ -28,7 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
     chat@groupme-self-service is false. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
     get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
-    JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false. Mesh, when the server has a mesh radio or the user an address
+    JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false, and Account (JmpCommands:
+    JMP's account commands, J7). Mesh, when the server has a mesh radio or the user an address
     (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
     a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
     last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
@@ -360,6 +361,8 @@ along with this software (see the LICENSE.md file). If not, see
                                     <link url="connectJmp" link-type="hidden-form-link" icon="sym_o_link" text="Connect" style="m-btn-flat"
                                             parameter-map="{phoneNumber:phoneNumber}"/></conditional-field>
                                 <conditional-field condition="jmp" title="">
+                                    <link url="../JmpCommands" text="Account" icon="sym_o_manage_accounts" style="m-btn-flat"
+                                            parameter-map="{chatBridgeId:chatBridgeId}"/>
                                     <link url="disconnectJmp" link-type="hidden-form-link" icon="sym_o_link_off" text="Disconnect" style="m-btn-flat"
                                             parameter-map="{phoneNumber:phoneNumber}" confirmation="Disconnect JMP for ${phoneNumber}? Its rooms keep their history, and its texts stop coming here."/></conditional-field>
                                 <default-field title=""><display text=""/></default-field></field>

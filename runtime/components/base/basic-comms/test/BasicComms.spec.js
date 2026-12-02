@@ -673,3 +673,29 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
         otherErrors != ""
     }
 })
+
+// plans/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
+// which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
+feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
+    when() {
+        login("john.doe")
+        const john = ec.user.userId
+        const bridge = "BC_SPEC_JMP"
+        sys(() => {
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll()
+            ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: bridge, typeEnumId: "CbtSms", adapterName: "sms-jmp",
+                name: "JMP spec", ownerUserId: john, statusId: "CbsNotConnected",
+                configJson: JSON.stringify({number: "+15550009299", gateway: "cheogram.com"})}).create()
+        })
+        const account = render(root, "Settings/JmpCommands", "html", {chatBridgeId: bridge})
+        const trunks = render("component://tools/screen/System.xml", "Voice/Trunks", "html", {presetProfile: "VppJmp"})
+        sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll())
+        return {account, trunks}
+    },
+    then({account, trunks}) {
+        account.status == 200 && !account.broken
+        account.output.includes("JMP account") && account.output.includes("could not be listed")
+        trunks.status == 200 && !trunks.broken
+        trunks.output.includes("starts from JMP") && trunks.output.includes("5008")
+    }
+})

@@ -641,6 +641,11 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   server's signature is checked. The password is kept in the bridge's encrypted `configJson`. From the stream only the
   gateway's messages (or carbons and archived copies of them) are taken, by the same checks as `receive#JmpStanza`; a
   server's ping is answered, anything else is dropped.
+- **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
+  (not remote) run only for the JMP bridge's owner or a ChatBridgeAdmin, and send only to that bridge's gateway, from
+  its number's address; the answers are data forms shown as text and fields, never markup. A result's SIP account
+  changes only that number's JMP trunk (`apply#SipAccount`, internal), with the JMP preset's transport and media and
+  never emergency-capable, so a command cannot point another number's calls elsewhere.
 - **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
   message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
   and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
