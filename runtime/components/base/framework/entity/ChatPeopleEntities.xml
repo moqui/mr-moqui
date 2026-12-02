@@ -36,7 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An address a user put in one of their people. The key makes each address belong to at most one person
             of that user, whatever the app's contacts say. addressKey: user:userId (a user of this server), tel:+E.164 (an
             outside number: its SMS and RCS rooms), email:address in lower case, ext:chatExternalUserId (a person on a
-            bridge's network, GroupMe). At most 2,000 rows a user.</description>
+            bridge's network, GroupMe), xmpp:bare JID in lower case (a person on another XMPP server, from the user's own
+            conversation with it). At most 2,000 rows a user.</description>
         <field name="ownerUserId" type="id" is-pk="true"/>
         <field name="addressKey" type="text-medium" is-pk="true"/>
         <field name="chatPersonId" type="id"/>

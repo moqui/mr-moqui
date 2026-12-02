@@ -27,12 +27,19 @@ along with this software (see the LICENSE.md file). If not, see
             when it failed). personList, each {personKey (p:id for a
             person the user changed, else a:its lowest address), name, nameFrom (mine, user, contact or empty), edited,
             reachable (false: a user the signed-in user may not reach, refused or blocking: no new chat),
-            userId, contactUrl, addresses [{addressKey, kind (user, tel, email, ext), label}], rooms [{chatRoomId, network
-            (moqui, sms, rcs, groupme), encrypted, fromNumber, lastMessageDate, lastInboundDate, notConnected}], ways (kind
-            room, direct, text or mail; network; chatRoomId, userId, number, fromNumber, address, url; blocked; reasonCode
-            optedOut or notConnected), best (the first way, or null), blocked (a user the signed-in user blocked: no way)}.
-            A person who is a user of this server shows only the numbers and addresses of the user's own rooms and rows,
-            never the contacts' or the account's. roomPersonMap: chatRoomId to personKey.</description>
+            userId, contactUrl, addresses [{addressKey, kind (user, tel, email, ext, xmpp), label}], rooms [{chatRoomId, network
+            (moqui, sms, rcs, groupme, xmpp), encrypted, fromNumber, lastMessageDate, lastInboundDate, notConnected}], ways (kind
+            room, direct, text, mail or mesh; network; chatRoomId, userId, number, fromNumber, address, url; a mesh way's
+            meshNetwork, followed, radioName and fingerprint; blocked; reasonCode optedOut, notConnected, notFollowed or
+            quiet), best (the first way, or null), blocked (a user the signed-in user blocked: no way), meshReachable (a
+            usable mesh way), radios [{network, name, fingerprint}] (only a user's who shares a direct room with the
+            signed-in user and allows radio to radio; never a key)}. A mesh way is listed only for a user who shares a plain
+            direct room with the signed-in user and has a radio that follows it or allows radio to radio; it is usable
+            only where the radio follows it. It is listed last and is the best only where no other way is up by what the
+            user can already see (a bridged room's or text's bridge or federation status); presence and push devices never
+            decide it, and Moqui chat is always up, so for a user of this server it is never the best (plans/Chat-Mesh.md
+            §4.13, CM14). A person who is a user of this server shows only the numbers and addresses of the user's own
+            rooms and rows, never the contacts' or the account's. roomPersonMap: chatRoomId to personKey.</description>
         <out-parameters>
             <parameter name="personList" type="List"><parameter name="person" type="Map"/></parameter>
             <parameter name="roomPersonMap" type="Map"/>
@@ -45,8 +52,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="merge" noun="ChatPeople">
         <description>Put people together for the signed-in user: one person with every address the persons named
             (personKeyList) show and the addresses given (addressKeyList: user:userId, tel:number, email:address,
-            ext:chatExternalUserId; an address the user is shown in a person brings that person). Each must be one the user may name:
-            a user they may reach, a number, a mail address, a bridge person of one of their own conversations. Changes only
+            ext:chatExternalUserId, xmpp:JID; an address the user is shown in a person brings that person). Each must be one the user may name:
+            a user they may reach, a number, a mail address, a bridge person or a JID of one of their own conversations. Changes only
             the user's own rows. A typed address is matched only against what the user is shown, and joins a user of this
             server only when already shown (notShown). reasonCode: badAddress, userNotFound, notYourRoom, personNotFound,
             nothingToMerge, twoUsers, notShown, contactsUnavailable (the contacts could not be asked now),
@@ -95,6 +102,23 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="personKey" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatPeople.js').execute('resetPerson', context))</script></actions>
+    </service>
+
+    <service verb="open" noun="MeshWay">
+        <description>The mesh way of a person (plans/Chat-Mesh.md §4.13, CM14): the signed-in user's plain direct room of two
+            (chatRoomId) with a user who has a registered radio, checked when the way is chosen by the rule find#ChatPeople
+            lists it by: reached only where a radio of theirs follows the room by their own choice (`to name` or `follow`
+            from it), its server radio is connected and it is not in its quiet time: answered with the room. No follow is
+            made for them, which would spend their radio's airtime without their consent. reasonCode: notFound, notOnMesh
+            (as for a user with no radio), notFollowed (the message says how they can follow it), notConnected,
+            quiet.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="followed" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatPeople.js').execute('openMeshWay', context))</script></actions>
     </service>
 
     <service verb="find" noun="ContactPeople" type="rust" location="moqui_core::service::contacts::find_contact_people"

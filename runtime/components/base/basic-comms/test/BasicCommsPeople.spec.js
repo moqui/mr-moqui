@@ -6,7 +6,11 @@
 // a typed address cannot probe what the hook knows; one user's changes are theirs alone; an automatic person's key stays
 // when a message comes; the ways come best first (Moqui chat, then the network they wrote on, then SMS, then mail) and a
 // blocked number is never best; the mail line of an outside person comes from the contact's address (find#DirectChatMail)
-// with the hook asked once for both; with the hook's hour used, rename and merge wait. Nothing is sent.
+// with the hook asked once for both; with the hook's hour used, rename and merge wait. Across networks (plans/Chat-Mesh.md
+// §4.13, CM14): the mesh is a user's last way and never their best, whatever their presence; a radio's name and
+// fingerprint show only with allowPeer and a shared direct room, a key never; a radio is told of only where it follows the
+// room or allows radio to radio, and its way is usable only where it follows; a JID is a person of its own until the
+// viewer merges it. Nothing is sent, and no follow is made for anyone.
 // Run: ./moq test basic-comms --spec BasicCommsPeople
 const A = "CHAT_PEOPLE_SPEC_A"
 const B = "CHAT_PEOPLE_SPEC_B"
@@ -143,6 +147,7 @@ spec({
         ec.user.internalLoginUser(username(A))
         try { sys(() => ec.resource.script("component://framework/service/org/moqui/call/CallHandling.js").execute("unblockNumber", {phoneNumber: "+15553334009"})) } catch (err) { ec.logger.warn("unblock: " + err) }
         ec.message.clearErrors()
+        clearMesh()
     }
 })
 
@@ -368,5 +373,262 @@ feature("with the hook's asks used, an automatic person's rename waits too", {
     },
     then({rename}) {
         rename.reasonCode == "contactsUnavailable"
+    }
+})
+
+// ---- People across networks (plans/Chat-Mesh.md §4.13, CM14): radios and JIDs ----
+// M's radio follows M's direct room with A (M's own choice) and allows nothing else; P's allows radio to radio (allowPeer)
+// and follows nothing; Q's allows it too, but A shares no direct room with Q; R (who blocked A) allows it; A's own radio
+// allows nothing and follows nothing. The server's radio is a MeshRadio row written connected (no radio is opened:
+// `moqui test` runs no bridge worker). Keys are made for the spec, never a real radio's.
+const M = "CHAT_PEOPLE_SPEC_M"
+const P = "CHAT_PEOPLE_SPEC_P"
+const Q = "CHAT_PEOPLE_SPEC_Q"
+const MESH = "CHAT_PEOPLE_SPEC_MESH"
+const keyOf = prefix => prefix + "0".repeat(64 - prefix.length)
+const RADIO_KEYS = {
+    [M]: keyOf("d1e2f3a4b5c6"),
+    [P]: keyOf("d2e3f4a5b6c7"),
+    [Q]: keyOf("d3e4f5a6b7c8"),
+    [A]: keyOf("d4e5f6a7b8c9"),
+    [R]: keyOf("d5e6f7a8b9c0")
+}
+const ALLOW_PEER = [P, Q, R]
+const fingerprintOf = key => key.slice(0, 16).match(/.{4}/g).join(" ")
+const M_NUMBER = "+15553334101"
+const Q_NUMBER = "+15553334102"
+const LOCAL_JID = username(A) + "@people-spec.local"
+// a JID whose local part is M's username, and the same name on another server: neither is M
+const JID_ONE = username(M) + "@remote.example"
+const JID_TWO = username(M) + "@other.example"
+// M's last heartbeat, minutes ago (0: present): it never changes the order
+const presence = (userId, minutesAgo) => {
+    const at = new Date(Date.now() - minutesAgo * 60000)
+    store("moqui.security.UserStatus", {userId, statusEnumId: "UpsOnline", lastSeenDate: at, lastActiveDate: at})
+}
+const radioStatus = statusId =>
+    store("moqui.chat.MeshRadio", {
+        meshRadioId: MESH,
+        chatBridgeId: MESH,
+        networkEnumId: "MnMeshCore",
+        connectionKind: "serial",
+        serialPath: "/dev/people-spec",
+        statusId
+    })
+const quietM = until =>
+    sys(() =>
+        ec.entity
+            .find("moqui.chat.MeshFollow")
+            .condition({chatBridgeId: MESH, externalKey: RADIO_KEYS[M]})
+            .updateAll({quietUntil: until})
+    )
+const meshWay = person => (person ? person.ways.find(way => way.kind == "mesh") : null) || null
+function clearMesh() {
+    sys(() => {
+        ec.entity.find("moqui.chat.MeshFollow").condition("chatBridgeId", MESH).deleteAll()
+        ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", MESH).deleteAll()
+        ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", "in", Object.values(RADIO_KEYS)).deleteAll()
+        ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", MESH).deleteAll()
+        ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", MESH).deleteAll()
+    })
+}
+
+feature("a user's mesh way is listed last and never the best: presence never decides the order", {
+    when() {
+        clearMesh()
+        store("moqui.chat.ChatBridge", {
+            chatBridgeId: MESH,
+            typeEnumId: "CbtMeshCore",
+            adapterName: "meshcore",
+            name: "People spec radio",
+            statusId: "CbsConnected"
+        })
+        radioStatus("MrsConnected")
+        for (const userId of [M, P, Q]) makeUser(userId, "People " + userId.slice(-1))
+        for (const [userId, key] of Object.entries(RADIO_KEYS)) {
+            store("moqui.chat.ChatAddress", {
+                chatAddressId: "CHAT_PEOPLE_SPEC_RADIO_" + userId.slice(-1),
+                userId,
+                networkEnumId: "MnMeshCore",
+                externalKey: key,
+                addressName: "Radio " + userId.slice(-1),
+                fingerprint: fingerprintOf(key),
+                chatBridgeId: MESH,
+                linkedDate: new Date(),
+                allowPeer: ALLOW_PEER.includes(userId) ? "Y" : "N"
+            })
+        }
+        rooms.withM = as(A, "org.moqui.chat.ChatServices.create#Room", {
+            roomTypeEnumId: "direct",
+            memberUserIdList: [M]
+        }).chatRoomId
+        rooms.withP = as(A, "org.moqui.chat.ChatServices.create#Room", {
+            roomTypeEnumId: "direct",
+            memberUserIdList: [P]
+        }).chatRoomId
+        rooms.mNumber = pairRoom(OURS, M_NUMBER)
+        rooms.qNumber = pairRoom(OURS, Q_NUMBER)
+        // M's radio follows our room, as M's `to` from the radio would
+        const follow =
+            sys(() =>
+                ec.service
+                    .sync()
+                    .name("org.moqui.chat.MeshServices.store#Follow")
+                    .parameters({chatBridgeId: MESH, externalKey: RADIO_KEYS[M], chatRoomId: rooms.withM})
+                    .call()
+            ) || {}
+        presence(M, 0)
+        const present = personOf(people(A), rooms.withM)
+        // no heartbeat for two hours: the order is the same (presence would tell who is invisible or away)
+        presence(M, 120)
+        const absent = personOf(people(A), rooms.withM)
+        // M's radio in its quiet time: listed, not usable, not the best
+        quietM(new Date(Date.now() + 3600000))
+        const quiet = personOf(people(A), rooms.withM)
+        const quietOpen = chat(A, "meshWay", {chatRoomId: rooms.withM})
+        quietM(null)
+        // M's number (an SMS room on a connected bridge) is M by A's own merge: it reaches M now
+        const merged = chat(A, "mergePeople", {personKeys: present.personKey, addressKeys: "tel:" + M_NUMBER})
+        const texting = personOf(people(A), rooms.withM)
+        // the number apart again, and the server's radio down: not usable, not the best, and refused when chosen
+        chat(A, "separatePerson", {addressKey: "tel:" + M_NUMBER})
+        radioStatus("MrsNotConnected")
+        const down = personOf(people(A), rooms.withM)
+        const downOpen = chat(A, "meshWay", {chatRoomId: rooms.withM})
+        radioStatus("MrsConnected")
+        presence(M, 0)
+        return {follow, present, absent, quiet, quietOpen, merged, texting, down, downOpen}
+    },
+    then({follow, present, absent, quiet, quietOpen, merged, texting, down, downOpen}) {
+        follow.reasonCode == null
+        // present in chat: Moqui chat first, the mesh last, followed and usable
+        present.best.network == "moqui"
+        present.ways[present.ways.length - 1].kind == "mesh"
+        meshWay(present).followed && meshWay(present).chatRoomId == rooms.withM && meshWay(present).reasonCode == null
+        present.meshReachable
+        // two hours without a heartbeat: Moqui chat still the best, the mesh still last and usable
+        absent.best.network == "moqui"
+        absent.ways[absent.ways.length - 1].kind == "mesh" && !absent.ways[absent.ways.length - 1].best
+        absent.meshReachable
+        // quiet: listed, not usable, never the best; refused when chosen
+        meshWay(quiet).reasonCode == "quiet" && quiet.best.kind != "mesh" && !quiet.meshReachable
+        quietOpen.reasonCode == "quiet"
+        // with a connected SMS room of M's too: the mesh still last
+        merged.reasonCode == null
+        texting.best.kind != "mesh"
+        texting.ways[texting.ways.length - 1].kind == "mesh"
+        texting.ways.some(way => way.kind == "room" && way.chatRoomId == rooms.mNumber)
+        // the radio not connected: listed, not usable, not the best, refused at the click
+        meshWay(down).reasonCode == "notConnected"
+        down.best.kind != "mesh"
+        downOpen.reasonCode == "notConnected"
+    }
+})
+
+feature(
+    "a radio is told of only where it follows our room or allows radio to radio; its name only with allowPeer; never a key; a way not followed makes no follow",
+    {
+        when() {
+            const before = people(A)
+            // Q is a person of A's only by A's merge with Q's number: no direct room
+            const mergedQ = chat(A, "mergePeople", {
+                personKeys: personOf(before, rooms.qNumber).personKey,
+                addressKeys: "user:" + Q
+            })
+            const out = people(A)
+            // as the screen calls it, and the service, for its message
+            const opened = chat(A, "meshWay", {chatRoomId: rooms.withP})
+            const told = as(A, "org.moqui.chat.ChatPeopleServices.open#MeshWay", {chatRoomId: rooms.withP})
+            const after = personOf(people(A), rooms.withP)
+            const again = chat(A, "meshWay", {chatRoomId: rooms.withM})
+            // M sees A: A's radio allows nothing and follows nothing
+            const mView = people(M)
+            const refused = chat(M, "meshWay", {chatRoomId: rooms.withM})
+            const pFollows = sys(() =>
+                ec.entity
+                    .find("moqui.chat.MeshFollow")
+                    .condition({chatAddressId: "CHAT_PEOPLE_SPEC_RADIO_P", chatRoomId: rooms.withP})
+                    .condition("thruDate", null)
+                    .count()
+            )
+            return {mergedQ, out, opened, told, after, again, mView, refused, pFollows}
+        },
+        then({mergedQ, out, opened, told, after, again, mView, refused, pFollows}) {
+            // no key is ever in People
+            !Object.values(RADIO_KEYS).some(key => (JSON.stringify(out) + JSON.stringify(mView)).includes(key))
+            // M's radio follows our room but allows nothing else: listed, with no name or fingerprint
+            personOf(out, rooms.withM).radios.length == 0
+            meshWay(personOf(out, rooms.withM)).radioName == null && meshWay(personOf(out, rooms.withM)).fingerprint == null
+            !JSON.stringify(out).includes(fingerprintOf(RADIO_KEYS[M]))
+            // P allows radio to radio and shares our room: its name and fingerprint; P's radio does not follow it: notFollowed
+            personOf(out, rooms.withP).radios.length == 1
+            personOf(out, rooms.withP).radios[0].name == "Radio P" && personOf(out, rooms.withP).radios[0].network == "meshcore"
+            personOf(out, rooms.withP).radios[0].fingerprint == fingerprintOf(RADIO_KEYS[P])
+            meshWay(personOf(out, rooms.withP)).followed == false && meshWay(personOf(out, rooms.withP)).reasonCode == "notFollowed"
+            personOf(out, rooms.withP).best.kind != "mesh" && !personOf(out, rooms.withP).meshReachable
+            // Q allows it too, but we share no direct room: no radio, no mesh way
+            mergedQ.reasonCode == null
+            personOf(out, rooms.qNumber).userId == Q
+            personOf(out, rooms.qNumber).radios.length == 0 &&
+                meshWay(personOf(out, rooms.qNumber)) == null &&
+                !personOf(out, rooms.qNumber).meshReachable
+            // R blocked A: R's radio, though it allows radio to radio, is not told of
+            meshWay(personOf(out, rooms.withR)) == null
+            personOf(out, rooms.withR).radios.length == 0 && !personOf(out, rooms.withR).meshReachable
+            !JSON.stringify(out).includes(fingerprintOf(RADIO_KEYS[R]))
+            // choosing P's mesh way makes no follow (allowPeer is radio to radio only): it says P must follow it
+            opened.reasonCode == "notFollowed" && opened.chatRoomId == null
+            told.reasonCode == "notFollowed" && told.errors.includes("They can follow it from their radio")
+            pFollows == 0
+            meshWay(after).followed == false && meshWay(after).reasonCode == "notFollowed"
+            // M's radio follows our room by M's own choice: the way opens it
+            again.chatRoomId == rooms.withM && again.followed
+            // A's radio neither follows our room nor allows radio to radio: M is not told A has one, even by refusal
+            personOf(mView, rooms.withM).userId == A && personOf(mView, rooms.withM).radios.length == 0
+            meshWay(personOf(mView, rooms.withM)) == null && !personOf(mView, rooms.withM).meshReachable
+            !JSON.stringify(mView).includes(fingerprintOf(RADIO_KEYS[A]))
+            refused.reasonCode == "notOnMesh"
+        }
+    }
+)
+
+feature("a JID is a person of its own, from my own conversation with it: never joined to a user or another JID by its name", {
+    when() {
+        setConf("xmpp-server@domain", "people-spec.local")
+        const remote = jid =>
+            sys(() =>
+                ec.service
+                    .sync()
+                    .name("org.moqui.chat.XmppServices.ensure#RemoteRoom")
+                    .parameters({userId: A, localJid: LOCAL_JID, remoteJid: jid})
+                    .call()
+            ).chatRoomId
+        rooms.jidOne = remote(JID_ONE)
+        rooms.jidTwo = remote(JID_TWO)
+        const out = people(A)
+        const typed = chat(A, "mergePeople", {
+            personKeys: personOf(out, rooms.jidOne).personKey,
+            addressKeys: "xmpp:somebody@remote.example"
+        })
+        const merged = chat(A, "mergePeople", {
+            personKeys: [personOf(out, rooms.jidOne).personKey, personOf(out, rooms.withM).personKey].join(",")
+        })
+        const after = people(A)
+        setConf("xmpp-server@domain", null)
+        clearMesh()
+        return {out, typed, merged, after}
+    },
+    then({out, typed, merged, after}) {
+        keys(personOf(out, rooms.jidOne)) == "xmpp:" + JID_ONE
+        personOf(out, rooms.jidOne).userId == null
+        personOf(out, rooms.jidOne).ways[0].network == "xmpp" && personOf(out, rooms.jidOne).ways[0].chatRoomId == rooms.jidOne
+        personOf(out, rooms.jidOne).personKey != personOf(out, rooms.jidTwo).personKey
+        personOf(out, rooms.jidOne).personKey != personOf(out, rooms.withM).personKey
+        // a JID not of my conversations is not mine to name
+        typed.reasonCode == "notYourRoom"
+        // my own merge joins it to M
+        merged.reasonCode == null
+        personOf(after, rooms.jidOne).personKey == personOf(after, rooms.withM).personKey
+        keys(personOf(after, rooms.jidOne)).includes("xmpp:" + JID_ONE)
     }
 })

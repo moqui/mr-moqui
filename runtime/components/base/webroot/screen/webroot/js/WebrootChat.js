@@ -1593,9 +1593,9 @@
                     || (person.nameFrom === "contact" && room.roomTypeEnumId !== "CrtDirect" && !phoneKnows)) room.displayName = person.name;
             });
         },
-        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", mail: "sym_o_mail" },
+        NETWORK_ICONS: { moqui: "sym_o_chat", sms: "sym_o_sms", rcs: "sym_o_verified", groupme: "sym_o_groups", xmpp: "sym_o_forum", mesh: "sym_o_cell_tower", mail: "sym_o_mail" },
         networkName(network) {
-            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", mail: tr("Email") }[network] || network || "";
+            return { moqui: tr("MR Moqui chat"), sms: tr("SMS"), rcs: tr("RCS"), groupme: "GroupMe", xmpp: "XMPP", mesh: tr("Mesh"), mail: tr("Email") }[network] || network || "";
         },
         // A way's E2EE label (§6.2), as the room it opens shows it: a new direct chat's from directEncrypted (the server's
         // encryptionDefault for the person), unknown until asked.
@@ -1608,13 +1608,17 @@
             }
             if (it.network === "rcs") return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "rcs", outbound: true }] });
             if (it.network === "groupme") return chat.e2eeLabel({ bridges: [{ network: "groupme", networkName: "GroupMe", encryption: "NoneByNetwork" }] });
+            // XMPP federation and the mesh (plans/Chat-Mesh.md §4.13): the server reads what it passes on
+            if (it.network === "xmpp" || it.network === "mesh") return chat.e2eeLabel({ bridges: [{ network: it.network, networkName: chat.networkName(it.network), outbound: true }] });
             return chat.e2eeLabel({ roomTypeEnumId: "CrtExternal" });
         },
         // The ways of a person to show (the network button, the person card), in the server's order, the best first: each the
-        // way with key, icon, name, detail (the number, where a text goes from, the address), label (wayLabel), current (the
-        // room open now), reason (why it cannot be used now) and usable.
+        // way with key, icon, name, detail (the number, where a text goes from, the address, a mesh way's radio), label
+        // (wayLabel), current (the room open now; a mesh way only once their radio follows it), reason (why it cannot be used
+        // now) and usable (a mesh way their radio does not follow too: choosing it says how they can follow it).
         waysOf(person, currentRoomId, directEncrypted) {
-            const reasons = { optedOut: tr("They replied STOP"), notConnected: tr("Not connected") };
+            const reasons = { optedOut: tr("They replied STOP"), notConnected: tr("Not connected"), notFollowed: tr("Not followed on their radio"),
+                quiet: tr("Quiet on their radio") };
             return ((person && person.ways) || []).map((way, index) => {
                 const parts = [];
                 if (way.number) parts.push(way.number);
@@ -1622,10 +1626,13 @@
                 if (way.address) parts.push(way.address);
                 if (way.kind === "direct") parts.push(tr("New chat"));
                 if (way.kind === "text") parts.push(tr("New text"));
+                // a radio's name and fingerprint only where its user allows it; else only that the mesh reaches them
+                if (way.kind === "mesh") parts.push(way.radioName || way.fingerprint ? [way.radioName, way.fingerprint].filter((part) => part).join(" ") : tr("Their radio"));
                 const reason = way.blocked ? tr("Blocked") : way.reasonCode ? reasons[way.reasonCode] || way.reasonCode : null;
                 return Object.assign({}, way, { key: index + ":" + (way.chatRoomId || way.kind + ":" + (way.number || way.address || way.userId || "") + ":" + (way.fromNumber || "")),
                     icon: chat.NETWORK_ICONS[way.network] || "sym_o_chat", name: chat.networkName(way.network), detail: parts.join(" · "),
-                    label: chat.wayLabel(way, directEncrypted), current: !!way.chatRoomId && way.chatRoomId === currentRoomId, reason, usable: !reason });
+                    label: chat.wayLabel(way, directEncrypted), current: !!way.chatRoomId && way.chatRoomId === currentRoomId && (way.kind !== "mesh" || !!way.followed), reason,
+                    usable: !reason || (way.kind === "mesh" && way.reasonCode === "notFollowed" && !way.blocked) });
             });
         },
         // The room a way opens: an existing room, the direct chat made (createDirect, no encrypted: the server decides), the
@@ -1639,7 +1646,26 @@
             const made = (json) => (json && json.chatRoomId ? { chatRoomId: json.chatRoomId, encrypted: json.encrypted === true } : Promise.reject({ refused: "notMade" }));
             if (it.kind === "direct" && it.userId) return post("createDirect", { userIds: it.userId }).then(made);
             if (it.kind === "text" && it.number) return post("textRoom", { textTo: it.number, textFrom: it.fromNumber || "" }).then((json) => made(Object.assign({}, json, { encrypted: false })));
+            // the mesh (plans/Chat-Mesh.md §4.13): the direct room, checked again when chosen (meshWay: their radio follows it,
+            // its server radio is connected, not quiet); never a follow made for them. A refusal says why.
+            if (it.kind === "mesh" && it.chatRoomId) {
+                return post("meshWay", { chatRoomId: it.chatRoomId }).then((json) => {
+                    if (json && json.chatRoomId) return { chatRoomId: json.chatRoomId, encrypted: false };
+                    chat.peopleChanged();
+                    const reason = (json && json.reasonCode) || "notOnMesh";
+                    if (moqui.notifyMessages) moqui.notifyMessages([{ type: "info", message: chat.meshRefusal(reason) }]);
+                    return Promise.reject({ refused: reason });
+                });
+            }
             return Promise.reject({ refused: "none" });
+        },
+        // What a mesh way that cannot be used says when chosen (meshWay's reasonCode): for one not followed, how they can
+        // follow this chat from their radio
+        meshRefusal(reasonCode) {
+            if (reasonCode === "notFollowed") return tr("Their radio does not follow this chat. They can follow it from their radio: \"to\" and your name, or \"follow\" and the chat.");
+            if (reasonCode === "notConnected") return tr("The server's radio that reaches theirs is not connected.");
+            if (reasonCode === "quiet") return tr("Their radio is quiet now; this chat goes to it when the quiet time ends.");
+            return tr("They cannot be reached on the mesh from this chat.");
         },
         // Moving a draft from the room open (fromSealed) to the room opened (toSealed, as openWay answered it): a note when the
         // move leaves end-to-end encryption, which the user is told once, else null.
