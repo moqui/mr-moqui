@@ -1,6 +1,7 @@
 # LLM, A2A and Assist 2
 
-Status 2026-11-28: the first batch, AS1 to AS11, is built ([§2](#2-phases)); the rest is open. The first plan,
+Status 2026-12-01: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is chosen and open
+([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
 [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
@@ -27,10 +28,10 @@ its own. Items an AS phase takes are marked with it.
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label | partial | medium | `assist/read.rs`, the core prompt |
-| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
+| Record chips from the server: the drawer draws chips from a message's `chips` map (`segments`, `chipsToMarkdown` in `WebrootAssist.js`), but nothing on the server builds one, so a reference shows as its label (AS16) | partial | medium | `assist/read.rs`, the core prompt |
+| "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17) | not built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
 | "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
-| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
+| Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18) | not built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
 | A language picker for Translate; the history's filters, rename, export and attach; the phone's "View page" pill; `m-rich-text` as the composer | not built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
 | The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10) | not built | small | `WebrootAssist.js`, mr-l10n |
 
@@ -40,7 +41,7 @@ its own. Items an AS phase takes are marked with it.
 | --- | --- | --- | --- |
 | The Wide splitter, Page mode and the phone's Chat and Canvas tabs (the canvas takes the page beside the docked drawer) | not built | medium | `m-assist-canvas` in `WebrootAssist.js` |
 | The worker renderer for `vue-sfc`; until it is built, `vue-sfc` stays off for an agent that reads untrusted content (self-navigation and WebRTC put back by a component's own code are only mitigated) | not built | large | `WebrootAssistSandbox.js`, a worker script, `WebrootAssistCanvas.js` |
-| The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need | open | small to medium | `WebrootAssistSandbox.js` ([Remaining-Work](Remaining-Work.md#tests)) |
+| The canvas frame does not start in Debian 13's Chromium 156 (Chrome 158 passes): find what the opaque-origin frame refuses there, or name the oldest Chromium the canvases need (AS15) | open | small to medium | `WebrootAssistSandbox.js` ([Remaining-Work](Remaining-Work.md#tests)) |
 
 ### Window, tools and models
 
@@ -49,8 +50,8 @@ its own. Items an AS phase takes are marked with it.
 | Did-you-mean when the `screen` tool gets a path that is not a screen; the `data` tool already suggests the nearest screens (AS5) | built | | `screen.rs` `check_screen_path`, `tools/screen.rs`, `tools/data.rs` `no_screen` |
 | The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | built | | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
 | An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | built | | `System/Llm/Agents`, `AgentAdminServices` |
-| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
-| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) | open | small | `moqui-core` service definition |
+| Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13) | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
+| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21) | open | small | `moqui-core` service definition |
 
 ### Learning and chat agents
 
@@ -96,7 +97,7 @@ The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
 | Making a login key for a client in the admin screen, shown once (AS7) | built | | `Gateway/ClientDetail.xml`, `AgentAdminServices` |
-| Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers | partial | medium | `provider/pump.rs` |
+| Interrupting a whole call's blocking upstream request when its caller leaves: the call is canceled, but the request's own thread holds the endpoint slot until the model server answers (AS14) | partial | medium | `provider/pump.rs` |
 | Protocol translation (Chat Completions to a Responses or Anthropic Messages model, and back) | not built | large | `gateway.rs` |
 | Cluster-wide requests per minute (counted per node in memory) | not built | needs a design | `usage.rs` |
 | The legacy `/completions`, files, batches, images, audio and stored-response APIs | not built | medium each | `gateway.rs` |
@@ -105,8 +106,8 @@ The `a2a` and `mcp` scopes of `LlmApiClient`, listed as open before, are built (
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
-| The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory | not built | medium | mr-mantle, mr-marble |
-| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions | stale | small | mr-boss |
+| The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory (AS19) | not built | medium | mr-mantle, mr-marble |
+| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20) | stale | small | mr-boss |
 
 Built since the first plan listed them: Mantle's active-organization user-facts provider
 (`mantle.party.UserFactServices.get#OrganizationFacts`, Nov 13), BOSS's skills, alias list and tool exposures, and
@@ -130,6 +131,19 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS10 | Summarize earlier messages, on the next run | mr-moqui | built Nov 28 |
 | AS11 | Agent cards in rooms, and form questions answered there | mr-moqui, mr-l10n | built Nov 28 |
 | AS12 | Agent security granularity: the Settings dialog and terminal overlay turn tools, permissions and authorizations off for agents (drawer and terminal runs narrowed); `discover`; prompts and refusals that say what is off or what would grant it | mr-moqui | built Nov 30 |
+| AS13 | Retention of runs and conversations (`clean#AgentData`) | mr-moqui | open |
+| AS14 | Interrupting a blocked upstream call: the connection closed on cancel, so the endpoint slot is freed | mr-moqui | open |
+| AS15 | The canvas frame in Chromium 156: fixed, or the oldest Chromium named | mr-moqui | open |
+| AS16 | Record chips from the server | mr-moqui | open |
+| AS17 | "Let Assist save it" on a hand-off | mr-moqui | open |
+| AS18 | Decisions from the terminal pane over `--server`, with a sign-in ticket | mr-moqui | open |
+| AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | open |
+| AS20 | BOSS's drawer design brought up to date | mr-boss | open |
+| AS21 | `allow-remote="false"` refused on REST and agent tool exposures | mr-moqui, the components | open |
+
+The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
+AS15, AS19, AS20 and AS21 touch separate files; AS16, AS17 and AS18 share the drawer, its guide and `approval/mod.rs`,
+so they go in that order.
 
 As built, where it differs from the phase text below: AS4's run-as and chat users other than the caller need
 `ADMIN_LOGIN_AS` and an account holding nothing the caller lacks (a trigger may run as any agent's service user), and
@@ -193,6 +207,37 @@ says so, with Undo.
 room shows an agent's approvals, questions and replies; then a question's fields are drawn for the person who asked
 and posted through the room's answer path, validated as the drawer's are, a secret field never in a room.
 
+**AS13 Retention.** `AgentAdminServices.clean#AgentData`, run daily by `clean_AgentData_daily`, with
+`llm-facade/retention` `run-days="90"` and `conversation-days="365"` (0 keeps). It deletes a conversation whose last
+message is older than its days and whose active run has ended, with its runs, their steps, events, inputs, tool calls,
+approvals, questions, hand-offs, push rows, remote tasks and artifacts, and its messages and their files, one
+conversation a transaction (a failed one is logged and the rest go on), within `maxSeconds`. Runs with no conversation
+go the same way after their own days. Kept: the audit log, lessons, memory, skill uses, `LlmCall` and usage, and runs
+an evaluation cites; their references to a deleted run stay as they are.
+
+**AS14 Interrupting a blocked upstream call.** The provider's request goes out on an abortable open in `moqui-lib`
+(the async client, raced against the call's cancel token), so a cancel closes the connection: the model server stops
+the task and the endpoint slot is freed at once rather than when the server answers.
+
+**AS15 The canvas frame in Chromium 156.** Reproduced in the `localhost/moqui-build` image, then either fixed or the
+oldest Chromium the canvases need named in the guide, with the canvas saying so in place of its render timeout.
+
+**AS16 Record chips.** `search` writes a row with a palette record as `[[record:Entity:id|title]]`, and `data` names
+its list's entity and key with its link template. The model is told to write a record a tool showed that way; the
+reply's chips (`{"Entity:id": {label, url}}`) are built only for records a tool showed, stored in the message's
+metadata, returned by the conversation read and sent live as `answer.chips`.
+
+**AS17 Let Assist save it.** A drawer call `returnHandoff` turns a watched hand-off back into its approval (approval
+Handed Off → Approved, watch → Returned) for the user it was handed to, and the run resumes and saves what the agent
+proposed under the stored hash. The card says that edits made in the page are not used.
+
+**AS18 Terminal decisions over `--server`.** A key-signed terminal asks for the password (and code) once and gets a
+ten-minute ticket bound to the user and that key; a decision or Skip that carries it is the terminal's (`Tui`).
+Without it, or with another user's or key's, a key login stays a program's.
+
+**AS21 `allow-remote`.** An explicit `allow-remote="false"` is refused by a REST resource and by an agent tool
+exposure; an unset one is allowed as before.
+
 ## 3. The Constitution
 
 Revised Nov 28, 2026 (archived plan [§7.10](archive/LLM-A2A-Assist.md#710-constitution)): four groups, the rules
@@ -220,10 +265,8 @@ renumbered once in group order, `hold` and `note`, and application notes by doma
 
 ## 5. For the review pass
 
-A proposed split, for the user to change. For the first release: AS1 to AS11; the retention of runs and
-conversations; interrupting a blocked upstream call (it holds the slot of a one-slot local server); the canvas frame in
-Chromium 156; record chips from the server; "Let Assist save it"; decisions from the terminal pane over `--server`; the
-Mantle and Marble skills; BOSS's drawer design brought up to date. After it: the canvas's Wide, Page and phone modes;
-the worker renderer; lessons from fail-then-succeed and repeated Adjust; reactions as feedback; manager and worker
-agents; the remaining drawer extras; every open A2A, MCP, remote-client and gateway item but AS7 to AS9; and
-`allow-remote`.
+Decided Dec 1, 2026: the first release takes AS1 to AS21 ([§2](#2-phases)). Decisions from the terminal pane use a
+sign-in ticket; retention keeps runs with no conversation 90 days and conversations 365. After the first release: the
+canvas's Wide, Page and phone modes; the worker renderer; lessons from fail-then-succeed and repeated Adjust; reactions
+as feedback; manager and worker agents; the remaining drawer extras (the labels in the language packs among them);
+and every open A2A, MCP, remote-client and gateway item but AS7 to AS9 and AS14.
