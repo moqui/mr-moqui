@@ -1,6 +1,6 @@
 # JMP Chat
 
-Status 2026-12-01: plan, checked against the code (Dec 1); J1 is built, the rest is not. Its decisions are in §8. The
+Status 2026-12-01: plan, checked against the code (Dec 1); J1, J2a and J2b are built, the rest is not. Its decisions are in §8. The
 phases are built against JMP's documented forms with hand-written fixtures, and a live account (J0) settles the facts
 they rest on before each phase is called done. It builds XMPP federation (C3b), designed in
 [Comms-Framework §4.3](archive/Comms-Framework.md#43-proposals) and [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node),
@@ -254,7 +254,7 @@ For a person who keeps their JMP account's JID on another XMPP server.
 | --- | --- | --- |
 | J0 | Facts with a live JMP account: SIP host transports, SRTP, source addresses, codecs; Cheogram's stanzas for texts, MMS, group texts, receipts, voicemail, bot commands and Jingle (captured from a Conversations or Dino session) | §1's *(check)* marks settled, the stanzas kept as test fixtures |
 | J1 | SIP trunk profile (§4.1), SIP.md section, Testing-Needed row. Built Dec 1, not yet run live | A call each way on a JMP number |
-| J2 | C3b in one process (§4.2), XMPP.md and the attack surface docs | DMs and a federated room with a Prosody and a public server; push delivered |
+| J2 | C3b in one process (§4.2), XMPP.md and the attack surface docs. Built Dec 1: J2a (the s2s protocol in `moqui-xmpp`) and J2b (the host: settings, the s2s port, SRV and `s2s-hosts`, guarded connections, the router for the server's iqs, the `XmppLink` hook, push leaving, `s2s-require-valid-certs`); J2c to J2e not yet | DMs and a federated room with a Prosody and a public server; push delivered |
 | J3 | JMP bridge (§4.3), SMS.md and Chat-Bridges.md sections | A JMP number's texts and MMS in its pair room beside its calls |
 | J4 | Edge split (§4.4) | J3 through an edge node, with the local node away and back |
 | J5 | Jingle calls (§4.5) | A JMP number with no SIP account takes and places calls |

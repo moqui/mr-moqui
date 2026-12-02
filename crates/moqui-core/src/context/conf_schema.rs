@@ -511,8 +511,8 @@ pub static CATALOG: &[Unit] = &[
     // the XMPP server's switch, domain and client ports, which the listener registry starts, stops or starts again with
     // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
     // next session (plans/archive/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
-    // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9), and s2s-port is not
-    // built
+    // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9); the s2s settings are
+    // what a node is started for, so a change of one starts it again (plans/JMP-Chat.md §4.2)
     single("xmpp-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -529,13 +529,28 @@ pub static CATALOG: &[Unit] = &[
             ("routed-rate", LISTENERS),
             ("routed-burst", LISTENERS),
             ("scram-decoy-key", LISTENERS),
+            ("s2s-enabled", LISTENERS),
+            ("s2s-port", LISTENERS),
+            ("s2s-host", LISTENERS),
+            ("dialback-secret", LISTENERS),
+            ("s2s-rate", LISTENERS),
+            ("s2s-burst", LISTENERS),
+            ("s2s-max-domains", LISTENERS),
+            ("s2s-idle-seconds", LISTENERS),
+            ("s2s-allow-internal", LISTENERS),
+            ("s2s-ca-file", LISTENERS),
+            ("s2s-require-valid-certs", LISTENERS),
+            ("s2s-hosts", LISTENERS),
             ("pep-max-bytes", Class::Live),
             ("block-max-jids", Class::Live),
             ("push-max-registrations", Class::Live),
             ("turn-per-hour", Class::Live),
             ("websocket-enabled", ROUTES),
         ])
-        .secrets(&[("scram-decoy-key", Secret::Generated)])
+        .secrets(&[
+            ("scram-decoy-key", Secret::Generated),
+            ("dialback-secret", Secret::Generated),
+        ])
         .children(&[single("upload", Class::Live)
             .attrs(&[("url", LISTENERS), ("max-bytes", LISTENERS)])
             .secrets(&[("secret", Secret::Generated)])]),

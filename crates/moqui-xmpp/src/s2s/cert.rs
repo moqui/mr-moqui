@@ -53,11 +53,11 @@ pub struct Tls {
 
 impl Tls {
     /// TLS with `certs` for inbound streams by SNI, `client_cert` presented on outbound ones (the certificate of the
-    /// domain streams are opened from; none leaves them to dialback), and `roots` to check peers by (the public roots
-    /// and any the host adds).
+    /// domain streams are opened from, looked up at each handshake so a renewed one is taken; none leaves them to
+    /// dialback), and `roots` to check peers by (the public roots and any the host adds).
     pub fn new(
         certs: Arc<dyn ResolvesServerCert>,
-        client_cert: Option<Arc<CertifiedKey>>,
+        client_cert: Option<Arc<dyn ResolvesClientCert>>,
         roots: Arc<RootCertStore>,
     ) -> Tls {
         let algorithms = algorithms();
@@ -70,7 +70,7 @@ impl Tls {
             .with_custom_certificate_verifier(Arc::new(AnyServerCert { algorithms }));
         let presents_cert = client_cert.is_some();
         let mut client = match client_cert {
-            Some(cert) => builder.with_client_cert_resolver(Arc::new(OneCert(cert))),
+            Some(resolver) => builder.with_client_cert_resolver(resolver),
             None => builder.with_no_client_auth(),
         };
         let starttls = TlsConnector::from(Arc::new(client.clone()));
@@ -211,9 +211,9 @@ impl ServerCertVerifier for AnyServerCert {
     }
 }
 
-/// Our certificate, presented to every remote server.
+/// One certificate, presented to every remote server (the tests'; the host looks its domain's up at each handshake).
 #[derive(Debug)]
-struct OneCert(Arc<CertifiedKey>);
+pub struct OneCert(pub Arc<CertifiedKey>);
 
 impl ResolvesClientCert for OneCert {
     fn resolve(&self, _root_hint_subjects: &[&[u8]], _sigschemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {

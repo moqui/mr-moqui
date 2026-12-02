@@ -1,8 +1,9 @@
 # XMPP for local users
 
 The people of a Moqui server can use an XMPP app with their chat: Conversations and Monal on phones, Dino and Gajim on
-desktops, a web client over WebSocket. Moqui is the XMPP server for its own users (C3a); server-to-server federation
-is C3b, not built. The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
+desktops, a web client over WebSocket. Moqui is the XMPP server for its own users (C3a), and federates with other
+servers while `xmpp-server@s2s-enabled` is true (C3b, [Federation](#federation)); remote users in chat are not taken
+yet ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J2c, J2d). The XMPP view is of the same rooms, messages and presence the web has: there is no second store.
 
 - The protocol is `crates/moqui-xmpp`, on Tokio: the stream reader and writer (`framing.rs`), SCRAM (`scram.rs`), FAST
   (`fast.rs`), the session (`session/`: sign-in, stream management, the iq handlers, chat, the archive, PEP, push),
@@ -43,14 +44,24 @@ come only through an edge node's ports and the WebSocket writes both empty (`<xm
 | `xmpp-server@turn-enabled` | `false` | External services (XEP-0215) hand out TURN credentials ([Calls](#calls)) |
 | `xmpp-server@turn-per-hour` | 30 | TURN credentials a user gets an hour |
 | `xmpp-server@scram-decoy-key` | generated | Derives the SCRAM salts of unknown users, the same across restarts and nodes |
+| `xmpp-server@s2s-enabled` | `false` | Federation's switch ([Federation](#federation)) |
+| `xmpp-server@s2s-port`, `xmpp-server@s2s-host` | `5269`, `xmpp-server@host` | Other servers' streams (STARTTLS); empty leaves the port closed, outbound streams still go |
+| `xmpp-server@dialback-secret` | generated | The key of dialback keys (XEP-0185), the same on every node of the domain |
+| `xmpp-server@s2s-rate`, `xmpp-server@s2s-burst` | 50, 500 | Stanzas a remote domain sends a second, and at once |
+| `xmpp-server@s2s-max-domains` | 1000 | Remote domains with an outbound stream at once |
+| `xmpp-server@s2s-idle-seconds` | 600 | A stream idle this long is closed |
+| `xmpp-server@s2s-require-valid-certs` | `false` | Federate only with servers whose certificate proves their domain: no dialback |
+| `xmpp-server@s2s-ca-file` | empty | PEM CA certificates peers are checked against besides the public roots |
+| `xmpp-server@s2s-allow-internal` | `false` | Outbound streams may go to internal addresses (never link-local or cloud metadata) |
+| `xmpp-server@s2s-hosts` | empty | `domain=host:port`, comma separated: a domain's server before its SRV records |
 
 **While the server runs** ([plans/archive/Runtime-Config.md](../../plans/archive/Runtime-Config.md) RC8). XMPP is a live listener: a
 conf reload, a setting set from System › Conf or the listener services, or SIGHUP turns it on and off without a restart,
 and its row on System Home (and Protocols › Server configuration, "While it runs") follows. Each start is a node with its
 own sessions, and what it is started for is fixed for its life:
 
-- `enabled` starts and stops it. A change of `domain`, `rooms-domain`, `upload-domain`, `port`, `host`, `tls-port` or
-  `tls-host` stops the node and starts another (the new one first when its ports are not the old one's). A stopped
+- `enabled` starts and stops it. A change of `domain`, `rooms-domain`, `upload-domain`, `port`, `host`, `tls-port`,
+  `tls-host` or any `s2s-*` setting or `dialback-secret` stops the node and starts another (the new one first when its ports are not the old one's). A stopped
   node's client ports close at once, `/xmpp-websocket`, the uploads and an edge node's tunnels stop reaching it, and its
   sessions (TCP, direct TLS, WebSocket, tunneled) are told `system-shutdown` after 5 seconds, or at once with "End
   connections now"; a connection still in its TLS handshake, still naming its domain on an all-in-one node, or piped to
@@ -125,6 +136,32 @@ A local server behind an edge node ([Run-Deploy](../Run-Deploy.md), [plans/archi
   same as the server's is not opened again.
 - Federation (C3b) will take 5269 (`xmpp-server@s2s-port`, off) on the edge node, with stanzas to local users queued while
   the local node is away ([plans/archive/Comms-Framework.md](../../plans/archive/Comms-Framework.md) §4.3).
+
+## Federation
+
+Server to server (C3b, [plans/JMP-Chat.md](../../plans/JMP-Chat.md) §4.2, J2a and J2b): `crates/moqui-xmpp/src/s2s/` (the
+streams, dialback, the certificate checks, the pool and the limits) and the host's `src/xmpp/s2s.rs` (the settings, the
+s2s port, SRV lookups, the guarded connections, the router and the link).
+
+- **Streams.** Another server connects on `xmpp-server@s2s-port` with STARTTLS; TLS is required before anything else.
+  It is authenticated by SASL EXTERNAL when its certificate chains to the public roots (or `s2s-ca-file`'s) and names its
+  domain, else by dialback (XEP-0220, keys by XEP-0185 under `dialback-secret`), asking its domain's server back. Each
+  stanza must come from a domain authenticated on the stream and go to one of ours (the domain, `rooms.`, `upload.`), or
+  the stream ends (RFC 6120). Outbound, one stream a remote domain: its servers by `_xmpps-server._tcp` then
+  `_xmpp-server._tcp` (or `s2s-hosts`), then the domain on 5269, at public addresses only; our certificate for the domain
+  from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
+  dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
+- **Limits.** `s2s-rate` and `s2s-burst` a remote domain (past them a stanza is dropped), stanza size and depth as the
+  client streams', `s2s-max-domains` outbound streams, and an idle close. A stanza that cannot go within 30 seconds
+  comes back to its sender as `remote-server-timeout`.
+- **What is served so far.** The server's own iqs (XEP-0199 ping, XEP-0030 disco#info), the push notifications to app
+  servers ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (a chat
+  bridge adapter, the JMP bridge). A remote user's iq to a local user is answered `service-unavailable`, and remote
+  users' messages and presence are not taken yet: direct messages, the roster and federated rooms are J2c and J2d.
+- **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
+  be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
+- **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
+  every node verifies the others' keys. Without it each process makes its own and warns.
 
 ## Addresses
 
@@ -294,8 +331,7 @@ location kept before is not served.
   (`LocationSharedXmpp`: who shares with their XMPP app, until when), gets only positions received after it was added
   (the push goes at the report), and adding one raises the share's `audienceVersion`, as any add does. The push goes
   through the notification bus, so in a cluster it reaches a contact's sessions on every node.
-- **Local users only.** Server-to-server federation (C3b) is not built: a stanza to another server's JID is not
-  served, so a share's XMPP contacts are people of this server, the owner's roster contacts (`username@xmpp-server@domain`,
+- **Local users only.** Federation (C3b) carries no location shares: a share's XMPP contacts are people of this server, the owner's roster contacts (`username@xmpp-server@domain`,
   the other people of the owner's direct rooms), as `create#Share` checks.
 - No position is logged: stanzas are not logged, a refused service call is logged by its errors, which name no value,
   and `report#XmppPosition` remembers no parameters.
@@ -325,8 +361,8 @@ stay WebRTC in the browser.
 
 A client registers its app server (XEP-0357, `XmppPushRegistration`, the server's secret encrypted). When its session
 is detached (the phone suspended the app) and a message comes, the server sends a notification with the message
-count only, at most once a minute. The app servers are other XMPP servers, so the notification needs federation
-(C3b): until then it is logged as not sent.
+count only, at most once a minute. The app servers are other XMPP servers, so the notification goes by federation
+([Federation](#federation)) while `xmpp-server@s2s-enabled` is on; off, it is logged (debug) as not sent.
 
 ## What is served
 
@@ -342,15 +378,16 @@ sends a request for each advertised feature and checks it is served.
 | History | XEP-0313 (rooms and the user's archive, RSM, `start` and `end`) |
 | Messages | XEP-0308, XEP-0424, XEP-0444, XEP-0461, XEP-0333 (displayed), XEP-0085, XEP-0359, XEP-0066 links to uploads |
 | PEP | XEP-0163 with publish-options, owner configure and delete; XEP-0084, XEP-0402, both OMEMO namespaces; XEP-0080 mapped onto location shares ([User location](#user-location)) |
-| Mobile | XEP-0352, XEP-0357 (registration and the notification; delivery needs federation) |
+| Mobile | XEP-0352, XEP-0357 (registration and the notification, delivered with federation on) |
+| Federation | RFC 6120 server to server with STARTTLS and SASL EXTERNAL, XEP-0220 with XEP-0185 keys, XEP-0368 SRV order |
 | Files and calls | XEP-0363, XEP-0215 (with `xmpp-server@turn-enabled`) |
 
 **XEP-0479 levels claimed: none.** Every suite builds on the Core suite, whose server requirements include RFC 6120
-server-to-server and XEP-0114 components, which C3a does not have (federation is C3b); IM Core also needs vCard
+server-to-server, served since C3b's streams, and XEP-0114 components, which are not; IM Core also needs vCard
 updates (XEP-0054 set), and IM Advanced XEP-0398, XEP-0153, XEP-0048, XEP-0049 and XEP-0223, which are not served.
 The rows above are what the session answers, each checked by a test; the suites' compliance tester was not run.
 
-Not served: server-to-server and components; XEP-0054 updates, XEP-0153 and XEP-0398 (avatars are XEP-0084 only);
+Not served: XEP-0114 components; remote users' messages, presence and room joins (J2c, J2d); XEP-0054 updates, XEP-0153 and XEP-0398 (avatars are XEP-0084 only);
 XEP-0048, XEP-0049 and XEP-0223 (bookmarks are XEP-0402); MUC configuration, moderation and private messages; offline
 message delivery outside the archive; reactions in the archive; receipts (XEP-0184) generated by the server.
 
@@ -399,9 +436,19 @@ message delivery outside the archive; reactions in the archive; receipts (XEP-01
   attachment, each refused to another user with the same parameters; the calls with authorization on, as the session
   makes them.
 - `cargo test -p moqui-rtc turn`: an XMPP user's TURN credential relays to public addresses only.
+- `cargo test -p moqui-xmpp s2s` (15, under a second): EXTERNAL for a certificate that proves its domain, dialback for
+  one that does not, piggybacking for the rooms domain, a wrong key, a stanza from a domain not authenticated or to one
+  not ours, an oversized stanza, the rate, a blocked domain, the pool's returns, SRV order, and valid certificates
+  required both ways.
+- `cargo test -p moqui-host --lib xmpp::s2s`: the s2s settings, a setting that is not what it should be, and an iq's
+  answer going to the request that asked.
+- `cargo test -p moqui-host --test it xmpp_s2s` (about 10 s): a remote server built of `moqui_xmpp::s2s` and the host
+  federate both ways, the remote in by EXTERNAL against `s2s-ca-file`, the host out by dialback; the host answers a
+  ping, and a request through `XmppLink` gets the remote's answer.
 - `./moq test basic-comms --spec BasicComms`: Chat apps in qvt and tui, marking an app password made before XMPP
   sign-in, and saying XMPP is not set up while `xmpp-server@enabled` is false.
 
 **Not checked live:** Conversations, Monal, Dino and Gajim against a deployment, the XEP-0479 compliance tester, a
-web client over `/xmpp-websocket` with channel binding behind this process's HTTPS, and push notifications reaching an
-app server (which needs federation).
+web client over `/xmpp-websocket` with channel binding behind this process's HTTPS, federation with a public server
+(Prosody, ejabberd) and the acceptance walk against Prosody in a container, and push notifications reaching an app
+server.

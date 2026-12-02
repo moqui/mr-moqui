@@ -35,6 +35,9 @@
 //!   `system-shutdown` after the registry's grace, or at once with "end connections now" and at the process stop
 //!   ([`Server::stop_sessions`]); a TLS handshake, an all-in-one node's domain sniff and a connection piped to a paired
 //!   node end with them. The failed sign-ins are counted across nodes ([`XmppSlot`]).
+//! - **Federation** (C3b, plans/JMP-Chat.md §4.2) while `xmpp-server@s2s-enabled` is true ([`s2s`]): the node's server
+//!   sends stanzas for other servers through its [`s2s::Federation`], which takes other servers' streams on
+//!   `xmpp-server@s2s-port`; part of what the node is started for, so a change of an s2s setting starts it again.
 //! - **Settings.** External services (XEP-0215) hand out TURN credentials only with `xmpp-server@turn-enabled`; the SCRAM salts
 //!   of unknown users derive from `xmpp-server@scram-decoy-key` (generated when unset), so they stay the same across restarts.
 //! - **The backend.** Each service the session names runs on a request worker ([`crate::worker`]): as the signed-in
@@ -50,6 +53,7 @@
 //!   that node's link (`edge_link::tunnel::xmpp_to_pairing`), and the rest are served here, so one pair of ports
 //!   takes every domain.
 
+pub(crate) mod s2s;
 pub(crate) mod upload;
 pub(crate) mod ws;
 
@@ -121,12 +125,20 @@ impl Default for XmppSlot {
 
 /// A server of `factory`'s XMPP server for `config`, its sessions' service calls on the request workers, counting
 /// failed sign-ins in the guard every node of the factory shares ([`XmppSlot`]).
-fn new_server(factory: &Arc<ExecutionContextFactory>, config: Config) -> Arc<Server> {
+/// Its stanzas for other servers leave through `outbound` (federation), else none leaves.
+fn new_server(
+    factory: &Arc<ExecutionContextFactory>,
+    config: Config,
+    outbound: Option<Box<dyn moqui_xmpp::Outbound>>,
+) -> Arc<Server> {
     let backend: Arc<dyn Backend> = Arc::new(HostBackend {
         factory: Arc::downgrade(factory),
     });
     let guard = Arc::clone(&factory.extension(|_| XmppSlot::default()).guard);
-    Server::sharing_guard(config, backend, guard)
+    match outbound {
+        Some(outbound) => Server::with_outbound_and_guard(config, backend, outbound, guard),
+        None => Server::sharing_guard(config, backend, guard),
+    }
 }
 
 /// What the routes and the tunnels reach the node that serves now by.
@@ -141,6 +153,8 @@ pub(crate) struct Serving {
     pub(crate) held: Arc<Held>,
     /// The STARTTLS and direct TLS client ports' addresses, each while its loop runs.
     addresses: (Option<SocketAddr>, Option<SocketAddr>),
+    /// The s2s port's address while its loop runs.
+    s2s: Option<SocketAddr>,
 }
 
 /// The TLS settings of both kinds of client connection and the node's runtime, so a tunneled stream is served as a
@@ -197,6 +211,8 @@ pub(crate) struct XmppBind {
     pub(crate) upload_domain: String,
     /// Each client port's host and port, in the order of [`CLIENT_PORTS`]; none while its port is empty.
     pub(crate) ports: [Option<(String, u16)>; 2],
+    /// Federation's settings while `xmpp-server@s2s-enabled` is true.
+    pub(crate) s2s: Option<s2s::S2sBind>,
 }
 
 /// The SCRAM decoy key (`xmpp-server@scram-decoy-key`), kept out of a debug print; empty while it is not set.
@@ -239,7 +255,11 @@ pub(crate) struct XmppLive {
 /// # Errors
 ///
 /// Returns why it cannot run: no `xmpp-server@domain`, or each client port that is set not a port.
-pub(crate) fn settings(setting: &dyn Fn(&str) -> String, decoy_key: &str) -> Result<(XmppBind, XmppLive), String> {
+pub(crate) fn settings(
+    setting: &dyn Fn(&str) -> String,
+    decoy_key: &str,
+    dialback_secret: &str,
+) -> Result<(XmppBind, XmppLive), String> {
     let domain = setting(moqui_core::comms::XMPP_DOMAIN).to_lowercase();
     if domain.is_empty() {
         // as the protocol readiness says it (ConfigurationProtocols.js)
@@ -304,11 +324,13 @@ pub(crate) fn settings(setting: &dyn Fn(&str) -> String, decoy_key: &str) -> Res
     } else {
         DecoyKey(decoy_key.as_bytes().to_vec())
     };
+    let s2s = s2s::S2sBind::of(setting, &shared_host, dialback_secret, &mut problems);
     let bind = XmppBind {
         rooms_domain: named("xmpp-server@rooms-domain", defaults.rooms_domain.clone()),
         upload_domain: named("xmpp-server@upload-domain", defaults.upload_domain.clone()),
         domain,
         ports,
+        s2s,
     };
     let live = XmppLive {
         upload_base_url,
@@ -402,6 +424,10 @@ pub(crate) struct XmppNode {
     stopping: AtomicBool,
     /// An all-in-one node's: its client ports take its paired nodes' XMPP domains too (E16).
     routes: bool,
+    /// Its federation, while `xmpp-server@s2s-enabled` is true and it started.
+    federation: Option<s2s::Federation>,
+    /// Why federation did not start, for the row.
+    notes: Vec<String>,
     /// Last, so it drops after the rest: its drop ends the tasks still on it.
     runtime: tokio::runtime::Runtime,
 }
@@ -421,7 +447,34 @@ impl XmppNode {
                 "XMPP: xmpp-server@scram-decoy-key is not set; unknown users' SCRAM salts change with each start"
             );
         }
-        let server = new_server(factory, config);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("moqui-xmpp")
+            .enable_all()
+            .build()
+            .map_err(|err| Error::new("the XMPP server's runtime did not start").with_source(err))?;
+        // federation first, as the server's outbound; one that does not start leaves the server for its local users
+        // (failure tolerance), the reason on the row
+        let mut notes = Vec::new();
+        let federation = bind.s2s.as_ref().and_then(|s2s_bind| {
+            let domains = vec![
+                bind.domain.clone(),
+                bind.rooms_domain.clone(),
+                bind.upload_domain.clone(),
+            ];
+            match s2s::Federation::start(runtime.handle(), factory.runtime_dir(), domains, s2s_bind) {
+                Ok(federation) => Some(federation),
+                Err(err) => {
+                    tracing::error!("XMPP: federation did not start, the server serves its own users: {err}");
+                    notes.push(format!("federation did not start: {err}"));
+                    None
+                }
+            }
+        });
+        let outbound = federation
+            .as_ref()
+            .map(|federation| Box::new(Arc::clone(&federation.s2s)) as Box<dyn moqui_xmpp::Outbound>);
+        let server = new_server(factory, config, outbound);
         let pushed = Arc::downgrade(&server);
         let subscription = moqui_core::notify::subscribe(
             NOTIFICATION_MESSAGE,
@@ -436,12 +489,6 @@ impl XmppNode {
                 "the notification bus refused the XMPP server's subscription: {err}"
             ))
         })?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("moqui-xmpp")
-            .enable_all()
-            .build()
-            .map_err(|err| Error::new("the XMPP server's runtime did not start").with_source(err))?;
         // both kinds' TLS, made for a client port here or for the first stream an edge node tunnels here
         let intake = Intake {
             runtime_dir: Arc::from(factory.runtime_dir()),
@@ -461,6 +508,8 @@ impl XmppNode {
             addresses: Mutex::new([None, None]),
             stopping: AtomicBool::new(false),
             routes: moqui_core::edge::settings(factory).all_in_one(),
+            federation,
+            notes,
             runtime,
         })
     }
@@ -487,7 +536,48 @@ impl XmppNode {
                 Err(err) => failed.push(format!("{port_name} did not open: {err}")),
             }
         }
+        if let Err(err) = self.open_s2s() {
+            failed.push(format!("{} did not open: {err}", s2s::PORT));
+        }
         failed
+    }
+
+    /// Open the s2s port of its federation when it has one set and it does not run.
+    fn open_s2s(&self) -> Result<(), String> {
+        let (Some(federation), Some(s2s_bind)) = (&self.federation, &self.bind.s2s) else {
+            return Ok(());
+        };
+        let Some((host, port)) = &s2s_bind.listen else {
+            return Ok(());
+        };
+        if federation.address().is_some() {
+            return Ok(());
+        }
+        let target = Target::optional(LISTENER, s2s::PORT, host, *port, Proto::Tcp);
+        let address = (host.clone(), *port);
+        let listener = crate::edge::on_runtime(self.runtime.handle(), BIND_LIMIT, async move {
+            TcpListener::bind(address).await
+        })?
+        .map_err(|err| crate::port_check::explain(&target, &err))?;
+        let local = listener
+            .local_addr()
+            .map_err(|err| format!("it has no address: {err}"))?;
+        let looping = self.held.hold_loop();
+        let sources = self.factory.upgrade().map_or_else(
+            || Sources::new(MAX_CONNECTIONS, PER_SOURCE),
+            |factory| factory.extension(|_| XmppSlot::default()).sources.clone(),
+        );
+        self.runtime.spawn(s2s::accept_loop(
+            listener,
+            Arc::clone(&federation.s2s),
+            sources,
+            Arc::clone(&self.held),
+            self.accept.subscribe(),
+            looping,
+        ));
+        federation.set_address(local);
+        tracing::info!("XMPP: server to server on {local}, for {}", self.bind.domain);
+        Ok(())
     }
 
     /// Bind `host` and `port` on the node's runtime and serve it with an accept loop that ends at the node's stop.
@@ -552,6 +642,7 @@ impl XmppNode {
             intake: self.intake.clone(),
             held: Arc::clone(&self.held),
             addresses: (starttls, direct),
+            s2s: self.s2s_address(),
         });
         resolved(&self.server.config());
     }
@@ -574,6 +665,9 @@ impl XmppNode {
         self.stopping.store(true, Ordering::SeqCst);
         self.accept.send_replace(true);
         self.leave();
+        if let Some(federation) = &self.federation {
+            federation.stop();
+        }
         let Some(grace) = grace else {
             self.server.stop_sessions();
             return;
@@ -614,6 +708,16 @@ impl XmppNode {
     pub(crate) fn domain(&self) -> &str {
         &self.bind.domain
     }
+
+    /// The s2s port's address while its loop runs.
+    pub(crate) fn s2s_address(&self) -> Option<SocketAddr> {
+        self.federation.as_ref().and_then(s2s::Federation::address)
+    }
+
+    /// What its row says besides its ports: why federation did not start.
+    pub(crate) fn notes(&self) -> &[String] {
+        &self.notes
+    }
 }
 
 /// Dropped, it stops at once if its stop has not ended it already; its runtime goes last, with the tasks still on it.
@@ -621,6 +725,9 @@ impl Drop for XmppNode {
     fn drop(&mut self) {
         self.accept.send_replace(true);
         self.server.stop_sessions();
+        if let Some(federation) = &self.federation {
+            federation.stop();
+        }
         self.leave();
     }
 }
@@ -646,6 +753,11 @@ pub(crate) fn server_of(factory: &ExecutionContextFactory) -> Option<Arc<Server>
 /// The STARTTLS and direct TLS client ports' addresses of the node that serves now, each while it runs.
 pub(crate) fn addresses(factory: &ExecutionContextFactory) -> (Option<SocketAddr>, Option<SocketAddr>) {
     serving_of(factory).map_or((None, None), |serving| serving.addresses)
+}
+
+/// The s2s port's address of the node that serves now, while it federates and the port runs.
+pub(crate) fn s2s_address(factory: &ExecutionContextFactory) -> Option<SocketAddr> {
+    serving_of(factory).and_then(|serving| serving.s2s)
 }
 
 /// The HTTP routes, mounted whatever the XMPP server does: the upload URLs, and `/xmpp-websocket` behind its switch,
@@ -680,9 +792,10 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
         return Vec::new();
     }
     let trimmed = |selector: &str| setting(selector).trim().to_string();
-    let Ok((bind, _)) = settings(&trimmed, "") else {
+    let Ok((bind, _)) = settings(&trimmed, "", "") else {
         return Vec::new();
     };
+    let s2s_port = bind.s2s.as_ref().and_then(|s2s_bind| s2s_bind.listen.as_ref());
     CLIENT_PORTS
         .iter()
         .zip(&bind.ports)
@@ -690,6 +803,7 @@ pub(crate) fn listen_targets(conf: &moqui_lib::node::MNode) -> Vec<crate::port_c
             let (host, port) = port.as_ref()?;
             Some(Target::optional(LISTENER, port_name, host, *port, Proto::Tcp))
         })
+        .chain(s2s_port.map(|(host, port)| Target::optional(LISTENER, s2s::PORT, host, *port, Proto::Tcp)))
         .collect()
 }
 

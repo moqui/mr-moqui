@@ -476,8 +476,8 @@ The XMPP server (`crates/moqui-xmpp`, host `src/xmpp/`, [XMPP](../interfaces/XMP
 `xmpp` feature (Maximal, Enterprise, Debug) and only while `xmpp-server@enabled` is true (off by default), for
 `xmpp-server@domain`. Each client listener is on while its port is not written empty:
 `xmpp-server@port` (STARTTLS, required before anything else; 5222 by default) on `xmpp-server@host`, `xmpp-server@tls-port` (direct TLS; 5223 by default) on
-`xmpp-server@tls-host`, and `/xmpp-websocket` with `xmpp-server@websocket-enabled`. Local users only: no server-to-server
-(`xmpp-server@s2s-port` is declared in the default conf and no code reads it). `xmpp-server@host` defaults to `0.0.0.0`, so `xmpp-server@port`
+`xmpp-server@tls-host`, and `/xmpp-websocket` with `xmpp-server@websocket-enabled`. Federation (server to server, C3b)
+is a further public port while `xmpp-server@s2s-enabled` is true, below. `xmpp-server@host` defaults to `0.0.0.0`, so `xmpp-server@port`
 listens on every IPv4 address once XMPP is switched on. `xmpp-server@tls-host` is empty by default and then takes `xmpp-server@host`; an empty
 host is `0.0.0.0`. A direct TLS handshake and a STARTTLS handshake each have 10 seconds. A connection with nothing read
 for 600 seconds is closed, and a write the client does not take for 60 seconds ends it. It starts and stops while the
@@ -602,7 +602,25 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   then `put`), and a user's sessions run on separate workers, so two that read the same count both pass: a user with n
   sessions can get up to about n credentials for each count, bounded by the user's connections (20 an address).
 - **Push** (XEP-0357) registrations are stored, with their app server's secret encrypted; a notification has the message
-  count only, and goes nowhere until federation (C3b).
+  count only, and goes to the app server by federation while it is on, else nowhere.
+- **Federation** (C3b, `crates/moqui-xmpp/src/s2s/`, host `src/xmpp/s2s.rs`; off by default, `xmpp-server@s2s-enabled`).
+  `xmpp-server@s2s-port` (5269) takes any server's stream on `xmpp-server@s2s-host`; STARTTLS is required before
+  anything else (a stanza or dialback before it ends the stream with `policy-violation`), and the TLS handshake asks
+  for a client certificate but takes any chain, so what a certificate proves is decided once the stream names its
+  domain: SASL EXTERNAL only for a chain under the public roots (or `s2s-ca-file`'s) that names the domain as a DNS-ID,
+  else dialback (XEP-0220), which proves only control of the domain's DNS; `s2s-require-valid-certs` turns dialback
+  off both ways. Dialback keys are HMAC-SHA256 under the hashed `dialback-secret` over both domains and the stream id
+  (XEP-0185), compared in constant time; a node without the secret makes one per process. Every stanza must come
+  `from` a domain authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`,
+  `host-unknown`, `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`; past it a stanza is
+  dropped), a block list, and at most 16 pending dialback verifications a stream; stanza size and depth as the client
+  streams'; connections counted per source with the client ports'. Outbound, at most `s2s-max-domains` streams, idle
+  ones closed; a remote's servers come from its SRV records (or `s2s-hosts`), which another domain's owner writes, so
+  the connection goes only to public addresses (`moqui_lib::net::public_addresses`, resolved once and connected to
+  as checked) unless `s2s-allow-internal`, which still refuses link-local and cloud metadata addresses. What comes in is
+  routed by the host: so far only the server's ping and disco#info are answered and a pending request's answer taken;
+  any other iq is refused `service-unavailable`, and messages and presence to local users are dropped (remote users in
+  chat are J2c, plans/JMP-Chat.md). Stanzas are not logged; a refusal is logged at debug with the domain.
 - **Upload files** (XEP-0363; the route's row is in
   [Attack-Surface-Routes.md](Attack-Surface-Routes.md#host-routes-and-servlets)). An upload is stored at
   `dbresource://xmpp-upload/<xmppUploadId>/<name>` (`xmpp-server/upload@root` names another root). The token is 32 random

@@ -1,0 +1,120 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use moqui_xmpp::Router;
+
+use super::{DialbackSecret, HostRouter, S2sBind};
+
+fn bind_of(given: &[(&str, &str)]) -> (Option<S2sBind>, Vec<String>) {
+    bind_with(given, "")
+}
+
+fn bind_with(given: &[(&str, &str)], dialback_secret: &str) -> (Option<S2sBind>, Vec<String>) {
+    let conf: HashMap<String, String> = given
+        .iter()
+        .map(|(name, value)| (format!("xmpp-server@{name}"), (*value).to_string()))
+        .collect();
+    let mut problems = Vec::new();
+    let bind = S2sBind::of(
+        &|selector: &str| conf.get(selector).cloned().unwrap_or_default(),
+        "127.0.0.1",
+        dialback_secret,
+        &mut problems,
+    );
+    (bind, problems)
+}
+
+/// Off unless its switch is on; on, the s2s port binds its own host, else the client ports' shared one, and a secret
+/// left as the conf ships it counts as none (S2s::new makes one for the process).
+#[test]
+fn federation_is_on_by_its_switch_with_its_port_and_secret() {
+    assert_eq!(bind_of(&[("s2s-port", "5269")]).0, None);
+    let (bind, problems) = bind_with(&[("s2s-enabled", "true"), ("s2s-port", "5269")], "CHANGEME");
+    let bind = bind.expect("on");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(bind.listen, Some(("127.0.0.1".to_string(), 5269)));
+    assert_eq!(bind.dialback_secret, DialbackSecret::default());
+    assert_eq!(
+        (bind.rate, bind.burst, bind.max_domains, bind.idle_seconds),
+        (50, 500, 1000, 600)
+    );
+    assert!(!bind.allow_internal && !bind.require_valid_certs);
+    let (bind, _) = bind_with(
+        &[
+            ("s2s-enabled", "true"),
+            ("s2s-port", "15269"),
+            ("s2s-host", "::1"),
+            ("s2s-require-valid-certs", "true"),
+        ],
+        "a secret",
+    );
+    let bind = bind.expect("on");
+    assert_eq!(bind.listen, Some(("::1".to_string(), 15269)));
+    assert_eq!(bind.dialback_secret, DialbackSecret(b"a secret".to_vec()));
+    assert!(bind.require_valid_certs);
+    assert_eq!(
+        format!("{:?}", bind.dialback_secret),
+        "DialbackSecret(set)",
+        "never printed"
+    );
+}
+
+/// An empty port federates outbound only; one that is not a port, or a number that is not one, is named and the
+/// rest goes on (failure tolerance).
+#[test]
+fn a_setting_that_is_not_what_it_should_be_is_named() {
+    let (bind, problems) = bind_of(&[("s2s-enabled", "true"), ("s2s-port", "")]);
+    assert_eq!(bind.expect("on").listen, None);
+    assert!(problems.is_empty());
+    let (bind, problems) = bind_of(&[("s2s-enabled", "true"), ("s2s-port", "lots"), ("s2s-rate", "fast")]);
+    let bind = bind.expect("on");
+    assert_eq!(bind.listen, None);
+    assert_eq!(bind.rate, 50);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems[0].starts_with("xmpp-server@s2s-port lots is not a port"),
+        "{problems:?}"
+    );
+}
+
+/// The answer to an iq this node asked goes to the request that waits for it, once, by whom it was sent to and its
+/// id; another server's answer with the same id does not.
+#[test]
+fn an_answer_goes_to_the_request_that_asked() {
+    let router = HostRouter::default();
+    let (answer, answered) = mpsc::channel();
+    router
+        .pending
+        .lock()
+        .unwrap()
+        .insert(("cheogram.com".to_string(), "c1".to_string()), answer);
+    let from_other: moqui_xmpp::minidom::Element =
+        "<iq xmlns='jabber:client' type='result' id='c1' from='other.example' to='+15550100001@chat.example'/>"
+            .parse()
+            .unwrap();
+    router.route("other.example", from_other);
+    assert!(answered.recv_timeout(Duration::from_millis(20)).is_err());
+    let from_gateway: moqui_xmpp::minidom::Element =
+        "<iq xmlns='jabber:client' type='result' id='c1' from='Cheogram.com' to='+15550100001@chat.example'/>"
+            .parse()
+            .unwrap();
+    router.route("cheogram.com", from_gateway);
+    let xml = answered.recv_timeout(Duration::from_millis(20)).expect("the answer");
+    assert!(xml.contains("c1") && xml.contains("result"), "{xml}");
+    assert!(router.pending.lock().unwrap().is_empty());
+}

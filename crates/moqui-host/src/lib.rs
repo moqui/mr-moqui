@@ -201,10 +201,10 @@ mod http;
 pub mod in_process;
 // the listener registry (plans/archive/Runtime-Config.md §3.1), where a server boots: the boot starts and stops its listeners
 // through it
-#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
-mod listeners;
 #[cfg(all(feature = "axum", feature = "code"))]
 mod agentws;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod listeners;
 #[cfg(all(feature = "axum", feature = "llm"))]
 mod llm;
 #[cfg(feature = "axum")]
@@ -494,6 +494,20 @@ impl Server {
     #[must_use]
     pub fn sip_address(&self) -> Option<std::net::SocketAddr> {
         sip::address(self.factory.as_ref()?)
+    }
+
+    /// The XMPP server's s2s port's address now (federation, `xmpp-server@s2s-enabled`), when this build has the `xmpp`
+    /// feature and its node runs with it.
+    #[must_use]
+    pub fn xmpp_s2s_address(&self) -> Option<std::net::SocketAddr> {
+        #[cfg(feature = "xmpp")]
+        {
+            self.factory.as_ref().and_then(|factory| xmpp::s2s_address(factory))
+        }
+        #[cfg(not(feature = "xmpp"))]
+        {
+            None
+        }
     }
 
     /// The XMPP listeners' addresses (STARTTLS, direct TLS) now, when this build has the `xmpp` feature and its XMPP

@@ -590,6 +590,12 @@ impl Inbound {
                 .send(&dialback::result_answer(&receiving, &originating, true))
                 .await;
         }
+        if self.s2s.config.require_valid_certs {
+            // only a certificate proves a domain here: no dialback by DNS
+            return self
+                .send(&dialback::result_answer(&receiving, &originating, false))
+                .await;
+        }
         if self.pending.contains(&originating) {
             return;
         }
@@ -843,6 +849,14 @@ async fn open(s2s: &Arc<S2s>, domain: &str, io: Io) -> Result<Negotiated, String
             xml.reset();
             continue;
         }
+        // the remote's certificate checked before we authenticate to it: required, one that does not prove the domain
+        // dialed ends the stream here
+        let proven = cert::valid_for(domain, &xml.io.peer_certs(), &s2s.tls.roots);
+        if !proven && s2s.config.require_valid_certs {
+            return Err(format!(
+                "the certificate of {domain} does not prove it, and valid certificates are required"
+            ));
+        }
         let offers_external = features.get_child("mechanisms", ns::SASL).is_some_and(|mechanisms| {
             mechanisms
                 .children()
@@ -867,7 +881,7 @@ async fn open(s2s: &Arc<S2s>, domain: &str, io: Io) -> Result<Negotiated, String
             }
             tracing::debug!("XMPP s2s: {domain} refused SASL EXTERNAL; dialback next");
         }
-        if !cert::valid_for(domain, &xml.io.peer_certs(), &s2s.tls.roots) {
+        if !proven {
             tracing::debug!("XMPP s2s: the certificate of {domain} does not prove it; dialback rests on its DNS");
         }
         return Ok(Negotiated {

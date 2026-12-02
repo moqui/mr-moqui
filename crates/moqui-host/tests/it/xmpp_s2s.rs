@@ -1,0 +1,259 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! XMPP federation on a real server (C3b, plans/JMP-Chat.md §4.2, J2b): a remote server, `b.example`, built of
+//! `moqui_xmpp::s2s` with a certificate under a test CA, beside the host for `moqui.local`.
+//!
+//! The remote's stream to the host is authenticated by SASL EXTERNAL, its certificate checked against the CA of
+//! `xmpp-server@s2s-ca-file`; the host's stream to the remote by dialback, since the host's certificate is self-signed,
+//! the remote asking the host back through its s2s port. The host answers the remote's ping, and a request through
+//! `moqui_core::comms::XmppLink` gets the remote's answer.
+
+#![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp"))]
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use moqui_xmpp::minidom::Element;
+use moqui_xmpp::s2s::cert::{OneCert, Tls};
+use moqui_xmpp::s2s::resolve::{Resolver, Srv};
+use moqui_xmpp::s2s::{Connector, S2s, S2sConfig, TcpConnector};
+use moqui_xmpp::Router;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::server::{ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
+use rustls::RootCertStore;
+use tokio::sync::mpsc;
+
+/// How long a stanza may take to come back.
+const WAIT: Duration = Duration::from_secs(10);
+
+fn testdata(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../moqui-xmpp/src/s2s/testdata")
+        .join(name)
+}
+
+/// The remote's certificate, `b.example` under the test CA.
+fn certified(name: &str) -> Arc<CertifiedKey> {
+    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(testdata(&format!("{name}.pem")))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(testdata(&format!("{name}.key"))).unwrap();
+    Arc::new(CertifiedKey::from_der(chain, key, &rustls::crypto::aws_lc_rs::default_provider()).unwrap())
+}
+
+#[derive(Debug)]
+struct ServerCert(Arc<CertifiedKey>);
+
+impl ResolvesServerCert for ServerCert {
+    fn resolve(&self, _hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(Arc::clone(&self.0))
+    }
+}
+
+/// The remote's router: what came to it.
+struct Inbox(mpsc::UnboundedSender<Element>);
+
+impl Router for Inbox {
+    fn route(&self, _domain: &str, stanza: Element) {
+        let _ = self.0.send(stanza);
+    }
+}
+
+/// The remote finds the host by this, as DNS would name it.
+struct HostAt(SocketAddr);
+
+impl Resolver for HostAt {
+    fn srv<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Srv>, String>> + Send + 'a>> {
+        let address = self.0;
+        Box::pin(async move {
+            Ok(if name == "_xmpp-server._tcp.moqui.local" {
+                vec![Srv {
+                    priority: 0,
+                    weight: 0,
+                    port: address.port(),
+                    target: address.ip().to_string(),
+                }]
+            } else {
+                Vec::new()
+            })
+        })
+    }
+}
+
+/// The next stanza to the remote that `wanted` takes, within [`WAIT`].
+async fn next(inbox: &mut mpsc::UnboundedReceiver<Element>, wanted: impl Fn(&Element) -> bool) -> Element {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let stanza = tokio::time::timeout_at(deadline, inbox.recv())
+            .await
+            .expect("a stanza in time")
+            .expect("the remote runs");
+        if wanted(&stanza) {
+            return stanza;
+        }
+    }
+}
+
+fn stanza(xml: &str) -> Element {
+    xml.parse().unwrap()
+}
+
+#[test]
+fn a_remote_server_federates_both_ways_by_external_and_dialback() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let started = Instant::now();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let remote_listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let remote_address = remote_listener.local_addr().unwrap();
+
+    // the host's certificate, self-signed for its domain: it proves nothing, so its streams go by dialback
+    let issued = rcgen::generate_simple_self_signed(vec!["moqui.local".to_string()]).unwrap();
+    let pem = |label: &str, der: &[u8]| {
+        let body = STANDARD.encode(der);
+        let lines: Vec<&str> = body
+            .as_bytes()
+            .chunks(64)
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect();
+        format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+    };
+    let cert = pem("CERTIFICATE", issued.cert.der());
+    let key = pem("PRIVATE KEY", &issued.signing_key.serialize_der());
+    let ca_file = testdata("ca.pem").to_string_lossy().into_owned();
+    let hosts = format!("b.example={remote_address}");
+    let gate = crate::common::start_with_conf_files(
+        "xmpp-s2s",
+        None,
+        // no client port: federation alone
+        r#"<xmpp-server port="" tls-port=""/>"#,
+        &[
+            ("moqui_conf__xmpp_server__enabled", "true"),
+            ("moqui_conf__xmpp_server__domain", "moqui.local"),
+            ("moqui_conf__xmpp_server__s2s_enabled", "true"),
+            ("moqui_conf__xmpp_server__s2s_port", "0"),
+            ("moqui_conf__xmpp_server__s2s_host", "127.0.0.1"),
+            ("moqui_conf__xmpp_server__s2s_allow_internal", "true"),
+            ("moqui_conf__xmpp_server__s2s_ca_file", &ca_file),
+            ("moqui_conf__xmpp_server__s2s_hosts", &hosts),
+            ("moqui_conf__xmpp_server__dialback_secret", "the host's dialback secret"),
+        ],
+        &[("cert/default.crt", &cert), ("cert/default.key", &key)],
+    );
+    let host_s2s = gate.server.xmpp_s2s_address().expect("the s2s port is up");
+
+    // the remote server, b.example, trusting only the test CA
+    let (tx, mut inbox) = mpsc::unbounded_channel();
+    let remote = {
+        let _entered = runtime.enter();
+        let mut roots = RootCertStore::empty();
+        for cert in CertificateDer::pem_file_iter(testdata("ca.pem")).unwrap() {
+            roots.add(cert.unwrap()).unwrap();
+        }
+        let key = certified("b");
+        let tls = Tls::new(
+            Arc::new(ServerCert(Arc::clone(&key))),
+            Some(Arc::new(OneCert(key))),
+            Arc::new(roots),
+        );
+        let connector: Arc<dyn Connector> = Arc::new(TcpConnector);
+        S2s::new(
+            S2sConfig::for_domains(vec!["b.example".to_string()], b"the remote's secret".to_vec()),
+            tls,
+            Arc::new(Inbox(tx)),
+            Arc::new(HostAt(host_s2s)),
+            connector,
+        )
+        .unwrap()
+    };
+    let accepting = Arc::clone(&remote);
+    runtime.spawn(async move {
+        while let Ok((stream, peer)) = remote_listener.accept().await {
+            tokio::spawn(moqui_xmpp::s2s::stream::accept(
+                Arc::clone(&accepting),
+                stream,
+                peer,
+                false,
+            ));
+        }
+    });
+
+    // the remote pings the host's domain: in by EXTERNAL, the answer back by dialback
+    remote
+        .send(stanza(
+            "<iq xmlns='jabber:client' type='get' id='p1' from='b.example' to='moqui.local'><ping xmlns='urn:xmpp:ping'/></iq>",
+        ))
+        .unwrap();
+    let pong = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("p1")));
+    assert_eq!(pong.attr("type"), Some("result"), "{pong:?}");
+    assert_eq!(pong.attr("from"), Some("moqui.local"));
+    let count = |counter: &std::sync::atomic::AtomicU64| counter.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        count(&remote.counters.outbound_external),
+        1,
+        "the host took the remote's certificate"
+    );
+    assert_eq!(
+        count(&remote.counters.inbound_by_dialback),
+        1,
+        "the host's own stream by dialback"
+    );
+
+    // the host asks the remote through its link, as a chat bridge adapter does
+    let link = moqui_core::comms::xmpp_link().expect("federation installed its link");
+    let asked = std::thread::spawn(move || {
+        link.request(
+            "<iq xmlns='jabber:client' type='get' id='h1' from='moqui.local' to='b.example'><ping xmlns='urn:xmpp:ping'/></iq>",
+            WAIT,
+        )
+    });
+    let ping = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("h1")));
+    remote
+        .send(stanza(&format!(
+            "<iq xmlns='jabber:client' type='result' id='h1' from='b.example' to='{}'/>",
+            ping.attr("from").unwrap_or("moqui.local")
+        )))
+        .unwrap();
+    let answer = asked.join().unwrap().expect("the remote's answer");
+    assert!(answer.contains("h1") && answer.contains("result"), "{answer}");
+
+    // a user's iq is not taken yet (J2c): refused, not dropped
+    remote
+        .send(stanza(
+            "<iq xmlns='jabber:client' type='get' id='u1' from='b.example' to='ann@moqui.local'><ping xmlns='urn:xmpp:ping'/></iq>",
+        ))
+        .unwrap();
+    let refused = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("u1")));
+    assert_eq!(refused.attr("type"), Some("error"), "{refused:?}");
+
+    remote.stop();
+    drop(gate);
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+}

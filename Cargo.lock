@@ -4945,6 +4945,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.3",
+ "hickory-resolver",
  "hmac 0.13.0",
  "http",
  "huskarl",

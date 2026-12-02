@@ -70,6 +70,9 @@ pub struct S2sConfig {
     /// How long an outbound stream may take to connect and authenticate, and a dialback key to be verified; a stanza
     /// that waited longer is returned `remote-server-timeout`.
     pub timeout: Duration,
+    /// Only a peer whose certificate proves its domain is federated with (`s2s-require-valid-certs`): no dialback
+    /// inbound, and no outbound stream to a server whose certificate does not prove the domain dialed.
+    pub require_valid_certs: bool,
 }
 
 impl S2sConfig {
@@ -84,6 +87,7 @@ impl S2sConfig {
             max_domains: 1000,
             idle: Duration::from_secs(600),
             timeout: Duration::from_secs(30),
+            require_valid_certs: false,
         }
     }
 }
@@ -155,7 +159,7 @@ pub struct S2s {
 impl S2s {
     /// Federation for `config`'s domains, started from within the Tokio runtime its streams run on.
     pub fn new(
-        config: S2sConfig,
+        mut config: S2sConfig,
         tls: cert::Tls,
         router: Arc<dyn Router>,
         resolver: Arc<dyn resolve::Resolver>,
@@ -163,6 +167,15 @@ impl S2s {
     ) -> Result<Arc<S2s>, String> {
         if config.domains.is_empty() {
             return Err("federation needs a domain".to_string());
+        }
+        if config.dialback_secret.is_empty() {
+            // a key of this process: its own dialback keys verify, but no other node's of the domain, nor after a restart
+            tracing::warn!(
+                "XMPP s2s: no dialback secret; this process makes its own, so dialback keys another node of the domain made do not verify here"
+            );
+            let mut secret = vec![0_u8; 32];
+            getrandom::fill(&mut secret).map_err(|err| format!("no random dialback secret: {err}"))?;
+            config.dialback_secret = secret;
         }
         let runtime =
             Handle::try_current().map_err(|err| format!("federation starts within a Tokio runtime: {err}"))?;
