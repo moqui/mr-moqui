@@ -46,7 +46,7 @@ const NODE_STALE_MS = 60000
  * its account's at the provider, which anyone could guess online, so its calls come only from its addresses.
  */
 const PBX_PROFILES = ['VppPlainLan']
-/** The profiles whose provider takes no emergency calls (JMP, plans/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
+/** The profiles whose provider takes no emergency calls (JMP, plans/archive/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
 const NO_EMERGENCY_PROFILES = ['VppJmp']
 /** The widest inbound ranges a trunk takes: an IPv4 /8, an IPv6 /32 (moqui-sip ua.rs inbound_range). */
 const MIN_V4_PREFIX = 8
@@ -420,11 +420,15 @@ function place(p, viaNode) {
   const number = one(NUMBER, { phoneNumber: fromNumber })
   // J5: a number whose calls are by its JMP bridge calls out by Jingle through the bridge's gateway, with no trunk
   const gateway = jingleGateway(number)
-  const xmppDomain = gateway ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
-  if (gateway && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
+  // JMP-Chat2 JC2: a JID on another server calls on its bridge's session, on the node that holds it
+  const sessionBridge = gateway ? jingleSessionBridge(number) : null
+  const xmppDomain = gateway && !sessionBridge ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
+  if (gateway && !sessionBridge && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
   const trunk = gateway ? null : (number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null)
   if (!gateway && (!trunk || trunk.disabled === 'Y')) return refuse('noTrunk', 'Your number has no trunk to call out through')
-  const nodes = voiceNodes().filter((n) => !viaNode || n.instanceId === viaNode)
+  const holder = sessionBridge ? sessionHolder(sessionBridge) : null
+  if (sessionBridge && !holder) return refuse('voiceUnavailable', 'Your JMP account is not signed in just now; try again in a minute')
+  const nodes = voiceNodes().filter((n) => (!viaNode || n.instanceId === viaNode) && (!holder || n.instanceId === holder))
   if (!nodes.length) return refuse('voiceUnavailable', 'Phone calls are not available: no SIP server is running')
   // C4-SMS: the call is in the pair's room, with its texts, when our number has messaging
   const pair = pairRoom(fromNumber, dest.number)
@@ -452,8 +456,8 @@ function place(p, viaNode) {
   const privacy = hideCallerId(p, me)
   if (gateway) {
     sipControl(started.mediaNodeId, { action: 'dial', jingle: true, callSessionId: started.callSessionId, callLegId: started.phoneLegId,
-      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: fromNumber + '@' + xmppDomain,
-      destinationClass: dest.destinationClass, userId: me })
+      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: sessionBridge ? '' : fromNumber + '@' + xmppDomain,
+      jingleBridge: sessionBridge || null, destinationClass: dest.destinationClass, userId: me })
   } else {
     dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
   }
@@ -1101,7 +1105,7 @@ function inboundEntryProblem(entry) {
   return null
 }
 
-/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/JMP-Chat.md D-J7). */
+/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/archive/JMP-Chat.md D-J7). */
 function isJmpBridge(bridge) {
   return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
 }
@@ -1114,6 +1118,19 @@ function jingleGateway(number) {
   let config = {}
   try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
   return String(config.gateway || 'cheogram.com').trim().toLowerCase()
+}
+
+/** JMP-Chat2 JC2: the bridge of a number whose JMP JID is on another server (sms-jmp-client), whose calls go on its session. */
+function jingleSessionBridge(number) {
+  const bridge = number && !blank(number.messagingBridgeId) ? one('moqui.chat.ChatBridge', { chatBridgeId: number.messagingBridgeId }) : null
+  return bridge && bridge.adapterName === 'sms-jmp-client' ? bridge.chatBridgeId : null
+}
+
+/** The instance that holds client bridge chatBridgeId's session (its lease, EdgeSenderLock jmp-client:<bridge>), or null. */
+function sessionHolder(chatBridgeId) {
+  const lock = one('moqui.edge.EdgeSenderLock', { lockName: 'jmp-client:' + chatBridgeId })
+  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() < nowMs()) return null
+  return String(lock.instanceId || '').split('#')[0] || null
 }
 
 /**
@@ -1341,7 +1358,7 @@ function storeNumber(p) {
   // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/archive/Comms-Messaging.md §16: its texts go RCS first)
   const bridge = blank(p.messagingBridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: p.messagingBridgeId })
   if (!blank(p.messagingBridgeId) && (!bridge || !['CbtSms', 'CbtRcs'].includes(bridge.typeEnumId))) return refuse('notFound', 'SMS or RCS bridge not found')
-  // a JMP number (plans/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
+  // a JMP number (plans/archive/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
   // rooms' text members
   if (isJmpBridge(bridge)) {
     if (pol.smsSystemNumber === phoneNumber) {
@@ -1542,7 +1559,7 @@ function updatePolicy(p) {
       if (messaging.typeEnumId === 'CbtRcs') {
         return refuse('systemNumber', 'The system texts from a number on an SMS bridge; this number\'s texts go through RCS')
       }
-      // a JMP number is a person's: JMP takes no automated texts (plans/JMP-Chat.md D-J6)
+      // a JMP number is a person's: JMP takes no automated texts (plans/archive/JMP-Chat.md D-J6)
       if (isJmpBridge(messaging)) return refuse('jmpNoAutomation', 'The system does not text from a JMP number, a person\'s number')
       fields[key] = number
     } else if (/^(max|auth|smsMax|smsRoom)/.test(key)) {

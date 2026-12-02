@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Jingle audio sessions (plans/JMP-Chat.md J5): the session (XEP-0166) with RTP audio (XEP-0167), ICE-UDP (XEP-0176)
+//! Jingle audio sessions (plans/archive/JMP-Chat.md J5): the session (XEP-0166) with RTP audio (XEP-0167), ICE-UDP (XEP-0176)
 //! and DTLS-SRTP (XEP-0320), as Conversations, Dino and Cheogram send them, mapped to and from the SDP of a WebRTC
 //! stack (XEP-0167 §7, XEP-0176 §5, XEP-0320, XEP-0293 feedback, XEP-0294 header extensions, XEP-0338 BUNDLE), and
 //! call setup by Jingle Message Initiation (XEP-0353). No I/O: the host's SIP engine sends and takes the stanzas.
@@ -798,6 +798,15 @@ pub fn iq(id: &str, from: &str, to: &str, jingle: &Jingle) -> Element {
         .a("to", to.to_string())
         .c(jingle.build())
         .build()
+}
+
+/// Whether `stanza` is a call's: a Jingle iq, or a JMI (XEP-0353) message.
+pub fn is_jingle(stanza: &Element) -> bool {
+    match stanza.name() {
+        "iq" => stanza.has_child("jingle", NS),
+        "message" => stanza.children().any(|child| child.ns() == JMI),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

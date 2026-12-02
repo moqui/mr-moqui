@@ -86,7 +86,7 @@ pub struct XmppExpected {
     pub port: u16,
     /// `edge@xmpp-tls-port` (direct TLS), for `_xmpps-client._tcp`.
     pub tls_port: u16,
-    /// `edge@xmpp-s2s-port` (federation, plans/JMP-Chat.md J4), for `_xmpp-server._tcp` of the domain and its rooms'.
+    /// `edge@xmpp-s2s-port` (federation, plans/archive/JMP-Chat.md J4), for `_xmpp-server._tcp` of the domain and its rooms'.
     pub s2s_port: u16,
 }
 

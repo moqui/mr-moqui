@@ -443,23 +443,43 @@ enum Command {
     EndCalls {
         done: std::sync::mpsc::SyncSender<()>,
     },
-    /// J5: a Jingle iq or JMI message from `domain` to a number's JID (the federation router's).
+    /// J5: a Jingle iq or JMI message for a number: from the federation router (to the number's JID) or a bridge's
+    /// client session (JMP-Chat2 JC2).
     Jingle {
-        domain: String,
+        from: moqui_core::comms::JingleFrom,
         stanza: Box<moqui_xmpp::minidom::Element>,
+    },
+    /// An outbound Jingle proposal rang its time.
+    JingleRingTimeout {
+        leg: String,
     },
 }
 
 /// Hand a Jingle iq or a JMI message from `domain` to a number's JID to this process's SIP engine (J5): false when
 /// none runs or the stanza is not one, which the router then refuses.
 pub(crate) fn jingle_stanza(domain: &str, stanza: &moqui_xmpp::minidom::Element) -> bool {
-    if !jingle::is_jingle(stanza) {
+    let from = moqui_core::comms::JingleFrom::Federation {
+        domain: domain.to_string(),
+    };
+    to_engine(&from, stanza)
+}
+
+/// A Jingle stanza from a bridge's client session (JMP-Chat2 JC2), as `moqui_core::comms::jingle_to_engine` hands it
+/// over: false when no engine runs here or it is not one.
+fn bridge_jingle(from: &moqui_core::comms::JingleFrom, stanza_xml: &str) -> bool {
+    stanza_xml
+        .parse::<moqui_xmpp::minidom::Element>()
+        .is_ok_and(|stanza| to_engine(from, &stanza))
+}
+
+fn to_engine(from: &moqui_core::comms::JingleFrom, stanza: &moqui_xmpp::minidom::Element) -> bool {
+    if !moqui_xmpp::jingle::is_jingle(stanza) {
         return false;
     }
     lock(engine()).as_ref().is_some_and(|(_, engine)| {
         engine
             .send(Command::Jingle {
-                domain: domain.to_string(),
+                from: from.clone(),
                 stanza: Box::new(stanza.clone()),
             })
             .is_ok()
@@ -970,6 +990,8 @@ impl SipNode {
         let stopping = Arc::new(AtomicBool::new(false));
         let (commands_tx, commands) = unbounded_channel();
         *lock(engine()) = Some((generation, commands_tx.clone()));
+        // a bridge's client session hands its Jingle stanzas to the engine of its process
+        moqui_core::comms::install_jingle_sink(bridge_jingle);
         let signal = {
             let factory = Arc::downgrade(factory);
             let commands = commands_tx.clone();
@@ -2112,7 +2134,8 @@ impl Engine {
                 });
             }
             Command::ReadPairings => {}
-            Command::Jingle { domain, stanza } => self.jingle(&domain, *stanza).await,
+            Command::Jingle { from, stanza } => self.jingle(&from, *stanza).await,
+            Command::JingleRingTimeout { leg } => self.jingle_ring_timeout(&leg),
             Command::EndCalls { done } => {
                 self.end_calls().await;
                 let _ = done.send(());
@@ -2131,6 +2154,8 @@ impl Engine {
     async fn control(&mut self, body: &Json) {
         let leg = text(body, "callLegId");
         match body.get("action").and_then(Json::as_str).unwrap_or_default() {
+            // J5: a number whose calls are by its JMP bridge: Jingle through the gateway
+            "dial" if flag(body, "jingle") => self.dial_jingle(body).await,
             "dial" => self.dial(body),
             "answer" => {
                 let Some(entry) = self.legs.get_mut(&leg) else {
@@ -2255,12 +2280,9 @@ impl Engine {
         }
     }
 
-    /// An outbound call the services placed, checked again here before it goes to a trunk.
+    /// An outbound call the services placed, checked again here before it goes to a trunk (a Jingle dial is
+    /// [`Self::dial_jingle`]'s).
     fn dial(&mut self, body: &Json) {
-        // J5: a number whose calls are by its JMP bridge: Jingle through the gateway
-        if flag(body, "jingle") {
-            return self.dial_jingle(body);
-        }
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
         if self.stopping.load(Ordering::Acquire) {

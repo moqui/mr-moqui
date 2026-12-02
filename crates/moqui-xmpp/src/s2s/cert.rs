@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The TLS of server-to-server streams and what a peer's certificate proves (plans/JMP-Chat.md §4.2; RFC 6120 §13.7,
+//! The TLS of server-to-server streams and what a peer's certificate proves (plans/archive/JMP-Chat.md §4.2; RFC 6120 §13.7,
 //! RFC 7590, RFC 6125).
 //!
 //! A TLS handshake does not decide who the peer is: the inbound side asks for a client certificate and takes any

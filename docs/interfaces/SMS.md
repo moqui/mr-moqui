@@ -539,7 +539,7 @@ documentation of the Conversation API ([API reference](https://developers.sinch.
 
 ### JMP
 
-**Not yet tested with JMP** (plans/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
+**Not yet tested with JMP** (plans/archive/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
 adapter name `sms-jmp`, network SMS) is a [JMP](https://jmp.chat) personal number, one a bridge, whose texts are XMPP
 messages between the number's address on this server (`+15551234567@<xmpp-server@domain>`) and the outside numbers'
 at JMP's gateway (`+15557654321@cheogram.com`), over the server's XMPP federation ([XMPP, Federation](XMPP.md#federation)).
@@ -564,7 +564,8 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
 - **In.** The host's federation router hands a message to the number's address to `SmsServices.receive#JmpStanza`,
   which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
   the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a
-  body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers. A
+  body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers, and an
+  error answering a sent text (`type='error'`, its id the delivery's) fails the delivery with its condition. A
   message from the gateway itself is JMP's bot's, kept in the number's bot room (its owner's private room, mapped
   `bot`), whose messages go back to the gateway: commands by hand until J7.
 - **Out.** After `check#SmsSend` (grants, limits, opt-out), a `chat` message from the number's address asking for a
@@ -574,25 +575,35 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
 - **The account's commands** (J7; moqui-xmpp `commands.rs`, moqui-channels `jmp_commands.rs`, Settings, Chat, JMP,
   Account): `JmpServices.list#Commands` and `run#Command` ask the gateway over federation from the number's address,
   for the bridge's owner (or a ChatBridgeAdmin); a SIP account in a completed command's result becomes the number's
-  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server runs its commands from
-  that account's apps.
+  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server asks on its account's
+  session, on the node holding it (`notConnected` while none is signed in).
 - **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
   moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
   bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,
   and optionally `host`, `port` and `directTls` (else the domain's `_xmpps-client._tcp` and `_xmpp-client._tcp` records)
-  and `caPem`. The node holding the bridge's lease (`EdgeSenderLock` `jmp-client:<bridge>`, at most
+  and `caPem`. The person does it in Settings, Chat, JMP, "My JID is on another server" (`JmpServices.connect#MyJmpElsewhere`,
+  refused as `connect#MyJmp` and `badJid`, `badHost`, `passwordRequired`): the password is kept only in the bridge's
+  encrypted configuration, never shown again, and forgotten on disconnect. The node holding the bridge's lease (`EdgeSenderLock` `jmp-client:<bridge>`, at most
   `chat@jmp-client-node-max` a node) signs in as an app does (TLS, SCRAM-SHA-256-PLUS, SCRAM-SHA-256, SCRAM-SHA-1 or
   PLAIN over TLS; presence at a negative priority, so the person's own apps come first), with message carbons; the
-  gateway's messages, and copies of them the person's other apps were sent, are taken as above, and after a dropped
-  stream the account's archive (XEP-0313) fills the gap. A send on another node waits until the holder's session
-  takes it. Not yet: a text sent from the person's own phone (a `sent` carbon) is not stored in the room, and the
-  archive catch-up runs only after a drop, not across a restart. No server federation is needed for this adapter.
+  gateway's messages, and copies of them the person's other apps were sent, are taken as above. A text the person
+  sent from their own phone or another app (a `sent` carbon) is stored in its pair room as theirs and not sent again
+  (`ingest#Event` `ownerEcho`, honoured only from the adapter on a bridge with an owner). The account's archive
+  (XEP-0313) fills a gap after the last archive id taken, kept on the bot room's mapping (`syncCursor`), so it holds
+  across a restart. Files go out through the account's HTTP upload service (XEP-0363), as this server's own file
+  addresses need not be public. A send on another node waits until the holder's session takes it. At `trace` on
+  `moqui_channels::jmp_client` every stanza in and out is logged, a form's private fields left out: a capture for
+  checking against JMP, kept in the local log. Its calls are Jingle calls on the same session, to and from the SIP
+  engine of the node holding it ([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)). No server
+  federation is needed for this adapter.
 - **No group texts yet**: how JMP sends one (XEP-0033 addresses) is J0's to check, so the bridge's `groupMax` is 0 and a
   group text that comes in goes to its sender's pair room ([Group texts](#group-texts)).
 - **Tests**: `crates/moqui-channels/src/jmp_tests.rs`, against a recording federation link and hand-written stanzas
   (J0 replaces them with captured ones): a text each way and its receipt, a file each way, a group text, a stanza not
-  from the gateway refused, the bot room both ways, a text and a call in one pair room; `framework/test/SmsJmp.spec.js`:
-  the `jmpNoAutomation` refusals and the self-service connect and disconnect, each with its positive case.
+  from the gateway refused, the bot room both ways, a text and a call in one pair room, a refused text failing its
+  delivery and the owner's own text stored as theirs; `jmp_client_tests.rs` (the client's stream: carbons, the archive
+  and its pages, the trace's redaction); `framework/test/SmsJmp.spec.js`: the `jmpNoAutomation` refusals, the
+  self-service connect and disconnect, and the connect at a JID elsewhere, each with its positive case.
 
 ## Tests
 

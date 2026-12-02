@@ -1002,7 +1002,7 @@ yet). The sidecar's license applies to the sidecar, not to MR Moqui; a legal che
 - Its phone number role moves to the SMS and SIP provider (decided). Its XMPP role stays: the user's XMPP contacts on this server reach the
   user in the app; XMPP apps (including Cheogram itself) can still sign in to this server.
 - C3b federation brings contacts on other XMPP servers.
-- A JMP number on this server's federation and its SIP, as the personal path beside porting: [JMP-Chat](../JMP-Chat.md)
+- A JMP number on this server's federation and its SIP, as the personal path beside porting: [JMP-Chat](JMP-Chat.md)
   (planned 2026-12-01).
 
 ### 13.4 The RCS conflict

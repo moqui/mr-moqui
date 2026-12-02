@@ -388,7 +388,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="TrunkPresets">
-        <description>The settings each provider profile starts a trunk with (plans/JMP-Chat.md J7): presetList
+        <description>The settings each provider profile starts a trunk with (plans/archive/JMP-Chat.md J7): presetList
             [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, registerFlag, emergencyCapable, port}], as
             docs/interfaces/SIP.md says of each provider. The add dialog of System, Voice, Trunks fills from these.</description>
         <out-parameters><parameter name="presetList" type="List"/></out-parameters>

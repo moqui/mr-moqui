@@ -13,7 +13,8 @@
  */
 
 //! Two Jingle sessions over loopback, their offer and answer through the Jingle elements as the gateway and this
-//! server send them (moqui-xmpp's mapping, then str0m's SDP): ICE and DTLS connect, and audio goes each way.
+//! server send them (moqui-xmpp's mapping, then str0m's SDP): ICE and DTLS connect, audio and digits (RFC 4733) go each
+//! way; and a server-reflexive candidate is offered beside the host one.
 
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ struct End {
     socket: UdpSocket,
     media: JingleMedia,
     heard: usize,
+    digits: String,
 }
 
 impl End {
@@ -55,6 +57,9 @@ impl End {
             assert_eq!(pcm.len(), FRAME);
             self.heard += 1;
         }
+        while let Some(digit) = self.media.take_digit() {
+            self.digits.push(digit);
+        }
         driven
     }
 }
@@ -65,17 +70,21 @@ fn socket() -> UdpSocket {
     socket
 }
 
-#[test]
-fn a_jingle_offer_and_answer_connect_and_carry_audio_both_ways() {
+/// A caller and a callee whose offer and answer went through Jingle elements.
+fn connected_pair() -> (End, End) {
     let (caller_socket, callee_socket) = (socket(), socket());
     let (caller_at, callee_at) = (caller_socket.local_addr().unwrap(), callee_socket.local_addr().unwrap());
     let now = Instant::now();
-    let (caller, offer) = JingleMedia::offer(caller_at, caller_at, now).unwrap();
+    let (caller, offer) = JingleMedia::offer(caller_at, None, caller_at, now).unwrap();
     // the offer as a session-initiate, read back as the callee reads the gateway's
     let initiate = Jingle::from_sdp(&offer, "session-initiate", "sid-1", "initiator").expect("an initiate");
     let initiate = Jingle::parse(&initiate.build());
     let offered = initiate.to_sdp().expect("an offer");
-    let (callee, answer) = JingleMedia::answer(&offered, callee_at, callee_at, now).unwrap();
+    assert!(
+        offered.contains("telephone-event"),
+        "the offer names telephone events: {offered}"
+    );
+    let (callee, answer) = JingleMedia::answer(&offered, callee_at, None, callee_at, now).unwrap();
     // the answer as a session-accept, read back as the caller reads it
     let accept = Jingle::from_sdp(&answer, "session-accept", "sid-1", "initiator").expect("an accept");
     let accepted = Jingle::parse(&accept.build()).to_sdp().expect("an answer");
@@ -83,13 +92,21 @@ fn a_jingle_offer_and_answer_connect_and_carry_audio_both_ways() {
         socket: caller_socket,
         media: caller,
         heard: 0,
+        digits: String::new(),
     };
     caller.media.accept_answer(&accepted).unwrap();
-    let mut callee = End {
+    let callee = End {
         socket: callee_socket,
         media: callee,
         heard: 0,
+        digits: String::new(),
     };
+    (caller, callee)
+}
+
+#[test]
+fn a_jingle_offer_and_answer_connect_and_carry_audio_and_digits_both_ways() {
+    let (mut caller, mut callee) = connected_pair();
     let deadline = Instant::now() + Duration::from_secs(8);
     let mut tick = 0;
     while (caller.heard < 10 || callee.heard < 10) && Instant::now() < deadline {
@@ -104,4 +121,35 @@ fn a_jingle_offer_and_answer_connect_and_carry_audio_both_ways() {
         caller.heard,
         callee.heard
     );
+    // a voicemail PIN one way, a menu's key the other: each digit once
+    caller.media.send_digits("5#x");
+    callee.media.send_digits("1");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (callee.digits.len() < 2 || caller.digits.is_empty()) && Instant::now() < deadline {
+        caller.turn(tick);
+        callee.turn(tick);
+        tick += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // the reports of a digit after its first are not more digits
+    for _ in 0..30 {
+        caller.turn(tick);
+        callee.turn(tick);
+        tick += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(callee.digits, "5#", "the caller's digits, x left out");
+    assert_eq!(caller.digits, "1");
+}
+
+#[test]
+fn a_server_reflexive_address_is_offered_beside_the_host_one() {
+    let socket = socket();
+    let at = socket.local_addr().unwrap();
+    let mapped: std::net::SocketAddr = "203.0.113.9:40000".parse().unwrap();
+    let (_, offer) = JingleMedia::offer(at, Some(mapped), at, Instant::now()).unwrap();
+    assert!(offer.contains("typ host"), "{offer}");
+    assert!(offer.contains("203.0.113.9 40000 typ srflx"), "{offer}");
+    let (_, plain) = JingleMedia::offer(at, None, at, Instant::now()).unwrap();
+    assert!(!plain.contains("srflx"));
 }

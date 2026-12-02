@@ -35,7 +35,7 @@
 //!   `system-shutdown` after the registry's grace, or at once with "end connections now" and at the process stop
 //!   ([`Server::stop_sessions`]); a TLS handshake, an all-in-one node's domain sniff and a connection piped to a paired
 //!   node end with them. The failed sign-ins are counted across nodes ([`XmppSlot`]).
-//! - **Federation** (C3b, plans/JMP-Chat.md §4.2) while `xmpp-server@s2s-enabled` is true ([`s2s`]): the node's server
+//! - **Federation** (C3b, plans/archive/JMP-Chat.md §4.2) while `xmpp-server@s2s-enabled` is true ([`s2s`]): the node's server
 //!   sends stanzas for other servers through its [`s2s::Federation`], which takes other servers' streams on
 //!   `xmpp-server@s2s-port`; part of what the node is started for, so a change of an s2s setting starts it again.
 //! - **Settings.** External services (XEP-0215) hand out TURN credentials only with `xmpp-server@turn-enabled`; the SCRAM salts

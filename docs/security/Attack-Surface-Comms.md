@@ -270,7 +270,8 @@ The SIP engine (`crates/moqui-sip` on rsipstack, host `src/sip/`) runs beside a 
 `sip` feature (Maximal, Enterprise, Debug), and only while `sip-server@enabled` is true (off by default). Each listener is
 on while its port is not empty: `sip-server@port` (UDP and TCP on `sip-server@host`, 5060 by default),
 `sip-server@tls-port` (TLS on `sip-server@tls-host`, the `runtime/cert` certificates; empty by default). Each phone leg has a UDP RTP socket in
-`sip-server@rtp-ports` on `sip-server@rtp-host`. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md)
+`sip-server@rtp-ports` on `sip-server@rtp-host` (a Jingle leg's socket also sends one STUN Binding request to
+`sip-server@stun-server`, when set, and takes only that server's answer to its transaction). It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md)
 RC8, `listeners/sip.rs`), and with call media not running it is a Failed row and binds nothing: turned off, or started
 again for any changed setting (its user agent takes them all at its start), it registers draining (the voice services
 route no new call to it), refuses a new call with 503 and new dials, hangs its calls up 5 seconds later (at once with

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Federation (server to server, C3b; plans/JMP-Chat.md §4.2, J2b): the host's side of [`moqui_xmpp::s2s`]. A node of
+//! Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2, J2b): the host's side of [`moqui_xmpp::s2s`]. A node of
 //! the XMPP server federates while `xmpp-server@s2s-enabled` is true ([`S2sBind`], part of what the node is started
 //! for, since its server's [`moqui_xmpp::Outbound`] is fixed for its life):
 //!
@@ -25,7 +25,7 @@
 //!   server's own iqs (ping, disco), and a message or presence to a user, which `XmppServices.receive#RemoteStanza`
 //!   takes as the user does (J2c): stored in their conversation, passed to their sessions, or answered; and a message
 //!   to a phone number's JID (`+15551234567@<domain>`), which its JMP bridge takes (`SmsServices.receive#JmpStanza`,
-//!   plans/JMP-Chat.md J3).
+//!   plans/archive/JMP-Chat.md J3).
 //! - **What goes out** of a conversation with a remote JID: the bridge `XMPP_FEDERATION`'s adapter, [`XmppAdapter`].
 //! - **The link.** [`HostLink`] is installed as `moqui_core::comms::XmppLink` while the node federates, so the chat
 //!   bridge adapters and the SIP engine send stanzas through it.
@@ -705,7 +705,7 @@ impl Router for HostRouter {
             }
         }
         let to_server = to.as_ref().is_some_and(|to| to.node.is_none() && to.resource.is_none());
-        // a localpart beginning with + is a phone number's (plans/JMP-Chat.md D-J3), never a user's: the JMP bridge (J3)
+        // a localpart beginning with + is a phone number's (plans/archive/JMP-Chat.md D-J3), never a user's: the JMP bridge (J3)
         // takes its number's stanzas; any other is not found
         let to_number = to
             .as_ref()
@@ -716,7 +716,8 @@ impl Router for HostRouter {
             if kind != "error" && crate::sip::jingle_stanza(domain, &stanza) {
                 return;
             }
-            if stanza.name() == "message" && kind != "error" {
+            // a message, or an error answering one the number sent (its delivery fails, JMP-Chat2 JC1)
+            if stanza.name() == "message" {
                 if let Some(to) = to {
                     self.to_number(domain, to, stanza);
                 }
@@ -850,10 +851,18 @@ impl HostRouter {
                     .collect()
             })
             .unwrap_or_default();
+        // an error's condition (RFC 6120 §8.3)
+        let condition = stanza
+            .get_child("error", ns::SERVER)
+            .or_else(|| stanza.get_child("error", ns::CLIENT))
+            .and_then(|error| error.children().find(|child| child.ns() == ns::STANZAS))
+            .map(|condition| condition.name().to_string())
+            .unwrap_or_default();
         let parameters = json!({
             "domain": domain, "from": attr(&stanza, "from"), "number": number.node.clone().unwrap_or_default(),
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"),
             "body": text_of("body", ns::CLIENT), "receivedId": receipt, "oobList": links, "addressList": addresses,
+            "errorCondition": condition,
         });
         let wire = self.wire.get().cloned();
         self.run(async move {
@@ -877,7 +886,8 @@ impl HostRouter {
                 attr(&stanza, "from"),
                 text("reasonCode")
             );
-            if text("reasonCode") == "notFound" {
+            // never an error for an error
+            if text("reasonCode") == "notFound" && attr(&stanza, "type") != "error" {
                 if let Some(wire) = wire {
                     let _ = wire.send(stanza_error(&stanza, "cancel", "item-not-found", None));
                 }

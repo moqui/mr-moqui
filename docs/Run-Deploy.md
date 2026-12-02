@@ -610,7 +610,8 @@ each is a Failed row naming it, and the pass that turns call media on starts the
 engine's engines are one per process, so a change of any of their settings stops the running one before the new one
 starts: call media's `port`, `host`, `tcp-port` and `public-address`, and every `sip-server` setting (its ports and
 hosts, `tls-ca-file`, `rtp-ports`, `rtp-host`, `public-address`, `domain`, `limits` and `registrar`), which its user
-agent takes at its start. Turned off or changed, call media takes no new call at once (its node drains), keeps its
+agent takes at its start; `stun-server` is read at each Jingle call's start, with no restart. Turned off or changed,
+call media takes no new call at once (its node drains), keeps its
 calls for 5 seconds (none with "end connections now" and at the process stop), then lets its ports go, removes its node
 and ends its calls as a lost media node's, so their participants see the call end; the SIP engine registers draining
 (no new call is routed to it), refuses a call that still comes (503), hangs its calls up 5 seconds later and tells the
@@ -815,6 +816,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/presenter@act-preview-ms`, `@idle-minutes`, `@max-minutes`, `@no-host-minutes`, `@failure-limit` | `600`, `30`, `240`, `5`, `3` | The pointer's moment before an act; the stops of an idle, long, hostless or failing presenter |
 | `calls/presenter@external-allow`, `calls/presenter@external-block` | empty | With external sites on (not built yet), the only domains reachable, and the domains refused |
 | `sip-server@enabled`, `sip-server@port`, `sip-server@host`, `sip-server@tls-port`, `sip-server@tls-host`, `sip-server@rtp-ports`, `sip-server@rtp-host`, `sip-server@public-address`, `sip-server@tls-ca-file` | `false`, `5060`, `127.0.0.1`, empty (5061 by convention), `sip-server@host`, `20000-20999`, `sip-server@host`, empty, the system bundle | Phone calls over SIP trunks ([SIP](interfaces/SIP.md)), on while its switch is true and only beside call media; an empty port leaves that transport closed; the public address is what trunks are told in Contact and SDP; applies while the server runs (a change starts the engine again, ending its calls) |
+| `sip-server@stun-server` | empty | A STUN server (`host` or `host:port`, 3478 by default) that gives a Jingle call's media a server-reflexive candidate behind a NAT ([SIP, Calls by Jingle](interfaces/SIP.md#calls-by-jingle-jmp-not-yet-verified)); none when empty; read at each call |
 | `channels@webhooks-enabled`, `channels@webhook-max-bytes` | `false`, `262144` | The chat bridges' routes a provider calls: `POST /channels/{chatBridgeId}/webhook` (its body at most this many bytes) and `GET /channels/{chatBridgeId}/media/{token}` ([SMS](interfaces/SMS.md)); the switch applies while the server runs |
 | `chat@groupme-self-service` | `true` | Whether users connect their own GroupMe account in Settings, Chat ([GroupMe](interfaces/GroupMe.md#connect)); `false` leaves it to an administrator (System, Chat Bridges) |
 | `chat@jmp-self-service` | `true` | Whether users connect the texts of their own JMP number in Settings, Chat ([SMS, JMP](interfaces/SMS.md#jmp)); `false` leaves it to an administrator |

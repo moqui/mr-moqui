@@ -184,7 +184,7 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
         assert_eq!(xmpp.attr_class(setting), super::Class::Live, "{setting}");
     }
     assert_eq!(xmpp.attr_class("websocket-enabled"), super::ROUTES);
-    // federation's settings are what a node starts for: a change starts it again (plans/JMP-Chat.md §4.2)
+    // federation's settings are what a node starts for: a change starts it again (plans/archive/JMP-Chat.md §4.2)
     for setting in [
         "s2s-enabled",
         "s2s-port",

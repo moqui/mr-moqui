@@ -13,7 +13,7 @@
  */
 
 //! Server dialback (XEP-0220) with keys made as XEP-0185 says: the fallback when a peer's certificate does not prove
-//! its domain (plans/JMP-Chat.md §4.2).
+//! its domain (plans/archive/JMP-Chat.md §4.2).
 //!
 //! The originating server sends `<db:result>` with a key over its stream to the receiving server; the receiving server
 //! asks the originating domain's authoritative server, over a stream of its own, whether the key is right

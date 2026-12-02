@@ -15,7 +15,7 @@
 //! The event worker of an SMS bridge, the same for every SMS adapter (see the [`super`] notes, **In**): a text that came
 //! in to `SmsServices.receive#Sms`, a receipt to `ChatBridgeServices.note#DeliveryReceipt`, an opt-out or opt-in to
 //! `SmsServices.note#SmsOptSignal`, a message's path to `ChatBridgeServices.note#DeliveryPath`. An adapter whose events
-//! come other than by a provider's webhook (`sms-jmp`, plans/JMP-Chat.md) runs [`work`] under [`with_mark`].
+//! come other than by a provider's webhook (`sms-jmp`, plans/archive/JMP-Chat.md) runs [`work`] under [`with_mark`].
 
 use std::collections::BTreeMap;
 
@@ -142,6 +142,9 @@ pub(crate) fn received(bridge: &BridgeInfo, settings: &Settings, text: &Inbound)
     }
     if let Some(words) = &text.text {
         parameters.insert("text".to_string(), Value::string(words));
+    }
+    if text.owner_echo {
+        parameters.insert("ownerEcho".to_string(), Value::Bool(true));
     }
     if let Some(thread) = text.thread_id.as_deref().filter(|thread| !thread.is_empty()) {
         parameters.insert("externalThreadId".to_string(), Value::string(thread));

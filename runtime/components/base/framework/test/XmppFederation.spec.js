@@ -1,4 +1,4 @@
-// Remote XMPP users in chat (federation, C3b; XmppFederation.js; plans/JMP-Chat.md §4.2, J2c): a message from another server
+// Remote XMPP users in chat (federation, C3b; XmppFederation.js; plans/archive/JMP-Chat.md §4.2, J2c): a message from another server
 // reaches a user only as their CHAT_XMPP_REMOTE choice takes it (contacts by default, anyone, nobody) and never from a
 // blocked JID or domain, and lands in one conversation with its sender (a CrtExternal room mapped on XMPP_FEDERATION); a
 // receipt marks the delivery it answers; subscriptions follow RFC 6121 (presence in only from a contact the user

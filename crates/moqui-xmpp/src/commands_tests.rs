@@ -13,7 +13,7 @@
  */
 
 //! Ad-hoc commands and their forms against hand-written answers in the documented forms of XEP-0050 and XEP-0004
-//! (JMP-Chat J0 replaces them with the bot's own).
+//! (JMP-Chat2 JC3 replaces them with the bot's own).
 
 use minidom::Element;
 

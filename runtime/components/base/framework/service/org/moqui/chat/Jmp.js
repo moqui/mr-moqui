@@ -1,14 +1,18 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// A JMP personal number's texts (org.moqui.chat.JmpServices; plans/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp). The
+// A JMP personal number's texts (org.moqui.chat.JmpServices; plans/archive/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp). The
 // adapter is crates/moqui-channels/src/jmp.rs: a JMP number's bridge is a ChatBridge of type CbtSms with adapter
 // sms-jmp, one a number, whose configJson holds the number and JMP's gateway (cheogram.com). Its texts are XMPP
 // messages between the number's JID on this server (+15551234567@<xmpp-server@domain>, which the person registers at
 // JMP by "change jabber id") and the gateway, over the server's federation (xmpp-server@s2s-enabled).
 //
-// - ensureBotRoom: the room of the conversation with JMP's bot (the gateway itself), the bridge owner's.
-// - getMine, connectMine, disconnectMine: the current user's own JMP numbers (Settings, Chat, JMP), the numbers routed
-//   to them (PhoneNumber routeTypeEnumId PnrUser), unless chat@jmp-self-service is false.
+// A number whose JID is on another XMPP server (J6) is an sms-jmp-client bridge (crates/moqui-channels/src/jmp_client.rs):
+// its configJson adds the account's jid and password (write-only here), and optionally host, port and directTls.
+//
+// - ensureBotRoom: the room of the conversation with JMP's bot (the gateway itself), the bridge owner's, with the client
+//   adapter's catch-up cursor; storeSyncCursor keeps that cursor (plans/JMP-Chat2.md JC1).
+// - getMine, connectMine, connectMineElsewhere, disconnectMine: the current user's own JMP numbers (Settings, Chat, JMP),
+//   the numbers routed to them (PhoneNumber routeTypeEnumId PnrUser), unless chat@jmp-self-service is false.
 // - A JMP number is a person's own (D-J6): never the system's text sender nor a room's text member (Voice.js, Sms.js
 //   refuse jmpNoAutomation).
 
@@ -19,6 +23,7 @@ const MAPPING = 'moqui.chat.ChatRoomBridge'
 const NUMBER = 'moqui.call.PhoneNumber'
 const POLICY = 'moqui.call.VoicePolicy'
 const ADAPTER = 'sms-jmp'
+const CLIENT_ADAPTER = 'sms-jmp-client'
 const GATEWAY = 'cheogram.com'
 const BOT_ROOM = 'bot'
 
@@ -78,7 +83,7 @@ function ownerOf(bridge) {
 /**
  * Internal (the adapter, for a message of JMP's bot): the bot room of a JMP bridge, found or made under the bridge's
  * row lock: a private room its owner owns, mapped by externalRoomId "bot", whose messages go back to the gateway.
- * Out: chatRoomId, chatRoomBridgeId, created.
+ * Out: chatRoomId, chatRoomBridgeId, created, syncCursor (the client adapter's last archive id taken).
  */
 function ensureBotRoom(p) {
   const bridge = find(BRIDGE).condition('chatBridgeId', p.chatBridgeId).forUpdate(true).one()
@@ -90,7 +95,7 @@ function ensureBotRoom(p) {
   let mapping = Array.from(find(MAPPING).condition('chatBridgeId', bridge.chatBridgeId).condition('externalRoomId', BOT_ROOM)
     .condition('thruDate', null).list())[0]
   let room = mapping ? one(ROOM, { chatRoomId: mapping.chatRoomId }) : null
-  if (room) return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: false }
+  if (room) return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: false, syncCursor: mapping.syncCursor || null }
   const number = String(configOf(bridge).number || '')
   const roomName = ec.resource.expand(L('JMP ${number}'), '', { number }).slice(0, 255)
   room = ec.entity.makeValue(ROOM)
@@ -116,7 +121,20 @@ function ensureBotRoom(p) {
   ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameter('changeList', [{ userIdList: [owner.userId],
     changeKind: 'membership', chatRoomId: room.chatRoomId, change: { member: true, roleEnumId: 'CmrOwner', action: 'joined' },
     pushMessage: { kind: 'room', action: 'joined', chatRoomId: room.chatRoomId } }]).disableAuthz().call()
-  return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: true }
+  return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: true, syncCursor: null }
+}
+
+/** Internal (the client adapter): keep syncCursor, the last archive id taken, on the bridge's bot room's mapping. */
+function storeSyncCursor(p) {
+  const room = ensureBotRoom(p)
+  if (!room.chatRoomBridgeId) return room
+  const mapping = find(MAPPING).condition('chatRoomBridgeId', room.chatRoomBridgeId).forUpdate(true).one()
+  const cursor = blank(p.syncCursor) ? null : String(p.syncCursor).trim().slice(0, 255)
+  if (mapping && mapping.syncCursor !== cursor) {
+    mapping.set('syncCursor', cursor)
+    mapping.update()
+  }
+  return { chatRoomBridgeId: room.chatRoomBridgeId }
 }
 
 /** The numbers routed to userId, oldest first. */
@@ -137,8 +155,12 @@ function getMine() {
     const jmp = isJmp(bridge)
     // a number another bridge texts through, the system's sender or a rooms' text member is not offered
     const available = !bridge && number.phoneNumber !== systemNumber && number.roomTextsEnabled !== 'Y'
+    // a JID elsewhere (J6): the account it signs in to, and why it last failed; never its password
+    const elsewhere = jmp && bridge.adapterName === CLIENT_ADAPTER
     return { phoneNumber: number.phoneNumber, jmp, available, chatBridgeId: jmp ? bridge.chatBridgeId : null,
-      statusId: jmp ? bridge.statusId : null, jid: jidOf(number.phoneNumber) }
+      statusId: jmp ? bridge.statusId : null, jid: jidOf(number.phoneNumber), elsewhere,
+      accountJid: elsewhere ? String(configOf(bridge).jid || '') || null : null,
+      lastErrorText: elsewhere && bridge.statusId !== 'CbsConnected' ? bridge.lastErrorText || null : null }
   })
   return base
 }
@@ -182,20 +204,81 @@ function connectMine(p) {
     number.set('messagingBridgeId', bridge.chatBridgeId)
     number.update()
   } else {
-    bridge.setFields({ ownerUserId: me, statusId: 'CbsNotConnected', lastStatusDate: now, lastErrorText: null, retryDate: null }, true, null, null)
+    // a JID elsewhere before: federation now, its account forgotten
+    bridge.setFields({ adapterName: ADAPTER, ownerUserId: me, configJson: JSON.stringify({ number: number.phoneNumber,
+      gateway: String(configOf(bridge).gateway || GATEWAY) }), statusId: 'CbsNotConnected', lastStatusDate: now, lastErrorText: null,
+      retryDate: null }, true, null, null)
     bridge.update()
   }
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
   return { chatBridgeId: bridge.chatBridgeId, jid }
 }
 
-/** Disconnect the JMP texts of the current user's number phoneNumber: its bridge is disabled and the number texts through none. */
+const JID = /^[^@\s/"&'<>:]{1,64}@[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/
+const HOST = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)*$/
+
+/**
+ * Connect the texts of the current user's number phoneNumber through JMP at a JID the user keeps on another XMPP server
+ * (J6): makes or changes its sms-jmp-client bridge, owned by them, which signs in to jid with password (an app password
+ * where the server has them) and optionally host, port and directTls (else the domain's SRV records). The password is
+ * kept only in the bridge's encrypted configJson and never shown again; empty keeps the one kept. Refused as
+ * connectMine (selfServiceOff, notMine, numberTaken, jmpNoAutomation), and badJid, badHost, passwordRequired.
+ */
+function connectMineElsewhere(p) {
+  if (!selfService()) return refuse('selfServiceOff', 'Connecting a JMP number is turned off on this server: ask an administrator')
+  const { number, me, refusal } = myNumber(p.phoneNumber)
+  if (refusal) return refusal
+  const jid = String(p.jid || '').trim().toLowerCase()
+  if (jid.length > 320 || !JID.test(jid)) return refuse('badJid', 'A JID is name@server, as your XMPP app shows it')
+  const host = String(p.host || '').trim().toLowerCase().replace(/\.$/, '')
+  if (host && (host.length > 253 || !HOST.test(host))) return refuse('badHost', 'The server is a host name, or empty for the JID\'s own')
+  const port = blank(p.port) ? null : Number(p.port)
+  if (port != null && !(Number.isInteger(port) && port > 0 && port < 65536)) return refuse('badHost', 'The port is a number from 1 to 65535')
+  let bridge = blank(number.messagingBridgeId) ? null : find(BRIDGE).condition('chatBridgeId', number.messagingBridgeId).forUpdate(true).one()
+  if (bridge && !isJmp(bridge)) return refuse('numberTaken', 'That number texts through another connector: ask an administrator')
+  const policy = one(POLICY, { voicePolicyId: 'DEFAULT' })
+  if ((policy && policy.smsSystemNumber === number.phoneNumber) || number.roomTextsEnabled === 'Y')
+    return refuse('jmpNoAutomation', 'A JMP number is a person\'s own: not the system\'s text sender nor a room\'s text member')
+  const kept = bridge && bridge.adapterName === CLIENT_ADAPTER ? configOf(bridge) : {}
+  const password = String(p.password || '')
+  // a password is the account's: a new JID needs its own
+  if (!password && (blank(kept.password) || String(kept.jid || '') !== jid)) return refuse('passwordRequired', 'Type the account\'s password (an app password where the server has them)')
+  const config = { number: number.phoneNumber, gateway: String(kept.gateway || GATEWAY), jid, password: password || kept.password }
+  if (host) config.host = host
+  if (host && port) config.port = port
+  if (host && p.directTls === true) config.directTls = true
+  const now = ec.user.nowTimestamp
+  const name = ec.resource.expand(L('JMP ${number}'), '', { number: number.phoneNumber })
+  if (!bridge) {
+    bridge = ec.entity.makeValue(BRIDGE)
+    bridge.setSequencedIdPrimary()
+    bridge.setFields({ typeEnumId: 'CbtSms', adapterName: CLIENT_ADAPTER, ownerUserId: me, name, configJson: JSON.stringify(config),
+      statusId: 'CbsNotConnected', lastStatusDate: now, createdDate: now }, true, null, null)
+    bridge.create()
+    number.set('messagingBridgeId', bridge.chatBridgeId)
+    number.update()
+  } else {
+    bridge.setFields({ adapterName: CLIENT_ADAPTER, ownerUserId: me, configJson: JSON.stringify(config), statusId: 'CbsNotConnected',
+      lastStatusDate: now, lastErrorText: null, retryDate: null }, true, null, null)
+    bridge.update()
+  }
+  ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
+  return { chatBridgeId: bridge.chatBridgeId }
+}
+
+/**
+ * Disconnect the JMP texts of the current user's number phoneNumber: its bridge is disabled (a client bridge's password
+ * forgotten) and the number texts through none.
+ */
 function disconnectMine(p) {
   const { number, refusal } = myNumber(p.phoneNumber)
   if (refusal) return refusal
   const bridge = blank(number.messagingBridgeId) ? null : one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
   if (!isJmp(bridge)) return { chatBridgeId: null }
-  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, retryDate: null,
+  // a JID elsewhere: its password is forgotten
+  const config = configOf(bridge)
+  delete config.password
+  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, retryDate: null, configJson: JSON.stringify(config),
     lastErrorText: 'disconnected: Disconnected by its owner' }, true, null, null)
   bridge.update()
   number.set('messagingBridgeId', null)
@@ -223,7 +306,7 @@ function applySipAccount(p) {
   return { voiceTrunkId: out.voiceTrunkId || null, reasonCode: out.reasonCode || null }
 }
 
-const operations = { ensureBotRoom, getMine, connectMine, disconnectMine, applySipAccount }
+const operations = { ensureBotRoom, storeSyncCursor, getMine, connectMine, connectMineElsewhere, disconnectMine, applySipAccount }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown JMP operation ' + op)

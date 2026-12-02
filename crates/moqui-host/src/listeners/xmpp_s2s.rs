@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The edge node's XMPP federation entry, "XMPP federation (edge)" (plans/JMP-Chat.md J4): on a dedicated edge node
+//! The edge node's XMPP federation entry, "XMPP federation (edge)" (plans/archive/JMP-Chat.md J4): on a dedicated edge node
 //! that takes links, `edge@xmpp-s2s-port` (on `edge@xmpp-s2s-host`) is the s2s port of its paired nodes' XMPP
 //! domains, and its streams carry their stanzas both ways ([`crate::xmpp::edge_s2s`]). Off while the port is empty,
 //! behind a front node (which takes the ports), and on an all-in-one node, whose own XMPP server federates for its

@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <drop-down allow-empty="true"><list-options list="messagingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="roomTextsEnabled"><default-field title="Room texts" tooltip="Carries the text members of chat rooms: one room per outside number on it, and that number's texts to it go to the room while it is a member. Each message in such a room is a text to each text member. Mark a number of its own for this: on a shared number, adding a customer diverts that customer's texts from the conversation your colleagues have with them, and their texts to the customer from that conversation are not sent">
                         <check><option key="Y" text=" "/></check></default-field></field>
-                    <field name="callsByEnumId"><default-field title="Calls by" tooltip="Its trunk's SIP, or, for a JMP number, its bridge: Jingle calls through JMP's gateway over XMPP federation, with no trunk (plans/JMP-Chat.md J5)">
+                    <field name="callsByEnumId"><default-field title="Calls by" tooltip="Its trunk's SIP, or, for a JMP number, its bridge: Jingle calls through JMP's gateway over XMPP federation, with no trunk (plans/archive/JMP-Chat.md J5)">
                         <drop-down allow-empty="false"><option key="PcbTrunk" text="Its trunk"/><option key="PcbBridge" text="Its JMP bridge (Jingle)"/></drop-down></default-field></field>
                     <field name="description"><default-field title="Description"><text-line size="40"/></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
