@@ -1491,7 +1491,11 @@ impl Turn {
                     .constitution
                     .as_ref()
                     .and_then(|picked| {
-                        crate::constitution::snapshot::section(facade, picked, &self.agent.constitution_domains)
+                        // the conversation's domains, set at its start (its agent's and its screen's, AS31)
+                        let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
+                            .unwrap_or_else(|| self.agent.constitution_domains.clone());
+                        let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
                     })
                     .unwrap_or_default();
                 let instructions = self
@@ -1902,7 +1906,7 @@ impl Turn {
                 }
             }
             // the record chips of the records a tool showed with their path; any other reference stays its label
-            // (plans/LLM-A2A-Assist2.md AS16)
+            // (plans/archive/LLM-A2A-Assist2.md AS16)
             let chips = if records {
                 tools::format::record_chips(&reply.text, &seen)
             } else {

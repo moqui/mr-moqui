@@ -418,8 +418,12 @@ function place(p, viaNode) {
     return refuse('premiumNotEnabled', 'Calls to premium numbers are not enabled for you')
   }
   const number = one(NUMBER, { phoneNumber: fromNumber })
-  const trunk = number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null
-  if (!trunk || trunk.disabled === 'Y') return refuse('noTrunk', 'Your number has no trunk to call out through')
+  // J5: a number whose calls are by its JMP bridge calls out by Jingle through the bridge's gateway, with no trunk
+  const gateway = jingleGateway(number)
+  const xmppDomain = gateway ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
+  if (gateway && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
+  const trunk = gateway ? null : (number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null)
+  if (!gateway && (!trunk || trunk.disabled === 'Y')) return refuse('noTrunk', 'Your number has no trunk to call out through')
   const nodes = voiceNodes().filter((n) => !viaNode || n.instanceId === viaNode)
   if (!nodes.length) return refuse('voiceUnavailable', 'Phone calls are not available: no SIP server is running')
   // C4-SMS: the call is in the pair's room, with its texts, when our number has messaging
@@ -446,9 +450,15 @@ function place(p, viaNode) {
   }
   started.mediaNodeId = nodes[0].instanceId
   const privacy = hideCallerId(p, me)
-  dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
+  if (gateway) {
+    sipControl(started.mediaNodeId, { action: 'dial', jingle: true, callSessionId: started.callSessionId, callLegId: started.phoneLegId,
+      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: fromNumber + '@' + xmppDomain,
+      destinationClass: dest.destinationClass, userId: me })
+  } else {
+    dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
+  }
   return { callSessionId: started.callSessionId, callLegId: started.callLegId, phoneLegId: started.phoneLegId, call: started.call,
-    voiceTrunkId: trunk.voiceTrunkId, fromNumber, destinationClass: dest.destinationClass }
+    voiceTrunkId: trunk ? trunk.voiceTrunkId : null, fromNumber, destinationClass: dest.destinationClass }
 }
 
 /** The pair room of our number and theirs (Sms.js), null when our number has no messaging or the room cannot be made. */
@@ -468,6 +478,8 @@ function receive(p) {
   const to = toE164(p.toNumber, pol.homeCountryCode)
   const number = to ? one(NUMBER, { phoneNumber: to }) : null
   if (!number || (p.voiceTrunkId && number.voiceTrunkId && number.voiceTrunkId !== p.voiceTrunkId)) return { reasonCode: 'notFound' }
+  // J5: a Jingle call only to a number whose calls are by its JMP bridge, and only from that bridge's gateway
+  if (yes(p.jingle) && jingleGateway(number) !== String(p.fromDomain || '').trim().toLowerCase()) return { reasonCode: 'notFound' }
   // the voicemail access number (V2): the caller gives a box number and its PIN
   const access = number.routeTypeEnumId === 'PnrVoicemail'
   const group = number.routeTypeEnumId === 'PnrRingGroup'
@@ -1094,6 +1106,16 @@ function isJmpBridge(bridge) {
   return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
 }
 
+/** J5: the gateway of a number whose calls are by its JMP bridge (callsByEnumId PcbBridge), lower case; null for another. */
+function jingleGateway(number) {
+  if (!number || number.callsByEnumId !== 'PcbBridge' || blank(number.messagingBridgeId)) return null
+  const bridge = one('moqui.chat.ChatBridge', { chatBridgeId: number.messagingBridgeId })
+  if (!isJmpBridge(bridge) || bridge.statusId === 'CbsDisabled') return null
+  let config = {}
+  try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
+  return String(config.gateway || 'cheogram.com').trim().toLowerCase()
+}
+
 function profileAllowsInsecure(enumId) {
   return one('moqui.basic.Enumeration', { enumId, enumTypeId: 'VoiceProviderProfile' })?.optionValue === 'Y'
 }
@@ -1233,6 +1255,7 @@ function findNumbers() {
       emergencyLocationId: n.emergencyLocationId, locationName: locations.get(n.emergencyLocationId) || null, description: n.description,
       messagingBridgeId: n.messagingBridgeId || null, messagingName: bridges.get(n.messagingBridgeId) || null,
       roomTextsEnabled: n.roomTextsEnabled === 'Y' ? 'Y' : 'N',
+      callsByEnumId: n.callsByEnumId || 'PcbTrunk',
     })),
   }
 }
@@ -1300,7 +1323,18 @@ function storeNumber(p) {
   if (p.messagingBridgeId !== undefined) fields.messagingBridgeId = blank(p.messagingBridgeId) ? null : p.messagingBridgeId
   // rooms' text members (plans/archive/Comms-Messaging.md §18.3 phase 18): left as it is when not given
   if (p.roomTextsEnabled !== undefined && p.roomTextsEnabled !== null) fields.roomTextsEnabled = flag(p.roomTextsEnabled) === 'Y' ? 'Y' : null
+  // J5: its calls by its trunk or, for a JMP number, by its bridge (Jingle); left as it is when not given
+  if (p.callsByEnumId !== undefined && p.callsByEnumId !== null) {
+    const callsBy = blank(p.callsByEnumId) ? 'PcbTrunk' : String(p.callsByEnumId)
+    if (!['PcbTrunk', 'PcbBridge'].includes(callsBy)) return refuse('badCallsBy', 'A number\'s calls are by its trunk or by its JMP bridge')
+    fields.callsByEnumId = callsBy === 'PcbTrunk' ? null : callsBy
+  }
   const row = one(NUMBER, { phoneNumber })
+  const callsByBridge = (fields.callsByEnumId !== undefined ? fields.callsByEnumId : row?.callsByEnumId) === 'PcbBridge'
+  const bridgeId = fields.messagingBridgeId !== undefined ? fields.messagingBridgeId : row?.messagingBridgeId
+  if (callsByBridge && !isJmpBridge(blank(bridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: bridgeId }))) {
+    return refuse('notJmp', 'Calls by the bridge need the number\'s texts through a JMP bridge')
+  }
   if (row) {
     row.setFields(fields, true, null, null)
     row.update()

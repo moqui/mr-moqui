@@ -86,6 +86,8 @@ pub struct XmppExpected {
     pub port: u16,
     /// `edge@xmpp-tls-port` (direct TLS), for `_xmpps-client._tcp`.
     pub tls_port: u16,
+    /// `edge@xmpp-s2s-port` (federation, plans/JMP-Chat.md J4), for `_xmpp-server._tcp` of the domain and its rooms'.
+    pub s2s_port: u16,
 }
 
 fn bare(name: &str) -> String {
@@ -330,11 +332,15 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
     let xmpp_domain = bare(&expected.xmpp.domain);
     if !xmpp_domain.is_empty() {
         rows.extend(xmpp_rows(&xmpp_domain, &expected.xmpp, lookup));
-        // federation (C3b) will have the edge node's 5269 listener: listed for later
-        rows.push(later(
-            format!("_xmpp-server._tcp.{xmpp_domain}"),
-            "For federation with other XMPP servers (C3b), not available yet",
-        ));
+        if expected.xmpp.s2s_port == 0 {
+            // the edge node's federation port is off: listed for later
+            rows.push(later(
+                format!("_xmpp-server._tcp.{xmpp_domain}"),
+                "For federation with other XMPP servers: off on the edge node (edge@xmpp-s2s-port)",
+            ));
+        } else {
+            rows.extend(s2s_rows(&xmpp_domain, &expected.xmpp, lookup));
+        }
     }
     let sip_domain = bare(&expected.sip.domain);
     if !sip_domain.is_empty() {
@@ -433,6 +439,29 @@ fn xmpp_rows(domain: &str, xmpp: &XmppExpected, lookup: &dyn Lookup) -> Vec<DnsR
     .filter(|(_, port, _, _)| *port != 0)
     .map(|(service, port, who, kind)| srv_row(&format!("{service}.{domain}"), port, &hosts, (who, kind), lookup))
     .collect()
+}
+
+/// The federation SRV records (J4): the domain's and its rooms' `_xmpp-server._tcp`, each naming one of the edge node's
+/// `hosts` and its s2s port.
+fn s2s_rows(domain: &str, xmpp: &XmppExpected, lookup: &dyn Lookup) -> Vec<DnsRow> {
+    let hosts: Vec<String> = xmpp
+        .hosts
+        .iter()
+        .map(|host| bare(host))
+        .filter(|host| !host.is_empty())
+        .collect();
+    [domain.to_string(), format!("rooms.{domain}")]
+        .iter()
+        .map(|name| {
+            srv_row(
+                &format!("_xmpp-server._tcp.{name}"),
+                xmpp.s2s_port,
+                &hosts,
+                ("XMPP federation", "server to server"),
+                lookup,
+            )
+        })
+        .collect()
 }
 
 /// The SRV row of `name`: every record must name one of the edge node's `hosts` and `port` (a record pointing
@@ -559,6 +588,7 @@ pub(crate) fn check_edge_dns(
             hosts: texts(parameters, "xmppHosts"),
             port: text(parameters, "xmppPort").parse().unwrap_or(0),
             tls_port: text(parameters, "xmppTlsPort").parse().unwrap_or(0),
+            s2s_port: text(parameters, "xmppS2sPort").parse().unwrap_or(0),
         },
         turn_hosts,
         media_ip,

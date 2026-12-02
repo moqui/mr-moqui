@@ -354,6 +354,7 @@ pub static CATALOG: &[Unit] = &[
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         // read by clean#AgentData each time it runs
         single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
+        single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
@@ -391,6 +392,9 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-port", LISTENERS),
             ("xmpp-tls-port", LISTENERS),
             ("xmpp-host", LISTENERS),
+            // the paired nodes' XMPP federation (plans/JMP-Chat.md J4)
+            ("xmpp-s2s-port", LISTENERS),
+            ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
         ])
         .secrets(&[("link-key", Secret::Generated)])
@@ -550,6 +554,7 @@ pub static CATALOG: &[Unit] = &[
             ("s2s-ca-file", LISTENERS),
             ("s2s-require-valid-certs", LISTENERS),
             ("s2s-hosts", LISTENERS),
+            ("s2s-through-edge", LISTENERS),
             ("pep-max-bytes", Class::Live),
             ("block-max-jids", Class::Live),
             ("push-max-registrations", Class::Live),

@@ -392,6 +392,9 @@ message XmppOffer {
   // edge_xmpp_node is empty and the asking node is not the only one linked, so the tunnels go to no node until
   // edge_xmpp_node names one.
   bool needs_node = 5;
+  // The edge node's XMPP federation port of its paired nodes' domains (edge@xmpp-s2s-port, or an all-in-one node's own
+  // xmpp-server@s2s-port; plans/JMP-Chat.md J4); 0 while off.
+  uint32 s2s_port = 6;
 }
 
 // The edge node as media node of the local node's calls (E7), as its Hello advertises it: the media socket and TURN.

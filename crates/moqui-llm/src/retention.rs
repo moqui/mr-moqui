@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Retention of the run engine's data (`clean#AgentData`, the job `clean_AgentData_daily`; plans/LLM-A2A-Assist2.md
+//! Retention of the run engine's data (`clean#AgentData`, the job `clean_AgentData_daily`; plans/archive/LLM-A2A-Assist2.md
 //! AS13).
 //!
 //! A conversation of the native engine whose last message is older than `llm-facade/retention@conversation-days` goes

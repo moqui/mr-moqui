@@ -58,9 +58,20 @@ use serde_json::{json, Value as Json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use super::wire::Wire;
 use crate::held::{Held, HeldGuard};
 use crate::tls::CertStore;
 
+/// How long a queued stanza's work may take before its item is called applied anyway.
+const ROUTE_WAIT: Duration = Duration::from_secs(60);
+
+std::thread_local! {
+    /// The work [`HostRouter::route_now`] waits for, while it routes on this thread.
+    static WAITED: std::cell::RefCell<Option<Vec<mpsc::Receiver<()>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Federate through the edge node (J4).
+pub(crate) const THROUGH_EDGE: &str = "xmpp-server@s2s-through-edge";
 /// The s2s port's setting.
 pub(crate) const PORT: &str = "xmpp-server@s2s-port";
 /// Federation's switch.
@@ -115,6 +126,8 @@ pub(crate) struct S2sBind {
     /// Where a remote domain's server is, before its SRV records (`s2s-hosts`: `domain=host:port`, comma separated):
     /// a private federation's servers that DNS does not name, or a test's.
     pub(crate) hosts: Vec<(String, String, u16)>,
+    /// Federate through the edge node (`s2s-through-edge`, J4): no streams or port here, the stanzas queued.
+    pub(crate) through_edge: bool,
 }
 
 impl S2sBind {
@@ -130,7 +143,9 @@ impl S2sBind {
         if !switch_on(&setting(ENABLED)) {
             return None;
         }
+        let through_edge = switch_on(&setting(THROUGH_EDGE));
         let listen = match setting(PORT) {
+            _ if through_edge => None,
             text if text.is_empty() => None,
             text => match text.parse::<u16>() {
                 Ok(port) => {
@@ -195,6 +210,7 @@ impl S2sBind {
             allow_internal: switch_on(&setting("xmpp-server@s2s-allow-internal")),
             ca_file: setting("xmpp-server@s2s-ca-file"),
             require_valid_certs: switch_on(&setting("xmpp-server@s2s-require-valid-certs")),
+            through_edge,
         })
     }
 
@@ -210,20 +226,61 @@ impl S2sBind {
     }
 }
 
-/// Federation on one node: its [`S2s`], its router and the link it installed, and the s2s port's address while its
-/// loop runs.
+/// Federation on one node: its [`S2s`] (none on a local node that federates through its edge node), its router, the
+/// wire its stanzas leave by, and the link it installed, and the s2s port's address while its loop runs.
 pub(crate) struct Federation {
-    pub(crate) s2s: Arc<S2s>,
+    pub(crate) s2s: Option<Arc<S2s>>,
     router: Arc<HostRouter>,
+    wire: Wire,
     link: Arc<dyn XmppLink>,
     /// Remote files may be fetched from internal addresses (`s2s-allow-internal`).
     allow_internal: bool,
     address: Mutex<Option<SocketAddr>>,
 }
 
+/// Streams for `domains` (the first opens outbound streams; [`S2s::set_domains`] may change them) by `bind`, on
+/// `runtime`, their certificates from `runtime_dir`'s `cert`, what comes in going to `router`: a node's own, or an edge
+/// node's for its pairings.
+///
+/// # Errors
+///
+/// Returns why they cannot start: the CA file does not read, or [`S2s::new`] refuses.
+pub(crate) fn streams(
+    runtime: &tokio::runtime::Handle,
+    runtime_dir: &Path,
+    domains: Vec<String>,
+    bind: &S2sBind,
+    router: Arc<dyn Router>,
+) -> Result<Arc<S2s>, String> {
+    let roots = Arc::new(roots(&bind.ca_file)?);
+    let store = Arc::new(CertStore::new(runtime_dir.join("cert")));
+    let streams = Arc::new(OnceLock::new());
+    let client: Arc<dyn ResolvesClientCert> = Arc::new(DomainCert {
+        store: Arc::clone(&store),
+        fallback: domains.first().cloned().unwrap_or_default(),
+        streams: Arc::clone(&streams),
+    });
+    let tls = Tls::new(store, Some(client), roots);
+    let connector: Arc<dyn Connector> = Arc::new(GuardedConnector {
+        allow_internal: bind.allow_internal,
+    });
+    let resolver: Arc<dyn Resolver> = Arc::new(HostResolver {
+        hosts: bind.hosts.clone(),
+        resolver: OnceLock::new(),
+    });
+    let s2s = {
+        let _entered = runtime.enter();
+        S2s::new(bind.config(domains), tls, router, resolver, connector)?
+    };
+    let _ = streams.set(Arc::downgrade(&s2s));
+    Ok(s2s)
+}
+
 impl Federation {
     /// Federation for `domains` (the node's domain first, then its rooms' and uploads') by `bind`, its streams on
-    /// `runtime`, its certificates from `runtime_dir`'s `cert`. The link is installed at once.
+    /// `runtime`, its certificates from `runtime_dir`'s `cert`. On an all-in-one node (`edge`, its factory), the
+    /// streams serve its paired nodes' domains too, and what comes for them is queued to them. The link is installed
+    /// at once.
     ///
     /// # Errors
     ///
@@ -233,15 +290,8 @@ impl Federation {
         runtime_dir: &Path,
         domains: Vec<String>,
         bind: &S2sBind,
+        edge: Option<&Arc<moqui_core::context::ExecutionContextFactory>>,
     ) -> Result<Federation, String> {
-        let roots = Arc::new(roots(&bind.ca_file)?);
-        let store = Arc::new(CertStore::new(runtime_dir.join("cert")));
-        let primary = domains.first().cloned().unwrap_or_default();
-        let client: Arc<dyn ResolvesClientCert> = Arc::new(DomainCert {
-            store: Arc::clone(&store),
-            domain: primary,
-        });
-        let tls = Tls::new(store, Some(client), roots);
         let router = Arc::new(HostRouter::new(
             primary_domain(&domains),
             domains
@@ -250,36 +300,68 @@ impl Federation {
                 .unwrap_or_default(),
             runtime.clone(),
         ));
-        let connector: Arc<dyn Connector> = Arc::new(GuardedConnector {
-            allow_internal: bind.allow_internal,
-        });
-        let resolver: Arc<dyn Resolver> = Arc::new(HostResolver {
-            hosts: bind.hosts.clone(),
-            resolver: OnceLock::new(),
-        });
-        let s2s = {
-            let _entered = runtime.enter();
-            S2s::new(
-                bind.config(domains),
-                tls,
-                Arc::clone(&router) as Arc<dyn Router>,
-                resolver,
-                connector,
-            )?
-        };
-        router.attach(&s2s);
+        let s2s = streams(
+            runtime,
+            runtime_dir,
+            domains.clone(),
+            bind,
+            Arc::clone(&router) as Arc<dyn Router>,
+        )?;
+        #[cfg(feature = "edge")]
+        if let Some(factory) = edge {
+            let routes = super::edge_s2s::EdgeRoutes::start(factory, domains);
+            routes.attach(&s2s);
+            routes.keep_fresh(&s2s, runtime);
+            let _ = router.edge.set(routes);
+        }
+        #[cfg(not(feature = "edge"))]
+        let _ = (edge, domains);
+        let wire = Wire::Streams(Arc::downgrade(&s2s));
+        Ok(Federation::with_wire(Some(s2s), router, wire, bind.allow_internal))
+    }
+
+    /// Federation through the edge node (`xmpp-server@s2s-through-edge`, J4): no streams of its own; its stanzas for
+    /// other servers queued up as `xmppOut`, and the edge node's `xmppIn` items routed by its router
+    /// (`wire::receive_queued_stanza`).
+    pub(crate) fn through_edge(
+        runtime: &tokio::runtime::Handle,
+        domains: &[String],
+        factory: &Arc<moqui_core::context::ExecutionContextFactory>,
+        allow_internal: bool,
+    ) -> Federation {
+        let router = Arc::new(HostRouter::new(
+            primary_domain(domains),
+            domains
+                .get(1)
+                .map(|rooms| rooms.trim().to_lowercase())
+                .unwrap_or_default(),
+            runtime.clone(),
+        ));
+        super::wire::set_local_router(&router);
+        let wire = Wire::Edge(super::wire::EdgeOut::start(factory));
+        Federation::with_wire(None, router, wire, allow_internal)
+    }
+
+    fn with_wire(s2s: Option<Arc<S2s>>, router: Arc<HostRouter>, wire: Wire, allow_internal: bool) -> Federation {
+        router.attach(wire.clone());
         let link: Arc<dyn XmppLink> = Arc::new(HostLink {
-            s2s: Arc::downgrade(&s2s),
+            wire: wire.clone(),
             router: Arc::clone(&router),
         });
         moqui_core::comms::install_xmpp_link(Arc::clone(&link));
-        Ok(Federation {
+        Federation {
             s2s,
             router,
+            wire,
             link,
-            allow_internal: bind.allow_internal,
+            allow_internal,
             address: Mutex::new(None),
-        })
+        }
+    }
+
+    /// Where the server's stanzas for other servers leave.
+    pub(crate) fn outbound(&self) -> Box<dyn moqui_xmpp::Outbound> {
+        Box::new(self.wire.clone())
     }
 
     /// What a user's stanzas go to: the node's server, whose sessions take them, and its backend, whose
@@ -299,10 +381,10 @@ impl Federation {
         });
     }
 
-    /// The adapter of the federation bridge, sending through these streams.
+    /// The adapter of the federation bridge, sending through its wire.
     pub(crate) fn adapter(&self) -> Arc<dyn ChatBridgeAdapter> {
         Arc::new(XmppAdapter {
-            s2s: Arc::downgrade(&self.s2s),
+            wire: self.wire.clone(),
             allow_internal: self.allow_internal,
         })
     }
@@ -318,7 +400,9 @@ impl Federation {
 
     /// Stop: every stream closes with `system-shutdown`, and the link goes unless a newer node's took its place.
     pub(crate) fn stop(&self) {
-        self.s2s.stop();
+        if let Some(s2s) = &self.s2s {
+            s2s.stop();
+        }
         moqui_core::comms::remove_xmpp_link(&self.link);
     }
 }
@@ -346,12 +430,20 @@ fn roots(ca_file: &str) -> Result<RootCertStore, String> {
 #[derive(Debug)]
 struct DomainCert {
     store: Arc<CertStore>,
-    domain: String,
+    /// The domain before the streams run.
+    fallback: String,
+    /// The streams, whose primary domain (an edge node's changes with its pairings) is the one presented.
+    streams: Arc<OnceLock<Weak<S2s>>>,
 }
 
 impl ResolvesClientCert for DomainCert {
     fn resolve(&self, _root_hint_subjects: &[&[u8]], _sigschemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
-        self.store.own_for(&self.domain)
+        let domain = self
+            .streams
+            .get()
+            .and_then(Weak::upgrade)
+            .map_or_else(|| self.fallback.clone(), |s2s| s2s.primary());
+        self.store.own_for(&domain)
     }
 
     fn has_certs(&self) -> bool {
@@ -482,10 +574,13 @@ pub(crate) struct HostRouter {
     /// The rooms' domain.
     rooms_domain: String,
     runtime: tokio::runtime::Handle,
-    s2s: OnceLock<Weak<S2s>>,
+    wire: OnceLock<Wire>,
     server: OnceLock<Weak<Server>>,
     backend: OnceLock<Arc<dyn Backend>>,
     pending: Mutex<Pending>,
+    /// An all-in-one node's routes for its paired nodes' domains (J4).
+    #[cfg(feature = "edge")]
+    edge: OnceLock<Arc<super::edge_s2s::EdgeRoutes>>,
 }
 
 impl HostRouter {
@@ -495,56 +590,100 @@ impl HostRouter {
             domain,
             rooms_domain,
             runtime,
-            s2s: OnceLock::new(),
+            wire: OnceLock::new(),
             server: OnceLock::new(),
             backend: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
+            #[cfg(feature = "edge")]
+            edge: OnceLock::new(),
         }
     }
 
-    fn attach(&self, s2s: &Arc<S2s>) {
-        let _ = self.s2s.set(Arc::downgrade(s2s));
+    fn attach(&self, wire: Wire) {
+        let _ = self.wire.set(wire);
     }
 
     fn reply(&self, stanza: Element) {
-        let Some(s2s) = self.s2s.get().and_then(Weak::upgrade) else {
+        let Some(wire) = self.wire.get() else {
             return;
         };
-        if let Err(err) = s2s.send(stanza) {
+        if let Err(err) = wire.send(stanza) {
             tracing::debug!("XMPP s2s: a reply did not go: {err}");
         }
     }
 
-    /// An iq to the server itself (no user): ping and its disco#info answered, anything else `service-unavailable`.
-    fn server_iq(&self, iq: &Element) {
-        let to = attr(iq, "to");
-        let from = attr(iq, "from");
-        let result = || {
-            E::new("iq", ns::CLIENT)
-                .a("type", "result")
-                .a("id", attr(iq, "id"))
-                .a("from", to.clone())
-                .a("to", from.clone())
-        };
-        if attr(iq, "type") == "get" && iq.has_child("ping", ns::PING) {
-            return self.reply(result().build());
+    /// Run `task` on the router's runtime: spawned, or, inside [`HostRouter::route_now`], waited for there.
+    fn run(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        let waited = WAITED.with(|waited| waited.borrow().is_some());
+        if !waited {
+            self.runtime.spawn(task);
+            return;
         }
-        if attr(iq, "type") == "get" {
-            if let Some(query) = iq.get_child("query", ns::DISCO_INFO) {
-                if attr(query, "node").is_empty() {
-                    let info = E::new("query", ns::DISCO_INFO)
-                        .c(E::new("identity", ns::DISCO_INFO)
-                            .a("category", "server")
-                            .a("type", "im")
-                            .a("name", "Moqui"))
-                        .c(E::new("feature", ns::DISCO_INFO).a("var", ns::DISCO_INFO))
-                        .c(E::new("feature", ns::DISCO_INFO).a("var", ns::PING));
-                    return self.reply(result().c(info).build());
-                }
+        let (done, finished) = mpsc::channel();
+        self.runtime.spawn(async move {
+            task.await;
+            let _ = done.send(());
+        });
+        WAITED.with(|waited| {
+            if let Some(list) = waited.borrow_mut().as_mut() {
+                list.push(finished);
+            }
+        });
+    }
+
+    /// Route `stanza` from `domain` as [`Router::route`] does, and wait for what it does (the service calls, the
+    /// sessions' copies, the answers sent) to end: a stanza the edge node queued, applied in its order (J4). Called
+    /// from a plain thread, never the router's runtime.
+    pub(crate) fn route_now(&self, domain: &str, stanza: Element) {
+        WAITED.with(|waited| *waited.borrow_mut() = Some(Vec::new()));
+        self.route(domain, stanza);
+        let tasks = WAITED.with(|waited| waited.borrow_mut().take()).unwrap_or_default();
+        for task in tasks {
+            if task.recv_timeout(ROUTE_WAIT).is_err() {
+                tracing::warn!(
+                    "XMPP s2s: a queued stanza's work did not end within {} s",
+                    ROUTE_WAIT.as_secs()
+                );
             }
         }
-        self.reply(stanza_error(iq, "cancel", "service-unavailable", None));
     }
+
+    /// An iq to the server itself (no user): [`server_answer`].
+    fn server_iq(&self, iq: &Element) {
+        self.reply(server_answer(iq));
+    }
+}
+
+/// The answer to an iq to the server itself (no user): ping and its disco#info answered, anything else
+/// `service-unavailable`. An edge node answers its paired nodes' domains' the same, whether they are up or not.
+pub(crate) fn server_answer(iq: &Element) -> Element {
+    let to = attr(iq, "to");
+    let from = attr(iq, "from");
+    let result = || {
+        E::new("iq", ns::CLIENT)
+            .a("type", "result")
+            .a("id", attr(iq, "id"))
+            .a("from", to.clone())
+            .a("to", from.clone())
+    };
+    if attr(iq, "type") == "get" && iq.has_child("ping", ns::PING) {
+        return result().build();
+    }
+    if attr(iq, "type") == "get" {
+        if let Some(query) = iq.get_child("query", ns::DISCO_INFO) {
+            if attr(query, "node").is_empty() {
+                let info = E::new("query", ns::DISCO_INFO)
+                    .c(E::new("identity", ns::DISCO_INFO)
+                        .a("category", "server")
+                        .a("type", "im")
+                        .a("name", "Moqui"))
+                    .c(E::new("feature", ns::DISCO_INFO).a("var", ns::DISCO_INFO))
+                    .c(E::new("feature", ns::DISCO_INFO).a("var", ns::PING));
+                return result().c(info).build();
+            }
+        }
+    }
+    stanza_error(iq, "cancel", "service-unavailable", None)
 }
 
 impl Router for HostRouter {
@@ -558,6 +697,13 @@ impl Router for HostRouter {
             return;
         }
         let to = jids::parse(&attr(&stanza, "to"));
+        // an all-in-one node's paired node's domain: queued to it
+        #[cfg(feature = "edge")]
+        if let Some(edge) = self.edge.get() {
+            if let Some((node, room)) = to.as_ref().and_then(|to| edge.node_of(&to.domain.to_lowercase())) {
+                return edge.route_to(domain, stanza, node, room);
+            }
+        }
         let to_server = to.as_ref().is_some_and(|to| to.node.is_none() && to.resource.is_none());
         // a localpart beginning with + is a phone number's (plans/JMP-Chat.md D-J3), never a user's: the JMP bridge (J3)
         // takes its number's stanzas; any other is not found
@@ -565,12 +711,17 @@ impl Router for HostRouter {
             .as_ref()
             .is_some_and(|to| to.domain == self.domain && to.node.as_deref().is_some_and(|node| node.starts_with('+')));
         if to_number {
+            // a call (J5): a Jingle iq or a JMI message goes to this process's SIP engine
+            #[cfg(feature = "sip")]
+            if kind != "error" && crate::sip::jingle_stanza(domain, &stanza) {
+                return;
+            }
             if stanza.name() == "message" && kind != "error" {
                 if let Some(to) = to {
                     self.to_number(domain, to, stanza);
                 }
             } else if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
-                // Jingle and the bot's commands are J5's and J7's
+                // no SIP engine here for a Jingle iq; the bot's commands are J7's
                 self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
             }
             return;
@@ -624,8 +775,8 @@ impl HostRouter {
             "receivedId": receipt, "oobList": links,
         });
         let server = self.server.get().cloned();
-        let s2s = self.s2s.get().cloned();
-        self.runtime.spawn(async move {
+        let wire = self.wire.get().cloned();
+        self.run(async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
                 .call(Caller::Internal, client, services::RECEIVE_REMOTE, parameters)
@@ -650,10 +801,10 @@ impl HostRouter {
                     }
                 }
                 "reply" => {
-                    let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) else {
+                    let Some(wire) = wire else {
                         return;
                     };
-                    if let Err(err) = s2s.send(presence_reply(&stanza, &text("reply"), &text("show"))) {
+                    if let Err(err) = wire.send(presence_reply(&stanza, &text("reply"), &text("show"))) {
                         tracing::debug!("XMPP s2s: a presence answer did not go: {err}");
                     }
                 }
@@ -704,8 +855,8 @@ impl HostRouter {
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"),
             "body": text_of("body", ns::CLIENT), "receivedId": receipt, "oobList": links, "addressList": addresses,
         });
-        let s2s = self.s2s.get().cloned();
-        self.runtime.spawn(async move {
+        let wire = self.wire.get().cloned();
+        self.run(async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
                 .call(Caller::Internal, client, services::RECEIVE_JMP, parameters)
@@ -727,8 +878,8 @@ impl HostRouter {
                 text("reasonCode")
             );
             if text("reasonCode") == "notFound" {
-                if let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) {
-                    let _ = s2s.send(stanza_error(&stanza, "cancel", "item-not-found", None));
+                if let Some(wire) = wire {
+                    let _ = wire.send(stanza_error(&stanza, "cancel", "item-not-found", None));
                 }
             }
         });
@@ -760,9 +911,9 @@ impl HostRouter {
             "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body, "oobList": links,
             "chatRoomId": chat_room_id, "roomJid": room_jid, "nick": room.resource.clone().unwrap_or_default(),
         });
-        let s2s = self.s2s.get().cloned();
-        self.runtime.spawn(async move {
-            let Some(s2s) = s2s.and_then(|s2s| s2s.upgrade()) else {
+        let wire = self.wire.get().cloned();
+        self.run(async move {
+            let Some(wire) = wire else {
                 return;
             };
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
@@ -777,7 +928,7 @@ impl HostRouter {
                 }
             };
             for out in room_answer(&stanza, &room_jid, &answer) {
-                if let Err(err) = s2s.send(out) {
+                if let Err(err) = wire.send(out) {
                     tracing::debug!("XMPP s2s: a room's stanza did not go: {err}");
                 }
             }
@@ -893,7 +1044,7 @@ fn presence_reply(presence: &Element, reply: &str, show: &str) -> Element {
 /// file). A remote's file links are fetched at public addresses only, as the SMS adapters fetch theirs. Edits,
 /// deletes and reactions are not carried.
 struct XmppAdapter {
-    s2s: Weak<S2s>,
+    wire: Wire,
     allow_internal: bool,
 }
 
@@ -960,7 +1111,7 @@ impl XmppAdapter {
                 }
             }
         };
-        let Some(s2s) = self.s2s.upgrade() else {
+        let Some(s2s) = self.wire.ready() else {
             return DeliveryOutcome::Retry {
                 error: "XMPP federation is off".to_string(),
                 not_connected: true,
@@ -1076,7 +1227,7 @@ impl ChatBridgeAdapter for XmppAdapter {
                 error: "nothing XMPP carries: no text, and no file with a link".to_string(),
             };
         }
-        let Some(s2s) = self.s2s.upgrade() else {
+        let Some(s2s) = self.wire.ready() else {
             return DeliveryOutcome::Retry {
                 error: "XMPP federation is off".to_string(),
                 not_connected: true,
@@ -1147,14 +1298,8 @@ impl ChatBridgeAdapter for XmppAdapter {
 
 /// Stanzas to other servers for the code below the host ([`moqui_core::comms::XmppLink`]).
 struct HostLink {
-    s2s: Weak<S2s>,
+    wire: Wire,
     router: Arc<HostRouter>,
-}
-
-impl HostLink {
-    fn s2s(&self) -> Result<Arc<S2s>, String> {
-        self.s2s.upgrade().ok_or_else(|| "XMPP federation stopped".to_string())
-    }
 }
 
 fn parse(stanza_xml: &str) -> Result<Element, String> {
@@ -1166,7 +1311,7 @@ fn parse(stanza_xml: &str) -> Result<Element, String> {
 impl XmppLink for HostLink {
     fn send(&self, stanza_xml: &str) -> Result<(), String> {
         let stanza = parse(stanza_xml)?;
-        self.s2s()?.send(stanza)
+        self.wire.send(stanza)
     }
 
     fn request(&self, iq_xml: &str, timeout: Duration) -> Result<String, String> {
@@ -1175,7 +1320,14 @@ impl XmppLink for HostLink {
         if iq.name() != "iq" || !matches!(attr(&iq, "type").as_str(), "get" | "set") || id.is_empty() || to.is_empty() {
             return Err("a request is an iq of type get or set with an id and a 'to'".to_string());
         }
-        let s2s = self.s2s()?;
+        let Wire::Streams(s2s) = &self.wire else {
+            return Err(
+                "an iq's answer does not come back through the edge node's queue: federate from this node to \
+                        ask one"
+                    .to_string(),
+            );
+        };
+        let s2s = s2s.upgrade().ok_or_else(|| "XMPP federation stopped".to_string())?;
         let key = (to.clone(), id);
         let (answer, answered) = mpsc::channel();
         lock(&self.router.pending).insert(key.clone(), answer);

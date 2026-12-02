@@ -144,6 +144,8 @@ impl Counters {
 /// Federation on one node: the settings, the TLS, the outbound streams and the limits every stream shares.
 pub struct S2s {
     config: S2sConfig,
+    /// The domains served now: `config`'s at the start, changed by [`S2s::set_domains`] (an edge node's pairings).
+    domains: std::sync::RwLock<Vec<String>>,
     tls: cert::Tls,
     router: Arc<dyn Router>,
     resolver: Arc<dyn resolve::Resolver>,
@@ -181,6 +183,7 @@ impl S2s {
             Handle::try_current().map_err(|err| format!("federation starts within a Tokio runtime: {err}"))?;
         Ok(Arc::new(S2s {
             limits: limits::Limits::new(config.rate, config.burst),
+            domains: std::sync::RwLock::new(config.domains.clone()),
             config,
             tls,
             router,
@@ -197,15 +200,46 @@ impl S2s {
         &self.config
     }
 
-    /// The domain outbound streams are opened from.
-    pub fn primary(&self) -> &str {
-        // S2s::new refuses a config with no domain
-        self.config.domains.first().map_or("", String::as_str)
+    /// The domain outbound streams are opened from: the first served.
+    pub fn primary(&self) -> String {
+        self.domains
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Whether `domain` is served here.
     pub fn is_local(&self, domain: &str) -> bool {
-        self.config.domains.iter().any(|local| local == domain)
+        self.domains
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|local| local == domain)
+    }
+
+    /// The domains served now, the first the one outbound streams are opened from.
+    pub fn domains(&self) -> Vec<String> {
+        self.domains
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Serve `domains` from now on, the first opening outbound streams (an edge node's pairings, as they come and go):
+    /// a stream already authenticated for a domain no longer served refuses its next stanza for it, as a stanza to a
+    /// domain not ours. An empty list keeps the domains served.
+    pub fn set_domains(&self, domains: Vec<String>) {
+        let domains: Vec<String> = domains
+            .into_iter()
+            .map(|domain| domain.trim().to_lowercase())
+            .filter(|domain| !domain.is_empty())
+            .collect();
+        if domains.is_empty() {
+            return;
+        }
+        *self.domains.write().unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
     }
 
     /// The remote domains with an outbound stream (open or opening), sorted.

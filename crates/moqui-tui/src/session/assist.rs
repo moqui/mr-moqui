@@ -553,7 +553,7 @@ impl Session {
 
     fn assist_call(&mut self, lane: &str, call: &str, method: &str, mut parameters: BTreeMap<String, String>) {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
-        // want of one (over `moqui tui --server`, plans/LLM-A2A-Assist2.md AS18)
+        // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
         if matches!(call, "decide" | "submitted" | "returnHandoff") {
             if let Some(ticket) = &self.assist.decider_ticket {
                 parameters.insert("deciderTicket".to_string(), ticket.clone());

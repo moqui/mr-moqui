@@ -1341,6 +1341,7 @@ fn offer_value(offer: &crate::edge::EdgeOffer) -> Value {
                 ("tlsPort", Value::I64(i64::from(offer.xmpp.tls_port))),
                 ("otherNode", Value::Bool(offer.xmpp.other_node)),
                 ("needsNode", Value::Bool(offer.xmpp.needs_node)),
+                ("s2sPort", Value::I64(i64::from(offer.xmpp.s2s_port))),
             ]),
         ),
         (

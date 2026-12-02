@@ -58,7 +58,7 @@ pub enum HandoffStatus {
     Failed,
     Abandoned,
     /// The user let Assist save it ("Let Assist save it"): the approval is Approved again and the run saves what the
-    /// agent proposed (plans/LLM-A2A-Assist2.md AS17).
+    /// agent proposed (plans/archive/LLM-A2A-Assist2.md AS17).
     Returned,
 }
 
@@ -814,7 +814,7 @@ fn abandon_in(
 
 /// "Let Assist save it": the user's open watch goes back to its approval (Returned, the approval Approved again), and
 /// the run resumes and saves what the agent proposed, under the hash it was approved with and the conflict check of any
-/// approval (plans/LLM-A2A-Assist2.md AS17). Only the watch's user may; anyone else gets [`DecideError::NotFound`].
+/// approval (plans/archive/LLM-A2A-Assist2.md AS17). Only the watch's user may; anyone else gets [`DecideError::NotFound`].
 ///
 /// # Errors
 ///

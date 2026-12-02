@@ -583,14 +583,42 @@ pub fn active_lessons(facade: &EntityFacade, user_id: &str, anchor: &Anchor, max
     match read {
         Ok(mut rows) => {
             rows.sort_by_key(|row| text_of(row, "statusId").as_deref() != Some("AglApproved"));
-            rows.iter()
-                .filter_map(|row| text_of(row, "lessonText"))
-                .take(max)
-                .collect()
+            let taken: Vec<&EntityValue> = rows.iter().filter(|row| text_of(row, "lessonText").is_some()).take(max).collect();
+            count_uses(facade, &taken);
+            taken.iter().filter_map(|row| text_of(row, "lessonText")).collect()
         }
         Err(error) => {
             tracing::error!("the lessons of {} could not be read: {error}", anchor.label());
             Vec::new()
+        }
+    }
+}
+
+/// Each lesson given to the model counts a use (`useCount`, the admin screen's measure of a lesson); a failure is
+/// logged and the lessons are given all the same.
+fn count_uses(facade: &EntityFacade, lessons: &[&EntityValue]) {
+    let _lifted = fence::lift();
+    for lesson in lessons {
+        let Some(lesson_id) = text_of(lesson, "lessonId") else {
+            continue;
+        };
+        let counted = quietly(|| {
+            in_tx(facade, || {
+                let Some(mut row) = facade
+                    .find(LESSON)?
+                    .eq("lessonId", Value::string(&lesson_id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()?
+                else {
+                    return Ok(());
+                };
+                row.set("useCount", Value::I64(int_of(&row, "useCount").unwrap_or(0) + 1));
+                row.update(facade)
+            })
+        });
+        if let Err(error) = counted {
+            tracing::warn!("the use of lesson {lesson_id} was not counted: {error}");
         }
     }
 }

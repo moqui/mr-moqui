@@ -1102,41 +1102,52 @@ pub fn agent_instructions(
     }
 }
 
+/// The languages a prompt names by their English name, by code: what a Translate may target (the drawer's language
+/// select, `POST textAction`'s `language`), and the names [`language_name`] gives a locale.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("de", "German"),
+    ("fr", "French"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("pl", "Polish"),
+    ("ru", "Russian"),
+    ("uk", "Ukrainian"),
+    ("tr", "Turkish"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("ar", "Arabic"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("nb", "Norwegian"),
+    ("fi", "Finnish"),
+    ("cs", "Czech"),
+    ("vi", "Vietnamese"),
+    ("th", "Thai"),
+    ("id", "Indonesian"),
+];
+
+/// The language code of a locale (`de_DE` → `de`, `no` → `nb`) when [`LANGUAGES`] has it.
+#[must_use]
+pub fn language_code(locale: &str) -> Option<&'static str> {
+    let code = locale.trim().split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase();
+    let code = if code == "no" { "nb".to_string() } else { code };
+    LANGUAGES.iter().find(|(known, _)| *known == code).map(|(known, _)| *known)
+}
+
 /// The language name of a locale (`de_DE` → German), else the locale itself; English with none.
 pub fn language_name(locale: Option<&str>) -> String {
     let Some(locale) = locale.map(str::trim).filter(|locale| !locale.is_empty()) else {
         return "English".to_string();
     };
-    let code = locale.split(['_', '-']).next().unwrap_or(locale).to_ascii_lowercase();
-    let name = match code.as_str() {
-        "en" => "English",
-        "de" => "German",
-        "fr" => "French",
-        "es" => "Spanish",
-        "it" => "Italian",
-        "pt" => "Portuguese",
-        "nl" => "Dutch",
-        "pl" => "Polish",
-        "ru" => "Russian",
-        "uk" => "Ukrainian",
-        "tr" => "Turkish",
-        "zh" => "Chinese",
-        "ja" => "Japanese",
-        "ko" => "Korean",
-        "ar" => "Arabic",
-        "he" => "Hebrew",
-        "hi" => "Hindi",
-        "sv" => "Swedish",
-        "da" => "Danish",
-        "nb" | "no" => "Norwegian",
-        "fi" => "Finnish",
-        "cs" => "Czech",
-        "vi" => "Vietnamese",
-        "th" => "Thai",
-        "id" => "Indonesian",
-        _ => return locale.to_string(),
-    };
-    name.to_string()
+    language_code(locale)
+        .and_then(|code| LANGUAGES.iter().find(|(known, _)| *known == code))
+        .map_or_else(|| locale.to_string(), |(_, name)| (*name).to_string())
 }
 
 /// The size of one part of a request.

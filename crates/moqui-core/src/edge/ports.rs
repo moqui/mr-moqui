@@ -63,7 +63,7 @@ const FRONT_NEVER: [&str; 10] = [
 /// no row may take, each with its port when it is unset (0 for none): the port set, else that usual one. A usual port
 /// set elsewhere is free for a row (SSH on 2222 leaves 22 to a paired Git host, docs/interfaces/Git-Hosting.md). The
 /// web listeners' ports are written in the conf (plans/archive/Runtime-Config.md §3.2), so theirs are the ports set.
-const OWN_PORTS: [(&str, u16); 20] = [
+const OWN_PORTS: [(&str, u16); 21] = [
     ("webapp-list/webapp[webroot]@http-port", 80),
     ("webapp-list/webapp[webroot]@http-listen-port", 80),
     ("webapp-list/webapp[webroot]@https-port", 443),
@@ -84,6 +84,7 @@ const OWN_PORTS: [(&str, u16); 20] = [
     ("edge@ssh-tunnel-port", 0),
     ("edge@xmpp-port", 0),
     ("edge@xmpp-tls-port", 0),
+    ("edge@xmpp-s2s-port", 0),
 ];
 
 /// Other ports a mail server's clients and peers use (submission, SMTPS, XMPP federation), which no row may take.

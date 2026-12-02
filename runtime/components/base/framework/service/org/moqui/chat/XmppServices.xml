@@ -270,6 +270,43 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Federation: remote users (plans/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
 
+    <service verb="receive" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::receive_queued_stanza"
+            allow-remote="false" transaction="ignore">
+        <description>The edge queue's xmppIn handler on a local node that federates through its edge node
+            (xmpp-server@s2s-through-edge; plans/JMP-Chat.md J4): a stanza another server sent the edge node for one of this
+            node's JIDs, payload {domain: the domain its stream authenticated, stanza}, routed as one from this node's own
+            streams (receive#RemoteStanza, receive#JmpStanza, the sessions) and waited for. retryLater while this node's
+            XMPP server does not federate through the edge node. Only the queue's call (the edge user, a receipt here).</description>
+        <in-parameters>
+            <parameter name="queueItemId" required="true"/>
+            <parameter name="pairedNodeId"/>
+            <parameter name="kind"/>
+            <parameter name="conversationKey"/>
+            <parameter name="idempotencyKey"/>
+            <parameter name="payload" required="true" allow-html="any"/>
+            <parameter name="contentLocation"/>
+        </in-parameters>
+        <out-parameters><parameter name="retryLater"/></out-parameters>
+    </service>
+
+    <service verb="send" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::send_queued_stanza"
+            allow-remote="false" transaction="ignore">
+        <description>The edge queue's xmppOut handler on an edge node (plans/JMP-Chat.md J4): a stanza of paired node
+            pairedNodeId for another server, payload {stanza}, sent on the edge node's streams when it is from that
+            pairing's XMPP domain (its own, rooms. or upload.); refused when it is not, or names this node's own domains.
+            retryLater while the streams do not run (edge@xmpp-s2s-port). Only the queue's call.</description>
+        <in-parameters>
+            <parameter name="queueItemId" required="true"/>
+            <parameter name="pairedNodeId" required="true"/>
+            <parameter name="kind"/>
+            <parameter name="conversationKey"/>
+            <parameter name="idempotencyKey"/>
+            <parameter name="payload" required="true" allow-html="any"/>
+            <parameter name="contentLocation"/>
+        </in-parameters>
+        <out-parameters><parameter name="retryLater"/></out-parameters>
+    </service>
+
     <service verb="receive" noun="RemoteStanza" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>Internal (the federation router, its domain authenticated; an edge node's xmppIn queue later): a stanza
             from another server to one of this server's users. A message is stored in the user's conversation with its

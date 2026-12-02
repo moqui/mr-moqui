@@ -97,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="requireSkill"><default-field title="Skills always loaded" tooltip="Comma separated skill names"><text-line size="40"/></default-field></field>
                     <field name="canvasDialects"><default-field title="Canvas dialects" tooltip="Comma separated: openui, vue-sfc (and the developer dialects on a dev instance); empty is openui. Vue SFC runs code the agent writes as the user: keep it off for an agent that reads content other people wrote."><text-line size="40"/></default-field></field>
                     <field name="constitutionDomains"><default-field title="Constitution domains" tooltip="Comma separated kinds of work, such as dev or sales: the agent reads the Constitution's application notes for them"><text-line size="40"/></default-field></field>
+                    <field name="allowedWorkers"><default-field title="Workers" tooltip="Comma separated agents this one may hand a task to (the tools agent__id): each runs as the user, narrowed by its own role group, and its approvals show in this agent's conversation. A worker calls no workers."><text-line size="40"/></default-field></field>
                     <field name="exposeA2a"><default-field title="Offered over A2A">
                         <drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
                     <field name="exposeMcp"><default-field title="Offered over MCP">
@@ -119,6 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-row><field-ref name="maxRunSeconds"/><field-ref name="requireSkill"/></field-row>
                         <field-row><field-ref name="canvasDialects"/><field-ref name="constitutionDomains"/></field-row>
                         <field-row><field-ref name="exposeA2a"/><field-ref name="exposeMcp"/></field-row>
+                        <field-ref name="allowedWorkers"/>
                         <field-ref name="a2aSkillsJson"/>
                         <field-ref name="submitButton"/>
                     </field-layout>

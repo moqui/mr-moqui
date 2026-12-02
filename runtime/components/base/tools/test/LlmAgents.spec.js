@@ -1,4 +1,4 @@
-// System › LLM › Agents (plans/LLM-A2A-Assist2.md AS4; org.moqui.agent.AgentAdminServices.store#AgentDefinition): an
+// System › LLM › Agents (plans/archive/LLM-A2A-Assist2.md AS4; org.moqui.agent.AgentAdminServices.store#AgentDefinition): an
 // agent is stored only by an AgentAdmin holder, each field as the runtime reads it, refused whole when one does not
 // read; a run-as or chat user other than the caller needs ADMIN_LOGIN_AS (a trigger may run as any agent's service
 // user); a row changed since the editor read it is not overwritten; an agent's Constitution domains bring its
@@ -94,7 +94,7 @@ feature("an agent is stored as the runtime reads it, and a field that would not 
         badId.errors.includes("cannot name an agent")
         another.errors.includes("ADMIN_LOGIN_AS")
         own.errors == ""
-        sfc.errors == "" && sfc.messages.includes("worker renderer")
+        sfc.errors == "" && sfc.messages.includes("Vue SFC canvases")
         // the refused changes left the row as the accepted ones made it
         after.agentName == "Fresh" && after.surfaces == "drawer,chat" && after.instructionsLocation == null
         after.runAsUserId == ADMIN_ID && after.canvasDialects == "openui,vue-sfc"

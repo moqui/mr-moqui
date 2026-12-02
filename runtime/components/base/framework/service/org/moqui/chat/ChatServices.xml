@@ -3444,6 +3444,10 @@ along with this software (see the LICENSE.md file). If not, see
             const mine = Array.from(ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetReaction')
                     .condition('relatesToEventSeq', eventSeq).condition(externalActor ? 'senderActorId' : 'senderUserId', externalActor ? actorId : me)
                     .condition('redactedDate', null).list()).filter((row) => parse(row.contentJson).key === reactionKey)
+            // a 👍 or 👎 on an agent's reply is the reactor's score of its run (record#UserFeedback, plans/archive/LLM-A2A-Assist2.md AS29)
+            const replyRun = !externalActor && target.contentJson ? (parse(target.contentJson).assist || {}).runId : null
+            const feedback = (wasAdded) => { if (replyRun) ec.service.sync().name('org.moqui.agent.AgentEvalServices.record#UserFeedback')
+                .parameters({runId: replyRun, key: reactionKey, added: wasAdded}).disableAuthz().call() }
             if (mine.length) {
                 if (mode === 'add') return
                 for (const row of mine) { row.set('redactedDate', ec.user.nowTimestamp); row.set('redactedByUserId', me); row.update() }
@@ -3453,6 +3457,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
                 unreacted(mine.map((row) => Number(row.eventSeq)))
                 reactionEventSeq = appended.eventSeq
+                feedback(false)
                 return
             }
             if (mode === 'remove') return
@@ -3463,6 +3468,7 @@ along with this software (see the LICENSE.md file). If not, see
             added = true
             reactionEventSeq = appended.eventSeq
             reacted(appended.eventSeq)
+            feedback(true)
         ]]></script></actions>
     </service>
 

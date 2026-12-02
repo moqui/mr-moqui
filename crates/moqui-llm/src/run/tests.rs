@@ -1634,7 +1634,7 @@ fn step_usage(bed: &Bed, run_id: &str) -> Vec<(u64, u64, bool)> {
         .collect()
 }
 
-/// The drawer's Summarize earlier messages (plans/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
+/// The drawer's Summarize earlier messages (plans/archive/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
 /// next run, which summarizes the earlier turns on the agent's model before its first call though the window is far
 /// from its watermark, and clears it, so one request is one summary.
 #[test]
@@ -1792,6 +1792,16 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
         window.budget
     );
     assert!((1..=3).contains(&compactions), "{compactions} compactions");
+    // the prefix keeps room to grow (AS32): the first prompt, the prefix and one short message, is at most a fifth of
+    // the window's budget, with the compact Constitution a 32k model gets
+    let first = steps[0].0;
+    let prefix = fake::requests(&bed.endpoint)[0].to_string();
+    assert!(prefix.contains("run_tool rule"), "a 32k model gets the compact Constitution");
+    assert!(
+        first * 5 <= window.budget,
+        "the first prompt is {first} tokens, over a fifth of the budget of {}",
+        window.budget
+    );
     // the cache-hit ratio of each stretch between compactions, the first call of a stretch (a cold cache) left out
     let mut segments: Vec<(u64, u64)> = vec![(0, 0)];
     for (index, (input, cached, compacted)) in steps.iter().enumerate() {
@@ -2545,4 +2555,63 @@ fn a_steps_internal_error_text_is_not_stored_or_sent() {
         let payload = text_of(event, "payloadJson").unwrap_or_default();
         assert!(!payload.contains("NO_SUCH_USER_7QX"), "{payload}");
     }
+}
+
+#[test]
+fn a_conversation_started_on_a_mapped_screen_carries_its_domain_and_one_elsewhere_its_agents_only() {
+    let bed = bed("screen-domain");
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.agent.AgentScreenDomain",
+        &[("screenPath", "/apps/marble/Order"), ("domain", "sales")],
+    );
+    bed.facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .update_all([("constitutionDomains".to_string(), Value::string("dev"))])
+        .unwrap();
+    let domains_of = |path: Option<&str>| {
+        fake::script(&bed.endpoint, vec![fake::Reply::text("Hi.")]);
+        let mut asked = request("Hello");
+        asked.screen_state = path.map(|path| serde_json::from_value(json!({"path": path})).unwrap());
+        let started = start_run(&bed.factory, &asked).unwrap();
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+        bed.facade
+            .find(CONVERSATION)
+            .unwrap()
+            .eq("conversationId", Value::string(&started.conversation_id))
+            .one()
+            .unwrap()
+            .and_then(|row| text_of(&row, "constitutionDomains"))
+    };
+    assert_eq!(domains_of(Some("/qapps/marble/Order/OrderDetail?orderId=1")).as_deref(), Some("dev,sales"));
+    assert_eq!(domains_of(Some("/apps/marble/OrderX")).as_deref(), Some("dev"), "a prefix is a whole path segment");
+    assert_eq!(domains_of(None).as_deref(), Some("dev"));
+}
+
+#[test]
+fn a_small_model_reads_a_rule_of_its_runs_constitution_with_the_rule_tool() {
+    let bed = bed("rule-tool");
+    let _entered = bed.ctx.enter();
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tools(vec![tool("r1", "run_tool", json!({"name": "rule", "parameters": {"id": "C01"}}))]),
+            fake::Reply::text("Read it."),
+        ],
+    );
+    let started = start_run(&bed.factory, &request("What does the first rule say?")).unwrap();
+    assert_eq!(wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Completed);
+    let sent = fake::requests(&bed.endpoint);
+    assert!(sent[0].to_string().contains("run_tool rule"), "the compact section");
+    let result = sent[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default().to_string())
+        .unwrap_or_default();
+    assert!(result.starts_with("C01 — "), "{result}");
 }

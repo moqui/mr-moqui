@@ -360,7 +360,7 @@ impl Engine {
     pub(super) fn device_answered(&mut self, leg: &str, answer: &str, source: SocketAddr) {
         let Some(entry) = self.legs.get_mut(leg) else {
             // hung up here as the answer came
-            self.ua.hangup(leg);
+            self.hangup(leg);
             return;
         };
         let parsed = sdp::parse(answer);
@@ -379,7 +379,7 @@ impl Engine {
             }
             Err(err) => {
                 tracing::warn!("SIP device leg {leg}: the answer did not settle: {err}");
-                self.ua.hangup(leg);
+                self.hangup(leg);
                 self.legs.remove(leg);
                 self.note_leg(&room, leg, "failed", Some(488), &err.to_string());
             }
@@ -399,7 +399,7 @@ impl Engine {
             .collect();
         for leg in &legs {
             self.legs.remove(leg);
-            self.ua.hangup(leg);
+            self.hangup(leg);
         }
         tracing::info!("SIP: device {username} dropped: {ended} bindings, {} legs", legs.len());
     }

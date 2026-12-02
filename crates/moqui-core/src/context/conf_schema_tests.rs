@@ -140,6 +140,8 @@ fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
         "xmpp-port",
         "xmpp-tls-port",
         "xmpp-host",
+        "xmpp-s2s-port",
+        "xmpp-s2s-host",
     ] {
         assert_eq!(edge.attr_class(setting), super::LISTENERS, "{setting}");
     }
@@ -190,6 +192,7 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
         "dialback-secret",
         "s2s-rate",
         "s2s-require-valid-certs",
+        "s2s-through-edge",
     ] {
         assert_eq!(xmpp.attr_class(setting), super::LISTENERS, "{setting}");
     }

@@ -15,7 +15,7 @@
 //! Sessions driven with recorded stanzas (the shapes Conversations, Monal, Dino and Gajim send, from their XEPs'
 //! examples), against the in-memory backend of `fake.rs`.
 
-mod fake;
+pub(crate) mod fake;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;

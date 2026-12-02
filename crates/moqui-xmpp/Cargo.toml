@@ -27,6 +27,8 @@ pbkdf2 = { workspace = true }
 rustls = { workspace = true }
 rxml = { workspace = true }
 serde_json = { workspace = true }
+# SCRAM-SHA-1 of the client (src/client.rs, plans/JMP-Chat.md J6), for a server that offers no SHA-256
+sha1 = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 tokio-rustls = { workspace = true }

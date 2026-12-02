@@ -942,7 +942,7 @@ impl Engine {
     pub(super) fn end_leg(&mut self, leg: &str, room: &str) {
         self.voicemail.remove(leg);
         if self.legs.remove(leg).is_some() {
-            self.ua.hangup(leg);
+            self.hangup(leg);
             self.note_leg(room, leg, "ended", None, "");
         }
     }

@@ -264,7 +264,7 @@ impl Engine {
             tracing::warn!("SIP fallback {leg}: the caller was not answered: {err}");
             self.forwards.remove(out);
             if self.legs.remove(out).is_some() {
-                self.ua.hangup(out);
+                self.hangup(out);
             }
             if let Some(room) = self.legs.get(&leg).map(|entry| entry.room.clone()) {
                 self.end_leg(&leg, &room);
@@ -295,7 +295,7 @@ impl Engine {
             if let Some(out) = call.forward {
                 self.forwards.remove(&out);
                 if self.legs.remove(&out).is_some() {
-                    self.ua.hangup(&out);
+                    self.hangup(&out);
                 }
             }
         }
@@ -322,7 +322,7 @@ impl Engine {
         let Some(out) = call.forward.take() else { return };
         self.forwards.remove(&out);
         if self.legs.remove(&out).is_some() {
-            self.ua.hangup(&out);
+            self.hangup(&out);
         }
         self.release_forward(leg);
         tracing::info!("SIP fallback {leg}: the forward was not answered, the caller leaves a message");

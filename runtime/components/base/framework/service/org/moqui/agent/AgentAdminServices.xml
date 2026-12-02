@@ -238,6 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requireSkill"/>
             <parameter name="canvasDialects"/>
             <parameter name="constitutionDomains"/>
+            <parameter name="allowedWorkers"/>
             <parameter name="exposeA2a"/>
             <parameter name="exposeMcp"/>
             <parameter name="a2aSkillsJson" allow-html="any"/>

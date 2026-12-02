@@ -36,6 +36,7 @@ pub mod observe;
 pub mod pool;
 pub mod state;
 pub mod step;
+pub(crate) mod workers;
 pub mod stream;
 
 #[cfg(test)]
@@ -317,6 +318,13 @@ pub(crate) fn quietly<T>(body: impl FnOnce() -> T) -> T {
 }
 
 /// `body` in a transaction of its own, or the one in place.
+/// Whether this is the first time this process refuses Vue SFC to `agent_id` (its error is logged once).
+fn first_refusal(agent_id: &str) -> bool {
+    static REFUSED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut guard = REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.get_or_insert_with(Default::default).insert(agent_id.to_string())
+}
+
 pub(crate) fn in_tx<T>(facade: &EntityFacade, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     facade
         .transactions_for(RUN)?
@@ -487,6 +495,9 @@ pub struct StartRequest {
     /// Files the user attached to the message (the drawer's `attachments`): each the data of a `file` part,
     /// `{attachmentId, ref, fileName, mediaType, size, location}`, checked by the caller as the user's.
     pub attachments: Vec<Json>,
+    /// The manager run of a worker's run (plans/archive/LLM-A2A-Assist2.md AS30): the new run and its conversation name it, the
+    /// run is narrowed as the manager is, and the agent need not serve the surface, which is the manager's.
+    pub parent_run_id: Option<String>,
 }
 
 /// What [`start_run`] did.
@@ -542,7 +553,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         let agent = AgentDef::load(&facade, agent_id)?
             .filter(|agent| !agent.disabled)
             .ok_or_else(|| Error::new(format!("there is no agent {agent_id}")))?;
-        if !agent.serves(request.surface) {
+        if request.parent_run_id.is_none() && !agent.serves(request.surface) {
             return Err(Error::new(format!(
                 "agent {agent_id} does not serve the {} surface",
                 request.surface.as_str()
@@ -607,8 +618,23 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 caps = caps.with([crate::tools::caps::UI_SCREEN_XML, crate::tools::caps::UI_QVUE_SCREEN]);
             }
         }
-        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default)
-        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect));
+        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
+        // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
+        // row made it (AS27), with an error naming it once
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
+                        agent = agent.agent_id.as_str(),
+                        "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
+                        agent.agent_id,
+                        sources.join("; ")
+                    );
+                }
+                !sources.is_empty()
+            });
+        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
         let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits);
         let quota = crate::usage::check_quota(&facade, &llm.conf().limits, &request.user_id, "agent", now_millis())?;
@@ -850,6 +876,18 @@ fn begin_run(
             row.set("surfaceEnumId", Value::string(request.surface.enum_id()));
             row.set("statusId", Value::string("AgcActive"));
             row.set("lastMessageSeq", Value::I64(0));
+            if let Some(parent) = &request.parent_run_id {
+                row.set("parentRunId", Value::string(parent));
+            }
+            // the Constitution's notes it carries: its agent's domains and its screen's (AS31)
+            let domains = crate::constitution::snapshot::conversation_domains(
+                facade,
+                &agent.constitution_domains,
+                request.screen_state.as_ref().map(|state| state.path.as_str()),
+            );
+            if !domains.is_empty() {
+                row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
             row.set("createdDate", stamp(now));
             if let Some(state) = &request.screen_state {
                 if let Ok(text) = serde_json::to_string(state) {
@@ -920,6 +958,17 @@ fn begin_run(
     }
     if let Some(client_request_id) = &request.client_request_id {
         run.set("clientRequestId", Value::string(client_request_id));
+    }
+    // a worker's run: its manager named, and narrowed as its manager is
+    if let Some(parent) = &request.parent_run_id {
+        run.set("parentRunId", Value::string(parent));
+        if let Some(manager) = facade.find(RUN)?.eq("runId", Value::string(parent)).disable_authz().one()? {
+            for field in ["narrowUserId", "narrowScope", "runAsUserId"] {
+                if let Some(value) = text_of(&manager, field) {
+                    run.set(field, Value::string(value));
+                }
+            }
+        }
     }
     // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
     if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
@@ -1238,7 +1287,9 @@ pub fn submit_input(
         })?;
         // a run waiting for an approval or a hand-off goes on only with its decision or the user's save; a message
         // meanwhile waits for the step after it
-        let decided_elsewhere = matches!(run.pause_kind, Some(PauseKind::Approval | PauseKind::Handoff));
+        // and one waiting on a worker goes on with the worker's end (a message meanwhile waits likewise)
+        let decided_elsewhere = matches!(run.pause_kind, Some(PauseKind::Approval | PauseKind::Handoff))
+            || (run.pause_kind == Some(PauseKind::Worker) && kind != "remote");
         if run.state.is_paused() && !decided_elsewhere {
             resume(factory, &facade, run_id)?;
         }
@@ -1623,6 +1674,14 @@ pub(crate) fn transition(
             step::close_open_calls(facade, run_id, sink)?;
             // what it left waiting can no longer be decided or saved for it
             crate::approval::expire_for_run(facade, sink, run_id)?;
+            // once it is committed: its workers end, and a worker's manager goes on (plans/archive/LLM-A2A-Assist2.md AS30)
+            workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
+        }
+        // a worker that waits on the user: its manager's conversation shows the card
+        if to.is_paused() {
+            if let (Some(parent), Some(pause)) = (text_of(&row, "parentRunId"), &change.pause) {
+                workers::after_pause(facade, sink.factory(), run_id, parent, pause.kind.enum_id());
+            }
         }
         let mut payload = json!({"runId": run_id, "conversationId": run.conversation_id, "state": to.wire(),
             "statusId": to.status_id(), "reason": change.reason});

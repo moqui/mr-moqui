@@ -73,6 +73,8 @@ pub struct AgentDef {
     /// The kinds of work it does (`constitutionDomains`, such as `dev`): its prompt gets the Constitution's
     /// application notes for them. Empty is none.
     pub constitution_domains: Vec<String>,
+    /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/archive/LLM-A2A-Assist2.md AS30).
+    pub allowed_workers: Vec<String>,
     /// The row, for what a later phase reads of it (instructions, requireSkill).
     pub row: Option<EntityValue>,
 }
@@ -125,6 +127,15 @@ impl AgentDef {
                 .unwrap_or_default(),
             constitution_domains: text_of(row, "constitutionDomains")
                 .map(|list| crate::constitution::document::domains_of(&list))
+                .unwrap_or_default(),
+            allowed_workers: text_of(row, "allowedWorkers")
+                .map(|list| {
+                    list.split(',')
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
                 .unwrap_or_default(),
             row: Some(row.clone()),
         }

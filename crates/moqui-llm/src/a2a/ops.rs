@@ -793,6 +793,12 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
         // a remote's link (Auth, 13.12) is answered Done or Cancel as a question is
         Some(PauseKind::Question | PauseKind::Budget | PauseKind::Auth) => "AgikAnswer",
         Some(PauseKind::RemoteTask) => "AgikRemote",
+        Some(PauseKind::Worker) => {
+            return Err(A2aError::unsupported(
+                "the task waits on one of its worker agents and takes no message meanwhile; it goes on by itself once the worker ends",
+            )
+            .into())
+        }
         Some(PauseKind::Approval | PauseKind::Handoff) => {
             return Err(A2aError::unsupported(
                 "the task waits for its owner's approval in Moqui and takes no message meanwhile; it goes on by itself once they decide",

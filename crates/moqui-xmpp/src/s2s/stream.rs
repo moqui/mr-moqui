@@ -363,7 +363,7 @@ impl Inbound {
         tracing::debug!("XMPP s2s: the stream from {} closed: {condition}", self.peer);
         Counters::add(&self.s2s.counters.refused);
         if !self.header_sent {
-            let header = framing::stream_header(ns::SERVER, self.s2s.primary(), &random_id(), None);
+            let header = framing::stream_header(ns::SERVER, &self.s2s.primary(), &random_id(), None);
             self.header_sent = self.xml.raw(&header).await;
         }
         self.xml.send(&stream_error(condition, text)).await;
@@ -401,7 +401,7 @@ impl Inbound {
         let local = if self.s2s.is_local(&to) {
             to.clone()
         } else {
-            self.s2s.primary().to_string()
+            self.s2s.primary()
         };
         self.stream_id = random_id();
         let answer = framing::stream_header(ns::SERVER, &local, &self.stream_id, from.as_deref());
@@ -730,7 +730,7 @@ pub(crate) async fn outbound(s2s: Arc<S2s>, domain: String, id: u64, mut rx: mps
                 last_active: Instant::now(),
             };
             if negotiated.external {
-                stream.authed.insert(s2s.primary().to_string());
+                stream.authed.insert(s2s.primary());
             }
             let ending = stream.run(&mut rx, started, &mut stop).await;
             queue = stream.queue;
@@ -812,7 +812,7 @@ async fn negotiate(s2s: &Arc<S2s>, domain: &str) -> Result<Negotiated, String> {
 /// Open the stream over `io`: STARTTLS unless TLS is on (TLS is required), then SASL EXTERNAL when the remote offers
 /// it and we present a certificate.
 async fn open(s2s: &Arc<S2s>, domain: &str, io: Io) -> Result<Negotiated, String> {
-    let primary = s2s.primary().to_string();
+    let primary = s2s.primary();
     let mut xml = Xml::new(io, s2s.config.max_stanza_bytes);
     let mut external = false;
     let mut tried_external = false;
@@ -915,7 +915,7 @@ impl Outgoing {
         started: Instant,
         stop: &mut watch::Receiver<bool>,
     ) -> Ending {
-        let primary = self.s2s.primary().to_string();
+        let primary = self.s2s.primary();
         if !self.authed.contains(&primary) && !self.ask(&primary).await {
             return Ending::Closed;
         }

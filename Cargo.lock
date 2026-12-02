@@ -4716,13 +4716,18 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "hickory-resolver",
  "jiff",
  "moqui-core",
  "moqui-lib",
  "moqui-mesh",
+ "moqui-xmpp",
  "reqwest",
+ "rustls",
  "serde_json",
+ "tokio",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -5359,6 +5364,7 @@ dependencies = [
  "rustls-webpki",
  "rxml",
  "serde_json",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "tokio",
  "tokio-rustls",

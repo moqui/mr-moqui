@@ -91,7 +91,7 @@ checks, done once, as E4's two-runtime check was over REST and direct gRPC.
 | A PASS read cache on the edge node | Public pages read while the local node is away; writes fail closed | Later |
 | Monitoring over the link (§5.9) | The edge node's OTLP export to the local node's Monitor, the alerts (link down, an old queued item, a quota nearly reached), the wizard's Monitoring area | Later; with several pairings each gets its own part |
 | Sealing queued items | Each queued item sealed to the local node's public key once the edge node has made its checks | Later, with [Sealed-Secrets](Sealed-Secrets.md) |
-| XMPP federation (C3b) and Matrix federation (C6b) on the edge node | Designed in [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node) | [Future-Plans, Comms](Future-Plans.md#comms) |
+| Matrix federation (C6b) on the edge node | Designed in [Edge-Node §5.4](archive/Edge-Node.md#54-comms-on-the-edge-node); XMPP federation (C3b) is built ([XMPP, Federation behind an edge node](../docs/interfaces/XMPP.md#federation-behind-an-edge-node)) | [Future-Plans, Comms](Future-Plans.md#comms) |
 | A local media node cascading to the edge node; an edge node with regional media nodes | W7's relay links need a shared database; the link carries none | Later |
 | The voicemail fallback | It follows no call-handling rules or schedules | Later |
 | The wizard | Turning an area off leaves what an earlier Apply set; the mail-out test sends nothing to an outside address | Later |

@@ -232,6 +232,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fromName"/>
             <parameter name="instanceId" required="true"/>
             <parameter name="sipCallId"/>
+            <parameter name="jingle" type="Boolean"><description>J5: a Jingle call through a JMP number's gateway: taken only for
+                a number whose calls are by its bridge (callsByEnumId PcbBridge) from that bridge's gateway (fromDomain, the
+                domain the federation stream authenticated); no trunk</description></parameter>
+            <parameter name="fromDomain"/>
             <parameter name="atMs" type="Long"><description>The time the call handling rules are read at (a spec's); now when empty</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -398,6 +402,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="description"/>
             <parameter name="roomTextsEnabled"><description>Y: the number may carry rooms' text members (plans/archive/Comms-Messaging.md
                 §18.3 phase 18); left as it is when not given</description></parameter>
+            <parameter name="callsByEnumId"><description>J5: PcbTrunk (its trunk's SIP) or PcbBridge (Jingle through its JMP
+                bridge, which messagingBridgeId must be: reasonCode notJmp); left as it is when not given</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="phoneNumber"/>

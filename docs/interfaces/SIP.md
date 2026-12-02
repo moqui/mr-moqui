@@ -269,6 +269,29 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
 - The leg to JMP is not encrypted (JMP says its SIP calls are not); the browser's leg is. Use TLS and SRTP instead if
   the live check finds the host offers them.
 - A home or office that needs emergency calls keeps another trunk marked emergency-capable.
+
+### Calls by Jingle (JMP, not yet verified)
+
+With no SIP account at all, a JMP number's calls can be Jingle calls through JMP's gateway over XMPP federation
+([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J5): its number's Calls by is "Its JMP bridge" (`callsByEnumId`
+`PcbBridge`), its Texts through its `sms-jmp` bridge ([SMS, JMP](SMS.md#jmp)), and at JMP `configure calls` sends
+calls to the number's address. No trunk is needed. Each call is a phone leg like a trunk's (`CltPstn`; D-J8), so its
+route, call handling, voicemail, the pair room, recording and captions are the same.
+
+- **Signalling** (host `src/sip/jingle.rs`, moqui-xmpp `jingle.rs`): the gateway proposes a call (XEP-0353) to the
+  number's address and gets `proceed` from its resource `moqui`; its `session-initiate` (XEP-0166, RTP XEP-0167, ICE-UDP
+  XEP-0176, DTLS XEP-0320) goes to `receive#PhoneCall` with `jingle` and the stream's domain, which takes it only for a
+  number whose calls are by its bridge and only from that bridge's gateway. The leg rings (`session-info` ringing), and
+  answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>`, and the gateway's `proceed` gets
+  the `session-initiate`. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
+  and resume are `session-info` with hold music, as for a trunk's caller.
+- **Media** (`src/sip/jingle_media.rs`): str0m as a full ICE agent with DTLS-SRTP on a socket from `sip-server@rtp-ports`
+  (its host candidate the engine's public address), Opus, PCMU or PCMA, decoded and resampled to the room's 48 kHz. The
+  leg is encrypted to JMP's media server, unlike its SIP calls.
+- **Limits.** The SIP engine and the federation stream must be in one process (one cluster member), and a local node
+  that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs). DTMF on a Jingle
+  leg is not sent or read yet, so an IVR menu's keys and a voicemail PIN need the SIP account (J0 checks what Cheogram
+  sends). No emergency calls.
 - The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation, not this trunk
   ([plans/JMP-Chat.md](../../plans/JMP-Chat.md) J3).
 

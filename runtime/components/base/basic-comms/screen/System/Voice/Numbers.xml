@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
                 routeTypeEnumId:routeTypeEnumId || 'PnrUser',
                 routeId:(routeTypeEnumId == 'PnrRingGroup' ? ringGroupId : routeTypeEnumId == 'PnrIvr' ? ivrMenuId : routeTypeEnumId == 'PnrQueue' ? callQueueId
                     : routeTypeEnumId == 'PnrVoicemail' ? null : routeId) || null, emergencyLocationId:emergencyLocationId || null, description:description || null,
-                messagingBridgeId:messagingBridgeId || '', roomTextsEnabled:roomTextsEnabled || 'N'}"/>
+                messagingBridgeId:messagingBridgeId || '', roomTextsEnabled:roomTextsEnabled || 'N', callsByEnumId:callsByEnumId || 'PcbTrunk'}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Number saved</message></if></actions>
         <default-response url="."/>
     </transition>
@@ -80,6 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <drop-down allow-empty="true"><list-options list="messagingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="roomTextsEnabled"><default-field title="Room texts" tooltip="Carries the text members of chat rooms: one room per outside number on it, and that number's texts to it go to the room while it is a member. Each message in such a room is a text to each text member. Mark a number of its own for this: on a shared number, adding a customer diverts that customer's texts from the conversation your colleagues have with them, and their texts to the customer from that conversation are not sent">
                         <check><option key="Y" text=" "/></check></default-field></field>
+                    <field name="callsByEnumId"><default-field title="Calls by" tooltip="Its trunk's SIP, or, for a JMP number, its bridge: Jingle calls through JMP's gateway over XMPP federation, with no trunk (plans/JMP-Chat.md J5)">
+                        <drop-down allow-empty="false"><option key="PcbTrunk" text="Its trunk"/><option key="PcbBridge" text="Its JMP bridge (Jingle)"/></drop-down></default-field></field>
                     <field name="description"><default-field title="Description"><text-line size="40"/></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
@@ -109,6 +111,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 <drop-down allow-empty="true"><list-options list="messagingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                             <field name="roomTextsEnabled" from="roomTextsEnabled"><default-field title="Room texts" tooltip="Carries the text members of chat rooms: one room per outside number on it. Mark a number of its own for this: on a shared number, adding a customer diverts that customer's texts from your colleagues' conversation with them">
                                 <check><option key="Y" text=" "/></check></default-field></field>
+                            <field name="callsByEnumId" from="callsByEnumId"><default-field title="Calls by">
+                                <drop-down allow-empty="false"><option key="PcbTrunk" text="Its trunk"/><option key="PcbBridge" text="Its JMP bridge (Jingle)"/></drop-down></default-field></field>
                             <field name="description" from="description"><default-field title="Description"><text-line size="40"/></default-field></field>
                             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                         </form-single>

@@ -223,7 +223,7 @@ A feature of Chat, built without a radio and usable from any chat client.
   large result says its size and offers a count or a filter instead. An answer never carries a sealed value (a key, a
   password, a token): a command that would show one is refused on a mesh.
 - **`assist`.** A run of the agent named for this (the user's choice among those they may use, else the instance's),
-  started as chat's triggered agents are ([LLM-A2A-Assist2](LLM-A2A-Assist2.md)), with the user's own authz and no
+  started as chat's triggered agents are ([LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md)), with the user's own authz and no
   more. Its answer is a message like any other and is cut the same way; a run that takes long says it is working and
   answers when it ends. Over a mesh it is an admin command (§4.6).
   - **Approvals.** An approval is decided today only from a browser session ([Assist](../docs/ai/Assist.md)), on

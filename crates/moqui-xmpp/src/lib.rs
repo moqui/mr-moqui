@@ -33,11 +33,13 @@
 pub use minidom;
 
 pub mod backend;
+pub mod client;
 pub mod conn;
 pub mod fast;
 pub mod features;
 pub mod framing;
 pub mod jids;
+pub mod jingle;
 pub mod ns;
 pub mod registry;
 pub mod s2s;

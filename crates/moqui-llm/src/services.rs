@@ -43,6 +43,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, rollup_usage)?;
     rust_service!(map, clean_call_content)?;
     rust_service!(map, clean_agent_data)?;
+    rust_service!(map, record_user_feedback)?;
     rust_service!(map, check_quota)?;
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
@@ -863,6 +864,32 @@ fn clean_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// `clean#AgentData`: delete the conversations and runs past `llm-facade/retention` (`runDays` and `conversationDays`
 /// for one call), within `maxSeconds` (default 600; [`super::retention`]). Out: `deletedConversations`, `deletedRuns`,
 /// `failedCount`, `stoppedEarly`.
+/// `record#UserFeedback` (plans/archive/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction key (`key`) the current user `added` or
+/// took back on an agent's chat reply of run `runId`, as their score of that run ([`super::feedback`]); any other key
+/// does nothing. Called by `react#Message` with authorization disabled, never from outside.
+fn record_user_feedback(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !internal_or_admin() {
+        return Ok(BTreeMap::new());
+    }
+    let (Some(run_id), Some(key)) = (text(parameters, "runId"), text(parameters, "key")) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(rating) = super::feedback::rating_of_key(&key) else {
+        return Ok(BTreeMap::new());
+    };
+    let user_id = moqui_core::user::current_user_id()?.unwrap_or_default();
+    let added = text(parameters, "added").as_deref() == Some("true");
+    let recorded = if added {
+        super::feedback::record(facade, &run_id, &user_id, Some(rating), None, None)
+    } else {
+        super::feedback::record(facade, &run_id, &user_id, None, Some(rating), None)
+    };
+    if let Err(error) = recorded {
+        tracing::warn!("the reaction of {user_id} on run {run_id} was not kept as a score: {error}");
+    }
+    Ok(BTreeMap::new())
+}
+
 fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !internal_or_admin() {
         return Ok(BTreeMap::new());

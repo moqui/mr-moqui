@@ -53,8 +53,11 @@
 //!   that node's link (`edge_link::tunnel::xmpp_to_pairing`), and the rest are served here, so one pair of ports
 //!   takes every domain.
 
+#[cfg(feature = "edge")]
+pub(crate) mod edge_s2s;
 pub(crate) mod s2s;
 pub(crate) mod upload;
+pub(crate) mod wire;
 pub(crate) mod ws;
 
 use std::collections::BTreeMap;
@@ -456,13 +459,24 @@ impl XmppNode {
         // federation first, as the server's outbound; one that does not start leaves the server for its local users
         // (failure tolerance), the reason on the row
         let mut notes = Vec::new();
+        let all_in_one = moqui_core::edge::settings(factory).all_in_one();
         let federation = bind.s2s.as_ref().and_then(|s2s_bind| {
             let domains = vec![
                 bind.domain.clone(),
                 bind.rooms_domain.clone(),
                 bind.upload_domain.clone(),
             ];
-            match s2s::Federation::start(runtime.handle(), factory.runtime_dir(), domains, s2s_bind) {
+            if s2s_bind.through_edge {
+                // the edge node's streams carry it (J4): queued both ways
+                return Some(s2s::Federation::through_edge(
+                    runtime.handle(),
+                    &domains,
+                    factory,
+                    s2s_bind.allow_internal,
+                ));
+            }
+            let edge = all_in_one.then_some(factory);
+            match s2s::Federation::start(runtime.handle(), factory.runtime_dir(), domains, s2s_bind, edge) {
                 Ok(federation) => Some(federation),
                 Err(err) => {
                     tracing::error!("XMPP: federation did not start, the server serves its own users: {err}");
@@ -471,9 +485,7 @@ impl XmppNode {
                 }
             }
         });
-        let outbound = federation
-            .as_ref()
-            .map(|federation| Box::new(Arc::clone(&federation.s2s)) as Box<dyn moqui_xmpp::Outbound>);
+        let outbound = federation.as_ref().map(s2s::Federation::outbound);
         config.federation = federation.is_some();
         let server = new_server(factory, config, outbound);
         if let Some(federation) = &federation {
@@ -558,6 +570,9 @@ impl XmppNode {
         let (Some(federation), Some(s2s_bind)) = (&self.federation, &self.bind.s2s) else {
             return Ok(());
         };
+        let Some(streams) = &federation.s2s else {
+            return Ok(());
+        };
         let Some((host, port)) = &s2s_bind.listen else {
             return Ok(());
         };
@@ -580,7 +595,7 @@ impl XmppNode {
         );
         self.runtime.spawn(s2s::accept_loop(
             listener,
-            Arc::clone(&federation.s2s),
+            Arc::clone(streams),
             sources,
             Arc::clone(&self.held),
             self.accept.subscribe(),
@@ -1110,6 +1125,25 @@ fn run_service(caller: &Caller, service: &str, parameters: &Json) -> Result<Resu
         .map(|(key, value)| (key.clone(), moqui_lib::json::to_json(value)))
         .collect();
     Ok(Ok(Json::Object(map)))
+}
+
+/// The XMPP domains of paired node `node` by its last Configure: its own, its rooms' and its uploads'. None on a node
+/// built without the edge link.
+pub(crate) fn edge_domains_of(facade: &moqui_core::entity::EntityFacade, node: &str) -> Vec<String> {
+    #[cfg(feature = "edge")]
+    {
+        crate::edge_link::tunnel::xmpp_domains(facade)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(paired, domain)| paired == node && !domain.is_empty())
+            .flat_map(|(_, domain)| [format!("rooms.{domain}"), format!("upload.{domain}"), domain])
+            .collect()
+    }
+    #[cfg(not(feature = "edge"))]
+    {
+        let _ = (facade, node);
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

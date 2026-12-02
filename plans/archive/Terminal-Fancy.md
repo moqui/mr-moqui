@@ -755,7 +755,7 @@ is tested and zsh's is the same few hooks.
 - **The Desktop and Mobile apps as clients of a remote dev server** need two things (P7): the client's bridge to
   carry `/termws` with binary frames (`moqui-client` `bridge.rs`, today text only on `/notws` and `/callws`), and
   `/termws` to take the device's login key as `/notws` does. A key login is a program's for Assist approvals, as with
-  `moqui tui --server` (since [LLM-A2A-Assist2](../LLM-A2A-Assist2.md) AS18 a key login decides with a decider ticket
+  `moqui tui --server` (since [LLM-A2A-Assist2](LLM-A2A-Assist2.md) AS18 a key login decides with a decider ticket
   the user confirms for), and it is never a recent sign-in, so a command or host session from the app first confirms
   the user in an app window (`moqui.reauth`); how that session reaches the host's socket is checked in P7.
 - **A phone** (P7): a key bar above the keyboard (Esc, Tab, Ctrl, Alt, the arrows, and the characters a phone hides),
