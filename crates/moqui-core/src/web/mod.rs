@@ -2754,16 +2754,34 @@ fn allow_origins(factory: Option<&crate::context::ExecutionContextFactory>) -> V
 /// rewrites `Host`: the `X-Forwarded-Host` and `X-Forwarded-Port` of a proxy whose forwarding headers are believed, as
 /// Jetty's `ForwardedRequestCustomizer` made them Java's server name and port, or the conf webapp's URLs. Java compares
 /// the host only.
+///
+/// An [`opaque_no_cors_read`] goes on whatever the origin, with no CORS headers.
 pub(crate) fn refused_origin<'a>(
     factory: &crate::context::ExecutionContextFactory,
     request: &'a WebRequest,
 ) -> Option<&'a str> {
-    if !handle_cors(Some(factory)) {
+    if !handle_cors(Some(factory)) || opaque_no_cors_read(request) {
         return None;
     }
     let origin = request.header("origin").filter(|origin| !origin.trim().is_empty())?;
     let own = origin::request_own_origins(factory, request);
     (!origin::origin_allowed_by(Some(factory), Some(origin), &own)).then_some(origin)
+}
+
+/// A `<script>`, style sheet, font or image load (`GET` or `HEAD`, `Sec-Fetch-Mode: no-cors`) by a document of an opaque
+/// origin, which some Chromium builds send with `Origin: null` (Debian 13's Chromium 156 does, Chrome 158 sends no
+/// `Origin`). Its answer reaches the requester only as an opaque response, as any other site's `<script src>` gets it,
+/// so the origin decides nothing; refusing it kept the Assist canvas frame (`/assist/sandbox` in
+/// `<iframe sandbox="allow-scripts">`) from loading Vue and its runtime. A `cors` fetch or a `POST` from `null` stays
+/// refused.
+fn opaque_no_cors_read(request: &WebRequest) -> bool {
+    (request.method.eq_ignore_ascii_case("get") || request.method.eq_ignore_ascii_case("head"))
+        && request
+            .header("origin")
+            .is_some_and(|origin| origin.trim().eq_ignore_ascii_case("null"))
+        && request
+            .header("sec-fetch-mode")
+            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("no-cors"))
 }
 
 /// The conf's `screen-render` headers on every response, as the baseline under what the response set itself (a vault
@@ -2795,7 +2813,7 @@ pub fn finish_response(
     }
     // the same decision as refused_origin, so an origin that got through gets its CORS headers
     if let Some(origin) = request.header("origin").filter(|text| !text.trim().is_empty()) {
-        if handle_cors(Some(factory)) && refused_origin(factory, request).is_none() {
+        if handle_cors(Some(factory)) && !opaque_no_cors_read(request) && refused_origin(factory, request).is_none() {
             apply_cors(factory, request, &mut response.headers, origin, preflight);
         }
     }
