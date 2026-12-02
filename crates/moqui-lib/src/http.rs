@@ -20,6 +20,16 @@
 //! exists. The first [`Call::send`] builds a `reqwest::blocking` client,
 //! which runs its own runtime on its own thread.
 //!
+//! [`RestClient::open_abortable`] is the one call that is not blocking reqwest:
+//! a caller must be able to stop waiting and close the connection (a model
+//! server works on a request until its connection closes), which the blocking
+//! client cannot do. It sends with the async client, built with the same
+//! settings, as a task on a current-thread runtime this module starts on a
+//! thread of its own (`moqui-http-abortable`), and the caller's thread waits for
+//! the task's answer on a channel, checking its [`Abort`] every 100 ms; once the
+//! abort is set the task is dropped, which closes the connection. Each read of
+//! its body is such a task too.
+//!
 //! Call it from a framework worker or a `spawn_blocking` thread, never from an
 //! async task. On a Tokio worker a debug build panics (reqwest's check) and a
 //! release build blocks the worker for the whole request. There is no guard
@@ -37,7 +47,7 @@ use reqwest::header::{HeaderName, HeaderValue};
 use serde::Serialize;
 
 use crate::error::Error;
-use crate::sync::lock;
+use crate::sync::{lock, Abort};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -224,6 +234,8 @@ pub struct RestClient {
     only_root_certificates: bool,
     client_identity: Option<ClientIdentity>,
     transport: OnceLock<reqwest::blocking::Client>,
+    /// The async client of [`open_abortable`](Self::open_abortable), with the same settings.
+    abortable_transport: OnceLock<reqwest::Client>,
 }
 
 /// A client certificate and its private key, PEM. Its `Debug` shows neither.
@@ -239,6 +251,59 @@ impl Default for RestClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The client of `$client`'s settings, built from `$builder`: a blocking or an async reqwest builder, which have the same
+/// methods. Returns from the calling function on an error.
+macro_rules! configured {
+    ($client:expr, $builder:expr) => {{
+        let settings = $client;
+        let mut builder = $builder
+            .timeout(settings.timeout)
+            .connect_timeout(settings.connect_timeout)
+            .redirect(redirect_policy(
+                settings.max_redirects,
+                settings.redirect_any_host,
+                settings.guard,
+            ));
+        match settings.guard {
+            AddressGuard::Off => {}
+            // A proxy named in the environment stays in use here: the name is then the proxy's to resolve, and only an
+            // address written out is checked.
+            AddressGuard::LinkLocal => builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal)),
+            AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
+        }
+        if let Some(path) = &settings.unix_socket {
+            #[cfg(unix)]
+            {
+                builder = builder.unix_socket(path.clone());
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(Error::new(format!(
+                    "this platform has no Unix sockets ({})",
+                    path.display()
+                )));
+            }
+        }
+        if let Some(pem) = &settings.root_certificates {
+            let certificates = reqwest::Certificate::from_pem_bundle(pem)
+                .map_err(|err| Error::new("the root certificates are not PEM").with_source(err))?;
+            if settings.only_root_certificates {
+                builder = builder.tls_certs_only(certificates);
+            } else {
+                builder = builder.tls_certs_merge(certificates);
+            }
+        }
+        if let Some(identity) = &settings.client_identity {
+            let identity = reqwest::Identity::from_pem(&identity.0)
+                .map_err(|err| Error::new("the client certificate and key are not PEM").with_source(err))?;
+            builder = builder.identity(identity);
+        }
+        builder
+            .build()
+            .map_err(|err| Error::new("could not build the HTTP client").with_source(err))?
+    }};
 }
 
 impl RestClient {
@@ -257,6 +322,7 @@ impl RestClient {
             only_root_certificates: false,
             client_identity: None,
             transport: OnceLock::new(),
+            abortable_transport: OnceLock::new(),
         }
     }
 
@@ -298,6 +364,7 @@ impl RestClient {
         self.connect_timeout = timeout;
         // The timeout is part of the transport, so one built before this is not kept.
         self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
         self
     }
 
@@ -320,6 +387,7 @@ impl RestClient {
         }
         // The resolver is part of the transport, so one built before this is not kept.
         self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
         self
     }
 
@@ -345,6 +413,7 @@ impl RestClient {
         }
         // The resolver is part of the transport, so one built before this is not kept.
         self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
         self
     }
 
@@ -375,6 +444,7 @@ impl RestClient {
         self.redirect_any_host = any_host;
         // The redirect policy is part of the transport, so one built before this is not kept.
         self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
         self
     }
 
@@ -511,6 +581,72 @@ impl RestClient {
         })
     }
 
+    /// [`Self::open`], stopped by `abort`: the request and each read of the body are checked against it every 100 ms,
+    /// and once it is set the request is dropped, which closes its connection (a model server then stops working on
+    /// it), and the open or the read fails. The request runs on the async client, on a runtime of this module's own, so
+    /// the caller's thread only waits.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], and when `abort` was set before the response headers.
+    pub fn open_abortable(&self, request: OpenRequest, abort: &Abort) -> Result<OpenResponse, Error> {
+        let parsed = reqwest::Url::parse(&request.url)
+            .map_err(|err| Error::new(format!("invalid URL {}", redacted(&request.url))).with_source(err))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::new(format!(
+                "URL {} must be http or https",
+                redacted(&request.url)
+            )));
+        }
+        for (name, value) in &request.headers {
+            check_header(name, value)?;
+        }
+        deny_literal(self.guard, &request.url)?;
+        let runtime = abortable_runtime()?;
+        let client = self.abortable_transport(runtime)?;
+        let method = request.method;
+        let shown = redacted(&request.url);
+        let mut builder = client.request(method.as_reqwest(), &request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if let Some(body) = request.body {
+            builder = builder.body(body);
+        }
+        let builder = builder.timeout(request.timeout.unwrap_or(self.timeout));
+        // sent inside the task: reqwest starts the request's timer as it sends, which needs the runtime
+        let sent = async move { builder.send().await };
+        let response = match wait_abortable(runtime, sent, abort) {
+            Ok(sent) => {
+                sent.map_err(|err| Error::new(format!("HTTP {method} {shown} failed")).with_source(err.without_url()))?
+            }
+            Err(Stopped::Aborted) => return Err(Error::new(format!("HTTP {method} {shown} was aborted"))),
+            Err(Stopped::Lost) => {
+                return Err(Error::new(format!(
+                    "HTTP {method} {shown} failed: its task ended without an answer"
+                )))
+            }
+        };
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
+            .collect();
+        let length = response.content_length();
+        Ok(OpenResponse {
+            status,
+            headers,
+            length,
+            reader: Box::new(AbortableBody {
+                response: Some(response),
+                chunk: bytes::Bytes::new(),
+                abort: abort.clone(),
+                runtime: runtime.clone(),
+            }),
+        })
+    }
+
     /// [`Self::open`] with a request body read from `body` as it is sent (a file, an archive being written), so a
     /// large upload is not held in memory. `length` is its size when known; without it the body is sent chunked.
     ///
@@ -585,48 +721,19 @@ impl RestClient {
         if let Some(client) = self.transport.get() {
             return Ok(client);
         }
-        let mut builder = reqwest::blocking::Client::builder()
-            .timeout(self.timeout)
-            .connect_timeout(self.connect_timeout)
-            .redirect(redirect_policy(self.max_redirects, self.redirect_any_host, self.guard));
-        match self.guard {
-            AddressGuard::Off => {}
-            // A proxy named in the environment stays in use here: the name is then the proxy's to resolve, and only an
-            // address written out is checked.
-            AddressGuard::LinkLocal => builder = builder.dns_resolver(std::sync::Arc::new(NotLinkLocal)),
-            AddressGuard::Internal => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly)),
-        }
-        if let Some(path) = &self.unix_socket {
-            #[cfg(unix)]
-            {
-                builder = builder.unix_socket(path.clone());
-            }
-            #[cfg(not(unix))]
-            {
-                return Err(Error::new(format!(
-                    "this platform has no Unix sockets ({})",
-                    path.display()
-                )));
-            }
-        }
-        if let Some(pem) = &self.root_certificates {
-            let certificates = reqwest::Certificate::from_pem_bundle(pem)
-                .map_err(|err| Error::new("the root certificates are not PEM").with_source(err))?;
-            if self.only_root_certificates {
-                builder = builder.tls_certs_only(certificates);
-            } else {
-                builder = builder.tls_certs_merge(certificates);
-            }
-        }
-        if let Some(identity) = &self.client_identity {
-            let identity = reqwest::Identity::from_pem(&identity.0)
-                .map_err(|err| Error::new("the client certificate and key are not PEM").with_source(err))?;
-            builder = builder.identity(identity);
-        }
-        let built = builder
-            .build()
-            .map_err(|err| Error::new("could not build the HTTP client").with_source(err))?;
+        let built = configured!(self, reqwest::blocking::Client::builder());
         Ok(self.transport.get_or_init(|| built))
+    }
+
+    /// The async client of [`open_abortable`](Self::open_abortable): the settings of [`transport`](Self::transport),
+    /// built in the abortable runtime.
+    fn abortable_transport(&self, runtime: &tokio::runtime::Handle) -> Result<&reqwest::Client, Error> {
+        if let Some(client) = self.abortable_transport.get() {
+            return Ok(client);
+        }
+        let _entered = runtime.enter();
+        let built = configured!(self, reqwest::Client::builder());
+        Ok(self.abortable_transport.get_or_init(|| built))
     }
 }
 
@@ -897,6 +1004,110 @@ pub fn url_under_base(url: &str, base: &str) -> bool {
 /// parser has already put an IPv4 host in dotted form, however it was written.
 pub fn internal_literal(url: &reqwest::Url) -> bool {
     host_ip(url).is_some_and(internal_address)
+}
+
+/// How often an abortable open checks its abort.
+const ABORT_CHECK: Duration = Duration::from_millis(100);
+
+/// The runtime of the abortable opens: one current-thread runtime, driven by a thread of its own, on which each request
+/// and each read of a body is a task, so a waiting caller can drop it.
+fn abortable_runtime() -> Result<&'static tokio::runtime::Handle, Error> {
+    static RUNTIME: OnceLock<Result<tokio::runtime::Handle, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|err| err.to_string())?;
+            let handle = runtime.handle().clone();
+            std::thread::Builder::new()
+                .name("moqui-http-abortable".to_string())
+                .spawn(move || runtime.block_on(std::future::pending::<()>()))
+                .map_err(|err| err.to_string())?;
+            Ok(handle)
+        })
+        .as_ref()
+        .map_err(|err| Error::new(format!("the HTTP runtime did not start: {err}")))
+}
+
+/// Why [`wait_abortable`] gave no answer.
+enum Stopped {
+    /// The abort was set; the task is dropped.
+    Aborted,
+    /// The task ended without an answer (it panicked, or the runtime is gone).
+    Lost,
+}
+
+/// Run `future` as a task on `runtime` and wait for its answer on this thread, [`ABORT_CHECK`] at a time, dropping the
+/// task once `abort` is set.
+fn wait_abortable<T: Send + 'static>(
+    runtime: &tokio::runtime::Handle,
+    future: impl std::future::Future<Output = T> + Send + 'static,
+    abort: &Abort,
+) -> Result<T, Stopped> {
+    if abort.is_aborted() {
+        return Err(Stopped::Aborted);
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let task = runtime.spawn(async move {
+        let _ = sender.send(future.await);
+    });
+    loop {
+        match receiver.recv_timeout(ABORT_CHECK) {
+            Ok(answer) => return Ok(answer),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Stopped::Lost),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if abort.is_aborted() {
+                    task.abort();
+                    return Err(Stopped::Aborted);
+                }
+            }
+        }
+    }
+}
+
+/// The body of an [`RestClient::open_abortable`] response: each chunk is read as a task, waited for as the request was.
+/// Dropping it, or an abort, drops the response and so closes its connection.
+struct AbortableBody {
+    response: Option<reqwest::Response>,
+    /// What is left of the last chunk.
+    chunk: bytes::Bytes,
+    abort: Abort,
+    runtime: tokio::runtime::Handle,
+}
+
+impl std::io::Read for AbortableBody {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        while self.chunk.is_empty() {
+            let Some(mut response) = self.response.take() else {
+                return Ok(0);
+            };
+            let next = async move {
+                let next = response.chunk().await;
+                (response, next)
+            };
+            match wait_abortable(&self.runtime, next, &self.abort) {
+                Ok((response, Ok(Some(chunk)))) => {
+                    self.chunk = chunk;
+                    self.response = Some(response);
+                }
+                Ok((_, Ok(None))) => return Ok(0),
+                Ok((_, Err(err))) => return Err(std::io::Error::other(err.without_url())),
+                Err(Stopped::Aborted) => return Err(std::io::Error::other("the response body was aborted")),
+                Err(Stopped::Lost) => {
+                    return Err(std::io::Error::other(
+                        "the response body's task ended without an answer",
+                    ))
+                }
+            }
+        }
+        let count = buffer.len().min(self.chunk.len());
+        buffer[..count].copy_from_slice(&self.chunk.split_to(count));
+        Ok(count)
+    }
 }
 
 /// The resolver of a client that denies internal addresses: the system lookup, failing when any address is

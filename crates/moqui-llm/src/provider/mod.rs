@@ -408,13 +408,20 @@ pub trait Protocol: Send + Sync {
         classify::classify_http(status, headers, body)
     }
 
-    /// Send the call and return once the response headers are in. The fake answers itself.
+    /// Send the call and return once the response headers are in. Once `abort` is set the request's connection is
+    /// closed, before the headers or in the body, so the server stops working on it. The fake answers itself.
     ///
     /// # Errors
     ///
-    /// Returns an error when the request fails before the response headers.
-    fn open(&self, call: &HttpCall, _target: &Target, timeout: Duration) -> Result<OpenResponse, Error> {
-        open_http(call, timeout)
+    /// Returns an error when the request fails before the response headers, or `abort` was set first.
+    fn open(
+        &self,
+        call: &HttpCall,
+        _target: &Target,
+        timeout: Duration,
+        abort: &pump::Abort,
+    ) -> Result<OpenResponse, Error> {
+        open_http(call, timeout, abort)
     }
 }
 
@@ -455,9 +462,9 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
     headers
 }
 
-fn open_http(call: &HttpCall, timeout: Duration) -> Result<OpenResponse, Error> {
+fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
-    moqui_core::outbound::open(moqui_core::outbound::OpenRequest {
+    let request = moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
         url: call.url.clone(),
         headers: call.headers.clone(),
@@ -466,7 +473,8 @@ fn open_http(call: &HttpCall, timeout: Duration) -> Result<OpenResponse, Error> 
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
-    })
+    };
+    moqui_core::outbound::open_with_abort(request, Some(abort))
 }
 
 /// The keys of a body a patch cannot change.
@@ -1265,13 +1273,14 @@ fn exchange(
             .idle
             .unwrap_or_else(|| Duration::from_secs(target.endpoint.idle_timeout.max(1)));
         let limits = pump::Limits::new(idle, options.deadline);
-        // the request goes out on the reader thread, which keeps the endpoint's slot until it ends
+        // the request goes out on the reader thread, which keeps the endpoint's slot until it ends: once the call is
+        // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
             let call = call.clone();
             let target = target.clone();
-            Box::new(move || {
+            Box::new(move |abort| {
                 protocol
-                    .open(&call, &target, limit)
+                    .open(&call, &target, limit, &abort)
                     .map(|opened| (opened.status, opened.headers, opened.reader))
                     .map_err(|error| error.to_string())
             })
@@ -1621,7 +1630,8 @@ pub(crate) type OpenedJson = (u16, Vec<(String, String)>, pump::Stream);
 
 /// Open a POST of `body` to `url` on `target`'s endpoint for a caller that reads the response itself (the gateway, the
 /// embedder): the endpoint's auth and headers with `accept`, its address check and its slot, sent on a reader thread that
-/// keeps the slot until it ends, with the response headers waited for as [`exchange`] waits for them. `None` when
+/// keeps the slot until it ends, with the response headers waited for as [`exchange`] waits for them. Once `cancel` is
+/// set, or the caller drops the stream, the request's connection is closed and the slot given back. `None` when
 /// `cancel` was set first.
 ///
 /// # Errors
@@ -1659,8 +1669,8 @@ pub(crate) fn open_json(
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
-    let opener: pump::Opener = Box::new(move || {
-        open_http(&call, limit)
+    let opener: pump::Opener = Box::new(move |abort| {
+        open_http(&call, limit, &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });

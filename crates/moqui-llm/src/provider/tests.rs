@@ -1071,6 +1071,97 @@ fn a_cancel_while_waiting_for_a_slot_is_canceled() {
     assert_eq!(busy.join().unwrap(), Finish::Stop);
 }
 
+/// Read one HTTP request from `stream`: its head and as much body as its `content-length` says.
+fn read_request(stream: &mut std::net::TcpStream) {
+    use std::io::Read;
+    let mut seen = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    while let Ok(count) = stream.read(&mut chunk) {
+        if count == 0 {
+            return;
+        }
+        seen.extend_from_slice(&chunk[..count]);
+        let text = String::from_utf8_lossy(&seen);
+        if let Some(at) = text.find("\r\n\r\n") {
+            let length: usize = text[..at]
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())?
+                })
+                .unwrap_or(0);
+            if seen.len() >= at + 4 + length {
+                return;
+            }
+        }
+    }
+}
+
+/// A canceled call closes its request's connection, so a model server with one slot (a local llama.cpp) stops working
+/// on it, and gives the endpoint's slot back then, not when the server would have answered: the next call on an endpoint
+/// of one slot goes out at once.
+#[test]
+fn a_canceled_call_frees_its_slot_for_the_next_call() {
+    use std::io::Write;
+    // an installed sender has no streaming and no abort; the fixtures' test installs one under this lock
+    let _turn = moqui_core::user::session::cookie_property_lock();
+    outbound::clear_http_sender();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (closed, closes) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // the first request is worked on until its connection closes
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        read_request(&mut stream);
+        let mut buffer = [0_u8; 1024];
+        while std::io::Read::read(&mut stream, &mut buffer).is_ok_and(|count| count > 0) {}
+        let _ = closed.send(());
+        // the second is answered
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        read_request(&mut stream);
+        let body = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let mut target = target("slot-free", ProtocolId::ChatCompletions, &url);
+    target.endpoint.max_concurrent = Some(1);
+
+    let mut options = fast(CallSource::Test);
+    options.idle = Some(Duration::from_secs(30));
+    options.max_attempts = 1;
+    let cancel = options.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        cancel.cancel();
+    });
+    let started = Instant::now();
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(reply.finish, Finish::Canceled);
+    closes
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the canceled request's connection was closed");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+
+    // the slot is free: a call that may wait for one only briefly goes out and is answered
+    let mut options = fast(CallSource::Test);
+    options.max_attempts = 1;
+    options.deadline = Some(Instant::now() + Duration::from_secs(3));
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(
+        (reply.finish.clone(), reply.text.as_str()),
+        (Finish::Stop, "ok"),
+        "{reply:?}"
+    );
+}
+
 #[test]
 fn a_completion_keeps_its_usage_when_the_callers_transaction_rolls_back() {
     let facade = moqui_core::testing::open();

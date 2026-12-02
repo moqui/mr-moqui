@@ -383,10 +383,24 @@ pub struct OpenResponse {
 ///
 /// Returns an error when the URL is not http or https, no transport is built into this host, or the transport fails
 /// before the response headers.
-pub fn open(mut request: OpenRequest) -> Result<OpenResponse, Error> {
+pub fn open(request: OpenRequest) -> Result<OpenResponse, Error> {
+    open_with_abort(request, None)
+}
+
+/// [`open`], stopped by `abort` when one is given: once it is set the request is dropped and its connection closed,
+/// before the response headers or in the body, and the open or the body's read fails (`RestClient::open_abortable`). An
+/// installed [`HttpSender`] or a spec's HTTP fixture answers whole, and ignores it.
+///
+/// # Errors
+///
+/// As [`open`], and when `abort` was set before the response headers.
+pub fn open_with_abort(
+    mut request: OpenRequest,
+    abort: Option<&moqui_lib::sync::Abort>,
+) -> Result<OpenResponse, Error> {
     let mut call = ClientCall::start(request.method.as_str(), &request.url);
     call.inject(&mut request.headers);
-    match open_inner(request) {
+    match open_inner(request, abort) {
         Ok(mut response) => {
             call.status(response.status);
             response.reader = call.reader(response.reader);
@@ -425,7 +439,7 @@ impl std::io::Read for TracedReader {
     }
 }
 
-fn open_inner(request: OpenRequest) -> Result<OpenResponse, Error> {
+fn open_inner(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) -> Result<OpenResponse, Error> {
     let scheme = request
         .url
         .split_once("://")
@@ -468,7 +482,7 @@ fn open_inner(request: OpenRequest) -> Result<OpenResponse, Error> {
         })?;
         return Ok(whole_response(response));
     }
-    open_default(request)
+    open_default(request, abort)
 }
 
 /// A whole response, from an installed sender or a fixture, as an [`open`] response read from memory.
@@ -487,7 +501,7 @@ fn whole_response(response: Response) -> OpenResponse {
 }
 
 #[cfg(feature = "http")]
-fn open_default(request: OpenRequest) -> Result<OpenResponse, Error> {
+fn open_default(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) -> Result<OpenResponse, Error> {
     /// A client that passes a redirect back instead of following it, never to a link-local or metadata address, as the
     /// shared client.
     fn not_following() -> &'static moqui_lib::http::RestClient {
@@ -522,13 +536,17 @@ fn open_default(request: OpenRequest) -> Result<OpenResponse, Error> {
         (false, false) => not_following(),
         (false, true) => not_following_denying_internal(),
     };
-    let opened = client.open(moqui_lib::http::OpenRequest {
+    let request = moqui_lib::http::OpenRequest {
         method,
         url: request.url,
         headers: request.headers,
         body: request.body,
         timeout: request.timeout,
-    })?;
+    };
+    let opened = match abort {
+        Some(abort) => client.open_abortable(request, abort)?,
+        None => client.open(request)?,
+    };
     Ok(OpenResponse {
         status: opened.status,
         headers: opened.headers,
@@ -538,7 +556,7 @@ fn open_default(request: OpenRequest) -> Result<OpenResponse, Error> {
 }
 
 #[cfg(not(feature = "http"))]
-fn open_default(request: OpenRequest) -> Result<OpenResponse, Error> {
+fn open_default(request: OpenRequest, _abort: Option<&moqui_lib::sync::Abort>) -> Result<OpenResponse, Error> {
     Err(Error::new(format!(
         "HTTP {} {} is not built into this host",
         request.method,
@@ -676,7 +694,7 @@ mod http_tests {
             follow_redirects,
             deny_internal,
         };
-        let refusal = |request| match super::open_default(request) {
+        let refusal = |request| match super::open_default(request, None) {
             Ok(_) => String::from("answered"),
             Err(err) => err.message().to_string(),
         };

@@ -424,3 +424,97 @@ fn a_call_to_a_service_that_stops_answering_fails_at_its_timeout() {
         .expect("a server that answers");
     assert_eq!((response.status(), response.body()), (200, "ok"));
 }
+
+/// A server that takes one request and then answers with `answer` (nothing, or headers and part of a body) and holds the
+/// connection: its URL and a receiver that gets a message once the client closes the connection.
+fn holding(answer: &'static [u8]) -> (String, std::sync::mpsc::Receiver<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/slow", listener.local_addr().unwrap());
+    let (closed, closes) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut buffer = [0_u8; 4096];
+        let _ = std::io::Read::read(&mut stream, &mut buffer);
+        let _ = std::io::Write::write_all(&mut stream, answer);
+        // a read returns once the client closes its end
+        while std::io::Read::read(&mut stream, &mut buffer).is_ok_and(|count| count > 0) {}
+        let _ = closed.send(());
+    });
+    (url, closes)
+}
+
+fn open_request(url: &str) -> OpenRequest {
+    OpenRequest {
+        method: Method::Post,
+        url: url.to_string(),
+        headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+        body: Some(bytes::Bytes::from_static(b"{}")),
+        timeout: Some(Duration::from_secs(30)),
+    }
+}
+
+/// An abortable open stops waiting once its abort is set, before the response headers or in the body, and closes the
+/// connection, so a server that works on a request until it closes (a model server with one slot) stops; one that is not
+/// aborted reads as `open` does.
+#[test]
+fn an_abortable_open_closes_its_connection_once_aborted() {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let abort = Abort::flag(std::sync::Arc::clone(&flag));
+    let set_later = |flag: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    };
+
+    // before the headers
+    let (url, closes) = holding(b"");
+    set_later(std::sync::Arc::clone(&flag));
+    let started = std::time::Instant::now();
+    let err = RestClient::new()
+        .open_abortable(open_request(&url), &abort)
+        .expect_err("aborted");
+    assert!(err.message().contains("was aborted"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    closes
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the server saw the connection close");
+
+    // in the body
+    flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (url, closes) = holding(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nx");
+    let mut opened = RestClient::new().open_abortable(open_request(&url), &abort).unwrap();
+    assert_eq!((opened.status, opened.length), (200, Some(10)));
+    let mut buffer = [0_u8; 16];
+    assert_eq!(std::io::Read::read(&mut opened.reader, &mut buffer).unwrap(), 1);
+    set_later(std::sync::Arc::clone(&flag));
+    let started = std::time::Instant::now();
+    let err = std::io::Read::read(&mut opened.reader, &mut buffer).expect_err("aborted");
+    assert!(err.to_string().contains("aborted"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    closes
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the server saw the connection close");
+
+    // not aborted
+    flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    let port = serve(vec![
+        "HTTP/1.1 201 Created\r\ncontent-length: 5\r\nconnection: close\r\nx-one: 1\r\n\r\nhello".to_string(),
+    ]);
+    let opened = RestClient::new()
+        .open_abortable(open_request(&format!("http://127.0.0.1:{port}/")), &abort)
+        .unwrap();
+    assert_eq!(opened.status, 201);
+    assert!(opened
+        .headers
+        .iter()
+        .any(|(name, value)| name == "x-one" && value == "1"));
+    let mut body = String::new();
+    std::io::Read::read_to_string(&mut { opened.reader }, &mut body).unwrap();
+    assert_eq!(body, "hello");
+    // an abort already set sends nothing
+    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(RestClient::new()
+        .open_abortable(open_request("http://127.0.0.1:9/"), &abort)
+        .is_err_and(|err| err.message().contains("was aborted")));
+}
