@@ -63,6 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requireSkill" type="text-medium"/>
         <field name="canvasDialects" type="text-medium"/>
         <field name="constitutionDomains" type="text-medium"/>
+        <!-- the agents this one may call as workers, agentIds comma separated (the tools agent__<id>; plans/LLM-A2A-Assist2.md AS30) -->
+        <field name="allowedWorkers" type="text-medium"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
         <field name="a2aSkillsJson" type="text-long"/>
@@ -177,6 +179,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="screenStateJson" type="text-very-long"/>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
+        <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
+        <field name="parentRunId" type="id"/>
         <field name="clientId" type="id"/>
         <field name="contextVersion" type="number-integer"/>
         <field name="memoryCreate" type="text-indicator"><description>The temporary memory gate of this conversation: Y

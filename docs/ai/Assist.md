@@ -1503,6 +1503,28 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   checked as the drawer's are and shown to nobody else (`valuesJson` of `decide#ChatCard`), except a form with a record
   field, which is answered in Assist.
 
+### Workers
+
+A manager agent may hand a task to the agents its `allowedWorkers` names (System › LLM › Agents, Workers; plans/LLM-A2A-
+Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools/worker.rs`) the model finds with
+`find_tools` and calls through `run_tool` with a `message`, everything the worker needs, since it sees nothing else.
+
+- **The run.** The call starts the worker's run (`run::workers`): the requesting user's, on the manager's surface, in a
+  conversation of its own whose `parentRunId` names the manager run (the history leaves it out), narrowed as the manager
+  is and bounded by the worker's role group as any of its runs is. The manager pauses (`InputRequired`, pause kind
+  `AgpsWorker`, `pauseRef` the worker's run) and takes no message meanwhile; when the worker's run ends, its last answer,
+  wrapped as `<untrusted from="agent:<id>">`, is the tool's result (an end without an answer is an error the model
+  reads), and the manager goes on.
+- **The budget.** The worker's caps are what the manager has left of its tokens, cost and seconds, within the worker's
+  own agent's; when it ends, its tokens and cost are added to the manager run's totals, which the manager's next step
+  reads its budget from. Two workers at once may each go one step past what was left.
+- **Its questions and approvals.** They are the user's to decide in the manager's conversation: `GET conversation`
+  gives the cards of the conversation's runs and of their workers' runs, and the manager's stream carries
+  `worker.waiting` (`{runId, workerRunId, pauseKind}`) when a worker pauses, so the drawer reads them again.
+- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers. Canceling or ending the
+  manager cancels its workers still at work. An agent is not its own worker, and a name that is not an agent is
+  refused when the agent is saved.
+
 ### Triggers
 
 - **`AgentTrigger`** (System › LLM › Triggers; `org.moqui.agent.AgentTriggerServices.store#AgentTrigger`): an agent, a

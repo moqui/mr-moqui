@@ -59,6 +59,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "requireSkill",
     "canvasDialects",
     "constitutionDomains",
+    "allowedWorkers",
     "exposeA2a",
     "exposeMcp",
     "a2aSkillsJson",
@@ -214,6 +215,13 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
                 return Err(format!(
                     "{bad} is not a domain: lower-case letters, digits and -, starting with a letter"
                 ));
+            }
+            names.join(",")
+        }
+        "allowedWorkers" => {
+            let names = list_of(text);
+            if let Some(bad) = names.iter().find(|name| !is_agent_id(name)) {
+                return Err(format!("{bad} is not an agent id"));
             }
             names.join(",")
         }
@@ -389,6 +397,19 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         }
         if let Some(reason) = moqui_core::user::held_beyond(&user)? {
             problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
+        }
+    }
+    for worker in text_of(&row, "allowedWorkers").as_deref().map(list_of).unwrap_or_default() {
+        if worker == agent_id {
+            problems.push("allowedWorkers: an agent is not its own worker".to_string());
+        } else if facade
+            .find("moqui.agent.AgentDefinition")?
+            .eq("agentId", Value::string(worker))
+            .disable_authz()
+            .count()?
+            == 0
+        {
+            problems.push(format!("allowedWorkers: there is no agent {worker}"));
         }
     }
     let vue_sfc = text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc"));

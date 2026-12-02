@@ -49,6 +49,7 @@ pub mod skill;
 pub mod spill;
 pub mod suggest;
 pub mod ui;
+pub mod worker;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -344,16 +345,19 @@ pub enum PauseKind {
     RemoteTask,
     Auth,
     Budget,
+    /// A worker agent's child run the run waits on (plans/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
+    Worker,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 6] = [
+    pub const ALL: [PauseKind; 7] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
         PauseKind::RemoteTask,
         PauseKind::Auth,
         PauseKind::Budget,
+        PauseKind::Worker,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -364,6 +368,7 @@ impl PauseKind {
             PauseKind::RemoteTask => "AgpsRemoteTask",
             PauseKind::Auth => "AgpsAuth",
             PauseKind::Budget => "AgpsBudget",
+            PauseKind::Worker => "AgpsWorker",
         }
     }
 

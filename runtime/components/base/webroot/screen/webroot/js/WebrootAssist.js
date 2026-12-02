@@ -71,7 +71,7 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "Assist filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let Assist save it", returnEdited: "Assist saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "Assist saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "Assist opened", filled: "Assist filled", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
@@ -642,6 +642,10 @@
             const run = assist.runOf(state, id);
             const type = event.type;
             switch (type) {
+                // a worker of this run asks the user something (plans/LLM-A2A-Assist2.md AS30): its card is read with the conversation
+                case "worker.waiting":
+                    effects.push({ kind: "refresh" });
+                    break;
                 case "run.state": {
                     run.state = p.state || run.state;
                     run.statusId = p.statusId || run.statusId;
@@ -898,6 +902,7 @@
             if (assist.isPaused(run.state)) {
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
+                if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
                 return labels.waitingAnswer;
             }
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);

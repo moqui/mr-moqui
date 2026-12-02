@@ -199,6 +199,17 @@ The Agent Code services (`org.moqui.code.*`, `crates/moqui-code`) check `AgentCo
 
 `org.moqui.agent.ConversationServices` (`start#Run`, `cancel#Run`, `submit#Input`, `get#Events`) check `AgentUse` and that the caller owns the conversation, then run the service the conversation's row names in `startServiceName`, `cancelServiceName`, `inputServiceName` or `eventsServiceName` (`call#Operation`, not allowed remotely), as the caller. That is a service name taken from data: today only an admin can write those fields (no service, screen or Agent Code command sets them, and no artifact group grants `moqui.agent.AgentConversation`). A new path that writes them must check the name against a list of implementations, or an owner could run any service the caller may run, with parameters of their choosing.
 
+### Worker agents
+
+A manager agent's run may start a worker's run with `agent__<id>`, for an agent its `allowedWorkers` names (an admin's
+field of the agent, checked when saved). The worker runs as the same requesting user, narrowed as the manager's run is
+(its `narrowUserId`, `narrowScope` and `runAsUserId` copied) and bounded by its own role group, so it reaches nothing
+the user and its own agent could not. Its writes need approvals as any run's do, decided by the user in the manager's
+conversation through the same decider. Its caps are what the manager has left, and its spend is charged to the
+manager. A worker cannot start workers, and the manager's end cancels its workers. The worker reads only the manager's
+message; its answer comes back to the manager as untrusted text (`crates/moqui-llm/src/tools/worker.rs`,
+`run/workers.rs`; plans/LLM-A2A-Assist2.md AS30).
+
 ## Agent permissions
 
 `AgentTypeData.xml` defines `AgentUse`, `AgentAdmin`, `AgentAudit`, `LlmGatewayUse`, `A2aServerUse`, `McpServerUse`, `AgentSkillAuthor`, and the sealed `ADMIN_CONSTITUTION_GLOBAL`. The `ADMIN` grant rows in that file are `AgentUse`, `AgentAdmin`, `AgentSkillAuthor`, and `ADMIN_CONSTITUTION_GLOBAL`. The same file grants the artifact group `ConstitutionServices` to `ALL_USERS` (`AUTHZT_ALWAYS`; see [Constitution services](#constitution-services)). `A2aServerUse`, `McpServerUse`, and `LlmGatewayUse` are not among those rows. `AgentAudit` is not among them either. `AgentEvalData.xml` defines `MONITOR_EVAL` and `MONITOR_EVAL_RUN` and grants both to `ADMIN`. `SecurityTypeData.xml` grants `SQL_RUNNER_WEB`, `SSH_SHELL`, `TERMINAL_HOST`, `LOAD_RUNNER`, and `ADMIN_LOGIN_AS` to `ADMIN_ADV`, and `ADMIN_PASSWORD` to `ADMIN`. `GROOVY_SHELL_WEB` is seeded on no group. No screen uses it; it is the "may run scripts" grant that an ETL mapping's `expression` fields need ([Database](../tools/Database.md#etl)).

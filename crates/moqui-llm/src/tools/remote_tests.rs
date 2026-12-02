@@ -36,6 +36,7 @@ use crate::approval::{self, ApprovalStatus, Channel, Decider, Decision, TargetKi
 use crate::provider::fake::{self, Step};
 use crate::remote::{self, Address};
 use crate::run::{self, RunState, StartRequest};
+use crate::text_of;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::fence;
 
@@ -1637,4 +1638,195 @@ fn a_tool_list_is_kept_at_least_ten_seconds_and_capped_across_its_pages() {
         "the cap is of all the pages together: {big}"
     );
     assert!(server.seen().iter().filter(|seen| seen.path == "/big").count() <= 4);
+}
+
+/// A bed with a worker agent `helper` that `assist` may call (plans/LLM-A2A-Assist2.md AS30).
+fn worker_bed(name: &str, helper_workers: &str) -> Bed {
+    let mut helper = vec![
+        ("agentId", "helper".to_string()),
+        ("agentName", "Helper".to_string()),
+        ("featureId", "assist".to_string()),
+    ];
+    if !helper_workers.is_empty() {
+        helper.push(("allowedWorkers", helper_workers.to_string()));
+    }
+    let bed = bed(name, &[("moqui.agent.AgentDefinition", helper)]);
+    set_field(&bed, "moqui.agent.AgentDefinition", ("agentId", "assist"), "allowedWorkers", "helper");
+    bed
+}
+
+/// The worker run a manager run started.
+fn worker_of(bed: &Bed, manager: &str) -> run::RunRow {
+    let row = bed
+        .facade
+        .find(run::RUN)
+        .unwrap()
+        .eq("parentRunId", Value::string(manager))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .expect("a worker run");
+    run::RunRow::of(&row)
+}
+
+#[test]
+fn a_worker_answers_its_manager_in_a_conversation_of_its_own_and_its_spend_is_the_managers() {
+    let bed = worker_bed("worker-answer", "");
+    let _entered = bed.ctx.enter();
+    let manager = start(
+        &bed,
+        vec![
+            tool_step(
+                "w1",
+                "run_tool",
+                json!({"name": "agent__helper", "parameters": {"message": "Count the open orders"}}),
+            ),
+            fake::Reply::text("There are 3 open orders."),
+            fake::Reply::text("Done."),
+        ],
+    );
+    // the manager waits on its worker (InputRequired, Worker), then goes on
+    let deadline = std::time::Instant::now() + WAIT;
+    while run::load_run(&bed.facade, &manager).unwrap().unwrap().state != RunState::Completed
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(run::load_run(&bed.facade, &manager).unwrap().unwrap().state, RunState::Completed);
+    let worker = worker_of(&bed, &manager);
+    assert_eq!((worker.agent_id.as_str(), worker.state), ("helper", RunState::Completed));
+    assert_eq!(worker.user_id, USER, "the requesting user's run");
+    let conversation = bed
+        .facade
+        .find(run::CONVERSATION)
+        .unwrap()
+        .eq("conversationId", Value::string(&worker.conversation_id))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(text_of(&conversation, "parentRunId").as_deref(), Some(manager.as_str()));
+    let manager_row = run::load_run(&bed.facade, &manager).unwrap().unwrap();
+    assert_ne!(manager_row.conversation_id, worker.conversation_id);
+    let text = results(&bed).pop().unwrap();
+    assert!(
+        text.contains("<untrusted from=\"agent:helper\">There are 3 open orders."),
+        "{text}"
+    );
+    // the worker's spend is in the manager's totals
+    let worker_tokens = worker.input_tokens + worker.output_tokens;
+    assert!(worker_tokens > 0, "the fake model reports its usage");
+    let own: u64 = events(&bed, &manager, "usage")
+        .iter()
+        .map(|usage| usage["input"].as_u64().unwrap_or(0) + usage["output"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(
+        manager_row.input_tokens + manager_row.output_tokens,
+        own + worker_tokens,
+        "the manager's totals are its own calls' and the worker's"
+    );
+    // the worker saw only the manager's message, not the manager's conversation
+    let sent = fake::requests(&bed.endpoint);
+    let worker_request = sent[1].to_string();
+    assert!(worker_request.contains("Count the open orders") && !worker_request.contains("Do it"), "{worker_request}");
+}
+
+#[test]
+fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_managers_stream() {
+    let bed = worker_bed("worker-depth", "assist");
+    let _entered = bed.ctx.enter();
+    let manager = start(
+        &bed,
+        vec![
+            tool_step(
+                "w1",
+                "run_tool",
+                json!({"name": "agent__helper", "parameters": {"message": "Ask the user, then answer"}}),
+            ),
+            tool_step(
+                "w2",
+                "run_tool",
+                json!({"name": "agent__assist", "parameters": {"message": "go deeper"}}),
+            ),
+            tool_step("w3", "ask", json!({"question": "Which color?", "options": ["Red", "Blue"]})),
+            fake::Reply::text("Blue."),
+            fake::Reply::text("The worker said blue."),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &manager, WAIT).unwrap(), RunState::InputRequired);
+    let deadline = std::time::Instant::now() + WAIT;
+    let worker = loop {
+        let worker = worker_of(&bed, &manager);
+        if worker.state.is_paused() || std::time::Instant::now() > deadline {
+            break worker;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(worker.pause_kind, Some(PauseKind::Question), "{worker:?}");
+    let deeper = bed
+        .facade
+        .find("moqui.agent.AgentToolCall")
+        .unwrap()
+        .eq("runId", Value::string(&worker.run_id))
+        .eq("toolName", Value::string("run_tool"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(
+        text_of(&deeper, "resultSummary").unwrap_or_default().contains("calls no workers"),
+        "{deeper:?}"
+    );
+    assert!(bed
+        .facade
+        .find(run::RUN)
+        .unwrap()
+        .eq("parentRunId", Value::string(&worker.run_id))
+        .disable_authz()
+        .list()
+        .unwrap()
+        .values()
+        .is_empty());
+    let deadline = std::time::Instant::now() + WAIT;
+    while events(&bed, &manager, "worker.waiting").is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(events(&bed, &manager, "worker.waiting")[0]["workerRunId"], worker.run_id.as_str());
+    run::submit_input(&bed.factory, &worker.run_id, USER, "answer", "Blue", None).unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &worker.run_id, WAIT).unwrap(), RunState::Completed);
+    let deadline = std::time::Instant::now() + WAIT;
+    while run::load_run(&bed.facade, &manager).unwrap().unwrap().state != RunState::Completed
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(run::load_run(&bed.facade, &manager).unwrap().unwrap().state, RunState::Completed);
+}
+
+#[test]
+fn a_manager_canceled_cancels_its_worker() {
+    let bed = worker_bed("worker-cancel", "");
+    let _entered = bed.ctx.enter();
+    let manager = start(
+        &bed,
+        vec![
+            tool_step(
+                "w1",
+                "run_tool",
+                json!({"name": "agent__helper", "parameters": {"message": "Ask the user"}}),
+            ),
+            tool_step("w2", "ask", json!({"question": "Which color?", "options": ["Red", "Blue"]})),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &manager, WAIT).unwrap(), RunState::InputRequired);
+    let deadline = std::time::Instant::now() + WAIT;
+    while !worker_of(&bed, &manager).state.is_paused() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    run::cancel_run(&bed.factory, &manager, None).unwrap();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !worker_of(&bed, &manager).state.is_terminal() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(worker_of(&bed, &manager).state, RunState::Canceled);
 }
