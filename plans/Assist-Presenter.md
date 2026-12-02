@@ -1,6 +1,6 @@
 # Assist presenter
 
-Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; nothing else built. Decisions D1 to D21 are the user's of
+Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 built (Dec 2), the rest not. Decisions D1 to D21 are the user's of
 2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 is decided by AP0. The facts of §1 were read from the
 code on Dec 2; the items marked "to check" are checked in AP0 before anything depends on them.
 

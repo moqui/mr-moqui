@@ -29,8 +29,8 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
 **Phase 13: LLM, A2A and Assist**
-- [Assist-Presenter.md](Assist-Presenter.md): Assist as a presenter in a call (plan, Nov 30, 2026, checked against the code Dec 2, nothing
-  built): a server browser worker the node dials runs one Chromium per call, signed in as a presenter agent's user
+- [Assist-Presenter.md](Assist-Presenter.md): Assist as a presenter in a call (plan, Nov 30, 2026, checked against the code Dec 2; AP0 run
+  and AP1 built Dec 2): a server browser worker the node dials runs one Chromium per call, signed in as a presenter agent's user
   (read-only by that user's view-only groups and the read fence; writes go through the screen tool as the requester),
   shown on a `browser` stage by a call tab that captures it;
   directed from the call's room by hosts and the people they name; the size presets; internal apps only unless a host
