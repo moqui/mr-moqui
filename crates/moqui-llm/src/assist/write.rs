@@ -905,9 +905,17 @@ pub(super) fn feedback(caller: &Caller, params: &Params) -> Answer {
             }
             message.set("metadataJson", Value::string(metadata.to_string()));
             message.update(facade)?;
-            Ok(Some(feedback))
+            Ok(Some((feedback, text_of(&message, "runId"))))
         })
     })?;
-    let feedback = kept.ok_or_else(|| DrawerError::not_found("assistant message", &message_id))?;
+    let (feedback, run_id) = kept.ok_or_else(|| DrawerError::not_found("assistant message", &message_id))?;
+    // the thumbs are the user's score of the run too (AS29), as a 👍 or 👎 reaction in a room is
+    if let Some(run_id) = run_id {
+        if let Err(error) = quietly(|| {
+            crate::feedback::record(facade, &run_id, &caller.user_id, rating.as_deref(), None, note.as_deref())
+        }) {
+            tracing::warn!("the feedback on message {message_id} was not kept as a score: {error}");
+        }
+    }
     Ok(json!({"messageId": message_id, "feedback": feedback}))
 }

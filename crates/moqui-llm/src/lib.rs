@@ -45,6 +45,7 @@ pub mod prompt;
 pub mod provider;
 pub mod registry;
 pub mod remote;
+pub mod feedback;
 pub mod retention;
 pub mod run;
 pub mod screen;

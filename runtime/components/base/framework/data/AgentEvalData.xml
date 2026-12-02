@@ -44,6 +44,8 @@
             rubric="Score 1 when the output answers the input correctly and completely, agreeing with the expected answer when one is given. Score 0.5 when it is partly right or misses something important. Score 0 when it is wrong, invents facts or does not answer."/>
     <moqui.agent.AgentScorer scorerId="HUMAN_REVIEW" scorerName="Human review" scorerTypeEnumId="AgstHuman" passThreshold="0.5"
             description="A person scores the output"/>
+    <moqui.agent.AgentScorer scorerId="USER_FEEDBACK" scorerName="User feedback" scorerTypeEnumId="AgstHuman" passThreshold="0.5"
+            description="A person's thumbs on an agent's answer: a 👍 or 👎 reaction in a chat room, or the drawer's Helpful and Not helpful (1 or 0)"/>
 
     <moqui.service.job.ServiceJob jobName="advance_AgentExperiments_frequent" description="Read and score the results of running agent experiments"
             serviceName="org.moqui.agent.AgentEvalServices.advance#Experiments" cronExpression="0 * * * * ?" paused="N" errorHistoryOnly="Y"/>

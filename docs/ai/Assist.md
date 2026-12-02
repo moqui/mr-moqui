@@ -457,7 +457,9 @@ run does not wait for an answer.
 ### `POST feedback`
 
 `messageId` (an assistant message of the user's), `rating` (`up`, `down`, or empty to clear), `note` (at most 2000
-characters). Kept in the message's metadata and shown back as the item's `feedback`. `{"messageId", "feedback"}`.
+characters). Kept in the message's metadata and shown back as the item's `feedback`, and the user's score of the
+message's run: one `AgentScore` per user and run of the scorer `USER_FEEDBACK` (up 1, down 0, the note its reason;
+empty removes it), as a reaction in a room gives (below). `{"messageId", "feedback"}`.
 
 ### `GET tasks`
 
@@ -1464,6 +1466,11 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   before the agent joined or before the conversation began, one the conversation answered already, and one older than
   five minutes that is not its sender's newest are left, so handing the entry point an old message starts no run. Only
   an agent's chat user may be given the `agent` role (`add#Member`, `set#MemberRole`).
+- **Reactions as feedback** (plans/LLM-A2A-Assist2.md AS29). A 👍 or 👎 (any skin tone) a member adds to an agent's
+  reply (its content's `assist.runId`) is that member's score of the run: `react#Message` calls
+  `AgentEvalServices.record#UserFeedback`, which keeps one `AgentScore` per user and run of the scorer `USER_FEEDBACK`
+  (1 or 0, source `AgssReview`; a new thumb replaces the member's own), and taking it back removes it. Other keys, an
+  external actor's reaction and an encrypted room's give none. The Evals screens show them beside the other scorers.
   The sender needs `AgentUse` (else a one-line reply says so).
 - **The run.** As the sender, on the chat surface (`question.inline`, `approval.link`), in the conversation of
   `(room, thread root, sender)` (`AgentConversation.chatRoomId`, `threadRootEventSeq`); the reply's thread is the
