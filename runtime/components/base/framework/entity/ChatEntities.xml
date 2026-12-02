@@ -1330,7 +1330,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
     <!-- ========== end mesh admin ========== -->
-=======
     <!-- ========== Outbound policy and airtime (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
         docs/interfaces/Chat-Mesh.md#airtime) ==========
         A mapping's policy is generic, kept for any bridge; only the mesh adapter acts on it now. A radio's airtime
