@@ -1,7 +1,7 @@
 # LLM, A2A and Assist 2
 
 Status 2026-12-01: the first batch, AS1 to AS12, is built; of the second, AS13 to AS21, AS13 and AS16 to AS18 are
-built and the rest open ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
+built, AS21 closed (kept as a marker), and the rest open ([§2](#2-phases)); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
 [LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
@@ -51,7 +51,7 @@ its own. Items an AS phase takes are marked with it.
 | The context length a model server reports (llama.cpp, LM Studio) read by `probe#Model`; today only the configured window is used (AS6) | built | | `services.rs` `probe_model`, `registry.rs`, `System/Llm/Models` |
 | An AgentDefinition editor: nothing creates or updates an agent outside seed data, so `canvasDialects` and `constitutionDomains` are set only there (AS4) | built | | `System/Llm/Agents`, `AgentAdminServices` |
 | Retention of old runs and conversations: no `clean#AgentData`; only call content (`clean#LlmCallContent`) and push rows (the push thread) are cleaned, so `AgentRun`, `AgentRunEvent`, `AgentConversation` and `AgentRemoteTask` grow without bound (AS13, built) | not built | medium | `AgentAdminServices.xml`, `services.rs`, a scheduled job |
-| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21) | open | small | `moqui-core` service definition |
+| `allow-remote` on services is parsed nowhere; no remote path calls services by name, so it is documentation only (provider calls keep the sim-allow exception on the outbound client) (AS21: kept as a marker) | open | small | `moqui-core` service definition |
 
 ### Learning and chat agents
 
@@ -139,7 +139,7 @@ The first batch, chosen Nov 28, 2026. Each phase is its own commit in each repos
 | AS18 | Decisions from the terminal pane over `--server`, with a sign-in ticket | mr-moqui | built Dec 1 |
 | AS19 | The Mantle and Marble skills | mr-mantle, mr-marble | open |
 | AS20 | BOSS's drawer design brought up to date | mr-boss | open |
-| AS21 | `allow-remote="false"` refused on REST and agent tool exposures | mr-moqui, the components | open: the user's decision (below) |
+| AS21 | `allow-remote`: kept as a compatibility marker that nothing reads | mr-moqui | closed Dec 1 |
 
 The second batch, AS13 to AS21, was chosen Dec 1, 2026: §5's first-release list and `allow-remote`. AS13, AS14,
 AS15, AS19, AS20 and AS21 touch separate files; AS16, AS17 and AS18 share the drawer, its guide and `approval/mod.rs`,
@@ -240,8 +240,9 @@ Without it, or with another user's or key's, a key login stays a program's.
 exposure. Checked first (Dec 1): 4175 services say `false`, as Java's habit marks a service not for its JSON-RPC and
 XML-RPC dispatchers (Java's REST never read it); 15 REST resources (mr-mantle's prices, `moqui.rest.xml`'s
 `send#Email`, `create#UserAccount`, `update#Password` and the dev tools' artifacts) and 21 of BOSS's seeded agent tool
-exposures (`get#MyBalances`, `find#Opportunities`, Insights' queries) name one, so enforcing it would break them. Waits
-on the user's decision.
+exposures (`get#MyBalances`, `find#Opportunities`, Insights' queries) name one, so enforcing it would break them. The user
+decided (Dec 1) to keep it as a marker: nothing reads it, as `Attack-Surface-Web.md` and the XSD say, and each remote
+path (a REST file, an agent tool exposure, a transition) is its own control.
 
 As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
 give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the

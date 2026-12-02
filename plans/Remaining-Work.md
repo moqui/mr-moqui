@@ -18,7 +18,7 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 |---|---|---|
 | Drawer | The drawer's labels in the language packs; the smaller drawer extras (record chips, "Let Assist save it" and decisions from the terminal pane over `--server` built Dec 1, AS16 to AS18) | [Assist2 §1](LLM-A2A-Assist2.md#drawer) |
 | Canvas | The Wide, Page and phone modes; the worker renderer that `vue-sfc` needs before it is on for untrusted content; the frame in Chromium 156 | [Assist2 §1](LLM-A2A-Assist2.md#canvas) |
-| Agents and tools | `allow-remote` (AS21, the user's decision); retention of runs and conversations built Dec 1 (AS13) | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
+| Agents and tools | Nothing left of the first release: retention built Dec 1 (AS13); `allow-remote` kept as a marker that nothing reads (AS21) | [Assist2 §1](LLM-A2A-Assist2.md#window-tools-and-models) |
 | Learning and chat | Lessons from fail-then-succeed and repeated Adjust; reactions as feedback; manager and worker agents | [Assist2 §1](LLM-A2A-Assist2.md#learning-and-chat-agents) |
 | Protocols | A2A: OIDC JWT, tenants. MCP: OAuth, subscriptions, resources and prompts, SSE, legacy clients, approvals without URL elicitation. Remote clients: push-resumed tasks, per-user OAuth, form elicitations. Gateway: interrupting a blocked upstream call, protocol translation, cluster-wide limits | [Assist2 §1](LLM-A2A-Assist2.md#a2a-server) |
 | Constitution | The live-model evaluation (Testing-Needed) | [Assist2 §3](LLM-A2A-Assist2.md#3-the-constitution) |
