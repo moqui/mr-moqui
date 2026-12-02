@@ -800,6 +800,15 @@ pub fn iq(id: &str, from: &str, to: &str, jingle: &Jingle) -> Element {
         .build()
 }
 
+/// Whether `stanza` is a call's: a Jingle iq, or a JMI (XEP-0353) message.
+pub fn is_jingle(stanza: &Element) -> bool {
+    match stanza.name() {
+        "iq" => stanza.has_child("jingle", NS),
+        "message" => stanza.children().any(|child| child.ns() == JMI),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[path = "jingle_tests.rs"]
 mod tests;

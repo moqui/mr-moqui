@@ -593,7 +593,9 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   across a restart. Files go out through the account's HTTP upload service (XEP-0363), as this server's own file
   addresses need not be public. A send on another node waits until the holder's session takes it. At `trace` on
   `moqui_channels::jmp_client` every stanza in and out is logged, a form's private fields left out: a capture for
-  checking against JMP, kept in the local log. No server federation is needed for this adapter.
+  checking against JMP, kept in the local log. Its calls are Jingle calls on the same session, to and from the SIP
+  engine of the node holding it ([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)). No server
+  federation is needed for this adapter.
 - **No group texts yet**: how JMP sends one (XEP-0033 addresses) is J0's to check, so the bridge's `groupMax` is 0 and a
   group text that comes in goes to its sender's pair room ([Group texts](#group-texts)).
 - **Tests**: `crates/moqui-channels/src/jmp_tests.rs`, against a recording federation link and hand-written stanzas

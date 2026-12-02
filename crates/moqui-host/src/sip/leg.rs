@@ -205,7 +205,14 @@ impl LegMedia {
             Some(settled) => Some(PhoneMedia::new(&settled)?),
             None => None,
         };
-        LegMedia::spawn(leg, socket, Transport::Rtp(media.map(Box::new)), source, consumer, notes)
+        LegMedia::spawn(
+            leg,
+            socket,
+            Transport::Rtp(media.map(Box::new)),
+            source,
+            consumer,
+            notes,
+        )
     }
 
     /// Starts a Jingle leg (J5): as [`LegMedia::start`], its media the str0m session `media` on `socket`.
@@ -376,6 +383,17 @@ impl Worker {
                 Transport::Rtp(None) => {}
                 Transport::Jingle(session) => session.receive(from, packet, Instant::now()),
             });
+            // a Jingle session's digits (RFC 4733), at most the rate RTP's are
+            if let Transport::Jingle(session) = &mut self.media {
+                while let Some(digit) = session.take_digit() {
+                    if self.digits.take(Instant::now()) {
+                        let _ = self.notes.send(LegNote::Digit {
+                            leg: self.leg.clone(),
+                            digit,
+                        });
+                    }
+                }
+            }
             // a Jingle session's timers and what it sends (ICE, DTLS, RTCP), each tick
             if let Transport::Jingle(session) = &mut self.media {
                 let socket = &self.socket;
@@ -499,8 +517,7 @@ impl Worker {
                     media.send_digits(&digits);
                 }
                 Transport::Rtp(None) => {}
-                // telephone events on a Jingle session are JMP-Chat2 JC3's to check
-                Transport::Jingle(_) => tracing::debug!("Jingle leg {}: digits are not sent yet", self.leg),
+                Transport::Jingle(session) => session.send_digits(&digits),
             },
             LegCommand::JingleAnswer(answer) => {
                 if let Transport::Jingle(session) = &mut self.media {

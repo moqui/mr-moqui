@@ -492,7 +492,7 @@ pub static CATALOG: &[Unit] = &[
     single("database-backup", Class::Live),
     // the SIP engine's settings, each taken by its user agent at its start, so the listener registry starts the engine
     // again for a change of any (plans/archive/Runtime-Config.md RC8); a local node's caps on its edge node's blocks and alerts
-    // are read by the voice services at each report
+    // are read by the voice services at each report; the STUN server is read at each Jingle call's start
     single("sip-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -505,6 +505,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("stun-server", Class::Live),
         ])
         .children(&[
             single("limits", LISTENER).attrs(&[

@@ -1,6 +1,6 @@
 # JMP Chat 2
 
-Status 2026-12-02: JC0 and JC1 built; JC2 next, then the live run (JC3). The JMP work after [JMP-Chat](archive/JMP-Chat.md) (J1 to J7 built, archived 2026-12-02): the
+Status 2026-12-02: JC0 to JC2 built; next the live run (JC3), on the user's account. The JMP work after [JMP-Chat](archive/JMP-Chat.md) (J1 to J7 built, archived 2026-12-02): the
 J6 path made ready for a live account, Jingle calls over that account's session, and the live run (JMP-Chat's J0) on a
 real JMP number whose JID is on a hosted XMPP server. Federation's live run waits for a public Moqui server (JC5).
 
@@ -25,7 +25,7 @@ real JMP number whose JID is on a hosted XMPP server. Federation's live run wait
 |---|---|
 | JC0 | Archive JMP-Chat and open this plan; its federation leftovers to Future-Plans, its live checks to Testing-Needed. |
 | JC1 | The J6 path ready for a live account (§3). Built Dec 2, with the gaps it found: `jmp::deliver_from` sent a client bridge's texts over federation, and `send#Message` dropped a local user's source bridge, so the owner's own text would have gone back to JMP (`ownerEcho`). |
-| JC2 | Jingle over the J6 session (§4). |
+| JC2 | Jingle over the J6 session (§4). Built Dec 2: str0m sends a telephone event whole (`end` set), its updates and final reports its own. |
 | JC3 | The live run on the laptop (§5). |
 | JC4 | What the live run settles (§6). |
 | JC5 | Later, moved to Testing-Needed and Future-Plans (§7). |
@@ -79,9 +79,9 @@ real JMP number whose JID is on a hosted XMPP server. Federation's live run wait
 ## 5. JC3: the live run (J0 for J6)
 
 Setup, all local:
-1. `runtime/.env`: `moqui_conf__sip_server__enabled=true`, `moqui_conf__media_server__enabled=true`,
-   `moqui_conf__sip_server__stun_server=` a public STUN server, and `trace` logging for `moqui_channels::jmp_client`.
-   Nothing secret.
+1. `runtime/.env`: `moqui_conf__sip_server__enabled=true`, `moqui_conf__media_server__enabled=true` and
+   `moqui_conf__sip_server__stun_server=` a public STUN server. Nothing secret. With the server up, Monitor › Settings: a
+   log rule for the target `moqui_channels::jmp_client` at `trace` (for up to a day), whose lines go to `runtime/log`.
 2. As admin, System › Voice › Numbers: the JMP number, routed to its person, Calls by "Its JMP bridge" (after step 3).
 3. As that person, Settings › Chat › JMP › "My JID is on another server": the JID and password; wait for "Connected".
 

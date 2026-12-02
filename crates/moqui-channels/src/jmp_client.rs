@@ -35,6 +35,10 @@
 //!   (XEP-0363), as this server's own file addresses need not be public.
 //! - **Requests** ([`request`]): an iq sent on a connected session and its answer waited for (JMP's account commands,
 //!   `jmp_commands`, and the upload's).
+//! - **Calls** (JMP-Chat2 JC2): while signed in, the session is the bridge's `moqui_core::comms::BridgeLink`; the
+//!   gateway's Jingle iqs and JMI messages (direct, or in a `received` carbon, as a proposal to the bare JID comes to a
+//!   resource of negative priority) go to this process's SIP engine (`moqui_core::comms::jingle_to_engine`), which
+//!   answers on the link. A call from anyone but the gateway is the person's other apps'.
 //! - **Trace**: at `trace` on this module every stanza in and out is logged, a form's private fields (passwords) left
 //!   out; the sign-in's SASL is not logged. A capture stays in the local log.
 
@@ -76,11 +80,12 @@ const CATCH_UP_PAGES: u32 = 5;
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 const UPLOAD_PUT: Duration = Duration::from_secs(120);
 
-/// A connected session as other threads reach it: its outbox, its iqs waiting for answers, and the account's upload
-/// service once found.
+/// A connected session as other threads reach it: its outbox, its iqs waiting for answers, the JID it is bound to, and
+/// the account's upload service once found.
 pub(crate) struct Link {
     outbox: mpsc::UnboundedSender<Element>,
     pending: Mutex<HashMap<String, std::sync::mpsc::Sender<Element>>>,
+    bound: String,
     upload: Mutex<Option<(String, u64)>>,
 }
 
@@ -90,6 +95,22 @@ static LINKS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Link>>>> = std::sync
 /// The connected session of bridge `bridge_id` on this node.
 pub(crate) fn link(bridge_id: &str) -> Option<Arc<Link>> {
     lock(&LINKS).get(bridge_id).cloned()
+}
+
+impl moqui_core::comms::BridgeLink for Link {
+    fn bound(&self) -> String {
+        self.bound.clone()
+    }
+
+    fn send(&self, stanza_xml: &str) -> Result<(), String> {
+        let stanza = stanza_xml
+            .parse::<Element>()
+            .map_err(|_| "a stanza that is not well formed".to_string())?;
+        trace("out", &stanza);
+        self.outbox
+            .send(stanza)
+            .map_err(|_| "the account's session stopped".to_string())
+    }
 }
 
 impl Link {
@@ -586,9 +607,14 @@ async fn run_once(
     let link = Arc::new(Link {
         outbox,
         pending: Mutex::default(),
+        bound: session.bound.clone(),
         upload: Mutex::default(),
     });
     lock(&LINKS).insert(bridge.chat_bridge_id.clone(), Arc::clone(&link));
+    moqui_core::comms::install_bridge_link(
+        &bridge.chat_bridge_id,
+        Arc::clone(&link) as Arc<dyn moqui_core::comms::BridgeLink>,
+    );
     let _registered = Registered(bridge.chat_bridge_id.clone(), Arc::clone(&link));
     // what came while the stream was down, from the account's archive: after the last archive id taken, else since the
     // stream dropped
@@ -621,6 +647,14 @@ async fn run_once(
                 let stanza = stanza?;
                 trace("in", &stanza);
                 if link.answered(&stanza) {
+                    continue;
+                }
+                // a call's stanza: the SIP engine's
+                if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.account, &stanza) {
+                    if let Some(answer) = answer {
+                        trace("out", &answer);
+                        writer.send(&answer).await?;
+                    }
                     continue;
                 }
                 // the catch-up's end: its next page, or done
@@ -665,6 +699,9 @@ impl Drop for Registered {
         if links.get(&self.0).is_some_and(|link| Arc::ptr_eq(link, &self.1)) {
             links.remove(&self.0);
         }
+        let installed: Arc<dyn moqui_core::comms::BridgeLink> =
+            Arc::clone(&self.1) as Arc<dyn moqui_core::comms::BridgeLink>;
+        moqui_core::comms::remove_bridge_link(&self.0, &installed);
         // whoever waits for an answer is told now, not at its timeout
         lock(&self.1.pending).clear();
     }
@@ -788,6 +825,50 @@ async fn connect(place: &Place, allow_internal: bool) -> Result<tokio::net::TcpS
         }
     }
     Err(last)
+}
+
+/// A call's stanza on the session of bridge `bridge_id` (a Jingle iq, or a JMI message, direct or in a `received`
+/// carbon): from the account's gateway, handed to this process's SIP engine for the bridge's number. `None` when it is no
+/// call's; `Some` with an error to send for an iq no engine took, or one not from the gateway.
+pub(crate) fn jingle_of(bridge_id: &str, account: &Account, stanza: &Element) -> Option<Option<Element>> {
+    use moqui_xmpp::jingle::is_jingle;
+    let call = if is_jingle(stanza) {
+        stanza.clone()
+    } else if stanza.name() == "message" {
+        match client::carbon(stanza) {
+            Some(("received", inner)) if is_jingle(&inner) => inner,
+            // what the person's other apps sent of a call is theirs
+            Some((_, inner)) if is_jingle(&inner) => return Some(None),
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    let iq = call.name() == "iq";
+    if iq && attr(&call, "type") != "set" {
+        return None;
+    }
+    let refuse = || iq.then(|| moqui_xmpp::session::xml::stanza_error(&call, "cancel", "service-unavailable", None));
+    let from = attr(&call, "from");
+    let domain = from
+        .split('/')
+        .next()
+        .and_then(|bare| bare.rsplit('@').next())
+        .unwrap_or("")
+        .to_lowercase();
+    if domain != account.gateway {
+        return Some(refuse());
+    }
+    let to_engine = moqui_core::comms::JingleFrom::Bridge {
+        bridge_id: bridge_id.to_string(),
+        number: account.number.clone(),
+        domain,
+    };
+    if moqui_core::comms::jingle_to_engine(&to_engine, &String::from(&call)) {
+        Some(None)
+    } else {
+        Some(refuse())
+    }
 }
 
 /// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken.

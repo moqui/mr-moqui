@@ -278,28 +278,33 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
 
 ### Calls by Jingle (JMP, not yet verified)
 
-With no SIP account at all, a JMP number's calls can be Jingle calls through JMP's gateway over XMPP federation
+With no SIP account at all, a JMP number's calls can be Jingle calls through JMP's gateway
 ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J5): its number's Calls by is "Its JMP bridge" (`callsByEnumId`
-`PcbBridge`), its Texts through its `sms-jmp` bridge ([SMS, JMP](SMS.md#jmp)), and at JMP `configure calls` sends
-calls to the number's address. No trunk is needed. Each call is a phone leg like a trunk's (`CltPstn`; D-J8), so its
+`PcbBridge`), its Texts through its JMP bridge ([SMS, JMP](SMS.md#jmp)), and at JMP `configure calls` sends calls to
+the number's address. Over XMPP federation (`sms-jmp`) that address is the number's JID here; with the JID on another
+server (`sms-jmp-client`, [plans/JMP-Chat2.md](../../plans/JMP-Chat2.md) JC2) the calls come on the bridge's own session
+to that account, as to one of its apps. No trunk is needed. Each call is a phone leg like a trunk's (`CltPstn`; D-J8), so its
 route, call handling, voicemail, the pair room, recording and captions are the same.
 
 - **Signalling** (host `src/sip/jingle.rs`, moqui-xmpp `jingle.rs`): the gateway proposes a call (XEP-0353) to the
-  number's address and gets `proceed` from its resource `moqui`; its `session-initiate` (XEP-0166, RTP XEP-0167, ICE-UDP
+  number's address and gets `proceed` from its resource `moqui` (on a bridge's session, from the session's JID: the call
+  is then this server's, and the person's other XMPP apps stop ringing); its `session-initiate` (XEP-0166, RTP XEP-0167, ICE-UDP
   XEP-0176, DTLS XEP-0320) goes to `receive#PhoneCall` with `jingle` and the stream's domain, which takes it only for a
   number whose calls are by its bridge and only from that bridge's gateway. The leg rings (`session-info` ringing), and
-  answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>`, and the gateway's `proceed` gets
-  the `session-initiate`. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
+  answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>` (on a bridge's session, from the
+  node that holds it), and the gateway's `proceed` gets the `session-initiate`; a proposal not taken up in a minute is
+  retracted. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
   and resume are `session-info` with hold music, as for a trunk's caller.
 - **Media** (`src/sip/jingle_media.rs`): str0m as a full ICE agent with DTLS-SRTP on a socket from `sip-server@rtp-ports`
   (its host candidate the engine's public address), Opus, PCMU or PCMA, decoded and resampled to the room's 48 kHz. The
-  leg is encrypted to JMP's media server, unlike its SIP calls.
+  leg is encrypted to JMP's media server, unlike its SIP calls. Behind a NAT, `sip-server@stun-server` (a STUN server,
+  `host` or `host:port`, empty by default) adds a server-reflexive candidate from the leg's own socket. DTMF is RFC 4733
+  `telephone-event` both ways (at 48 and 8 kHz), so an IVR menu's keys and a voicemail PIN work as on a trunk's call.
 - **Limits.** The SIP engine and the federation stream must be in one process (one cluster member), and a local node
-  that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs). DTMF on a Jingle
-  leg is not sent or read yet, so an IVR menu's keys and a voicemail PIN need the SIP account (J0 checks what Cheogram
-  sends). No emergency calls.
-- The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation, not this trunk
-  ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3).
+  that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs); a bridge's session
+  hands its calls to the SIP engine of its own node. No emergency calls.
+- The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation or the bridge's session, not this
+  trunk ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3, J6).
 
 ### Other providers
 

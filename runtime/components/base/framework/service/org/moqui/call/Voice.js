@@ -420,11 +420,15 @@ function place(p, viaNode) {
   const number = one(NUMBER, { phoneNumber: fromNumber })
   // J5: a number whose calls are by its JMP bridge calls out by Jingle through the bridge's gateway, with no trunk
   const gateway = jingleGateway(number)
-  const xmppDomain = gateway ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
-  if (gateway && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
+  // JMP-Chat2 JC2: a JID on another server calls on its bridge's session, on the node that holds it
+  const sessionBridge = gateway ? jingleSessionBridge(number) : null
+  const xmppDomain = gateway && !sessionBridge ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
+  if (gateway && !sessionBridge && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
   const trunk = gateway ? null : (number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null)
   if (!gateway && (!trunk || trunk.disabled === 'Y')) return refuse('noTrunk', 'Your number has no trunk to call out through')
-  const nodes = voiceNodes().filter((n) => !viaNode || n.instanceId === viaNode)
+  const holder = sessionBridge ? sessionHolder(sessionBridge) : null
+  if (sessionBridge && !holder) return refuse('voiceUnavailable', 'Your JMP account is not signed in just now; try again in a minute')
+  const nodes = voiceNodes().filter((n) => (!viaNode || n.instanceId === viaNode) && (!holder || n.instanceId === holder))
   if (!nodes.length) return refuse('voiceUnavailable', 'Phone calls are not available: no SIP server is running')
   // C4-SMS: the call is in the pair's room, with its texts, when our number has messaging
   const pair = pairRoom(fromNumber, dest.number)
@@ -452,8 +456,8 @@ function place(p, viaNode) {
   const privacy = hideCallerId(p, me)
   if (gateway) {
     sipControl(started.mediaNodeId, { action: 'dial', jingle: true, callSessionId: started.callSessionId, callLegId: started.phoneLegId,
-      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: fromNumber + '@' + xmppDomain,
-      destinationClass: dest.destinationClass, userId: me })
+      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: sessionBridge ? '' : fromNumber + '@' + xmppDomain,
+      jingleBridge: sessionBridge || null, destinationClass: dest.destinationClass, userId: me })
   } else {
     dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
   }
@@ -1114,6 +1118,19 @@ function jingleGateway(number) {
   let config = {}
   try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
   return String(config.gateway || 'cheogram.com').trim().toLowerCase()
+}
+
+/** JMP-Chat2 JC2: the bridge of a number whose JMP JID is on another server (sms-jmp-client), whose calls go on its session. */
+function jingleSessionBridge(number) {
+  const bridge = number && !blank(number.messagingBridgeId) ? one('moqui.chat.ChatBridge', { chatBridgeId: number.messagingBridgeId }) : null
+  return bridge && bridge.adapterName === 'sms-jmp-client' ? bridge.chatBridgeId : null
+}
+
+/** The instance that holds client bridge chatBridgeId's session (its lease, EdgeSenderLock jmp-client:<bridge>), or null. */
+function sessionHolder(chatBridgeId) {
+  const lock = one('moqui.edge.EdgeSenderLock', { lockName: 'jmp-client:' + chatBridgeId })
+  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() < nowMs()) return null
+  return String(lock.instanceId || '').split('#')[0] || null
 }
 
 /**

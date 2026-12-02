@@ -25,7 +25,7 @@ use moqui_xmpp::minidom::Element;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use super::{read, redacted, stanza_of, CatchUp, JmpClientAdapter, Login, Read, Running};
+use super::{jingle_of, read, redacted, stanza_of, CatchUp, JmpClientAdapter, Login, Read, Running};
 
 fn bridge(config: serde_json::Value) -> BridgeInfo {
     BridgeInfo {
@@ -286,4 +286,75 @@ fn the_trace_leaves_out_a_forms_passwords() {
         String::from(&result).contains("apple"),
         "the stanza itself is unchanged"
     );
+}
+
+/// What the test's Jingle sink was handed: (bridge, number, domain, stanza's name).
+static HANDED: std::sync::Mutex<Vec<(String, String, String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn sink(from: &moqui_core::comms::JingleFrom, xml: &str) -> bool {
+    let moqui_core::comms::JingleFrom::Bridge {
+        bridge_id,
+        number,
+        domain,
+    } = from
+    else {
+        return false;
+    };
+    let name = xml.parse::<Element>().map(|e| e.name().to_string()).unwrap_or_default();
+    lock(&HANDED).push((bridge_id.clone(), number.clone(), domain.clone(), name));
+    true
+}
+
+#[test]
+fn a_calls_stanzas_from_the_gateway_go_to_the_sip_engine_and_anyone_elses_are_left() {
+    let account = crate::jmp::Account::of(&bridge(config())).unwrap();
+    let propose = "<message xmlns='jabber:client' from='+15557778888@cheogram.com/phone' to='ann@example.org'>\
+        <propose xmlns='urn:xmpp:jingle-message:0' id='c1'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/>\
+        </propose></message>";
+    let carbon = |kind: &str, inner: &str| {
+        parse(&format!(
+            "<message xmlns='jabber:client' from='ann@example.org' to='ann@example.org/moqui'><{kind} xmlns='urn:xmpp:carbons:2'>\
+             <forwarded xmlns='urn:xmpp:forward:0'>{inner}</forwarded></{kind}></message>"
+        ))
+    };
+    let initiate = parse(
+        "<iq xmlns='jabber:client' type='set' id='i1' from='+15557778888@cheogram.com/phone' to='ann@example.org/moqui'>\
+         <jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='c1'/></iq>",
+    );
+    // no SIP engine here: a message is dropped, an iq refused
+    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
+    let refused = jingle_of("JMPC1", &account, &initiate)
+        .unwrap()
+        .expect("an error for the iq");
+    assert_eq!(refused.attr("type"), Some("error"));
+    // with one: handed over for the bridge's number, from the gateway's domain
+    moqui_core::comms::install_jingle_sink(sink);
+    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
+    assert_eq!(jingle_of("JMPC1", &account, &initiate), Some(None));
+    let handed = lock(&HANDED).clone();
+    assert_eq!(
+        handed,
+        [
+            (
+                "JMPC1".to_string(),
+                "+15550100009".to_string(),
+                "cheogram.com".to_string(),
+                "message".to_string()
+            ),
+            (
+                "JMPC1".to_string(),
+                "+15550100009".to_string(),
+                "cheogram.com".to_string(),
+                "iq".to_string()
+            ),
+        ]
+    );
+    // another's call is the person's other apps', a sent carbon of a call theirs too, and a text no call's
+    let friend = propose.replace("+15557778888@cheogram.com/phone", "friend@example.net/app");
+    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", &friend)), Some(None));
+    assert_eq!(jingle_of("JMPC1", &account, &carbon("sent", propose)), Some(None));
+    assert_eq!(lock(&HANDED).len(), 2);
+    let text =
+        parse("<message xmlns='jabber:client' from='+15557778888@cheogram.com' type='chat'><body>hi</body></message>");
+    assert_eq!(jingle_of("JMPC1", &account, &text), None);
 }

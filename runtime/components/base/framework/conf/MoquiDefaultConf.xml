@@ -284,7 +284,9 @@
         5061 by convention), an empty one leaving that transport off (on with both empty, it does not start and says so); sip-server@host and sip-server@tls-host the addresses they bind (loopback by default),
         sip-server@rtp-ports the UDP range of the phone legs' RTP (one port a leg) on sip-server@rtp-host (sip-server@host by default);
         sip-server@public-address the address in Contact headers and SDP when the bound one is not what trunks reach (required when
-        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default).
+        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
+        sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
+        server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -301,7 +303,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="">
+            public-address="" domain="" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
