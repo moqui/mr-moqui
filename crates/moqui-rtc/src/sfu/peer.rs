@@ -231,6 +231,7 @@ pub(super) struct Peer {
     tracks_out: Vec<TrackOut>,
     pub(super) guest_video_recipient: bool,
     pub(super) guest_screen_only: bool,
+    pub(super) members_screen_only: bool,
     pub(super) screen_leg: Option<Arc<str>>,
     /// A native screen share's leg (`CltScreen`, plans/archive/Comms-Whiteboard.md §3.6), with the page leg it shares for: it
     /// only publishes, so it is offered no other leg's tracks, and what it sends is the screen from its first packet.
@@ -261,6 +262,7 @@ impl Peer {
             tracks_out: Vec::new(),
             guest_video_recipient: false,
             guest_screen_only: false,
+            members_screen_only: false,
             screen_leg: None,
             screen_of: None,
             sources: HashMap::new(),
@@ -624,7 +626,8 @@ impl Peer {
         let estimate = self.estimate_kbps.unwrap_or(config.initial_kbps);
         // In a follow stage only the guests get the presenter's screen (`Sfu::propagate`): no
         // one else holds its bandwidth back from the cameras.
-        let screen_withheld = self.guest_screen_only && !self.guest_video_recipient;
+        let screen_withheld = (self.guest_screen_only && !self.guest_video_recipient)
+            || (self.members_screen_only && self.guest_video_recipient);
         let mut audio = 0u64;
         let mut cameras = 0u64;
         let mut screen_rate = 0;

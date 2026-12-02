@@ -1009,6 +1009,43 @@ fn following_a_screen_forwards_its_video_only_to_a_guest() {
     );
 }
 
+/// The Assist presenter's video while its host has not let guests watch (plans/Assist-Presenter.md §2.10): the members
+/// get the screen, a guest does not; once guests may watch, the guest gets it too.
+#[test]
+fn a_members_only_screen_reaches_the_members_and_not_a_guest() {
+    let mut net = Net::new();
+    for leg in ["A", "B", "G"] {
+        net.join(leg, false);
+    }
+    net.run(secs(1));
+    net.sfu.set_presentation(ROOM, Some("A"), false);
+    net.sfu.set_members_screen_only(ROOM, true);
+    net.sfu.set_guest_video_recipient(&LegKey::new(ROOM, "G"), true);
+    let since = net.now;
+    net.share_screen("A");
+    net.run(secs(3));
+    assert!(
+        net.client("B").video_after("A", since, |n| n == SCREEN_BYTES).is_some(),
+        "the member sees the screen"
+    );
+    assert!(
+        net.client("G").video_after("A", since, |n| n == SCREEN_BYTES).is_none(),
+        "the guest does not"
+    );
+    assert!(!net
+        .sfu
+        .published_tracks(&LegKey::new(ROOM, "G"))
+        .iter()
+        .any(|t| t.leg == "A" && t.source == "screen"));
+    net.sfu.set_members_screen_only(ROOM, false);
+    let since = net.now;
+    net.run(secs(3));
+    assert!(
+        net.client("G").video_after("A", since, |n| n == SCREEN_BYTES).is_some(),
+        "the guest sees it once guests may watch"
+    );
+}
+
 #[test]
 fn a_follow_screen_a_member_does_not_receive_leaves_the_cameras_their_bandwidth() {
     let mut net = Net::new();

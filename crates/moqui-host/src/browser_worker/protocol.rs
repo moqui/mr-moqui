@@ -21,8 +21,9 @@
 //! | worker → node | `hello` | `workerId`, `version`, `maxSessions`, `sessions`, `sandbox` (`ok`, or why sessions are refused) |
 //! | worker → node | `room` | `sessions`, `maxSessions`; every [`ROOM_SECONDS`] |
 //! | node → worker | `ping` | none; every [`ROOM_SECONDS`]. A worker ends a connection's sessions after [`SILENT_SECONDS`] with nothing from it |
-//! | node → worker | `start` | `id`, `session`, `size` `{width, height, scale}`, `origins` (the server's, `scheme://host:port`), `external`, `allow`, `block`, `certPins` (SPKI sha256 base64 of the server's leaf, trusted besides the system's), `signIn` `{path, key}`, `home` (a path); AP2 adds `call` `{path, key, title}` |
+//! | node → worker | `start` | `id`, `session`, `size` `{width, height, scale}`, `origins` (the server's, `scheme://host:port`), `external`, `allow`, `block`, `certPins` (SPKI sha256 base64 of the server's leaf, trusted besides the system's), `signIn` `{path, key}`, `home` (a path), `actPreviewMs`; the reply has `captureTitle` |
 //! | node → worker | `command` | `id`, `session`, `command` (a `moqui_llm::browser::BrowserCommand` as JSON) |
+//! | node → worker | `call` | `id`, `session`, `path` (the call page and its query), `key` (the chat user's one-time key), `signIn` (its path), `audio`: the call tab opens, joins the call and captures the content tab (AP2) |
 //! | node → worker | `end` | `id`, `session`, `reason` |
 //! | worker → node | `reply` | `id`, `ok`; with `ok` the answer (`text`, `url`, `title`, `internal`), else `error` (one of [`ERRORS`]) and `message` |
 //! | worker → node | `event` | `session`, `event` `nav` with `url`, `title`, `internal` |

@@ -28,6 +28,12 @@ fn a_worker_reply_is_the_tools_answer_or_its_refusal() {
         answer_of(&json!({"ok": false, "error": "refused", "message": "a password field"})),
         Err(BrowserError::Refused("a password field".into()))
     );
-    assert_eq!(answer_of(&json!({"ok": false, "error": "notFound"})), Err(BrowserError::NoSession));
-    assert_eq!(answer_of(&json!({"ok": false, "error": "failed"})), Err(BrowserError::Failed("failed".into())));
+    assert_eq!(
+        answer_of(&json!({"ok": false, "error": "notFound"})),
+        Err(BrowserError::NoSession)
+    );
+    assert_eq!(
+        answer_of(&json!({"ok": false, "error": "failed"})),
+        Err(BrowserError::Failed("failed".into()))
+    );
 }

@@ -210,6 +210,19 @@ manager. A worker cannot start workers, and the manager's end cancels its worker
 message; its answer comes back to the manager as untrusted text (`crates/moqui-llm/src/tools/worker.rs`,
 `run/workers.rs`; plans/archive/LLM-A2A-Assist2.md AS30).
 
+### The presenter
+
+A presenter profile's browser (plans/Assist-Presenter.md) is signed in as the profile's run-as user by a one-time key
+of scope `presenter` (a minute, taken once by `/presenter/signin` from the POST body, refused by every other key login),
+which marks the web session; every request of a marked content session runs in the read fence, and the run-as user has
+no password and its own groups only view (checked when the profile is stored and when a session starts). The `browser`
+tool sends a fixed set of actions to the worker (no DevTools leaves it), refuses an act on a ref not from the last read
+and on a password, one-time code or card field, and returns page text as `<untrusted from="record">` or `from="web"`.
+A request runs as its requester (a host or a director; others only ask and a host decides), so its writes go through
+the screen tool and the requester's approval. A mention routed to the presenter carries only its own text and the
+session's state, never the room's history (`crates/moqui-host/src/presenter/`, `browser_worker/`,
+`crates/moqui-llm/src/tools/browser.rs`).
+
 ## Agent permissions
 
 `AgentTypeData.xml` defines `AgentUse`, `AgentAdmin`, `AgentAudit`, `LlmGatewayUse`, `A2aServerUse`, `McpServerUse`, `AgentSkillAuthor`, and the sealed `ADMIN_CONSTITUTION_GLOBAL`. The `ADMIN` grant rows in that file are `AgentUse`, `AgentAdmin`, `AgentSkillAuthor`, and `ADMIN_CONSTITUTION_GLOBAL`. The same file grants the artifact group `ConstitutionServices` to `ALL_USERS` (`AUTHZT_ALWAYS`; see [Constitution services](#constitution-services)). `A2aServerUse`, `McpServerUse`, and `LlmGatewayUse` are not among those rows. `AgentAudit` is not among them either. `AgentEvalData.xml` defines `MONITOR_EVAL` and `MONITOR_EVAL_RUN` and grants both to `ADMIN`. `SecurityTypeData.xml` grants `SQL_RUNNER_WEB`, `SSH_SHELL`, `TERMINAL_HOST`, `LOAD_RUNNER`, and `ADMIN_LOGIN_AS` to `ADMIN_ADV`, and `ADMIN_PASSWORD` to `ADMIN`. `GROOVY_SHELL_WEB` is seeded on no group. No screen uses it; it is the "may run scripts" grant that an ETL mapping's `expression` fields need ([Database](../tools/Database.md#etl)).

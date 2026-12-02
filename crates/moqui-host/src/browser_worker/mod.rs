@@ -470,6 +470,25 @@ async fn handle(
                 }
             }
         },
+        // the call tab (AP2): `path` (the call page with its query), `key` (the chat user's one-time key), `signIn`
+        // (its path), `audio`
+        "call" if !lock(owned).contains(&session_id) => refusal(&id, "notFound", "no such session here"),
+        "call" => match worker.session(&session_id) {
+            None => refusal(&id, "notFound", "no such session here"),
+            Some(session) => {
+                let text = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+                let (path, key, sign_in) = (text("path"), text("key"), text("signIn"));
+                if !path.starts_with('/') || key.is_empty() || !sign_in.starts_with('/') {
+                    refusal(&id, "badRequest", "call needs path, key and signIn")
+                } else {
+                    let audio = message.get("audio").and_then(Value::as_bool).unwrap_or(false);
+                    match session.open_call(&path, &key, &sign_in, audio).await {
+                        Ok(answer) => protocol::answer(&id, answer),
+                        Err((error, why)) => refusal(&id, error, &why),
+                    }
+                }
+            }
+        },
         "end" => {
             let mine = lock(owned).contains(&session_id);
             lock(owned).retain(|owned| *owned != session_id);

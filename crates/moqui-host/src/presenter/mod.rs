@@ -17,6 +17,8 @@
 //! hooks of presenter runs, and `org.moqui.agent.PresenterServices` ([`services`]). The settings are the conf's
 //! `calls/presenter` element, read when used, so a change applies to the next session.
 
+pub(crate) mod call;
+pub(crate) mod direct;
 pub(crate) mod link;
 pub(crate) mod services;
 
@@ -145,6 +147,7 @@ pub fn install(factory: &Arc<ExecutionContextFactory>) {
     );
     if on {
         link::start(factory, &presenter);
+        call::start_checks(factory);
     }
 }
 
@@ -191,19 +194,29 @@ impl BrowserSessions for Provider {
         }
         if let BrowserCommand::Size { .. } = command {
             if services::text(&session, "agentMayResize") != "Y" {
-                return Err(BrowserError::Refused("the hosts have not let the presenter change its size".into()));
+                return Err(BrowserError::Refused(
+                    "the hosts have not let the presenter change its size".into(),
+                ));
             }
         }
         if services::text(&session, "ownerInstanceId") != own_node(&factory) {
             // AP2 sends it to the node that holds the worker's link
-            return Err(BrowserError::Failed("the presenter's browser is on another node".into()));
+            return Err(BrowserError::Failed(
+                "the presenter's browser is on another node".into(),
+            ));
         }
         let worker = services::text(&session, "workerId");
         let message = json!({ "type": "command", "session": session_id, "command": command.to_json() });
-        let reply = presenter.request(&worker, message, COMMAND_WAIT).map_err(BrowserError::Failed)?;
+        let reply = presenter
+            .request(&worker, message, COMMAND_WAIT)
+            .map_err(BrowserError::Failed)?;
         let answer = answer_of(&reply)?;
         if let BrowserCommand::Size { size } = command {
-            services::note_size(&facade, &session_id, &format!("{}x{}x{}", size.width, size.height, size.scale));
+            services::note_size(
+                &facade,
+                &session_id,
+                &format!("{}x{}x{}", size.width, size.height, size.scale),
+            );
         }
         Ok(answer)
     }

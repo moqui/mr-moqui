@@ -147,6 +147,8 @@ struct Driver<'a> {
     notices: RoomNotices,
     stages: HashMap<String, Json>,
     follows: HashMap<String, Json>,
+    /// The rooms whose host let guests watch the Assist presenter.
+    presenter_guests: std::collections::HashSet<String>,
     ink: HashMap<String, super::ink::Ink>,
     /// The call's media node of each room this node is a leg node of (W7).
     origins: HashMap<String, String>,
@@ -248,6 +250,7 @@ pub(super) fn run(
         notices: RoomNotices::default(),
         stages: HashMap::new(),
         follows: HashMap::new(),
+        presenter_guests: std::collections::HashSet::new(),
         ink: HashMap::new(),
         origins: HashMap::new(),
         pairing_legs: pairing_legs(),
@@ -368,7 +371,7 @@ impl Driver<'_> {
                 if frame["rtc"] == "followState" {
                     let latest = &frame["latest"];
                     let stage = self.stages.get(&room).map_or(&Json::Null, |s| &s["stage"]);
-                    if stage["kind"] != "follow"
+                    if !super::follows_frames(stage)
                         || stage["followEpoch"] != latest["followEpoch"]
                         || stage["callLegId"] != latest["from"]
                     {
@@ -389,7 +392,7 @@ impl Driver<'_> {
                 }
                 if frame["rtc"] == "follow" {
                     let current = self.stages.get(&room).map_or(&Json::Null, |f| &f["stage"]);
-                    if current["kind"] != "follow"
+                    if !super::follows_frames(current)
                         || current["callLegId"] != frame["from"]
                         || current["followEpoch"] != frame["followEpoch"]
                     {
@@ -493,6 +496,15 @@ impl Driver<'_> {
                 self.stage(&room, &frame);
             }
             Command::ToRoom { room, frame } => self.spread(&room, None, frame, None, None),
+            Command::PresenterGuests { room, guests } => {
+                if guests {
+                    self.presenter_guests.insert(room.clone());
+                } else {
+                    self.presenter_guests.remove(&room);
+                }
+                let browser = self.stages.get(&room).is_some_and(|f| f["stage"]["kind"] == "browser");
+                self.sfu.set_members_screen_only(&room, browser && !guests);
+            }
             Command::RoomNotice {
                 room,
                 kind,
@@ -642,7 +654,7 @@ impl Driver<'_> {
                     return self.reply(&route, room, follow_refusal(&id, "notAllowed"));
                 };
                 let stage = self.stages.get(room).map_or(&Json::Null, |f| &f["stage"]);
-                if stage["kind"] != "follow" {
+                if !super::follows_frames(stage) {
                     return self.reply(&route, room, follow_refusal(&id, "stageUnavailable"));
                 }
                 if !sender.peer.take(now) {
@@ -677,7 +689,7 @@ impl Driver<'_> {
                     return self.reply(&route, room, json!({"rtc":"error","id":id,"code":"notJoined"}));
                 };
                 let stage = self.stages.get(room).map_or(&Json::Null, |f| &f["stage"]);
-                if stage["kind"] != "screen" || !leg_route.peer.take(now) {
+                if !(stage["kind"] == "screen" || stage["kind"] == "browser") || !leg_route.peer.take(now) {
                     return self.reply(&route, room, json!({"rtc":"error","id":id,"code":"stageUnavailable"}));
                 }
                 if frame["action"] == "snapshot" {
@@ -824,12 +836,15 @@ impl Driver<'_> {
             .stages
             .get(room)
             .is_none_or(|old| old["stage"]["followEpoch"] != frame["stage"]["followEpoch"])
-            || frame["stage"]["kind"] != "follow"
+            || !super::follows_frames(&frame["stage"])
         {
             self.follows.remove(room);
         }
         self.sfu
             .set_presentation(room, screen_leg(frame), frame["stage"]["kind"] == "follow");
+        // the Assist presenter's video reaches guests only when its host let them watch (plans/Assist-Presenter.md §2.10)
+        let members_only = frame["stage"]["kind"] == "browser" && !self.presenter_guests.contains(room);
+        self.sfu.set_members_screen_only(room, members_only);
         self.stages.insert(room.to_string(), frame.clone());
         // The service sends to each participating media node after commit.
         self.to_room(room, None, frame.clone());
@@ -1318,7 +1333,7 @@ fn follow_order(frame: &Json) -> (u64, u64) {
 
 fn screen_leg(frame: &Json) -> Option<&str> {
     let stage = frame.get("stage")?;
-    (stage["kind"] == "screen" || stage["kind"] == "follow")
+    (stage["kind"] == "screen" || stage["kind"] == "follow" || stage["kind"] == "browser")
         .then(|| stage["callLegId"].as_str())
         .flatten()
 }

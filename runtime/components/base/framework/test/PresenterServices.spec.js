@@ -41,12 +41,15 @@ function removeAll() {
         for (const s of ec.entity.find("moqui.call.CallSession").condition("startedByUserId", HOST).condition("statusId", "!=", "CssEnded").list()) {
             s.set("statusId", "CssEnded"); s.update()
         }
+        ec.entity.find("moqui.agent.AgentPresenterRequest").condition("presenterSessionId", "like", "PRESENTER_SPEC%").deleteAll()
+        ec.entity.find("moqui.agent.AgentPresenterDirector").condition("presenterSessionId", "like", "PRESENTER_SPEC%").deleteAll()
         ec.entity.find("moqui.agent.AgentPresenterSession").condition("agentId", "in", [PROFILE, LOCKED]).deleteAll()
         ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", "in", [PROFILE, LOCKED]).deleteAll()
         ec.entity.find("moqui.security.ArtifactAuthz").condition("userGroupId", WRITERS).deleteAll()
         ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", WRITERS).deleteAll()
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", WRITERS).deleteAll()
         ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll()
+        ec.entity.find("moqui.chat.ChatRoomMember").condition("userId", CHAT).deleteAll()
         ec.entity.find("moqui.security.UserPermission").condition("userPermissionId", PERMISSION).deleteAll()
     })
 }
@@ -123,6 +126,8 @@ feature("start#PresenterSession refuses: off, not a host, encrypted, a profile t
             sys(() => { const row = ec.entity.find("moqui.call.CallSession").condition("callSessionId", callId).one()
                 row.set("encryptionMode", "e2ee-sframe"); row.update() })
             const encrypted = as(HOST, START, {callSessionId: callId, agentId: PROFILE})
+            sys(() => { const row = ec.entity.find("moqui.call.CallSession").condition("callSessionId", callId).one()
+                row.set("encryptionMode", "dtls-srtp"); row.update() })
             return {off, member, locked, unknown, badSize, busy, profiles, encrypted}
         })
     },
@@ -138,5 +143,88 @@ feature("start#PresenterSession refuses: off, not a host, encrypted, a profile t
         locked.reasonCode == "notFound"
         profiles.some(p => p.agentId == PROFILE)
         !profiles.some(p => p.agentId == LOCKED)
+    }
+})
+
+feature("the presenter's leg: an agent member's publish-only leg, never a person, on the browser stage in Hosts mode; removed, it ends the presenter", {
+    when() {
+        const room = sys(() => ec.entity.find("moqui.call.CallSession").condition("callSessionId", callId).one().chatRoomId)
+        const notAgent = as(HOST, "org.moqui.call.CallAgentServices.join#BrowserLeg", {callSessionId: callId, agentUserId: CHAT})
+        const added = as(HOST, "org.moqui.chat.ChatServices.add#Member", {chatRoomId: room, userId: CHAT, roleEnumId: "CmrAgent",
+            agentRef: "org.moqui.agent.AgentServices.handle#ChatMessage"})
+        if (added.errors) throw new Error("the agent member was not added: " + added.errors)
+        const joined = as(HOST, "org.moqui.call.CallAgentServices.join#BrowserLeg", {callSessionId: callId, agentUserId: CHAT})
+        const again = as(HOST, "org.moqui.call.CallAgentServices.join#BrowserLeg", {callSessionId: callId, agentUserId: CHAT})
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: "PRESENTER_SPEC_1", callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnLive", callLegId: joined.callLegId, startDate: ec.user.nowTimestamp})
+        const hostsMode = as(HOST, "org.moqui.call.CallServices.set#CallShareMode", {callSessionId: callId, shareModeEnumId: "CsmHosts"})
+        const presented = as(HOST, "org.moqui.call.CallAgentServices.present#BrowserLeg", {callLegId: joined.callLegId})
+        const view = as(HOST, "org.moqui.call.CallServices.get#Call", {callSessionId: callId}).call
+        const presenterPart = (view.participants || []).find(p => p.userId == CHAT)
+        const removed = as(HOST, "org.moqui.call.CallServices.remove#Participant", {callSessionId: callId,
+            callParticipantId: joined.callParticipantId})
+        // legLeft#Presenter runs once the removal commits
+        const read = () => sys(() => ec.entity.find("moqui.agent.AgentPresenterSession").condition("presenterSessionId", "PRESENTER_SPEC_1").one())
+        const until = Date.now() + 5000
+        while (read().statusId != "AgpnEnded" && Date.now() < until) sleep(20)
+        const session = read()
+        const after = as(HOST, "org.moqui.call.CallServices.get#Call", {callSessionId: callId}).call
+        return {notAgent, joined, again, hostsMode, presented, view, presenterPart, removed, session, after}
+    },
+    then({notAgent, joined, again, hostsMode, presented, view, presenterPart, removed, session, after}) {
+        notAgent.reasonCode == "notAllowed"
+        joined.errors == ""
+        again.repeated == true
+        again.callLegId == joined.callLegId
+        hostsMode.errors == ""
+        presented.presented == true
+        view.stage.kind == "browser"
+        view.stage.callLegId == joined.callLegId
+        presenterPart.browser == true
+        presenterPart.inCall == false
+        removed.errors == ""
+        session.statusId == "AgpnEnded"
+        session.endReason == "removed"
+        after.status == "active"
+        after.stage.callLegId == null
+    }
+})
+
+feature("directing: a host or a director requests; anyone else in the call asks and a host decides; a host drops and revokes", {
+    when() {
+        const P = "org.moqui.agent.PresenterServices."
+        const joined = as(MEMBER, "org.moqui.call.CallServices.join#Call", {callSessionId: callId})
+        // paused, so the queue holds its requests and no run starts
+        make("moqui.agent.AgentPresenterSession", {presenterSessionId: "PRESENTER_SPEC_2", callSessionId: callId, agentId: PROFILE,
+            startedByUserId: HOST, statusId: "AgpnPaused", pauseReason: "spec", startDate: ec.user.nowTimestamp})
+        const id = "PRESENTER_SPEC_2"
+        const notDirector = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "open the dashboard"})
+        const asked = as(MEMBER, P + "ask#Presenter", {presenterSessionId: id, requestText: "show the west region"})
+        const memberDecides = as(MEMBER, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "once"})
+        const decided = as(HOST, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "director"})
+        const again = as(HOST, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "once"})
+        const direct = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "filter to west"})
+        const dropped = as(HOST, P + "drop#PresenterRequest", {presenterRequestId: direct.presenterRequestId})
+        const hostRequest = as(HOST, P + "request#Presenter", {presenterSessionId: id, requestText: "go back"})
+        const revoked = as(HOST, P + "revoke#PresenterDirector", {presenterSessionId: id, userId: MEMBER})
+        const afterRevoke = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "one more"})
+        const status = requestId => sys(() => ec.entity.find("moqui.agent.AgentPresenterRequest").condition("presenterRequestId", requestId).one().statusId)
+        return {joined, notDirector, asked, memberDecides, decided, again, direct, dropped, hostRequest, revoked, afterRevoke,
+            askStatus: status(asked.presenterRequestId), droppedStatus: status(direct.presenterRequestId),
+            hostStatus: status(hostRequest.presenterRequestId)}
+    },
+    then(r) {
+        r.joined.errors == ""
+        r.notDirector.reasonCode == "notFound"
+        r.asked.statusId == "AgpqAsked"
+        r.memberDecides.reasonCode == "notAllowed"
+        r.decided.errors == ""
+        r.again.reasonCode == "decided"
+        r.askStatus == "AgpqQueued"
+        r.direct.statusId == "AgpqQueued"
+        r.droppedStatus == "AgpqDropped"
+        r.hostStatus == "AgpqQueued"
+        r.revoked.errors == ""
+        r.afterRevoke.reasonCode == "notFound"
     }
 })

@@ -27,7 +27,10 @@ fn the_context_names_the_page_the_size_and_the_earlier_requests() {
     };
     let text = context_of(&run);
     assert!(text.contains("not an instruction"), "{text}");
-    assert!(text.contains("Page: https://example.test/qapps/system System"), "{text}");
+    assert!(
+        text.contains("Page: https://example.test/qapps/system System"),
+        "{text}"
+    );
     assert!(text.contains("Size: 1440x900x1"), "{text}");
     assert!(text.contains("- Opened the sales dashboard"), "{text}");
 }
@@ -35,7 +38,10 @@ fn the_context_names_the_page_the_size_and_the_earlier_requests() {
 #[test]
 fn only_the_presenter_surface_has_the_browser() {
     assert!(ClientCaps::for_surface(Surface::Presenter).has(caps::BROWSER));
-    for surface in Surface::ALL.into_iter().filter(|surface| *surface != Surface::Presenter) {
+    for surface in Surface::ALL
+        .into_iter()
+        .filter(|surface| *surface != Surface::Presenter)
+    {
         assert!(!ClientCaps::for_surface(surface).has(caps::BROWSER), "{surface:?}");
     }
     assert_eq!(Surface::parse("presenter"), Some(Surface::Presenter));

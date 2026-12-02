@@ -106,6 +106,8 @@ For a database on the same machine, the examples in `systemd/drop-in/` add `Afte
 
 ## Quadlet
 
+`podman/quadlet/moqui-browser-worker.container` runs the Assist presenter's browser worker on its own, with Chromium's sandbox (all capabilities dropped but `SYS_CHROOT`, no new privileges, `chromium-seccomp.json`) and nothing of the server's; the node dials it with `calls/presenter@worker-urls` ([Assist, Presenter](../docs/ai/Assist.md#presenter-in-a-call)). The image needs a Chromium (`build.sh --chromium`).
+
 `podman/quadlet/moqui.container` is the single-container stack as a systemd service. `Notify=true` uses the same `READY=1` message, and `Pull=never` keeps it on the local image. The external stacks stay compose files, so the environment is written down once.
 
 ```sh

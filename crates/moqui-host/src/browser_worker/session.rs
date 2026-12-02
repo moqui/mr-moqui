@@ -171,7 +171,17 @@ pub(crate) struct Session {
     /// One command at a time.
     busy: tokio::sync::Mutex<()>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The call tab (AP2): its target and flat session once opened.
+    call: Mutex<Option<(String, String)>>,
 }
+
+/// Run in every frame of the content tab before its own scripts: no WebRTC there (the call tab's is the only media).
+const NO_WEBRTC: &str = "(() => { for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', \
+    'RTCRtpSender', 'RTCRtpReceiver']) { try { Object.defineProperty(window, name, { value: undefined, configurable: false }) } \
+    catch (_) {} } })()";
+
+/// How long the call tab may take to sign in, open and join the call.
+const CALL_JOIN_WAIT: Duration = Duration::from_secs(45);
 
 impl Drop for Session {
     fn drop(&mut self) {
@@ -267,6 +277,7 @@ impl Session {
             _proxy: proxy,
             busy: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(Vec::new()),
+            call: Mutex::new(None),
         });
         // the page's events: requests to judge, navigations to report, and the end when the browser goes
         let sign_in = spec
@@ -289,6 +300,9 @@ impl Session {
         session.page_call("Page.enable", json!({})).await?;
         session.page_call("DOM.enable", json!({})).await?;
         session.page_call("Accessibility.enable", json!({})).await?;
+        session
+            .page_call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": NO_WEBRTC }))
+            .await?;
         session
             .page_call(
                 "Fetch.enable",
@@ -315,6 +329,144 @@ impl Session {
     /// Whether the browser has not exited.
     pub(crate) fn alive(&self) -> bool {
         !self.connection.is_closed() && lock(&self.process).as_mut().is_some_and(ChromiumProcess::running)
+    }
+
+    /// Open the call tab (plans/Assist-Presenter.md §2.4): a browser context of its own, signed in by `key` (the
+    /// profile's chat user), at `path`; once its page says it joined the call, the content tab's title is the capture
+    /// title for a moment and the page captures it (`presenterCall.capture`), then the title is put back.
+    pub(crate) async fn open_call(&self, path: &str, key: &str, sign_in_path: &str, audio: bool) -> Answer {
+        let base = origin_base(&self.policy);
+        let browser = |method: &'static str, params: Value| async move {
+            self.connection
+                .call(None, method, params, CALL_WAIT)
+                .await
+                .map_err(failed)
+        };
+        let context = text_of(
+            &browser("Target.createBrowserContext", json!({ "disposeOnDetach": false })).await?,
+            "browserContextId",
+        )
+        .map_err(failed)?;
+        let created = browser(
+            "Target.createTarget",
+            json!({ "url": "about:blank", "browserContextId": context, "newWindow": true }),
+        )
+        .await?;
+        let target = text_of(&created, "targetId").map_err(failed)?;
+        let page = text_of(
+            &browser("Target.attachToTarget", json!({ "targetId": target, "flatten": true })).await?,
+            "sessionId",
+        )
+        .map_err(failed)?;
+        *lock(&self.call) = Some((target, page.clone()));
+        let call = |method: &'static str, params: Value| {
+            let page = page.clone();
+            async move {
+                self.connection
+                    .call(Some(&page), method, params, CALL_WAIT)
+                    .await
+                    .map_err(failed)
+            }
+        };
+        // the call tab's requests: its sign-in once as a POST, the rest on to the proxy
+        let sign_in_url = format!("{base}{sign_in_path}");
+        let events = self.connection.events(&page);
+        let task = tokio::spawn(call_loop(
+            self.connection.clone(),
+            page.clone(),
+            events,
+            sign_in_url.clone(),
+            key.to_string(),
+        ));
+        lock(&self.tasks).push(task);
+        call("Page.enable", json!({})).await?;
+        call(
+            "Fetch.enable",
+            json!({ "patterns": [{ "urlPattern": "*", "requestStage": "Request" }] }),
+        )
+        .await?;
+        call("Page.navigate", json!({ "url": sign_in_url })).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        call("Page.navigate", json!({ "url": format!("{base}{path}") })).await?;
+        let state = |expression: &'static str| {
+            let call = &call;
+            async move {
+                call(
+                    "Runtime.evaluate",
+                    json!({ "expression": expression, "returnByValue": true }),
+                )
+                .await
+                .ok()
+                .and_then(|out| out.pointer("/result/value").cloned())
+                .unwrap_or(Value::Null)
+            }
+        };
+        let deadline = tokio::time::Instant::now() + CALL_JOIN_WAIT;
+        loop {
+            let now =
+                state("window.presenterCall ? {state: presenterCall.state, error: presenterCall.error} : null").await;
+            match now.get("state").and_then(Value::as_str) {
+                Some("joined" | "live") => break,
+                Some("failed") => {
+                    return Err(failed(format!(
+                        "the call tab did not join: {}",
+                        now.get("error").and_then(Value::as_str).unwrap_or("failed")
+                    )))
+                }
+                _ => {}
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(failed("the call tab did not join the call in time"));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let title = self.location().await.1;
+        let set_title =
+            |text: &str| json!({ "expression": format!("document.title = {}", Value::String(text.to_string())) });
+        self.page_call("Runtime.evaluate", set_title(&self.capture_title))
+            .await
+            .map_err(failed)?;
+        let captured = call(
+            "Runtime.evaluate",
+            json!({
+                "expression": format!("presenterCall.capture({audio})"),
+                "awaitPromise": true, "userGesture": true, "returnByValue": true,
+            }),
+        )
+        .await;
+        let _ = self.page_call("Runtime.evaluate", set_title(&title)).await;
+        let captured = captured?;
+        if let Some(error) = captured
+            .pointer("/exceptionDetails/exception/description")
+            .and_then(Value::as_str)
+        {
+            return Err(failed(format!("the call tab did not capture the content tab: {error}")));
+        }
+        Ok(json!({ "text": "the call tab is sending the content tab" }))
+    }
+
+    /// Tell the call tab the content tab is on an internal screen, which it sends as a follow frame (AP3).
+    pub(crate) async fn follow(&self, url: &str) {
+        let Some((_, page)) = lock(&self.call).clone() else {
+            return;
+        };
+        let base = origin_base(&self.policy);
+        let Some(path) = url.strip_prefix(&base).filter(|path| path.starts_with('/')) else {
+            return;
+        };
+        let expression = format!(
+            "window.presenterCall && presenterCall.navigate && presenterCall.navigate({})",
+            Value::String(path.to_string())
+        );
+        let _ = self
+            .connection
+            .call(
+                Some(&page),
+                "Runtime.evaluate",
+                json!({ "expression": expression }),
+                CALL_WAIT,
+            )
+            .await;
     }
 
     /// Stop the browser and remove its profile.
@@ -754,7 +906,8 @@ fn launch_arguments(spec: &StartSpec, proxy_port: u16, capture_title: &str) -> V
         .collect();
     args.push(format!("--proxy-server=127.0.0.1:{proxy_port}"));
     args.push("--proxy-bypass-list=<-loopback>".to_string());
-    args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string());
+    // no --force-webrtc-ip-handling-policy: the call tab's media goes to the media server; the content tab's WebRTC
+    // is taken away in its own pages instead (NO_WEBRTC). Revisit with external sites (plans/Assist-Presenter.md AP5).
     args.push(format!("--auto-select-tab-capture-source-by-title={capture_title}"));
     args.push(format!(
         "--window-size={},{}",
@@ -924,6 +1077,9 @@ async fn page_loop(
             "Page.loadEventFired" | "Page.navigatedWithinDocument" => {
                 let (url, title) = session.location().await;
                 let internal = session.internal(&url);
+                if internal {
+                    session.follow(&url).await;
+                }
                 let _ = out.send(json!({
                     "type": "event", "session": session.id, "event": "nav",
                     "url": url, "title": title, "internal": internal,
@@ -935,6 +1091,54 @@ async fn page_loop(
     // the browser's pipe closed: it exited
     if !session_id.is_empty() {
         let _ = out.send(json!({ "type": "ended", "session": session_id, "reason": "exited" }));
+    }
+}
+
+/// The call tab's paused requests: its sign-in once as a POST with the key in its body, anything not http(s) failed,
+/// the rest on to the proxy.
+async fn call_loop(
+    connection: Connection,
+    page: String,
+    mut events: mpsc::UnboundedReceiver<Value>,
+    sign_in_url: String,
+    key: String,
+) {
+    let mut key = Some(key);
+    while let Some(event) = events.recv().await {
+        if event.get("method").and_then(Value::as_str) != Some("Fetch.requestPaused") {
+            continue;
+        }
+        let params = event.get("params").cloned().unwrap_or(Value::Null);
+        let request_id = params.get("requestId").cloned().unwrap_or(Value::Null);
+        let url = params.pointer("/request/url").and_then(Value::as_str).unwrap_or("");
+        let resource_type = params.get("resourceType").and_then(Value::as_str).unwrap_or("");
+        let sign_in = key.as_ref().map(|_| sign_in_url.as_str());
+        let answer = match request_rule(url, resource_type, sign_in) {
+            RequestRule::Continue => json!({ "requestId": request_id }),
+            RequestRule::SignIn => {
+                let body = format!("key={}", url_encode(&key.take().unwrap_or_default()));
+                json!({ "requestId": request_id, "method": "POST",
+                    "headers": [{ "name": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+                    "postData": base64::engine::general_purpose::STANDARD.encode(body) })
+            }
+            RequestRule::Fail(_) => {
+                let _ = connection
+                    .call(
+                        Some(&page),
+                        "Fetch.failRequest",
+                        json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
+                        CALL_WAIT,
+                    )
+                    .await;
+                continue;
+            }
+        };
+        if let Err(err) = connection
+            .call(Some(&page), "Fetch.continueRequest", answer, CALL_WAIT)
+            .await
+        {
+            tracing::debug!("presenter: a call tab request was not answered: {err}");
+        }
     }
 }
 

@@ -351,9 +351,9 @@ pub(crate) fn note_stage(slot_id: u64, frame: &Json) {
     }
 }
 
-/// Whether `stage` is a follow stage that `leg` holds.
+/// Whether `stage` is a follow stage (or the Assist presenter's) that `leg` holds.
 fn presents(stage: &Json, leg: &str) -> bool {
-    stage["kind"] == "follow" && stage["callLegId"].as_str() == Some(leg)
+    crate::rtc::follows_frames(stage) && stage["callLegId"].as_str() == Some(leg)
 }
 
 fn bound(slot_id: u64, call: &str, leg: &str) -> Option<Binding> {
@@ -518,11 +518,18 @@ fn join(
             obj.insert("boundGuest".into(), Json::Bool(matches!(&who, Who::Guest(_))));
             // a native screen share's leg (CltScreen) and its page leg: publish-only at the media node, its video the
             // screen, which its page leg is not sent
+            // the Assist presenter's call tab (CltBrowser, publishOnly) is publish-only the same way, its own leg named
+            // as the page leg it shares for, which is never sent anything (plans/Assist-Presenter.md §2.4)
+            let publish_only = matches!(out.get("publishOnly"), Some(Value::Bool(true)));
             match out
                 .get("screenOfLegId")
                 .map(to_plain_string)
                 .filter(|page| !page.is_empty())
-            {
+                .or_else(|| {
+                    publish_only
+                        .then(|| out.get("callLegId").map(to_plain_string))
+                        .flatten()
+                }) {
                 Some(page) => obj.insert("boundScreenOf".into(), Json::String(page)),
                 None => obj.remove("boundScreenOf"),
             };
@@ -976,6 +983,25 @@ fn deliver_signal(message: &TopicMessage) {
                 Some("recording") => {
                     crate::rtc::recorder::control(&factory, body);
                     return;
+                }
+                // the Assist presenter's notice to every leg, kept for later ones until it ends, and whether guests get
+                // its video (plans/Assist-Presenter.md §2.10)
+                Some("presenterNotice") => {
+                    let guests = Command::PresenterGuests {
+                        room: room.clone(),
+                        guests: body.get("guestsView").and_then(Json::as_bool).unwrap_or(false),
+                    };
+                    if let Err(code) = crate::rtc::command(guests) {
+                        tracing::debug!("the presenter's guests for {room} not set: {code}");
+                    }
+                    let frame = body.get("frame").cloned().unwrap_or(Json::Null);
+                    let keep = frame["state"] != "ended";
+                    Command::RoomNotice {
+                        room: room.clone(),
+                        kind: crate::rtc::NoticeKind::Presenter,
+                        frame,
+                        keep,
+                    }
                 }
                 _ => return,
             };

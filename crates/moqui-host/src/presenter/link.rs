@@ -67,7 +67,11 @@ impl WorkerLink {
             Ok(Err(_)) => Err(format!("browser worker {} closed before answering", self.label)),
             Err(_) => {
                 lock(&self.pending).remove(&id);
-                Err(format!("browser worker {} did not answer in {} seconds", self.label, wait.as_secs()))
+                Err(format!(
+                    "browser worker {} did not answer in {} seconds",
+                    self.label,
+                    wait.as_secs()
+                ))
             }
         }
     }
@@ -156,7 +160,10 @@ fn token() -> Result<String, String> {
         return Err("neither calls/presenter@token nor @token-file is set".to_string());
     }
     let path = match file.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(rest),
+        Some(rest) => std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(rest),
         None => std::path::PathBuf::from(&file),
     };
     std::fs::read_to_string(&path)
@@ -185,48 +192,50 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
     let max_sessions = super::setting_number("max-sessions", 2);
     let temp = factory.runtime_dir().join("tmp");
     let presenter = Arc::downgrade(presenter);
-    let spawned = std::thread::Builder::new().name("moqui-presenter-child".to_string()).spawn(move || loop {
-        let Some(port) = free_port() else {
-            tracing::error!("Assist presenter: no loopback port for the child worker");
-            std::thread::sleep(REDIAL);
-            continue;
-        };
-        let child = std::env::current_exe().and_then(|exe| {
-            let mut command = std::process::Command::new(exe);
-            command
-                .arg("browser-worker")
-                .args(["--listen", &format!("127.0.0.1:{port}")])
-                .args(["--token-env", CHILD_TOKEN_ENV])
-                .args(["--max-sessions", &max_sessions.to_string()])
-                .arg("--temp")
-                .arg(&temp)
-                .env(CHILD_TOKEN_ENV, &token)
-                .stdin(std::process::Stdio::null());
-            command.spawn()
-        });
-        let mut child = match child {
-            Ok(child) => child,
-            Err(err) => {
-                tracing::error!("Assist presenter: the child browser worker did not start: {err}");
+    let spawned = std::thread::Builder::new()
+        .name("moqui-presenter-child".to_string())
+        .spawn(move || loop {
+            let Some(port) = free_port() else {
+                tracing::error!("Assist presenter: no loopback port for the child worker");
                 std::thread::sleep(REDIAL);
                 continue;
+            };
+            let child = std::env::current_exe().and_then(|exe| {
+                let mut command = std::process::Command::new(exe);
+                command
+                    .arg("browser-worker")
+                    .args(["--listen", &format!("127.0.0.1:{port}")])
+                    .args(["--token-env", CHILD_TOKEN_ENV])
+                    .args(["--max-sessions", &max_sessions.to_string()])
+                    .arg("--temp")
+                    .arg(&temp)
+                    .env(CHILD_TOKEN_ENV, &token)
+                    .stdin(std::process::Stdio::null());
+                command.spawn()
+            });
+            let mut child = match child {
+                Ok(child) => child,
+                Err(err) => {
+                    tracing::error!("Assist presenter: the child browser worker did not start: {err}");
+                    std::thread::sleep(REDIAL);
+                    continue;
+                }
+            };
+            let label = format!("child 127.0.0.1:{port}");
+            let task = crate::edge::handle().spawn(dial_loop(
+                presenter.clone(),
+                format!("ws://127.0.0.1:{port}"),
+                token.clone(),
+                label,
+            ));
+            let status = child.wait();
+            task.abort();
+            if presenter.upgrade().is_none() {
+                return;
             }
-        };
-        let label = format!("child 127.0.0.1:{port}");
-        let task = crate::edge::handle().spawn(dial_loop(
-            presenter.clone(),
-            format!("ws://127.0.0.1:{port}"),
-            token.clone(),
-            label,
-        ));
-        let status = child.wait();
-        task.abort();
-        if presenter.upgrade().is_none() {
-            return;
-        }
-        tracing::warn!("Assist presenter: the child browser worker exited ({status:?}); starting it again");
-        std::thread::sleep(REDIAL);
-    });
+            tracing::warn!("Assist presenter: the child browser worker exited ({status:?}); starting it again");
+            std::thread::sleep(REDIAL);
+        });
     if let Err(err) = spawned {
         tracing::error!("Assist presenter: could not start the child worker's thread: {err}");
     }
@@ -256,7 +265,8 @@ async fn dial_loop(presenter: std::sync::Weak<Presenter>, url: String, token: St
 /// One link: connect, wait for `hello`, then read replies and events until it closes.
 async fn run_link(presenter: &Arc<Presenter>, url: &str, token: &str, label: &str) -> Result<(), Error> {
     let request = tokio_tungstenite::tungstenite::ClientRequestBuilder::new(
-        url.parse().map_err(|err| Error::new(format!("{url} is not a URL: {err}")))?,
+        url.parse()
+            .map_err(|err| Error::new(format!("{url} is not a URL: {err}")))?,
     )
     .with_header("Authorization", format!("Bearer {token}"));
     let (socket, _) = tokio_tungstenite::connect_async(request)
@@ -286,7 +296,10 @@ async fn run_link(presenter: &Arc<Presenter>, url: &str, token: &str, label: &st
         room: Mutex::new((number("sessions"), number("maxSessions"), text("sandbox"))),
     });
     if lock(&link.room).2 != "ok" {
-        tracing::warn!("Assist presenter: browser worker {label} refuses sessions: {}", lock(&link.room).2);
+        tracing::warn!(
+            "Assist presenter: browser worker {label} refuses sessions: {}",
+            lock(&link.room).2
+        );
     } else {
         tracing::info!("Assist presenter: connected to browser worker {label} ({worker_id})");
     }
@@ -317,7 +330,10 @@ async fn run_link(presenter: &Arc<Presenter>, url: &str, token: &str, label: &st
         };
         match protocol::type_of(&message) {
             "reply" => {
-                let waiter = message.get("id").and_then(Json::as_u64).and_then(|id| lock(&link.pending).remove(&id));
+                let waiter = message
+                    .get("id")
+                    .and_then(Json::as_u64)
+                    .and_then(|id| lock(&link.pending).remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(message);
                 }
@@ -381,7 +397,10 @@ fn keep_row(presenter: &Arc<Presenter>, link: &Arc<WorkerLink>, version: &str, f
             facade.create_or_update_value(&row)
         });
         if let Err(err) = written {
-            tracing::error!("Assist presenter: the row of browser worker {} was not written: {err}", link.label);
+            tracing::error!(
+                "Assist presenter: the row of browser worker {} was not written: {err}",
+                link.label
+            );
         }
     });
 }

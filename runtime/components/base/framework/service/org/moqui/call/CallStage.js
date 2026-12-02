@@ -12,6 +12,15 @@ function read(session) {
     ec.logger.error(`Call ${session.callSessionId} has an unreadable stage, treated as empty: ${String(session.stageState).slice(0, 200)}`)
     return empty()
 }
+/**
+ * The presenter's stage (kind browser, plans/Assist-Presenter.md §2.4) was taken or stopped: its session is told after
+ * the commit, so it pauses (its acts would not be seen).
+ */
+function lostBrowser(session, before, after, reason) {
+    if (before.kind !== 'browser' || !before.callLegId || after.callLegId === before.callLegId) return
+    ec.service.special().name('org.moqui.agent.PresenterServices.stageLost#Presenter')
+        .parameters({callLegId: before.callLegId, reason, byLegId: after.callLegId || null}).registerOnCommit()
+}
 function store(session, stage) {
     if (stage.requested) for (const key of Object.keys(stage.requested)) if (!stage.requests.includes(key)) delete stage.requested[key]
     const value = stage.callLegId || stage.requests.length ? JSON.stringify(stage) : null
@@ -27,13 +36,27 @@ function leave(session, legId) {
     if (stage.callLegId === legId) return store(session, Object.assign(empty(), {requests:stage.requests}))
     return store(session, stage)
 }
+/**
+ * The presenter's call tab takes the stage (kind browser), as the host who started the presenter approved: in any mode,
+ * Hosts mode too, but never over another presenter, which it waits for. False when it did not take it.
+ */
+function presentFor(session, legId) {
+    const stage = read(session)
+    if (stage.callLegId && stage.callLegId !== legId) return false
+    if (stage.kind === 'browser' && stage.callLegId === legId) return true
+    present(session, stage, legId, 'browser', null)
+    stage.requests = stage.requests.filter(id => id !== legId)
+    store(session, stage)
+    return true
+}
 function present(session,stage,leg,kind,pageId) {
     if (stage.kind !== kind || stage.callLegId !== leg) {
-        if (kind === 'follow') stage.followEpoch = Number(session.revision || 0) + 1
+        // the presenter's tab sends follow frames for its content tab's screens as a follow presenter does
+        if (kind === 'follow' || kind === 'browser') stage.followEpoch = Number(session.revision || 0) + 1
         else delete stage.followEpoch
         delete stage.inkMode
         delete stage.inkEmbedded
-        if (kind === 'screen') stage.inkEpoch = Number(session.revision || 0) + 1
+        if (kind === 'screen' || kind === 'browser') stage.inkEpoch = Number(session.revision || 0) + 1
         else delete stage.inkEpoch
     }
     let data={}
@@ -53,8 +76,10 @@ function end(session) { return store(session, empty()) }
 /** A leg's page connected again (a reload, a new socket): its screen share is gone with the old page, so its screen stage ends. */
 function rebound(session, legId) {
     const stage = read(session)
-    if (stage.kind !== 'screen' || stage.callLegId !== legId) return false
-    return store(session, Object.assign(empty(), {requests:stage.requests, requested:stage.requested}))
+    if (!['screen', 'browser'].includes(stage.kind) || stage.callLegId !== legId) return false
+    const after = Object.assign(empty(), {requests:stage.requests, requested:stage.requested})
+    lostBrowser(session, stage, after, 'rebound')
+    return store(session, after)
 }
 
 const one = (entity, fields) => ec.entity.find('moqui.call.' + entity).condition(fields).disableAuthz().one()
@@ -65,7 +90,8 @@ function personOf(legId) {
 function setMode(session, mode) {
     const stage = read(session)
     stage.requests = []
-    if (mode !== 'CsmAnyone' && stage.callLegId && personOf(stage.callLegId)?.roleEnumId !== 'CprHost') return end(session)
+    // the presenter's stage stays: a host put it there (plans/Assist-Presenter.md §2.4)
+    if (mode !== 'CsmAnyone' && stage.callLegId && stage.kind !== 'browser' && personOf(stage.callLegId)?.roleEnumId !== 'CprHost') return end(session)
     return store(session, stage)
 }
 
@@ -82,7 +108,7 @@ function change(p, engine) {
     }
     if (!one('CallConnection', {callLegId:p.callLegId, generation:p.generation, statusId:'CcsActive'}))
         return engine.refuse('staleGeneration', 'Join the call on this connection first')
-    const mode = session.shareModeEnumId || 'CsmAnyone', stage = read(session)
+    const mode = session.shareModeEnumId || 'CsmAnyone', stage = read(session), before = read(session)
     const host = actor.roleEnumId === 'CprHost'
     const leg = p.callLegId, target = p.targetLegId || leg
     if (p.action === 'ask' || p.action === 'take') {
@@ -114,7 +140,7 @@ function change(p, engine) {
         if (!present(session,stage,target,req.kind,req.wikiPageId)) return engine.refuse('notFound','Board not found')
         stage.requests = stage.requests.filter(id => id !== target)
     } else if (p.action === 'inkMode' || p.action === 'inkSurface') {
-        if (stage.kind !== 'screen' || (stage.callLegId !== leg && (!host || p.action === 'inkSurface')))
+        if (!['screen', 'browser'].includes(stage.kind) || (stage.callLegId !== leg && (!host || p.action === 'inkSurface')))
             return engine.refuse('notAllowed','Only the presenter or a host may manage share annotation')
         if (p.action === 'inkMode') {
             if (!['off','hosts','everyone'].includes(p.mode)) return engine.refuse('badRequest','Unknown drawing permission')
@@ -133,6 +159,7 @@ function change(p, engine) {
         return engine.refuse('badRequest', 'Unknown stage action')
     }
     let current = stage
+    lostBrowser(session, before, stage, p.action)
     if (store(session, stage)) {
         // bump drops the legs that left, and publishes the stage itself when that changed it
         const published = engine.bump(session)
@@ -142,4 +169,4 @@ function change(p, engine) {
     }
     return {stage:current, stageRevision:Number(session.revision), shareModeEnumId:mode}
 }
-;({read, end, leave, rebound, setMode, change, recurring})
+;({read, end, leave, rebound, setMode, change, recurring, presentFor})

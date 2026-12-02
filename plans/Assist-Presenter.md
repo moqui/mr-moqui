@@ -1,6 +1,7 @@
 # Assist presenter
 
-Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 built (Dec 2), the rest not. Decisions D1 to D21 are the user's of
+Status 2026-12-02: plan, checked against the code (Dec 2); AP0 run (§2.12), open point 1 decided; AP1 to AP3 built (Dec 2) with
+regression tests, not yet run in a live call (Testing-Needed); AP4 on not built. Decisions D1 to D21 are the user's of
 2026-11-30, D22 and D23 of 2026-12-02 (D22 revises D16), D24 to D27 from the check; open point 1 is decided by AP0. The facts of §1 were read from the
 code on Dec 2; the items marked "to check" are checked in AP0 before anything depends on them.
 
@@ -268,7 +269,10 @@ for CONNECT and plain HTTP, with no reqwest underneath.
   allow list that is not empty is the only web reachable.
 - **Always:** `http` and `https` only (no `file:`, `chrome:`, `data:` navigations, `blob:` only from the page itself);
   downloads, uploads, permissions (camera, microphone, location, notifications, clipboard) refused; popups open in the
-  content tab; WebRTC in the content tab off (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`); no
+  content tab; WebRTC in the content tab off (taken away in its pages before their scripts run: the call tab shares the
+  browser and its media must reach the media server, so `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`,
+  which would also hold the call tab, is not used; AP5 checks the content tab's WebRTC is out of reach of an untrusted
+  page before external sites open, D28); no
   extensions; Safe Browsing as the open point of Autofill-Tools §7.4 decides; certificate errors refuse the page.
 - The call tab reaches only the server and the media server.
 
@@ -450,7 +454,7 @@ All are the user's of 2026-11-30.
 | D20 | On a bot check the agent stops, says so and hands the link to the requester; it never evades a check | A site's refusal is respected |
 | D21 | Pointing is an overlay in the content tab, not the stage's ink | In the picture and the recording; ink stays the people's |
 
-D22 and D23 are the user's of 2026-12-02; D24 to D27 follow from the check against the code on that date.
+D22 and D23 are the user's of 2026-12-02; D24 to D27 follow from the check against the code on that date, D28 from AP2.
 
 | | Decision | Why |
 |---|---|---|
@@ -460,6 +464,7 @@ D22 and D23 are the user's of 2026-12-02; D24 to D27 follow from the check again
 | D25 | A queue per session in front of per-requester conversations; each request runs as its requester with the session's state as context | A conversation belongs to one person; the audit and the quota name the requester |
 | D26 | One `browser` tool with an action; its page text wrapped as untrusted | Providers refuse dotted names; the screen tool's output is not wrapped today |
 | D27 | External web waits for a watch of the server's Chromium and needs a Stable or distribution build | RC1 covers only the desktop app; snapshots miss security merges |
+| D28 | (AP2) The content tab's WebRTC is taken away in its pages, not by the browser-wide flag; the presenter leg is publish-only through `screen_of` naming itself; the call tab's page is `/qapps/BasicComms/Calls/PresenterCall`, so the chat user is in `BASIC_COMMS_USERS` | The call tab shares the browser and needs the media server; the SFU's publish-only path needs no new join parameter |
 
 ## 6. Open points
 
