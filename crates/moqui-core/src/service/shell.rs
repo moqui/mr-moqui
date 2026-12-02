@@ -45,6 +45,7 @@ pub(in crate::service) fn register(
     rust_service!(map, get_appearance)?;
     rust_service!(map, get_appearance_policy)?;
     rust_service!(map, get_color_scheme_css)?;
+    rust_service!(map, get_scheme_contrast)?;
     rust_service!(map, set_user_screen_theme)?;
     Ok(())
 }
@@ -368,6 +369,33 @@ fn get_color_scheme_css(
         None => String::new(),
     };
     Ok(BTreeMap::from([("css".to_string(), Value::String(css))]))
+}
+
+/// `get#SchemeContrast`: the WCAG 2 contrast of the pairs of a color scheme's tokens that must read
+/// ([`crate::screen::sri::appearance::scheme_contrast`]), in light and then dark mode. In: `colorSchemeId`. Out:
+/// `checks` (`mode`, `foreground`, `background`, their values, `ratio`, `minimum`, `passes`) and `passes`, true when
+/// every check passes; an unknown scheme has none.
+fn get_scheme_contrast(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let scheme = match text(parameters, "colorSchemeId") {
+        Some(id) => crate::screen::sri::appearance::color_scheme(&id).map_err(|err| LibError::new(err.to_string()))?,
+        None => None,
+    };
+    let checks = scheme
+        .as_ref()
+        .map(crate::screen::sri::appearance::scheme_contrast)
+        .unwrap_or_default();
+    let passes = checks.iter().all(crate::screen::sri::appearance::ContrastCheck::passes);
+    let checks: Vec<Value> = checks
+        .iter()
+        .map(crate::screen::sri::appearance::ContrastCheck::as_value)
+        .collect();
+    Ok(BTreeMap::from([
+        ("checks".to_string(), Value::List(checks)),
+        ("passes".to_string(), Value::Bool(passes)),
+    ]))
 }
 
 /// `set#UserScreenTheme`: the current user's Quasar theme (docs/ui/Qvt-Client.md, Themes), one of the `themes` the

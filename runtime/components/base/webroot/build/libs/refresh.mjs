@@ -649,6 +649,23 @@ SIL Open Font License 1.1 (the fonts): the full text is in licenses/OFL-1.1.txt,
     licenseFiles: ['LICENSE'],
   },
   {
+    // The Lab theme's fonts (WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), and ScreenFontOptions a user may choose:
+    // Orbitron for headings and Barlow for text (both OFL). The woff2 files only; their @font-face rules are css/font-orbitron.css
+    // and css/font-barlow.css, the options' style sheets, linked only while one is in use. Pinned Dec 1, 2026; 5.3.0 of both was
+    // published Jul 19, 2026.
+    id: 'orbitron', name: 'Orbitron (variable, latin)', npm: '@fontsource-variable/orbitron', license: 'OFL-1.1',
+    copy: [['files/orbitron-latin-wght-normal.woff2', 'orbitron/orbitron-latin-wght-normal.woff2']],
+    licenseFiles: ['LICENSE'],
+  },
+  {
+    id: 'barlow', name: 'Barlow (400 to 700 and 400 italic, latin and latin-ext)', npm: '@fontsource/barlow', license: 'OFL-1.1',
+    copy: [
+      ...['400-normal', '400-italic', '500-normal', '600-normal', '700-normal'].flatMap((face) => ['latin', 'latin-ext'].map((subset) =>
+        [`files/barlow-${subset}-${face}.woff2`, `barlow/barlow-${subset}-${face}.woff2`])),
+    ],
+    licenseFiles: ['LICENSE'],
+  },
+  {
     id: 'chartjs', name: 'Chart.js', npm: 'chart.js', license: 'MIT',
     copy: [['dist/chart.umd.min.js', 'chartjs/chart.umd.min.js']],
     licenseFiles: ['LICENSE.md'],

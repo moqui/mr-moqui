@@ -311,6 +311,16 @@ body:not(.body--dark) .q-page { background-image:repeating-linear-gradient(180de
     <moqui.screen.ScreenFontOption fontOptionId="SOURCE_SANS" fontKindEnumId="SFK_SANS" sequenceNum="4" description="Source Sans 3"
             fontFamily="&quot;Source Sans 3&quot;, system-ui, sans-serif"
             stylesheetLocation="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&amp;display=swap"/>
+    <!-- served from this server (css/font-*.css over libs/); the themes' own fonts, and choices like the others -->
+    <moqui.screen.ScreenFontOption fontOptionId="NOTO_SANS" fontKindEnumId="SFK_SANS" sequenceNum="5" description="Noto Sans"
+            fontFamily="&quot;Noto Sans&quot;, system-ui, sans-serif" stylesheetLocation="/css/font-noto-sans.css"/>
+    <moqui.screen.ScreenFontOption fontOptionId="BARLOW" fontKindEnumId="SFK_SANS" sequenceNum="6" description="Barlow"
+            fontFamily="Barlow, system-ui, sans-serif" stylesheetLocation="/css/font-barlow.css"/>
+    <moqui.screen.ScreenFontOption fontOptionId="ORBITRON" fontKindEnumId="SFK_SANS" sequenceNum="7" description="Orbitron (display, for headings)"
+            fontFamily="Orbitron, Barlow, system-ui, sans-serif" stylesheetLocation="/css/font-orbitron.css"/>
+    <!-- the system's own, nothing to load: Segoe UI where Windows has it, else the system's sans; a book serif, else Georgia -->
+    <moqui.screen.ScreenFontOption fontOptionId="SEGOE_UI" fontKindEnumId="SFK_SANS" sequenceNum="8" description="Segoe UI (Windows)"
+            fontFamily="&quot;Segoe UI Variable Text&quot;, &quot;Segoe UI&quot;, system-ui, -apple-system, sans-serif"/>
     <moqui.screen.ScreenFontOption fontOptionId="SYSTEM_SERIF" fontKindEnumId="SFK_SERIF" sequenceNum="11" description="System Serif"
             fontFamily="Georgia, Cambria, &quot;Times New Roman&quot;, serif"/>
     <moqui.screen.ScreenFontOption fontOptionId="MERRIWEATHER" fontKindEnumId="SFK_SERIF" sequenceNum="12" description="Merriweather"
@@ -319,6 +329,8 @@ body:not(.body--dark) .q-page { background-image:repeating-linear-gradient(180de
     <moqui.screen.ScreenFontOption fontOptionId="SOURCE_SERIF" fontKindEnumId="SFK_SERIF" sequenceNum="13" description="Source Serif 4"
             fontFamily="&quot;Source Serif 4&quot;, Georgia, serif"
             stylesheetLocation="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,600;0,700;1,400&amp;display=swap"/>
+    <moqui.screen.ScreenFontOption fontOptionId="BOOK_SERIF" fontKindEnumId="SFK_SERIF" sequenceNum="14" description="Book Serif (system)"
+            fontFamily="Charter, &quot;Bitstream Charter&quot;, &quot;Sitka Text&quot;, Cambria, Georgia, serif"/>
     <moqui.screen.ScreenFontOption fontOptionId="SYSTEM_MONO" fontKindEnumId="SFK_MONO" sequenceNum="21" description="System Mono"
             fontFamily="ui-monospace, SFMono-Regular, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace"/>
     <moqui.screen.ScreenFontOption fontOptionId="ATKINSON_MONO" fontKindEnumId="SFK_MONO" sequenceNum="22" description="Atkinson Hyperlegible Mono"

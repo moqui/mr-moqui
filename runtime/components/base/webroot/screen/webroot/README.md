@@ -23,6 +23,7 @@ the html render mode, comes to use another file, add the file to that list.
 | `js/*.js` (`MoquiLib.js`, `WebrootVue.qvt.js` and the rest) | client of the `qvt` mode and the `/qapps` shell (Vue 3.5, Quasar 2.35); `js/README.md` lists the files, [docs/ui/Qvt-Client.md](../../../../../../docs/ui/Qvt-Client.md) is the reference |
 | `css/WebrootVue.qvt.css` | style sheet of the `qvt` shell and widgets: only what Quasar 2.35 has no prop for (tonal buttons, the div-table rules, the container-box accents, print) |
 | `css/WebrootVue.qvt.green-screen.css` | the Green Screen theme's look over that sheet (mono font, square corners, ASCII-style borders), from the tokens so any color scheme recolors it ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
+| `css/font-barlow.css`, `css/font-orbitron.css`, `css/font-noto-sans.css` | the `@font-face` sheets of the Barlow, Orbitron and Noto Sans font options (`WebrootQuasarThemeData.xml`), over the fonts in `libs/`, linked only while a user or a scheme uses one |
 | `images/`, `MoquiLogo100.png`, `favicon.ico` | logo and icon |
 | `manifest.webmanifest`, `images/pwa-icon-*` | the `/qapps` web app's manifest and icons (the Moqui logo drawn at 192 and 512, a maskable 512 and an SVG) |
 | `sw.js` | the PWA's service worker: caches only versioned shell assets, shows Web Push notifications; served uncached with `Service-Worker-Allowed: /` ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#install-and-web-push)) |
@@ -51,6 +52,8 @@ hashes, licenses and package integrity. `libs/NOTICES.md` contains the notices. 
 | Material Icons | 1.13.14 | `material-icons/material-icons.css` and `.woff2`, `.woff` beside it | `qvt` pages (icon names without a prefix: `menu`, `add`) |
 | Material Symbols Outlined | 0.47.6 (npm `@material-symbols/font-400`) | `material-symbols/outlined.css`, `material-symbols/material-symbols-outlined.woff2` (weight 400, 0.5 MB) | `qvt` pages (the `sym_o_*` names and Quasar's icon set) |
 | Atkinson Hyperlegible Next and Mono | 5.3.0 (npm `@fontsource-variable/atkinson-hyperlegible-{next,mono}`) | `atkinson-{next,mono}/atkinson-hyperlegible-{next,mono}-{latin,latin-ext}-wght-{normal,italic}.woff2` (variable, 170 KB in all) | `qvt` pages: the default text and code fonts, `@font-face` in `css/WebrootVue.qvt.css` |
+| Orbitron | 5.3.0 (npm `@fontsource-variable/orbitron`) | `orbitron/orbitron-latin-wght-normal.woff2` (variable, 12 KB) | the ORBITRON font option (the Lab theme's headings), `css/font-orbitron.css` |
+| Barlow | 5.3.0 (npm `@fontsource/barlow`) | `barlow/barlow-{latin,latin-ext}-{400,500,600,700}-normal.woff2`, `barlow-{latin,latin-ext}-400-italic.woff2` (200 KB in all) | the BARLOW font option (the Lab theme's text), `css/font-barlow.css` |
 | Chart.js | 4.5.1 | `chartjs/chart.umd.min.js`, global `Chart` | Lazy, Assist and chart widgets; the Marble ledger charts |
 | Mermaid | 11.17.2 | `mermaid/mermaid.min.js`, global `mermaid` | Lazy, Assist. `mermaid.init` no longer exists in 11, call `mermaid.run`. |
 | Marked | 18.1.1 | `marked/marked.umd.min.js`, global `marked` | Assist panel, markdown textarea |

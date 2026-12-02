@@ -23,6 +23,7 @@ pub mod cache;
 pub mod certificate;
 pub mod codec;
 pub mod collection;
+pub mod color;
 pub mod context_stack;
 pub mod cron;
 pub mod datefmt;

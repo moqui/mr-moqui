@@ -63,8 +63,9 @@ body:not(.body--dark) :is(.q-card, .q-menu, .q-table__card, .q-stepper, .q-tab-p
 .q-layout .q-drawer { background:var(--m-drawer-bg); }
 #top { background:var(--m-header-bg); color:var(--m-header-fg); }
 /* The shape tokens (crates/moqui-core/src/screen/sri/appearance.rs, SHAPE_TOKENS): a scheme sets them as it sets its colors, to change the
-   header, the page, buttons, cards and the current screen of the menu without reaching into the shell's markup. Unset, each is the look
-   above and Quasar's; the user's corners (m-radius-*) win over btn-radius and card-radius. */
+   header, the page, buttons, cards, fields, the menu's current screen and the open app's rows (drawer-path-bg) and a table's selected
+   rows (selection-bg, selection-fg, below) without reaching into the shell's markup. Unset, each is the look above and Quasar's; the
+   user's corners (m-radius-*) win over btn-radius, card-radius and field-radius. */
 #top { background-image:var(--m-header-bg-image, none); box-shadow:var(--m-header-shadow, none); }
 #top.q-header--bordered { border-bottom:var(--m-header-border, 1px solid var(--m-border)); }
 /* the Constitution's reference viewer (WebrootConstitution.js): 90% of the height and at most 1000 px or 90% wide; a phone's whole screen */
@@ -83,6 +84,7 @@ body { background-image:var(--m-page-bg-image, none); }
 .q-btn.bg-primary { background:var(--m-btn-primary-bg, var(--q-primary)) !important; }
 .q-card { border-radius:var(--m-card-radius, 4px); }
 .q-card--bordered { border:var(--m-card-border, 1px solid var(--m-border)); }
+.q-field--outlined .q-field__control { border-radius:var(--m-field-radius, 4px); }
 
 a { color:var(--m-link); text-decoration:none; }
 .q-menu a, .q-toolbar a { color:inherit; }
@@ -193,12 +195,12 @@ body:not(.body--dark) .q-field--outlined .q-field__control { background:var(--m-
 .m-drawer > .q-item.m-drawer-app { min-height:38px; font-weight:500; }
 .m-drawer > .q-item.m-drawer-app ~ .q-item.m-drawer-app { border-top:1px solid var(--m-divider); }
 .m-drawer > .q-item.m-drawer-screen.m-drawer-on-path { font-weight:500; }
-.m-drawer > .q-item.m-drawer-in-app { background:color-mix(in srgb, var(--q-primary) 6%, transparent); }
+.m-drawer > .q-item.m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 6%, transparent)); }
 .m-drawer > .q-item.m-drawer-app.m-drawer-in-app { color:var(--m-link); }
 /* a menu group's caption (menu-group), above the first of its run of items, indented as they are */
 .m-drawer > .m-drawer-group { padding-top:10px; padding-bottom:2px; padding-right:8px; font-size:11px; line-height:16px; letter-spacing:.04em;
     text-transform:uppercase; color:var(--m-text-muted); }
-.m-drawer > .m-drawer-group.m-drawer-in-app { background:color-mix(in srgb, var(--q-primary) 6%, transparent); }
+.m-drawer > .m-drawer-group.m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 6%, transparent)); }
 .m-drawer > .q-item.m-drawer-nested::before { content:""; position:absolute; top:0; bottom:0; left:var(--m-guide, 12px);
     border-left:1px solid rgba(0,0,0,.12); }
 .m-drawer > .q-item.m-drawer-current { color:var(--m-drawer-current-fg, var(--m-link)); font-weight:500;
@@ -224,7 +226,7 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .m-drawer-foot { display:flex; padding:2px 6px; border-top:1px solid rgba(0,0,0,.08); }
 .body--dark .m-drawer > .q-item.m-drawer-app ~ .q-item.m-drawer-app, .body--dark .m-drawer-foot { border-color:rgba(255,255,255,.1); }
 .body--dark .m-drawer > .q-item.m-drawer-nested::before { border-color:rgba(255,255,255,.14); }
-.body--dark .m-drawer > .q-item.m-drawer-in-app { background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
+.body--dark .m-drawer > :is(.q-item, .m-drawer-group).m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 12%, transparent)); }
 .body--dark .m-drawer > .q-item.m-drawer-current { background:var(--m-drawer-current-bg, color-mix(in srgb, var(--q-primary) 26%, transparent)); }
 
 /* the app title as the menu of the app's top-level screens: the size of the breadcrumbs that follow it and in line with them, not a toolbar button */
@@ -474,11 +476,14 @@ td, .td { min-height:21px; }
 .q-table .tbody .td:before, .q-table .tbody .td:after { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }
 .q-table .tbody .td:before { background: rgba(0,0,0,0.03); content: ''; opacity: 0; transition: opacity 150ms ease; }
 .q-table .tbody .td:after { background: rgba(0,0,0,0.06); }
-.q-table .tbody .tr.selected .td:after { content: ''; }
+/* a selected row: the selection-bg shape token over the cell (any background, such as a gradient), its text the selection-fg */
+.q-table .tbody .tr.selected .td:after { content: ''; background: var(--m-selection-bg, rgba(0,0,0,0.06)); }
+.q-table .tbody .tr.selected .td { color: var(--m-selection-fg, inherit); }
 body.desktop .q-table .tr:not(.q-tr--no-hover):hover .td:not(.q-td--no-hover):before { opacity: 1; }
 .q-table--dark .q-table__bottom, .q-table--dark .thead, .q-table--dark .tr, .q-table--dark .th, .q-table--dark .td { border-color: var(--m-border); }
 .q-table--dark .tbody .td:before { background: rgba(255,255,255,0.07); }
 .q-table--dark .tbody .td:after { background: rgba(255,255,255,0.1); }
+.q-table--dark .tbody .tr.selected .td:after { background: var(--m-selection-bg, rgba(255,255,255,0.1)); }
 .q-table__card { border-radius:4px; }
 
 .q-table .q-virtual-scroll__padding .tr { height: 0 !important; }
