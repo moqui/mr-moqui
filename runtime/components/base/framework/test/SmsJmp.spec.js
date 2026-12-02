@@ -210,3 +210,32 @@ feature("disconnecting ends the number's JMP texts, and self-service off refuses
         off.reasonCode == "selfServiceOff"
     }
 })
+
+feature("a number's calls are by its JMP bridge only on one, and a Jingle call is taken only from that bridge's gateway", {
+    when() {
+        const store = (phoneNumber, messagingBridgeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber, messagingBridgeId,
+            routeTypeEnumId: "PnrUser", routeId: OWNER, roomTextsEnabled: "N", callsByEnumId: "PcbBridge"})
+        const onSms = store(NUM_SMS, SMS)
+        const onJmp = store(NUM_JMP, JMP)
+        const receive = (toNumber, fromDomain) => sys(() => ec.service.sync().name(VOICE + "receive#PhoneCall").parameters({toNumber,
+            fromNumber: "+15552229109", instanceId: "sms-jmp-spec-node", jingle: true, fromDomain}).call()) || {}
+        // another domain than the bridge's gateway, and a number whose calls are by its trunk, are not found
+        const otherDomain = receive(NUM_JMP, "evil.example")
+        const byTrunk = receive(NUM_SMS, "cheogram.com")
+        // from the gateway the call goes on past the number (no SIP engine runs here: voiceUnavailable)
+        const fromGateway = receive(NUM_JMP, "cheogram.com")
+        ec.message.clearErrors()
+        const back = admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_JMP, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser",
+            routeId: OWNER, roomTextsEnabled: "N", callsByEnumId: "PcbTrunk"})
+        return {onSms, onJmp, otherDomain, byTrunk, fromGateway, back, row: numberRow(NUM_JMP)}
+    },
+    then({onSms, onJmp, otherDomain, byTrunk, fromGateway, back, row}) {
+        onSms.reasonCode == "notJmp"
+        onJmp.errors == ""
+        otherDomain.reasonCode == "notFound"
+        byTrunk.reasonCode == "notFound"
+        fromGateway.reasonCode == "voiceUnavailable"
+        back.errors == ""
+        !row.callsByEnumId
+    }
+})

@@ -37,6 +37,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration description="Other provider (TLS, SRTP)" enumId="VppGeneric" enumCode="generic" enumTypeId="VoiceProviderProfile" sequenceNum="8" optionValue="N"/>
     <moqui.basic.Enumeration description="PBX on a private network (UDP or TCP, plain RTP allowed)" enumId="VppPlainLan" enumCode="plainLan" enumTypeId="VoiceProviderProfile" sequenceNum="9" optionValue="Y"/>
 
+    <!-- how a number's calls come and go (plans/JMP-Chat.md J5): by its trunk, or by its JMP bridge as Jingle calls -->
+    <moqui.basic.EnumerationType description="Phone Number Calls By" enumTypeId="PhoneNumberCallsBy"/>
+    <moqui.basic.Enumeration description="Its trunk (SIP)" enumId="PcbTrunk" enumCode="trunk" enumTypeId="PhoneNumberCallsBy" sequenceNum="1"/>
+    <moqui.basic.Enumeration description="Its JMP bridge (Jingle)" enumId="PcbBridge" enumCode="bridge" enumTypeId="PhoneNumberCallsBy" sequenceNum="2"/>
+
     <moqui.basic.StatusType description="Voice Trunk" statusTypeId="VoiceTrunk"/>
     <moqui.basic.StatusItem statusId="VtsUnknown" statusTypeId="VoiceTrunk" sequenceNum="1" description="Not checked yet"/>
     <moqui.basic.StatusItem statusId="VtsRegistered" statusTypeId="VoiceTrunk" sequenceNum="2" description="Registered"/>

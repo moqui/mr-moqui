@@ -544,7 +544,8 @@ adapter name `sms-jmp`, network SMS) is a [JMP](https://jmp.chat) personal numbe
 messages between the number's address on this server (`+15551234567@<xmpp-server@domain>`) and the outside numbers'
 at JMP's gateway (`+15557654321@cheogram.com`), over the server's XMPP federation ([XMPP, Federation](XMPP.md#federation)).
 No webhook, no provider key: the federation stream authenticates the gateway's domain. Its calls come by the number's
-SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)) into the same pair room.
+SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the gateway with no SIP account
+([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)), into the same pair room.
 
 1. **On this server**: XMPP on with its domain, and federation on (`xmpp-server@s2s-enabled`, its port 5269 open and
    the domain's `_xmpp-server._tcp` record); System, Readiness warns of a JMP number while federation is off. The

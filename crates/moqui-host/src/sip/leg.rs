@@ -43,6 +43,7 @@ use moqui_rtc::audio::{saturate, FRAME};
 use moqui_sip::media::{PhoneMedia, Received};
 use moqui_sip::sdp::Negotiated;
 
+use super::jingle_media::{Driven, JingleMedia};
 use super::voicemail::{RecordPlan, Recorded, Recording};
 
 use crate::rtc::media::{self, Consumer, Kinds, PcmSource};
@@ -89,6 +90,10 @@ pub(crate) enum LegCommand {
     Mute(bool),
     /// V5: the leg's audio joins another room (a merge): its source and consumer move there.
     Move(String),
+    /// J5: a Jingle session's answer to its offer (a session-accept's SDP).
+    JingleAnswer(String),
+    /// J5: a candidate the far end of a Jingle session found later (an SDP `candidate:` value).
+    JingleCandidate(String),
     Stop,
 }
 
@@ -200,6 +205,33 @@ impl LegMedia {
             Some(settled) => Some(PhoneMedia::new(&settled)?),
             None => None,
         };
+        LegMedia::spawn(leg, socket, Transport::Rtp(media.map(Box::new)), source, consumer, notes)
+    }
+
+    /// Starts a Jingle leg (J5): as [`LegMedia::start`], its media the str0m session `media` on `socket`.
+    pub(crate) fn start_jingle(
+        room: &str,
+        leg: &str,
+        socket: UdpSocket,
+        media: JingleMedia,
+        notes: tokio::sync::mpsc::UnboundedSender<LegNote>,
+    ) -> Result<LegMedia, String> {
+        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let source = media::add_pcm_source(room, in_room(leg))
+            .map_err(|code| format!("the leg's audio did not start: {code}"))?;
+        let consumer = media::attach(room, Kinds::Audio, CONSUMER_QUEUE)
+            .map_err(|code| format!("the room's audio did not start: {code}"))?;
+        LegMedia::spawn(leg, socket, Transport::Jingle(Box::new(media)), source, consumer, notes)
+    }
+
+    fn spawn(
+        leg: &str,
+        socket: UdpSocket,
+        media: Transport,
+        source: PcmSource,
+        consumer: Consumer,
+        notes: tokio::sync::mpsc::UnboundedSender<LegNote>,
+    ) -> Result<LegMedia, String> {
         let (commands, inbox) = channel();
         let worker = Worker {
             leg: leg.to_string(),
@@ -257,10 +289,17 @@ fn read_datagrams(socket: &UdpSocket, buf: &mut [u8], max: usize, mut each: impl
     read
 }
 
+/// How a leg's audio crosses the network: RTP (a trunk's or a phone's, plain or SDES, once settled), or a Jingle
+/// session's ICE and DTLS-SRTP (J5).
+enum Transport {
+    Rtp(Option<Box<PhoneMedia>>),
+    Jingle(Box<JingleMedia>),
+}
+
 struct Worker {
     leg: String,
     socket: UdpSocket,
-    media: Option<PhoneMedia>,
+    media: Transport,
     source: PcmSource,
     consumer: Consumer,
     room: AudioRoom,
@@ -323,8 +362,8 @@ impl Worker {
             // the phone's packets, at most MAX_DATAGRAMS_PER_TICK, and its digits at most a rate
             let (socket, media, digits, notes, leg) =
                 (&self.socket, &mut self.media, &mut self.digits, &self.notes, &self.leg);
-            read_datagrams(socket, &mut buf, MAX_DATAGRAMS_PER_TICK, |packet, from| {
-                if let Some(media) = media.as_mut() {
+            read_datagrams(socket, &mut buf, MAX_DATAGRAMS_PER_TICK, |packet, from| match media {
+                Transport::Rtp(Some(media)) => {
                     if let Received::Digit(digit) = media.receive(from, packet) {
                         if digits.take(Instant::now()) {
                             let _ = notes.send(LegNote::Digit {
@@ -334,7 +373,22 @@ impl Worker {
                         }
                     }
                 }
+                Transport::Rtp(None) => {}
+                Transport::Jingle(session) => session.receive(from, packet, Instant::now()),
             });
+            // a Jingle session's timers and what it sends (ICE, DTLS, RTCP), each tick
+            if let Transport::Jingle(session) = &mut self.media {
+                let socket = &self.socket;
+                let driven = session.drive(Instant::now(), |to, datagram| {
+                    if let Err(err) = socket.send_to(datagram, to) {
+                        tracing::debug!("Jingle leg: a datagram was not sent: {err}");
+                    }
+                });
+                if driven == Driven::Closed {
+                    self.gone();
+                    return;
+                }
+            }
             let mixer = self.room.tick();
             let mut out = match self.looped.as_ref().filter(|audio| !audio.is_empty()) {
                 Some(audio) => {
@@ -359,7 +413,18 @@ impl Worker {
                     tag,
                 });
             }
-            let Some(media) = self.media.as_mut() else { continue };
+            let media = match &mut self.media {
+                Transport::Rtp(Some(media)) => media,
+                Transport::Rtp(None) => continue,
+                Transport::Jingle(session) => {
+                    session.send(&out, Instant::now());
+                    let pulled = session.pull(&mut pcm);
+                    if !self.heard(pulled, &pcm) {
+                        return;
+                    }
+                    continue;
+                }
+            };
             if let Some(packet) = media.send(&out) {
                 let to = media.remote();
                 if !moqui_sip::media::media_target_allowed(to, local) {
@@ -373,20 +438,29 @@ impl Worker {
                 }
             }
             let pulled = media.pull(&mut pcm);
-            // a voicemail records every tick, a missing packet as silence, so its length is the call's time
-            if let Some(recording) = self.recording.as_mut() {
-                let frame: &[i16] = if pulled { &pcm } else { &[0; FRAME] };
-                if !recording.push(frame) {
-                    self.end_recording();
-                }
-            }
-            if pulled && !self.muted {
-                if let Err("closed") = self.source.push(&pcm) {
-                    self.gone();
-                    return;
-                }
+            if !self.heard(pulled, &pcm) {
+                return;
             }
         }
+    }
+
+    /// The phone's frame of this tick (`pulled` when one came, in `pcm`): recorded for a voicemail, and to the room
+    /// unless muted. False when the room closed (the leg is gone).
+    fn heard(&mut self, pulled: bool, pcm: &[i16]) -> bool {
+        // a voicemail records every tick, a missing packet as silence, so its length is the call's time
+        if let Some(recording) = self.recording.as_mut() {
+            let frame: &[i16] = if pulled { pcm } else { &[0; FRAME] };
+            if !recording.push(frame) {
+                self.end_recording();
+            }
+        }
+        if pulled && !self.muted {
+            if let Err("closed") = self.source.push(pcm) {
+                self.gone();
+                return false;
+            }
+        }
+        true
     }
 
     /// Ends the voicemail recording, if one is going, and reports it.
@@ -401,27 +475,43 @@ impl Worker {
 
     fn command(&mut self, command: LegCommand) {
         match command {
-            LegCommand::Settled(settled) => match self.media.as_mut() {
-                Some(media) if media.takes(&settled) => media.update(&settled),
-                _ => match PhoneMedia::new(&settled) {
+            LegCommand::Settled(settled) => match &mut self.media {
+                Transport::Rtp(Some(media)) if media.takes(&settled) => media.update(&settled),
+                Transport::Jingle(_) => {}
+                Transport::Rtp(_) => match PhoneMedia::new(&settled) {
                     Ok(mut media) => {
                         if let Some(ip) = self.allow {
                             media.allow_source(ip);
                         }
-                        self.media = Some(media);
+                        self.media = Transport::Rtp(Some(Box::new(media)));
                     }
                     Err(err) => tracing::warn!("SIP leg {}: its media did not start: {err}", self.leg),
                 },
             },
             LegCommand::AllowSource(ip) => {
                 self.allow = Some(ip);
-                if let Some(media) = self.media.as_mut() {
+                if let Transport::Rtp(Some(media)) = &mut self.media {
                     media.allow_source(ip);
                 }
             }
-            LegCommand::Digits(digits) => {
-                if let Some(media) = self.media.as_mut() {
+            LegCommand::Digits(digits) => match &mut self.media {
+                Transport::Rtp(Some(media)) => {
                     media.send_digits(&digits);
+                }
+                Transport::Rtp(None) => {}
+                // telephone events on a Jingle session are JMP-Chat J0's to check
+                Transport::Jingle(_) => tracing::debug!("Jingle leg {}: digits are not sent yet", self.leg),
+            },
+            LegCommand::JingleAnswer(answer) => {
+                if let Transport::Jingle(session) = &mut self.media {
+                    if let Err(err) = session.accept_answer(&answer) {
+                        tracing::warn!("Jingle leg {}: {err}", self.leg);
+                    }
+                }
+            }
+            LegCommand::JingleCandidate(candidate) => {
+                if let Transport::Jingle(session) = &mut self.media {
+                    session.add_remote_candidate(&candidate);
                 }
             }
             LegCommand::Prompt(prompt) => queue_prompt(&mut self.prompt, &mut self.prompt_at, &prompt.0),

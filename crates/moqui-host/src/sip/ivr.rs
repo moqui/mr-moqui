@@ -802,8 +802,17 @@ impl Engine {
         if entry.sip_answered {
             return Ok(());
         }
-        self.ua.answer(leg)?;
         entry.sip_answered = true;
+        // J5: a Jingle leg's answer is its session-accept
+        if self.jingle.contains_key(leg) {
+            return self.jingle_answer(leg);
+        }
+        if let Err(err) = self.ua.answer(leg) {
+            if let Some(entry) = self.legs.get_mut(leg) {
+                entry.sip_answered = false;
+            }
+            return Err(err);
+        }
         Ok(())
     }
 

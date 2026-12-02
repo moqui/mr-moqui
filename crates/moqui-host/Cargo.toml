@@ -103,7 +103,7 @@ speech-local = []
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.
-sip = ["rtc", "dep:moqui-sip"]
+sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # Business messaging channels (crates/moqui-channels, plans/archive/Comms-Framework.md §4.3, docs/interfaces/SMS.md): the SMS chat
 # bridge adapters, one for each provider (Telnyx's is sms), GroupMe, and mesh radios (moqui-channels' mesh feature,
 # plans/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only when
@@ -193,6 +193,9 @@ if-addrs = { workspace = true, optional = true }
 mdns-sd = { workspace = true, optional = true }
 # Phone calls: the SIP user agent and B2BUA (crates/moqui-sip), under the sip feature.
 moqui-sip = { workspace = true, optional = true }
+# A Jingle leg's media (src/sip/jingle_media.rs, plans/JMP-Chat.md J5): str0m as a full ICE agent with DTLS-SRTP, as
+# moqui-rtc and moqui-sip have it already.
+str0m = { workspace = true, optional = true }
 # Business messaging channels: the SMS adapter (crates/moqui-channels), under the channels feature.
 moqui-channels = { workspace = true, optional = true }
 # XMPP for local users (crates/moqui-xmpp), under the xmpp feature.

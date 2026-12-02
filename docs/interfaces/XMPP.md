@@ -421,6 +421,9 @@ through `features::offered`) and a request is answered with an empty list. Even 
 gets none, nor a user past `xmpp-server@turn-per-hour` credentials in the hour; each is the same empty list. Moqui's own calls
 stay WebRTC in the browser.
 
+A JMP number's Jingle calls through its gateway (a Jingle iq or XEP-0353 message to a number's address) go to the SIP
+engine, which carries them as phone legs ([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)).
+
 ## Push
 
 A client registers its app server (XEP-0357, `XmppPushRegistration`, the server's secret encrypted). When its session

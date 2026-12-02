@@ -711,12 +711,17 @@ impl Router for HostRouter {
             .as_ref()
             .is_some_and(|to| to.domain == self.domain && to.node.as_deref().is_some_and(|node| node.starts_with('+')));
         if to_number {
+            // a call (J5): a Jingle iq or a JMI message goes to this process's SIP engine
+            #[cfg(feature = "sip")]
+            if kind != "error" && crate::sip::jingle_stanza(domain, &stanza) {
+                return;
+            }
             if stanza.name() == "message" && kind != "error" {
                 if let Some(to) = to {
                     self.to_number(domain, to, stanza);
                 }
             } else if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
-                // Jingle and the bot's commands are J5's and J7's
+                // no SIP engine here for a Jingle iq; the bot's commands are J7's
                 self.reply(stanza_error(&stanza, "cancel", "service-unavailable", None));
             }
             return;

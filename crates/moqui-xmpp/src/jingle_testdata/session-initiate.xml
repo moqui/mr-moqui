@@ -1,0 +1,23 @@
+<iq xmlns='jabber:client' type='set' id='ji1' from='+15557778888@cheogram.com/CHEOGRAM%jingle' to='+15550100002@moqui.local/moqui'>
+  <jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='sid-0001' initiator='+15557778888@cheogram.com/CHEOGRAM%jingle'>
+    <content creator='initiator' name='0' senders='both'>
+      <description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'>
+        <payload-type id='111' name='opus' clockrate='48000' channels='2'>
+          <parameter name='minptime' value='10'/>
+          <parameter name='useinbandfec' value='1'/>
+          <rtcp-fb xmlns='urn:xmpp:jingle:apps:rtp:rtcp-fb:0' type='transport-cc'/>
+        </payload-type>
+        <payload-type id='0' name='PCMU' clockrate='8000'/>
+        <payload-type id='126' name='telephone-event' clockrate='8000'/>
+        <rtp-hdrext xmlns='urn:xmpp:jingle:apps:rtp:rtp-hdrext:0' id='1' uri='urn:ietf:params:rtp-hdrext:ssrc-audio-level'/>
+        <rtcp-mux/>
+      </description>
+      <transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='Hx9b' pwd='2c4k0Q8PCZEUvvBkqzyp8lSb'>
+        <fingerprint xmlns='urn:xmpp:jingle:apps:dtls:0' hash='sha-256' setup='actpass'>4C:DE:05:8E:B4:76:57:21:16:1C:A8:B7:F6:30:63:9E:E3:91:4D:9A:6F:2E:73:FA:AA:0D:91:31:59:5F:E4:2B</fingerprint>
+        <candidate component='1' foundation='842163049' generation='0' id='c1' ip='198.51.100.20' network='1' port='40312' priority='2122260223' protocol='udp' type='host'/>
+        <candidate component='1' foundation='1162875081' generation='0' id='c2' ip='203.0.113.7' network='1' port='40312' priority='1686052607' protocol='udp' type='srflx' rel-addr='198.51.100.20' rel-port='40312'/>
+      </transport>
+    </content>
+    <group xmlns='urn:xmpp:jingle:apps:grouping:0' semantics='BUNDLE'><content name='0'/></group>
+  </jingle>
+</iq>

@@ -633,6 +633,14 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   (`federationEnabled`, refused for encrypted and timed rooms); a remote occupant is never a local identity, a nickname
   clash is refused, and its messages are reflected only to the room's remote occupants. Stanzas are not logged; a
   refusal is logged at debug with the domain and reason.
+- **Jingle calls of a JMP number** (J5, host `src/sip/jingle.rs`, `src/sip/jingle_media.rs`). A Jingle iq or XEP-0353
+  message to a number's address goes to the SIP engine; a proposal is always answered `proceed` (the session decides),
+  and a `session-initiate` rings only a number whose calls are by its JMP bridge, from that bridge's gateway domain (the
+  stream's authenticated domain, checked by `receive#PhoneCall`), else it is terminated `decline`; the call then meets
+  the same limits as a trunk's (concurrent calls, the route, call handling). Other actions name a session of a leg here
+  or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of
+  `sip-server@rtp-ports`, so only an endpoint that completed ICE with the leg's credentials and the DTLS fingerprint in
+  the signalling exchanges audio; the remote candidates come from the gateway's stanzas.
 - **Federation behind an edge node** (J4, host `src/xmpp/edge_s2s.rs`, `src/xmpp/wire.rs`; off by default,
   `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
   stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its
