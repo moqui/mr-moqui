@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A person's thumbs on an agent's answer as a score (plans/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction on an
+//! A person's thumbs on an agent's answer as a score (plans/archive/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction on an
 //! agent's reply in a chat room, by any member, and the drawer's Helpful and Not helpful, are one `AgentScore` per user
 //! and run of the scorer `USER_FEEDBACK` (1 or 0, source `AgssReview`), which the Evals screens show beside the others.
 

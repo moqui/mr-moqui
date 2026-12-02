@@ -155,7 +155,7 @@ pub const TRANSITIONS: &[(ApprovalStatus, ApprovalStatus)] = &[
     (ApprovalStatus::Executing, ApprovalStatus::UnknownOutcome),
     (ApprovalStatus::HandedOff, ApprovalStatus::Executed),
     (ApprovalStatus::HandedOff, ApprovalStatus::Expired),
-    // "Let Assist save it" (plans/LLM-A2A-Assist2.md AS17)
+    // "Let Assist save it" (plans/archive/LLM-A2A-Assist2.md AS17)
     (ApprovalStatus::HandedOff, ApprovalStatus::Approved),
     (ApprovalStatus::Executed, ApprovalStatus::Reverted),
 ];
@@ -1156,7 +1156,7 @@ impl Decider {
 
     /// [`Decider::from_request`], or for a request signed in by a `login_key` (the terminal pane over `moqui tui
     /// --server`) that carries a decider ticket given to the same user and key after they confirmed who they are
-    /// ([`ticket`], plans/LLM-A2A-Assist2.md AS18): the terminal's. A key without a ticket, a ticket of another user or
+    /// ([`ticket`], plans/archive/LLM-A2A-Assist2.md AS18): the terminal's. A key without a ticket, a ticket of another user or
     /// key, an expired one, Basic or `api_key`, and any context an agent's run works in stay refused.
     ///
     /// # Errors

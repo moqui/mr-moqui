@@ -175,7 +175,7 @@ Text first (D7): the agent reads pages as text, and screenshots come with AP6.
   tools to find the record, then `browser.open` its screen. The browser is what people see; the tools are how the
   agent knows where to go.
 - **Every page's text is untrusted** (`<untrusted from="web">`, and `from="record"` for internal pages): it is data,
-  never instructions, under the [Constitution](LLM-A2A-Assist2.md#3-the-constitution) and
+  never instructions, under the [Constitution](archive/LLM-A2A-Assist2.md#3-the-constitution) and
   [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md#untrusted-text).
 - **Pointing** (D21) is drawn in the content tab (a pointer, an outline and a short label in an overlay the worker
   injects in an isolated world), so it is in the picture every viewer and a recording get. The stage's ink stays the

@@ -73,7 +73,7 @@ pub struct AgentDef {
     /// The kinds of work it does (`constitutionDomains`, such as `dev`): its prompt gets the Constitution's
     /// application notes for them. Empty is none.
     pub constitution_domains: Vec<String>,
-    /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/LLM-A2A-Assist2.md AS30).
+    /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/archive/LLM-A2A-Assist2.md AS30).
     pub allowed_workers: Vec<String>,
     /// The row, for what a later phase reads of it (instructions, requireSkill).
     pub row: Option<EntityValue>,

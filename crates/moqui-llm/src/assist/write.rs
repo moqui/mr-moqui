@@ -585,7 +585,7 @@ pub(super) fn archive(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST summarize`: the user's own conversation (`conversationId`) has its earlier messages summarized by its next
-/// run, before that run's first model call and whatever the window's watermark (plans/LLM-A2A-Assist2.md AS10): all
+/// run, before that run's first model call and whatever the window's watermark (plans/archive/LLM-A2A-Assist2.md AS10): all
 /// but the last three of the user's turns become a summary on the agent's model. With `summarize` false the request is
 /// taken back. Nothing runs now, so the summary is the run's own call, in its lease, budget and call log.
 /// `{"conversationId", "summarizeNext"}`.
@@ -712,7 +712,7 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST returnHandoff`: "Let Assist save it" on a hand-off of the user's own that still waits for a save: the approval
-/// is Approved again and the run saves what the agent proposed (plans/LLM-A2A-Assist2.md AS17). Only from the browser
+/// is Approved again and the run saves what the agent proposed (plans/archive/LLM-A2A-Assist2.md AS17). Only from the browser
 /// session by its cookie with the session token, as a decision.
 pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
     let handoff_id = params.required("handoffId")?;

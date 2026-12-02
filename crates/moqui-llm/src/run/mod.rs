@@ -495,7 +495,7 @@ pub struct StartRequest {
     /// Files the user attached to the message (the drawer's `attachments`): each the data of a `file` part,
     /// `{attachmentId, ref, fileName, mediaType, size, location}`, checked by the caller as the user's.
     pub attachments: Vec<Json>,
-    /// The manager run of a worker's run (plans/LLM-A2A-Assist2.md AS30): the new run and its conversation name it, the
+    /// The manager run of a worker's run (plans/archive/LLM-A2A-Assist2.md AS30): the new run and its conversation name it, the
     /// run is narrowed as the manager is, and the agent need not serve the surface, which is the manager's.
     pub parent_run_id: Option<String>,
 }
@@ -1674,7 +1674,7 @@ pub(crate) fn transition(
             step::close_open_calls(facade, run_id, sink)?;
             // what it left waiting can no longer be decided or saved for it
             crate::approval::expire_for_run(facade, sink, run_id)?;
-            // once it is committed: its workers end, and a worker's manager goes on (plans/LLM-A2A-Assist2.md AS30)
+            // once it is committed: its workers end, and a worker's manager goes on (plans/archive/LLM-A2A-Assist2.md AS30)
             workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
         }
         // a worker that waits on the user: its manager's conversation shows the card

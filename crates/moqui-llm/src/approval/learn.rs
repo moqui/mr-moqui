@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Lessons from what happened in a run (plans/LLM-A2A-Assist2.md AS28): an approved write that failed and then, in the
+//! Lessons from what happened in a run (plans/archive/LLM-A2A-Assist2.md AS28): an approved write that failed and then, in the
 //! same run, succeeded on the same screen path or service proposes a lesson worded by a template from the failure and
 //! the arguments that changed. Detected from the run's approvals, which carry the write's anchor; no model call.
 

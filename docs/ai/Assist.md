@@ -343,7 +343,7 @@ session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversatio
 
 ### `POST renameConversation`, `POST attachConversation`, `POST exportConversation`
 
-The history's own calls (plans/LLM-A2A-Assist2.md AS24), on the user's own conversation only (another's is 404):
+The history's own calls (plans/archive/LLM-A2A-Assist2.md AS24), on the user's own conversation only (another's is 404):
 
 - **`renameConversation`**: `conversationId`, `title` (one line, at most 200 characters). The conversation keeps it;
   its first message names it only while it has no title. `{"conversationId", "title"}`.
@@ -656,7 +656,7 @@ screen path or service (`approval::learn`: "A write here failed ("…"); it work
 "Failed, then succeeded: …"), and by a repeated Adjust: each canvas Adjust is kept in its message's metadata
 (`adjust {text, dialect, artifactId}`), and a similar request by the same user on another canvas (half their words in
 common, two or more) proposes the request on the dialect's skill (`openui-lang`), which the agent loads when it writes
-a canvas (`assist::adjust`, trigger "Repeated Adjust: …"; plans/LLM-A2A-Assist2.md AS28). It is Proposed and its author's alone until an admin
+a canvas (`assist::adjust`, trigger "Repeated Adjust: …"; plans/archive/LLM-A2A-Assist2.md AS28). It is Proposed and its author's alone until an admin
 approves it in System › LLM › Lessons (`review#AgentLesson`); Reject or Withdraw takes it back. It never enters a
 frozen prefix: a `skill` load shows up to three of the skill's lessons, a `screen` answer that went to a path two of
 the path's (or a screen above it), and `describe_tools` and the errors of a `run_tool` service two of the service's,
@@ -782,7 +782,7 @@ Markdown (the calls above). A row bound to a record has a link mark. Hooks: `[da
 `[data-assist-history-menu=<conversationId>]`, `[data-assist-history-action=rename|attach|export]`,
 `[data-assist-history-rename]`, `[data-assist-history-record]`, `[data-assist-history-more]`.
 
-**View page** (below 600 px, plans/LLM-A2A-Assist2.md AS25). On a phone the drawer covers the page, so when this tab
+**View page** (below 600 px, plans/archive/LLM-A2A-Assist2.md AS25). On a phone the drawer covers the page, so when this tab
 applies an agent's navigation (`ui.navigate`) or a hand-off (`handoff.started`) while the drawer is open, the drawer
 folds into a bar at the bottom of the screen (`#m-assist-pill`): Assist's status, or for a hand-off "Review it, then
 Save" with Let Assist save it and Skip (`[data-assist-pill-action=return|skip|open]`; an edited form asks again first,
@@ -1041,7 +1041,7 @@ page while the drawer stays docked beside it (the drawer pushes the page rather 
 shown, from 600 px), and Back to the page shows the screen again, which stayed mounted under it; Show canvas in the
 drawer brings it back.
 
-**Modes** (plans/LLM-A2A-Assist2.md AS26). The canvas is never moved to another parent, since its frame would reload;
+**Modes** (plans/archive/LLM-A2A-Assist2.md AS26). The canvas is never moved to another parent, since its frame would reload;
 each mode changes the drawer around it:
 
 - **Wide**: beside a canvas, the drawer's handle (the border between them) sets a width of its own, kept as
@@ -1289,7 +1289,7 @@ action name; a height clamped to 60–4000). What fails is dropped (a read or su
 
 **Residual risks**, accepted (answered open question 2: the watchdog and the link and resource restrictions). These are
 why the dialect is **off by default per agent**, and why **an agent that reads untrusted content never has it**
-(decided Dec 2, 2026, plans/LLM-A2A-Assist2.md AS27, in place of a worker renderer: a component in a worker sending DOM
+(decided Dec 2, 2026, plans/archive/LLM-A2A-Assist2.md AS27, in place of a worker renderer: a component in a worker sending DOM
 operations to an allowlist applier, which Quasar's components, needing the real DOM, could not run in). Saving an agent
 that names `vue-sfc` while it answers A2A or MCP clients, is a chat member, may call a remote A2A agent or MCP server,
 or has a document trigger is refused; a run of such an agent made so by seed data or a later remote row gets no Vue SFC
@@ -1466,7 +1466,7 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   before the agent joined or before the conversation began, one the conversation answered already, and one older than
   five minutes that is not its sender's newest are left, so handing the entry point an old message starts no run. Only
   an agent's chat user may be given the `agent` role (`add#Member`, `set#MemberRole`).
-- **Reactions as feedback** (plans/LLM-A2A-Assist2.md AS29). A 👍 or 👎 (any skin tone) a member adds to an agent's
+- **Reactions as feedback** (plans/archive/LLM-A2A-Assist2.md AS29). A 👍 or 👎 (any skin tone) a member adds to an agent's
   reply (its content's `assist.runId`) is that member's score of the run: `react#Message` calls
   `AgentEvalServices.record#UserFeedback`, which keeps one `AgentScore` per user and run of the scorer `USER_FEEDBACK`
   (1 or 0, source `AgssReview`; a new thumb replaces the member's own), and taking it back removes it. Other keys, an

@@ -171,7 +171,7 @@ pub fn enabled(factory: &ExecutionContextFactory) -> bool {
     crate::facade(factory).enabled() && factory.conf_flag("llm-facade/a2a", "enabled", false)
 }
 
-/// Whether a browser page at `origin` (a request's `Origin`) may call the A2A server (plans/LLM-A2A-Assist2.md AS9):
+/// Whether a browser page at `origin` (a request's `Origin`) may call the A2A server (plans/archive/LLM-A2A-Assist2.md AS9):
 /// one of the exact `https` origins of `llm-facade/a2a@allow-origins`, read on each request. Empty, the default, is
 /// none: A2A clients are servers, and a page calls only when an admin names its site.
 pub fn cors_allowed(factory: &ExecutionContextFactory, origin: &str) -> bool {

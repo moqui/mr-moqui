@@ -642,7 +642,7 @@
             const run = assist.runOf(state, id);
             const type = event.type;
             switch (type) {
-                // a worker of this run asks the user something (plans/LLM-A2A-Assist2.md AS30): its card is read with the conversation
+                // a worker of this run asks the user something (plans/archive/LLM-A2A-Assist2.md AS30): its card is read with the conversation
                 case "worker.waiting":
                     effects.push({ kind: "refresh" });
                     break;

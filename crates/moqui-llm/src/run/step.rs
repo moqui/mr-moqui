@@ -1906,7 +1906,7 @@ impl Turn {
                 }
             }
             // the record chips of the records a tool showed with their path; any other reference stays its label
-            // (plans/LLM-A2A-Assist2.md AS16)
+            // (plans/archive/LLM-A2A-Assist2.md AS16)
             let chips = if records {
                 tools::format::record_chips(&reply.text, &seen)
             } else {

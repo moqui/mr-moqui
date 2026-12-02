@@ -202,7 +202,7 @@ pub fn load(facade: &EntityFacade, hash: &str) -> Result<Option<Arc<Value>>, Err
     Ok(Some(document))
 }
 
-/// The domains a conversation started on `path` carries (plans/LLM-A2A-Assist2.md AS31): the agent's own, then those
+/// The domains a conversation started on `path` carries (plans/archive/LLM-A2A-Assist2.md AS31): the agent's own, then those
 /// `AgentScreenDomain` names for a screen path the path is under (`/qapps` read as `/apps`), each once.
 #[must_use]
 pub fn conversation_domains(facade: &EntityFacade, agent_domains: &[String], path: Option<&str>) -> Vec<String> {

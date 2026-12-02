@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `store#AgentDefinition` (plans/LLM-A2A-Assist2.md AS4; docs/ai/Assist.md "Agents"): an agent made or changed by an
+//! `store#AgentDefinition` (plans/archive/LLM-A2A-Assist2.md AS4; docs/ai/Assist.md "Agents"): an agent made or changed by an
 //! administrator, each field checked as the runtime reads it ([`crate::run::AgentDef::of`]), so a row the editor stores
 //! is one the runs use as written. Two fields carry authority and are checked as such: the user an agent's jobs and
 //! triggers run as and its chat member act as another account (a trigger may run as any agent's service user), so
@@ -74,7 +74,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, Error>;
 
-/// What makes an agent read content other people wrote (plans/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
+/// What makes an agent read content other people wrote (plans/archive/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
 /// it is a chat member, a remote A2A agent or MCP server lets it call it, or a document trigger starts it. Such an agent
 /// may not write Vue SFC canvases, which run the code it writes as the user (the worker renderer is not built).
 ///

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The history's own calls (plans/LLM-A2A-Assist2.md AS24): `renameConversation`, `attachConversation` and
+//! The history's own calls (plans/archive/LLM-A2A-Assist2.md AS24): `renameConversation`, `attachConversation` and
 //! `exportConversation`, each on the caller's own conversation only (another's is 404, as `Caller::conversation`).
 
 use moqui_core::entity::{EntityFacade, EntityValue};

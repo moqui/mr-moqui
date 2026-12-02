@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requireSkill" type="text-medium"/>
         <field name="canvasDialects" type="text-medium"/>
         <field name="constitutionDomains" type="text-medium"/>
-        <!-- the agents this one may call as workers, agentIds comma separated (the tools agent__<id>; plans/LLM-A2A-Assist2.md AS30) -->
+        <!-- the agents this one may call as workers, agentIds comma separated (the tools agent__<id>; plans/archive/LLM-A2A-Assist2.md AS30) -->
         <field name="allowedWorkers" type="text-medium"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
@@ -132,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="AgentScreenDomain" package="moqui.agent" use="configuration" cache="true">
         <description>A Constitution domain (its application notes, such as sales) that a conversation started on a screen
-            under screenPath (an /apps path prefix) carries beside its agent's own (plans/LLM-A2A-Assist2.md AS31); an
+            under screenPath (an /apps path prefix) carries beside its agent's own (plans/archive/LLM-A2A-Assist2.md AS31); an
             app's seed data names its screens.</description>
         <field name="screenPath" type="text-medium" is-pk="true"/>
         <field name="domain" type="id" is-pk="true"/>

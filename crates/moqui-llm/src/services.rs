@@ -864,7 +864,7 @@ fn clean_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// `clean#AgentData`: delete the conversations and runs past `llm-facade/retention` (`runDays` and `conversationDays`
 /// for one call), within `maxSeconds` (default 600; [`super::retention`]). Out: `deletedConversations`, `deletedRuns`,
 /// `failedCount`, `stoppedEarly`.
-/// `record#UserFeedback` (plans/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction key (`key`) the current user `added` or
+/// `record#UserFeedback` (plans/archive/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction key (`key`) the current user `added` or
 /// took back on an agent's chat reply of run `runId`, as their score of that run ([`super::feedback`]); any other key
 /// does nothing. Called by `react#Message` with authorization disabled, never from outside.
 fn record_user_feedback(parameters: &Parameters, facade: &EntityFacade) -> Out {

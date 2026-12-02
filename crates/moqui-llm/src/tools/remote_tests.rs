@@ -1640,7 +1640,7 @@ fn a_tool_list_is_kept_at_least_ten_seconds_and_capped_across_its_pages() {
     assert!(server.seen().iter().filter(|seen| seen.path == "/big").count() <= 4);
 }
 
-/// A bed with a worker agent `helper` that `assist` may call (plans/LLM-A2A-Assist2.md AS30).
+/// A bed with a worker agent `helper` that `assist` may call (plans/archive/LLM-A2A-Assist2.md AS30).
 fn worker_bed(name: &str, helper_workers: &str) -> Bed {
     let mut helper = vec![
         ("agentId", "helper".to_string()),

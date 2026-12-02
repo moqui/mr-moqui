@@ -346,7 +346,7 @@ pub enum PauseKind {
     RemoteTask,
     Auth,
     Budget,
-    /// A worker agent's child run the run waits on (plans/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
+    /// A worker agent's child run the run waits on (plans/archive/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
     Worker,
 }
 

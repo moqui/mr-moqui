@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `rule` (plans/LLM-A2A-Assist2.md AS32): a lazy tool that reads one rule of the run's Constitution, its whole text and
+//! `rule` (plans/archive/LLM-A2A-Assist2.md AS32): a lazy tool that reads one rule of the run's Constitution, its whole text and
 //! the notes of the conversation's domains, from the snapshot the run started with. A small model's prompt carries the
 //! rules' titles only ([`crate::constitution::render::compact_section`]) and reads a rule with it.
 

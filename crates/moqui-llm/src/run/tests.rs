@@ -1634,7 +1634,7 @@ fn step_usage(bed: &Bed, run_id: &str) -> Vec<(u64, u64, bool)> {
         .collect()
 }
 
-/// The drawer's Summarize earlier messages (plans/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
+/// The drawer's Summarize earlier messages (plans/archive/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
 /// next run, which summarizes the earlier turns on the agent's model before its first call though the window is far
 /// from its watermark, and clears it, so one request is one summary.
 #[test]

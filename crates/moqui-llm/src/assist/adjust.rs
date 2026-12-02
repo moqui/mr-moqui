@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A repeated Adjust (plans/LLM-A2A-Assist2.md AS28): each canvas Adjust is kept in its user message's metadata as
+//! A repeated Adjust (plans/archive/LLM-A2A-Assist2.md AS28): each canvas Adjust is kept in its user message's metadata as
 //! `adjust {text, dialect, artifactId}`; when the same user asks for a similar change on another canvas, the request is
 //! proposed as a lesson of theirs on the dialect's skill, which the agent loads each time it writes a canvas.
 

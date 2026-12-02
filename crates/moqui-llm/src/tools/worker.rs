@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Worker agents (plans/LLM-A2A-Assist2.md AS30): `agent__<id>`, one for each agent the run's agent names in
+//! Worker agents (plans/archive/LLM-A2A-Assist2.md AS30): `agent__<id>`, one for each agent the run's agent names in
 //! `allowedWorkers`, in the lazy catalog ([`super::catalog`]), so the model finds them with `find_tools` and calls them
 //! through `run_tool` with a message.
 //!

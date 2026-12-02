@@ -2,8 +2,8 @@
 
 Status 2026-12-02: the first batch, AS1 to AS12, is built; the second, AS13 to AS21, is built but for AS21, closed
 (kept as a marker); the third, AS22 to AS32, the internal pass before archiving, is built ([§2](#2-phases)). A2A, MCP,
-remote clients and the gateway moved to [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
-[LLM-A2A-Assist](archive/LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
+remote clients and the gateway moved to [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway); the rest is after the first release ([§5](#5-for-the-review-pass)). The first plan,
+[LLM-A2A-Assist](LLM-A2A-Assist.md), is archived with phases 13.1 to 13.15 built. This one carries what it left
 open, checked against the code on Nov 28 (§1). What the review pass should decide is in [§5](#5-for-the-review-pass).
 
 The first plan built the agent runtime (`crates/moqui-llm`): providers and the model registry, durable runs with leases
@@ -12,9 +12,9 @@ hash, lazy service tools, skills, the OpenUI and Vue SFC canvases, window accoun
 support and the evaluation harness, chat-room agent members, triggers and AI tasks, the A2A server and client, the MCP
 server and client, the OpenAI-compatible gateway with embeddings, memory and lessons, the TUI pane, and the
 Constitution with organization documents. Its design stays the reference for all of these; the guides are
-[Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md), [Gateway](../docs/ai/Gateway.md) and
-[Constitution](../docs/ai/Constitution.md). Live and platform checks are in
-[Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
+[Assist](../../docs/ai/Assist.md), [A2A](../../docs/ai/A2A.md), [MCP](../../docs/ai/MCP.md), [Gateway](../../docs/ai/Gateway.md) and
+[Constitution](../../docs/ai/Constitution.md). Live and platform checks are in
+[Testing-Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
 
 Contents: [1 open items](#1-open-items) · [2 phases](#2-phases) · [3 the Constitution](#3-the-constitution) ·
 [4 decisions](#4-decisions-that-wait-on-work) · [5 for the review pass](#5-for-the-review-pass)
@@ -33,7 +33,7 @@ its own. Items an AS phase takes are marked with it.
 | "Let Assist save it" on a hand-off: no call turns a hand-off back into an approval; the drawer offers Skip and waits for the user's Save (AS17, built) | built | medium | `assist/write.rs`, `approval/handoff.rs`, `WebrootAssist.js` |
 | "Summarize earlier messages" beside the context meter (AS10) | built | | `assist/write.rs`, `run/step.rs`, `WebrootAssist.js` |
 | Approval decisions from the terminal pane over `--server`: `Decider::from_request` takes only a browser request or a terminal render origin, so a key login gets 403 (AS18, built) | built | medium to large (a trusted terminal channel) | `moqui-core/src/screen/gate.rs`, `approval/mod.rs`, the TUI login |
-| A language picker for Translate (AS23); the history's filters, rename, export and attach (AS24); the phone's "View page" pill (AS25); `m-rich-text` as the composer (closed Dec 2: the textarea stays, since the agent reads plain text and Markdown) | built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../docs/ai/Assist.md#the-drawer)) |
+| A language picker for Translate (AS23); the history's filters, rename, export and attach (AS24); the phone's "View page" pill (AS25); `m-rich-text` as the composer (closed Dec 2: the textarea stays, since the agent reads plain text and Markdown) | built | small to medium each | `WebrootAssist.js` ([Assist, the drawer](../../docs/ai/Assist.md#the-drawer)) |
 | The drawer's labels (`assist.labels` in `WebrootAssist.js`) are English constants that no language pack translates, unlike the chat card's and the Constitution view's (found with AS10; AS22) | built | small | `WebrootAssist.js`, mr-l10n |
 
 ### Canvas
@@ -68,14 +68,14 @@ its own. Items an AS phase takes are marked with it.
 
 Built here: the A2A tasks screen (AS8), CORS for `/a2a` (AS9), a gateway client's key shown once (AS7) and the
 interrupt of a blocked upstream call (AS14). What is open moved to
-[Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) on Dec 2, 2026.
+[Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) on Dec 2, 2026.
 
 ### Apps
 
 | Item | State | Size | Where |
 | --- | --- | --- | --- |
 | The skills that replace the Java prompt's Mantle rules (`contact-info`, `address-entry`, `approve-order`, `order-status`, and Marble's `place-sales-order`): mr-mantle and mr-marble have no `skill/` directory (AS19, built as `contact-info`, `address-entry`, `approve-placed-order`, `change-order-status` and `place-sales-order`) | built | medium | mr-mantle, mr-marble |
-| BOSS's design of the drawer, [design-drawers-commons](../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20, brought up to date) | done | small | mr-boss |
+| BOSS's design of the drawer, [design-drawers-commons](../../runtime/components/addon/mr-boss/plan/design-drawers-commons.md) §1.3, still describes `screen_use` with its browser actions (AS20, brought up to date) | done | small | mr-boss |
 
 Built since the first plan listed them: Mantle's active-organization user-facts provider
 (`mantle.party.UserFactServices.get#OrganizationFacts`, Nov 13), BOSS's skills, alias list and tool exposures, and
@@ -281,7 +281,7 @@ AS30's worker tool is a READ that may pause, and a worker's catalog still lists 
 conversation` and `worker.waiting`; AS32's `rule` is a lazy tool (`run_tool`), so it costs no tool-list tokens, and the
 compact section is about a third of the whole. AS22 to AS26 were looked at in a browser only where no model was needed
 (the history's chips, the pill and the Canvas tab's bar at 375 px); the canvas's Page and Wide need a canvas
-([Testing-Needed](Testing-Needed.md)).
+([Testing-Needed](../Testing-Needed.md)).
 
 As built, where it differs: AS16's `data` lists name no entity (the `tui` form-list has none), so only `search` hits
 give chips; AS17 and AS18 are one commit (they share the decider and the call list); a decider ticket is held in the
@@ -296,7 +296,7 @@ BOSS design, which still has the canvas rendered in the drawer, as it was.
 
 ## 3. The Constitution
 
-Revised Nov 28, 2026 (archived plan [§7.10](archive/LLM-A2A-Assist.md#710-constitution)): four groups, the rules
+Revised Nov 28, 2026 (archived plan [§7.10](LLM-A2A-Assist.md#710-constitution)): four groups, the rules
 renumbered once in group order, `hold` and `note`, and application notes by domain. What is left:
 
 - The opt-in live-model evaluation of the rules: conflict identification, the two levels, the materiality test, the
@@ -306,13 +306,13 @@ renumbered once in group order, `hold` and `note`, and application notes by doma
 - A customized instance document or an organization's document copied before Nov 28 keeps the old numbering, and
   holds on every rule, until it is reset or edited: decided Dec 2 to document it only (the Constitution guide and the
   upgrade notes).
-- The Chinese title is 共同准则, where mr-l10n's [Voice](../runtime/components/addon/mr-l10n/docs/Voice.md) lists 宪章
+- The Chinese title is 共同准则, where mr-l10n's [Voice](../../runtime/components/addon/mr-l10n/docs/Voice.md) lists 宪章
   for Constitution: decided Dec 2 to keep it (rules people share, not a legal charter); Voice names it (AS32) and a
-  native reader checks it ([Testing-Needed](Testing-Needed.md)).
+  native reader checks it ([Testing-Needed](../Testing-Needed.md)).
 - The prompt section grew by about a quarter; the 40-turn conversation at a 32k window now compacts three times, the
   test's ceiling, so the prefix has no room left to grow on a 32k model: AS32.
 - The Grok anchors' publication and their embedding headers are deployment checks
-  ([Testing-Needed](Testing-Needed.md)).
+  ([Testing-Needed](../Testing-Needed.md)).
 
 ## 4. Decisions that wait on work
 
@@ -320,7 +320,7 @@ renumbered once in group order, `hold` and `note`, and application notes by doma
   built, and saving such an agent is refused (AS27). Link and resource targets stay internal unless the user turns on
   external ones, as built.
 - OAuth for MCP and A2A and cluster-wide gateway limits moved to
-  [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
+  [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
 
 ## 5. For the review pass
 
@@ -334,4 +334,4 @@ refusal; a lesson comes from a failed then successful write in one turn (templat
 a second canvas; any member's 👍/👎 is an `AgentScore`; workers are child runs that pause their manager, with the
 remaining caps charged back, the requester narrowed, and approvals in the manager's conversation; the sales notes come
 from the app's screens; a small window gets a compact Constitution. The A2A, MCP, remote-client and gateway items are
-in [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
+in [Future-Plans](../Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).

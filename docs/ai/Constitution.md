@@ -110,7 +110,7 @@ The prompt section (`render.rs`) comes after the release texts and before the ag
 instructions: `## {title}`, the shared instructions, then the rules, and a hint to find `get#ConstitutionReferences`.
 It is never cut.
 
-**A small model** (plans/LLM-A2A-Assist2.md AS32). On a model whose context window is under
+**A small model** (plans/archive/LLM-A2A-Assist2.md AS32). On a model whose context window is under
 `llm-facade/constitution@compact-below-tokens` (49152 by default; 0 never) the section carries the shared instructions
 and each rule's id, title and level under its group's heading, about a third of the whole, and says to read a rule
 before relying on it or raising it: the lazy tool `rule` (`run_tool` with `{"name": "rule", "parameters": {"id":
@@ -133,7 +133,7 @@ they mean; a rule that names no level gets no mark. A conversation gets the note
 (`AgentConversation.constitutionDomains`): its agent's (`AgentDefinition.constitutionDomains`, a comma list; dev-aide's
 Dev Assist has `dev`), then those of the screen it started on, where an app's seed data maps a screen path to a domain
 (`moqui.agent.AgentScreenDomain`: Marble's Order and Customer screens and BOSS's Sales and Customer Service apps to
-`sales`; plans/LLM-A2A-Assist2.md AS31), so only a conversation started there pays for those notes. With none, none. A
+`sales`; plans/archive/LLM-A2A-Assist2.md AS31), so only a conversation started there pays for those notes. With none, none. A
 change of an agent's domains, or of the screen map, applies to new conversations, as a change of its instructions does. A conversation's frozen prefix records the run key it was built for
 (`AgentConversation.constitutionKey`); a run with another key (an edit, another organization, another language)
 rebuilds the prefix before its first call, and the same key keeps the same bytes. System › LLM › Prompt Preview shows

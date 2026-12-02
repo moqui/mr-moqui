@@ -287,7 +287,7 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
 
 ## Agents: A2A, MCP, remote clients and the gateway
 
-From [LLM-A2A-Assist2](LLM-A2A-Assist2.md#a2a-server-mcp-server-remote-clients-and-the-gateway), moved Dec 2, 2026; each
+From [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md#a2a-server-mcp-server-remote-clients-and-the-gateway), moved Dec 2, 2026; each
 item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md) and
 [Gateway](../docs/ai/Gateway.md). Built there: the A2A tasks screen, CORS for `/a2a`, a gateway client's key shown once,
 the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.

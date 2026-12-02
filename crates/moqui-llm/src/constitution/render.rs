@@ -143,7 +143,7 @@ pub fn prompt_section(document: &Value, requested: &str, domains: &[String]) -> 
     }
 }
 
-/// The compact section of a small model's prompt (plans/LLM-A2A-Assist2.md AS32): the title and instructions, then each
+/// The compact section of a small model's prompt (plans/archive/LLM-A2A-Assist2.md AS32): the title and instructions, then each
 /// rule's id, title and level under its group's heading, and a line saying where a rule's text is.
 pub fn compact_section(document: &Value, requested: &str) -> String {
     let default_locale = document::default_locale(document);

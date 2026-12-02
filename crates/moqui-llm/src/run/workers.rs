@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The runs of worker agents (plans/LLM-A2A-Assist2.md AS30; the tool is [`crate::tools::worker`]): a manager's call
+//! The runs of worker agents (plans/archive/LLM-A2A-Assist2.md AS30; the tool is [`crate::tools::worker`]): a manager's call
 //! starts a child run that names it, the child's end gives the manager its answer and its spend as the input of the
 //! paused call, and a manager that ends ends its children.
 

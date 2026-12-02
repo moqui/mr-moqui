@@ -133,7 +133,7 @@
         <description>A 👍 or 👎 reaction (key) the current user added (added true) or took back on an agent's chat reply of
             run runId: their score of that run, of the scorer USER_FEEDBACK (1 or 0, source AgssReview), one per user and
             run; any other key does nothing. Called by ChatServices.react#Message with authorization disabled
-            (plans/LLM-A2A-Assist2.md AS29).</description>
+            (plans/archive/LLM-A2A-Assist2.md AS29).</description>
         <in-parameters>
             <parameter name="runId" required="true"/>
             <parameter name="key" required="true"/>

@@ -19,7 +19,7 @@
 //! request worker; one user has at most 16 open (one more is 429). A stream is written into the response body as the
 //! drawer's is. Credentials count as taken over TLS, a believed proxy's https or loopback; a refused login counts for
 //! web protection. A page in a browser calls `/a2a` only from an origin `llm-facade/a2a@allow-origins` lists (CORS,
-//! plans/LLM-A2A-Assist2.md AS9): its preflight is answered here and its responses carry the origin, never
+//! plans/archive/LLM-A2A-Assist2.md AS9): its preflight is answered here and its responses carry the origin, never
 //! `Access-Control-Allow-Credentials` (it signs in with its own header, not a cookie); the public card allows any origin.
 
 use std::collections::HashMap;
