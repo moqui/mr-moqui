@@ -3,7 +3,8 @@
 Status 2026-12-02: CM0 to CM10 built without radios (Dec 1 to 2), against the companion protocol's document and
 MeshCore's firmware v1.18.0 (MIT) with a fake radio, each phase reviewed; every check that needs a radio is open, in
 [Testing-Needed, Chat Mesh on radios](Testing-Needed.md#chat-mesh-on-radios). The second pass (CM11 Meshtastic
-through mr-gpl-helper, CM13 to CM16) is under way; Reticulum and LXMF are not pursued (§4.10, decided Dec 2). Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
+through mr-gpl-helper, CM13 to CM16) is built too, the same way, reviewed, its radio checks open; Reticulum and
+LXMF are not pursued (§4.10, decided Dec 2). Its decisions are in §8 and, from the build, in the sections they belong to; the facts it rests on
 are checked on a radio (CM0, results on paper in §6).
 
 Mesh is an extension of Chat: rooms and direct messages carried over a radio mesh when there is no IP network, or
@@ -143,7 +144,10 @@ LAN. Both are new here.
 - **Several radios** on one server: one per bridge. Two radios on one mesh for one bridge is not supported.
 - **The clock.** A node with no internet has no NTP. The server sets its radio's clock at connect; where the server's
   own clock is unsure (no NTP since start) the Mesh section says so, and nothing in §4.6 depends on two clocks agreeing
-  closely.
+  closely. Built (CM15): the clock counts as synchronized when systemd says so (its timesync file, else timedatectl's
+  NTPSynchronized), else unknown; a radio's clock is not set from a clock known to be unsynchronized unless an
+  administrator turns on "set it anyway" for that radio, an unknown state still sets it as before, and a radio that
+  keeps its own clock (Meshtastic) is never set.
 
 ### 4.3 The server's adapter
 
@@ -373,6 +377,10 @@ The commonest outage is the provider down with the local network up. It needs no
   pointer and the network carries the data. The app also learns from the mesh that the server is up when the network
   path to it is not, and says which of the two is down.
 - **Shown** as §4.7's status.
+- **Built (CM15):** the server sends its changed local addresses unasked to the app radios linked through a radio (an
+  address an app linked, or one with a command key): only on a real change, at most once in 10 minutes an address,
+  over a trusted link, within the airtime budget; the app takes them only for an account with a pin. With IP failing,
+  the app says the network is down when it heard the server's radio in the last 10 minutes, else the server.
 
 ### 4.9 Meshtastic
 
@@ -474,7 +482,10 @@ so one adapter reaches several carriers.
 - Other radios heard (repeaters, unlinked contacts) are a map layer, "Mesh radios", for those who may see the bridge.
 - The apps already hold offline map packages, so the map works where the mesh is the only network.
 - A user's position is sent *out* on the mesh only if they turn that on for the radio; the radio's own advert
-  position is set in its setup and is public to the mesh.
+  position is set in its setup and is public to the mesh. Built (CM16) for the apps' radios: off by default, entered
+  on the desktop or from the location share on Android; turning it off clears only a position this app set, never
+  another app's, and cannot erase copies other radios already hold. A Meshtastic radio's positions are never filed
+  for users (they are broadcast unsigned); heard nodes show on the map layer only.
 
 ### 4.12 Radio custody and health
 
@@ -503,6 +514,12 @@ A room mapped to several networks is a simple relay: what one brings in goes out
   message goes by the best network that reaches them now, and the mesh is the last choice while another is up.
 - With C3b and C6b built from their own plans, a federated room is one more source here and nothing in this plan
   changes for it.
+- **Built (CM14):** People takes a JID from the viewer's own federation conversation, never merged automatically.
+  A mesh way is listed only where one of the person's radios follows the viewer's direct room with them or they
+  turned on radio-to-radio; any other radio is never mentioned, nothing makes a follow on someone else's radio, and
+  a radio key is never in People. A way counts as up only by what the viewer can already see (a bridge's or
+  federation's status), never by presence or devices, so a local user's mesh way is listed last and never marked
+  Best.
 
 ### 4.14 Two servers
 
@@ -555,6 +572,11 @@ the edge link's queue. The planned sealing of queued items and QUIC for the link
 CM2 `moqui-mesh`; CM3 the server's adapter; CM4 policy and airtime; CM5 chat commands; CM6 admin commands over a mesh,
 with a mesh origin mark that refuses what a session must never widen; CM7 relays with origin marks; CM8 custody,
 health and positions; CM9 the desktop's radio; CM10 the Android app's radio over USB, Bluetooth and Wi-Fi.
+
+**Built (second pass, Dec 2026), each with its radio check open:** CM11 Meshtastic (CM11a the `meshtastic` helper in
+mr-gpl-helper, CM11b the server's driver and the helper network); CM12 the spike only (Reticulum not pursued, §4.10);
+CM13 the network-neutral mesh layer; CM14 People across networks; CM15 the server's addresses unasked, which path is
+down and the clock; CM16 positions out, a channel's label, poll stubs and per-radio gauges.
 
 CM1 and CM5 need no radio and can start at once. CM2 to CM4 are the first usable Mesh. Each phase's commit runs its
 own tests; the full framework run is once at the end of a batch.
