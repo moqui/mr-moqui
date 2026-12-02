@@ -41,6 +41,8 @@ pub(crate) enum Target {
     Upload,
     /// A JID of another server while federation is on: its bare JID and resource.
     Remote(String, Option<String>),
+    /// A phone number's JID on this server (a localpart beginning with +, plans/JMP-Chat.md D-J3), never a user's.
+    Number,
     /// A JID this server does not serve (another server while federation is off) or that does not exist.
     Unknown,
 }
@@ -57,6 +59,7 @@ impl Session {
         if address.domain == config.domain {
             return match address.node {
                 None => Target::Server,
+                Some(node) if node.starts_with('+') => Target::Number,
                 Some(node) if address.resource.is_none() && format!("{node}@{}", address.domain) == self.my_bare() => {
                     Target::Own
                 }
@@ -140,6 +143,7 @@ impl Session {
             }
             (Target::Room(room, Some(nick)), "ping", ns::PING) => self.self_ping(&iq, &room, &nick),
             (Target::Unknown, ..) => self.refuse(&iq, "cancel", "remote-server-not-found", None),
+            (Target::Number, ..) => self.refuse(&iq, "cancel", "item-not-found", Some("a phone number's address")),
             _ => self.refuse(&iq, "cancel", "service-unavailable", None),
         }
     }

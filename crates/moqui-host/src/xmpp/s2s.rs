@@ -557,6 +557,17 @@ impl Router for HostRouter {
         }
         let to = jids::parse(&attr(&stanza, "to"));
         let to_server = to.as_ref().is_some_and(|to| to.node.is_none() && to.resource.is_none());
+        // a localpart beginning with + is a phone number's (plans/JMP-Chat.md D-J3), never a user's: the JMP bridge (J3)
+        // takes its number's stanzas; any other is not found
+        let to_number = to
+            .as_ref()
+            .is_some_and(|to| to.domain == self.domain && to.node.as_deref().is_some_and(|node| node.starts_with('+')));
+        if to_number {
+            if stanza.name() != "presence" {
+                self.reply(stanza_error(&stanza, "cancel", "item-not-found", None));
+            }
+            return;
+        }
         if stanza.name() == "iq" && matches!(kind.as_str(), "get" | "set") {
             if to_server {
                 return self.server_iq(&stanza);

@@ -203,6 +203,11 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 
 - A user is `username@<domain>`, in lower case. The characters a localpart cannot hold are escaped as XEP-0106 has
   them: `jane@example.com` is `jane\40example.com@<domain>`.
+- A localpart beginning with `+` is a phone number's, `+15551234567@<domain>` ([plans/JMP-Chat.md](../../plans/JMP-Chat.md)
+  D-J3), never a user's: a new or changed username beginning with `+` is refused (`moqui_core::user::canonical::claim`),
+  an account that already has one keeps it but has no XMPP address (System's Protocols readiness names them), and a
+  stanza to a number's JID is answered `item-not-found`, from a session or another server, until the number's JMP
+  bridge (J3) takes it.
 - A room is `<chatRoomId>@rooms.<domain>` when the id is already a lower-case localpart, else `x-` and the id's
   bytes in hex.
 - A room occupant's nickname is the member's username. A client that asks for another nickname gets this one (status

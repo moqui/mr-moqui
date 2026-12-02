@@ -179,6 +179,8 @@ impl Session {
                 self.message_in(&room, &message, false).await;
             }
             Target::Unknown => self.refuse(&message, "cancel", "remote-server-not-found", None),
+            // a number's texts are written in its pair room (plans/JMP-Chat.md J3), not to its JID
+            Target::Number => self.refuse(&message, "cancel", "item-not-found", Some("a phone number's address")),
             _ => {}
         }
     }

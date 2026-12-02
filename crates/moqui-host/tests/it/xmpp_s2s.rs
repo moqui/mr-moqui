@@ -23,7 +23,8 @@
 //! and the remote's receipt marks her delivery; a stranger's message is not taken. Files (J2d): the remote's file
 //! link is fetched into her conversation, and a file she sends goes out as a link to its signed URL (XEP-0066). A room
 //! she opens to other servers: the remote joins it by presence, gets its own presence and the subject, her message
-//! there, and its own message reflected and stored.
+//! there, and its own message reflected and stored. A number's JID (J2e) is not a user's: not found while no JMP
+//! bridge takes it.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "xmpp"))]
 
@@ -538,6 +539,20 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         })
     };
     assert!(room_timeline().contains("Thanks"), "{}", room_timeline());
+
+    // a localpart beginning with + is a phone number's (J2e): with no JMP bridge for it, not found, never a user
+    remote
+        .send(stanza(
+            "<message xmlns='jabber:client' type='chat' id='n1' from='friend@b.example/phone' to='+15550100001@moqui.local'><body>Hi</body></message>",
+        ))
+        .unwrap();
+    let not_found = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("n1")));
+    assert_eq!(not_found.attr("type"), Some("error"));
+    assert!(
+        moqui_xmpp::framing::write(&not_found).contains("item-not-found"),
+        "{}",
+        moqui_xmpp::framing::write(&not_found)
+    );
 
     remote.stop();
     drop(gate);
