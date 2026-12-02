@@ -26,6 +26,9 @@ reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-platform-verifier = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
+# The runtime of the abortable HTTP open (src/http.rs, RestClient::open_abortable): the async reqwest client, on a thread
+# of its own. Already in the graph under reqwest.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time"], optional = true }
 hmac = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }
 chacha20poly1305 = { workspace = true, optional = true }
@@ -46,7 +49,7 @@ webpki = { workspace = true, optional = true }
 
 [features]
 # A lib-only program leaves this off. Phase 6 enables it on the crate that calls HTTP.
-http = ["dep:reqwest", "dep:bytes", "dep:rustls", "dep:rustls-platform-verifier"]
+http = ["dep:reqwest", "dep:bytes", "dep:rustls", "dep:rustls-platform-verifier", "dep:tokio"]
 # The age file format (src/age.rs).
 age = ["dep:hmac", "dep:hkdf", "dep:chacha20poly1305", "dep:curve25519-dalek"]
 # AWS Signature Version 4 (src/sigv4.rs): the S3 client's and the seal's AWS KMS method's.
