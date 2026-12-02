@@ -13,8 +13,8 @@
  */
 
 //! One trait for a mesh network (plans/Chat-Mesh.md §4.1, CM13): what the server's adapter and the apps need of a
-//! radio, whatever the network. MeshCore implements it ([`crate::meshcore::MeshCore`]); the Meshtastic helper (§4.9)
-//! is to implement it later, so nothing here is MeshCore's alone. What differs between networks
+//! radio, whatever the network. MeshCore implements it ([`crate::meshcore::MeshCore`]), and a radio driven by a helper
+//! process (§4.9, CM11b: `crate::helper::network`, feature `helper`), so nothing here is MeshCore's alone. What differs between networks
 //! (text limits, acknowledgements, how a channel names its sender, what a radio offers beyond messages) is in its
 //! [`NetworkTraits`], which the adapter reads instead of a network's constants.
 
@@ -186,8 +186,10 @@ pub enum AirtimeSource {
     /// Estimated from the radio's region preset and each packet's bytes, corrected by the radio's own count where its
     /// firmware gives one (MeshCore).
     PresetEstimate,
-    /// The radio's own count alone (a helper's channel and air utilisation).
-    Radio,
+    /// The radio's own share of the last hour it spent sending, in percent (a radio running Meshtastic: its
+    /// `air_util_tx`, through its helper); estimated from the preset between two reads. The budget compares the share to
+    /// its own.
+    RadioHourShare,
 }
 
 /// What a network carries and offers, which the adapter and the apps read in place of a network's constants. Text
@@ -203,6 +205,10 @@ pub struct NetworkTraits {
     /// ([`NetworkTraits::channel_sender_in_text`]).
     pub channel_text_max: usize,
     pub ack: AckModel,
+    /// The longest a direct send's acknowledgement may take, the radio's own wait included: no wait for one goes past it
+    /// (MeshCore: 15 seconds; a helper's radio: past the helper's own acknowledgement timeout, after which it says what
+    /// became of the send).
+    pub ack_wait: Duration,
     /// A channel message's sender rides in its text, `Name: text`, put there by the sending radio and verified by
     /// nothing (MeshCore); otherwise the event names the sender's node.
     pub channel_sender_in_text: bool,
@@ -346,6 +352,17 @@ pub enum MeshEvent {
     Acknowledged {
         ack: u32,
         round_trip: Duration,
+    },
+    /// A direct send was passed on by a neighbour, but its recipient's acknowledgement did not come (Meshtastic's
+    /// implicit acknowledgement, through its helper): the mesh took it, and sending it again would most likely double it.
+    Relayed {
+        ack: u32,
+    },
+    /// A direct send was not delivered, with the radio's reason (a routing error, no acknowledgement in time): the
+    /// acknowledgement awaited will not come.
+    NotDelivered {
+        ack: u32,
+        reason: String,
     },
     /// A node's advert was heard. A node the radio stores (known, or added now by its auto-add) comes with
     /// `not_stored` empty: read the contacts for its details. `not_stored` carries a node the radio heard but did not

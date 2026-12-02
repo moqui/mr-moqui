@@ -27,8 +27,9 @@ moqui-lib = { workspace = true, features = ["http"] }
 aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 jiff = { workspace = true }
-# The mesh feature's radios: the MeshCore codec and its serial (MPL-2.0 serialport, a deny.toml exception) and TCP links.
-moqui-mesh = { workspace = true, optional = true, features = ["serial", "tcp"] }
+# The mesh feature's radios: the MeshCore codec and its serial (MPL-2.0 serialport, a deny.toml exception) and TCP links,
+# and a radio driven by a helper process (helper: mr-gpl-helper, started as a process, nothing of it linked; CM11b).
+moqui-mesh = { workspace = true, optional = true, features = ["serial", "tcp", "helper"] }
 # A JMP number whose JID is on another server (src/jmp_client.rs, plans/archive/JMP-Chat.md J6): moqui-xmpp's client, on its own
 # runtime and TLS, with the public roots and SRV lookups, under the jmp-client feature.
 moqui-xmpp = { workspace = true, optional = true }

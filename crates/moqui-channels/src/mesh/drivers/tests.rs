@@ -13,6 +13,7 @@
  */
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use moqui_mesh::{AckModel, NetworkId};
 
@@ -33,10 +34,30 @@ fn meshcore_is_found_by_each_of_its_names() {
 
 #[test]
 fn a_network_not_built_in_has_no_driver() {
-    assert!(by_bridge_type("CbtMeshtastic").is_none());
     assert!(by_bridge_type("CbtSms").is_none());
-    assert!(by_adapter("meshtastic").is_none());
-    assert!(by_network(NetworkId::Meshtastic).is_none());
+    assert!(by_adapter("sms").is_none());
+}
+
+#[test]
+fn a_radio_running_meshtastic_is_found_by_each_of_its_names() {
+    let driver = by_bridge_type("CbtMeshtastic").expect("the Meshtastic driver");
+    assert_eq!(driver.network(), NetworkId::Meshtastic);
+    assert_eq!(driver.adapter(), "meshtastic");
+    assert_eq!(driver.network_enum(), "MnMeshtastic");
+    assert_eq!(by_adapter("meshtastic").map(Driver::bridge_type), Some("CbtMeshtastic"));
+    assert_eq!(
+        by_network(NetworkId::Meshtastic).map(Driver::adapter),
+        Some("meshtastic")
+    );
+    let traits = driver.traits();
+    // the helper's limits, its acknowledgement after its own 120 seconds, a sender named by its node
+    assert_eq!(
+        (traits.direct_text_max, traits.channel_text_max, traits.in_flight()),
+        (200, 200, 8)
+    );
+    assert!(traits.ack_wait > Duration::from_secs(120));
+    assert!(!traits.channel_sender_in_text && !traits.custody && !traits.positions);
+    assert_eq!(traits.airtime, moqui_mesh::AirtimeSource::RadioHourShare);
 }
 
 #[test]

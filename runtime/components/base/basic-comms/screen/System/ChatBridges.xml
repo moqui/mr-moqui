@@ -25,7 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
     linked radios' lines then count as verified senders); a radio added on USB (a serial path) or TCP (a host and port: a local
     address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room; its
     airtime (CM4): what it spent in the window of what its budget allows, the deliveries waiting and dropped, whether it
-    is short now, and the budget's settings (share, window, queue cap).
+    is short now, and the budget's settings (share, window, queue cap). A radio runs MeshCore or Meshtastic (CM11b): one
+    running Meshtastic is driven through mr-gpl-helper, which the operator installs (GPL-3.0, not bundled), and shows
+    whether the helper was found and its version, the radio's region and preset and its channel and transmit
+    utilisation; its key is not kept (the radio keeps it).
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
@@ -48,8 +51,9 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <transition name="storeRadio">
-        <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, name:name, connectionKind:connectionKind,
-                serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled, trustNetwork:trustNetwork}"/>
+        <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, networkEnumId:networkEnumId, name:name,
+                connectionKind:connectionKind, serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled,
+                trustNetwork:trustNetwork}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Radio saved: it connects within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -128,8 +132,16 @@ along with this software (see the LICENSE.md file). If not, see
         radioList = Array.from(mesh.radioList || []).map((r) => Object.assign({}, r, {
             statusLine: (r.statusText || L('Not connected yet')) + (r.lastFrameDate ? ' · ' + L('last heard from') + ' ' + when(r.lastFrameDate) : ''),
             statusColor: r.statusId === 'MrsConnected' ? 'positive' : 'warning',
-            detailText: [r.connectionText, r.radioName ? L('named') + ' ' + r.radioName : '', r.fingerprint ? L('key') + ' ' + r.fingerprint : '',
-                r.batteryMv ? (Number(r.batteryMv) / 1000).toFixed(2) + ' V' : ''].filter((part) => part).join(' · '),
+            detailText: [r.networkText, r.connectionText, r.radioName ? L('named') + ' ' + r.radioName : '', r.fingerprint ? L('key') + ' ' + r.fingerprint : '',
+                r.batteryMv ? (Number(r.batteryMv) / 1000).toFixed(2) + ' V' : '', r.firmwareVersion ? L('firmware') + ' ' + r.firmwareVersion : ''].filter((part) => part).join(' · '),
+            // a radio driven through a helper (CM11b): the helper found and its version, or that it is needed
+            helperLine: !r.helperName ? '' : r.helperFound === false
+                ? ec.resource.expand('Needs ${helper} installed on this server: it was not found. It is GPL-3.0 and not bundled: cargo install --git https://github.com/moqui/mr-gpl-helper, or set chat/mesh@helper-command to its path', '', {helper: r.helperName})
+                : r.helperVersion ? ec.resource.expand('Driven by ${version}', '', {version: r.helperVersion})
+                : ec.resource.expand('Needs ${helper} installed on this server (GPL-3.0, not bundled); not started yet', '', {helper: r.helperName}),
+            helperColor: r.helperName && r.helperFound !== true ? 'warning' : 'positive',
+            utilLine: r.channelUtilPct == null && r.airUtilTxPct == null ? '' : ec.resource.expand('Channel in use ${channel}% · it sent ${sent}% of the last hour', '', {
+                channel: r.channelUtilPct ?? '?', sent: r.airUtilTxPct ?? '?'}),
             presetLine: r.presetText ? L('Region preset') + ': ' + r.presetText + ' ' + L('(set on the radio; never changed from here)') : '',
             errorLine: r.lastErrorText ? r.lastErrorText + (r.lastErrorDate ? ' (' + when(r.lastErrorDate) + ')' : '') : '',
             tcpWarning: r.connectionKind === 'tcp',
@@ -142,7 +154,8 @@ along with this software (see the LICENSE.md file). If not, see
             contactRows: Array.from(r.contactList || []).map((c) => ({name: c.name || '', fingerprint: c.fingerprint || '', kind: c.kind || '',
                 hopsText: c.hops == null ? L('flood') : String(c.hops), heardText: when(c.lastHeard), key: c.key || ''})),
             messageRows: Array.from(r.messageList || []).map((m) => ({whenText: when(m.at), kind: m.kind || '', from: m.from || '', text: m.text || ''})),
-            testOptions: Array.from(r.contactList || []).filter((c) => c.key).map((c) => ({key: c.key, text: (c.name || c.fingerprint) + ' (' + c.fingerprint + ')'})),
+            // a radio heard by its key (64 hex digits), not a node number alone (a radio running Meshtastic whose key is not known yet)
+            testOptions: Array.from(r.contactList || []).filter((c) => c.key && c.key.length === 64).map((c) => ({key: c.key, text: (c.name || c.fingerprint) + ' (' + c.fingerprint + ')'})),
             testText: r.testPending ? L('Waiting for the radio') : r.testResultText || '',
             testForm: {meshRadioId: r.meshRadioId, toKey: '', text: ''},
             // its airtime (CM4): spent in the window of what the budget allows, the queue and the drops
@@ -168,17 +181,22 @@ along with this software (see the LICENSE.md file). If not, see
         }
         for (const r of radioList) {
             const c = care[r.meshRadioId] || {}
+            // a network whose radio keeps its own key offers no custody (CM11b)
+            const offered = c.keyOffered !== false
             Object.assign(r, {
+                keyOffered: offered,
                 healthLine: c.healthText || '',
                 healthColor: c.healthState === 'ready' ? 'positive' : c.healthState === 'failed' ? 'negative' : 'warning',
-                keyLine: c.keyKept ? ec.resource.expand('Its key is kept, sealed: the key of ${fingerprint}, since ${since}', '', {fingerprint: c.keyFingerprint,
+                keyLine: !offered ? L('Its key stays in the radio: this network does not give it to the server, so a replacement radio is a new address that its people link again')
+                    : c.keyKept ? ec.resource.expand('Its key is kept, sealed: the key of ${fingerprint}, since ${since}', '', {fingerprint: c.keyFingerprint,
                     since: when(c.keyKeptDate)}) + (c.keyMatches ? '' : ' · ' + L('not the key of the radio attached now: give it to make this radio that one'))
                     + (c.keyGivenDate ? ' · ' + L('last given') + ' ' + when(c.keyGivenDate) : '') : L('Its key is not kept: a replacement radio would be a new address to every radio that knows this one'),
-                keyKept: c.keyKept === true && c.keyAllowed === true,
+                keyKept: offered && c.keyKept === true && c.keyAllowed === true,
                 // read or given only over a link no other machine can read, by a holder of MESH_RADIO_KEY (CM8 review)
-                keyKeepable: c.keyAllowed === true && c.keyLinkSafe === true && !(c.keyKept === true && !c.keyMatches),
-                keyGivable: c.keyAllowed === true && c.keyLinkSafe === true && c.keyKept === true && !c.keyMatches,
-                keyLinkNote: c.keyAllowed !== true ? L('Keeping or giving its key needs the Mesh radio key permission and a recent sign-in')
+                keyKeepable: offered && c.keyAllowed === true && c.keyLinkSafe === true && !(c.keyKept === true && !c.keyMatches),
+                keyGivable: offered && c.keyAllowed === true && c.keyLinkSafe === true && c.keyKept === true && !c.keyMatches,
+                keyLinkNote: !offered ? ''
+                    : c.keyAllowed !== true ? L('Keeping or giving its key needs the Mesh radio key permission and a recent sign-in')
                     : c.keyLinkSafe !== true ? L('Its key is not read or given over this link: a network link is not encrypted, so the key would cross the network. Attach the radio by USB, or on this machine (a loopback address), to keep or give its key')
                     : c.keyKept === true && !c.keyMatches ? L('The kept key is of another radio: give it to this one, or delete it before keeping this one\'s') : '',
                 keyResult: c.keyPending ? L('Waiting for the radio') : c.keyResultText || '',
@@ -188,7 +206,9 @@ along with this software (see the LICENSE.md file). If not, see
                 positionForm: {meshRadioId: r.meshRadioId, latitude: c.advertLatitude ?? '', longitude: c.advertLongitude ?? ''},
             })
         }
-        newRadio = {name: '', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: '5000'}
+        newRadio = {name: '', networkEnumId: 'MnMeshCore', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: ''}
+        networkOptions = Array.from(mesh.networkList || []).map((n) => ({key: n.networkEnumId, text: n.helperName
+            ? ec.resource.expand('${name}, through ${helper} (installed separately)', '', {name: n.name, helper: n.helperName}) : n.name}))
         roomOptions = !allowed || !radioList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'in', ['CrtPrivate', 'CrtPublic'])
             .condition('archivedDate', null).orderBy('roomName').limit(200).disableAuthz().list()).map((room) => ({key: room.chatRoomId, text: room.roomName || room.chatRoomId}))
         problemList = Array.from(out.problemList || []).map((p) => Object.assign({}, p, {
@@ -231,11 +251,14 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body-nopad></container-box></widgets></section>
             <label type="h6" text="Mesh radios" style="q-mt-md"/>
             <label type="p" style="m-muted" text="A radio attached to this server carries chat over a mesh when there is no other network: channels mapped to rooms (ch:#name, ch:Public), and people's own radios, which they link in Settings, Chat, Mesh. A radio on TCP has no password: anyone on its network can use it, so keep it on a network you trust."/>
+            <label type="p" style="m-muted" text="A radio running Meshtastic is driven through mr-gpl-helper, a separate program under the GPL-3.0 that you install on this server; it is not bundled. Only a direct message encrypted to this radio's key (firmware 2.5 or later) counts as from a linked radio; a channel's sender is never verified. Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk."/>
             <section-iterate name="Radios" list="radioList" entry="radio"><widgets>
                 <container-box><box-header title="${radio.name}"/><box-body>
                     <label type="p" text="${radio.statusLine}" style="text-${radio.statusColor} q-mb-xs"/>
                     <label type="p" text="${radio.detailText}" style="text-caption q-mb-xs"/>
                     <label type="p" text="${radio.presetLine}" style="text-caption m-muted q-mb-xs" condition="radio.presetLine"/>
+                    <label type="p" text="${radio.helperLine}" style="text-caption text-${radio.helperColor} q-mb-xs" condition="radio.helperLine"/>
+                    <label type="p" text="${radio.utilLine}" style="text-caption q-mb-xs" condition="radio.utilLine"/>
                     <label type="p" text="${radio.errorLine}" style="text-caption text-negative q-mb-xs" condition="radio.errorLine"/>
                     <label type="p" text="Anyone on this radio's network can use it: a TCP radio has no password." style="text-caption text-warning q-mb-xs" condition="radio.tcpWarning"/>
                     <container style="row items-center q-gutter-x-sm q-mb-sm">
@@ -263,7 +286,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <!-- its health, its key and its advert's position (CM8) -->
                     <label type="p" text="${radio.healthLine}" style="text-caption text-${radio.healthColor} q-mb-xs" condition="radio.healthLine"/>
                     <label type="p" text="${radio.keyLine}" style="text-caption q-mb-xs"/>
-                    <label type="p" style="text-caption m-muted q-mb-xs"
+                    <label type="p" style="text-caption m-muted q-mb-xs" condition="radio.keyOffered"
                             text="The key is the radio's identity: whoever has it can be this radio on the mesh, read what is sent to it and post as it. Kept, it is sealed under this server's keyring and never shown; a replacement radio given it keeps this radio's address, and every linked radio still knows it. Some firmware builds do not give or take a key."/>
                     <label type="p" text="${radio.keyLinkNote}" style="text-caption text-warning q-mb-xs" condition="radio.keyLinkNote"/>
                     <container style="row items-center q-gutter-x-sm q-mb-sm">
@@ -326,18 +349,20 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
             </widgets></section-iterate>
             <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
-                <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000). Mesh is for the unlicensed bands the radio's firmware uses."
+                <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs mr-gpl-helper installed on this server (GPL-3.0, not bundled: cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
                         style="text-caption m-muted"/>
                 <form-single name="AddRadio" transition="storeRadio" map="newRadio">
                     <field name="name"><default-field title="Name"><text-line size="30" maxlength="100"/></default-field></field>
+                    <field name="networkEnumId"><default-field title="It runs">
+                        <radio><list-options list="networkOptions" key="${key}" text="${text}"/></radio></default-field></field>
                     <field name="connectionKind"><default-field title="Connected by">
                         <radio><option key="serial" text="USB (a serial port)"/><option key="tcp" text="TCP on the local network"/></radio></default-field></field>
                     <field name="serialPath"><default-field title="Serial port" tooltip="/dev/ttyACM0, COM5"><text-line size="30" maxlength="200"/></default-field></field>
                     <field name="tcpHost"><default-field title="Host" tooltip="A loopback or private address, unless chat/mesh@tcp-public-hosts is true"><text-line size="30" maxlength="200"/></default-field></field>
-                    <field name="tcpPort"><default-field title="Port"><text-line size="6" maxlength="5"/></default-field></field>
+                    <field name="tcpPort"><default-field title="Port" tooltip="Empty for the network's own: 5000 for MeshCore, 4403 for Meshtastic"><text-line size="6" maxlength="5"/></default-field></field>
                     <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                     <field-layout>
-                        <field-ref name="name"/><field-ref name="connectionKind"/><field-ref name="serialPath"/>
+                        <field-ref name="name"/><field-ref name="networkEnumId"/><field-ref name="connectionKind"/><field-ref name="serialPath"/>
                         <field-row><field-ref name="tcpHost"/><field-ref name="tcpPort"/></field-row>
                         <field-ref name="submitButton"/>
                     </field-layout>

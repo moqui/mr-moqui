@@ -116,7 +116,9 @@
         registered commands only) or admin (also the command line's commands and assist, inside an unlocked admin
         session of a registered address; logged at start); any other value is off, logged as an error.
         admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
-        number. -->
+        number. helper-command (plans/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
+        mr-gpl-helper (GPL-3.0, installed by the operator, not bundled; started as a process, never linked), by name on
+        the PATH or by its path. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -131,7 +133,8 @@
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
-        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"/>
+        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"
+                helper-command="mr-gpl-helper"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its

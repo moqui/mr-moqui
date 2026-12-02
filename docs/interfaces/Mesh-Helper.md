@@ -4,8 +4,10 @@ A mesh radio whose client API mr-moqui cannot link is driven by a **helper**: a 
 radio's API on one side and JSON lines to mr-moqui on the other. The first is a radio running Meshtastic, whose
 client API is GPL-3.0 protobufs, through `mr-gpl-helper meshtastic` (plans/Chat-Mesh.md §4.9). The protocol is
 mr-moqui's (CC0): `moqui_mesh::helper::proto` (moqui-mesh's feature `helper-proto`), which the helper links too, so
-the types have one source. The protocol is defined and tested here; mr-moqui's driver over it is CM11b, so what this
-page says mr-moqui does with a helper is the design that driver follows.
+the types have one source. The protocol is defined and tested here; mr-moqui's side of it is moqui-mesh's
+`helper::network` (feature `helper`, CM11b), the radio's `MeshNetwork` over the helper's process, and the driver of a
+radio running Meshtastic over that ([Chat-Mesh](Chat-Mesh.md#a-radio-running-meshtastic)). Not yet run against the real
+helper and a radio.
 
 Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#versions) · [commands](#commands) ·
 [answers and events](#answers-and-events) · [values](#values) · [errors](#errors) · [code and tests](#code-and-tests)
@@ -154,5 +156,11 @@ The helper to mr-moqui:
   lines, the line limit and the bounded reader and splitter, version agreement, a long contact list split and capped,
   channels without keys, required fields, the checks, a PKC message's key, errors that echo no values
   (`cargo test -p moqui-mesh --lib helper`).
-- The helper's side, and its fake device, are in mr-gpl-helper; mr-moqui's driver (CM11b) is to be tested against a
+- `crates/moqui-mesh/src/helper/network.rs` (feature `helper`): mr-moqui's side, the helper started, its hello checked,
+  commands answered by id within their time, events mapped to `MeshEvent` (a direct message's `sender_key` only from a
+  `pkc` message's key; a `delivery` as `Acknowledged`, `Relayed` or `NotDelivered`), its log kept, its input written by
+  a thread of its own through a bounded queue, its environment cut to the path, home, locale and log filter, and the
+  helper started again with backoff when it ends or stops answering (killed with its process group); `crates/moqui-mesh/src/fake/helper.rs` (feature `fake`): a fake helper of
+  mr-moqui's own over in-memory pipes (`cargo test -p moqui-mesh --lib helper::network`).
+- The helper's side, and its fake device, are in mr-gpl-helper; mr-moqui's driver (CM11b) is tested against a
   fake helper of its own.

@@ -407,6 +407,23 @@ those protobufs. No GPL code enters this repository or a binary built from it.
     source. mr-moqui's tests use its own fake helper; the helper repository has its own fake device.
   - **Trust:** a Meshtastic direct message is a verified sender (§4.5) only when it came PKC-encrypted (firmware
     2.5+) from a registered key over a trusted link; a node number is never an identity.
+- **Built 2026-12-02 (CM11b), not yet run against the real helper or a radio** ([Chat-Mesh,
+  a radio running Meshtastic](../docs/interfaces/Chat-Mesh.md#a-radio-running-meshtastic)): moqui-mesh's
+  `helper::network` starts and watches the helper; the driver `drivers/meshtastic.rs` (bridge type `CbtMeshtastic`,
+  network `MnMeshtastic`), tested against a fake helper of mr-moqui's own. Decided as it was built:
+  - **A registered address is the node's public key**, and a direct message has a sender only by PKC; one without
+    PKC is from no one, heard and not taken.
+  - **A channel's sender** is shown as the node's long name as the radio heard it with its node number
+    (`Ann (!a1b2c3d4)`), unverified, since a channel message names its node in its header and not in its text.
+  - **Relayed is accepted**, logged as relayed: the mesh took it, and sending it again would most likely double a
+    message the recipient has. Not delivered is tried again, unless its reason will not change (too large, a bad
+    request, not authorised: failed); the radio's queue full is a wait.
+  - **Positions are not filed for users**: a Meshtastic position is broadcast unsigned, so anyone could claim a
+    registered radio's. The nodes heard with a position are on the Mesh radios map layer only (a registered one never).
+  - **Airtime by the radio's own share of the last hour** (`air_util_tx`), standing for the budget's window and
+    compared with its share, with the sends since the read before estimated on top; the region gives the legal limit by
+    its frequency where known (EU_868's sub-band, 10%), else the 1% default.
+  - **Not offered:** key custody (the radio keeps its key), the radio's own position and clock from here, datagrams.
 
 ### 4.10 Reticulum and LXMF
 

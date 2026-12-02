@@ -2486,6 +2486,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="confirm-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
                         How long a changing command over a mesh waits for the same address to send its confirmation
                         number.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="helper-command" type="xs:string" default="mr-gpl-helper"><xs:annotation><xs:documentation>
+                        The program that drives a radio running Meshtastic (plans/Chat-Mesh.md §4.9): mr-gpl-helper,
+                        GPL-3.0, installed by the operator and not bundled, started as a process of its own and never
+                        linked; a name on the PATH or a path, a program alone (no arguments are read from it). Not
+                        installed, the radio's row says it needs it.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="server-name" type="xs:string" default="localhost"/>

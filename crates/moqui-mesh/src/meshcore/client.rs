@@ -46,6 +46,7 @@ pub const TRAITS: NetworkTraits = NetworkTraits {
     direct_text_max_late: MAX_TEXT_LEN - 2,
     channel_text_max: MAX_TEXT_LEN,
     ack: AckModel::PerMessage { window: 8 },
+    ack_wait: Duration::from_secs(15),
     channel_sender_in_text: true,
     custody: true,
     positions: true,

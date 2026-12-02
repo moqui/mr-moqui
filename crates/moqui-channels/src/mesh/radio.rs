@@ -45,7 +45,8 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
 use moqui_mesh::link::{Connector, Link, SerialConnector, TcpConnector};
 use moqui_mesh::{
-    AckModel, ChannelRef, ConnectOptions, DirectSend, MeshError, MeshEvent, NetworkTraits, NodeKey, NodeKind,
+    AckModel, AirtimeSource, ChannelRef, ConnectOptions, DirectSend, MeshError, MeshEvent, NetworkTraits, NodeKey,
+    NodeKind,
 };
 use serde_json::{json, Value as Json};
 
@@ -58,9 +59,11 @@ const MAPPING: &str = "moqui.chat.ChatRoomBridge";
 /// How long an answer to a radio waits for room in its table of expected acknowledgements (a delivery does not wait:
 /// it answers Wait).
 pub const REPLY_FLIGHT_WAIT: Duration = Duration::from_secs(5);
-/// The shortest and longest wait for an acknowledgement, whatever the radio suggests.
+/// The shortest wait for an acknowledgement, whatever the radio suggests; the longest is its network's
+/// ([`NetworkTraits::ack_wait`]).
 pub const ACK_WAIT_MIN: Duration = Duration::from_secs(2);
-const ACK_WAIT_MAX: Duration = Duration::from_secs(15);
+/// The longest an administrator's test send waits for its acknowledgement on the session's thread.
+const TEST_ACK_WAIT: Duration = Duration::from_secs(15);
 /// Acknowledgements kept for a sender that has not asked yet.
 const ACK_KEEP: Duration = Duration::from_secs(120);
 /// Events kept for the session; past it the oldest go.
@@ -268,12 +271,18 @@ pub struct AckBook {
     /// Each send's acknowledgement code and when the radio stops waiting for it.
     pending: HashMap<u32, Instant>,
     arrived: HashMap<u32, Instant>,
+    /// Sends the radio said were not delivered (a helper's radio), with its reason: no acknowledgement will come.
+    failed: HashMap<u32, (Instant, String)>,
+    /// Sends going to the radio now, their room in the window held while the book is not (CM11b review: the book is
+    /// never held across a send, which may wait on the radio or a helper).
+    reserved: usize,
 }
 
 impl AckBook {
     fn prune(&mut self, now: Instant) {
         self.pending.retain(|_, until| *until > now);
         self.arrived.retain(|_, at| now.duration_since(*at) < ACK_KEEP);
+        self.failed.retain(|_, (at, _)| now.duration_since(*at) < ACK_KEEP);
     }
 }
 
@@ -427,11 +436,37 @@ impl Radio {
         Ok(())
     }
 
+    /// The longest wait for an acknowledgement on its network.
+    fn ack_wait(&self) -> Duration {
+        self.traits().ack_wait.max(ACK_WAIT_MIN)
+    }
+
     fn on_event(&self, event: MeshEvent) {
-        if let MeshEvent::Acknowledged { ack, .. } = event {
+        let settled = match &event {
+            MeshEvent::Acknowledged { ack, .. } => Some((*ack, None)),
+            // a neighbour passed it on and the recipient's acknowledgement did not come: taken, as sending it again
+            // would most likely double it (CM11b)
+            MeshEvent::Relayed { ack } => {
+                tracing::info!(
+                    "Mesh radio of bridge {}: a direct message was relayed, its recipient's acknowledgement not heard",
+                    self.bridge_id
+                );
+                Some((*ack, None))
+            }
+            MeshEvent::NotDelivered { ack, reason } => Some((*ack, Some(reason.clone()))),
+            _ => None,
+        };
+        if let Some((ack, failure)) = settled {
             let mut book = lock(&self.book);
             book.pending.remove(&ack);
-            book.arrived.insert(ack, Instant::now());
+            match failure {
+                None => {
+                    book.arrived.insert(ack, Instant::now());
+                }
+                Some(reason) => {
+                    book.failed.insert(ack, (Instant::now(), reason));
+                }
+            }
             drop(book);
             self.acked.notify_all();
             return;
@@ -482,7 +517,7 @@ impl Radio {
         loop {
             let now = Instant::now();
             book.prune(now);
-            if book.pending.len() < in_flight {
+            if book.pending.len() + book.reserved < in_flight {
                 break;
             }
             if now >= deadline || self.stop.load(Ordering::SeqCst) {
@@ -495,13 +530,33 @@ impl Radio {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
+        // its room held, and the book let go while the radio takes it; given back however the send ends, a panic too
+        book.reserved += 1;
+        drop(book);
+        let slot = WindowSlot {
+            radio: self,
+            held: true,
+        };
         let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-        let sent = self.core.send_direct(to, text, sent_at, attempt)?;
-        self.meter.spend(self.meter.now(), self.direct_airtime(text));
-        if traits.ack != AckModel::None {
-            let wait = sent.timeout.clamp(ACK_WAIT_MIN, ACK_WAIT_MAX);
+        let result = self.core.send_direct(to, text, sent_at, attempt);
+        let mut book = lock(&self.book);
+        slot.release(&mut book);
+        let sent = match result {
+            Ok(sent) => sent,
+            Err(error) => {
+                drop(book);
+                self.acked.notify_all();
+                return Err(error);
+            }
+        };
+        // an acknowledgement or a failure that came while the book was let go settles it already
+        if traits.ack != AckModel::None && !book.arrived.contains_key(&sent.ack) && !book.failed.contains_key(&sent.ack)
+        {
+            let wait = sent.timeout.clamp(ACK_WAIT_MIN, self.ack_wait());
             book.pending.insert(sent.ack, Instant::now() + wait);
         }
+        drop(book);
+        self.meter.spend(self.meter.now(), self.direct_airtime(text));
         Ok(sent)
     }
 
@@ -513,13 +568,16 @@ impl Radio {
             // nothing comes: taken by the radio is as far as anyone knows
             return Acked::Yes;
         }
-        let radio_deadline = Instant::now() + sent.timeout.clamp(ACK_WAIT_MIN, ACK_WAIT_MAX);
+        let radio_deadline = Instant::now() + sent.timeout.clamp(ACK_WAIT_MIN, self.ack_wait());
         let deadline = radio_deadline.min(by);
         let mut book = lock(&self.book);
         loop {
             if book.arrived.remove(&sent.ack).is_some() {
                 book.pending.remove(&sent.ack);
                 return Acked::Yes;
+            }
+            if let Some((_, reason)) = book.failed.remove(&sent.ack) {
+                return Acked::Failed(reason);
             }
             let now = Instant::now();
             if now >= deadline || self.stop.load(Ordering::SeqCst) {
@@ -538,24 +596,54 @@ impl Radio {
     }
 }
 
+/// A direct send's room in the radio's window, held while the book is let go ([`Radio::send_direct`]): given back
+/// when released, or when dropped without being released (a send that panicked), so the window never shrinks.
+struct WindowSlot<'a> {
+    radio: &'a Radio,
+    held: bool,
+}
+
+impl WindowSlot<'_> {
+    /// Gives the room back under the book's lock the caller holds.
+    fn release(mut self, book: &mut AckBook) {
+        book.reserved = book.reserved.saturating_sub(1);
+        self.held = false;
+    }
+}
+
+impl Drop for WindowSlot<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            let mut book = lock(&self.radio.book);
+            book.reserved = book.reserved.saturating_sub(1);
+            drop(book);
+            self.radio.acked.notify_all();
+        }
+    }
+}
+
 /// An earlier send's acknowledgement, asked for again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AckState {
     Arrived,
     /// The radio still waits for it, this long.
     Pending(Duration),
     /// Not come, and no longer awaited: the part goes again.
     Gone,
+    /// The radio said it was not delivered, and why (a helper's radio).
+    Failed(String),
 }
 
 /// What came of a direct send's wait for its acknowledgement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Acked {
     Yes,
     /// Not within the radio's suggested timeout.
     No,
     /// The caller's time ran out first; the radio may still be acknowledged.
     OutOfTime,
+    /// The radio said it was not delivered, and why (a helper's radio).
+    Failed(String),
 }
 
 impl Radio {
@@ -569,6 +657,9 @@ impl Radio {
             if book.arrived.remove(&ack).is_some() {
                 book.pending.remove(&ack);
                 return AckState::Arrived;
+            }
+            if let Some((_, reason)) = book.failed.remove(&ack) {
+                return AckState::Failed(reason);
             }
             let Some(until) = book.pending.get(&ack).copied() else {
                 return AckState::Gone;
@@ -732,16 +823,15 @@ impl Session {
                 let now = now_millis();
                 // when it first went down, kept through a link that comes back and drops again (CM8)
                 super::health::note_down(facade, &self.row.mesh_radio_id, now);
-                update_radio(
-                    facade,
-                    &self.row.mesh_radio_id,
-                    vec![
-                        ("statusId".to_string(), Value::string("MrsNotConnected")),
-                        ("lastStatusDate".to_string(), stamp(now)),
-                        ("lastErrorText".to_string(), Value::string(&reason)),
-                        ("lastErrorDate".to_string(), stamp(now)),
-                    ],
-                );
+                let mut fields = vec![
+                    ("statusId".to_string(), Value::string("MrsNotConnected")),
+                    ("lastStatusDate".to_string(), stamp(now)),
+                    ("lastErrorText".to_string(), Value::string(&reason)),
+                    ("lastErrorDate".to_string(), stamp(now)),
+                ];
+                // a helper's radio: whether its helper was found (CM11b)
+                fields.extend(self.report_fields());
+                update_radio(facade, &self.row.mesh_radio_id, fields);
                 note_status(
                     facade,
                     &self.row.chat_bridge_id,
@@ -824,6 +914,8 @@ impl Session {
             ("publicKey".to_string(), Value::string(identity.key.to_hex())),
             ("radioName".to_string(), Value::string(&identity.name)),
         ];
+        // its network's direct text limit (an app's composer), and a helper's radio's helper and preset (CM11b)
+        fields.extend(self.report_fields());
         if let Some(info) = self.radio.core.preset() {
             fields.extend([
                 ("frequencyKhz".to_string(), Value::I64(i64::from(info.frequency_khz))),
@@ -861,7 +953,9 @@ impl Session {
     /// Every registered address as a favourite contact of the radio: a direct message from a key not in its contacts
     /// cannot be read (CM0). One that fails is logged and the rest go on.
     pub fn keep_addresses(&self) {
-        let out = match crate::call("org.moqui.chat.MeshServices.find#Addresses", Default::default()) {
+        // the addresses of this radio's network only
+        let parameters = crate::groupme::parameters(&json!({"chatBridgeId": self.row.chat_bridge_id}));
+        let out = match crate::call("org.moqui.chat.MeshServices.find#Addresses", parameters) {
             Ok(out) => out,
             Err(error) => {
                 tracing::warn!(
@@ -950,13 +1044,14 @@ impl Session {
         // a kept key under an earlier keyring version sealed again, the advert's position as the setup says (CM8)
         super::custody::refresh(self, facade);
         if !self.radio.is_connected() {
+            update_radio(facade, &self.row.mesh_radio_id, self.report_fields());
             self.write_airtime(facade);
             return;
         }
         self.read_radio_count();
         self.sync_channels(facade);
         let status = self.radio.core.link_status();
-        let mut fields = Vec::new();
+        let mut fields = self.report_fields();
         if let Some(last) = status.last_frame {
             let millis = now_millis() - i64::try_from(last.elapsed().as_millis()).unwrap_or(0);
             fields.push(("lastFrameDate".to_string(), stamp(millis)));
@@ -998,9 +1093,50 @@ impl Session {
         self.write_airtime(facade);
     }
 
+    /// What the radio's driver says of it beyond the trait (CM11b), as its row's fields, with its network's direct text
+    /// limit, which an app's composer shows.
+    fn report_fields(&self) -> Vec<(String, Value)> {
+        let mut fields = vec![(
+            "directTextMax".to_string(),
+            Value::I64(i64::try_from(self.radio.traits().direct_text_max).unwrap_or(i64::MAX)),
+        )];
+        let Some(report) = self.radio.core.report() else {
+            return fields;
+        };
+        let text = |name: &str, value: Option<String>| value.map(|value| (name.to_string(), Value::string(value)));
+        let share = |name: &str, value: Option<f64>| {
+            value
+                .filter(|pct| pct.is_finite())
+                .map(|pct| (name.to_string(), Value::F64((pct * 100.0).round() / 100.0)))
+        };
+        fields.extend(
+            [
+                report
+                    .helper_found
+                    .map(|found| ("helperFound".to_string(), Value::string(if found { "Y" } else { "N" }))),
+                text("helperVersion", report.helper),
+                text("regionName", report.region),
+                text("presetName", report.preset),
+                text("firmwareVersion", report.firmware),
+                share("channelUtilPct", report.channel_util_pct),
+                share("airUtilTxPct", report.air_util_tx_pct),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        fields
+    }
+
     /// The radio's own count of its transmit airtime, for its meter, where it gives one (MeshCore: protocol v8 and
-    /// later).
+    /// later), or its share of the last hour (a helper's radio, CM11b).
     fn read_radio_count(&self) {
+        if self.radio.traits().airtime == AirtimeSource::RadioHourShare {
+            match self.radio.core.radio_air_share() {
+                Some((share, figure_at)) => self.radio.meter.radio_share(self.radio.meter.now(), share, figure_at),
+                None => self.radio.meter.no_radio_count(),
+            }
+            return;
+        }
         match self.radio.core.radio_airtime_secs() {
             Some(tx_air_secs) => self.radio.meter.radio_count(self.radio.meter.now(), tx_air_secs),
             None => self.radio.meter.no_radio_count(),
@@ -1084,15 +1220,18 @@ impl Session {
                     0,
                     REPLY_FLIGHT_WAIT,
                 ) {
-                    Ok(sent)
-                        if self
-                            .radio
-                            .wait_ack(&sent, Instant::now() + ACK_WAIT_MAX + Duration::from_secs(1))
-                            == Acked::Yes =>
+                    Ok(sent) => match self
+                        .radio
+                        .wait_ack(&sent, Instant::now() + TEST_ACK_WAIT + Duration::from_secs(1))
                     {
-                        format!("Sent to {}: acknowledged", fingerprint(key))
-                    }
-                    Ok(_) => format!("Sent to {}: no acknowledgement", fingerprint(key)),
+                        Acked::Yes => format!("Sent to {}: acknowledged", fingerprint(key)),
+                        Acked::OutOfTime => format!(
+                            "Sent to {}: no acknowledgement yet (it can take minutes on this network)",
+                            fingerprint(key)
+                        ),
+                        Acked::Failed(reason) => format!("Sent to {}: not delivered ({reason})", fingerprint(key)),
+                        Acked::No => format!("Sent to {}: no acknowledgement", fingerprint(key)),
+                    },
                     Err(error) => format!("Not sent to {}: {error}", fingerprint(key)),
                 },
                 None => match self.radio.core.public_channel() {

@@ -26,6 +26,9 @@
 //!   [`moqui_mesh::airtime`]), and replaced by the radio's own count where it gives one: each time its transmit
 //!   seconds are read ([`Meter::radio_count`], every minute), the estimates since the last read give way to the
 //!   difference. The count is in whole seconds, so a minute may show up to a second less, made up at the next read.
+//!   A radio that says only its share of the last hour it spent sending (a radio running Meshtastic, its
+//!   `air_util_tx`; CM11b) has that share stand for the window ([`Meter::radio_share`]): the budget compares it with its
+//!   own share, and the estimates since the read before stay on top until the radio's figure has them.
 //! - **Who may spend** ([`Priority::ceiling_pct`]): a command's answer and the radio's own replies to a line up to
 //!   twice the budget, never past the region's limit; a direct message up to the whole budget; a tagged message up to
 //!   90% of it; the rest up to 75%, so the last quarter is kept for the others. A send the budget cannot take now
@@ -242,6 +245,8 @@ struct State {
     read: Option<(i64, u32)>,
     /// The radio gave its own count at its last read.
     counts: bool,
+    /// When the radio's share of the last hour was last taken ([`Meter::radio_share`]), and the figure's change count.
+    share_read: Option<(i64, u64)>,
     answers: HashMap<String, Answers>,
     /// Deliveries dropped since [`Meter::take_dropped`].
     dropped: u64,
@@ -371,10 +376,39 @@ impl Meter {
         state.counts = true;
     }
 
+    /// The radio's own share of the last hour it spent sending, `share_pct` percent, `figure` the count of its
+    /// metrics' changes (CM11b): it stands for the window as one measured spend, the window's length times the share;
+    /// the estimates made since the read before stay on top of it, as the radio's figure may not have them yet, and
+    /// older ones give way to it. The same figure taken before changes nothing: the estimates since go on counting.
+    pub fn radio_share(&self, at: i64, share_pct: f64, figure: u64) {
+        let mut state = lock(&self.state);
+        if state.share_read.is_some_and(|(_, taken)| figure == taken) {
+            return;
+        }
+        let share = if share_pct.is_finite() {
+            share_pct.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let since = state.share_read.map_or(at, |(read, _)| read);
+        state.spent.retain(|spend| !spend.measured && spend.at > since);
+        let ms = (state.budget().window_ms as f64 * share / 100.0).round() as i64;
+        let place = state
+            .spent
+            .iter()
+            .position(|spend| spend.at > at)
+            .unwrap_or(state.spent.len());
+        state.spent.insert(place, Spend { at, ms, measured: true });
+        state.share_read = Some((at, figure));
+        state.read = None;
+        state.counts = true;
+    }
+
     /// The radio gave no count (a firmware before protocol v8): estimates only.
     pub fn no_radio_count(&self) {
         let mut state = lock(&self.state);
         state.read = None;
+        state.share_read = None;
         state.counts = false;
     }
 

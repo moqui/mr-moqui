@@ -22,7 +22,9 @@
 //! - [`meshcore`]: MeshCore's companion protocol, the first network.
 //! - [`link`]: serial (feature `serial`) and TCP (feature `tcp`) links.
 //! - `fake` (feature `fake`): a fake companion radio on TCP and a small mesh of them.
-//! - `helper::proto` (feature `helper-proto`): the JSON lines to a helper process that drives a radio (§4.9).
+//! - `helper::proto` (feature `helper-proto`): the JSON lines to a helper process that drives a radio (§4.9);
+//!   `helper::network` (feature `helper`): the [`MeshNetwork`] over them, the helper started and watched as a process.
+//! - `fake::helper` (feature `fake`): a fake helper of this crate's own, over in-memory pipes.
 
 pub mod airtime;
 #[cfg(feature = "fake")]

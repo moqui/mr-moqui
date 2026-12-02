@@ -456,16 +456,45 @@ fn load_address(facade: &EntityFacade, address_id: &str) -> Result<Option<Addres
         .map(|row| Address::of(&row)))
 }
 
-/// The linked address of a mesh key (hex).
-fn address_of_key(facade: &EntityFacade, key: &str) -> Result<Option<Address>, LibError> {
-    let rows = facade
-        .find(ADDRESS)?
-        .eq("networkEnumId", Value::string("MnMeshCore"))
-        .eq("externalKey", Value::string(key.trim().to_ascii_lowercase()))
-        .condition(Condition::is_null("thruDate"))
+/// The networks a registered mesh address may be of (crates/moqui-channels/src/mesh/drivers): MeshCore's and a radio
+/// running Meshtastic's (CM11b).
+const MESH_NETWORKS: [&str; 2] = ["MnMeshCore", "MnMeshtastic"];
+
+/// The network of bridge `bridge_id`'s radio, as its `MeshRadio` row names it.
+fn network_of_bridge(facade: &EntityFacade, bridge_id: &str) -> Result<Option<String>, LibError> {
+    if bridge_id.trim().is_empty() {
+        return Ok(None);
+    }
+    let row = facade
+        .find("moqui.chat.MeshRadio")?
+        .eq("chatBridgeId", Value::string(bridge_id))
         .disable_authz()
-        .list()?;
-    Ok(rows.values().first().map(Address::of))
+        .one()?;
+    Ok(row
+        .and_then(|row| text_of(&row, "networkEnumId"))
+        .filter(|network| MESH_NETWORKS.contains(&network.as_str())))
+}
+
+/// The linked address of a mesh key (hex), of the network of the radio it came through (`bridge_id`), else of any mesh
+/// network: a key heard by one network's radio is never another network's address.
+fn address_of_key(facade: &EntityFacade, key: &str, bridge_id: &str) -> Result<Option<Address>, LibError> {
+    let networks = match network_of_bridge(facade, bridge_id)? {
+        Some(network) => vec![network],
+        None => MESH_NETWORKS.iter().map(|network| (*network).to_string()).collect(),
+    };
+    for network in networks {
+        let rows = facade
+            .find(ADDRESS)?
+            .eq("networkEnumId", Value::string(network))
+            .eq("externalKey", Value::string(key.trim().to_ascii_lowercase()))
+            .condition(Condition::is_null("thruDate"))
+            .disable_authz()
+            .list()?;
+        if let Some(row) = rows.values().first() {
+            return Ok(Some(Address::of(row)));
+        }
+    }
+    Ok(None)
 }
 
 fn update_address(facade: &EntityFacade, address_id: &str, fields: Vec<(&str, Value)>) -> Result<(), LibError> {
@@ -1410,7 +1439,7 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let sender_stamp = param(parameters, "senderStamp")
         .and_then(|text| text.parse::<i64>().ok())
         .unwrap_or(0);
-    let Some(address) = address_of_key(facade, &key)? else {
+    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
         return Ok(out([("outcome", Value::string("refused"))]));
     };
     let bridge_id = param(parameters, "chatBridgeId").unwrap_or_default();
@@ -1447,7 +1476,7 @@ fn unlock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(factory)) = (param(parameters, "externalKey"), factory_now()) else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
-    let Some(address) = address_of_key(facade, &key)? else {
+    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
     // through the radio the line came by, whose link must be trusted (§4.6 item 7)
@@ -1473,7 +1502,7 @@ fn lock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(key) = param(parameters, "externalKey") else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
-    let Some(address) = address_of_key(facade, &key)? else {
+    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
     let now = now_millis();
@@ -1516,7 +1545,7 @@ fn get_where(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(factory)) = (param(parameters, "externalKey"), factory_now()) else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
-    let Some(address) = address_of_key(facade, &key)? else {
+    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
         return Ok(out([("text", Value::string(REFUSED))]));
     };
     if !link_trusted(facade, &param(parameters, "chatBridgeId").unwrap_or_default()) {
@@ -1537,7 +1566,7 @@ fn get_where(parameters: &Parameters, facade: &EntityFacade) -> Out {
 /// `waiting`.
 fn check_confirm_pending(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let waiting = match param(parameters, "externalKey") {
-        Some(key) => match address_of_key(facade, &key)? {
+        Some(key) => match address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? {
             Some(address) => confirm_waiting(facade, &address.chat_address_id, now_millis())?,
             None => false,
         },

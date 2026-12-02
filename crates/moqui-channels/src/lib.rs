@@ -89,6 +89,9 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
         Arc::new(jmp_client::JmpClientAdapter::default()),
         #[cfg(feature = "mesh")]
         Arc::new(mesh::MeshAdapter::default()),
+        // a radio running Meshtastic, through the helper the operator installed (CM11b)
+        #[cfg(feature = "mesh")]
+        Arc::new(mesh::MeshAdapter::new(&mesh::drivers::meshtastic::MESHTASTIC)),
     ]
 }
 

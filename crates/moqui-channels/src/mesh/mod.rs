@@ -12,9 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The mesh adapter, `meshcore` (plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md): a MeshCore
-//! companion radio attached to the server over USB or TCP, as a bridge of type `CbtMeshCore`, one radio a bridge (its
-//! `MeshRadio` row). Built on moqui-mesh; not yet checked against a radio (the plan's CM3 exit check is open).
+//! The mesh adapters, `meshcore` and `meshtastic` (plans/Chat-Mesh.md §4.2, §4.3, §4.9, CM3, CM11b;
+//! docs/interfaces/Chat-Mesh.md): a MeshCore companion radio attached to the server over USB or TCP, as a bridge of type
+//! `CbtMeshCore`, or a radio running Meshtastic through its helper process, as a bridge of type `CbtMeshtastic`; one
+//! radio a bridge (its `MeshRadio` row). Built on moqui-mesh; not yet checked against a radio (the plan's CM3 and CM11
+//! exit checks are open).
 //!
 //! - **Networks** ([`drivers`], CM13): the adapter works through moqui-mesh's `MeshNetwork` trait and the network's
 //!   `NetworkTraits` (text limits, acknowledgements, a channel's sender, what the radio offers); a driver holds what
@@ -397,6 +399,13 @@ impl MeshAdapter {
         adapter
     }
 
+    /// [`MeshAdapter::manual`] of `driver`'s network.
+    pub fn manual_of(driver: &'static dyn Driver) -> Self {
+        let adapter = Self::new(driver);
+        adapter.inner.manual.store(true, Ordering::SeqCst);
+        adapter
+    }
+
     /// An adapter whose coordinator runs on `timing`.
     pub fn with_timing(timing: coordinator::Timing) -> Self {
         let adapter = Self::default();
@@ -537,6 +546,16 @@ fn millis_of(airtime: Duration) -> i64 {
 type Classified = (DeliveryRequest, budget::Priority, Option<policy::Policy>);
 
 impl MeshAdapter {
+    /// A part the radio said was not delivered (a helper's radio, CM11b): failed for a reason sending again will not
+    /// change, else tried again.
+    fn not_delivered(&self, radio: &Radio, reason: &str) -> DeliveryOutcome {
+        if radio.core.not_delivered_final(reason) {
+            failed("notDelivered", format!("The radio did not deliver it: {reason}"))
+        } else {
+            retry(format!("Not delivered: {reason}"), false)
+        }
+    }
+
     /// A send for a radio this node does not hold: another node's (it sends it; this one waits), else none's.
     fn not_here(&self, bridge: &BridgeInfo) -> DeliveryOutcome {
         let member = self.coordinator().map(|coordinator| coordinator.member().to_string());
@@ -774,6 +793,7 @@ impl MeshAdapter {
                         };
                     }
                     radio::AckState::Gone => {}
+                    radio::AckState::Failed(reason) => return self.not_delivered(radio, &reason),
                 }
             }
             if deadline.saturating_duration_since(Instant::now()) < radio::ACK_WAIT_MIN {
@@ -787,6 +807,7 @@ impl MeshAdapter {
                 Ok(sent) => match radio.wait_ack(&sent, deadline) {
                     radio::Acked::Yes => self.inner.note_part(id, at + 1),
                     radio::Acked::No => return retry("No acknowledgement from the radio", false),
+                    radio::Acked::Failed(reason) => return self.not_delivered(radio, &reason),
                     radio::Acked::OutOfTime => {
                         // this round's time is up, not the radio's: asked for again next round, not counted
                         self.inner.note_awaiting(id, Some(sent.ack));

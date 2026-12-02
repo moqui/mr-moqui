@@ -19,11 +19,16 @@ default = ["serial", "tcp"]
 serial = ["dep:serialport"]
 # Wi-Fi companions on their TCP port.
 tcp = []
-# The fake companion radio and fake mesh (src/fake), for this crate's tests and other crates' (the adapter, the apps).
-fake = ["tcp"]
+# The fake companion radio and fake mesh (src/fake), and a fake helper (src/fake/helper.rs), for this crate's tests and
+# other crates' (the adapter, the apps).
+fake = ["tcp", "helper"]
 # The mesh helper protocol alone (src/helper/proto.rs, plans/Chat-Mesh.md §4.9): JSON lines to a helper process that
 # drives a radio. Light enough for the helper (mr-gpl-helper) to link with default features off.
 helper-proto = ["dep:serde", "dep:serde_json"]
+# A radio driven by a helper process (src/helper/network.rs, CM11b): the MeshNetwork over the helper protocol, by
+# starting the helper the operator installed (mr-gpl-helper) as a process of its own and watching it. Nothing of the
+# helper is linked.
+helper = ["helper-proto", "dep:libc"]
 
 [dependencies]
 serialport = { workspace = true, optional = true }
@@ -35,9 +40,13 @@ tracing = { workspace = true }
 # A radio's private key zeroed when dropped (SecretKey).
 zeroize = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# The helper's process group killed as one (helper feature): kill(2) with a negative pid.
+libc = { version = "0.2", optional = true }
+
 [dev-dependencies]
 # The fake mesh tests (tests/fake_mesh.rs) run in every `cargo test`, not only with --features fake.
-moqui-mesh = { workspace = true, features = ["fake", "helper-proto"] }
+moqui-mesh = { workspace = true, features = ["fake", "helper"] }
 
 [[example]]
 name = "fake-radio"

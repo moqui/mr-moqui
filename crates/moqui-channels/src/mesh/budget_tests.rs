@@ -227,3 +227,34 @@ fn the_default_share_is_half_the_regions_limit_at_most_one_percent_and_never_abo
     assert_eq!((over.share_pct, over.window_ms), (1.0, 60 * MINUTE));
     assert_eq!(Budget::default().airtime_ms(), 36_000);
 }
+
+/// A radio that says its share of the last hour (a radio running Meshtastic, CM11b): the share stands for the window,
+/// compared with the budget's own, and the estimates since the read before stay on top of it.
+#[test]
+fn the_radios_share_of_the_last_hour_stands_for_the_window() {
+    let meter = meter();
+    meter.spend(10_000, Duration::from_millis(900));
+    // 0.5% of the 10-minute window: 3 s, in place of the estimate
+    meter.radio_share(MINUTE, 0.5, 1);
+    assert_eq!(meter.used(MINUTE), 3_000);
+    assert!(meter.radio_counts());
+    // sends since are estimated on top until the next read
+    meter.spend(MINUTE + 10, Duration::from_millis(700));
+    assert_eq!(meter.used(MINUTE + 20), 3_700);
+    // the same figure read again (the radio's metrics unchanged): the estimates since stay, nothing is replaced
+    meter.radio_share(MINUTE + 30, 0.5, 1);
+    assert_eq!(meter.used(MINUTE + 30), 3_700);
+    // a new figure: the share again, with the estimates since the read before, which it may not have yet
+    meter.radio_share(2 * MINUTE, 0.6, 2);
+    assert_eq!(meter.used(2 * MINUTE), 4_300);
+    meter.radio_share(3 * MINUTE, 0.6, 3);
+    assert_eq!(meter.used(3 * MINUTE), 3_600);
+    // past the budget's own share (1%: 6 s), a room's message waits; a command's answer still fits
+    // a count started again (the helper restarted) is a new figure too
+    meter.radio_share(4 * MINUTE, 1.5, 1);
+    assert!(meter.check(Priority::Rest, 4 * MINUTE, 100).is_err());
+    assert!(meter.check(Priority::Command, 4 * MINUTE, 100).is_ok());
+    // a radio that stops saying it: estimates only
+    meter.no_radio_count();
+    assert!(!meter.radio_counts());
+}

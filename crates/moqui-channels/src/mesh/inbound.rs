@@ -26,8 +26,9 @@
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
 //!     help at most once a day for a key (and at most [`STRANGERS_AN_HOUR`] a radio).
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
-//!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node's address), an
-//!   external actor with no key behind it (`name:<name>`): nothing verifies it.
+//!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node as its driver shows
+//!   it, a radio running Meshtastic's `Ann (!a1b2c3d4)`), an external actor with no key behind it (`name:<name>`):
+//!   nothing verifies it.
 //!
 //! - **Admin over a mesh** (plans/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered address,
 //!   every command line (`!<command>`, and a confirmation number when one waits for the address) passes the replay
@@ -674,7 +675,10 @@ fn confirmation_or(line: &Incoming<'_>, bare: &str, parsed: Line) -> Line {
         return parsed;
     }
     let waiting = line
-        .call_admin("check#ConfirmPending", json!({"externalKey": line.hex}))
+        .call_admin(
+            "check#ConfirmPending",
+            json!({"externalKey": line.hex, "chatBridgeId": line.bridge()}),
+        )
         .ok()
         .and_then(|out| out.get("waiting").and_then(Json::as_bool))
         == Some(true);
@@ -705,7 +709,12 @@ pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, 
     let Some(room) = session.radio.channel_of(channel) else {
         return;
     };
-    let (name, said) = channel_sender(&session.radio.traits(), from, text);
+    let traits = session.radio.traits();
+    let (name, said) = match from {
+        // a network that names the sending node: as its driver shows it (its long name as heard, with its address)
+        Some(node) if !traits.channel_sender_in_text => (session.radio.core.node_label(node), text.trim().to_string()),
+        _ => channel_sender(&traits, from, text),
+    };
     let (name, said) = (name.as_str(), said.as_str());
     if said.is_empty() {
         return;

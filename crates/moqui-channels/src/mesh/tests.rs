@@ -49,6 +49,8 @@ const WAIT: Duration = Duration::from_secs(3);
 mod airtime;
 /// A radio's custody, health and positions (CM8), on this bed.
 mod care;
+/// A radio running Meshtastic through a fake helper (CM11b), on a bed of its own.
+mod meshtastic;
 
 fn text(value: &str) -> Value {
     Value::string(value)

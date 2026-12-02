@@ -54,6 +54,10 @@ const LABEL: &str = "mesh-radio-key";
 const BOUND: &[u8] = b"moqui.chat.MeshRadio.keySealed";
 /// How long an administrator's request of the key stands: one older is refused, not done.
 pub const REQUEST_LIFE_MS: i64 = 2 * 60_000;
+/// The refusal of a request on a network whose radios keep their key ([`moqui_mesh::NetworkTraits::custody`] false).
+pub const NOT_OFFERED: &str =
+    "Not offered: this radio's network keeps its key in the radio (a radio running Meshtastic does not give its private \
+    key to the server), so a replacement takes a new address and its people link it again";
 /// The refusal of a request over a link that could be read.
 pub const UNSAFE_LINK: &str =
     "Not done: this radio is on a network link, which is not encrypted, so its key would cross \
@@ -198,6 +202,9 @@ fn result(text: impl Into<String>) -> Vec<(String, Value)> {
 /// The radio's key read and sealed onto its row; never over a kept key of another radio.
 fn keep(session: &Session, row: &moqui_core::entity::EntityValue) -> Vec<(String, Value)> {
     let radio = &session.radio;
+    if !radio.traits().custody {
+        return result(NOT_OFFERED);
+    }
     let Some(identity) = radio.core.identity() else {
         return result("Not read: the radio has not said who it is yet");
     };
@@ -236,6 +243,9 @@ fn keep(session: &Session, row: &moqui_core::entity::EntityValue) -> Vec<(String
 /// The kept key given to the radio attached now (a replacement), whose identity is then the kept one.
 fn give(session: &Session, row: &moqui_core::entity::EntityValue) -> Vec<(String, Value)> {
     let radio = &session.radio;
+    if !radio.traits().custody {
+        return result(NOT_OFFERED);
+    }
     let Some(sealed) = field(row, "keySealed") else {
         return result("Nothing to give: no key of this radio is kept");
     };
