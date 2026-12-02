@@ -51,6 +51,8 @@ const nowMs = () => {
     return Number.isNaN(at) ? new Date(String(ec.user.nowTimestamp)).getTime() : at
 }
 const millis = value => (value == null || value === "" ? null : Number(value))
+/** A number of a decimal field (a host decimal, not a JavaScript number), or null. */
+const decimalNumber = value => (value == null ? null : typeof value === "object" ? value.toNumber() : Number(value))
 
 function refuse(reasonCode, text) {
     ec.message.addError(L(text))
@@ -138,6 +140,8 @@ function followsOf(bridgeId, key) {
 
 function followView(row, actorId) {
     const room = one(ROOM, {chatRoomId: row.chatRoomId})
+    // what goes out on it (CM4): its mapping's filter and digest, which the follower sets
+    const mapping = row.chatRoomBridgeId ? one(MAPPING, {chatRoomBridgeId: row.chatRoomBridgeId}) : null
     return {
         meshFollowId: row.meshFollowId,
         tagNum: Number(row.tagNum),
@@ -145,7 +149,9 @@ function followView(row, actorId) {
         roomName: roomNameOf(room, actorId),
         chatRoomBridgeId: row.chatRoomBridgeId,
         quietUntil: millis(row.quietUntil),
-        lastUsedDate: millis(row.lastUsedDate)
+        lastUsedDate: millis(row.lastUsedDate),
+        filterEnumId: mapping?.filterEnumId || "CrfAll",
+        digestMinutes: mapping?.digestMinutes == null ? 0 : Number(mapping.digestMinutes)
     }
 }
 
@@ -886,7 +892,19 @@ function findRadios() {
                 contactList: Array.from(heard.contacts || []),
                 messageList: Array.from(heard.messages || []),
                 testResultText: row.testResultText || null,
-                testPending: !blank(row.testRequestJson)
+                testPending: !blank(row.testRequestJson),
+                // its airtime budget (CM4), as the node holding it last wrote it
+                airtimeBudgetPct: decimalNumber(row.airtimeBudgetPct),
+                airtimeWindowMinutes: row.airtimeWindowMinutes == null ? null : Number(row.airtimeWindowMinutes),
+                queueCap: row.queueCap == null ? null : Number(row.queueCap),
+                airtimeUsedMs: row.airtimeUsedMs == null ? null : Number(row.airtimeUsedMs),
+                airtimeAllowedMs: row.airtimeAllowedMs == null ? null : Number(row.airtimeAllowedMs),
+                airtimeLegalPct: decimalNumber(row.airtimeLegalPct),
+                airtimeMeasured: row.airtimeMeasured === "Y",
+                airtimeDate: millis(row.airtimeDate),
+                queueDepth: row.queueDepth == null ? 0 : Number(row.queueDepth),
+                droppedCount: row.droppedCount == null ? 0 : Number(row.droppedCount),
+                limitedDate: millis(row.limitedDate)
             }
         })
     }
@@ -919,6 +937,8 @@ function storeRadio(p) {
     }
     const name = blank(p.name) ? null : String(p.name).trim().slice(0, 100)
     if (!row && !name) return refuse("noName", "A radio needs a name")
+    const budgetRefused = budgetRefusal(p, row)
+    if (budgetRefused) return budgetRefused
     const stored =
         ec.service
             .sync()
@@ -965,11 +985,50 @@ function storeRadio(p) {
         null
     )
     if (p.strangersEnabled === "Y" || p.strangersEnabled === "N") row.set("strangersEnabled", p.strangersEnabled)
+    setBudget(row, p)
+    // the region's limit comes with the radio's preset (the adapter writes both at connect): until then a share is kept
+    // as given and cut to the limit once the radio reports its channel
+    if (!blank(p.airtimeBudgetPct) && row.airtimeLegalPct == null)
+        ec.message.addMessage(
+            L("The radio has not reported its channel yet: the share is cut to the region's limit once it does"),
+            "warning"
+        )
     if (reachChanged) row.set("trustNetwork", "N")
     if (p.trustNetwork === "Y" || p.trustNetwork === "N") row.set("trustNetwork", p.trustNetwork)
     if (created) row.create()
     else row.update()
     return {meshRadioId: row.meshRadioId, chatBridgeId: row.chatBridgeId}
+}
+
+const budgetNumber = value => (blank(value) ? null : Number(value))
+
+/** Why a radio's airtime budget settings (CM4) are refused, if they are: a share of the window in percent, never above
+ *  the region's limit for its channel (airtimeLegalPct, which the adapter writes with the radio's preset), the window
+ *  in minutes (at most an hour, as a duty cycle is measured), the queue cap. */
+function budgetRefusal(p, row) {
+    const share = budgetNumber(p.airtimeBudgetPct)
+    const window = budgetNumber(p.airtimeWindowMinutes)
+    const cap = budgetNumber(p.queueCap)
+    const legal = decimalNumber(row?.airtimeLegalPct)
+    if (share != null && !(share > 0 && share <= 100))
+        return refuse("badBudget", "An airtime budget is a share of time above 0 and up to 100%")
+    if (share != null && legal != null && share > legal)
+        return refuse(
+            "overLegal",
+            ec.resource.expand("This radio's channel allows at most ${legal}% of the time", "", {legal})
+        )
+    if (window != null && !(Number.isInteger(window) && window >= 1 && window <= 60))
+        return refuse("badWindow", "An airtime window is 1 to 60 minutes")
+    if (cap != null && !(Number.isInteger(cap) && cap >= 1 && cap <= 10000))
+        return refuse("badQueueCap", "A queue cap is 1 to 10000 messages")
+    return null
+}
+
+/** A radio's budget settings from `p` onto its row: each one given is set, an empty one cleared to its default. */
+function setBudget(row, p) {
+    if (p.airtimeBudgetPct != null) row.set("airtimeBudgetPct", budgetNumber(p.airtimeBudgetPct))
+    if (p.airtimeWindowMinutes != null) row.set("airtimeWindowMinutes", budgetNumber(p.airtimeWindowMinutes))
+    if (p.queueCap != null) row.set("queueCap", budgetNumber(p.queueCap))
 }
 
 function sendTest(p) {

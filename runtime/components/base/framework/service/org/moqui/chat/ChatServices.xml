@@ -1141,7 +1141,10 @@ along with this software (see the LICENSE.md file). If not, see
             phase 18) are in neither: they get messages only; textMemberMap counts them. Radios that follow the room on a
             mesh (MeshFollow: mappings follow:...) are one entry of bridgeMap for each mesh bridge, with followerCount and
             no chatRoomBridgeId of its own (meshFollow true: not changed or ended here), so the room shows it is carried
-            there and its encryption; they get messages only, so they narrow no capability. The caller has checked access.</description>
+            there and its encryption; they get messages only, so they narrow no capability. A mapping carries its policy
+            (filterEnumId, digestMinutes, priorityEnumId: CM4), and an entry of a mesh bridge how its radio keeps up:
+            meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
+            messages waiting for it). The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1175,16 +1178,34 @@ along with this software (see the LICENSE.md file). If not, see
             if (typeIds.length) for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumId', 'in', typeIds).disableAuthz().list()) types[row.enumId] = row
             const caps = ec.service.sync().name('org.moqui.chat.ChatServices.get#BridgeCapabilities').parameter('chatBridgeIdList', bridgeIds)
                     .disableAuthz().call()?.capabilityMap || {}
+            // a mesh radio's state for the room (CM4): its budget held something back lately, and what of the room waits for it
+            const radios = {}
+            for (const row of ec.entity.find('moqui.chat.MeshRadio').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
+            const meshState = (roomId, bridgeId) => {
+                const radio = radios[bridgeId]
+                if (!radio) return {}
+                const toMillis = (value) => {
+                    if (value == null || value === '') return null
+                    const number = Number(value)
+                    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
+                }
+                const limitedAt = toMillis(radio.limitedDate)
+                const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
+                const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusEnumId: 'CdsPending'})
+                        .disableAuthz().count()
+                return {meshLimited: limited, waitingCount: Number(waiting)}
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
                 const cap = caps[row.chatBridgeId] || {}
-                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: row.chatRoomBridgeId,
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: row.chatRoomBridgeId,
                     chatBridgeId: row.chatBridgeId, name: bridge.name ?? null, network: types[bridge.typeEnumId]?.enumCode || null,
                     networkName: types[bridge.typeEnumId]?.description || null, statusId: bridge.statusId ?? null,
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
-                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
+                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null}, meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
                     room.reaction = room.reaction && cap.reaction === true }
@@ -1194,12 +1215,13 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of followed) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const cap = caps[row.chatBridgeId] || {}
-                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: null, meshFollow: true,
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: null, meshFollow: true,
                     followerCount: row.followerCount, chatBridgeId: row.chatBridgeId, name: bridge.name ?? null,
                     network: types[bridge.typeEnumId]?.enumCode || null, networkName: types[bridge.typeEnumId]?.description || null,
                     statusId: bridge.statusId ?? null, connected: bridge.statusId === 'CbsConnected',
                     externalRoomName: ec.resource.expand(row.followerCount === 1 ? '1 radio follows it' : '${count} radios follow it', '', {count: row.followerCount}),
-                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
+                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
             }
         ]]></script></actions>
     </service>

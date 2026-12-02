@@ -103,7 +103,9 @@ impl Incoming<'_> {
     /// An answer to the sender, fitted; what did not fit is kept for `more`.
     fn reply(&self, text: &str) {
         let fitted = fit(text, DIRECT_MAX);
-        for part in &fitted.parts {
+        // within the answers' ceiling and limit, else the busy line once, else nothing (CM4)
+        let (parts, whole, _hold) = self.session.radio.answer_parts(&self.hex, fitted.parts);
+        for part in &parts {
             if let Err(error) = self.session.radio.send_direct(&self.key, part, 0, REPLY_FLIGHT_WAIT) {
                 tracing::warn!(
                     "Mesh radio of bridge {}: an answer to {} was not sent: {error}",
@@ -113,7 +115,9 @@ impl Incoming<'_> {
                 return;
             }
         }
-        self.inner.keep_more(&self.hex, fitted.rest, None);
+        if whole {
+            self.inner.keep_more(&self.hex, fitted.rest, None);
+        }
     }
 
     fn call(&self, service: &str, values: Json) -> Result<Json, String> {

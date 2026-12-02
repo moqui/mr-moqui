@@ -1224,4 +1224,75 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="MESH_FOLLOW_MAPPING"><index-field name="chatRoomBridgeId"/></index>
     </entity>
     <!-- ========== end mesh ========== -->
+
+    <!-- ========== Outbound policy and airtime (plans/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
+        docs/interfaces/Chat-Mesh.md#airtime) ==========
+        A mapping's policy is generic, kept for any bridge; only the mesh adapter acts on it now. A radio's airtime
+        budget and what it spent are on its MeshRadio. -->
+    <extend-entity entity-name="ChatRoomBridge" package="moqui.chat">
+        <field name="filterEnumId" type="id"><description>What goes out on it (ChatBridgeFilter): everything (CrfAll, the
+            default), mentions of someone the network reaches (CrfMentions), messages their sender tagged (CrfTagged,
+            starting with @mesh), or nothing but a digest (CrfNone). A command's answer and a direct room's message
+            always go.</description></field>
+        <field name="digestMinutes" type="number-integer"><description>How often a digest of what was held back goes
+            ("3 new in Ops"): the messages the filter keeps out and, when the network's budget is short, the lowest
+            priority's; empty for none (CrfNone: hourly)</description></field>
+        <field name="priorityEnumId" type="id"><description>The least priority of its messages (ChatBridgePriority):
+            CrpDirect or CrpTagged raise a room's messages to a direct or tagged message's; empty or CrpRest for none.
+            A delivery's own priority is a command's answer (CrpCommand), a direct room's message, a tagged message,
+            or the rest.</description></field>
+        <field name="digestCount" type="number-integer"><description>The messages counted into the next digest</description></field>
+        <field name="digestSinceDate" type="date-time"><description>When the first of them was counted: the digest goes
+            digestMinutes after it</description></field>
+        <relationship type="one" title="ChatBridgeFilter" related="moqui.basic.Enumeration" short-alias="filter">
+            <key-map field-name="filterEnumId"/></relationship>
+        <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
+            <key-map field-name="priorityEnumId"/></relationship>
+        <seed-data>
+            <moqui.basic.EnumerationType description="Chat Bridge Filter" enumTypeId="ChatBridgeFilter"/>
+            <moqui.basic.Enumeration description="Everything" enumId="CrfAll" enumCode="all" enumTypeId="ChatBridgeFilter" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Mentions" enumId="CrfMentions" enumCode="mentions" enumTypeId="ChatBridgeFilter" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Tagged" enumId="CrfTagged" enumCode="tagged" enumTypeId="ChatBridgeFilter" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="A digest only" enumId="CrfNone" enumCode="none" enumTypeId="ChatBridgeFilter" sequenceNum="4"/>
+            <moqui.basic.EnumerationType description="Chat Bridge Priority" enumTypeId="ChatBridgePriority"/>
+            <moqui.basic.Enumeration description="Commands and their answers" enumId="CrpCommand" enumCode="command" enumTypeId="ChatBridgePriority" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Direct messages" enumId="CrpDirect" enumCode="direct" enumTypeId="ChatBridgePriority" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Tagged messages" enumId="CrpTagged" enumCode="tagged" enumTypeId="ChatBridgePriority" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="The rest" enumId="CrpRest" enumCode="rest" enumTypeId="ChatBridgePriority" sequenceNum="4"/>
+        </seed-data>
+    </extend-entity>
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="airtimeBudgetPct" type="number-decimal"><description>The share of time the radio may send, in percent,
+            over airtimeWindowMinutes, never above the region's limit (airtimeLegalPct); empty for the default: half that
+            limit and at most 1% (a flood is sent again by every repeater), or 1% where none is known. In the EU (ETSI EN
+            300 220-2 Table 1) 869.4 to 869.65 MHz, MeshCore's EU and UK presets, allows 10%, 865 to 868.6 and 869.7 to 870
+            MHz 1%, 863 to 865 and 868.7 to 869.2 MHz 0.1%, and the alarm bands between them nothing.</description></field>
+        <field name="airtimeWindowMinutes" type="number-integer"><description>The rolling window of the budget, at most 60
+            (a duty cycle is measured over any hour); empty for 60</description></field>
+        <field name="queueCap" type="number-integer"><description>The deliveries that may wait on the radio; past it one
+            is dropped when nothing of a lower priority waits (Failed, airtimeQueueFull). Empty for 50.</description></field>
+        <field name="airtimeLegalPct" type="number-decimal"><description>The region's duty cycle limit for the radio's
+            channel, in percent, as the adapter took it from its preset (written with the preset at connect); 0 for a
+            channel touching an EU alarm band, where the radio sends nothing; empty where none is known</description></field>
+        <field name="airtimeUsedMs" type="number-integer"><description>The airtime spent in the window, as the node holding
+            the radio last wrote it (airtimeDate)</description></field>
+        <field name="airtimeAllowedMs" type="number-integer"><description>The airtime the budget allows in the window,
+            as the adapter last took it from the settings and the radio's frequency</description></field>
+        <field name="airtimeMeasured" type="text-indicator"><description>Y: the radio counts its own airtime (stats,
+            protocol v8); N: estimated from its preset and the bytes sent</description></field>
+        <field name="airtimeDate" type="date-time"/>
+        <field name="queueDepth" type="number-integer"><description>The deliveries waiting on it when last written</description></field>
+        <field name="droppedCount" type="number-integer"><description>The deliveries dropped over the queue cap, in all</description></field>
+        <field name="limitedDate" type="date-time"><description>When a delivery was last held, put in a digest or dropped
+            for the budget</description></field>
+    </extend-entity>
+    <extend-entity entity-name="ChatBridgeDelivery" package="moqui.chat">
+        <field name="priorityEnumId" type="id"><description>The delivery's priority (ChatBridgePriority) as its adapter
+            classified it when it was first tried (only the mesh's now): the queue's priorities are counted in one query
+            when the oldest of the lowest are dropped over a radio's queue cap. Empty until tried.</description></field>
+        <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
+            <key-map field-name="priorityEnumId"/></relationship>
+        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusEnumId"/></index>
+    </extend-entity>
+    <!-- ========== end outbound policy and airtime ========== -->
 </entities>

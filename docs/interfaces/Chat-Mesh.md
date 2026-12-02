@@ -2,14 +2,15 @@
 
 A mesh radio attached to the server carries chat where there is no other network, or none worth using: rooms mapped
 to the mesh's channels, and people's own radios, which post as them and get the rooms they follow. It is a chat bridge
-like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3).
+like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3;
+§4.4, CM4).
 The first network is MeshCore. **Not yet checked with a radio**: it is built against MeshCore's companion protocol and
 a fake radio (moqui-mesh's `fake`); the plan's CM3 exit check, the stock MeshCore app with the server's internet off,
 is open.
 
 Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a person's radio](#a-persons-radio) ·
-[the line](#the-line) · [what goes out](#what-goes-out) · [delivery](#delivery) · [strangers](#strangers) ·
-[code and tests](#code-and-tests)
+[the line](#the-line) · [what goes out](#what-goes-out) · [delivery](#delivery) · [airtime](#airtime) ·
+[strangers](#strangers) · [code and tests](#code-and-tests)
 
 ## Radios
 
@@ -27,7 +28,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   which is never changed from here; what it hears (its latest contacts, with their hops, and the latest messages: a
   channel's text, only that a direct message came); a test send to a radio it hears or on its public channel, with the
   outcome. Answer strangers turns on the stranger's line (below); Trust this network, on a TCP radio away from this
-  machine, lets its registered addresses send server commands (below).
+  machine, lets its registered addresses send server commands (below). Its airtime: spent in the window of what its
+  budget allows, the deliveries waiting and dropped, and the budget's settings ([Airtime](#airtime)).
 - **One node holds each radio.** A coordinator thread on each node claims the mesh bridges' leases
   (`moqui.edge.EdgeSenderLock` rows `mesh:<bridge>`) and runs a worker for each it holds, as GroupMe's push channel
   does. The connection reconnects with backoff and asks the radio's battery after a quiet minute (a radio that does not answer is a lost link); a lost link marks the radio and
@@ -143,6 +145,99 @@ A person without a registered address reaches only what an external user may: th
   default (5 s to an hour, 8 attempts). A message that comes in a follow's quiet period is taken and never sent to
   that radio.
 
+## Airtime
+
+A busy room would drown a channel that carries one short message every few seconds, and in some regions a radio's
+airtime is limited by law. Each mapping has a policy and each radio a budget (plan §4.4, CM4); before the first part of
+a delivery goes, it passes both (`policy.rs`, `budget.rs`).
+
+- **A mapping's policy** ([Chat-Bridges](Chat-Bridges.md#a-mappings-policy), generic fields of `ChatRoomBridge`): a
+  filter, `all` (the default), `mentions` (of someone this radio reaches: a user with a mesh address linked through it
+  or following a room on it, or an outside person of this bridge, a channel's sender or a radio added to a room),
+  `tagged` (a message that starts with `@mesh`) or `none`; a
+  digest interval; a priority. A command's answer and a direct room's message always pass the filter, and a tagged one
+  passes `mentions` too. What the filter keeps out is counted into the digest when the mapping has one (a `none`
+  filter's is hourly unless set), else not sent. An administrator sets a channel's in the room's settings (Bridges,
+  Change); a follower sets their own follow's filter and digest in Settings › Chat › Mesh, never its priority.
+- **The mark.** `@mesh` at the start of a message (any case, then a space, `:` or `,`) tags it for the mesh: it passes a
+  `tagged` filter and goes at a tagged message's priority, and the mark is cut off before it goes. Other networks of a
+  relayed room get the text as written.
+- **Priority**, highest first: a command's answer (the node's room, tag 0, or a message of the node's user), a direct
+  room's message, a tagged message, the rest. A mapping's own priority (`CrpDirect`, `CrpTagged`) raises its messages to
+  it, never lowers them.
+- **The region's limit** (`airtimeLegalPct`, `budget::legal_limit_pct`): in the EU's 862 to 870 MHz the duty cycle of
+  the sub-band the radio's whole channel (its centre ± half its bandwidth, from its preset) lies in, from
+  [ETSI EN 300 220-2 V3.3.1 (2025-03)](https://www.etsi.org/deliver/etsi_en/300200_300299/30022002/03.03.01_60/en_30022002v030301p.pdf)
+  Table 1 (checked 2026-12-02); a channel across two sub-bands, or partly outside 862 to 870 MHz, takes the lowest it
+  touches. The alarm bands are 0: a radio whose channel touches one sends nothing (its deliveries wait, its answers and
+  tests are not sent) and the Mesh radios section says so, until its preset is changed on the radio. Wholly outside
+  862 to 870 MHz no limit is known (none applies in the Americas' 902 to 928 MHz, but the airtime is every node's). The
+  adapter writes the limit with the preset when the radio connects.
+
+  | Band | MHz | Duty cycle |
+  | --- | --- | --- |
+  | K0, K | 862 to 865 | 0.1% |
+  | L, M | 865 to 868.6 | 1% |
+  | alarms | 868.6 to 868.7 | not allowed (0) |
+  | N | 868.7 to 869.2 | 0.1% |
+  | alarms | 869.2 to 869.4 | not allowed (0) |
+  | O (MeshCore's EU and UK presets, 869.525 and 869.618) | 869.4 to 869.65 | 10% (500 mW) |
+  | alarms | 869.65 to 869.7 | not allowed (0) |
+  | Q | 869.7 to 870 | 1% (25 mW; band P at 5 mW has none) |
+
+- **The budget**: a share of time over a rolling window of at most an hour (as a duty cycle is measured over any
+  hour; by default the hour), by default half the region's limit and at most 1%, since a flood is sent again by every
+  repeater that hears it (1% in band O, 0.5% in L and M, 0.05% in K and N), 1% where no limit is known, and never above
+  the limit: a larger share is refused when saved (`overLegal`; before the radio has reported its channel it is kept
+  with a warning) and cut to the limit by the adapter. A direct message may fill the budget, a tagged one 90% of it,
+  the rest 75%, so the last quarter is kept for the higher ones. A send that fits reserves its airtime at once, so two
+  threads cannot both take the last of it. The queue cap is 50 deliveries waiting on the radio. All three are set in
+  System › Chat Bridges, Mesh radios (`airtimeBudgetPct`, `airtimeWindowMinutes`, `queueCap` on `MeshRadio`), and the
+  node holding the radio takes them within a minute.
+- **Answers**: a command's answer and the radio's own reply to a line (`rooms`, `help`, a link) go ahead of the
+  budget's order, up to twice the budget and never past the region's limit, and at most 20 an hour to one key and from
+  one room with the node. Past either, the busy line goes once in the answer's place (`Busy: this radio's airtime for
+  answers is used up. Try again later.`), then nothing until the hour is over: a command's answer fails with
+  `airtimeBusy`. So nobody scripting commands from the web or a radio can push the radio past its budget.
+- **When the budget is short**, a delivery waits until enough of the window's airtime has aged out (a `Wait`, not
+  counted as an attempt, looked at again within 10 minutes), and the mapping's later messages wait behind it, in
+  order. The rest of a mapping with a digest is counted into the digest instead (accepted, `digest:<id>`), and so is
+  one of the rest that has waited an hour (into an hourly digest where the mapping has none), so none waits for ever.
+  While more deliveries wait on the radio than its cap, a delivery is dropped when no other delivery waiting on the
+  radio has a lower priority or one not known yet: each delivery's priority is kept on its row when it is first tried
+  (`ChatBridgeDelivery.priorityEnumId`), and the queue is counted in one query (indexed on the bridge and the status),
+  so the lowest go first, each mapping's oldest first. It fails with `airtimeQueueFull`, and the radio counts it
+  (`droppedCount`).
+- **The digest** goes as one line, `3 new in Ops` on a channel (after the radio's name) and `1 3 new in Ops` to a
+  follower, once its interval has passed since the first message it counts and the budget has room for a tagged
+  message; the session looks every 10 seconds. It counts as sent once the radio takes it: the session does not wait
+  for its acknowledgement nor send it again. A follower's quiet period holds it too. The count is on the mapping
+  (`digestCount`), changed only by `ChatBridgeServices.add#DigestCount` and `take#DigestCount` with the row locked,
+  so a restart keeps it and two counts do not lose one.
+- **Measured or estimated.** Each send is counted at once from an estimate; every minute the radio's own count of its
+  transmit seconds (stats, protocol v8 and later) replaces the estimates since the last read, so its own
+  acknowledgements, adverts and path returns count too. The count is in whole seconds, so a minute may show up to a
+  second less until the next read. A radio without stats is estimated only. Each session of the radio (a restart, a
+  reconnect, the radio moving to another node) takes the larger of its own count and what the row says was spent
+  (`airtimeUsedMs` at `airtimeDate`).
+- **The estimate** (moqui-mesh `airtime.rs`) is Semtech's time-on-air formula (SX1276/77/78/79 datasheet §4.1.1.7,
+  AN1200.13): a symbol is `2^SF / BW`, the preamble `n + 4.25` symbols, the payload
+  `8 + max(ceil((8·PL − 4·SF + 28 + 16·CRC − 20·IH) / (4·(SF − 2·DE))) · (CR + 4), 0)` symbols, with MeshCore's
+  16-symbol preamble, an explicit header, a CRC, and low data rate optimisation from a 16 ms symbol (RadioLib's rule:
+  SF11 and SF12 at 125 kHz, SF10 and up at 62.5 kHz). The preset is the radio's own (its self info); before it has said
+  one, SF11 at 250 kHz and 4/5. The bytes (`PL`) are MeshCore's packet: a header and a path length byte, the path (a
+  byte a hop, taken as 2 for a direct send; none for a flood from its sender), the destination and source hashes (a
+  channel's one hash), a 2-byte MAC, and the AES-128 ciphertext of a 4-byte timestamp, a flags byte and the text
+  padded to 16-byte blocks: 8 bytes and the padding for a direct message, 7 for a channel's, whose text is the radio's
+  name, `: ` and the message. At MeshCore's EU narrow preset (SF8, 62.5 kHz, 4/8) a full direct message is 1.66 s on
+  air; a short one at 4/5 about 0.34 s.
+- **Shown.** The Mesh radios section shows each radio's airtime spent in the window of what its budget allows
+  (counted by the radio or estimated), the deliveries waiting and dropped, what its channel allows, and "Its airtime is
+  short" while it held
+  something back in the last 10 minutes. A room's bridges show a mesh mapping's policy, and for each mesh bridge
+  whether its airtime is short and how many of the room's messages wait for it (`get#RoomBridges` `meshLimited`,
+  `waitingCount`).
+
 ## Strangers
 
 A key linked to no one and added to nothing is a stranger. Each radio's setting (Answer strangers, `strangersEnabled`)
@@ -155,23 +250,34 @@ hour for the radio. A link code from a stranger is always read.
 - moqui-channels `src/mesh` (feature `mesh`, on in moqui-host's `channels`): `mod.rs` (the adapter, capabilities, the
   schedule, `deliver`), `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the
   acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
-  channel message), `line.rs` (the line), `fit.rs` (parts and stubs); `src/lease.rs` (the leases, GroupMe's too).
-  moqui-mesh: the codec, the links and the fake radio ([its README](../../crates/moqui-mesh/README.md)); its
-  `AddUpdateContact` command and `MeshCore::keep_contact` keep an address as a favourite.
+  channel message), `line.rs` (the line), `fit.rs` (parts and stubs), `policy.rs` (a mapping's filter, priority and
+  digest, and what a short budget does), `budget.rs` (a radio's budget and meter); `src/lease.rs` (the leases,
+  GroupMe's too). moqui-mesh: the codec, the links and the fake radio ([its README](../../crates/moqui-mesh/README.md));
+  its `AddUpdateContact` command and `MeshCore::keep_contact` keep an address as a favourite; `airtime.rs` (the time on
+  air and a MeshCore text packet's bytes).
 - Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
-  `CbtMeshCore`, `MnMeshCore`), `org.moqui.chat.MeshServices` (`MeshServices.xml`, `Mesh.js`), the setting
-  `chat/mesh@tcp-public-hosts`. Screens: basic-comms `System/ChatBridges.xml` (Mesh radios) and
-  `BasicComms/Settings/Chat.xml` (Mesh).
+  `CbtMeshCore`, `MnMeshCore`; the outbound policy and airtime block: `ChatRoomBridge`'s policy, `MeshRadio`'s budget,
+  `ChatBridgeFilter`, `ChatBridgePriority`), `org.moqui.chat.MeshServices` (`MeshServices.xml`, `Mesh.js`),
+  `ChatBridgeServices.store#RoomBridgePolicy`, the setting `chat/mesh@tcp-public-hosts`. Screens: basic-comms
+  `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and `BasicComms/Chat.qvue` (a room's
+  bridges).
 - Tests: `cargo test -p moqui-channels mesh` (fake radios on loopback: linking with a code, a line to a room, a room's
   message to a follower and quiet, a lost acknowledgement and no radio, a shared prefix refused, a stranger, a command
   to the node and the bridge verified only on a trusted link, `to` only to a person the sender could find, an unlinked
   radio in a room with neither `!` nor `to`, a channel line named as a local user posted as an outside name, a room on a channel and another bridge relaying
   both ways once with the mark, the
-  line, fitting), `cargo test -p moqui-mesh --test fake_mesh a_kept_contact`,
+  line, fitting; and in `tests/airtime.rs` a flood within the budget whose rest comes as a digest when the budget has
+  room, a command's answer going while the room's messages wait, the oldest over the queue cap dropped and counted, a
+  tagged filter with its mark stripped, a burst of commands stopped at the answers' limit with one busy line; the
+  region's sub-bands, the budget's window, ceilings, the answers' limit, the radio's own count and the session's seed,
+  the filter, the priority order and the mark in `budget_tests.rs` and `policy_tests.rs`), `cargo test -p moqui-mesh --lib airtime`
+  (the time on air against The Things Network's published values for SF7 and SF12 at 125 kHz, and the packet's bytes),
+  `cargo test -p moqui-mesh --test fake_mesh a_kept_contact`,
   `cargo test -p moqui-core --lib chat_bridge::tests::an_adapters_retry`, and `./moq test basic-comms --spec
   BasicCommsMesh` (link and unlink through the services, another user refused and an administrator allowed, a follow
   stopped by its own user only, a public TCP host refused), with the
   Mesh sections' renders in `BasicComms` (Settings › Chat) and `BasicCommsBridges` (System › Chat Bridges).
 - **Not checked live:** no radio. Open for one: the stock MeshCore app and a handheld against the node with the
   server's internet off (link, post to a room, get a room's message), real timeouts and hop counts, the channel name
-  prefix as the firmware writes it, a full contact table, and the airtime budget (CM4).
+  prefix as the firmware writes it, a full contact table, and for the airtime budget (CM4) MeshCore's preamble and the
+  radio's own count against the estimate.

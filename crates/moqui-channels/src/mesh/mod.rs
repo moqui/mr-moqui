@@ -38,11 +38,17 @@
 //! - **A delivery** takes at most [`DELIVER_BUDGET`], well within the bridge layer's lease: no room in the radio's table
 //!   of acknowledgements is a [`DeliveryOutcome::Wait`], and a message in parts keeps the split it was first cut into
 //!   and the parts acknowledged, so a later attempt sends only the rest.
+//! - **Policy and airtime** ([`policy`], [`budget`]; CM4): before its first part goes, a delivery passes its mapping's
+//!   filter and its radio's airtime budget by its priority; one the budget cannot take waits (not counted), goes into
+//!   its mapping's digest, or, over the radio's queue cap, is dropped. A command's answer over its limit goes as the busy
+//!   line, once, then not at all.
 
+pub mod budget;
 pub mod coordinator;
 pub mod fit;
 pub mod inbound;
 pub mod line;
+pub mod policy;
 pub mod radio;
 #[cfg(test)]
 mod tests;
@@ -61,6 +67,7 @@ use moqui_lib::object::to_plain_string;
 use moqui_lib::sync::lock;
 use moqui_mesh::{MeshError, MeshNetwork, NodeKey};
 
+use budget::Hold;
 use fit::{body_of, fit, Fitted, DIRECT_MAX, DIRECT_MAX_LATE};
 use radio::Radio;
 
@@ -127,6 +134,8 @@ pub struct Inner {
     more: Mutex<HashMap<String, KeptMore>>,
     /// Each delivery's parts as first cut, and those acknowledged so far, so a retry sends the rest.
     progress: Mutex<HashMap<String, Progress>>,
+    /// Each radio's airtime meter, by bridge (CM4): kept across its sessions.
+    meters: Mutex<HashMap<String, Arc<budget::Meter>>>,
 }
 
 /// The rest of a cut message, when it was cut, and its room (none for the radio's own answer).
@@ -141,6 +150,8 @@ struct Progress {
     /// The acknowledgement the next part was sent with when the last attempt ran out of time: asked for before the
     /// part is sent again.
     awaiting: Option<u32>,
+    /// Its mapping's policy and the radio's budget let it go (CM4): its later attempts are not held again.
+    admitted: bool,
     at: Instant,
 }
 
@@ -213,6 +224,7 @@ impl Inner {
                     rest: fitted.rest,
                     done: 0,
                     awaiting: None,
+                    admitted: false,
                     at: now,
                 }
             })
@@ -233,6 +245,34 @@ impl Inner {
 
     fn end_progress(&self, delivery_id: &str) {
         lock(&self.progress).remove(delivery_id);
+    }
+
+    /// Whether a delivery was let go by its policy and budget.
+    fn admitted(&self, delivery_id: &str) -> bool {
+        lock(&self.progress).get(delivery_id).is_some_and(|kept| kept.admitted)
+    }
+
+    fn note_admitted(&self, delivery_id: &str) {
+        if let Some(kept) = lock(&self.progress).get_mut(delivery_id) {
+            kept.admitted = true;
+        }
+    }
+
+    /// A delivery's parts replaced by `parts` (the busy line in place of an answer), let go.
+    fn replace_parts(&self, delivery_id: &str, parts: Vec<String>) -> Option<Progress> {
+        let mut progress = lock(&self.progress);
+        let kept = progress.get_mut(delivery_id)?;
+        kept.parts = parts;
+        kept.rest = None;
+        kept.done = 0;
+        kept.awaiting = None;
+        kept.admitted = true;
+        Some(kept.clone())
+    }
+
+    /// The airtime meter of bridge `bridge_id`'s radio.
+    pub fn meter(&self, bridge_id: &str) -> Arc<budget::Meter> {
+        Arc::clone(lock(&self.meters).entry(bridge_id.to_string()).or_default())
     }
 
     /// Whether a stranger's key may be answered now: once a day a key, [`inbound::STRANGERS_AN_HOUR`] a radio.
@@ -378,7 +418,7 @@ impl ChatBridgeAdapter for MeshAdapter {
             reaction: false,
             // nothing on the mesh dedupes a send by our key
             idempotent: false,
-            // the airtime budget is CM4's (plans/Chat-Mesh.md §4.4)
+            // the radio's airtime budget holds what it cannot take ([`policy`], plans/Chat-Mesh.md §4.4)
             sends_per_minute: 0,
             // the radios encrypt a direct message between them; a channel is shared with everyone who has its secret
             encryption: Encryption::Transport,
@@ -429,7 +469,7 @@ impl ChatBridgeAdapter for MeshAdapter {
         }
         let deadline = Instant::now() + DELIVER_BUDGET;
         let outcome = match Target::parse(&request.external_room_id) {
-            Some(Target::Channel) => self.to_channel(&radio, request),
+            Some(Target::Channel) => self.to_channel(bridge, &radio, request),
             Some(Target::Follow(key)) => self.to_follower(bridge, &radio, &key, request, deadline),
             None => failed("badMapping", "The room's mapping is not a mesh channel or follower"),
         };
@@ -443,6 +483,13 @@ impl ChatBridgeAdapter for MeshAdapter {
         outcome
     }
 }
+
+fn millis_of(airtime: Duration) -> i64 {
+    i64::try_from(airtime.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// A delivery as its policy reads it, before its first part: the request to send, its priority and policy.
+type Classified = (DeliveryRequest, budget::Priority, Option<policy::Policy>);
 
 impl MeshAdapter {
     /// A send for a radio this node does not hold: another node's (it sends it; this one waits), else none's.
@@ -463,11 +510,60 @@ impl MeshAdapter {
         }
     }
 
+    /// A delivery's policy, unless it was let go before: what to send, or what came of it already.
+    fn classify(
+        &self,
+        bridge: &BridgeInfo,
+        radio: &Radio,
+        request: &DeliveryRequest,
+        tag: Option<i64>,
+    ) -> Result<Option<Classified>, DeliveryOutcome> {
+        if self.inner.admitted(&request.chat_bridge_delivery_id) {
+            return Ok(None);
+        }
+        match policy::classify(bridge, request, tag, radio.meter.now()) {
+            policy::Classified::Done(outcome) => Err(outcome),
+            policy::Classified::Send {
+                request,
+                priority,
+                policy,
+            } => Ok(Some((*request, priority, policy))),
+        }
+    }
+
+    /// Whether the radio's budget takes a classified delivery's parts (`need` of airtime): `Ok(false)` to send them,
+    /// `Ok(true)` to send the busy line in their place (a command's answer over its limit), with the airtime held for
+    /// them until they are sent; else what came of it.
+    fn admit<'r>(
+        &self,
+        bridge: &BridgeInfo,
+        radio: &'r Radio,
+        classified: Option<&Classified>,
+        need: impl FnOnce() -> policy::Need,
+    ) -> Result<(bool, Option<Hold<'r>>), DeliveryOutcome> {
+        let Some((request, priority, policy)) = classified else {
+            return Ok((false, None));
+        };
+        let admitted = match policy::admit(&radio.meter, bridge, request, (*priority, policy.as_ref()), &need()) {
+            policy::Admit::Go(hold) => (false, hold),
+            policy::Admit::Busy(hold) => (true, hold),
+            policy::Admit::Out(outcome) => return Err(outcome),
+        };
+        self.inner.note_admitted(&request.chat_bridge_delivery_id);
+        Ok(admitted)
+    }
+
     /// A channel's message: `Sender: text`, its parts each taken by the radio (no acknowledgement on a channel).
-    fn to_channel(&self, radio: &Radio, request: &DeliveryRequest) -> DeliveryOutcome {
+    fn to_channel(&self, bridge: &BridgeInfo, radio: &Radio, request: &DeliveryRequest) -> DeliveryOutcome {
         let Some(slot) = radio.slot_of(&request.external_room_id) else {
             return retry("The channel is not set on the radio yet", false);
         };
+        let classified = match self.classify(bridge, radio, request, None) {
+            Ok(classified) => classified,
+            Err(outcome) => return outcome,
+        };
+        // the text without its mark, when the sender tagged it
+        let request = classified.as_ref().map_or(request, |(request, _, _)| request);
         let id = &request.chat_bridge_delivery_id;
         let progress = self.inner.progress_of(id, || {
             // the sender with their network when they are on another (`Ana (XMPP)`), shortened for the mesh
@@ -485,9 +581,24 @@ impl MeshAdapter {
                 rest: fitted.rest,
             }
         });
+        let need = || {
+            let parts = progress.parts.iter().skip(progress.done);
+            policy::Need {
+                ms: parts.map(|part| millis_of(radio.channel_airtime(part))).sum(),
+                busy_ms: millis_of(radio.channel_airtime(budget::BUSY_LINE)),
+                key: None,
+            }
+        };
+        // the airtime held until the parts went (they count their own as they go)
+        let _hold = match self.admit(bridge, radio, classified.as_ref(), need) {
+            Ok((false, hold)) => hold,
+            // a command's answer on a channel over its limit: nothing goes
+            Ok((true, _)) => return failed(policy::BUSY, "Not sent: the node's answers are over their limit"),
+            Err(outcome) => return outcome,
+        };
         for (at, part) in progress.parts.iter().enumerate().skip(progress.done) {
             let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-            match radio.core.send_channel(slot, part, sent_at) {
+            match radio.send_channel(slot, part, sent_at) {
                 Ok(()) => self.inner.note_part(id, at + 1),
                 Err(MeshError::NotConnected) => return retry("The radio is not connected", true),
                 Err(error) => return retry(format!("The radio did not take it: {error}"), false),
@@ -542,9 +653,15 @@ impl MeshAdapter {
                 remote_event_id: format!("quiet:{}", request.chat_bridge_delivery_id),
             };
         }
+        let classified = match self.classify(bridge, radio, request, Some(tag)) {
+            Ok(classified) => classified,
+            Err(outcome) => return outcome,
+        };
+        // the text without its mark, when the sender tagged it
+        let request = classified.as_ref().map_or(request, |(request, _, _)| request);
         let id = &request.chat_bridge_delivery_id;
         // cut once, to the late attempts' limit, so every attempt sends the same parts
-        let progress = self.inner.progress_of(id, || {
+        let mut progress = self.inner.progress_of(id, || {
             let body = body_of(request);
             let text = if tag == 0 {
                 format!("0 {body}")
@@ -554,6 +671,28 @@ impl MeshAdapter {
             };
             fit(&text, DIRECT_MAX_LATE)
         });
+        let busy_line = format!("{tag} {}", budget::BUSY_LINE);
+        let need = || {
+            let parts = progress.parts.iter().skip(progress.done);
+            policy::Need {
+                ms: parts.map(|part| millis_of(radio.direct_airtime(part))).sum(),
+                busy_ms: millis_of(radio.direct_airtime(&busy_line)),
+                key: Some(hex.clone()),
+            }
+        };
+        // the airtime held until the parts went (they count their own as they go)
+        let _hold = match self.admit(bridge, radio, classified.as_ref(), need) {
+            Ok((false, hold)) => hold,
+            // over the answers' limit: the busy line goes in the answer's place, once
+            Ok((true, hold)) => match self.inner.replace_parts(id, vec![busy_line.clone()]) {
+                Some(busy) => {
+                    progress = busy;
+                    hold
+                }
+                None => return failed(policy::BUSY, "Not sent: the node's answers are over their limit"),
+            },
+            Err(outcome) => return outcome,
+        };
         // the first attempt by the route the radio knows, the next ones by flood
         if request.attempt >= 2 {
             if let Err(error) = radio.core.reset_route(key) {

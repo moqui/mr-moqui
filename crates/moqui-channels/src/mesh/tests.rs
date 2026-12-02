@@ -45,6 +45,9 @@ const CHAT: &str = "org.moqui.chat.ChatServices";
 const MESH: &str = "org.moqui.chat.MeshServices";
 const WAIT: Duration = Duration::from_secs(3);
 
+/// The outbound policy and the airtime budget (CM4), on this bed.
+mod airtime;
+
 fn text(value: &str) -> Value {
     Value::string(value)
 }

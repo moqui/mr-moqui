@@ -6526,6 +6526,8 @@ const roomTemplate = `
                         <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
+                        <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
+                        <q-item-label v-if="bridge.meshLimited || bridge.waitingCount" caption class="text-warning m-chat-bridge-behind">{{bridgeBehindText(bridge)}}</q-item-label>
                     </q-item-section>
                     <q-item-section v-if="me && me.bridgeAdmin && !bridge.meshFollow" side class="row no-wrap">
                         <div class="row no-wrap">
@@ -6544,6 +6546,12 @@ const roomTemplate = `
                     <m-text-line v-model="bridgeForm.externalRoomName" :name="'bridgeRoomName' + uid" :label="t('Its name there')" class="q-mt-xs"></m-text-line>
                     <m-text-line v-model="bridgeForm.externalRoomUrl" :name="'bridgeRoomUrl' + uid" :label="t('A link to it (optional)')" class="q-mt-xs"></m-text-line>
                     <m-drop-down v-model="bridgeForm.directionEnumId" :name="'bridgeDirection' + uid" :options="directionOptions" :label="t('Messages go')" class="q-mt-xs"></m-drop-down>
+                    <!-- a mesh mapping's policy (CM4): what goes on a channel's shared airtime, a digest of the rest, and its priority -->
+                    <template v-if="bridgeFormMesh">
+                        <m-drop-down v-model="bridgeForm.filterEnumId" :name="'bridgeFilter' + uid" :options="filterOptions" :label="t('What goes there')" class="q-mt-xs"></m-drop-down>
+                        <m-drop-down v-model="bridgeForm.digestMinutes" :name="'bridgeDigest' + uid" :options="digestOptions" :label="t('A digest of what is held back')" class="q-mt-xs"></m-drop-down>
+                        <m-drop-down v-model="bridgeForm.priorityEnumId" :name="'bridgePriority' + uid" :options="priorityOptions" :label="t('Priority when airtime is short')" class="q-mt-xs"></m-drop-down>
+                    </template>
                     <div class="row q-gutter-sm q-mt-sm">
                         <q-btn unelevated dense no-caps color="primary" :label="t('Save the bridge')" :loading="bridgeForm.busy"
                                 :disable="!bridgeForm.chatRoomBridgeId && (!bridgeForm.chatBridgeId || !bridgeForm.externalRoomId)" @click="saveBridge"></q-btn>
@@ -6904,7 +6912,8 @@ const chatRoom = {
             searchPane: { text: '', results: [], loading: false, searched: false }, addPeople: { userIds: [], busy: false },
             settings: { open: false, roomName: '', topic: '', visibility: '', busy: false },
             timerBox: { open: false, value: 0, busy: false }, onceView: { open: false, url: null, kind: null, item: null, until: 0, secured: null },
-            bridgeForm: { open: false, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth', busy: false },
+            bridgeForm: { open: false, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
+                mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false },
             markingImage:false, markupBusy:false, bridgeChoices: [], viewer: { open: false, list: [], index: 0 },
             tick: Date.now(), width: 0, dragOver: false, anchor: null, trust: null, bannerTick: 0, leftOutTick: 0,
             verifyBox: { open: false, userId: null }, problemBox: { open: false, problems: [], retry: null, busy: false }, dismissedFlows: {},
@@ -7006,6 +7015,23 @@ const chatRoom = {
         roomBridges() { return (this.room && this.room.bridges) || []; },
         directionOptions() {
             return [{ value: 'CrbBoth', label: t('Both ways') }, { value: 'CrbIn', label: t('Only in: from there to here') }, { value: 'CrbOut', label: t('Only out: from here to there') }];
+        },
+        // a mesh mapping's policy (CM4, docs/interfaces/Chat-Bridges.md): only a mesh acts on it now
+        bridgeFormMesh() {
+            const form = this.bridgeForm;
+            if (form.chatRoomBridgeId) return form.mesh;
+            const chosen = this.bridgeChoices.find((choice) => choice.value === form.chatBridgeId);
+            return !!(chosen && chosen.adapterName === 'meshcore');
+        },
+        filterOptions() {
+            return [{ value: 'CrfAll', label: t('Everything') }, { value: 'CrfMentions', label: t('Mentions of people on the mesh') },
+                { value: 'CrfTagged', label: t('Messages that start with @mesh') }, { value: 'CrfNone', label: t('A digest only') }];
+        },
+        digestOptions() {
+            return [{ value: 0, label: t('None') }, { value: 15, label: t('Every 15 minutes') }, { value: 60, label: t('Hourly') }, { value: 240, label: t('Every 4 hours') }];
+        },
+        priorityOptions() {
+            return [{ value: 'CrpRest', label: t('Normal') }, { value: 'CrpTagged', label: t('As a tagged message') }, { value: 'CrpDirect', label: t('As a direct message') }];
         },
         // a bridged room (C1): what its bridges carry (an edit, a delete or a reaction one of them cannot carry is not offered)
         bridgeCaps() { return (this.room && this.room.bridgeCapabilities) || { edit: true, delete: true, reaction: true }; },
@@ -9508,20 +9534,36 @@ const chatRoom = {
         directionText(direction) {
             return direction === 'CrbIn' ? t('Only in') : direction === 'CrbOut' ? t('Only out') : t('Both ways');
         },
+        // a mapping's policy, where it is not the default, and a mesh's state for the room (CM4)
+        bridgePolicyText(bridge) {
+            const filter = { CrfMentions: t('Mentions only'), CrfTagged: t('Only messages that start with @mesh'), CrfNone: t('A digest only') }[bridge.filterEnumId];
+            const digest = Number(bridge.digestMinutes) > 0 ? fill(t('a digest every {minutes} min'), { minutes: bridge.digestMinutes }) : '';
+            const priority = { CrpDirect: t('priority of a direct message'), CrpTagged: t('priority of a tagged message') }[bridge.priorityEnumId];
+            return [filter, digest, priority].filter((part) => part).join(' · ');
+        },
+        bridgeBehindText(bridge) {
+            const waiting = Number(bridge.waitingCount) > 0 ? fill(t('{count} waiting to go'), { count: bridge.waitingCount }) : '';
+            return [bridge.meshLimited ? t('Its airtime is short: messages wait or come as a digest') : '', waiting].filter((part) => part).join(' · ');
+        },
         newBridge() {
-            this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth', busy: false };
+            this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
+                mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false };
             moqui.request(this.url('bridgeChoices'), {}).then((result) => {
-                this.bridgeChoices = ((result.json && result.json.bridgeList) || []).map((b) => ({ value: b.chatBridgeId, label: b.name + (b.networkName ? ' (' + b.networkName + ')' : '') }));
+                this.bridgeChoices = ((result.json && result.json.bridgeList) || []).map((b) => ({ value: b.chatBridgeId, label: b.name + (b.networkName ? ' (' + b.networkName + ')' : ''),
+                    adapterName: b.adapterName || '' }));
             }, () => { this.bridgeChoices = []; });
         },
         editBridge(bridge) {
             this.bridgeForm = { open: true, chatRoomBridgeId: bridge.chatRoomBridgeId, chatBridgeId: bridge.chatBridgeId, externalRoomId: '',
-                externalRoomName: bridge.externalRoomName || '', externalRoomUrl: bridge.externalRoomUrl || '', directionEnumId: bridge.directionEnumId || 'CrbBoth', busy: false };
+                externalRoomName: bridge.externalRoomName || '', externalRoomUrl: bridge.externalRoomUrl || '', directionEnumId: bridge.directionEnumId || 'CrbBoth',
+                mesh: bridge.adapterName === 'meshcore', filterEnumId: bridge.filterEnumId || 'CrfAll', digestMinutes: Number(bridge.digestMinutes) || 0,
+                priorityEnumId: bridge.priorityEnumId || 'CrpRest', busy: false };
         },
         saveBridge() {
             const form = this.bridgeForm;
             form.busy = true;
             const params = { chatRoomId: this.roomId, externalRoomName: form.externalRoomName || '', externalRoomUrl: form.externalRoomUrl || '', directionEnumId: form.directionEnumId };
+            if (this.bridgeFormMesh) Object.assign(params, { filterEnumId: form.filterEnumId, digestMinutes: form.digestMinutes, priorityEnumId: form.priorityEnumId });
             if (form.chatRoomBridgeId) params.chatRoomBridgeId = form.chatRoomBridgeId;
             else Object.assign(params, { chatBridgeId: form.chatBridgeId, externalRoomId: form.externalRoomId });
             this.post('storeRoomBridge', params).then((json) => {
@@ -15661,7 +15703,31 @@ module.exports = {
                                                 _createTextVNode(_toDisplayString(_ctx.bridgeEncryptionText(bridge.encryption)), 1)
                                               ]),
                                               _: 2
-                                            }, 1032, ["data-encryption"])
+                                            }, 1032, ["data-encryption"]),
+                                            (_ctx.bridgePolicyText(bridge))
+                                              ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                  key: 0,
+                                                  caption: "",
+                                                  class: "m-chat-bridge-policy"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.bridgePolicyText(bridge)), 1)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024))
+                                              : _createCommentVNode("", true),
+                                            (bridge.meshLimited || bridge.waitingCount)
+                                              ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                  key: 1,
+                                                  caption: "",
+                                                  class: "text-warning m-chat-bridge-behind"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.bridgeBehindText(bridge)), 1)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024))
+                                              : _createCommentVNode("", true)
                                           ]),
                                           _: 2
                                         }, 1024),
@@ -15792,6 +15858,34 @@ module.exports = {
                                             label: _ctx.t('Messages go'),
                                             class: "q-mt-xs"
                                           }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]),
+                                          (_ctx.bridgeFormMesh)
+                                            ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                                                _createVNode(_component_m_drop_down, {
+                                                  modelValue: _ctx.bridgeForm.filterEnumId,
+                                                  "onUpdate:modelValue": $event => ((_ctx.bridgeForm.filterEnumId) = $event),
+                                                  name: 'bridgeFilter' + _ctx.uid,
+                                                  options: _ctx.filterOptions,
+                                                  label: _ctx.t('What goes there'),
+                                                  class: "q-mt-xs"
+                                                }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]),
+                                                _createVNode(_component_m_drop_down, {
+                                                  modelValue: _ctx.bridgeForm.digestMinutes,
+                                                  "onUpdate:modelValue": $event => ((_ctx.bridgeForm.digestMinutes) = $event),
+                                                  name: 'bridgeDigest' + _ctx.uid,
+                                                  options: _ctx.digestOptions,
+                                                  label: _ctx.t('A digest of what is held back'),
+                                                  class: "q-mt-xs"
+                                                }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]),
+                                                _createVNode(_component_m_drop_down, {
+                                                  modelValue: _ctx.bridgeForm.priorityEnumId,
+                                                  "onUpdate:modelValue": $event => ((_ctx.bridgeForm.priorityEnumId) = $event),
+                                                  name: 'bridgePriority' + _ctx.uid,
+                                                  options: _ctx.priorityOptions,
+                                                  label: _ctx.t('Priority when airtime is short'),
+                                                  class: "q-mt-xs"
+                                                }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"])
+                                              ], 64))
+                                            : _createCommentVNode("", true),
                                           _createElementVNode("div", { class: "row q-gutter-sm q-mt-sm" }, [
                                             _createVNode(_component_q_btn, {
                                               unelevated: "",

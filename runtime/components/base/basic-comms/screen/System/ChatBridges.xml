@@ -23,7 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
     server with its status, last error, battery, key, region preset, what it hears (the latest contacts and messages)
     and a test send; whether it answers strangers; for a TCP radio on another host, whether its network is trusted (its
     linked radios' lines then count as verified senders); a radio added on USB (a serial path) or TCP (a host and port: a local
-    address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room.
+    address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room; its
+    airtime (CM4): what it spent in the window of what its budget allows, the deliveries waiting and dropped, whether it
+    is short now, and the budget's settings (share, window, queue cap).
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
@@ -49,6 +51,13 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, name:name, connectionKind:connectionKind,
                 serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled, trustNetwork:trustNetwork}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Radio saved: it connects within a minute</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="storeRadioBudget">
+        <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, airtimeBudgetPct:airtimeBudgetPct || '',
+                airtimeWindowMinutes:airtimeWindowMinutes || '', queueCap:queueCap || ''}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Airtime budget saved: the radio takes it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -109,6 +118,18 @@ along with this software (see the LICENSE.md file). If not, see
             testOptions: Array.from(r.contactList || []).filter((c) => c.key).map((c) => ({key: c.key, text: (c.name || c.fingerprint) + ' (' + c.fingerprint + ')'})),
             testText: r.testPending ? L('Waiting for the radio') : r.testResultText || '',
             testForm: {meshRadioId: r.meshRadioId, toKey: '', text: ''},
+            // its airtime (CM4): spent in the window of what the budget allows, the queue and the drops
+            airtimeLine: r.airtimeAllowedMs == null ? '' : ec.resource.expand('Airtime ${used} s of ${allowed} s in ${window} min (${how}) · ${waiting} waiting · ${dropped} dropped', '', {
+                used: (Number(r.airtimeUsedMs || 0) / 1000).toFixed(1), allowed: (Number(r.airtimeAllowedMs) / 1000).toFixed(1),
+                window: r.airtimeWindowMinutes || 60, how: r.airtimeMeasured ? L('counted by the radio') : L('estimated'),
+                waiting: r.queueDepth || 0, dropped: r.droppedCount || 0})
+                + (r.airtimeLegalPct != null ? ' · ' + ec.resource.expand('its channel allows ${legal}%', '', {legal: r.airtimeLegalPct}) : '')
+                + (r.airtimeDate ? ' · ' + when(r.airtimeDate) : ''),
+            limitedNow: r.limitedDate != null && Number(ec.user.nowTimestamp) - Number(r.limitedDate) < 600000,
+            // a channel touching an EU alarm band: the radio sends nothing until its preset is changed on the radio
+            channelBlocked: r.airtimeLegalPct != null && Number(r.airtimeLegalPct) <= 0,
+            budgetForm: {meshRadioId: r.meshRadioId, airtimeBudgetPct: r.airtimeBudgetPct ?? '', airtimeWindowMinutes: r.airtimeWindowMinutes ?? '',
+                queueCap: r.queueCap ?? ''},
             memberForm: {chatBridgeId: r.chatBridgeId, externalKey: '', displayName: '', chatRoomId: ''},
         }))
         newRadio = {name: '', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: '5000'}
@@ -172,6 +193,17 @@ along with this software (see the LICENSE.md file). If not, see
                                     confirmation="Anyone on this radio's network can take the radio over and post as any of its linked users. Change whether their lines count as verified (server commands)?"/>
                         </container>
                     </widgets></section>
+                    <label type="p" text="${radio.airtimeLine}" style="text-caption q-mb-xs" condition="radio.airtimeLine"/>
+                    <label type="p" text="Its airtime is short: room messages wait or come as a digest; commands and direct messages go first." style="text-caption text-warning q-mb-xs" condition="radio.limitedNow"/>
+                    <label type="p" text="Its channel touches an alarm band, where it may not send: nothing goes until its region preset is changed on the radio." style="text-caption text-negative q-mb-xs" condition="radio.channelBlocked"/>
+                    <form-single name="RadioBudget" transition="storeRadioBudget" map="radio.budgetForm">
+                        <field name="meshRadioId"><default-field><hidden/></default-field></field>
+                        <field name="airtimeBudgetPct"><default-field title="Airtime budget (%)" tooltip="The share of time it may send, never above the region's limit for its channel; empty for half that limit and at most 1% (1% where none is known)"><text-line size="6" maxlength="8"/></default-field></field>
+                        <field name="airtimeWindowMinutes"><default-field title="Over (minutes)" tooltip="At most 60, as a duty cycle is measured over an hour; empty for 60"><text-line size="5" maxlength="2"/></default-field></field>
+                        <field name="queueCap"><default-field title="Queue cap" tooltip="Messages that may wait; past it the oldest of the lowest priority are dropped. Empty for 50"><text-line size="5" maxlength="5"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save the budget"><submit/></default-field></field>
+                        <field-layout><field-row><field-ref name="airtimeBudgetPct"/><field-ref name="airtimeWindowMinutes"/><field-ref name="queueCap"/><field-ref name="submitButton"/></field-row></field-layout>
+                    </form-single>
                     <section name="RadioContacts" condition="radio.contactRows.length"><widgets>
                         <label type="p" text="What it hears" style="text-weight-medium q-mb-none"/>
                         <form-list name="RadioContactList" list="radio.contactRows" skip-form="true" paginate="false">

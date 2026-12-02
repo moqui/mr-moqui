@@ -25,6 +25,10 @@
 //!   contact; a direct message and a channel message go to [`super::inbound`]; a lost link marks both not connected.
 //!   [`Session::refresh`] (each minute) writes the battery and the last frame, sets the channels again when the
 //!   mappings changed, sends a test the administrator asked for, and every ten minutes what the radio hears.
+//! - **Airtime** (CM4, [`super::budget`]): every send is counted on the radio's [`Meter`], estimated from its preset
+//!   ([`Radio::preset`]) and the packet's bytes; [`Session::refresh`] reads the radio's own count, takes the budget
+//!   from the row and writes what was spent, the queue and the drops; [`Session::step`] sends the digests due
+//!   ([`super::policy::send_digests`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -37,11 +41,15 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
+use moqui_mesh::airtime::{channel_text_bytes, direct_text_bytes, LoraPreset};
 use moqui_mesh::link::{Connector, Link, SerialConnector, TcpConnector};
-use moqui_mesh::meshcore::{hashtag_secret, ConnectOptions, Connection, MeshCore};
+use moqui_mesh::meshcore::{
+    hashtag_secret, Command, ConnectOptions, Connection, Event, MeshCore, Reply, Stats, StatsKind,
+};
 use moqui_mesh::{DirectSend, MeshError, MeshEvent, MeshNetwork, NodeKey, NodeKind};
 use serde_json::{json, Value as Json};
 
+use super::budget::{Answer, Budget, Hold, Meter, BUSY_LINE};
 use super::{inbound, now_millis, Inner};
 
 const RADIO: &str = "moqui.chat.MeshRadio";
@@ -68,6 +76,13 @@ const TEST_EVERY: Duration = Duration::from_secs(5);
 /// The latest messages heard, kept for the Mesh section.
 const HEARD_MESSAGES: usize = 20;
 const HEARD_CONTACTS: usize = 30;
+/// How often the digests due are looked for.
+const DIGEST_EVERY: Duration = Duration::from_secs(10);
+/// The hops a direct send's route is taken to have, for its estimated airtime (each is a byte of the packet's path).
+const DIRECT_HOPS: usize = 2;
+/// The preset a radio's airtime is estimated with before it said its own: MeshCore's former EU default, SF11 at
+/// 250 kHz and 4/5, slower than most.
+const PRESET_UNKNOWN: (u8, u32, u8) = (11, 250_000, 5);
 
 // ---- the radio's row ----
 
@@ -85,6 +100,10 @@ pub struct RadioRow {
     pub chat_bridge_id: String,
     pub reach: Option<Reach>,
     pub strangers: bool,
+    /// The airtime budget (CM4), each setting's default where the row has none.
+    pub budget: Budget,
+    /// The airtime the row says was spent in the window, and when it was written: a new process starts from it.
+    pub airtime_used: Option<(i64, i64)>,
 }
 
 fn text(row: &EntityValue, field: &str) -> Option<String> {
@@ -92,6 +111,10 @@ fn text(row: &EntityValue, field: &str) -> Option<String> {
         .map(to_plain_string)
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
+}
+
+fn whole(row: &EntityValue, field: &str) -> Option<i64> {
+    text(row, field).and_then(|text| text.split('.').next().and_then(|whole| whole.parse::<i64>().ok()))
 }
 
 impl RadioRow {
@@ -112,6 +135,15 @@ impl RadioRow {
             chat_bridge_id: text(row, "chatBridgeId").unwrap_or_default(),
             reach,
             strangers: text(row, "strangersEnabled").as_deref() == Some("Y"),
+            budget: Budget::of(
+                text(row, "airtimeBudgetPct").and_then(|share| share.parse::<f64>().ok()),
+                whole(row, "airtimeWindowMinutes"),
+                whole(row, "queueCap"),
+                (whole(row, "frequencyKhz"), whole(row, "bandwidthHz")),
+            ),
+            airtime_used: whole(row, "airtimeUsedMs")
+                .zip(row.get("airtimeDate").and_then(moqui_core::user::value_millis))
+                .map(|(used, at)| (at, used)),
         }
     }
 
@@ -235,6 +267,8 @@ pub struct Radio {
     pub bridge_id: String,
     pub radio_id: String,
     pub core: Arc<MeshCore>,
+    /// What the radio spent of its airtime budget (kept by the adapter across reconnects).
+    pub meter: Arc<Meter>,
     book: Mutex<AckBook>,
     acked: Condvar,
     inbox: Mutex<VecDeque<MeshEvent>>,
@@ -252,7 +286,7 @@ impl Radio {
     /// # Errors
     ///
     /// No way to reach it in the row, or a TCP host that is not local; the pump's thread not made.
-    pub fn open(row: &RadioRow, options: ConnectOptions) -> Result<Arc<Radio>, String> {
+    pub fn open(row: &RadioRow, meter: Arc<Meter>, options: ConnectOptions) -> Result<Arc<Radio>, String> {
         let connection = match &row.reach {
             Some(Reach::Serial(path)) => Connection::start(
                 SerialConnector::new(path.clone(), moqui_mesh::meshcore::consts::DEFAULT_BAUD),
@@ -276,6 +310,7 @@ impl Radio {
             bridge_id: row.chat_bridge_id.clone(),
             radio_id: row.mesh_radio_id.clone(),
             core: Arc::new(MeshCore::new(connection)),
+            meter,
             book: Mutex::new(AckBook::default()),
             acked: Condvar::new(),
             inbox: Mutex::new(VecDeque::new()),
@@ -321,6 +356,58 @@ impl Radio {
             .iter()
             .find(|(_, at)| **at == slot)
             .map(|(room, _)| room.clone())
+    }
+
+    /// The radio's region preset as it said it, for its airtime; [`PRESET_UNKNOWN`] until it has.
+    pub fn preset(&self) -> LoraPreset {
+        match self.core.self_info() {
+            Some(info) if info.bandwidth_hz > 0 && info.spreading_factor > 0 => {
+                LoraPreset::meshcore(info.spreading_factor, info.bandwidth_hz, info.coding_rate)
+            }
+            _ => LoraPreset::meshcore(PRESET_UNKNOWN.0, PRESET_UNKNOWN.1, PRESET_UNKNOWN.2),
+        }
+    }
+
+    /// A direct message's estimated time on air.
+    pub fn direct_airtime(&self, text: &str) -> Duration {
+        self.preset().time_on_air(direct_text_bytes(text.len(), DIRECT_HOPS))
+    }
+
+    /// A channel message's estimated time on air: the radio sends its own name, `: ` and the text.
+    pub fn channel_airtime(&self, text: &str) -> Duration {
+        let name = self.core.identity().map_or(0, |identity| identity.name.len());
+        self.preset().time_on_air(channel_text_bytes(name + 2 + text.len()))
+    }
+
+    /// What of a reply to the key `hex` may go now (CM4, [`Meter::answer`]): its `parts` (`true`), or within its limit
+    /// the busy line alone, once, or nothing (`false`); and the airtime it reserves until it is sent. The radio's own
+    /// answers to a line have a command's ceiling and limit.
+    pub fn answer_parts(&self, hex: &str, parts: Vec<String>) -> (Vec<String>, bool, Option<Hold<'_>>) {
+        let need = parts
+            .iter()
+            .map(|part| self.direct_airtime(part).as_millis())
+            .sum::<u128>();
+        let busy_ms = self.direct_airtime(BUSY_LINE).as_millis();
+        let as_ms = |ms: u128| i64::try_from(ms).unwrap_or(i64::MAX);
+        let (answer, hold) = self
+            .meter
+            .answer(&[format!("key:{hex}")], self.meter.now(), as_ms(need), as_ms(busy_ms));
+        match answer {
+            Answer::Send => (parts, true, hold),
+            Answer::Busy => (vec![BUSY_LINE.to_string()], false, hold),
+            Answer::Drop => (Vec::new(), false, None),
+        }
+    }
+
+    /// A channel message on `slot`, its airtime counted.
+    ///
+    /// # Errors
+    ///
+    /// The radio's refusal.
+    pub fn send_channel(&self, slot: u8, text: &str, sent_at: u32) -> Result<(), MeshError> {
+        self.core.send_channel(slot, text, sent_at)?;
+        self.meter.spend(self.meter.now(), self.channel_airtime(text));
+        Ok(())
     }
 
     fn on_event(&self, event: MeshEvent) {
@@ -390,6 +477,7 @@ impl Radio {
         }
         let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
         let sent = self.core.send_direct(to, text, sent_at, attempt)?;
+        self.meter.spend(self.meter.now(), self.direct_airtime(text));
         let wait = sent.timeout.clamp(ACK_WAIT_MIN, ACK_WAIT_MAX);
         book.pending.insert(sent.ack, Instant::now() + wait);
         Ok(sent)
@@ -536,6 +624,9 @@ pub struct Session {
     heard: Heard,
     refreshed: Option<Instant>,
     tested: Option<Instant>,
+    digests: Option<Instant>,
+    /// The meter took what the row says was spent, at this session's first refresh.
+    seeded: bool,
     /// The channel mappings last set on the radio.
     channels: Option<Vec<String>>,
     connected: bool,
@@ -568,7 +659,9 @@ impl Session {
     ///
     /// As [`Radio::open`].
     pub fn open(inner: &Inner, row: RadioRow, bridge: BridgeInfo, options: ConnectOptions) -> Result<Session, String> {
-        let radio = Radio::open(&row, options)?;
+        let meter = inner.meter(&row.chat_bridge_id);
+        meter.set_budget(row.budget);
+        let radio = Radio::open(&row, Arc::clone(&meter), options)?;
         inner.add_radio(&radio);
         Ok(Session {
             radio,
@@ -577,6 +670,8 @@ impl Session {
             heard: Heard::default(),
             refreshed: None,
             tested: None,
+            digests: None,
+            seeded: false,
             channels: None,
             connected: false,
             directs: 0,
@@ -608,6 +703,10 @@ impl Session {
         if self.tested.is_none_or(|at| at.elapsed() >= TEST_EVERY) {
             self.tested = Some(Instant::now());
             self.send_test(facade);
+        }
+        if self.digests.is_none_or(|at| at.elapsed() >= DIGEST_EVERY) {
+            self.digests = Some(Instant::now());
+            super::policy::send_digests(self, facade);
         }
         count
     }
@@ -707,9 +806,23 @@ impl Session {
                 ),
                 ("codingRate".to_string(), Value::I64(i64::from(info.coding_rate))),
                 ("txPowerDbm".to_string(), Value::I64(i64::from(info.tx_power_dbm))),
+                // the region's limit for this channel, with the preset it comes from (CM4)
+                (
+                    "airtimeLegalPct".to_string(),
+                    super::budget::legal_limit_pct(
+                        Some(i64::from(info.frequency_khz)),
+                        Some(i64::from(info.bandwidth_hz)),
+                    )
+                    .map_or(Value::Null, Value::F64),
+                ),
             ]);
         }
         update_radio(facade, &self.row.mesh_radio_id, fields);
+        // the budget for the channel the radio is on now
+        if let Ok(Some(row)) = RadioRow::of_bridge(facade, &self.row.chat_bridge_id) {
+            self.row.budget = row.budget;
+            self.radio.meter.set_budget(row.budget);
+        }
         note_status(facade, &self.row.chat_bridge_id, true, None);
         self.channels = None;
         self.sync_channels(facade);
@@ -846,10 +959,22 @@ impl Session {
         }
         if let Ok(Some(row)) = RadioRow::of_bridge(facade, &self.row.chat_bridge_id) {
             self.row.strangers = row.strangers;
+            self.row.budget = row.budget;
+            self.radio.meter.set_budget(row.budget);
+            // once a session: what the row says was spent, where it is more than the meter counts (a restart, or the
+            // radio held by another node before)
+            if !self.seeded {
+                self.seeded = true;
+                if let Some((written, used)) = row.airtime_used {
+                    self.radio.meter.seed(self.radio.meter.now(), written, used);
+                }
+            }
         }
         if !self.radio.is_connected() {
+            self.write_airtime(facade);
             return;
         }
+        self.read_radio_count();
         self.sync_channels(facade);
         let status = self.radio.core.connection().status();
         let mut fields = Vec::new();
@@ -885,6 +1010,60 @@ impl Session {
         fields.push(("heardJson".to_string(), Value::string(heard.to_string())));
         fields.push(("heardDate".to_string(), stamp(now_millis())));
         update_radio(facade, &self.row.mesh_radio_id, fields);
+        self.write_airtime(facade);
+    }
+
+    /// The radio's own count of its transmit airtime (protocol v8 and later), for its meter; none from older firmware.
+    fn read_radio_count(&self) {
+        match self.radio.core.request(Command::GetStats(StatsKind::Radio)) {
+            Ok(Reply::Frame(Event::Stats(Stats::Radio { tx_air_secs, .. }))) => {
+                self.radio.meter.radio_count(self.radio.meter.now(), tx_air_secs);
+            }
+            _ => self.radio.meter.no_radio_count(),
+        }
+    }
+
+    /// What the radio spent of its budget, its queue and the drops since, written to its row for the Mesh section and
+    /// for the next process to start its window with.
+    pub fn write_airtime(&self, facade: &EntityFacade) {
+        let meter = &self.radio.meter;
+        let at = meter.now();
+        let mut fields = vec![
+            ("airtimeUsedMs".to_string(), Value::I64(meter.used(at))),
+            ("airtimeAllowedMs".to_string(), Value::I64(meter.budget().airtime_ms())),
+            (
+                "airtimeLegalPct".to_string(),
+                meter.budget().legal_pct.map_or(Value::Null, Value::F64),
+            ),
+            ("airtimeDate".to_string(), stamp(at)),
+            (
+                "airtimeMeasured".to_string(),
+                Value::string(if meter.radio_counts() { "Y" } else { "N" }),
+            ),
+        ];
+        if let Some(depth) = super::policy::queue_depth(facade, &self.row.chat_bridge_id) {
+            fields.push(("queueDepth".to_string(), Value::I64(depth)));
+        }
+        if let Some(limited) = meter.limited_at() {
+            fields.push(("limitedDate".to_string(), stamp(limited)));
+        }
+        let dropped = meter.take_dropped();
+        if dropped > 0 {
+            let before = facade
+                .find(RADIO)
+                .and_then(|find| {
+                    find.eq("meshRadioId", Value::string(&self.row.mesh_radio_id))
+                        .disable_authz()
+                        .one()
+                })
+                .ok()
+                .flatten()
+                .and_then(|row| whole(&row, "droppedCount"))
+                .unwrap_or(0);
+            let dropped = i64::try_from(dropped).unwrap_or(i64::MAX);
+            fields.push(("droppedCount".to_string(), Value::I64(before.saturating_add(dropped))));
+        }
+        update_radio(facade, &self.row.mesh_radio_id, fields);
     }
 
     /// A test send the administrator asked for (`testRequestJson`): to a key, or on the public channel; the outcome
@@ -908,6 +1087,8 @@ impl Session {
         let to = request.get("to").and_then(Json::as_str).and_then(NodeKey::from_hex);
         let result = if !self.radio.is_connected() {
             "Not sent: the radio is not connected".to_string()
+        } else if self.radio.meter.budget().blocked() {
+            "Not sent: the radio's channel touches a band where it may not send".to_string()
         } else {
             match &to {
                 Some(key) => match self.radio.send_direct(
@@ -929,7 +1110,7 @@ impl Session {
                 },
                 None => {
                     let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-                    match self.radio.core.send_channel(0, super::fit::cut(&words, 100), sent_at) {
+                    match self.radio.send_channel(0, super::fit::cut(&words, 100), sent_at) {
                         Ok(()) => "Sent on the public channel".to_string(),
                         Err(error) => format!("Not sent on the public channel: {error}"),
                     }

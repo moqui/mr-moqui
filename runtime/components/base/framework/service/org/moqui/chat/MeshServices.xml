@@ -27,7 +27,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The current user's Mesh: enabled (a radio is attached, or they have an address), radioList [{name,
             fingerprint}] (the server's radios, to send a code to), addressList [{chatAddressId, addressName, fingerprint,
             linkedDate, lastHeardDate}], followList [{meshFollowId, tagNum, roomName, quietUntil, lastUsedDate,
-            addressName}] and when the code in force ends (codeExpireDate; the code itself is shown only when made).</description>
+            addressName, chatRoomBridgeId, filterEnumId, digestMinutes (what goes to the radio: its mapping's policy, set
+            with ChatBridgeServices.store#RoomBridgePolicy)}] and when the code in force ends (codeExpireDate; the code
+            itself is shown only when made).</description>
         <out-parameters>
             <parameter name="enabled" type="Boolean"/>
             <parameter name="radioList" type="List"/>
@@ -249,7 +251,10 @@ along with this software (see the LICENSE.md file). If not, see
             fingerprint, radioName, presetText, strangersEnabled, statusId, statusText, lastErrorText, lastErrorDate,
             lastFrameDate, batteryMv, contactList, messageList (what it hears, as the adapter last wrote it), heardDate,
             testResultText, testPending, trustNetwork, linkTrusted (its registered addresses' lines are verified senders:
-            serial, a loopback TCP address, or a network an administrator trusts)}] and publicHostsAllowed
+            serial, a loopback TCP address, or a network an administrator trusts), and its airtime (CM4): the settings
+            airtimeBudgetPct, airtimeWindowMinutes, queueCap (null for the defaults) and, as the node holding it last
+            wrote them, airtimeUsedMs and airtimeAllowedMs in the window, airtimeLegalPct (the region's limit for its
+            channel), airtimeMeasured (the radio's own count, else estimated), airtimeDate, queueDepth, droppedCount, limitedDate}] and publicHostsAllowed
             (chat/mesh@tcp-public-hosts).</description>
         <out-parameters>
             <parameter name="radioList" type="List"/>
@@ -261,7 +266,12 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="Radio">
         <description>Add a radio or change one (ChatBridgeAdmin): name, connectionKind serial (serialPath: /dev/ttyACM0,
             COM5) or tcp (tcpHost, tcpPort, 5000 by default), strangersEnabled (Y or N), trustNetwork (Y or N: its
-            registered addresses' lines count as verified senders though anyone on its network could take it over). A new radio is a bridge of type
+            registered addresses' lines count as verified senders though anyone on its network could take it over),
+            airtimeBudgetPct (above 0, never above the region's limit for the radio's channel: reasonCode overLegal),
+            airtimeWindowMinutes (1 to 60) and queueCap (1 to 10000), each empty for its default (half the region's duty
+            cycle and at most 1%, or 1% where none is known; 60 minutes; 50). Before the radio has reported its channel
+            a share is kept as given, with a warning that it is cut to the region's limit once it does. A new radio is a
+            bridge of type
             CbtMeshCore (adapter meshcore) with its MeshRadio. A TCP host is a loopback or private address, or a name on
             the local network (.local, .lan, .home.arpa, .internal, or one with no dot), unless chat/mesh@tcp-public-hosts
             is true (reasonCode publicHost): a TCP companion has no authentication. Out meshRadioId, chatBridgeId.</description>
@@ -274,6 +284,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tcpPort" type="Integer"/>
             <parameter name="strangersEnabled"/>
             <parameter name="trustNetwork"/>
+            <parameter name="airtimeBudgetPct"/>
+            <parameter name="airtimeWindowMinutes"/>
+            <parameter name="queueCap"/>
         </in-parameters>
         <out-parameters>
             <parameter name="meshRadioId"/>

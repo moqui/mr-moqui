@@ -29,7 +29,9 @@ along with this software (see the LICENSE.md file). If not, see
     chat@groupme-self-service is false. Mesh, when the server has a mesh radio or the user an address
     (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
     a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
-    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet) with Stop. -->
+    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
+    them what goes to the radio: everything, mentions, tagged messages or a digest only, and how often a digest comes
+    (org.moqui.chat.ChatBridgeServices store#RoomBridgePolicy on the follow's own mapping; CM4). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
@@ -114,6 +116,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="storeMeshFollowPolicy">
+        <service-call name="org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy" in-map="{chatRoomBridgeId:chatRoomBridgeId,
+                filterEnumId:filterEnumId || 'CrfAll', digestMinutes:digestMinutes || 0}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: what goes to your radio changes from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="endMeshFollow">
         <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
         <default-response url="."/>
@@ -185,7 +194,14 @@ along with this software (see the LICENSE.md file). If not, see
             meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
                 roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
                 quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
-                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : ''}))
+                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : '',
+                // what goes to the radio (CM4): its follow's filter, and a digest of the rest
+                policyText: Number(row.tagNum) === 0 ? '' : [({CrfMentions: L('Mentions'), CrfTagged: L('Tagged (@mesh)'), CrfNone: L('A digest only')})[row.filterEnumId] || L('Everything'),
+                    row.digestMinutes > 0 ? ec.resource.expand('a digest every ${minutes} min', '', {minutes: row.digestMinutes}) : ''].filter((part) => part).join(', ')}))
+            // each follow's policy, as it is now (the node's room always gets its answers)
+            meshPolicyList = meshFollowList.filter((row) => Number(row.tagNum) !== 0 && row.chatRoomBridgeId)
+                .map((row) => ({chatRoomBridgeId: row.chatRoomBridgeId, roomText: row.tagText + ' ' + row.roomText,
+                    filterEnumId: row.filterEnumId || 'CrfAll', digestMinutes: String(row.digestMinutes || 0)}))
         ]]></script>
     </actions>
 
@@ -279,10 +295,24 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
                                 <field name="quietText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                                <field name="policyText"><default-field title="Goes"><display style="text-caption"/></default-field></field>
                                 <field name="stopLink"><default-field title="">
                                     <link url="endMeshFollow" link-type="hidden-form-link" icon="sym_o_close" text="Stop" style="m-btn-flat"
                                             parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
                             </form-list>
+                            <section name="MeshFollowPolicies" condition="meshPolicyList.length"><widgets>
+                            <form-list name="MeshFollowPolicyList" list="meshPolicyList" transition="storeMeshFollowPolicy" paginate="false">
+                                <field name="chatRoomBridgeId"><default-field><hidden/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="filterEnumId"><default-field title="Send" tooltip="Tagged: messages that start with @mesh. A direct message and a command's answer always go.">
+                                    <drop-down><option key="CrfAll" text="Everything"/><option key="CrfMentions" text="Mentions of me"/>
+                                        <option key="CrfTagged" text="Tagged (@mesh)"/><option key="CrfNone" text="A digest only"/></drop-down></default-field></field>
+                                <field name="digestMinutes"><default-field title="Digest of the rest" tooltip="What is held back comes as one line: 3 new in Ops">
+                                    <drop-down><option key="0" text="None"/><option key="15" text="Every 15 min"/><option key="60" text="Hourly"/>
+                                        <option key="240" text="Every 4 h"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                            </form-list>
+                            </widgets></section>
                         </widgets></section>
                         <label type="p" text="From your radio, send the server's radio: rooms (the rooms you follow, numbered), follow ROOM, 1 text (to room 1), a line alone (to the room you used last), to NAME text, quiet 2h, more, help, and !status for server commands. Mesh messages are short: a long one comes in parts, and files come as a note."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
