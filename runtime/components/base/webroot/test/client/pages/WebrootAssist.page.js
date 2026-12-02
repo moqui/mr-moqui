@@ -989,3 +989,14 @@ test("Translate's languages come from bootstrap, the user's first; a row without
         assist.state.bootstrap = saved;
     }
 });
+
+test("the history's params: search, a filter, the page's record for This record, and none without one", () => {
+    const history = { search: "price", filter: "all" };
+    assert.deepEqual(assist.historyParams(history, null, 0), { search: "price", pageSize: 50, pageIndex: 0 });
+    assert.deepEqual(assist.historyParams({ filter: "waiting" }, null, 2), { search: null, pageSize: 50, pageIndex: 2, filter: "waiting" });
+    const record = { entity: "mantle.order.OrderHeader", id: 100, title: "Order 100" };
+    assert.deepEqual(assist.historyParams({ filter: "record" }, record, 0),
+        { search: null, pageSize: 50, pageIndex: 0, filter: "record", recordEntityName: "mantle.order.OrderHeader", recordId: "100" });
+    assert.equal(assist.historyParams({ filter: "record" }, null, 0), null, "This record with no record on the page asks nothing");
+    assert.equal(assist.historyParams({ filter: "record" }, { entity: "x" }, 0), null);
+});

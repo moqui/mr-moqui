@@ -341,6 +341,21 @@ once; one working stops at its next check, and the text streamed so far is kept.
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
+### `POST renameConversation`, `POST attachConversation`, `POST exportConversation`
+
+The history's own calls (plans/LLM-A2A-Assist2.md AS24), on the user's own conversation only (another's is 404):
+
+- **`renameConversation`**: `conversationId`, `title` (one line, at most 200 characters). The conversation keeps it;
+  its first message names it only while it has no title. `{"conversationId", "title"}`.
+- **`attachConversation`**: `conversationId`, `recordEntityName` (an entity, else 400) and `recordId` (at most 255
+  characters): the conversation is about that record, so `GET conversations` with `filter=record` and the record
+  finds it (History's This record). `attach` false takes the binding off. Only the user's own list reads it.
+  `{"conversationId", "recordEntityName", "recordId"}`.
+- **`exportConversation`**: `conversationId`. The transcript as Markdown: the title, each message's text (the
+  user's turns and the agent's answers; no reasoning, tool calls or tool results), and each run's approvals after its
+  last message (the target, the decision, who and when, the feedback; never the arguments).
+  `{"conversationId", "fileName", "markdown"}`.
+
 Archived or not, a conversation is deleted with its runs, messages and files 365 days after its last message
 (`llm-facade/retention@conversation-days`, the daily `clean#AgentData`), unless a run of it has not ended or an
 evaluation cites one; a run with no conversation (a trigger's, an A2A task's) goes 90 days after it ended
@@ -753,6 +768,13 @@ a new conversation; the tier unless the agent fixes it; New, History, Tasks with
 page, Settings, Close), the status line, "Following in another tab" with Follow here, the chips, then `m-assist-thread`,
 `m-assist-card`s and `m-assist-composer`, or `m-assist-history` or `m-assist-tasks`.
 
+**History** (`m-assist-history`): a search, filter chips (All, This record when the page names a record, Running,
+Waiting: `GET conversations`' `filter`), the user's conversations 50 at a time with Show more, and on each row Archive
+and a menu with Rename (in the row: Enter keeps, Escape drops), Attach to this record (or Detach) and Export as
+Markdown (the calls above). A row bound to a record has a link mark. Hooks: `[data-assist-history-filter=<key>]`,
+`[data-assist-history-menu=<conversationId>]`, `[data-assist-history-action=rename|attach|export]`,
+`[data-assist-history-rename]`, `[data-assist-history-record]`, `[data-assist-history-more]`.
+
 **Undocked** (plans/archive/Terminal-Fancy.md §10.5, the floats of [Qvt-Client](../ui/Qvt-Client.md#floats)). Undock
 (`#m-assist-undock`, beside Close; not below 600 px nor on a handheld screen) shuts the drawer and shows the body in a
 float of kind `assist`, 420 by 640 at the right to start. The body is one instance in both places: the teleport moves it,
@@ -991,7 +1013,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
 
 **Not in the client yet**: the canvas's phone tabs (Chat, Canvas) and its Wide and Page modes (the canvas takes the page
-beside the docked drawer, "The canvas"); the history's filters, rename, export and attach; and the phone's "View
+beside the docked drawer, "The canvas"); and the phone's "View
 page" pill.
 The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
 work on its text.

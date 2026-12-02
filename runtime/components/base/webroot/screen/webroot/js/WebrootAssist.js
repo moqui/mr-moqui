@@ -99,7 +99,10 @@
             memoryDays: "Days (empty: always)", forget: "Forget", remembered: "Remembered", forgotten: "Forgotten", lessonKept: "Lesson kept for", until: "until", lessons: "Lessons", noMemories: "Nothing remembered",
             noSkills: "No skills of your own", retire: "Retire", share: "Share for review", shared: "Shared", noLessons: "No lessons",
             deleteLesson: "Delete", textActions: "Assist", rewrite: "Rewrite", shorten: "Shorten", translate: "Translate", grammar: "Fix grammar",
-            replace: "Replace", insertBelow: "Insert below", discard: "Discard", language: "Language", translateAgain: "Translate again", proposing: "Assist is writing", textEmpty: "No text to work on",
+            replace: "Replace", insertBelow: "Insert below", discard: "Discard", language: "Language", translateAgain: "Translate again",
+            filterAll: "All", thisRecord: "This record", filterRunning: "Running", filterWaiting: "Waiting", rename: "Rename",
+            attachRecord: "Attach to this record", detachRecord: "Detach from its record", exportMarkdown: "Export as Markdown",
+            showMore: "Show more", aboutRecord: "About a record", proposing: "Assist is writing", textEmpty: "No text to work on",
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
@@ -1543,7 +1546,7 @@
 
     // the state the components draw
     assist.state = reactive({ available: false, bootstrap: null, open: false, mounted: false, pane: "chat", width: 420, followOn: true,
-        convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false },
+        convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false, filter: "all", pageIndex: 0, editing: null },
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
@@ -2334,14 +2337,67 @@
                 }, () => {});
             }, 300);
         },
-        loadHistory() {
+        // The params of GET conversations for the history: its search, its filter (all, record, running, waiting) and page;
+        // null for the record filter when the page names no record.
+        historyParams(history, record, pageIndex) {
+            const params = { search: history.search || null, pageSize: 50, pageIndex: pageIndex || 0 };
+            const filter = history.filter || "all";
+            if (filter === "record") {
+                if (!record || !record.entity || record.id === undefined || record.id === null || record.id === "") return null;
+                Object.assign(params, { filter, recordEntityName: record.entity, recordId: String(record.id) });
+            } else if (filter !== "all") params.filter = filter;
+            return params;
+        },
+        // the history's first page, or with more the next one after it
+        loadHistory(more) {
             const history = S().history;
+            const pageIndex = more ? (history.pageIndex || 0) + 1 : 0;
+            const params = assist.historyParams(history, assist.pageRecord(), pageIndex);
+            if (!params) { history.list = []; history.hasMore = false; history.pageIndex = 0; return Promise.resolve(null); }
             history.loading = true;
-            return assist.call("conversations", { search: history.search || null, pageSize: 50 }).then((json) => {
-                history.list = json.conversations || [];
+            return assist.call("conversations", params).then((json) => {
+                const rows = json.conversations || [];
+                history.list = more ? history.list.concat(rows) : rows;
+                history.pageIndex = pageIndex;
                 history.hasMore = !!json.hasMore;
                 history.loading = false;
             }, (err) => { history.loading = false; S().error = err.errors; });
+        },
+        // a conversation's new title (the open one's header too)
+        renameConversation(item, title) {
+            const text = String(title || "").trim();
+            if (!text || text === item.title) return Promise.resolve(null);
+            return assist.call("renameConversation", { conversationId: item.conversationId, title: text }, "POST").then((json) => {
+                item.title = json.title;
+                if (S().convo.conversationId === item.conversationId) S().convo.title = json.title;
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // a conversation bound to the page's record, or with attach false taken off it
+        attachConversation(item, attach) {
+            const record = assist.pageRecord();
+            const params = { conversationId: item.conversationId, attach: attach !== false };
+            if (params.attach) {
+                if (!record || !record.entity || !record.id) return Promise.resolve(null);
+                Object.assign(params, { recordEntityName: record.entity, recordId: String(record.id) });
+            }
+            return assist.call("attachConversation", params, "POST").then((json) => {
+                item.recordEntityName = json.recordEntityName;
+                item.recordId = json.recordId;
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // a conversation's transcript as a Markdown file (the server's: turns, answers and approvals, redacted)
+        exportConversation(item) {
+            return assist.call("exportConversation", { conversationId: item.conversationId }, "POST").then((json) => {
+                if (root.Blob && moqui.saveBlob) moqui.saveBlob(json.fileName || "conversation.md", new root.Blob([json.markdown || ""], { type: "text/markdown;charset=utf-8" }));
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // whether a history row is bound to the page's record
+        onPageRecord(item) {
+            const record = assist.pageRecord();
+            return !!(record && item && item.recordEntityName === record.entity && String(item.recordId) === String(record.id));
         },
 
         // ---- the page ----
@@ -3840,28 +3896,65 @@
     // History: the user's conversations, newest first, with search; one opens in the drawer.
     components["m-assist-history"] = {
         name: "mAssistHistory",
-        computed: { labels() { return labelsOf(this); }, history() { return st().history; } },
+        computed: {
+            labels() { return labelsOf(this); },
+            history() { return st().history; },
+            hasRecord() { return !!assist.pageRecord(); },
+            filters() {
+                const labels = this.labels;
+                return [{ key: "all", label: labels.filterAll }, { key: "record", label: labels.thisRecord, disable: !this.hasRecord },
+                    { key: "running", label: labels.filterRunning }, { key: "waiting", label: labels.filterWaiting }];
+            }
+        },
         methods: {
             search() { clearTimeout(this.timer); this.timer = setTimeout(() => assist.loadHistory(), 250); },
-            openOne(item) { assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; }); },
+            setFilter(key) { this.history.filter = key; assist.loadHistory(); },
+            more() { assist.loadHistory(true); },
+            openOne(item) { if (this.history.editing) return; assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; }); },
             // archive a conversation (what hears its end does then: a Dev AIDE session's worktree), or restore it
             archive(item, archived) {
                 assist.call("archive", { conversationId: item.conversationId, archived }, "POST")
                     .then((json) => { item.statusId = json.statusId; }, (err) => { st().error = err.errors; });
             },
+            // rename in the row: Enter keeps, Escape or leaving the field without a change drops it
+            startRename(item) { this.history.editing = { conversationId: item.conversationId, title: item.title || "" }; },
+            endRename(item, keep) {
+                const editing = this.history.editing;
+                this.history.editing = null;
+                if (keep && editing && editing.conversationId === item.conversationId) assist.renameConversation(item, editing.title);
+            },
+            attach(item) { assist.attachConversation(item, !assist.onPageRecord(item)); },
+            exportOne(item) { assist.exportConversation(item); },
+            onRecord(item) { return assist.onPageRecord(item); },
             when(date) { return date ? new Date(date).toLocaleString() : ""; }
         },
         template:
             '<div class="m-assist-history column no-wrap" id="m-assist-history-pane">' +
-                '<div class="q-pa-sm"><q-input v-model="history.search" dense outlined clearable :placeholder="labels.searchConversations" @update:model-value="search"><template v-slot:prepend><q-icon name="sym_o_search" size="xs"></q-icon></template></q-input></div>' +
+                '<div class="q-pa-sm"><q-input v-model="history.search" dense outlined clearable :placeholder="labels.searchConversations" @update:model-value="search"><template v-slot:prepend><q-icon name="sym_o_search" size="xs"></q-icon></template></q-input>' +
+                    '<div class="row q-gutter-xs q-mt-xs" data-assist-history-filters>' +
+                        '<q-chip v-for="one in filters" :key="one.key" dense clickable :disable="one.disable" :outline="history.filter !== one.key" :color="history.filter === one.key ? \'primary\' : null"' +
+                            ' :text-color="history.filter === one.key ? \'white\' : null" :data-assist-history-filter="one.key" @click="setFilter(one.key)">{{one.label}}</q-chip>' +
+                    '</div></div>' +
                 '<q-list class="col scroll" separator dense>' +
                     '<q-item v-if="!history.loading && !history.list.length"><q-item-section class="m-muted">{{labels.noConversations}}</q-item-section></q-item>' +
                     '<q-item v-for="item in history.list" :key="item.conversationId" clickable :data-conversation-id="item.conversationId" @click="openOne(item)">' +
-                        '<q-item-section><q-item-label lines="1">{{item.title || item.conversationId}}</q-item-label><q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}</q-item-label></q-item-section>' +
+                        '<q-item-section>' +
+                            '<q-input v-if="history.editing && history.editing.conversationId === item.conversationId" v-model="history.editing.title" dense autofocus maxlength="200"' +
+                                ' :aria-label="labels.rename" data-assist-history-rename @click.stop @keydown.enter.prevent="endRename(item, true)" @keydown.esc.prevent="endRename(item, false)" @blur="endRename(item, true)"></q-input>' +
+                            '<q-item-label v-else lines="1">{{item.title || item.conversationId}}</q-item-label>' +
+                            '<q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}' +
+                                '<q-icon v-if="item.recordId" name="sym_o_link" size="xs" class="q-ml-xs" :data-assist-history-record="item.recordId"><q-tooltip>{{labels.aboutRecord}}</q-tooltip></q-icon></q-item-label></q-item-section>' +
                         '<q-item-section side><q-icon v-if="item.waiting" name="sym_o_pending_actions" color="warning" size="xs"></q-icon><q-spinner v-else-if="item.activeRunId" size="14px"></q-spinner></q-item-section>' +
                         '<q-item-section side><q-btn dense flat round size="xs" :icon="item.statusId === \'AgcArchived\' ? \'sym_o_unarchive\' : \'sym_o_archive\'" :aria-label="item.statusId === \'AgcArchived\' ? labels.restore : labels.archive" ' +
                             ':data-assist-archive="item.conversationId" @click.stop="archive(item, item.statusId !== \'AgcArchived\')"><q-tooltip>{{item.statusId === \'AgcArchived\' ? labels.restore : labels.archive}}</q-tooltip></q-btn></q-item-section>' +
+                        '<q-item-section side><q-btn dense flat round size="xs" icon="sym_o_more_vert" :aria-label="labels.menu" :data-assist-history-menu="item.conversationId" @click.stop>' +
+                            '<q-menu auto-close><q-list dense style="min-width: 200px">' +
+                                '<q-item clickable data-assist-history-action="rename" @click="startRename(item)"><q-item-section>{{labels.rename}}</q-item-section></q-item>' +
+                                '<q-item clickable :disable="!hasRecord && !onRecord(item)" data-assist-history-action="attach" @click="attach(item)"><q-item-section>{{onRecord(item) ? labels.detachRecord : labels.attachRecord}}</q-item-section></q-item>' +
+                                '<q-item clickable data-assist-history-action="export" @click="exportOne(item)"><q-item-section>{{labels.exportMarkdown}}</q-item-section></q-item>' +
+                            '</q-list></q-menu></q-btn></q-item-section>' +
                     '</q-item>' +
+                    '<q-item v-if="history.hasMore"><q-item-section><q-btn flat dense no-caps :label="labels.showMore" :loading="history.loading" data-assist-history-more @click="more"></q-btn></q-item-section></q-item>' +
                 '</q-list>' +
             '</div>'
     };

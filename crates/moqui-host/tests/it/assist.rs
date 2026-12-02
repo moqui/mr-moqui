@@ -378,6 +378,49 @@ fn the_drawer_calls_over_http_on_postgres() {
     );
     assert_eq!((status, back["statusId"].as_str()), (200, Some("AgcActive")), "{back}");
 
+    // History's rename, attach and export (AS24): the owner's conversation only
+    let (status, renamed) = john.post(
+        "renameConversation",
+        &json!({"conversationId": conversation_id, "title": "Pricing\nquestions"}),
+    );
+    assert_eq!((status, renamed["title"].as_str()), (200, Some("Pricing questions")), "{renamed}");
+    let (_, list) = john.get("conversations", "search=Pricing");
+    assert_eq!(list["conversations"][0]["title"], "Pricing questions", "{list}");
+    let (status, _) = ann.post(
+        "renameConversation",
+        &json!({"conversationId": conversation_id, "title": "Mine now"}),
+    );
+    assert_eq!(status, 404);
+    let record = json!({"conversationId": conversation_id, "recordEntityName": "moqui.security.UserAccount",
+        "recordId": "EX_JOHN_DOE"});
+    let (status, attached) = john.post("attachConversation", &record);
+    assert_eq!(status, 200, "{attached}");
+    let (_, list) = john.get(
+        "conversations",
+        "filter=record&recordEntityName=moqui.security.UserAccount&recordId=EX_JOHN_DOE",
+    );
+    assert_eq!(list["conversations"][0]["conversationId"], conversation_id.as_str(), "{list}");
+    let (status, _) = ann.post("attachConversation", &record);
+    assert_eq!(status, 404);
+    let (status, _) = john.post(
+        "attachConversation",
+        &json!({"conversationId": conversation_id, "recordEntityName": "not.an.Entity", "recordId": "1"}),
+    );
+    assert_eq!(status, 400);
+    let (status, exported) = john.post("exportConversation", &json!({"conversationId": conversation_id}));
+    assert_eq!(status, 200, "{exported}");
+    let markdown = exported["markdown"].as_str().unwrap_or_default();
+    assert!(markdown.starts_with("# Pricing questions\n"), "{markdown}");
+    assert!(markdown.contains("**You**") && markdown.contains("**Assist**"), "{markdown}");
+    assert_eq!(exported["fileName"], "Pricing-questions.md");
+    let (status, _) = ann.post("exportConversation", &json!({"conversationId": conversation_id}));
+    assert_eq!(status, 404);
+    let (status, detached) = john.post(
+        "attachConversation",
+        &json!({"conversationId": conversation_id, "attach": false}),
+    );
+    assert_eq!((status, detached["recordId"].is_null()), (200, true), "{detached}");
+
     // feedback on the assistant's message; not on another user's
     let (status, kept) = john.post(
         "feedback",
