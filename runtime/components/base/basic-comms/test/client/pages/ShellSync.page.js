@@ -1768,6 +1768,16 @@ test("the notification check shows the device's state, a fix for each item that 
         row("dialAccount").querySelector("button").click();
         row("contacts").querySelector("button").click();
         assert.deepEqual(fixes.slice(-2), ["callingAccounts", "contacts"]);
+        // turned off in Android's Calling accounts (disabled): said so, with the same fix; not registered (off): no row
+        state = Object.assign({}, state, { dialAccount: "disabled" });
+        await root.readPushCheck();
+        await until(() => !row("dialAccount").textContent.includes("If it is not on yet"), "the calling account turned off");
+        assert.ok(row("dialAccount").textContent.includes("Turn on MR Moqui under Calling accounts in the phone settings"));
+        row("dialAccount").querySelector("button").click();
+        assert.deepEqual(fixes.slice(-1), ["callingAccounts"]);
+        state = Object.assign({}, state, { dialAccount: "off" });
+        await root.readPushCheck();
+        await until(() => !row("dialAccount"), "not registered: no row");
         state = Object.assign({}, state, { dialAccount: "on", contacts: true });
         await root.readPushCheck();
         await until(() => !row("contacts").querySelector("button"), "the contacts allowed");
