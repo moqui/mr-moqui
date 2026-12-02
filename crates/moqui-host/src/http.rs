@@ -1574,6 +1574,16 @@ async fn edge_forward(mut request: Request, next: Next) -> Response {
     }
 }
 
+/// Whether the request log is on (`MOQUI_REQUEST_LOG=true`, the runtime's .env or the process environment).
+fn request_log_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        moqui_lib::env::get_property("MOQUI_REQUEST_LOG")
+            .or_else(|| std::env::var("MOQUI_REQUEST_LOG").ok())
+            .is_some_and(|value| matches!(value.trim(), "true" | "1" | "Y"))
+    })
+}
+
 /// One SERVER root span for every route but the OTLP receiver and probes, including refusals before the screen worker.
 async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, next: Next) -> Response {
     // Instrumenting collector traffic would produce more telemetry for the collector to send back, and probes and
@@ -1695,6 +1705,17 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
         if let Some(visit) = &identity.visit_id {
             span.set_attribute("moqui.visit.id", Value::string(visit));
         }
+    }
+    // The request log (MOQUI_REQUEST_LOG=true): one line per request with its user and status, so a client's failing
+    // calls (a send that stays queued) can be traced. The path is redacted as the span's is; no query, no header.
+    if request_log_on() {
+        let user = identity.as_ref().and_then(|identity| identity.user_id.as_deref()).unwrap_or("-");
+        tracing::info!(
+            target: "moqui_host::request_log",
+            "{method} {path} {status} {ms} ms user={user} client={client_ip} route={route}",
+            status = response.status().as_u16(),
+            ms = started.elapsed().as_millis(),
+        );
     }
     // A server error keeps the request's own error, which names its error group.
     if response.status().is_server_error() && !has_error {
