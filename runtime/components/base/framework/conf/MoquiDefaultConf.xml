@@ -932,7 +932,9 @@
         Empty, a script on a request worker is limited to the webapp's request-timeout (300 seconds by default), and
         one on a service, job or scheduler thread is not limited, as in Java. script-module-cache: a module
         ec.resource.script loads whose top level only declares (functions, constants, other modules) gives the same value
-        for the rest of the outermost script run, made once; false makes it again at each load. drive-root: the location
+        for the rest of the outermost script run, made once; false makes it again at each load. script-recheck: true
+        has a production server check its script files' modified times as a development one does, so a deploy of script
+        files only needs no restart; false (the default) reads each file once. drive-root: the location
         under which a new personal drive (personal/userId) and a new shared folder drive (shared/driveId) are made
         (FileServices ensure#PersonalDrive, create#Drive); a setting, not a user's preference, so a user does not choose
         where their drive is. sftp-max-read: the largest file the SFTP client (SftpClient getText and getBinary, the
@@ -943,7 +945,8 @@
         other is refused at once; 0 asks each time. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536"
-            image-max-concurrent="2" script-timeout="" script-module-cache="true" drive-root="dbresource://drive"
+            image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false"
+            drive-root="dbresource://drive"
             collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
@@ -1729,8 +1732,10 @@
         max-files rolled files of each kind are kept. dir: the log files, moqui.log (all events) and moqui-error.log (warn and error), in a path or runtime:// location;
         empty writes no files. level: the server log on stderr, trace, debug, info, warn or error; color: its header
         color, auto (a terminal, and not NO_COLOR), always or never, files staying plain. The level and color are read
-        before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. -->
-    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30"/>
+        before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
+        logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
+        address, route; no query and no headers), for tracing a client's failing calls. -->
+    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's

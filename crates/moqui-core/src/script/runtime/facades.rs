@@ -79,16 +79,12 @@ pub fn forget_scripts(files: &[std::path::PathBuf]) -> Vec<String> {
     dropped
 }
 
-/// Whether a production server checks its script files' modified times too (`MOQUI_SCRIPT_RECHECK=true`), as a
-/// development one does every [`SCRIPT_CHECK`]: a changed script file then takes effect with no restart (a deploy of
-/// script files only). Off by default: production reads each file once.
+/// Whether a production server checks its script files' modified times too (the `resource-facade` `script-recheck`,
+/// read once), as a development one does every [`SCRIPT_CHECK`]: a changed script file then takes effect with no
+/// restart (a deploy of script files only). Off by default: production reads each file once.
 fn production_recheck() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        moqui_lib::env::get_property("MOQUI_SCRIPT_RECHECK")
-            .or_else(|| std::env::var("MOQUI_SCRIPT_RECHECK").ok())
-            .is_some_and(|value| matches!(value.trim(), "true" | "1" | "Y"))
-    })
+    *ON.get_or_init(|| crate::context::conf_env::setting("resource-facade@script-recheck") == "true")
 }
 
 /// [`read_script`], and whether the file's top level only declares, so its value may be kept for the run.
