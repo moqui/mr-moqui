@@ -32,6 +32,7 @@
 pub mod handoff;
 pub mod preview;
 pub mod steps;
+pub mod ticket;
 
 #[cfg(test)]
 mod tests;
@@ -153,6 +154,8 @@ pub const TRANSITIONS: &[(ApprovalStatus, ApprovalStatus)] = &[
     (ApprovalStatus::Executing, ApprovalStatus::UnknownOutcome),
     (ApprovalStatus::HandedOff, ApprovalStatus::Executed),
     (ApprovalStatus::HandedOff, ApprovalStatus::Expired),
+    // "Let Assist save it" (plans/LLM-A2A-Assist2.md AS17)
+    (ApprovalStatus::HandedOff, ApprovalStatus::Approved),
     (ApprovalStatus::Executed, ApprovalStatus::Reverted),
 ];
 
@@ -752,7 +755,10 @@ pub enum Resumed {
 /// Returns an error when the hand-off cannot be read.
 pub fn resumed(view: &ApprovalView) -> Result<Resumed, Error> {
     if let Some((_, facade)) = factory_and_facade() {
-        if let Some(found) = handoff::of_approval(&facade, &view.approval_id)? {
+        // a watch the user returned to Assist leaves it to the approval's own status (Approved, then run once)
+        if let Some(found) = handoff::of_approval(&facade, &view.approval_id)?
+            .filter(|found| found.status != handoff::HandoffStatus::Returned)
+        {
             return Ok(found.resumed(view));
         }
     }
@@ -1098,6 +1104,45 @@ impl Decider {
         Ok(Self { user_id, channel })
     }
 
+    /// [`Decider::from_request`], or for a request signed in by a `login_key` (the terminal pane over `moqui tui
+    /// --server`) that carries a decider ticket given to the same user and key after they confirmed who they are
+    /// ([`ticket`], plans/LLM-A2A-Assist2.md AS18): the terminal's. A key without a ticket, a ticket of another user or
+    /// key, an expired one, Basic or `api_key`, and any context an agent's run works in stay refused.
+    ///
+    /// # Errors
+    ///
+    /// Why the request may not decide.
+    pub fn from_request_or_ticket(channel: Option<Channel>, decider_ticket: Option<&str>) -> Result<Self, String> {
+        let refused = match Self::from_request(channel) {
+            Ok(decider) => return Ok(decider),
+            Err(refused) => refused,
+        };
+        let Some(decider_ticket) = decider_ticket.map(str::trim).filter(|text| !text.is_empty()) else {
+            return Err(refused);
+        };
+        if ExecutionContext::with_current(|ec| ec.agent_origin().is_some()).unwrap_or(true) {
+            return Err(refused);
+        }
+        let Some(key_hash) = key_login_hash() else {
+            return Err(refused);
+        };
+        let user_id = moqui_core::user::current_user_id()
+            .ok()
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| refused.clone())?;
+        if ticket::holds(decider_ticket, &user_id, &key_hash) {
+            Ok(Self {
+                user_id,
+                channel: Channel::Tui,
+            })
+        } else {
+            Err(format!(
+                "{refused}; the terminal's confirmation is not valid for this sign-in, or it expired"
+            ))
+        }
+    }
+
     /// A scripted user's decision: the evaluation harness and the tests, never a request.
     pub(crate) fn scripted(user_id: &str, channel: Channel) -> Self {
         Self {
@@ -1113,6 +1158,16 @@ impl Decider {
     pub fn channel(&self) -> Channel {
         self.channel
     }
+}
+
+/// The hash of the `login_key` the request in progress signed in by, when it has one: the terminal pane over `moqui tui
+/// --server`, the desktop and mobile clients ([`ticket`]).
+#[must_use]
+pub fn key_login_hash() -> Option<String> {
+    moqui_core::web::current_request()
+        .and_then(|request| request.header("login_key").map(str::to_string))
+        .filter(|key| !key.is_empty())
+        .and_then(|key| moqui_core::user::hash_login_key(&key).ok())
 }
 
 /// A decision of the user.

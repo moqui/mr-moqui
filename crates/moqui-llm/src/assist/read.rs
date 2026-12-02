@@ -736,6 +736,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 "createdDate": millis(message, "createdDate"),
                 "compacted": text_of(message, "compacted").as_deref() == Some("Y"),
                 "feedback": metadata.get("feedback").cloned().unwrap_or(Json::Null),
+                "chips": metadata.get("chips").filter(|chips| chips.is_object()).cloned().unwrap_or(Json::Null),
                 "parts": parts,
             })
         })

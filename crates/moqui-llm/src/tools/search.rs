@@ -141,7 +141,15 @@ impl AgentTool for Search {
                         .flatten()
                         .filter_map(|row| {
                             let url = row.get("url").and_then(Json::as_str)?;
+                            let field = |key: &str| {
+                                row.get(key)
+                                    .and_then(Json::as_str)
+                                    .map(str::trim)
+                                    .filter(|value| super::format::record_part(value))
+                                    .map(str::to_string)
+                            };
                             Some(Hit {
+                                record: field("recordEntity").zip(field("recordId")),
                                 title: row.get("title").and_then(Json::as_str).unwrap_or(url).to_string(),
                                 note: row
                                     .get("subtitle")
@@ -181,6 +189,9 @@ pub struct Hit {
     pub title: String,
     pub note: String,
     pub path: String,
+    /// The record a palette row names (`recordEntity`, `recordId`): the hit is written as a record reference, so the
+    /// answer may show it as a chip ([`super::format::record_chips`]).
+    pub record: Option<(String, String)>,
 }
 
 fn add_hits(lines: &mut Vec<String>, label: &str, hits: &[Hit]) {
@@ -190,11 +201,12 @@ fn add_hits(lines: &mut Vec<String>, label: &str, hits: &[Hit]) {
         } else {
             format!(" ({})", super::format::cut(&hit.note, 60))
         };
-        lines.push(format!(
-            "{label}: {}{note} → {}",
-            super::format::cut(&hit.title, 80),
-            hit.path
-        ));
+        let title = super::format::cut(&hit.title, 80);
+        let title = match &hit.record {
+            Some((entity, id)) => super::format::record_reference(entity, id, &title),
+            None => title,
+        };
+        lines.push(format!("{label}: {title}{note} → {}", hit.path));
     }
 }
 
@@ -305,6 +317,7 @@ fn ranked(entries: &[ShellEntry], text: &str, index: &SkillIndex, keep: impl Fn(
                 title: entry.title.clone(),
                 note: entry.trail.clone(),
                 path: entry.path.clone(),
+                record: None,
             },
         ));
     }

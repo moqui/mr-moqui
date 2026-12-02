@@ -868,7 +868,14 @@ fn merge_llm_facade(base: &MNode, over: &MNode) {
         None,
     );
     base_node.merge_children_by_keys(&over_node, "ai-task", keys(&[LLM, "ai-task"]), None);
-    for name in ["limits", "content-log", "screen-sessions", "mcp", "gateway"] {
+    for name in [
+        "limits",
+        "content-log",
+        "retention",
+        "screen-sessions",
+        "mcp",
+        "gateway",
+    ] {
         base_node.merge_single_child(&over_node, name);
     }
     if let Some(over_a2a) = over_node.first_named("a2a") {

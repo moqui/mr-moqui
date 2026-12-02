@@ -352,6 +352,8 @@ pub static CATALOG: &[Unit] = &[
             .attrs(&[("server-enabled", ROUTES)])
             .secrets(&[("request-state-key", Secret::Kept)]),
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
+        // read by clean#AgentData each time it runs
+        single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))

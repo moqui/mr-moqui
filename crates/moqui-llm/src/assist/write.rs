@@ -29,6 +29,7 @@ use crate::run::{self, in_tx, quietly, AgentDef, StartRequest, Started};
 use crate::skills;
 use crate::tools::PauseKind;
 use crate::{int_of, text_of};
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityValue;
 
 /// A conversation's title is the first line of its first message, cut here.
@@ -48,6 +49,50 @@ fn decide_error(error: DecideError, what: &str, id: &str) -> DrawerError {
             message: text,
             retry_after: None,
         },
+    }
+}
+
+/// The deciding user of a drawer call: the browser session with its token, the terminal, or a client signed in by its
+/// key with a decider ticket (`deciderTicket`, AS18). A key login without a valid one is refused with `decider_ticket`,
+/// so the terminal pane asks the user to confirm who they are.
+fn drawer_decider(params: &Params) -> Result<Decider, DrawerError> {
+    Decider::from_request_or_ticket(Some(Channel::Drawer), params.text("deciderTicket").as_deref()).map_err(|text| {
+        if approval::key_login_hash().is_some() {
+            DrawerError::new(
+                403,
+                "decider_ticket",
+                format!("{text}; confirm your password in the terminal to decide here"),
+            )
+        } else {
+            DrawerError::refused(text)
+        }
+    })
+}
+
+/// `POST deciderTicket`: a client signed in by its key (the terminal pane over `moqui tui --server`) confirms who the
+/// user is, with the password and then the code of their second factor as a recent sign-in does (a wrong one counts as
+/// a failed login), for a ticket its decisions carry for ten minutes (AS18, [`approval::ticket`]). A browser session
+/// decides as it is and gets 400. `{"ticket", "expiresIn"}`, or `{"codeNeeded": true, "codeText"}` while the code is
+/// still to come.
+pub(super) fn decider_ticket(caller: &Caller, params: &Params) -> Answer {
+    let Some(key_hash) = approval::key_login_hash() else {
+        return Err(DrawerError::invalid(
+            "only a client signed in by its key confirms here; a browser session decides as it is",
+        ));
+    };
+    if ExecutionContext::with_current(|ec| ec.agent_origin().is_some()).unwrap_or(true) {
+        return Err(DrawerError::refused("an agent may not confirm for its user"));
+    }
+    let password = params.required("password")?;
+    let code = params.text("code").unwrap_or_default();
+    match moqui_core::user::reauthenticate(&password, code.trim()) {
+        Ok(moqui_core::user::CodeLogin::LoggedIn) => {
+            let ticket = approval::ticket::issue(&caller.user_id, &key_hash)
+                .map_err(|error| DrawerError::new(500, "failed", error))?;
+            Ok(json!({"ticket": ticket, "expiresIn": approval::ticket::LIFE.as_secs()}))
+        }
+        Ok(moqui_core::user::CodeLogin::CodeNeeded { text, .. }) => Ok(json!({"codeNeeded": true, "codeText": text})),
+        Err(error) => Err(DrawerError::refused(error.message().to_string())),
     }
 }
 
@@ -628,6 +673,7 @@ fn handoff_status(status_id: Option<&str>) -> &'static str {
         Some("AghSaved") => "saved",
         Some("AghFailed") => "failed",
         Some("AghAbandoned") => "abandoned",
+        Some("AghReturned") => "returned",
         _ => "unknown",
     }
 }
@@ -652,11 +698,36 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
     };
     read(caller)?;
     if let Some(reason) = params.text("abandoned") {
-        let decider = Decider::from_request(Some(Channel::Drawer)).map_err(DrawerError::refused)?;
+        let decider = drawer_decider(params)?;
         approval::handoff::abandon_handoff(&caller.factory, &handoff_id, &decider, &reason)
             .map_err(|error| decide_error(error, "hand-off", &handoff_id))?;
     }
     let row = read(caller)?;
+    Ok(json!({
+        "handoffId": handoff_id,
+        "approvalId": text_of(&row, "approvalId"),
+        "runId": text_of(&row, "runId"),
+        "status": handoff_status(text_of(&row, "statusId").as_deref()),
+    }))
+}
+
+/// `POST returnHandoff`: "Let Assist save it" on a hand-off of the user's own that still waits for a save: the approval
+/// is Approved again and the run saves what the agent proposed (plans/LLM-A2A-Assist2.md AS17). Only from the browser
+/// session by its cookie with the session token, as a decision.
+pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
+    let handoff_id = params.required("handoffId")?;
+    let decider = drawer_decider(params)?;
+    approval::handoff::return_handoff(&caller.factory, &handoff_id, &decider)
+        .map_err(|error| decide_error(error, "hand-off", &handoff_id))?;
+    let row = quietly(|| {
+        caller
+            .facade
+            .find("moqui.agent.AgentHandoff")?
+            .eq("handoffId", Value::string(&handoff_id))
+            .disable_authz()
+            .one()
+    })?
+    .ok_or_else(|| DrawerError::not_found("hand-off", &handoff_id))?;
     Ok(json!({
         "handoffId": handoff_id,
         "approvalId": text_of(&row, "approvalId"),
@@ -670,7 +741,7 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
 /// Only from the browser session by its cookie with the session token: a header login is refused (403).
 pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
     let approval_id = params.required("approvalId")?;
-    let decider = Decider::from_request(Some(Channel::Drawer)).map_err(DrawerError::refused)?;
+    let decider = drawer_decider(params)?;
     let decision = match params.required("decision")?.as_str() {
         "approve" => Decision::Approve {
             arguments: params.json("arguments").filter(Json::is_object),

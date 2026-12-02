@@ -1115,6 +1115,9 @@
                 user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300"
                 user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
         <content-log enabled="false" redact="true" retention-days="14"/>
+        <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
+            conversation this many days after it ended; 0 keeps them -->
+        <retention run-days="90" conversation-days="365"/>
         <screen-sessions max="64" max-per-user="4" idle-minutes="30"/>
         <!-- the entities the data tool reads directly with authorization off (the agent's other reads go through screen
             lists): a package and an entity regular expression; readable="false" turns one off. Every user of an agent

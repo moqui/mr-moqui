@@ -91,9 +91,11 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   away or stops reading is gone, the upstream request is dropped (and with it the endpoint slot it held), and the call
   is logged as canceled. A stream the model server cuts, or that fails or times out, ends with an error frame
   (`data: {"error": ...}`), not `[DONE]`.
-- **Whole calls** a caller leaves are canceled too: the gateway stops waiting and logs the call as canceled. The
-  blocking upstream request itself ends when the model server answers or the call's `timeout` passes, and holds its
-  endpoint slot until then.
+- **Whole calls** a caller leaves are canceled too: the gateway stops waiting, logs the call as canceled and drops the
+  upstream request. Every upstream request (a stream, a whole call, an embedding) is sent abortably
+  (`RestClient::open_abortable`): within moments of a cancel its connection is closed, before the response headers or
+  in the body, so the model server stops working on it, and the endpoint slot it held is given back then. A one-slot
+  local server (llama.cpp) takes the next call at once instead of after the abandoned one's answer or `timeout`.
 - **Errors** are in the OpenAI shape `{"error": {"message", "type", "param", "code"}}`, with generic messages: the model
   server's detail (which may name its internal URL) is logged and kept in `LlmCall.errorText`. A model server's refusal
   of a request is its status (400, 409, 413, 422), its rate limit 429 with its `Retry-After`, a refusal of the central
@@ -174,4 +176,3 @@ run with openai 3.36.1.
 - Chat Completions to a model on a Responses or Anthropic Messages endpoint (and Responses to a Chat Completions one):
   the gateway passes each API through to its own protocol only, so such an alias is 400 `unsupported_model`.
 - The legacy `/completions`, files, batches, images, audio and the stored-response APIs.
-- Interrupting a whole call's blocking upstream request when its caller leaves (see Whole calls).

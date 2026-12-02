@@ -1880,25 +1880,41 @@ impl Turn {
             );
             metadata.insert("promptChars".to_string(), json!(sent_chars));
         }
-        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         // links no tool returned are made plain in every assistant text before it is stored, a step's that also calls
         // a tool included, so a conversation read again (a reload, another tab) shows none live (plan 7.7, SEC-AI-92)
         let mut invented = Vec::new();
-        if tools::format::may_link(&reply.text) {
+        let links = tools::format::may_link(&reply.text);
+        let records = reply.text.contains("[[record:");
+        if links || records {
             let seen = quietly(|| seen_references(&facade, &self.run.conversation_id)).unwrap_or_else(|error| {
                 tracing::error!("the references of agent run {run_id} could not be read: {error}");
                 tools::format::Seen::default()
             });
-            let checked = tools::format::check_answer(&reply.text, &seen);
-            if !checked.invented.is_empty() {
-                reply.text = tools::format::stored_text(&checked);
-                self.sink.emit(
-                    "answer.references",
-                    json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
-                );
-                invented = checked.invented;
+            if links {
+                let checked = tools::format::check_answer(&reply.text, &seen);
+                if !checked.invented.is_empty() {
+                    reply.text = tools::format::stored_text(&checked);
+                    self.sink.emit(
+                        "answer.references",
+                        json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
+                    );
+                    invented = checked.invented;
+                }
+            }
+            // the record chips of the records a tool showed with their path; any other reference stays its label
+            // (plans/LLM-A2A-Assist2.md AS16)
+            let chips = if records {
+                tools::format::record_chips(&reply.text, &seen)
+            } else {
+                serde_json::Map::new()
+            };
+            if !chips.is_empty() {
+                self.sink
+                    .emit("answer.chips", json!({"messageId": message_id, "chips": chips}));
+                metadata.insert("chips".to_string(), Json::Object(chips));
             }
         }
+        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         let calls = quietly(|| self.store_reply(target, &reply, &mut message, metadata.as_ref()))?;
         self.budget.steps += 1;
         self.budget.tokens += reply.usage.input + reply.usage.output;

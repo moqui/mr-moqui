@@ -405,6 +405,14 @@ impl Session {
             self.overlays.push(Overlay::Prompt(prompt));
             return;
         }
+        // a password is sent as it was typed
+        if prompt.then == PromptThen::AssistConfirm {
+            let password = prompt.text;
+            let params = BTreeMap::from([("password".to_string(), password.clone())]);
+            self.assist_call("deciderTicket", "deciderTicket", "post", params);
+            self.assist.confirming = Some(crate::assist::Secret(password));
+            return;
+        }
         let text = prompt.text.trim().to_string();
         match prompt.then {
             PromptThen::AssistText => self.assist_send(&text),
@@ -425,7 +433,12 @@ impl Session {
                 ]);
                 self.assist_call("answer", "answer", "post", params);
             }
-            PromptThen::SaveFind(_) => {}
+            PromptThen::AssistCode(password) => {
+                let params = BTreeMap::from([("password".to_string(), password.0.clone()), ("code".to_string(), text)]);
+                self.assist_call("deciderTicket", "deciderTicket", "post", params);
+                self.assist.confirming = Some(password);
+            }
+            PromptThen::AssistConfirm | PromptThen::SaveFind(_) => {}
         }
     }
 
@@ -538,7 +551,15 @@ impl Session {
 
     // ---- the calls ----
 
-    fn assist_call(&mut self, lane: &str, call: &str, method: &str, parameters: BTreeMap<String, String>) {
+    fn assist_call(&mut self, lane: &str, call: &str, method: &str, mut parameters: BTreeMap<String, String>) {
+        // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
+        // want of one (over `moqui tui --server`, plans/LLM-A2A-Assist2.md AS18)
+        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+            if let Some(ticket) = &self.assist.decider_ticket {
+                parameters.insert("deciderTicket".to_string(), ticket.clone());
+            }
+            self.assist.decider_pending = Some((lane.to_string(), call.to_string(), parameters.clone()));
+        }
         self.lanes.push(
             Purpose::Assist(lane.to_string()),
             LinkCall::Json {
@@ -547,6 +568,40 @@ impl Session {
                 parameters,
             },
         );
+    }
+
+    /// `deciderTicket` answered: the code's prompt when the account needs one, else the ticket kept and the refused
+    /// decision sent again.
+    fn decider_confirmed(&mut self, value: &Value) {
+        let password = self.assist.confirming.take();
+        if value.get("codeNeeded").and_then(Value::as_bool) == Some(true) {
+            let title = value
+                .get("codeText")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("The code of your second factor")
+                .to_string();
+            self.overlays.push(Overlay::Prompt(Prompt {
+                title,
+                text: String::new(),
+                then: PromptThen::AssistCode(password.unwrap_or_default()),
+            }));
+            return;
+        }
+        let Some(ticket) = value
+            .get("ticket")
+            .and_then(Value::as_str)
+            .filter(|ticket| !ticket.is_empty())
+        else {
+            self.assist.decider_pending = None;
+            self.set_message("The server gave no confirmation".to_string(), true);
+            return;
+        };
+        self.assist.decider_ticket = Some(ticket.to_string());
+        if let Some((lane, call, mut parameters)) = self.assist.decider_pending.take() {
+            parameters.remove("deciderTicket");
+            self.assist_call(&lane, &call, "post", parameters);
+        }
     }
 
     /// The client's id and page version, which every turn, follow, context and decision carries.
@@ -646,6 +701,7 @@ impl Session {
     }
 
     pub(super) fn assist_reply(&mut self, lane: &str, result: Result<Value, LinkError>) {
+        let result_code = result.as_ref().err().and_then(crate::assist::error_code);
         let value = match result
             .map_err(|err| error_text(&err))
             .and_then(|value| match answered_error(&value) {
@@ -654,6 +710,23 @@ impl Session {
             }) {
             Ok(value) => value,
             Err(error) => {
+                let call = lane.split(':').next().unwrap_or(lane);
+                if matches!(call, "decide" | "submitted" | "returnHandoff")
+                    && result_code.as_deref() == Some("decider_ticket")
+                {
+                    // the key this terminal signs in by is a program's: the user confirms who they are once
+                    self.assist.decider_ticket = None;
+                    self.overlays.push(Overlay::Prompt(Prompt {
+                        title: "Confirm your password to decide here".to_string(),
+                        text: String::new(),
+                        then: PromptThen::AssistConfirm,
+                    }));
+                    return;
+                }
+                if call == "deciderTicket" {
+                    self.assist.confirming = None;
+                    self.assist.decider_pending = None;
+                }
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
                 }
@@ -678,6 +751,13 @@ impl Session {
         };
         let client = self.assist.client_id();
         let call = lane.split(':').next().unwrap_or(lane);
+        if call == "deciderTicket" {
+            self.decider_confirmed(&value);
+            return;
+        }
+        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+            self.assist.decider_pending = None;
+        }
         match call {
             "bootstrap" => {
                 let boot = Bootstrap::of(&value);

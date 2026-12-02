@@ -57,14 +57,18 @@ pub enum HandoffStatus {
     /// The user's save was refused (a validation error); the watch goes on.
     Failed,
     Abandoned,
+    /// The user let Assist save it ("Let Assist save it"): the approval is Approved again and the run saves what the
+    /// agent proposed (plans/LLM-A2A-Assist2.md AS17).
+    Returned,
 }
 
 impl HandoffStatus {
-    pub const ALL: [HandoffStatus; 4] = [
+    pub const ALL: [HandoffStatus; 5] = [
         HandoffStatus::Watching,
         HandoffStatus::Saved,
         HandoffStatus::Failed,
         HandoffStatus::Abandoned,
+        HandoffStatus::Returned,
     ];
 
     pub fn status_id(self) -> &'static str {
@@ -73,6 +77,7 @@ impl HandoffStatus {
             HandoffStatus::Saved => "AghSaved",
             HandoffStatus::Failed => "AghFailed",
             HandoffStatus::Abandoned => "AghAbandoned",
+            HandoffStatus::Returned => "AghReturned",
         }
     }
 
@@ -82,6 +87,7 @@ impl HandoffStatus {
             HandoffStatus::Saved => "saved",
             HandoffStatus::Failed => "failed",
             HandoffStatus::Abandoned => "abandoned",
+            HandoffStatus::Returned => "returned",
         }
     }
 
@@ -103,6 +109,8 @@ pub const TRANSITIONS: &[(HandoffStatus, HandoffStatus)] = &[
     (HandoffStatus::Failed, HandoffStatus::Watching),
     (HandoffStatus::Failed, HandoffStatus::Saved),
     (HandoffStatus::Failed, HandoffStatus::Abandoned),
+    (HandoffStatus::Watching, HandoffStatus::Returned),
+    (HandoffStatus::Failed, HandoffStatus::Returned),
 ];
 
 /// A watch as stored.
@@ -134,9 +142,15 @@ impl HandoffView {
         }
     }
 
-    /// What the paused call of `approval` resumes with.
+    /// What the paused call of `approval` resumes with. A Returned watch is not asked ([`super::resumed`] reads its
+    /// approval's own status); asked, it is the approval run once.
     pub(super) fn resumed(&self, approval: &ApprovalView) -> Resumed {
         match self.status {
+            HandoffStatus::Returned if approval.status == ApprovalStatus::Approved => Resumed::Approved,
+            HandoffStatus::Returned => Resumed::HandedOff(format!(
+                "The user let you save this write; it is {} now, so it was not run again.",
+                approval.status.as_str()
+            )),
             HandoffStatus::Watching | HandoffStatus::Failed => Resumed::Waiting(Pause {
                 kind: PauseKind::Handoff,
                 reference: self.handoff_id.clone(),
@@ -630,7 +644,8 @@ fn same_record(approval: &ApprovalView, target: &super::HandoffTarget, outcome: 
         .all(|(name, value)| posted(name).as_deref() == Some(value.as_str()))
 }
 
-/// End a watch (saved or abandoned): the approval Executed or Expired, `handoff.done`, and the run resumes with it.
+/// End a watch (saved, abandoned or returned): the approval Executed, Expired or Approved again, `handoff.done`, and
+/// the run resumes with it.
 fn finish(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -639,10 +654,10 @@ fn finish(
     to: HandoffStatus,
     recorded: &Json,
 ) -> Result<bool, Error> {
-    let approval_to = if to == HandoffStatus::Saved {
-        ApprovalStatus::Executed
-    } else {
-        ApprovalStatus::Expired
+    let approval_to = match to {
+        HandoffStatus::Saved => ApprovalStatus::Executed,
+        HandoffStatus::Returned => ApprovalStatus::Approved,
+        _ => ApprovalStatus::Expired,
     };
     let mut sink = EventSink::new(factory, facade, &watch.run_id, &watch.user_id);
     let ended = quietly(|| {
@@ -790,6 +805,69 @@ fn abandon_in(
         &approval,
         HandoffStatus::Abandoned,
         &json!({"saved": false, "abandoned": reason}),
+    )? {
+        Ok(())
+    } else {
+        Err(DecideError::Refused("this hand-off ended already".to_string()))
+    }
+}
+
+/// "Let Assist save it": the user's open watch goes back to its approval (Returned, the approval Approved again), and
+/// the run resumes and saves what the agent proposed, under the hash it was approved with and the conflict check of any
+/// approval (plans/LLM-A2A-Assist2.md AS17). Only the watch's user may; anyone else gets [`DecideError::NotFound`].
+///
+/// # Errors
+///
+/// [`DecideError::NotFound`] for another user's watch or none, [`DecideError::Refused`] when it ended or expired.
+pub fn return_handoff(
+    factory: &Arc<ExecutionContextFactory>,
+    handoff_id: &str,
+    decider: &Decider,
+) -> Result<(), DecideError> {
+    let facade = run::facade_of(factory)?;
+    super::suspended(&facade, || return_in(factory, &facade, handoff_id, decider))
+}
+
+fn return_in(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    handoff_id: &str,
+    decider: &Decider,
+) -> Result<(), DecideError> {
+    let watch = quietly(|| -> Result<Option<HandoffView>, Error> {
+        Ok(facade
+            .find(HANDOFF)?
+            .eq("handoffId", Value::string(handoff_id))
+            .disable_authz()
+            .one()?
+            .map(|row| HandoffView::of(&row)))
+    })?
+    .filter(|watch| watch.user_id == decider.user_id())
+    .ok_or(DecideError::NotFound)?;
+    if !watch.status.is_open() {
+        return Err(DecideError::Refused(format!(
+            "this hand-off ended already: it is {}",
+            watch.status.as_str()
+        )));
+    }
+    if watch.expires.is_some_and(|expires| expires <= run::now_millis()) {
+        return Err(DecideError::Refused("this hand-off expired".to_string()));
+    }
+    let approval =
+        quietly(|| load_for_owner(facade, &watch.approval_id, decider.user_id()))?.ok_or(DecideError::NotFound)?;
+    if approval.status != ApprovalStatus::HandedOff {
+        return Err(DecideError::Refused(format!(
+            "this approval is {}, not handed off",
+            approval.status.as_str()
+        )));
+    }
+    if finish(
+        factory,
+        facade,
+        &watch,
+        &approval,
+        HandoffStatus::Returned,
+        &json!({"saved": false, "returned": decider.channel().as_str()}),
     )? {
         Ok(())
     } else {

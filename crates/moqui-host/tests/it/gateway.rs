@@ -1258,8 +1258,10 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
     let input: u64 = field(canceled, "inputTokens").parse().unwrap();
     assert!(input > 10_000 && field(canceled, "usageEstimated") == "Y", "{input}");
 
-    // a whole call the caller leaves is canceled too: the gateway stops waiting and logs it (the blocking upstream
-    // request itself ends when the model server answers or the call's timeout passes)
+    // a whole call the caller leaves is canceled too: the gateway stops waiting, logs it, and drops the upstream request,
+    // closing its connection, so a model server with one slot (a local llama.cpp) stops working on it and the endpoint's
+    // slot is free at once: on the one-slot `tight` endpoint the next call is answered long before the upstream would
+    // have answered the first (20 s)
     let canceled_rows = |factory: &Arc<ExecutionContextFactory>| {
         calls(factory, "GW_ANN")
             .iter()
@@ -1267,7 +1269,7 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
             .count()
     };
     let before = canceled_rows(&factory);
-    let body = json!({"model": "fast", "messages": [{"role": "user", "content": "slow-whole"}]}).to_string();
+    let body = json!({"model": "tight", "messages": [{"role": "user", "content": "slow-whole"}]}).to_string();
     let mut connection = TcpStream::connect(address).unwrap();
     connection
         .write_all(
@@ -1280,7 +1282,20 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     drop(connection);
+    let left = Instant::now();
     wait_until("the whole call to be canceled", || canceled_rows(&factory) > before);
+    wait_until("the upstream to see the whole call dropped", || {
+        upstream.dropped("slow-whole")
+    });
+    let (status, _, body) = send(
+        address,
+        &bearer(&ann),
+        "POST",
+        "/chat/completions",
+        &json!({"model": "tight", "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(left.elapsed() < Duration::from_secs(10), "{:?}", left.elapsed());
 
     // a caller that stops reading frees the endpoint's one slot within its idle limit (2 s): the next call gets it
     let mut stalled = open_stream(
