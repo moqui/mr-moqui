@@ -230,9 +230,17 @@ impl MeshCore {
         }
     }
 
-    /// Gives a replacement radio the key an export gave.
+    /// Gives a replacement radio the key an export gave. The firmware takes it at once (`MyMesh.cpp`, its contacts'
+    /// shared secrets made again); the radio's self info is then read again, so [`MeshNetwork::identity`] gives the key
+    /// it has now. A self info that does not come is left to the next connect, and the import still stands.
     pub fn import_private_key(&self, key: SecretKey) -> Result<(), MeshError> {
-        self.request(Command::ImportPrivateKey(key)).map(|_| ())
+        self.request(Command::ImportPrivateKey(key))?;
+        if let Ok(Reply::Frame(Event::SelfInfo(info))) = self.request(Command::AppStart {
+            app_name: "moqui".to_string(),
+        }) {
+            self.connection.update_status(|s| s.self_info = Some(*info));
+        }
+        Ok(())
     }
 
     /// Sets a channel slot's name and secret.

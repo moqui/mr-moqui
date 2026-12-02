@@ -277,6 +277,8 @@ pub struct Radio {
     slots: Mutex<HashMap<String, u8>>,
     stop: AtomicBool,
     pump: Mutex<Option<JoinHandle<()>>>,
+    /// Its queue as the last refresh found it, for the gauges (CM8, [`super::health`]).
+    pub(crate) queue_seen: super::health::QueueSeen,
 }
 
 impl Radio {
@@ -318,6 +320,7 @@ impl Radio {
             slots: Mutex::new(HashMap::new()),
             stop: AtomicBool::new(false),
             pump: Mutex::new(None),
+            queue_seen: super::health::QueueSeen::default(),
         });
         let weak = Arc::downgrade(&radio);
         let handle = std::thread::Builder::new()
@@ -343,6 +346,18 @@ impl Radio {
 
     pub fn is_connected(&self) -> bool {
         self.core.is_connected()
+    }
+
+    /// Whether it was closed (its session ended).
+    pub fn is_closed(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// The direct sends waiting for their acknowledgement now (at most [`IN_FLIGHT`]).
+    pub fn unacknowledged(&self) -> usize {
+        let mut book = lock(&self.book);
+        book.prune(Instant::now());
+        book.pending.len()
     }
 
     /// The slot of a channel mapping's external room id, once set on the radio.
@@ -632,6 +647,10 @@ pub struct Session {
     connected: bool,
     /// The direct messages worked so far.
     pub directs: u64,
+    /// The custody work's state (CM8, [`super::custody`]).
+    pub(crate) care: super::custody::Care,
+    /// Since when the link has been up, this time (CM8): two minutes up clears the row's `downSinceDate`.
+    pub(crate) up_since: Option<Instant>,
 }
 
 /// What a channel slot is set to: its name and secret.
@@ -663,6 +682,7 @@ impl Session {
         meter.set_budget(row.budget);
         let radio = Radio::open(&row, Arc::clone(&meter), options)?;
         inner.add_radio(&radio);
+        super::health::register(&radio);
         Ok(Session {
             radio,
             row,
@@ -675,6 +695,8 @@ impl Session {
             channels: None,
             connected: false,
             directs: 0,
+            care: super::custody::Care::default(),
+            up_since: None,
         })
     }
 
@@ -703,6 +725,8 @@ impl Session {
         if self.tested.is_none_or(|at| at.elapsed() >= TEST_EVERY) {
             self.tested = Some(Instant::now());
             self.send_test(facade);
+            // what an administrator asked of the radio's key (CM8)
+            super::custody::step(self, facade);
         }
         if self.digests.is_none_or(|at| at.elapsed() >= DIGEST_EVERY) {
             self.digests = Some(Instant::now());
@@ -716,7 +740,10 @@ impl Session {
             MeshEvent::Connected { identity } => self.connected(facade, &identity),
             MeshEvent::Disconnected { reason } => {
                 self.connected = false;
+                self.up_since = None;
                 let now = now_millis();
+                // when it first went down, kept through a link that comes back and drops again (CM8)
+                super::health::note_down(facade, &self.row.mesh_radio_id, now);
                 update_radio(
                     facade,
                     &self.row.mesh_radio_id,
@@ -755,6 +782,8 @@ impl Session {
                     "not taken",
                 );
             }
+            // a stored node's advert: a registered address's position for its user's shares (CM8)
+            MeshEvent::Advert { key, not_stored: None } => super::positions::advert(self, facade, &key),
             MeshEvent::Advert {
                 key,
                 not_stored: Some(contact),
@@ -787,7 +816,10 @@ impl Session {
     /// A connect: the radio's row and the bridge's status, the channels and the registered addresses.
     fn connected(&mut self, facade: &EntityFacade, identity: &moqui_mesh::Identity) {
         self.connected = true;
+        self.up_since = Some(Instant::now());
         let now = now_millis();
+        // back after one long outage: not a link that keeps dropping (CM8)
+        super::health::note_up(facade, &self.row.mesh_radio_id, now);
         let mut fields = vec![
             ("statusId".to_string(), Value::string("MrsConnected")),
             ("lastStatusDate".to_string(), stamp(now)),
@@ -970,6 +1002,8 @@ impl Session {
                 }
             }
         }
+        // a kept key under an earlier keyring version sealed again, the advert's position as the setup says (CM8)
+        super::custody::refresh(self, facade);
         if !self.radio.is_connected() {
             self.write_airtime(facade);
             return;
@@ -990,13 +1024,19 @@ impl Session {
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
                     contacts.sort_by_key(|contact| std::cmp::Reverse(contact.last_heard));
+                    // a radio linked to a user: its position is its person's to share, never kept here (CM8)
+                    let linked = super::positions::linked_keys(facade);
                     self.heard.contacts = contacts
                         .iter()
                         .take(HEARD_CONTACTS)
                         .map(|contact| {
+                            // its advertised position, for the Mesh radios map layer (CM8), to 5 decimals (about a metre)
+                            let at = |degrees: f64| (degrees * 1e5).round() / 1e5;
+                            let position = contact.position.filter(|_| !linked.contains(&contact.key.to_hex()));
                             json!({"name": contact.name, "key": contact.key.to_hex(), "fingerprint": fingerprint(&contact.key),
                                 "kind": kind_name(contact.kind), "hops": contact.hops,
-                                "lastHeard": contact.last_heard.map(|secs| i64::from(secs) * 1000)})
+                                "lastHeard": contact.last_heard.map(|secs| i64::from(secs) * 1000),
+                                "lat": position.map(|(lat, _)| at(lat)), "lon": position.map(|(_, lon)| at(lon))})
                         })
                         .collect();
                 }
@@ -1041,9 +1081,12 @@ impl Session {
                 Value::string(if meter.radio_counts() { "Y" } else { "N" }),
             ),
         ];
-        if let Some(depth) = super::policy::queue_depth(facade, &self.row.chat_bridge_id) {
+        let depth = super::policy::queue_depth(facade, &self.row.chat_bridge_id);
+        if let Some(depth) = depth {
             fields.push(("queueDepth".to_string(), Value::I64(depth)));
         }
+        // its health beside it: the sends not acknowledged, the oldest delivery waiting (CM8)
+        fields.extend(super::health::fields(self, facade, depth));
         if let Some(limited) = meter.limited_at() {
             fields.push(("limitedDate".to_string(), stamp(limited)));
         }

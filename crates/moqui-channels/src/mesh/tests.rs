@@ -47,6 +47,8 @@ const WAIT: Duration = Duration::from_secs(3);
 
 /// The outbound policy and the airtime budget (CM4), on this bed.
 mod airtime;
+/// A radio's custody, health and positions (CM8), on this bed.
+mod care;
 
 fn text(value: &str) -> Value {
     Value::string(value)
@@ -1238,7 +1240,18 @@ fn a_message_is_fitted_in_parts_on_character_boundaries_with_stubs_for_files() {
         text_form: None,
         attempt: 1,
     };
-    assert_eq!(body_of(&request), "[location, Gate 3] [photo, 2 KB]");
+    assert_eq!(body_of(&request, false), "[location, Gate 3] [photo, 2 KB]");
+    // a place's coordinates go only when its sender lets their position out on the mesh (CM8)
+    assert_eq!(
+        body_of(&request, true),
+        "[location, Gate 3, 1.00000,2.00000] [photo, 2 KB]"
+    );
+    let unlabelled = DeliveryRequest {
+        location: Some(serde_json::json!({"latitude": 1.0, "longitude": 2.0})),
+        attachments: Vec::new(),
+        ..request
+    };
+    assert_eq!(body_of(&unlabelled, false), "[location]");
 }
 
 #[test]

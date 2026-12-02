@@ -720,6 +720,8 @@ impl Driver {
             // A dispatched output may queue a command (a fetch, the clock), so write and dispatch until both are dry.
             loop {
                 while let Some(bytes) = live.session.poll_transmit() {
+                    // zeroed once written (or not): a key's import frame carries the private key
+                    let bytes = zeroize::Zeroizing::new(bytes);
                     if let Err(e) = live.writer.write_all(&bytes).and_then(|()| live.writer.flush()) {
                         return End::Lost(format!("write failed: {e}"));
                     }

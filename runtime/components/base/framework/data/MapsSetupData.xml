@@ -97,6 +97,14 @@ along with this software (see the LICENSE.md file). If not, see
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="N" allowedOverrides="basemap,layers,extent,units"
             disabled="Y"/>
 
+    <!-- The mesh radios a server's radios hear, with the positions their adverts carry (plans/Chat-Mesh.md §4.11, CM8): a
+        record layer of the meshRadios adapter (data/ChatBridgeSetupData.xml, MeshRadioServices.find#RadioFeatures), offered
+        to and answered for bridge administrators only. In no profile: a map shows it when it asks for it by ID, or when an
+        administrator adds it to a profile. -->
+    <moqui.maps.MapLayer layerId="MESH_RADIOS" layerName="Mesh radios" formatEnumId="MLF_ADAPTER" adapterKey="meshRadios"
+            description="This server's mesh radios and the radios they hear (repeaters, room servers, radios linked to no one), where their adverts say they are"
+            viewPermission="ChatBridgeAdmin"/>
+
     <!-- Where each registered Geo data set (MapsData.xml) is downloaded from, its year and its priority: the lower is a Geo's
         active point where sources overlap, so in the US the Census point wins and GeoNames adds names and the codes Census
         lacks; an operator's file, chosen deliberately, comes first. -->

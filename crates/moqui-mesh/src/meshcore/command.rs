@@ -361,7 +361,7 @@ fn decode_body(code: u8, body: &[u8]) -> Option<Command> {
         cmd::RESET_PATH => Command::ResetPath(key_at(0)?),
         cmd::REMOVE_CONTACT => Command::RemoveContact(key_at(0)?),
         cmd::EXPORT_PRIVATE_KEY => Command::ExportPrivateKey,
-        cmd::IMPORT_PRIVATE_KEY => Command::ImportPrivateKey(SecretKey::new(body.get(..64)?.try_into().ok()?)),
+        cmd::IMPORT_PRIVATE_KEY => Command::ImportPrivateKey(SecretKey::from_slice(body.get(..64)?)?),
         cmd::GET_STATS => Command::GetStats(match *body.first()? {
             stats::CORE => StatsKind::Core,
             stats::RADIO => StatsKind::Radio,

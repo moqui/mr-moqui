@@ -3,14 +3,15 @@
 A mesh radio attached to the server carries chat where there is no other network, or none worth using: rooms mapped
 to the mesh's channels, and people's own radios, which post as them and get the rooms they follow. It is a chat bridge
 like the others ([Chat-Bridges](Chat-Bridges.md)); the plan is [Chat-Mesh](../../plans/Chat-Mesh.md) (§4.2, §4.3, CM3;
-§4.4, CM4).
+§4.4, CM4; §4.11, §4.12, CM8).
 The first network is MeshCore. **Not yet checked with a radio**: it is built against MeshCore's companion protocol and
 a fake radio (moqui-mesh's `fake`); the plan's CM3 exit check, the stock MeshCore app with the server's internet off,
 is open.
 
 Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a person's radio](#a-persons-radio) ·
 [the line](#the-line) · [what goes out](#what-goes-out) · [delivery](#delivery) · [airtime](#airtime) ·
-[strangers](#strangers) · [code and tests](#code-and-tests)
+[strangers](#strangers) · [custody](#custody) · [health](#health) · [positions](#positions) ·
+[code and tests](#code-and-tests)
 
 ## Radios
 
@@ -253,23 +254,104 @@ says whether the node answers one: off by default, so a site does not show itsel
 first message gets one line saying what the radio is and how to link, at most once a day for a key and at most 10 an
 hour for the radio. A link code from a stranger is always read.
 
+## Custody
+
+A radio's identity is its private key: every person's radio knows the server's radio by its key, so a dead radio
+otherwise means a new address to all of them.
+
+- **Keeping it** is offered, never done by itself: Keep its key in the Mesh radios section (`MeshRadioServices
+  keep#RadioKey`: `ChatBridgeAdmin`, the sealed `MESH_RADIO_KEY` on `ADMIN_ADV`, and a sign-in within 5 minutes, for
+  keep, give and delete alike), whose screen says what the key is (whoever has it can be this radio on the mesh,
+  read what is sent to it and post as it). The node holding the radio reads it (MeshCore's key export, in the default
+  firmware builds; another build answers "disabled", and the section says the firmware does not give its key), seals it
+  under the keyring's `mesh-radio-key` purpose (an encryption purpose of its own, bound to the radio's id: a copy into
+  another radio's row does not open; [Sealed-Secrets](../../plans/Sealed-Secrets.md) §3.1, §3.11) and keeps it on the
+  radio's row (`MeshRadio.keySealed`, with the public key it belongs to). A server with no keyring (not sealed) keeps
+  none, and says so.
+- **Only over a link no other machine can read.** The key crosses the link to the radio in the clear, so it is read
+  or given only for a radio on USB or on TCP at a loopback address literal (`127.0.0.1`, `::1`); a TCP radio on another
+  host, or named by a host name, is refused whatever its Trust this network, by the service and again by the node
+  (from the row as it is now and from the link the node's session holds, so a row just changed to USB is not served
+  over the old TCP link), and the section says why. Without a recent sign-in the screen asks the administrator to
+  confirm who they are (`X-Moqui-Reauth`) and sends again. A request stands two minutes and names the radio the administrator saw (its key as the row
+  said): one the node reaches later, or with another radio attached meanwhile, is refused, not done. A kept key of
+  another radio (the one this replaced) is never overwritten by keeping this one's: it is given, or deleted first.
+  Deleting the kept key withdraws a request not yet done, whose outcome is then never written over the delete. The
+  key's bytes are zeroed in memory once used: the key itself, the import command and the frame written to the radio.
+- **A rotation** of `mesh-radio-key` leaves it under the version before, which still decrypts, and the
+  node seals it again under the active one within a minute; a reset of the purpose is refused while a key is kept.
+- **A replacement** is attached where the old radio was (the same serial path, or the row changed to its host); Give
+  the kept key to this radio (`give#RadioKey`) imports it, and the radio is the old one again: its row's key, every
+  registered address kept as its favourite contact, every line still posting as its user. The replacement's own key is
+  gone. Delete the kept key (`forget#RadioKey`) deletes it.
+- **Never shown.** The key is only ever in moqui-mesh's `SecretKey` (whose `Debug` prints nothing) and the sealed field:
+  no screen, log, answer or outcome names it. Each request is audited (`keyRequestJson`, with who asked; `keyKeptDate`,
+  `keyGivenDate`); the outcome is `keyResultText`.
+- **The apps' own radios** (CM9, CM10) keep their keys in the app's secret store.
+
+## Health
+
+- **On the radio's row**, each minute, by the node holding it: its status, last frame, battery, airtime and queue
+  (CM3, CM4) and the direct sends waiting for their acknowledgement (`unackedCount`) and when the oldest delivery
+  waiting on it was made (`queueOldestDate`). What it hears (`heardJson`) is its 30 latest contacts, each with when it
+  was last heard and the position it advertised, and the 20 latest messages.
+- **The check.** System › Operations › Health has a check for each radio (provider `chat.meshRadios`,
+  `check#RadioReadiness`, read from the rows): failed when it has not been connected for 2 minutes (unplugged, not
+  answering: the connection reconnects with backoff, 1 s doubling to a minute, and asks the battery after a quiet minute,
+  so a radio that does not answer is a lost link) or when its row has not moved for 3 (the node holding it may have
+  stopped). A radio that keeps dropping is down from when it first lost its link (`downSinceDate`, cleared once it has
+  stayed connected two minutes, or at once when it comes back after one outage of five minutes or more), not
+  connecting again each time, and while connected it warns `RADIO_UNSTABLE` once
+  that is five minutes old. A warning while it connects, with a low battery, a full queue, a delivery waiting an hour, or its airtime
+  short; ready as soon as it is back ([Monitoring](../tools/Monitoring.md#what-is-recorded), with the gauges).
+- **The room says so.** A room's bridges show a mesh radio that is down as waiting ("Its radio is not answering:
+  messages wait for it", `get#RoomBridges` `radioWaiting`), and how old the room's newest message from the mesh is
+  (`newestInboundDate`).
+
+## Positions
+
+- **In.** A MeshCore advert can carry its radio's position. Over a trusted link only (as a verified sender's command:
+  a serial radio, a loopback TCP address, or Trust this network): elsewhere anyone could take the radio over and send a
+  position for any registered address. An advert from a registered address goes to
+  `LocationServices.report#MeshPosition` as its user, and is filed only by a share of theirs that takes it ("Also use my
+  mesh radio's position", `LocationShare.takeMeshLocation`, off by default), under the same rules as any position, to
+  the share's whole audience, marked as from the mesh with the advert's age
+  ([Maps, From a mesh radio](../tools/Maps.md#from-a-mesh-radio)).
+- **Other radios heard** (repeaters, room servers, sensors, radios linked to no one) with a position are the Mesh radios
+  map layer, for bridge administrators only; a radio linked to a user is never on it, and what the radio hears keeps no
+  position of one.
+- **Out.** A person's position goes out on the mesh only when they turn it on: a switch on each radio linked to them
+  (Settings › Chat › Mesh, Your position on the mesh: `ChatAddress.sendPosition`, `store#AddressPosition`, off by
+  default; only its own user turns it on, and an administrator may only turn it off). With it on for one of their radios, a place they post goes on every server radio with its coordinates
+  (`[location, Gate 3, 45.12345,-111.45678]`); off, as its label or `[location]`. A person of another network, or a
+  user with no radio, sends no coordinates.
+- **The server radio's own position** is set in its setup (Set its advert's position, `set#RadioPosition`), put on the
+  radio by the node holding it within a minute and sent with the radio's own adverts: it is public, to every radio that
+  hears it.
+
 ## Code and tests
 
 - moqui-channels `src/mesh` (feature `mesh`, on in moqui-host's `channels`): `mod.rs` (the adapter, capabilities, the
   schedule, `deliver`), `coordinator.rs` (the node's leases and workers), `radio.rs` (the connection, its pump and the
   acknowledgement book, the session's events, the row and the heard list), `inbound.rs` (a direct message and a
   channel message), `line.rs` (the line), `fit.rs` (parts and stubs), `policy.rs` (a mapping's filter, priority and
-  digest, and what a short budget does), `budget.rs` (a radio's budget and meter); `src/lease.rs` (the leases,
+  digest, and what a short budget does), `budget.rs` (a radio's budget and meter), `custody.rs` (the key kept and
+  given, the advert's position), `health.rs` (the health fields and the gauges), `positions.rs` (an address's advert
+  filed for its user, a place's coordinates only when allowed); `src/lease.rs` (the leases,
   GroupMe's too). moqui-mesh: the codec, the links and the fake radio ([its README](../../crates/moqui-mesh/README.md));
   its `AddUpdateContact` command and `MeshCore::keep_contact` keep an address as a favourite; `airtime.rs` (the time on
   air and a MeshCore text packet's bytes).
 - Framework: `ChatEntities.xml` (the Mesh block: `MeshRadio`, `ChatAddress`, `ChatAddressLinkCode`, `MeshFollow`;
   `CbtMeshCore`, `MnMeshCore`; the outbound policy and airtime block: `ChatRoomBridge`'s policy, `MeshRadio`'s budget,
-  `ChatBridgeFilter`, `ChatBridgePriority`; the Mesh admin block of CM6), `org.moqui.chat.MeshServices`
+  `ChatBridgeFilter`, `ChatBridgePriority`; the Mesh admin block of CM6; the custody, health and positions block:
+  `MeshRadio`'s kept key, advert position and health, `ChatAddress.sendPosition`), `org.moqui.chat.MeshServices`
   (`MeshServices.xml`, `Mesh.js`), `org.moqui.chat.MeshAdminServices` (moqui-core `service/mesh_admin.rs`),
-  `ChatBridgeServices.store#RoomBridgePolicy`, the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`,
-  `@admin-session-minutes` and `@confirm-seconds`. Screens: basic-comms `System/ChatBridges.xml` (Mesh radios),
-  `BasicComms/Settings/Chat.xml` (Mesh) and `BasicComms/Chat.qvue` (a room's bridges).
+  `org.moqui.chat.MeshRadioServices` (`MeshRadioServices.xml`, `MeshRadio.js`: custody, the readiness check, the map
+  layer, the person's switch), `LocationServices.report#MeshPosition`, the keyring purpose `mesh-radio-key`, the
+  readiness provider `chat.meshRadios` and the map layer `MESH_RADIOS`, `ChatBridgeServices.store#RoomBridgePolicy`,
+  the settings `chat/mesh@tcp-public-hosts`, `@admin-commands`, `@admin-session-minutes` and `@confirm-seconds`.
+  Screens: basic-comms `System/ChatBridges.xml` (Mesh radios), `BasicComms/Settings/Chat.xml` (Mesh) and
+  `BasicComms/Chat.qvue` (a room's bridges).
 - Tests: `cargo test -p moqui-channels mesh` (fake radios on loopback: linking with a code, a line to a room, a room's
   message to a follower and quiet, a lost acknowledgement and no radio, a shared prefix refused, a stranger, a command
   to the node and the bridge verified only on a trusted link, `to` only to a person the sender could find, an unlinked
@@ -280,7 +362,17 @@ hour for the radio. A link code from a stranger is always read.
   room, a command's answer going while the room's messages wait, the oldest over the queue cap dropped and counted, a
   tagged filter with its mark stripped, a burst of commands stopped at the answers' limit with one busy line; the
   region's sub-bands, the budget's window, ceilings, the answers' limit, the radio's own count and the session's seed,
-  the filter, the priority order and the mark in `budget_tests.rs` and `policy_tests.rs`), `cargo test -p moqui-mesh --lib airtime`
+  the filter, the priority order and the mark in `budget_tests.rs` and `policy_tests.rs`; and in `tests/care.rs` the key
+  kept with no keyring refused, then kept sealed and bound to its radio, a dead radio replaced and given it, its address
+  still posting as its user; a radio unplugged failing its check, a room on it waiting, the check passing once it is
+  back, and a stopped node's row failing it; an address's advert filed by a share that takes it and not by another; the
+  Mesh radios layer for an administrator only, without a linked radio, and the radio's advert position set; the key's
+  refusals: no `MESH_RADIO_KEY`, no recent sign-in, a link by host name, an expired request, another radio attached,
+  a kept key of another radio; a radio that keeps dropping, down from its first drop and unstable until it stays up;
+  no position from an untrusted link, none kept of a linked radio, and a person's coordinates turned on by them only),
+  `cargo test -p moqui-core --lib seal::keyring` (a sealed value refused with other associated data, another label, a
+  changed ciphertext or an unknown key id, and a lost `mesh-radio-key` refused while a radio's key is kept), `cargo
+  test -p moqui-mesh --lib airtime`
   (the time on air against The Things Network's published values for SF7 and SF12 at 125 kHz, and the packet's bytes),
   `cargo test -p moqui-mesh --test fake_mesh a_kept_contact`,
   `cargo test -p moqui-core --lib chat_bridge::tests::an_adapters_retry`, and `./moq test basic-comms --spec
@@ -293,4 +385,7 @@ hour for the radio. A link code from a stranger is always read.
   prefix as the firmware writes it, a full contact table, and for the airtime budget (CM4) MeshCore's preamble and the
   radio's own count against the estimate; CM6's admin commands from a handheld (each check refused when missing, a
   confirmed `service` call and an `assist` write, a trusted user's unlock, the audit rows and notices), and whether
-  the stock app's sender timestamps only rise.
+  the stock app's sender timestamps only rise. For CM8: key export and import on a real radio (that the firmware takes
+  an imported key at once, and a build that answers "disabled"), a real replacement keeping its address with the stock
+  app and a handheld, a radio pulled from USB and plugged back raising and clearing the check, and a handheld's advert
+  position (its GPS, its advert interval) filed on a map.

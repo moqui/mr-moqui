@@ -120,6 +120,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <!-- whether a place the user posts goes out on the mesh with its coordinates (CM8; off by default) -->
+    <transition name="storeMeshPosition">
+        <service-call name="org.moqui.chat.MeshRadioServices.store#AddressPosition" in-map="{chatAddressId:chatAddressId, sendPosition:(sendPosition == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: places you post go on the mesh as it says from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <!-- admin over the mesh (plans/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
     <transition name="enableMeshAdmin">
         <service-call name="org.moqui.chat.MeshAdminServices.enable#AddressAdmin" in-map="{chatAddressId:chatAddressId, thruDate:thruDate}"/>
@@ -215,6 +222,14 @@ along with this software (see the LICENSE.md file). If not, see
                 : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
             meshAddressList = Array.from(mesh.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
                 linkedText: meshWhen(row.linkedDate), heardText: meshWhen(row.lastHeardDate)}))
+            // whether the places the user posts go with their coordinates (CM8), read from the user's own addresses
+            const sending = new Set(!meshAddressList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatAddress')
+                .condition('chatAddressId', 'in', meshAddressList.map((row) => row.chatAddressId)).condition('userId', ec.user.userId)
+                .condition('sendPosition', 'Y').selectField('chatAddressId').disableAuthz().list()).map((row) => row.chatAddressId))
+            for (const row of meshAddressList) Object.assign(row, {
+                positionText: sending.has(row.chatAddressId) ? L('Places you post go with their coordinates') : L('Places you post go by name only'),
+                positionFlag: sending.has(row.chatAddressId) ? 'false' : 'true',
+                positionToggle: sending.has(row.chatAddressId) ? L('Send names only') : L('Send coordinates')})
             meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
                 roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
                 quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
@@ -320,11 +335,15 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
                                 <field name="linkedText"><default-field title="Linked"><display style="text-caption"/></default-field></field>
                                 <field name="heardText"><default-field title="Last heard"><display style="text-caption"/></default-field></field>
+                                <field name="positionText"><default-field title="Your position on the mesh"><display style="text-caption"/>
+                                    <link url="storeMeshPosition" link-type="hidden-form-link" text="${positionToggle}" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId, sendPosition:positionFlag}"
+                                            confirmation="On a mesh a place's coordinates reach everyone who has the room's channel, and every radio between. Change it?"/></default-field></field>
                                 <field name="unlinkLink"><default-field title="">
                                     <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
                                             parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
                                 <columns type="mobile">
-                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/></column>
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/><field-ref name="positionText"/></column>
                                     <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
                                 </columns>
                             </form-list>

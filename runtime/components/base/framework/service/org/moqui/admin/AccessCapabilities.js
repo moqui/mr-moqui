@@ -606,7 +606,8 @@ const KEYRING_PURPOSES = [
     ["mcp-state", "MCP request states"],
     ["lfs-token", "Git LFS tokens"],
     ["channels-media", "chat bridge media addresses"],
-    ["xmpp-upload", "XMPP upload slots"]
+    ["xmpp-upload", "XMPP upload slots"],
+    ["mesh-radio-key", "the mesh radios' kept private keys"]
 ]
 
 function encryptedSecrets() {

@@ -77,6 +77,9 @@ pub const LFS_TOKEN: &str = "lfs-token";
 pub const CHANNELS_MEDIA: &str = "channels-media";
 /// The purpose of the XMPP download tokens of chat files (`xmpp-server/upload@secret` before the keyring).
 pub const XMPP_UPLOAD: &str = "xmpp-upload";
+/// The purpose of the private keys of the server's mesh radios, kept sealed so a replacement radio is given its key
+/// back (plans/Chat-Mesh.md §4.12; moqui-channels `mesh::custody`).
+pub const MESH_RADIO_KEY: &str = "mesh-radio-key";
 
 /// How a purpose's previous versions retire (plans/Sealed-Secrets.md §3.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +178,11 @@ pub const PURPOSES: &[Purpose] = &[
             lifetime: std::time::Duration::from_secs(DAY),
         },
         protects: "the XMPP download addresses of chat files (each kept as the hash of its row)",
+    },
+    Purpose {
+        name: MESH_RADIO_KEY,
+        kind: Kind::Encryption,
+        protects: "the private keys of the mesh radios, kept to give a replacement radio",
     },
 ];
 
@@ -686,8 +694,9 @@ fn create_version_in(
 /// field that is not null, counted by an entity find that reads no encrypted value (a raw scan for `v2:` text would
 /// tell a value of the keyring from one in a Java format, which the crypt pass still reads, but a find refuses a
 /// condition on an encrypted field other than null, and the in-memory test database runs no raw SQL). An entity that
-/// cannot be counted counts as holding one, so a reset is refused rather than made over values it could not see. The
-/// other purposes hold no value in the database that a reset would lose.
+/// cannot be counted counts as holding one, so a reset is refused rather than made over values it could not see. For
+/// `vault-machine` and `mesh-radio-key`, the rows sealed under it (machine access, a radio's kept key). The other
+/// purposes hold no value in the database that a reset would lose.
 fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
     if purpose == VAULT_MACHINE {
         return match unchecked(|| Ok(facade.find(MACHINE_ACCESS)?.use_cache(false).count()?)) {
@@ -696,6 +705,24 @@ fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
             Err(_) if !moqui_entity::entity::info::is_entity_defined(facade, MACHINE_ACCESS) => false,
             Err(err) => {
                 tracing::error!(error = %err, "{MACHINE_ACCESS} could not be counted");
+                true
+            }
+        };
+    }
+    if purpose == MESH_RADIO_KEY {
+        let counted = unchecked(|| {
+            Ok(facade
+                .find(MESH_RADIO)?
+                .condition(Condition::IsNotNull(FieldRef::new("keySealed")))
+                .use_cache(false)
+                .count()?)
+        });
+        return match counted {
+            Ok(held) => held > 0,
+            // no chat in this build: no radio's key kept
+            Err(_) if !moqui_entity::entity::info::is_entity_defined(facade, MESH_RADIO) => false,
+            Err(err) => {
+                tracing::error!(error = %err, "{MESH_RADIO} could not be counted");
                 true
             }
         };
@@ -743,6 +770,8 @@ fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
 
 /// The vault's machine-access rows, sealed under the `vault-machine` key.
 const MACHINE_ACCESS: &str = "moqui.security.vault.VaultMachineAccess";
+/// The mesh radios, whose kept private keys are sealed under the `mesh-radio-key` key (`keySealed`).
+const MESH_RADIO: &str = "moqui.chat.MeshRadio";
 
 /// A refusal of the keyring's: logged as an alert, and the error.
 fn refused(message: String) -> Error {
@@ -1981,6 +2010,52 @@ pub fn sealing_keys(name: &str, label: &str) -> Result<Option<Vec<(String, Key32
             })
             .collect(),
     ))
+}
+
+/// `plaintext` sealed under encryption purpose `name`'s active version (HKDF for `label`), bound to `ad` (what it is
+/// and whose: a copy into another row does not open): `<keyId>:<base64>`, the nonce in the ciphertext. `None` with no
+/// keyring (no seal), where nothing is sealed.
+///
+/// # Errors
+///
+/// A refused or sealed keyring, or one with no active version.
+pub fn seal_value(name: &str, label: &str, ad: &[&[u8]], plaintext: &[u8]) -> Result<Option<String>, Error> {
+    let Some(keys) = sealing_keys(name, label)? else {
+        return Ok(None);
+    };
+    let (key_id, key) = keys
+        .first()
+        .ok_or_else(|| Error::new(format!("the keyring has no active {name} key")))?;
+    let sealed = moqui_vault::aead::seal(key, ad, plaintext, &mut OsRng);
+    Ok(Some(format!("{key_id}:{}", encode(&sealed))))
+}
+
+/// A value [`open_value`] opened, and whether it was under the active version.
+pub type Opened = (zeroize::Zeroizing<Vec<u8>>, bool);
+
+/// What [`seal_value`] sealed, opened with the version its key id names, and whether that version is the active one
+/// (one sealed under an earlier version is sealed again at its next use, as the rewrap of an encryption purpose
+/// asks). `None` with no keyring.
+///
+/// # Errors
+///
+/// A refused or sealed keyring, a key id it holds no version of (retired, or another keyring's), or a value that does
+/// not open with `ad` (changed, or copied from another row).
+pub fn open_value(name: &str, label: &str, ad: &[&[u8]], sealed: &str) -> Result<Option<Opened>, Error> {
+    let Some(keys) = sealing_keys(name, label)? else {
+        return Ok(None);
+    };
+    let (key_id, body) = sealed
+        .trim()
+        .rsplit_once(':')
+        .ok_or_else(|| Error::new("a sealed value is <keyId>:<base64>"))?;
+    let at = keys
+        .iter()
+        .position(|(id, _)| id == key_id)
+        .ok_or_else(|| Error::new(format!("no {name} key {key_id} decrypts now")))?;
+    let opened = moqui_vault::aead::open(&keys[at].1, ad, &decode(body)?)
+        .map_err(|_| Error::new(format!("the sealed value does not open under {key_id}")))?;
+    Ok(Some((opened, at == 0)))
 }
 
 /// Add the field values sealed since the last time ([`crate::entity::crypto::take_write_counts`]) to their key rows'

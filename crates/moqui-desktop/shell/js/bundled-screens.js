@@ -6533,6 +6533,8 @@ const roomTemplate = `
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
                         <q-item-label v-if="bridge.meshLimited || bridge.waitingCount" caption class="text-warning m-chat-bridge-behind">{{bridgeBehindText(bridge)}}</q-item-label>
+                        <q-item-label v-if="bridge.radioWaiting" caption class="text-warning m-chat-bridge-radio-waiting">{{t('Its radio is not answering: messages wait for it')}}</q-item-label>
+                        <q-item-label v-if="bridge.newestInboundDate" caption class="m-chat-bridge-newest">{{bridgeNewestText(bridge)}}</q-item-label>
                     </q-item-section>
                     <q-item-section v-if="me && me.bridgeAdmin && !bridge.meshFollow" side class="row no-wrap">
                         <div class="row no-wrap">
@@ -9549,6 +9551,14 @@ const chatRoom = {
         bridgeBehindText(bridge) {
             const waiting = Number(bridge.waitingCount) > 0 ? fill(t('{count} waiting to go'), { count: bridge.waitingCount }) : '';
             return [bridge.meshLimited ? t('Its airtime is short: messages wait or come as a digest') : '', waiting].filter((part) => part).join(' · ');
+        },
+        // how old the room's newest message from the mesh is (CM8)
+        bridgeNewestText(bridge) {
+            const minutes = Math.max(0, Math.round((Date.now() - Number(bridge.newestInboundDate)) / 60000));
+            if (minutes < 1) return t('Newest from the mesh: just now');
+            if (minutes < 90) return fill(t('Newest from the mesh: {minutes} min ago'), { minutes });
+            const hours = Math.round(minutes / 60);
+            return hours < 36 ? fill(t('Newest from the mesh: {hours} h ago'), { hours }) : fill(t('Newest from the mesh: {days} days ago'), { days: Math.round(hours / 24) });
         },
         newBridge() {
             this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
@@ -15741,6 +15751,30 @@ module.exports = {
                                                 }, {
                                                   default: _withCtx(() => [
                                                     _createTextVNode(_toDisplayString(_ctx.bridgeBehindText(bridge)), 1)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024))
+                                              : _createCommentVNode("", true),
+                                            (bridge.radioWaiting)
+                                              ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                  key: 2,
+                                                  caption: "",
+                                                  class: "text-warning m-chat-bridge-radio-waiting"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.t('Its radio is not answering: messages wait for it')), 1)
+                                                  ]),
+                                                  _: 1
+                                                }))
+                                              : _createCommentVNode("", true),
+                                            (bridge.newestInboundDate)
+                                              ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                  key: 3,
+                                                  caption: "",
+                                                  class: "m-chat-bridge-newest"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.bridgeNewestText(bridge)), 1)
                                                   ]),
                                                   _: 2
                                                 }, 1024))

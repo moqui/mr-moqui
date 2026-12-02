@@ -17,4 +17,23 @@ along with this software (see the LICENSE.md file). If not, see
 <entity-facade-xml type="seed">
     <moqui.security.UserPermission userPermissionId="ChatBridgeAdmin" description="Set up chat bridges, map rooms to them and send failed deliveries again"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ChatBridgeAdmin" fromDate="0"/>
+
+    <!-- A mesh radio's private key (plans/Chat-Mesh.md §4.12, CM8; MeshRadioServices keep#RadioKey, give#RadioKey,
+        forget#RadioKey, each with a recent sign-in too): whoever holds the key can be that radio on the mesh. Sealed
+        (user-facade authz sealed-permissions), on ADMIN_ADV. -->
+    <moqui.security.UserPermission userPermissionId="MESH_RADIO_KEY" description="Chat: keep a mesh radio's private key sealed, give it to a replacement radio or delete it"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="MESH_RADIO_KEY" fromDate="0"/>
+
+    <!-- Mesh radios' health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8; org.moqui.chat.MeshRadioServices): the
+        Mesh radios map layer's adapter (its layer is data/MapsSetupData.xml's MESH_RADIOS) and the grant of it and of the
+        radios' readiness provider (data/AdminConfigurationData.xml chat.meshRadios). Both services check their caller
+        themselves (ChatBridgeAdmin, or ADMIN_CONNECTION_VIEW for the readiness), so every user may call them and anyone
+        else gets a refusal or nothing; not inherited. -->
+    <moqui.maps.MapAdapter adapterKey="meshRadios" description="Mesh radios" sequenceNum="500"
+            featuresServiceName="org.moqui.chat.MeshRadioServices.find#RadioFeatures"/>
+    <moqui.security.ArtifactGroup artifactGroupId="MeshRadioChecks" description="Mesh radios: readiness and the map layer"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="MeshRadioChecks" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
+            artifactName="org\.moqui\.chat\.MeshRadioServices\.(check#RadioReadiness|find#RadioFeatures)"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="MeshRadioChecksALL" userGroupId="ALL_USERS" artifactGroupId="MeshRadioChecks"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>

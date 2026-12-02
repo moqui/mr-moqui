@@ -1707,12 +1707,13 @@ what attested deploys check) among them. A new DKIM key is made only by a runnin
 in `runtime/.env`.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
-vault items under machine access), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
+vault items under machine access), `mesh-radio-key` (the mesh radios' kept private keys,
+[Chat-Mesh, Custody](interfaces/Chat-Mesh.md#custody)), and the signing keys `session`, `pass-handle`, `email-view`, `server-grant`,
 `bounce-tag`, `mcp-state`, `lfs-token` (Git LFS tokens), `channels-media` (the addresses a chat bridge's network
 fetches files at) and `xmpp-upload` (the XMPP download addresses of chat files), each made at its first use. `moqui
 operator rotate PURPOSE` (or `all`, each purpose the database holds) adds a version, active at once: the one before
 only decrypts (an encryption key, until the rewrap job moves its values; machine access seals an item again at its
-next use) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
+next use, and a radio's kept key within a minute) or only verifies for the purpose's lifetime (a signing key: 30 days for a session, a year for an email's view
 key), and `--emergency` makes it verify nothing from then on and lists the credentials to change at their providers;
 an emergency of `session` (or of `all`) also ends every session, and one of `xmpp-upload` revokes the XMPP download
 addresses of chat files made with the refused key (each is made again at the file's next send). Each rotation, and

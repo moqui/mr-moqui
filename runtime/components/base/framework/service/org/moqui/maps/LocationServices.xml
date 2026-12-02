@@ -69,6 +69,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="purposeText"/>
             <parameter name="takeXmppLocation" type="Boolean" default="false"><description>Also use the owner's XMPP app's
                 location, sent to the share's XMPP contacts only (plans/archive/Location-Sharing.md §3.6)</description></parameter>
+            <parameter name="takeMeshLocation" type="Boolean" default="false"><description>Also use the position the owner's
+                own mesh radio advertises (report#MeshPosition), to the whole audience, marked as from the mesh
+                (plans/Chat-Mesh.md §4.11)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="shareId"/>
@@ -109,6 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sendFromHere" type="Boolean" default="false"/>
             <parameter name="takeXmppLocation"><description>true or false: the owner's XMPP app's location fed to the share's
                 XMPP contacts or not; empty leaves it as it is</description></parameter>
+            <parameter name="takeMeshLocation"><description>true or false: the owner's mesh radio's advertised position fed to
+                the share or not (its audience is the same, so its version stays); empty leaves it as it is</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="thruDate" type="Timestamp"/>
@@ -215,6 +220,32 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="retryAfterSeconds" type="Integer"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('xmppReport', context))</script></actions>
+    </service>
+
+    <service verb="report" noun="MeshPosition" no-remember-parameters="true" allow-remote="false">
+        <description>The position the current user's own mesh radio advertised (plans/Chat-Mesh.md §4.11): a MeshCore
+            advert from a registered address of theirs that a server radio heard, which the mesh adapter
+            (crates/moqui-channels/src/mesh/positions.rs) passes on as the address's user. Taken by each of the user's
+            active shares whose owner turned on takeMeshLocation (create#Share, update#Share), under that share's rules as
+            a position from the device: the rate, the values, staleness, approximate rounding; kept as its LocationLatest
+            (positionSource mesh) and trail and sent to its whole audience, with its age from the advert's own time. A
+            time more than a minute ahead is taken as now. No such share: statusCode 403, NO_MESH_SHARE, so an advert
+            never starts a share or feeds one the owner did not choose. Else the best outcome of the shares: 200, else
+            429, else 409 STALE, else the first refusal (400 BAD_POSITION, BEFORE_SHARE, an advert older than the share).
+            A refusal names no value, and adds no error.</description>
+        <in-parameters>
+            <!-- plain text, read and checked by LocationShares.js, so that no conversion error repeats a position -->
+            <parameter name="latitude"/>
+            <parameter name="longitude"/>
+            <parameter name="observedMillis" type="Long"><description>The advert's time, epoch milliseconds by the radio's
+                clock; now when not given</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="statusCode" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="retryAfterSeconds" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('meshReport', context))</script></actions>
     </service>
 
     <service verb="get" noun="AppShare">

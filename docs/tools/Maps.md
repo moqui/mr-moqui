@@ -996,7 +996,8 @@ an administrator, a household's organizer, a manager, a record or a schedule
 keeps its latest position only, and a trail only when its owner keeps one for that share; and no grant reads another
 person's shares. This section is the guide to all of it; the parts that are another guide's are there: Chat's Share
 live location in [Comms, Live location](Comms.md#live-location), the XMPP mapping in
-[XMPP, User location](../interfaces/XMPP.md#user-location), the Android app's sending in
+[XMPP, User location](../interfaces/XMPP.md#user-location), a mesh radio's adverts in
+[Chat-Mesh, Positions](../interfaces/Chat-Mesh.md#positions), the Android app's sending in
 [Mobile-Client, Live location](../ui/Mobile-Client.md#live-location), and what the apps say of it to their users in
 [Privacy](../Privacy.md).
 
@@ -1240,6 +1241,31 @@ position came from ("from your XMPP app" or "from this page or phone"); while th
 different devices, the XMPP contacts may see the marker alternate between the two. XMPP contacts are users of this
 server only: there is no federation.
 
+### From a mesh radio
+
+A person's own mesh radio, linked to their user ([Chat-Mesh, Positions](../interfaces/Chat-Mesh.md#positions)), can
+feed a share where there is no other network: a MeshCore advert carries its radio's position, and the server's radio
+hears it. The owner turns it on for a share ("Also use my mesh radio's position (to everyone who sees this share)" in
+My location shares; `takeMeshLocation` on `create#Share` and `update#Share`, audited, off by default; the audience is
+the same, so the version stays). Over a trusted link to the radio only (a serial radio, a loopback TCP address, or one
+whose network an administrator trusts), since anyone who can take a radio over could send a position for any address.
+The adapter passes an advert from a registered address to `report#MeshPosition` as its
+user, and each such share takes it under its own rules (the rate, the values, staleness, an approximate share's cell)
+as it takes a position from the device: its latest position (`LocationLatest.positionSource` `mesh`), its trail, its
+audience's pushes and its XMPP contacts. Its time is the advert's own, by the radio's clock, so the age the audience
+sees is the advert's (a radio adverts every few hours unless its holder sends one); one more than a minute ahead is
+taken as now, and one from before the share began is refused. With no such share an advert is refused
+(`NO_MESH_SHARE`), so a radio never starts or feeds a share. My location shares and Who sees my location say "from your
+mesh radio" when the last position came from there. Nothing logs a position.
+
+**The Mesh radios layer** (`MESH_RADIOS`, adapter `meshRadios`, `MeshRadioServices.find#RadioFeatures`, a record layer
+in no profile): the server's radios at the position their adverts carry, and the radios they hear that advertise one
+(repeaters, room servers, sensors, people's radios linked to no one), each named with its kind, hops and when it was
+last heard, from what each radio last read of its contacts (`MeshRadio.heardJson`, its 30 latest, every ten minutes).
+For a bridge administrator only (`ChatBridgeAdmin`: the layer's `viewPermission`, and the service answers nothing to
+anyone else), as the radios' setup is theirs; a radio linked to a user is never on it, since its position is its
+person's to share. The offline packages draw it where the mesh is the only network.
+
 ### Guest links
 
 - **The link.** A link's token is a selector and a secret; its page is `/location/<selector>#<secret>`
@@ -1296,7 +1322,9 @@ effective configuration's `locationShares` and a share's device (another device 
 and Send from this device, the app's `reportClientLocation` and `stopClientLocation`, a renewed key, and over XMPP an
 XMPP position taken by the share with XMPP contacts only and each report pushed to those contacts alone),
 `framework/test/LocationShares.spec.js` (with the XMPP opt-in: none refused, the contacts alone reached, the version
-raised), with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); the phone's sending, `moqui-client` `location_tests.rs` (`report_location`: the
+raised), with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); a mesh radio's advert taken
+by a share that takes it and not by one that does not, and the Mesh radios layer for a bridge administrator only,
+`moqui-channels` `mesh::tests::care`; the phone's sending, `moqui-client` `location_tests.rs` (`report_location`: the
 newest point only, 429, stale, the clock, a 410, 404, another device or a sign-out stopping it), `moqui-mobile`
 `location_tests.rs` and the Kotlin `LocationRulesTest` (the interval, the stop rules, the start only from the app in
 front). The configuration services' rules are `framework/test/MapsConfig.spec.js` (with a record link resolved to the host

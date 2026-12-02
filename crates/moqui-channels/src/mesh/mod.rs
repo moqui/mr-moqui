@@ -42,13 +42,20 @@
 //!   filter and its radio's airtime budget by its priority; one the budget cannot take waits (not counted), goes into
 //!   its mapping's digest, or, over the radio's queue cap, is dropped. A command's answer over its limit goes as the busy
 //!   line, once, then not at all.
+//! - **Custody, health and positions** (CM8): a radio's private key kept sealed for a replacement and its advert's
+//!   position ([`custody`]); its health on its row and in gauges ([`health`]); a registered address's advertised
+//!   position filed for its user's shares that take it, and a person's coordinates sent only when they allow it
+//!   ([`positions`]).
 
 pub mod budget;
 pub mod coordinator;
+pub mod custody;
 pub mod fit;
+pub mod health;
 pub mod inbound;
 pub mod line;
 pub mod policy;
+pub mod positions;
 pub mod radio;
 #[cfg(test)]
 mod tests;
@@ -573,7 +580,10 @@ impl MeshAdapter {
             let name = radio.core.identity().map_or(0, |identity| identity.name.len());
             let mark = request.with_relay_mark("").len();
             let fitted = fit(
-                &format!("{sender}: {}", body_of(request)),
+                &format!(
+                    "{sender}: {}",
+                    body_of(request, positions::coordinates_allowed(request))
+                ),
                 DIRECT_MAX.saturating_sub(name + 2 + mark),
             );
             Fitted {
@@ -662,7 +672,7 @@ impl MeshAdapter {
         let id = &request.chat_bridge_delivery_id;
         // cut once, to the late attempts' limit, so every attempt sends the same parts
         let mut progress = self.inner.progress_of(id, || {
-            let body = body_of(request);
+            let body = body_of(request, positions::coordinates_allowed(request));
             let text = if tag == 0 {
                 format!("0 {body}")
             } else {

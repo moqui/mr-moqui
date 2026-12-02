@@ -1119,3 +1119,58 @@ fn a_member_behind_on_the_keyring_reads_it_again_at_its_heartbeat() {
     cluster_beat(&keeper, &facade, "m1", &live);
     assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
 }
+
+/// A value sealed under `mesh-radio-key` (a radio's kept private key, plans/Chat-Mesh.md §4.12) opens only as it was
+/// sealed: with its associated data, its label and its key id, unchanged; and with a radio's key kept, a lost
+/// `mesh-radio-key` row is refused rather than made again, as the field key's is.
+#[test]
+fn a_sealed_value_opens_only_as_sealed_and_a_lost_mesh_radio_key_is_refused_while_one_is_kept() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+        let ad: [&[u8]; 2] = [b"moqui.chat.MeshRadio.keySealed", b"MR1"];
+        let sealed = seal_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, b"a radio's key")
+            .unwrap()
+            .unwrap();
+        let (value, active) = open_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, &sealed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(value.as_slice(), b"a radio's key");
+        assert!(active);
+        // another row's associated data, or another label: refused
+        let other: [&[u8]; 2] = [b"moqui.chat.MeshRadio.keySealed", b"MR2"];
+        assert!(open_value(MESH_RADIO_KEY, "mesh-radio-key", &other, &sealed).is_err());
+        assert!(open_value(MESH_RADIO_KEY, "another label", &ad, &sealed).is_err());
+        // a changed ciphertext, a key id the keyring holds no version of, no key id at all: refused
+        let (key_id, body) = sealed.rsplit_once(':').unwrap();
+        let mut bytes = crate::seal::decode(body).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let tampered = format!("{key_id}:{}", crate::seal::encode(&bytes));
+        assert!(open_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, &tampered).is_err());
+        let unknown = format!("mesh-radio-key.9:{body}");
+        assert!(open_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, &unknown).is_err());
+        assert!(open_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, body).is_err());
+
+        // a radio's key kept; its key rows lost: refused, not made again over it
+        let mut radio = facade.make_value("moqui.chat.MeshRadio").unwrap();
+        radio.set("meshRadioId", Value::string("MR1"));
+        radio.set("keySealed", Value::string(&sealed));
+        radio.create(&facade).unwrap();
+        for row in facade
+            .find(ENTITY)
+            .unwrap()
+            .eq("purpose", Value::string(MESH_RADIO_KEY))
+            .use_cache(false)
+            .list()
+            .unwrap()
+            .iter()
+        {
+            row.clone().delete(&facade).unwrap();
+        }
+        changed();
+        let refused = seal_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, b"x").unwrap_err();
+        assert!(refused.message().contains("holds encrypted values"), "{refused}");
+    });
+}

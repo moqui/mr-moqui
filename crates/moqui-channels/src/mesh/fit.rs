@@ -136,8 +136,10 @@ pub fn stub(content_type: Option<&str>, file_name: Option<&str>, size: Option<i6
 }
 
 /// What a message says on the mesh: its words, a place as a stub in place of its words and map link, and a stub for
-/// each file. `[message]` when there is nothing else.
-pub fn body_of(request: &DeliveryRequest) -> String {
+/// each file. `[message]` when there is nothing else. A place's coordinates go only when `coordinates` (its sender
+/// lets their position go out on the mesh, CM8: [`super::positions::coordinates_allowed`]): `[location, Gate 3,
+/// 45.12345,-111.45678]`; else its label alone, or `[location]`.
+pub fn body_of(request: &DeliveryRequest, coordinates: bool) -> String {
     let mut words: Vec<String> = Vec::new();
     match &request.location {
         Some(place) => {
@@ -145,15 +147,17 @@ pub fn body_of(request: &DeliveryRequest) -> String {
                 .get("label")
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
-                .filter(|label| !label.is_empty())
-                .map(str::to_string)
-                .or_else(|| {
-                    let at = |key: &str| place.get(key).and_then(serde_json::Value::as_f64);
-                    Some(format!("{:.5},{:.5}", at("latitude")?, at("longitude")?))
-                });
-            words.push(match label {
-                Some(label) => format!("[location, {label}]"),
-                None => "[location]".to_string(),
+                .filter(|label| !label.is_empty());
+            let at = |key: &str| place.get(key).and_then(serde_json::Value::as_f64);
+            let point = at("latitude")
+                .zip(at("longitude"))
+                .filter(|_| coordinates)
+                .map(|(lat, lon)| format!("{lat:.5},{lon:.5}"));
+            let parts: Vec<String> = label.map(str::to_string).into_iter().chain(point).collect();
+            words.push(if parts.is_empty() {
+                "[location]".to_string()
+            } else {
+                format!("[location, {}]", parts.join(", "))
             });
         }
         None => {

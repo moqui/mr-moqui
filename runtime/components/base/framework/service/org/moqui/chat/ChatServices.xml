@@ -1145,7 +1145,9 @@ along with this software (see the LICENSE.md file). If not, see
             there and its encryption; they get messages only, so they narrow no capability. A mapping carries its policy
             (filterEnumId, digestMinutes, priorityEnumId: CM4), and an entry of a mesh bridge how its radio keeps up:
             meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
-            messages waiting for it). The caller has checked access.</description>
+            messages waiting for it), and (CM8) radioWaiting (its radio is down: not connected, or nothing from the node
+            holding it for 3 minutes, so the room's messages wait for it) and newestInboundDate (when the room's newest
+            message from the mesh came, epoch milliseconds; null for none). The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1194,7 +1196,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
                 const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusEnumId: 'CdsPending'})
                         .disableAuthz().count()
-                return {meshLimited: limited, waitingCount: Number(waiting)}
+                // the radio down (not connected, or nothing from its node for 3 minutes): the room's messages wait for it;
+                // and how old the room's newest message from the mesh is (CM8)
+                const now = toMillis(ec.user.nowTimestamp)
+                const frameAt = Math.max(toMillis(radio.lastFrameDate) || 0, toMillis(radio.airtimeDate) || 0)
+                const radioWaiting = radio.statusId !== 'MrsConnected' || !frameAt || now - frameAt >= 180000
+                const newest = Array.from(ec.entity.find('moqui.chat.ChatEventExternal').condition({chatRoomId: roomId, chatBridgeId: bridgeId,
+                        originEnumId: 'CeoInbound'}).selectField('createdDate,eventSeq').orderBy('-eventSeq').limit(1).disableAuthz().list())[0]
+                return {meshLimited: limited, waitingCount: Number(waiting), radioWaiting, newestInboundDate: newest ? toMillis(newest.createdDate) : null}
             }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}

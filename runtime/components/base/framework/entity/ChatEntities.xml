@@ -1401,4 +1401,44 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusEnumId"/></index>
     </extend-entity>
     <!-- ========== end outbound policy and airtime ========== -->
+
+    <!-- ========== Radio custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8;
+        docs/interfaces/Chat-Mesh.md#custody, #health, #positions) ==========
+        A radio's private key kept sealed for a replacement, what the node holding it last saw of its health, and the
+        position its own advert carries; a person's choice to let their position go out on the mesh. The services are
+        org.moqui.chat.MeshRadioServices. -->
+    <extend-entity entity-name="MeshRadio" package="moqui.chat">
+        <field name="keySealed" type="text-long"><description>The radio's private key, sealed by the node that read it under
+            the keyring's mesh-radio-key purpose: keyId:base64 of the AES-256-GCM nonce and ciphertext, with this field's
+            name and the radio's meshRadioId as its associated data, so it opens as this radio's only. Never shown, logged
+            or answered. Empty until an administrator with MESH_RADIO_KEY asks for it (keep#RadioKey), or after
+            forget#RadioKey</description></field>
+        <field name="keyPublicKey" type="text-medium"><description>The public key the kept private key belongs to: the
+            address the radio had when it was read, which a replacement given it takes again</description></field>
+        <field name="keyKeptDate" type="date-time" enable-audit-log="true"/>
+        <field name="keyGivenDate" type="date-time" enable-audit-log="true"><description>When the kept key was last given
+            to the radio attached (a replacement)</description></field>
+        <field name="keyRequestJson" type="text-medium" enable-audit-log="true"><description>What an administrator asked of
+            the key ({op: keep or give, requestedBy, at, expectKey: the radio's public key they saw}), which the node holding
+            the radio does and clears, within two minutes, only for that radio and only over serial or a loopback TCP
+            address; its outcome in keyResultText</description></field>
+        <field name="keyResultText" type="text-medium"/>
+        <field name="advertLatitude" type="number-float"><description>The position the radio's own advert carries, set in its
+            setup by an administrator (set#RadioPosition) and public to everyone on the mesh who hears it; empty for
+            none</description></field>
+        <field name="advertLongitude" type="number-float"/>
+        <field name="unackedCount" type="number-integer"><description>The direct sends waiting for their acknowledgement
+            when last written (at most 8)</description></field>
+        <field name="queueOldestDate" type="date-time"><description>When the oldest delivery waiting on the radio was made,
+            when last written; empty for none</description></field>
+        <field name="downSinceDate" type="date-time"><description>When the radio first lost its link and has not stayed
+            connected two minutes since: kept through a link that drops and comes back, cleared by the node holding it once
+            it has been connected two minutes</description></field>
+    </extend-entity>
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="sendPosition" type="text-indicator"><description>Y: its user lets their position go out on the mesh
+            (a place they post goes with its coordinates); N or empty, the default: a place goes as its label or
+            [location], never its coordinates. Set by the user (store#AddressPosition)</description></field>
+    </extend-entity>
+    <!-- ========== end radio custody, health and positions ========== -->
 </entities>

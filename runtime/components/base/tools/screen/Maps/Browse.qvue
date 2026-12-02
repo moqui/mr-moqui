@@ -281,7 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
                         share.keepTrail ? t('trail kept') + ' (' + (share.trailCount || 0) + ' ' + t('points') + ')' : t('no trail kept')].join(' · ')}}</div>
                     <div class="text-caption m-muted" data-maps-last-source="true">{{t('Last position')}}:
                         {{share.lastSource === 'xmpp' ? xmppAgeWords(share) + ' · ' + t('from your XMPP app')
-                            : ageWords(share) + (share.lastSource ? ' · ' + t('from this page or phone') : '')}}</div>
+                            : ageWords(share) + (share.lastSource === 'mesh' ? ' · ' + t('from your mesh radio') : share.lastSource ? ' · ' + t('from this page or phone') : '')}}</div>
                     <div v-if="share.takeXmppLocation && share.lastSource !== 'xmpp'" class="text-caption m-muted" data-maps-xmpp-source="true">
                         {{t('Your XMPP app\'s location, to your XMPP contacts only')}}: {{xmppAgeWords(share)}}</div>
                     <q-toggle v-if="share.takeXmppLocation || share.audience.some((entry) => entry.audienceTypeEnumId === 'LsaXmpp')" dense size="sm" class="q-mt-xs"
@@ -587,7 +587,7 @@ module.exports = {
                 // the positions' observed times
                 let lastSource = share.lastSource || null;
                 if (held && held.latest && typeof held.seenAt === 'number' && typeof share.readAt === 'number' && held.seenAt > share.readAt)
-                    lastSource = 'device';
+                    lastSource = held.latest.source === 'mesh' ? 'mesh' : 'device';
                 return Object.assign({}, share, { position, seenAt, lastSource, thruDate: held && held.thruDate ? held.thruDate : share.thruDate });
             }).filter((share) => share && (!share.thruDate || share.thruDate > this.now));
         },
