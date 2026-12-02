@@ -65,7 +65,9 @@ along with this software (see the LICENSE.md file). If not, see
             const L = (text) => ec.l10n.localize(text)
             commandList = Array.from(listOut.commandList || []).map((command) => ({node: command.node, name: command.name || command.node}))
             ec.message.clearErrors()
-            listText = listOut.reasonCode ? L('JMP\'s commands could not be listed: the number\'s texts come through this server\'s XMPP federation, which must be on and reach JMP') : ''
+            listText = !listOut.reasonCode ? '' : listOut.reasonCode === 'notConnected'
+                ? L('JMP\'s commands could not be listed: this server is not signed in to your XMPP account just now; try again in a minute')
+                : L('JMP\'s commands could not be listed: the number\'s texts come through this server\'s XMPP federation, which must be on and reach JMP')
             const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
             running = kept.chatBridgeId === chatBridgeId ? kept : null
             showRunning = !!running

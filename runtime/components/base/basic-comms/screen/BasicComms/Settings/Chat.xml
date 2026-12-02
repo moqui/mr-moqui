@@ -29,7 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
     chat@groupme-self-service is false. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
     get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
     JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false, and Account (JmpCommands:
-    JMP's account commands, J7). Mesh, when the server has a mesh radio or the user an address
+    JMP's account commands, J7); and "My JID is on another server" (connect#MyJmpElsewhere, plans/JMP-Chat2.md JC1): the
+    account's JID and password, which this server signs in to, the password never shown again. Mesh, when the server has a mesh radio or the user an address
     (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, store#AddressPeer (radio to radio from the people of direct rooms, CM9), end#MyFollow; docs/interfaces/Chat-Mesh.md):
     a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
     last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
@@ -112,6 +113,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><script><![CDATA[
             ec.message.addMessage(ec.resource.expand('Connected. Now text JMP\'s bot "change jabber id" and give it ${jid}', '', {jid: jmpOut.jid}), 'success')
         ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="connectJmpElsewhere">
+        <service-call name="org.moqui.chat.JmpServices.connect#MyJmpElsewhere" in-map="{phoneNumber:phoneNumber, jid:jid, password:password, host:host}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Signing in to your XMPP account: your JMP texts come here once it is connected</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -242,11 +249,17 @@ along with this software (see the LICENSE.md file). If not, see
             groupMeButton = groupMe.hasBridge ? L('Connect again') : L('Connect')
             // JMP: the numbers routed to the user, and which text through JMP (docs/interfaces/SMS.md#jmp)
             jmpNumberList = Array.from(jmp.numberList || []).filter((row) => row.jmp || (jmp.enabled && row.available)).map((row) => Object.assign({}, row,
-                {stateText: !row.jmp ? L('Not connected') : row.statusId === 'CbsConnected' ? L('Connected') : L('Connected, waiting for the first message'),
-                    jidText: row.jid || '', canConnect: !row.jmp && !!row.available && !!jmp.enabled && !!row.jid}))
+                {stateText: !row.jmp ? L('Not connected') : row.elsewhere ? (row.statusId === 'CbsConnected' ? L('Signed in') : row.lastErrorText || L('Signing in'))
+                    : row.statusId === 'CbsConnected' ? L('Connected') : L('Connected, waiting for the first message'),
+                    jidText: row.elsewhere ? ec.resource.expand('Signs in as ${jid}', '', {jid: row.accountJid || ''}) : row.jid || '',
+                    canConnect: !row.jmp && !!row.available && !!jmp.enabled && !!row.jid && !!jmp.federation}))
             showJmp = jmpNumberList.length > 0
-            jmpText = jmp.federation ? L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls. Connect a number, then text JMP\'s bot "change jabber id" with its address here.')
-                : L('This server\'s XMPP federation is off, so a JMP number\'s texts cannot come here yet: ask an administrator.')
+            // a JID on another server (J6): the numbers that may be connected, or already are that way
+            jmpElsewhereNumbers = jmpNumberList.filter((row) => jmp.enabled && ((!row.jmp && row.available) || row.elsewhere))
+            jmpElsewhereForm = {phoneNumber: jmpElsewhereNumbers.length ? jmpElsewhereNumbers[0].phoneNumber : '',
+                jid: (jmpElsewhereNumbers.find((row) => row.elsewhere) || {}).accountJid || '', password: '', host: ''}
+            jmpText = jmp.federation ? L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls. Connect a number, then text JMP\'s bot "change jabber id" with its address here; or, if JMP knows your JID on another XMPP server, sign in to it below.')
+                : L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls: sign in below to the XMPP account JMP knows, your JID on another server.')
             // Mesh: the user's own radios and what they follow (docs/interfaces/Chat-Mesh.md)
             const meshWhen = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : L('Not yet'))
             showMesh = !!mesh.enabled
@@ -383,6 +396,19 @@ along with this software (see the LICENSE.md file). If not, see
                                 <column><field-ref name="jidText"/><field-ref name="actionLink"/></column>
                             </columns>
                         </form-list>
+                        <section name="JmpElsewhere" condition="jmpElsewhereNumbers.length"><widgets>
+                            <label type="h6" text="My JID is on another server" style="q-mt-md q-mb-none"/>
+                            <form-single name="JmpElsewhereForm" transition="connectJmpElsewhere" map="jmpElsewhereForm">
+                                <field name="phoneNumber"><default-field title="Number">
+                                    <drop-down allow-empty="false"><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
+                                <field name="jid"><default-field title="JID" tooltip="The XMPP address JMP sends your texts to, as your XMPP app shows it"><text-line size="30" maxlength="320"/></default-field></field>
+                                <field name="password"><default-field title="Password" tooltip="The account's password, or an app password where the server has them. Empty keeps the one kept"><password size="30" maxlength="1024"/></default-field></field>
+                                <field name="host"><default-field title="Server (optional)" tooltip="Empty finds the server from the JID"><text-line size="30" maxlength="253"/></default-field></field>
+                                <field name="submitButton"><default-field title="Sign in"><submit/></default-field></field>
+                            </form-single>
+                            <label type="p" text="This server signs in to that account as your XMPP apps do and keeps the password encrypted; it is never shown again. Your apps keep working beside it."
+                                    style="text-caption m-muted q-mb-none"/>
+                        </widgets></section>
                         <label type="p" text="JMP's texts pass through JMP and this server unencrypted end to end. The number stays yours alone: it cannot be the system's text sender or a room's text member."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
                     </box-body></container-box>

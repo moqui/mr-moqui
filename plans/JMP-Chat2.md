@@ -1,6 +1,6 @@
 # JMP Chat 2
 
-Status 2026-12-02: plan. The JMP work after [JMP-Chat](archive/JMP-Chat.md) (J1 to J7 built, archived 2026-12-02): the
+Status 2026-12-02: JC0 and JC1 built; JC2 next, then the live run (JC3). The JMP work after [JMP-Chat](archive/JMP-Chat.md) (J1 to J7 built, archived 2026-12-02): the
 J6 path made ready for a live account, Jingle calls over that account's session, and the live run (JMP-Chat's J0) on a
 real JMP number whose JID is on a hosted XMPP server. Federation's live run waits for a public Moqui server (JC5).
 
@@ -24,7 +24,7 @@ real JMP number whose JID is on a hosted XMPP server. Federation's live run wait
 | Phase | Work |
 |---|---|
 | JC0 | Archive JMP-Chat and open this plan; its federation leftovers to Future-Plans, its live checks to Testing-Needed. |
-| JC1 | The J6 path ready for a live account (§3). |
+| JC1 | The J6 path ready for a live account (§3). Built Dec 2, with the gaps it found: `jmp::deliver_from` sent a client bridge's texts over federation, and `send#Message` dropped a local user's source bridge, so the owner's own text would have gone back to JMP (`ownerEcho`). |
 | JC2 | Jingle over the J6 session (§4). |
 | JC3 | The live run on the laptop (§5). |
 | JC4 | What the live run settles (§6). |

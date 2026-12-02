@@ -716,7 +716,8 @@ impl Router for HostRouter {
             if kind != "error" && crate::sip::jingle_stanza(domain, &stanza) {
                 return;
             }
-            if stanza.name() == "message" && kind != "error" {
+            // a message, or an error answering one the number sent (its delivery fails, JMP-Chat2 JC1)
+            if stanza.name() == "message" {
                 if let Some(to) = to {
                     self.to_number(domain, to, stanza);
                 }
@@ -850,10 +851,18 @@ impl HostRouter {
                     .collect()
             })
             .unwrap_or_default();
+        // an error's condition (RFC 6120 §8.3)
+        let condition = stanza
+            .get_child("error", ns::SERVER)
+            .or_else(|| stanza.get_child("error", ns::CLIENT))
+            .and_then(|error| error.children().find(|child| child.ns() == ns::STANZAS))
+            .map(|condition| condition.name().to_string())
+            .unwrap_or_default();
         let parameters = json!({
             "domain": domain, "from": attr(&stanza, "from"), "number": number.node.clone().unwrap_or_default(),
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"),
             "body": text_of("body", ns::CLIENT), "receivedId": receipt, "oobList": links, "addressList": addresses,
+            "errorCondition": condition,
         });
         let wire = self.wire.get().cloned();
         self.run(async move {
@@ -877,7 +886,8 @@ impl HostRouter {
                 attr(&stanza, "from"),
                 text("reasonCode")
             );
-            if text("reasonCode") == "notFound" {
+            // never an error for an error
+            if text("reasonCode") == "notFound" && attr(&stanza, "type") != "error" {
                 if let Some(wire) = wire {
                     let _ = wire.send(stanza_error(&stanza, "cancel", "item-not-found", None));
                 }

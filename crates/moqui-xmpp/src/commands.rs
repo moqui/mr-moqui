@@ -142,13 +142,13 @@ pub struct Command {
     pub name: String,
 }
 
-/// The iq asking `to` for its commands (XEP-0050 §2.2).
+/// The iq asking `to` for its commands (XEP-0050 §2.2), from `from` (none on a client's stream, where the server sets it).
 pub fn list(id: &str, from: &str, to: &str) -> Element {
-    E::new("iq", ns::CLIENT)
-        .a("type", "get")
-        .a("id", id.to_string())
-        .a("from", from.to_string())
-        .a("to", to.to_string())
+    let mut iq = E::new("iq", ns::CLIENT).a("type", "get").a("id", id.to_string());
+    if !from.is_empty() {
+        iq = iq.a("from", from.to_string());
+    }
+    iq.a("to", to.to_string())
         .c(E::new("query", ns::DISCO_ITEMS).a("node", COMMANDS))
         .build()
 }
@@ -175,7 +175,7 @@ pub fn commands_of(answer: &Element) -> Vec<Command> {
 }
 
 /// The iq running command `node` at `to`: `action` (`execute`, `next`, `prev`, `complete`, `cancel`) of session
-/// `session` (none to start), with a submitted form.
+/// `session` (none to start), with a submitted form; `from` as [`list`]'s.
 pub fn execute(
     id: &str,
     from: &str,
@@ -194,13 +194,11 @@ pub fn execute(
     if let Some(form) = form {
         command = command.c(form);
     }
-    E::new("iq", ns::CLIENT)
-        .a("type", "set")
-        .a("id", id.to_string())
-        .a("from", from.to_string())
-        .a("to", to.to_string())
-        .c(command)
-        .build()
+    let mut iq = E::new("iq", ns::CLIENT).a("type", "set").a("id", id.to_string());
+    if !from.is_empty() {
+        iq = iq.a("from", from.to_string());
+    }
+    iq.a("to", to.to_string()).c(command).build()
 }
 
 /// What a command answered: its session, status (`executing`, `completed`, `canceled`), the actions it allows next,

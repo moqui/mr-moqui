@@ -3,7 +3,9 @@
 // sender (store#PhoneNumber, update#VoicePolicy, store#Bridge) and as a rooms' text member (store#PhoneNumber,
 // check#SmsSend); and the user's own: connect#MyJmp makes the bridge
 // of a number routed to them and gives the address to register at JMP, refused for another's number, one on another
-// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. Every refusal has its positive case.
+// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. connect#MyJmpElsewhere (plans/JMP-Chat2.md
+// JC1) makes an sms-jmp-client bridge for a JID on another server, its password kept and never shown; an ownerEcho item is
+// refused but from the adapter. Every refusal has its positive case.
 // The adapter itself is crates/moqui-channels/src/jmp_tests.rs. Run: ./moq test framework --spec SmsJmp
 const ADMIN = "SMS_JMP_ADMIN"
 const OWNER = "SMS_JMP_OWNER"
@@ -66,6 +68,7 @@ function clean() {
         const owned = Array.from(ec.entity.find("moqui.chat.ChatBridge").condition("ownerUserId", OWNER).list()).map((row) => row.chatBridgeId)
         for (const chatBridgeId of [SMS, JMP].concat(owned)) {
             ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", chatBridgeId).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridgeInbound").condition("chatBridgeId", chatBridgeId).deleteAll()
             ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", chatBridgeId).deleteAll()
         }
     })
@@ -274,5 +277,77 @@ feature("a JMP command's SIP account becomes the number's JMP trunk, the same tr
         other.reasonCode == "notMine"
         owner.reasonCode == "federationOff"
         jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.registerFlag == "Y" && jmp.port == 5008
+    }
+})
+
+feature("a user's JMP number at a JID on another server: its password kept, never shown, and forgotten on disconnect", {
+    when() {
+        const elsewhere = (parameters) => as(OWNER, JMPS + "connect#MyJmpElsewhere", Object.assign({phoneNumber: NUM_MINE}, parameters))
+        const badJid = elsewhere({jid: "not a jid", password: "pw-1"})
+        const noPassword = elsewhere({jid: "person@example.org"})
+        const badHost = elsewhere({jid: "person@example.org", password: "pw-1", host: "bad host!"})
+        const notMine = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_THEIRS, jid: "person@example.org", password: "pw-1"})
+        const taken = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_SMS, jid: "person@example.org", password: "pw-1"})
+        const connected = elsewhere({jid: "Person@Example.org", password: "pw-1", host: "xmpp.example.org"})
+        const bridge = connected.chatBridgeId ? bridgeRow(connected.chatBridgeId) : null
+        const listed = as(OWNER, JMPS + "get#MyJmp")
+        // the same JID again keeps the password kept; another JID needs its own
+        const again = elsewhere({jid: "person@example.org"})
+        const kept = JSON.parse(bridgeRow(connected.chatBridgeId).configJson)
+        const otherJid = elsewhere({jid: "someone@example.org"})
+        // its commands go on the account's session, which no node runs here
+        const commands = as(OWNER, JMPS + "list#Commands", {chatBridgeId: connected.chatBridgeId})
+        // through federation instead: the same bridge, its account forgotten; then elsewhere again
+        const back = xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE}))
+        const federated = bridgeRow(back.chatBridgeId)
+        const elsewhereAgain = elsewhere({jid: "person@example.org", password: "pw-2"})
+        // disconnecting forgets the password
+        const done = as(OWNER, JMPS + "disconnect#MyJmp", {phoneNumber: NUM_MINE})
+        const forgotten = JSON.parse(bridgeRow(connected.chatBridgeId).configJson)
+        return {badJid, noPassword, badHost, notMine, taken, connected, bridge, listed, again, kept, otherJid, commands, back, federated,
+            elsewhereAgain, done, forgotten}
+    },
+    then({badJid, noPassword, badHost, notMine, taken, connected, bridge, listed, again, kept, otherJid, commands, back, federated,
+            elsewhereAgain, done, forgotten}) {
+        badJid.reasonCode == "badJid"
+        noPassword.reasonCode == "passwordRequired"
+        badHost.reasonCode == "badHost"
+        notMine.reasonCode == "notMine"
+        taken.reasonCode == "numberTaken"
+        connected.errors == ""
+        bridge.adapterName == "sms-jmp-client" && bridge.ownerUserId == OWNER && bridge.typeEnumId == "CbtSms"
+        JSON.parse(bridge.configJson).jid == "person@example.org"
+        JSON.parse(bridge.configJson).host == "xmpp.example.org"
+        JSON.parse(bridge.configJson).number == NUM_MINE
+        listed.numberList.some((row) => row.phoneNumber == NUM_MINE && row.elsewhere && row.accountJid == "person@example.org")
+        !JSON.stringify(listed).includes("pw-1")
+        again.errors == "" && kept.password == "pw-1"
+        otherJid.reasonCode == "passwordRequired"
+        commands.reasonCode == "notConnected"
+        back.chatBridgeId == connected.chatBridgeId
+        federated.adapterName == "sms-jmp" && JSON.parse(federated.configJson).jid == null && JSON.parse(federated.configJson).password == null
+        elsewhereAgain.chatBridgeId == connected.chatBridgeId
+        done.errors == "" && forgotten.password == null && forgotten.jid == "person@example.org"
+    }
+})
+
+feature("an item as the bridge owner's own (ownerEcho) is refused unless the adapter sent it", {
+    when() {
+        // the SMS bridge's inbound token, so the item is what is checked
+        const hash = sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.check#BridgeToken").parameters({chatBridgeId: SMS,
+            token: "sms-jmp-spec-token", hashOnly: true}).call()).tokenHash
+        sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", SMS).updateAll({inboundTokenHash: hash}))
+        const ingest = (ownerEcho) => sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.ingest#Event").parameters({chatBridgeId: SMS,
+            transactionId: "sms-jmp-own-" + ownerEcho, token: "sms-jmp-spec-token", itemList: [{itemId: "1", type: "message", externalRoomId: NUM_SMS + "/+15552229101",
+            externalEventId: "own-1", externalUserId: NUM_SMS, text: "from my phone", ownerEcho}]}).call()) || {}
+        const echo = ingest(true)
+        ec.message.clearErrors()
+        const plain = ingest(false)
+        ec.message.clearErrors()
+        return {echo, plain}
+    },
+    then({echo, plain}) {
+        echo.reasonCode == "localIdentity"
+        plain.reasonCode != "localIdentity"
     }
 })

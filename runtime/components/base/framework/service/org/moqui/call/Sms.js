@@ -712,6 +712,7 @@ function receive(p) {
   }
   if (!number || number.messagingBridgeId !== p.chatBridgeId) return { outcome: 'ignored', reasonCode: 'unknownNumber' }
   if (!theirs) return { outcome: 'ignored', reasonCode: 'badNumber' }
+  if (p.ownerEcho === true) return receiveOwn(p, ours, theirs)
   const threadList = threadNumbers && threadNumbers.length === 2 && threadNumbers[0] === ours ? threadNumbers[1].split(',').filter((n) => n) : null
   // the others it went to: a group's room, the sender and them. Our numbers are left out (two of ours in one group are
   // both ours), the sender is kept whatever is cut (then at most the bridge's group maximum less one others), and a
@@ -879,6 +880,29 @@ function receive(p) {
     }
   }
   // a webhook sent again answers as the first did, as a duplicate
+  return { outcome: out.duplicate === true ? 'duplicate' : first.outcome || 'waiting', reasonCode: first.reasonCode || null, message: first.message || null,
+    duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
+}
+
+/**
+ * A text the number's owner sent from another app of theirs (receive with ownerEcho: a JMP account's sent carbon,
+ * plans/JMP-Chat2.md JC1): their message in the pair room, never judged, keyword-checked, counted or sent again.
+ * ingest#Event takes it as the bridge owner's (ownerEcho), only on a bridge with an owner.
+ */
+function receiveOwn(p, ours, theirs) {
+  const pair = ec.service.sync().name('org.moqui.call.SmsServices.ensure#PairRoom').parameters({ ourNumber: ours, theirNumber: theirs })
+    .requireNewTransaction(true).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: pair.reasonCode || 'failed' }
+  if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
+  const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
+    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    ownerEcho: true, media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null,
+      fileName: file.fileName || null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
+  const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: p.chatBridgeId,
+    transactionId: String(p.eventId), transportVerified: true, itemList: [item] }).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: out.reasonCode || 'failed' }
+  const first = Array.from(out.outcomeList || [])[0] || {}
+  if (first.outcome === 'rejected') ec.logger.warn(`SMS ${p.messageId} (the owner's) on ${p.chatBridgeId} was rejected: ${first.reasonCode} ${first.message || ''}`)
   return { outcome: out.duplicate === true ? 'duplicate' : first.outcome || 'waiting', reasonCode: first.reasonCode || null, message: first.message || null,
     duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
 }

@@ -574,3 +574,96 @@ fn a_text_and_a_call_share_the_pair_room() {
         room
     );
 }
+
+#[test]
+fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
+    let bed = bed("+15550001006");
+    let _entered = bed.ctx.enter();
+    bed.text_in(THEIRS, "in-6", "Hello");
+    let room = bed.pair_room(THEIRS).expect("the pair room");
+    let seq = bed.send(&room, "Hi back", &[]);
+    bed.round();
+    let remote = bed.delivery(&room, seq).2;
+    assert!(!remote.is_empty());
+    // JMP refuses the text (a number it cannot reach): the error, its id the text's, fails the delivery
+    let (outcome, _) = bed.stanza_in(
+        GATEWAY,
+        &format!("{THEIRS}@{GATEWAY}"),
+        &[
+            ("type", text("error")),
+            ("id", text(&remote)),
+            ("errorCondition", text("item-not-found")),
+        ],
+    );
+    assert_eq!(outcome, "accepted");
+    let (state, reason, _, _) = bed.delivery(&room, seq);
+    assert_eq!((state.as_str(), reason.as_str()), ("CdsFailed", "deliveryFailed"));
+    // an error with no id is nobody's delivery
+    let (outcome, reason) = bed.stanza_in(GATEWAY, &format!("{THEIRS}@{GATEWAY}"), &[("type", text("error"))]);
+    assert_eq!((outcome.as_str(), reason.as_str()), ("refused", "notTaken"));
+
+    // a text alice sent from her phone (a sent carbon on the client's stream): hers in the pair room, not sent again
+    let (bridge, _) = moqui_core::service::chat_bridge::bridge_row(&bed.facade, &bed.bridge)
+        .unwrap()
+        .unwrap();
+    let account = super::Account::of(&bridge).unwrap();
+    let own = |id: &str, body: &str| super::Stanza {
+        domain: GATEWAY.to_string(),
+        from: format!("{THEIRS}@{GATEWAY}"),
+        kind: "chat".to_string(),
+        id: id.to_string(),
+        body: body.to_string(),
+        links: Vec::new(),
+        receipt: String::new(),
+        addresses: Vec::new(),
+        error: String::new(),
+        owner_echo: true,
+    };
+    let deliveries = bed.count("moqui.chat.ChatBridgeDelivery", &[("chatRoomId", text(&room))]);
+    let context = bed.ctx.factory().new_context();
+    {
+        let _request = context.enter();
+        let _authz = context.disable_authz();
+        super::take(&bed.facade, &bridge, &account, &own("phone-1", "On my way")).unwrap();
+    }
+    assert_eq!(bed.messages(&room), ["Hello", "Hi back", "On my way"]);
+    let alice = bed.field(
+        "moqui.chat.ChatActor",
+        &[("userId", text("alice")), ("kindEnumId", text("CakLocal"))],
+        "chatActorId",
+    );
+    let sender = bed.field(
+        "moqui.chat.ChatEvent",
+        &[("chatRoomId", text(&room)), ("bodyText", text("On my way"))],
+        "senderActorId",
+    );
+    assert_eq!(sender, alice, "stored as the bridge owner's");
+    bed.round();
+    assert_eq!(
+        bed.count("moqui.chat.ChatBridgeDelivery", &[("chatRoomId", text(&room))]),
+        deliveries,
+        "not sent back to JMP"
+    );
+
+    // a bridge with no owner speaks for no one: the owner's own text is refused
+    {
+        let _authz = bed.ctx.disable_authz();
+        let mut row = bed
+            .facade
+            .find("moqui.chat.ChatBridge")
+            .unwrap()
+            .eq("chatBridgeId", text(&bed.bridge))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("ownerUserId", Value::Null);
+        row.update(&bed.facade).unwrap();
+    }
+    {
+        let _request = context.enter();
+        let _authz = context.disable_authz();
+        super::take(&bed.facade, &bridge, &account, &own("phone-2", "Not mine")).unwrap();
+    }
+    errors();
+    assert_eq!(bed.messages(&room).len(), 3, "the unowned bridge's echo is not stored");
+}

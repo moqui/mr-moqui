@@ -198,8 +198,9 @@ along with this software (see the LICENSE.md file). If not, see
             domain to a phone number's JID on this server. The number's sms-jmp bridge takes it when domain is the bridge's
             gateway: a text from +outside@gateway goes through receive#Sms's path (the pair room, keywords, the spam judge,
             ingest#Event), oobList its files' links and addressList a group text's numbers (XEP-0033); receivedId, a receipt
-            (XEP-0184) for the delivery of that stanza id; a message from the bare gateway (JMP's bot) goes to the number's bot
-            room (JmpServices.ensure#BotRoom). outcome accepted, or refused with reasonCode notFound (no JMP bridge has the
+            (XEP-0184) for the delivery of that stanza id; type error with errorCondition, a sent text refused, fails the
+            delivery of that stanza id; a message from the bare gateway (JMP's bot) goes to the number's bot room
+            (JmpServices.ensure#BotRoom). outcome accepted, or refused with reasonCode notFound (no JMP bridge has the
             number), badDomain or notTaken.</description>
         <in-parameters>
             <parameter name="domain" required="true"/>
@@ -212,6 +213,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="receivedId"/>
             <parameter name="oobList" type="List"/>
             <parameter name="addressList" type="List"/>
+            <parameter name="errorCondition"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>
@@ -229,7 +231,9 @@ along with this software (see the LICENSE.md file). If not, see
             group's, of the sender and the others. externalThreadId, the provider's conversation the text came in (a Twilio
             Conversation): the room of the bridge's mapping that keeps it (store#MappingThread), whoever writes. metadata, an
             RCS message's place (location: latitude, longitude, label, address) and tapped suggestion (postback), kept on the
-            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).</description>
+            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).
+            ownerEcho: a text the number's owner sent from another app of theirs (a JMP account's sent carbon,
+            plans/JMP-Chat2.md JC1), stored in the pair room as the bridge owner's, unjudged and not sent again.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="eventId" required="true"/>
@@ -242,6 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mediaList" type="List"/>
             <parameter name="originMillis" type="Long"/>
             <parameter name="metadata" type="Map" allow-html="any"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>

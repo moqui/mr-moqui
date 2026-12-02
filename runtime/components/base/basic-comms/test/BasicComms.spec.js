@@ -266,6 +266,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("Get a code")
         // JMP: the user's number, not connected, and where its texts would come from
         page.output.includes("+15550009201") && page.output.includes("Address for JMP") && page.output.includes("Not connected")
+        // or at a JID on another server (plans/JMP-Chat2.md JC1): its account's form
+        page.output.includes("My JID is on another server") && page.output.includes("Sign in")
         // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
         page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
         after.dndAllowed.length == 0

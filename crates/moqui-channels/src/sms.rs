@@ -357,6 +357,10 @@ pub struct Inbound {
     /// The provider account the payload names (Twilio's `AccountSid`, Sinch's `project_id/app_id`): an RCS bridge hands
     /// a text to a number of an SMS bridge only of this same account ([`SmsProvider::account_of`]).
     pub account: Option<String>,
+    /// A text the number's owner sent from another app of theirs (a JMP account's `sent` carbon, JMP-Chat2 JC1): stored
+    /// in its room as the bridge owner's message, never judged, keyword-checked or delivered back (`ingest#Event`'s
+    /// `ownerEcho`, honoured only on a bridge with an owner).
+    pub owner_echo: bool,
 }
 
 /// A file a text that came in names, for the core to fetch ([`SmsProvider::media_auth`]).

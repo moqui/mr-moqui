@@ -54,7 +54,9 @@ along with this software (see the LICENSE.md file). If not, see
             (millis), relatesToExternalEventId (an edit's, reaction's or delete's target), key (a reaction), replyToExternalEventId,
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
-            fetched by the bridge's adapter when the item is worked, store#BridgeMedia)}. transportVerified: the bridge's adapter
+            fetched by the bridge's adapter when the item is worked, store#BridgeMedia), ownerEcho (true: a message the
+            bridge's owner sent from another app of theirs, stored as that owner's; only with transportVerified on a bridge
+            with an ownerUserId, else localIdentity)}. transportVerified: the bridge's adapter
             checked the request's signature itself (its webhook, ChatBridgeAdapter::webhook), so no token is needed; honored
             only inside that bridge's webhook (chat_bridge::webhook marks the context), else badToken. A security failure rejects the whole batch (reasonCode unknownBridge,
             bridgeDisabled, badToken, badTransaction, batchTooLarge or localIdentity; an error, nothing stored). Else the
@@ -100,6 +102,12 @@ along with this software (see the LICENSE.md file). If not, see
             const LOCAL_KEYS = ['userId', 'senderUserId', 'localUserId', 'chatActorId', 'senderActorId']
             if (items.some((item) => item && typeof item === 'object' && LOCAL_KEYS.some((key) => item[key] != null))) {
                 refuse('localIdentity', 'An item from a bridge may not name a local user'); return }
+            // the owner's own message from another app of theirs (a JMP account's sent carbon): only from the adapter, on a
+            // bridge one person owns, which speaks for that person alone
+            if (items.some((item) => item && typeof item === 'object' && item.ownerEcho != null && item.ownerEcho !== false)) {
+                if (transportVerified !== true || !bridge.ownerUserId || items.some((item) => item && item.ownerEcho != null && item.ownerEcho !== true)) {
+                    refuse('localIdentity', 'An item from a bridge may not name a local user'); return }
+            }
 
             // stored before it is acknowledged; a transaction sent before is not worked again
             ec.message.pushErrors()
@@ -463,52 +471,72 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!target || target.eventSeq == null) { outcome = 'waiting'; return }
             }
 
-            // the sender: its external user and actor, and a member of the room. A new one is made under the bridge's row lock,
-            // looked for again, so two batches of one new person at once make one (a lock on a missing row locks nothing)
-            const findExternal = () => Array.from(ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
-                    .condition('externalUserId', externalUserId).list())[0]
-            let externalUser = findExternal()
-            if (!externalUser) {
-                ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
-                externalUser = findExternal()
+            // the bridge owner's own message from another app of theirs (ingest#Event let it in): the owner's actor, a member of
+            // the room already; the bridge is its source, so it is not sent back
+            let ownerActorId = null
+            if (item.ownerEcho === true) {
+                const owner = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).one()?.ownerUserId
+                if (!owner) { reject('notMember', 'The bridge has no owner'); return }
+                const ownerActor = ec.service.sync().name('org.moqui.chat.ChatServices.get#LocalActors').parameter('userIdList', [owner])
+                        .call()?.actorMap?.[owner]
+                const ownerMember = ownerActor ? ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId)
+                        .condition('chatActorId', ownerActor).one() : null
+                if (!ownerMember || ownerMember.leftDate) { reject('notMember', 'The bridge owner is not in the room'); return }
+                const ownRoom = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
+                if (!ownRoom) { reject('noMapping', 'The mapped room is gone'); return }
+                if (ownRoom.archivedDate) { reject('archived', 'The room is archived'); return }
+                if (type !== 'message') { reject('malformed', 'The owner\'s own items are messages'); return }
+                ownerActorId = ownerActor
             }
-            if (!externalUser) {
-                externalUser = ec.entity.makeValue('moqui.chat.ChatExternalUser')
-                externalUser.setSequencedIdPrimary()
-                externalUser.setFields({chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
-                    avatarUrl: avatarUrl, createdDate: now}, true, null, null)
-                externalUser.create()
-            } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
-                if (displayName) externalUser.set('displayName', displayName)
-                if (avatarUrl) externalUser.set('avatarUrl', avatarUrl)
-                externalUser.update()
-            }
-            let actor = Array.from(ec.entity.find('moqui.chat.ChatActor').condition('chatExternalUserId', externalUser.chatExternalUserId).list())[0]
+            let actor = ownerActorId ? {chatActorId: ownerActorId} : null
             if (!actor) {
-                actor = ec.entity.makeValue('moqui.chat.ChatActor')
-                actor.setSequencedIdPrimary()
-                actor.setFields({kindEnumId: 'CakExternal', chatExternalUserId: externalUser.chatExternalUserId, createdDate: now}, true, null, null)
-                actor.create()
-            }
-            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
-            if (!room) { reject('noMapping', 'The mapped room is gone'); return }
-            if (room.archivedDate) { reject('archived', 'The room is archived'); return }
-            let member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-            if (member && member.leftDate) { reject('notMember', 'The sender was taken out of the room'); return }
-            if (!member) {
-                // as add#Member: the room's row lock, then a look again, so two first items make one member
-                ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('chatRoomId').forUpdate(true).one()
-                member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-            }
-            if (!member) {
-                member = ec.entity.makeValue('moqui.chat.ChatRoomMember')
-                member.setFields({chatRoomId: chatRoomId, chatActorId: actor.chatActorId, userId: null, roleEnumId: 'CmrMember', joinedDate: now,
-                    lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlNone', isPinned: 'N', isMuted: 'N'}, true, null, null)
-                member.create()
-                ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
-                    senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
-                    sourceChatBridgeId: chatBridgeId}).call()
-                if (ec.message.hasError()) return
+                // the sender: its external user and actor, and a member of the room. A new one is made under the bridge's row lock,
+                // looked for again, so two batches of one new person at once make one (a lock on a missing row locks nothing)
+                const findExternal = () => Array.from(ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
+                        .condition('externalUserId', externalUserId).list())[0]
+                let externalUser = findExternal()
+                if (!externalUser) {
+                    ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
+                    externalUser = findExternal()
+                }
+                if (!externalUser) {
+                    externalUser = ec.entity.makeValue('moqui.chat.ChatExternalUser')
+                    externalUser.setSequencedIdPrimary()
+                    externalUser.setFields({chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
+                        avatarUrl: avatarUrl, createdDate: now}, true, null, null)
+                    externalUser.create()
+                } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
+                    if (displayName) externalUser.set('displayName', displayName)
+                    if (avatarUrl) externalUser.set('avatarUrl', avatarUrl)
+                    externalUser.update()
+                }
+                actor = Array.from(ec.entity.find('moqui.chat.ChatActor').condition('chatExternalUserId', externalUser.chatExternalUserId).list())[0]
+                if (!actor) {
+                    actor = ec.entity.makeValue('moqui.chat.ChatActor')
+                    actor.setSequencedIdPrimary()
+                    actor.setFields({kindEnumId: 'CakExternal', chatExternalUserId: externalUser.chatExternalUserId, createdDate: now}, true, null, null)
+                    actor.create()
+                }
+                const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
+                if (!room) { reject('noMapping', 'The mapped room is gone'); return }
+                if (room.archivedDate) { reject('archived', 'The room is archived'); return }
+                let member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                if (member && member.leftDate) { reject('notMember', 'The sender was taken out of the room'); return }
+                if (!member) {
+                    // as add#Member: the room's row lock, then a look again, so two first items make one member
+                    ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+                    member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                }
+                if (!member) {
+                    member = ec.entity.makeValue('moqui.chat.ChatRoomMember')
+                    member.setFields({chatRoomId: chatRoomId, chatActorId: actor.chatActorId, userId: null, roleEnumId: 'CmrMember', joinedDate: now,
+                        lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlNone', isPinned: 'N', isMuted: 'N'}, true, null, null)
+                    member.create()
+                    ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
+                        senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
+                        sourceChatBridgeId: chatBridgeId}).call()
+                    if (ec.message.hasError()) return
+                }
             }
 
             // the mapping first: a second worker of the same item stops here, on the unique key
@@ -555,7 +583,7 @@ along with this software (see the LICENSE.md file). If not, see
                 let body = bodyText.trim() ? htmlOf(bodyText) : null
                 if (body && mentions.includes('@room')) body = body.replace(/(^|[^\w@])(@(?:all|everyone))(?![\w])/i, '$1<span data-mention-id="@room">$2</span>')
                 out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters(Object.assign({body: body,
-                    replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds}, common)).call()
+                    replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds, ownerEcho: !!ownerActorId}, common)).call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
                 // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the

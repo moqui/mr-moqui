@@ -2580,7 +2580,10 @@ along with this software (see the LICENSE.md file). If not, see
             senderActorId (authorization disabled only) sends as an actor: an external actor of a bridge
             (ChatBridgeServices.ingest#Event) posts as a current member of a room that is not archived, with no forward,
             clientRef or mentions and only the files its bridge stored (no uploader), and no link previews; its message reaches the room's agents only when the room's
-            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to.
+            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to. With ownerEcho
+            (authorization disabled only, ChatBridgeServices.process#InboundItem) a local user's actor's message came in on
+            sourceChatBridgeId: the bridge owner's own, sent from another app of theirs (a JMP account's sent carbon); it keeps
+            that source, so it does not go back, and its files are those the bridge stored (no uploader).
 
             In an encrypted room (C7) the browser sends encrypted, the Megolm ciphertext of the message (the m.room.encrypted
             content: algorithm m.megolm.v1.aes-sha2, ciphertext, session_id, sender_key, device_id), with no body, and
@@ -2603,6 +2606,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="forwardOfEventSeq" type="Integer"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (phase 16): one
@@ -2658,8 +2662,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (!sender && !externalActor) { ec.message.addError(ec.l10n.localize('No user to send the message')); return }
             if (privateText && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('A private text is sent by the server')); return }
-            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!senderActorId && !!sourceChatBridgeId
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 sender = null
@@ -2797,7 +2803,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rows = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', 'in', attachmentIds).list())
                 for (const id of attachmentIds) {
                     const row = rows.find((candidate) => candidate.chatAttachmentId === id)
-                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (sender ?? null) || row.eventSeq != null) {
+                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (ownEcho ? null : sender ?? null) || row.eventSeq != null) {
                         ec.message.addError(`Attachment ${id} not found`); return }
                     attachmentRows.push(row)
                 }

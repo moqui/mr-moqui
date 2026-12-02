@@ -13,7 +13,8 @@
  */
 
 //! The JMP client adapter without a server: its config, the gateway's messages as the stream gives them (direct, a
-//! carbon, archived), and a send going to the session of the node that holds the account, or tried again elsewhere.
+//! carbon, archived), the owner's own (a sent carbon), an error, the catch-up's pages, the trace's redaction, and a send
+//! going to the session of the node that holds the account, or tried again elsewhere.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use moqui_xmpp::minidom::Element;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use super::{stanza_of, JmpClientAdapter, Login, Running};
+use super::{read, redacted, stanza_of, CatchUp, JmpClientAdapter, Login, Read, Running};
 
 fn bridge(config: serde_json::Value) -> BridgeInfo {
     BridgeInfo {
@@ -141,5 +142,148 @@ fn a_send_goes_to_the_holders_session_and_is_tried_again_where_none_runs() {
             .map(Element::text)
             .as_deref(),
         Some("balance")
+    );
+}
+
+fn parse(xml: &str) -> Element {
+    xml.parse().unwrap()
+}
+
+const BOUND: &str = "ann@example.org/moqui";
+
+#[test]
+fn a_sent_carbon_is_the_owners_own_text_and_an_archived_copy_of_ours_is_nothing() {
+    // a text from the person's phone: the outside number it went to stands as its from, the owner's
+    let sent = parse(
+        "<message xmlns='jabber:client' from='ann@example.org' to='ann@example.org/moqui'>\
+         <sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>\
+         <message xmlns='jabber:client' type='chat' id='p1' from='ann@example.org/phone' to='+15557778888@cheogram.com'>\
+         <body>On my way</body><stanza-id xmlns='urn:xmpp:sid:0' by='ann@example.org' id='A-1'/></message>\
+         </forwarded></sent></message>",
+    );
+    let Read::Message(stanza, cursor) = read("ann@example.org", BOUND, &sent, "") else {
+        panic!("a sent carbon is a message")
+    };
+    assert!(stanza.owner_echo);
+    assert_eq!(
+        (stanza.from.as_str(), stanza.domain.as_str(), stanza.body.as_str()),
+        ("+15557778888@cheogram.com", "cheogram.com", "On my way")
+    );
+    assert_eq!(cursor.as_deref(), Some("A-1"));
+    // a chat state alone (no words, no file) is nothing
+    let typing = parse(
+        "<message xmlns='jabber:client' from='ann@example.org' to='ann@example.org/moqui'>\
+         <sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>\
+         <message xmlns='jabber:client' type='chat' from='ann@example.org/phone' to='+15557778888@cheogram.com'>\
+         <composing xmlns='http://jabber.org/protocol/chatstates'/></message></forwarded></sent></message>",
+    );
+    assert!(matches!(read("ann@example.org", BOUND, &typing, ""), Read::Other));
+    // archived: what this session sent is its delivery's; what the phone sent is the owner's
+    let archived = |from: &str| {
+        parse(&format!(
+            "<message xmlns='jabber:client' to='ann@example.org/moqui'><result xmlns='urn:xmpp:mam:2' queryid='q1' id='A-2'>\
+             <forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' type='chat' id='x' from='{from}' \
+             to='+15557778888@cheogram.com'><body>Hi</body></message></forwarded></result></message>"
+        ))
+    };
+    assert!(matches!(
+        read("ann@example.org", BOUND, &archived(BOUND), "q1"),
+        Read::Other
+    ));
+    let Read::Message(stanza, cursor) = read("ann@example.org", BOUND, &archived("ann@example.org/phone"), "q1") else {
+        panic!("the phone's archived text is a message")
+    };
+    assert!(stanza.owner_echo);
+    assert_eq!(cursor.as_deref(), Some("A-2"));
+    // another query's result is not this catch-up's
+    assert!(matches!(
+        read("ann@example.org", BOUND, &archived("ann@example.org/phone"), "q2"),
+        Read::Message(_, None)
+    ));
+}
+
+#[test]
+fn a_gateway_message_has_its_archive_id_and_an_error_its_condition() {
+    let live = parse(
+        "<message xmlns='jabber:client' type='chat' id='m2' from='+15557778888@cheogram.com/phone' to='ann@example.org/moqui'>\
+         <body>Hi</body><stanza-id xmlns='urn:xmpp:sid:0' by='ann@example.org' id='A-3'/></message>",
+    );
+    let Read::Message(stanza, cursor) = read("ann@example.org", BOUND, &live, "") else {
+        panic!("a message")
+    };
+    assert!(!stanza.owner_echo);
+    assert_eq!(cursor.as_deref(), Some("A-3"));
+    let refused = parse(
+        "<message xmlns='jabber:client' type='error' id='moqui-D7-1' from='+15550000000@cheogram.com'>\
+         <error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>",
+    );
+    let stanza = stanza_of(&refused).unwrap();
+    assert_eq!(
+        (stanza.kind.as_str(), stanza.error.as_str()),
+        ("error", "item-not-found")
+    );
+    let ping = parse("<iq xmlns='jabber:client' type='get' id='p'><ping xmlns='urn:xmpp:ping'/></iq>");
+    assert!(matches!(read("ann@example.org", BOUND, &ping, ""), Read::Ping));
+}
+
+#[test]
+fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
+    let since = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+    let mut catch_up = CatchUp {
+        iq: "i1".to_string(),
+        query: "q1".to_string(),
+        since: Some(since),
+        by_cursor: true,
+        pages: 1,
+    };
+    // the archive has more: the next page after the last id
+    let more = parse(
+        "<iq xmlns='jabber:client' type='result' id='i1'><fin xmlns='urn:xmpp:mam:2'>\
+         <set xmlns='http://jabber.org/protocol/rsm'><last>A-9</last></set></fin></iq>",
+    );
+    let next = catch_up.next(&more, None).expect("a next page");
+    let after = next
+        .get_child("query", moqui_xmpp::ns::MAM)
+        .and_then(|query| query.get_child("set", moqui_xmpp::ns::RSM))
+        .and_then(|set| set.get_child("after", moqui_xmpp::ns::RSM))
+        .map(Element::text);
+    assert_eq!(after.as_deref(), Some("A-9"));
+    assert_eq!(catch_up.iq, next.attr("id").unwrap());
+    // done
+    let done =
+        parse("<iq xmlns='jabber:client' type='result' id='i2'><fin xmlns='urn:xmpp:mam:2' complete='true'/></iq>");
+    assert!(catch_up.next(&done, None).is_none());
+    assert!(catch_up.iq.is_empty());
+    // a cursor the archive no longer has: by the time the stream dropped
+    let mut stale = CatchUp {
+        iq: "i3".to_string(),
+        query: "q3".to_string(),
+        since: Some(since),
+        by_cursor: true,
+        pages: 1,
+    };
+    let refused = parse(
+        "<iq xmlns='jabber:client' type='error' id='i3'><error type='cancel'>\
+         <item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>",
+    );
+    let by_time = stale.next(&refused, None).expect("by the time");
+    assert!(String::from(&by_time).contains("<field var=\"start\">") || String::from(&by_time).contains("var='start'"));
+    assert!(!stale.by_cursor);
+}
+
+#[test]
+fn the_trace_leaves_out_a_forms_passwords() {
+    let result = parse(
+        "<iq xmlns='jabber:client' type='result' id='x'><command xmlns='http://jabber.org/protocol/commands' status='completed'>\
+         <x xmlns='jabber:x:data' type='result'><field var='username'><value>15550100002</value></field>\
+         <field var='secret' type='text-private'><value>apple</value></field>\
+         <field var='b' label='SIP Password'><value>banana</value></field></x></command></iq>",
+    );
+    let shown = String::from(&redacted(&result));
+    assert!(!shown.contains("apple") && !shown.contains("banana"), "{shown}");
+    assert!(shown.contains("15550100002"));
+    assert!(
+        String::from(&result).contains("apple"),
+        "the stanza itself is unchanged"
     );
 }

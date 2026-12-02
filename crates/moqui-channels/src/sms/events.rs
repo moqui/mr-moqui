@@ -143,6 +143,9 @@ pub(crate) fn received(bridge: &BridgeInfo, settings: &Settings, text: &Inbound)
     if let Some(words) = &text.text {
         parameters.insert("text".to_string(), Value::string(words));
     }
+    if text.owner_echo {
+        parameters.insert("ownerEcho".to_string(), Value::Bool(true));
+    }
     if let Some(thread) = text.thread_id.as_deref().filter(|thread| !thread.is_empty()) {
         parameters.insert("externalThreadId".to_string(), Value::string(thread));
     }

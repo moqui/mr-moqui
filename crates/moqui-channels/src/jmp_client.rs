@@ -25,9 +25,18 @@
 //!   [`crate::lease`]; at most `chat@jmp-client-node-max` a node) runs its session on a thread of its own. A send on
 //!   another node is tried again until it reaches the holder's queue (not connected there).
 //! - **In**: messages from the gateway, and `received` carbons of them (one the person's other apps were sent), as the
-//!   `sms-jmp` adapter takes them; a server ping is answered. **Catch-up**: after a reconnect the account's archive
-//!   (XEP-0313) since the stream dropped. `sent` carbons (a text from the person's own phone) are not stored yet.
-//! - **Out**: the `sms-jmp` adapter's message, from the bound JID.
+//!   `sms-jmp` adapter takes them; a server ping is answered. A `sent` carbon (a text from the person's own phone, or
+//!   another app of theirs) is stored in its room as the bridge owner's message and not sent again (`ownerEcho`,
+//!   JMP-Chat2 JC1). An error answering a sent text fails its delivery.
+//! - **Catch-up**: the account's archive (XEP-0313) after the last archive id taken, kept on the bot room's mapping
+//!   (`ChatRoomBridge.syncCursor`, `JmpServices.store#SyncCursor`), so it holds across a restart; with none, since the
+//!   stream dropped. Pages of [`CATCH_UP_MAX`], at most [`CATCH_UP_PAGES`].
+//! - **Out**: the `sms-jmp` adapter's message, from the bound JID; its files through the account's HTTP upload
+//!   (XEP-0363), as this server's own file addresses need not be public.
+//! - **Requests** ([`request`]): an iq sent on a connected session and its answer waited for (JMP's account commands,
+//!   `jmp_commands`, and the upload's).
+//! - **Trace**: at `trace` on this module every stanza in and out is logged, a form's private fields (passwords) left
+//!   out; the sign-in's SASL is not logged. A capture stays in the local log.
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -60,8 +69,113 @@ const LEASE_FOR: Duration = Duration::from_secs(60);
 const PASS_EVERY: Duration = Duration::from_secs(15);
 /// The waits between a session's reconnects: doubling to the last.
 const BACKOFF: [u64; 5] = [2, 5, 15, 30, 60];
-/// How many archived messages a catch-up reads at most.
+/// How many archived messages a catch-up's page reads, and how many pages it reads at most.
 const CATCH_UP_MAX: u32 = 200;
+const CATCH_UP_PAGES: u32 = 5;
+/// How long an upload's slot and its PUT may take.
+const UPLOAD_WAIT: Duration = Duration::from_secs(20);
+const UPLOAD_PUT: Duration = Duration::from_secs(120);
+
+/// A connected session as other threads reach it: its outbox, its iqs waiting for answers, and the account's upload
+/// service once found.
+pub(crate) struct Link {
+    outbox: mpsc::UnboundedSender<Element>,
+    pending: Mutex<HashMap<String, std::sync::mpsc::Sender<Element>>>,
+    upload: Mutex<Option<(String, u64)>>,
+}
+
+/// The connected sessions of this node, by bridge.
+static LINKS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Link>>>> = std::sync::LazyLock::new(Mutex::default);
+
+/// The connected session of bridge `bridge_id` on this node.
+pub(crate) fn link(bridge_id: &str) -> Option<Arc<Link>> {
+    lock(&LINKS).get(bridge_id).cloned()
+}
+
+impl Link {
+    /// Send `iq` and wait up to `wait` for its answer (a result or an error).
+    ///
+    /// # Errors
+    ///
+    /// The session stopped, or no answer came in time.
+    pub(crate) fn request(&self, iq: Element, wait: Duration) -> Result<Element, String> {
+        let id = attr(&iq, "id");
+        if id.is_empty() {
+            return Err("an iq asked for needs an id".to_string());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        lock(&self.pending).insert(id.clone(), tx);
+        trace("out", &iq);
+        if self.outbox.send(iq).is_err() {
+            lock(&self.pending).remove(&id);
+            return Err("the account's session stopped".to_string());
+        }
+        let answer = rx.recv_timeout(wait);
+        lock(&self.pending).remove(&id);
+        answer.map_err(|_| "no answer in time".to_string())
+    }
+
+    /// The answer to a waiting iq: handed to its waiter (true), or not one (false).
+    fn answered(&self, stanza: &Element) -> bool {
+        if stanza.name() != "iq" || !matches!(attr(stanza, "type").as_str(), "result" | "error") {
+            return false;
+        }
+        match lock(&self.pending).remove(&attr(stanza, "id")) {
+            Some(waiter) => {
+                let _ = waiter.send(stanza.clone());
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Send `iq` on bridge `bridge_id`'s session on this node and wait up to `wait` for its answer.
+///
+/// # Errors
+///
+/// `notConnected` when no session of the bridge is connected on this node; else as [`Link::request`].
+pub(crate) fn request(bridge_id: &str, iq: Element, wait: Duration) -> Result<Element, String> {
+    link(bridge_id)
+        .ok_or_else(|| "notConnected: the account's session is not connected on this node".to_string())?
+        .request(iq, wait)
+}
+
+/// Log `stanza` at `trace`, a form's private fields and passwords left out.
+fn trace(direction: &str, stanza: &Element) {
+    if tracing::enabled!(tracing::Level::TRACE) {
+        tracing::trace!("JMP client {direction}: {}", String::from(&redacted(stanza)));
+    }
+}
+
+/// `stanza` with the values of its data forms' private fields (`text-private`, or a var or label naming a password)
+/// replaced.
+pub(crate) fn redacted(stanza: &Element) -> Element {
+    let mut copy = stanza.clone();
+    redact(&mut copy);
+    copy
+}
+
+fn redact(element: &mut Element) {
+    if element.is("field", moqui_xmpp::ns::DATA) {
+        let private = attr(element, "type") == "text-private"
+            || attr(element, "var").to_lowercase().contains("password")
+            || attr(element, "label").to_lowercase().contains("password");
+        if private {
+            for value in element.children_mut() {
+                if value.is("value", moqui_xmpp::ns::DATA) {
+                    *value = Element::builder("value", moqui_xmpp::ns::DATA)
+                        .append("[redacted]")
+                        .build();
+                }
+            }
+            return;
+        }
+    }
+    for child in element.children_mut() {
+        redact(child);
+    }
+}
 
 /// A running session's handle: its outbox and its stop.
 struct Running {
@@ -187,7 +301,9 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         let outbox = lock(&self.inner.sessions)
             .get(&bridge.chat_bridge_id)
             .map(|running| running.outbox.clone());
-        jmp::deliver_from(bridge, request, &login.account, &login.jid, |stanzas, id| {
+        let bridge_id = bridge.chat_bridge_id.clone();
+        let links = |request: &DeliveryRequest| upload_all(&bridge_id, &login, request);
+        jmp::deliver_from(bridge, request, &login.account, &login.jid, links, |stanzas, id| {
             let Some(outbox) = &outbox else {
                 return DeliveryOutcome::Retry {
                     error: "the account's session does not run on this node".to_string(),
@@ -465,13 +581,36 @@ async fn run_once(
     );
     note_status(weak, bridge, true, None);
     let (mut reader, mut writer) = (session.reader, session.writer);
-    // what came while the stream was down, from the account's archive
-    let mut catching_up = None;
-    if let Some(since) = since {
-        let (query, query_id) = client::mam_query(None, Some(&since.to_string()), CATCH_UP_MAX);
+    // reachable from other threads while connected: its requests' answers come back on this stream
+    let (outbox, mut requests) = mpsc::unbounded_channel();
+    let link = Arc::new(Link {
+        outbox,
+        pending: Mutex::default(),
+        upload: Mutex::default(),
+    });
+    lock(&LINKS).insert(bridge.chat_bridge_id.clone(), Arc::clone(&link));
+    let _registered = Registered(bridge.chat_bridge_id.clone(), Arc::clone(&link));
+    // what came while the stream was down, from the account's archive: after the last archive id taken, else since the
+    // stream dropped
+    let mut catch_up = CatchUp::default();
+    let cursor = with_context(weak, |_| sync_cursor(bridge)).flatten();
+    if cursor.is_some() || since.is_some() {
+        let (query, query_id) = client::mam_query(
+            cursor.as_deref(),
+            since.map(|since| since.to_string()).as_deref(),
+            CATCH_UP_MAX,
+        );
+        catch_up = CatchUp {
+            iq: attr(&query, "id"),
+            query: query_id,
+            since,
+            by_cursor: cursor.is_some(),
+            pages: 1,
+        };
+        trace("out", &query);
         writer.send(&query).await?;
-        catching_up = Some(query_id);
     }
+    let mut cursor = cursor;
     loop {
         if stop.load(Ordering::SeqCst) {
             writer.close().await;
@@ -480,16 +619,153 @@ async fn run_once(
         tokio::select! {
             stanza = reader.next() => {
                 let stanza = stanza?;
-                if let Some(answer) = take(weak, bridge, &login.account, &stanza, catching_up.as_deref()) {
+                trace("in", &stanza);
+                if link.answered(&stanza) {
+                    continue;
+                }
+                // the catch-up's end: its next page, or done
+                if !catch_up.iq.is_empty() && stanza.name() == "iq" && attr(&stanza, "id") == catch_up.iq {
+                    if let Some(next) = catch_up.next(&stanza, cursor.as_deref()) {
+                        trace("out", &next);
+                        writer.send(&next).await?;
+                    }
+                    continue;
+                }
+                let taken = take(weak, bridge, login, &session.bound, &stanza, &catch_up.query);
+                if let Some(answer) = taken.answer {
+                    trace("out", &answer);
                     writer.send(&answer).await?;
+                }
+                if let Some(id) = taken.cursor.filter(|id| cursor.as_deref() != Some(id.as_str())) {
+                    with_context(weak, |_| store_sync_cursor(bridge, &id));
+                    cursor = Some(id);
                 }
             }
             out = inbox.recv() => {
                 let Some(out) = out else { return Ok(()) };
+                trace("out", &out);
                 writer.send(&out).await?;
+            }
+            out = requests.recv() => {
+                if let Some(out) = out {
+                    writer.send(&out).await?;
+                }
             }
             () = tokio::time::sleep(Duration::from_millis(500)) => {}
         }
+    }
+}
+
+/// A connected session's link, taken out of [`LINKS`] when its run ends.
+struct Registered(String, Arc<Link>);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        let mut links = lock(&LINKS);
+        if links.get(&self.0).is_some_and(|link| Arc::ptr_eq(link, &self.1)) {
+            links.remove(&self.0);
+        }
+        // whoever waits for an answer is told now, not at its timeout
+        lock(&self.1.pending).clear();
+    }
+}
+
+/// A catch-up in progress: its iq's id, its query's id, and how it started.
+#[derive(Default)]
+struct CatchUp {
+    iq: String,
+    query: String,
+    since: Option<jiff::Timestamp>,
+    by_cursor: bool,
+    pages: u32,
+}
+
+impl CatchUp {
+    /// The archive's answer to the catch-up's iq: the next page's query while the archive has more (after the last id
+    /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when done.
+    fn next(&mut self, answer: &Element, cursor: Option<&str>) -> Option<Element> {
+        let query = if attr(answer, "type") == "error" {
+            // a cursor the archive no longer has: since the stream dropped, if known
+            if !self.by_cursor {
+                tracing::warn!("JMP client: the account's archive refused the catch-up");
+                return self.done();
+            }
+            let Some(since) = self.since else {
+                tracing::warn!("JMP client: the account's archive does not know the catch-up's cursor");
+                return self.done();
+            };
+            self.by_cursor = false;
+            client::mam_query(None, Some(&since.to_string()), CATCH_UP_MAX)
+        } else {
+            let fin = answer.get_child("fin", moqui_xmpp::ns::MAM);
+            let complete = fin.is_none_or(|fin| attr(fin, "complete") == "true");
+            if complete || self.pages >= CATCH_UP_PAGES {
+                return self.done();
+            }
+            let last = fin
+                .and_then(|fin| fin.get_child("set", moqui_xmpp::ns::RSM))
+                .and_then(|set| set.get_child("last", moqui_xmpp::ns::RSM))
+                .map(Element::text)
+                .or_else(|| cursor.map(str::to_string));
+            let Some(last) = last else { return self.done() };
+            self.pages += 1;
+            client::mam_query(Some(&last), None, CATCH_UP_MAX)
+        };
+        let (iq, query_id) = query;
+        self.iq = attr(&iq, "id");
+        self.query = query_id;
+        Some(iq)
+    }
+
+    fn done(&mut self) -> Option<Element> {
+        self.iq.clear();
+        None
+    }
+}
+
+/// Run `work` in a context of the server, authorization off; `None` when it is stopping.
+fn with_context<T>(weak: &Weak<ExecutionContextFactory>, work: impl FnOnce(&EntityFacade) -> T) -> Option<T> {
+    let factory = weak.upgrade()?;
+    let facade = factory.entity()?;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    Some(work(&facade))
+}
+
+/// The last archive id taken, kept on the bot room's mapping (`JmpServices.ensure#BotRoom`).
+fn sync_cursor(bridge: &BridgeInfo) -> Option<String> {
+    match crate::call(
+        "org.moqui.chat.JmpServices.ensure#BotRoom",
+        std::collections::BTreeMap::from([("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id))]),
+    ) {
+        Ok(out) => out
+            .get("syncCursor")
+            .map(to_plain_string)
+            .filter(|cursor| !cursor.is_empty()),
+        Err(error) => {
+            tracing::warn!(
+                "JMP client bridge {}: the catch-up's cursor was not read: {error}",
+                bridge.chat_bridge_id
+            );
+            None
+        }
+    }
+}
+
+/// Keep the last archive id taken (`JmpServices.store#SyncCursor`); a failure is logged.
+fn store_sync_cursor(bridge: &BridgeInfo, cursor: &str) {
+    if let Err(error) = crate::call(
+        "org.moqui.chat.JmpServices.store#SyncCursor",
+        std::collections::BTreeMap::from([
+            ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
+            ("syncCursor".to_string(), Value::string(cursor)),
+        ]),
+    ) {
+        tracing::warn!(
+            "JMP client bridge {}: the catch-up's cursor was not kept: {error}",
+            bridge.chat_bridge_id
+        );
     }
 }
 
@@ -514,47 +790,196 @@ async fn connect(place: &Place, allow_internal: bool) -> Result<tokio::net::TcpS
     Err(last)
 }
 
-/// A stanza from the account's stream: a message of the gateway (direct, a `received` carbon, or archived) taken as
-/// the `sms-jmp` adapter takes one; a server's ping answered (the answer returned).
+/// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken.
+#[derive(Default)]
+struct Taken {
+    answer: Option<Element>,
+    cursor: Option<String>,
+}
+
+/// What a stanza of the account's stream is: a message to take (with its archive id) or nothing of the bridge's.
+pub(crate) enum Read {
+    Message(Box<Stanza>, Option<String>),
+    Ping,
+    Other,
+}
+
+/// Read a stanza of the account `login_jid`'s stream (bound to `bound`): a message of the gateway (direct, a `received`
+/// carbon, or archived by query `query_id`) as the `sms-jmp` adapter takes one; a `sent` carbon, or an archived message
+/// the account sent from another app, as the owner's (`owner_echo`); a server's ping. The account's own messages from
+/// this session (an archived copy) are nothing.
+pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &str) -> Read {
+    if stanza.name() == "iq" {
+        if attr(stanza, "type") == "get" && stanza.has_child("ping", moqui_xmpp::ns::PING) {
+            return Read::Ping;
+        }
+        return Read::Other;
+    }
+    if stanza.name() != "message" {
+        return Read::Other;
+    }
+    let live_id = || client::stanza_id(stanza, login_jid);
+    let archived = (!query_id.is_empty())
+        .then(|| client::mam_result(stanza, query_id))
+        .flatten();
+    let (message, archive_id, sent) = if let Some((archived, id)) = archived {
+        let from = attr(&archived, "from");
+        let mine = from
+            .split('/')
+            .next()
+            .is_some_and(|bare| bare.eq_ignore_ascii_case(login_jid));
+        if mine && from.eq_ignore_ascii_case(bound) {
+            // what this session sent: its delivery has it
+            return Read::Other;
+        }
+        (archived, Some(id).filter(|id| !id.is_empty()), mine)
+    } else if let Some((kind, inner)) = client::carbon(stanza) {
+        let id = client::stanza_id(&inner, login_jid).or_else(live_id);
+        (inner, id, kind == "sent")
+    } else {
+        (stanza.clone(), live_id(), false)
+    };
+    let parsed = if sent {
+        // the outside number's (or the gateway's) JID it went to stands as its from
+        if attr(&message, "type") == "error" {
+            return Read::Other;
+        }
+        let to = attr(&message, "to");
+        let domain = to
+            .split('/')
+            .next()
+            .and_then(|bare| bare.rsplit('@').next())
+            .unwrap_or("")
+            .to_lowercase();
+        stanza_of(&message).map(|mut parsed| {
+            parsed.from = to;
+            parsed.domain = domain;
+            parsed.owner_echo = true;
+            parsed
+        })
+    } else {
+        stanza_of(&message)
+    };
+    match parsed {
+        Some(parsed) if parsed.owner_echo && parsed.body.is_empty() && parsed.links.is_empty() => Read::Other,
+        Some(parsed) => Read::Message(Box::new(parsed), archive_id),
+        None => Read::Other,
+    }
+}
+
+/// Take a stanza of the account's stream (see [`read`]); a server's ping answered.
 fn take(
     weak: &Weak<ExecutionContextFactory>,
     bridge: &BridgeInfo,
-    account: &Account,
+    login: &Login,
+    bound: &str,
     stanza: &Element,
-    query_id: Option<&str>,
-) -> Option<Element> {
-    if stanza.name() == "iq" {
-        if attr(stanza, "type") == "get" && stanza.has_child("ping", moqui_xmpp::ns::PING) {
-            return Some(moqui_xmpp::session::xml::iq_result(stanza).build());
+    query_id: &str,
+) -> Taken {
+    match read(&login.jid, bound, stanza, query_id) {
+        Read::Ping => Taken {
+            answer: Some(moqui_xmpp::session::xml::iq_result(stanza).build()),
+            cursor: None,
+        },
+        Read::Other => Taken::default(),
+        Read::Message(parsed, archive_id) => {
+            let taken = with_context(weak, |facade| jmp::take(facade, bridge, &login.account, &parsed));
+            match taken {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => tracing::error!(
+                    "JMP client bridge {}: a message was not taken: {error}",
+                    bridge.chat_bridge_id
+                ),
+                // the server is stopping: the archive has it for the next catch-up
+                None => return Taken::default(),
+            }
+            Taken {
+                answer: None,
+                cursor: archive_id,
+            }
         }
-        return None;
     }
-    if stanza.name() != "message" {
-        return None;
-    }
-    let message = if let Some((archived, _)) = query_id.and_then(|query| client::mam_result(stanza, query)) {
-        archived
-    } else if let Some((kind, inner)) = client::carbon(stanza) {
-        if kind != "received" {
-            return None;
+}
+
+/// The links of the files of `request`, each uploaded through the account's HTTP upload service (XEP-0363) on the
+/// session of bridge `bridge_id`.
+fn upload_all(bridge_id: &str, login: &Login, request: &DeliveryRequest) -> Result<Vec<String>, String> {
+    let link = link(bridge_id).ok_or_else(|| "the account's session is not connected on this node".to_string())?;
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| "no context to read the files in".to_string())?;
+    let (service, max) = upload_service(&link, login)?;
+    let mut links = Vec::new();
+    for file in &request.attachments {
+        let media = moqui_core::service::chat_bridge::delivery_file(&factory, bridge_id, &file.chat_attachment_id)
+            .ok_or_else(|| "a file of the message could not be read".to_string())?;
+        let size = u64::try_from(media.bytes.len()).unwrap_or(u64::MAX);
+        if max > 0 && size > max {
+            return Err(format!("a file is over the account's upload limit of {max} bytes"));
         }
-        inner
-    } else {
-        stanza.clone()
-    };
-    let parsed = stanza_of(&message)?;
-    let factory = weak.upgrade()?;
-    let facade = factory.entity()?;
-    let context = factory.new_context();
-    let _entered = context.enter();
-    let _authz = context.disable_authz();
-    if let Err(error) = jmp::take(&facade, bridge, account, &parsed) {
-        tracing::error!(
-            "JMP client bridge {}: a message was not taken: {error}",
-            bridge.chat_bridge_id
-        );
+        let name: String = media
+            .file_name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
+            .take(128)
+            .collect();
+        let name = if name.trim().is_empty() {
+            "file".to_string()
+        } else {
+            name
+        };
+        let id = moqui_xmpp::session::xml::random_id();
+        let answer = link.request(
+            client::upload_request(&id, &service, &name, size, &media.content_type),
+            UPLOAD_WAIT,
+        )?;
+        let slot = client::slot_of(&answer).ok_or_else(|| "the account's upload service gave no slot".to_string())?;
+        let mut headers = slot.headers.clone();
+        if !media.content_type.is_empty() {
+            headers.push(("Content-Type".to_string(), media.content_type.clone()));
+        }
+        let response = moqui_lib::http::RestClient::new()
+            .connect_timeout(Duration::from_secs(10))
+            .deny_internal_addresses(!login.allow_internal)
+            .https_only(true)
+            .open(moqui_lib::http::OpenRequest {
+                method: moqui_lib::http::Method::Put,
+                url: slot.put.clone(),
+                headers,
+                body: Some(media.bytes.into()),
+                timeout: Some(UPLOAD_PUT),
+            })
+            .map_err(|error| format!("the upload: {}", error.message()))?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("the upload answered {}", response.status));
+        }
+        links.push(slot.get);
     }
-    None
+    Ok(links)
+}
+
+/// The account's upload service and its largest file, found once a session (its server's disco items).
+fn upload_service(link: &Link, login: &Login) -> Result<(String, u64), String> {
+    if let Some(found) = lock(&link.upload).clone() {
+        return Ok(found);
+    }
+    let domain = login.jid.rsplit('@').next().unwrap_or("").to_string();
+    let items = link.request(
+        client::disco_items(&moqui_xmpp::session::xml::random_id(), &domain),
+        UPLOAD_WAIT,
+    )?;
+    let mut candidates = client::items_of(&items);
+    candidates.insert(0, domain);
+    for candidate in candidates.into_iter().take(20) {
+        let info = link.request(
+            client::disco_info(&moqui_xmpp::session::xml::random_id(), &candidate),
+            UPLOAD_WAIT,
+        )?;
+        if let Some(max) = client::upload_service(&info) {
+            *lock(&link.upload) = Some((candidate.clone(), max));
+            return Ok((candidate, max));
+        }
+    }
+    Err("the account's server has no file upload (XEP-0363)".to_string())
 }
 
 /// A gateway message's parts, as `receive#JmpStanza` takes them.
@@ -585,6 +1010,11 @@ pub(crate) fn stanza_of(message: &Element) -> Option<Stanza> {
                 .collect()
         })
         .unwrap_or_default();
+    let error = message
+        .get_child("error", moqui_xmpp::ns::CLIENT)
+        .and_then(|error| error.children().find(|child| child.ns() == moqui_xmpp::ns::STANZAS))
+        .map(|condition| condition.name().to_string())
+        .unwrap_or_default();
     Some(Stanza {
         domain,
         from,
@@ -594,6 +1024,8 @@ pub(crate) fn stanza_of(message: &Element) -> Option<Stanza> {
         links,
         receipt,
         addresses,
+        error,
+        owner_echo: false,
     })
 }
 
