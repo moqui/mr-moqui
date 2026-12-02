@@ -132,7 +132,10 @@ LAN. Both are new here.
   shows the radio's preset and never changes it without being asked.
 - **TCP is local only.** The companion's TCP link is treated as unauthenticated and unencrypted *(check)*: a radio's
   host must be loopback or a private address unless a conf setting says otherwise, and the setup says that anyone on
-  that network can use the radio.
+  that network can use the radio. Decided 2026-12-01 (CM3 review): a radio's senders count as verified (§4.5) only
+  over a trusted link, a serial radio or a TCP radio on loopback; a TCP radio on another host counts only when an
+  admin turns on that radio's "trust this network", off by default, with the warning that anyone on that network can
+  take the radio over and post as any registered address.
 - **Several radios** on one server: one per bridge. Two radios on one mesh for one bridge is not supported.
 - **The clock.** A node with no internet has no NTP. The server sets its radio's clock at connect; where the server's
   own clock is unsure (no NTP since start) the Mesh section says so, and nothing in §4.6 depends on two clocks agreeing
