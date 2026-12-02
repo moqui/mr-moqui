@@ -1,0 +1,177 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! A direct message to the server's radio is a line (plans/Chat-Mesh.md §4.3, docs/interfaces/Chat-Mesh.md):
+//!
+//! - `rooms`: the rooms followed on the mesh, each with its tag (`1 Ops, 2 Family`);
+//! - `<n> text` posts to room n; a line that is none of these posts to the room used last;
+//! - `to <name> text` writes to a person (a direct room, followed);
+//! - `follow <room>`, `unfollow <n>`, `quiet <duration>` or `quiet <n> <duration>` (`30m`, `2h`, `1d`, `off`),
+//!   `more` (the rest of the last message cut), `help`;
+//! - `!<command>` is a chat command (docs/tools/Chat-Commands.md): it goes to the user's room with the node, tag 0, as
+//!   `0 <command>` does, and the node's answer comes back as `0 <answer>`;
+//! - `link <code>`, or the 8 digits alone, from a radio not linked yet.
+//!
+//! The words are read in any case. A line that starts with a number posts to that room, so a message that starts with
+//! a number goes with its tag (`1 5 people here`).
+
+/// A line as the node reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    Empty,
+    Help,
+    Rooms,
+    More,
+    /// `<n> text`.
+    Post {
+        tag: i64,
+        text: String,
+    },
+    /// A line that is no command: to the room used last.
+    Bare(String),
+    /// `to <name> text`.
+    To {
+        name: String,
+        text: String,
+    },
+    Follow(String),
+    Unfollow(i64),
+    /// `quiet [n] <duration>`: minutes (None: off).
+    Quiet {
+        tag: Option<i64>,
+        minutes: Option<i64>,
+    },
+    /// `!<command>`: to the node.
+    Command(String),
+    /// `link <code>`.
+    Link(String),
+    /// A command word with what it needs missing: what to say.
+    Invalid(&'static str),
+}
+
+/// The longest quiet: a week.
+pub const QUIET_MAX_MINUTES: i64 = 7 * 24 * 60;
+
+/// Minutes of a duration: `30m`, `2h`, `1d` (a number alone is minutes).
+pub fn duration_minutes(text: &str) -> Option<i64> {
+    let text = text.trim().to_ascii_lowercase();
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    let number: i64 = digits.parse().ok()?;
+    let unit = text.get(digits.len()..).unwrap_or_default().trim();
+    let factor = match unit {
+        "" | "m" | "min" | "mins" | "minute" | "minutes" => 1,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 60,
+        "d" | "day" | "days" => 24 * 60,
+        _ => return None,
+    };
+    Some(number.saturating_mul(factor).min(QUIET_MAX_MINUTES)).filter(|minutes| *minutes > 0)
+}
+
+/// The 8 digits of a link code, when the line is one alone.
+pub fn bare_code(text: &str) -> Option<&str> {
+    let text = text.trim();
+    (text.len() == 8 && text.bytes().all(|b| b.is_ascii_digit())).then_some(text)
+}
+
+/// Reads one line. See the module notes.
+pub fn parse(text: &str) -> Line {
+    let text = text.trim();
+    if text.is_empty() {
+        return Line::Empty;
+    }
+    if let Some(command) = text.strip_prefix('!') {
+        let command = command.trim();
+        return Line::Command(if command.is_empty() {
+            "help".to_string()
+        } else {
+            command.to_string()
+        });
+    }
+    let (word, rest) = match text.split_once(char::is_whitespace) {
+        Some((word, rest)) => (word, rest.trim()),
+        None => (text, ""),
+    };
+    let lower = word.to_ascii_lowercase();
+    match lower.as_str() {
+        "help" | "?" if rest.is_empty() => return Line::Help,
+        "rooms" if rest.is_empty() => return Line::Rooms,
+        "more" if rest.is_empty() => return Line::More,
+        "follow" => {
+            return if rest.is_empty() {
+                Line::Invalid("follow <room>: a room you are in")
+            } else {
+                Line::Follow(rest.to_string())
+            };
+        }
+        "unfollow" => {
+            return match rest.parse::<i64>() {
+                Ok(tag) if tag >= 0 => Line::Unfollow(tag),
+                _ => Line::Invalid("unfollow <n>: the room's number from rooms"),
+            };
+        }
+        "quiet" => {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let off = |word: &str| word.eq_ignore_ascii_case("off");
+            return match words.as_slice() {
+                [one] if off(one) => Line::Quiet {
+                    tag: None,
+                    minutes: None,
+                },
+                [one] => match duration_minutes(one) {
+                    Some(minutes) => Line::Quiet {
+                        tag: None,
+                        minutes: Some(minutes),
+                    },
+                    None => Line::Invalid("quiet 2h, quiet 30m, quiet off, or quiet <n> 2h for one room"),
+                },
+                [tag, when] => match (tag.parse::<i64>(), off(when), duration_minutes(when)) {
+                    (Ok(tag), true, _) => Line::Quiet {
+                        tag: Some(tag),
+                        minutes: None,
+                    },
+                    (Ok(tag), false, Some(minutes)) => Line::Quiet {
+                        tag: Some(tag),
+                        minutes: Some(minutes),
+                    },
+                    _ => Line::Invalid("quiet 2h, quiet 30m, quiet off, or quiet <n> 2h for one room"),
+                },
+                _ => Line::Invalid("quiet 2h, quiet 30m, quiet off, or quiet <n> 2h for one room"),
+            };
+        }
+        "to" => {
+            return match rest.split_once(char::is_whitespace) {
+                Some((name, said)) if !said.trim().is_empty() => Line::To {
+                    name: name.to_string(),
+                    text: said.trim().to_string(),
+                },
+                _ => Line::Invalid("to <name> <text>"),
+            };
+        }
+        "link" if !rest.is_empty() => return Line::Link(rest.to_string()),
+        _ => {}
+    }
+    if let Ok(tag) = word.parse::<i64>() {
+        if word.bytes().all(|b| b.is_ascii_digit()) && word.len() <= 3 {
+            return if rest.is_empty() {
+                Line::Invalid("<n> <text>: what to post after the room's number")
+            } else {
+                Line::Post {
+                    tag,
+                    text: rest.to_string(),
+                }
+            };
+        }
+    }
+    Line::Bare(text.to_string())
+}

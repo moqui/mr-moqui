@@ -27,6 +27,9 @@
 //!   pair room, then `ingest#Event`) and `ChatBridgeServices.note#DeliveryReceipt` for a delivery receipt.
 //! - [`providers`]: one module a provider. [`providers::telnyx`] is the `sms` adapter's, on the Telnyx Messaging API
 //!   v2; [`providers::sinch`] is `sms-sinch`'s, on the Sinch Conversation API.
+//! - [`groupme`]: one person's GroupMe account (docs/interfaces/GroupMe.md).
+//! - `mesh` (feature `mesh`): a mesh radio attached to the server, `meshcore` (plans/Chat-Mesh.md §4.3,
+//!   docs/interfaces/Chat-Mesh.md), on moqui-mesh. [`lease`] holds one node's claim on each of these connections.
 //! - Business RCS (plans/archive/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
 //!   ([`sms::Channel::Rcs`]): `rcs-twilio` ([`providers::twilio::Twilio::rcs`]) and `rcs-sinch`
 //!   ([`providers::sinch::Sinch::rcs`]), bridges of type `CbtRcs`, with SMS and MMS from our number as the fallback and
@@ -38,6 +41,9 @@
 //! unknown bridge's does.
 
 pub mod groupme;
+pub mod lease;
+#[cfg(feature = "mesh")]
+pub mod mesh;
 pub mod providers;
 pub mod sms;
 
@@ -67,6 +73,8 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
         Arc::new(sms::SmsAdapter::new(providers::twilio::Twilio::rcs())),
         Arc::new(sms::SmsAdapter::new(providers::sinch::Sinch::rcs())),
         Arc::new(groupme::GroupMeAdapter::default()),
+        #[cfg(feature = "mesh")]
+        Arc::new(mesh::MeshAdapter::default()),
     ]
 }
 

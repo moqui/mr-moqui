@@ -2,7 +2,8 @@
 // mount (IronStone's /qapps/Comms, when it is installed) with that app's extensions, and the launcher has one Comms; a
 // user with no party (users only) uses the mail settings; the user search leaves out disabled and system accounts; the
 // provider hooks answer for the apps the user may open, and a hook nobody declares is unavailable; Settings, Chat apps
-// says which app passwords work with XMPP apps; Settings, Chat keeps the people whose calls ring through do not disturb. The every-screen render is not a regression test (one sweep per app per
+// says which app passwords work with XMPP apps; Settings, Chat keeps the people whose calls ring through do not disturb and
+// shows a user's mesh radios (BasicCommsMesh.spec.js has the rules). The every-screen render is not a regression test (one sweep per app per
 // mode belongs in test/acceptance/).
 // Run: ./moq test basic-comms --spec BasicComms
 const root = "component://basic-comms/screen/BasicComms.xml"
@@ -235,7 +236,15 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const self = store("add", ec.user.userId)
         const nobody = store("add", "NO_SUCH_USER")
         const prefs = prefsNow()
+        // a radio of the user's (docs/interfaces/Chat-Mesh.md), linked as the adapter links one: Settings, Chat shows Mesh
+        const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
+        const mesh = sys(() => {
+            ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", meshKey).condition("thruDate", null).updateAll({thruDate: ec.user.nowTimestamp})
+            const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
+            return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
+        })
         const page = render(root, "Settings/Chat", "qvt", {})
+        sys(() => call("org.moqui.chat.MeshServices.unlink#Address", {chatAddressId: mesh.chatAddressId}))
         const removed = store("remove", USER)
         const after = prefsNow()
         return {added, again, self, nobody, prefs, page, removed, after}
@@ -248,6 +257,9 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("Calls that ring through") && page.output.includes("Basic Comms basic.comms.spec")
         // the user's own GroupMe (on unless chat@groupme-self-service is false): not connected, its token form
         page.output.includes("Paste your GroupMe access token") && page.output.includes("Access token")
+        // Mesh: the user's radio, its fingerprint, and a code to link another
+        page.output.includes("Your radios") && page.output.includes("Spec handheld") && page.output.includes("b1c2 d3e4 f5a6 0000")
+        page.output.includes("Get a code")
         // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
         page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
         after.dndAllowed.length == 0

@@ -123,7 +123,7 @@ Commands are taken only from a verified sender, and never from a room with more 
 | Line | Taken |
 | --- | --- |
 | From a local session: the web, the apps, an XMPP client of a local user | Yes |
-| Through a bridge (its `ChatEventExternal` is `CeoInbound`), sent as a local user | When the bridge's adapter declares `sender_verified` ([Chat-Bridges](../interfaces/Chat-Bridges.md#the-adapter-contract)); SMS and GroupMe do not, nor does a bridge with no adapter in the build |
+| Through a bridge (its `ChatEventExternal` is `CeoInbound`), sent as a local user | When the bridge's adapter declares `sender_verified` ([Chat-Bridges](../interfaces/Chat-Bridges.md#the-adapter-contract)): a mesh radio does, for the lines of a registered address, on a link to the radio the server trusts (USB, a loopback address, or a network an administrator trusts), `!<command>` ([Chat-Mesh](../interfaces/Chat-Mesh.md#the-line)); SMS and GroupMe do not, nor does a bridge with no adapter in the build |
 | From an external actor of a bridge (no local user) | No |
 | In a room of more than the user and the node | No (no answer) |
 | From a user who holds neither `CHAT_COMMAND` nor `SSH_SHELL` (a direct room anyone may make with the node) | No (told once in the room, then logged only) |

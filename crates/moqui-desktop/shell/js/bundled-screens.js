@@ -6526,13 +6526,13 @@ const roomTemplate = `
         <template v-if="!sealed && !isDirect && (roomBridges.length || (me && me.bridgeAdmin))">
             <div class="text-subtitle2 q-mt-md">{{t('Bridges')}}</div>
             <q-list dense separator class="m-chat-room-bridges">
-                <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId">
+                <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)">
                     <q-item-section>
                         <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption)}}</q-item-label>
                     </q-item-section>
-                    <q-item-section v-if="me && me.bridgeAdmin" side class="row no-wrap">
+                    <q-item-section v-if="me && me.bridgeAdmin && !bridge.meshFollow" side class="row no-wrap">
                         <div class="row no-wrap">
                             <q-btn flat dense round icon="sym_o_edit" @click="editBridge(bridge)"><q-tooltip>{{t('Change')}}</q-tooltip></q-btn>
                             <q-btn flat dense round icon="sym_o_link_off" color="negative" @click="endBridge(bridge)"><q-tooltip>{{t('End')}}</q-tooltip></q-btn>
@@ -7005,6 +7005,8 @@ const chatRoom = {
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
+        // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
+        meshFollowed() { return this.roomBridges.some((bridge) => bridge.meshFollow); },
         textCostLine() { return moqui.chat && moqui.chat.texts ? moqui.chat.texts.costLine(this.textMemberCount) : ''; },
         roomBridges() { return (this.room && this.room.bridges) || []; },
         directionOptions() {
@@ -8648,7 +8650,8 @@ const chatRoom = {
         },
         redact(item) {
             if (!this.queues('chat-redact') && needsConnection()) return;
-            const message = t('It is removed for everyone; the room shows that a message was removed.') + (this.textMemberCount ? ' ' + t('Text members already got it as a text.') : '');
+            const message = t('It is removed for everyone; the room shows that a message was removed.') + (this.textMemberCount ? ' ' + t('Text members already got it as a text.') : '')
+                + (this.meshFollowed ? ' ' + t('Radios that follow the room on the mesh already got it.') : '');
             // through the app's outbox it shows as waiting under the message until it is answered
             const remove = () => this.change('chat-redact', 'redact', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then((json) => {
                 if (!(json && json.queued)) this.applyRedaction(item.eventSeq);
@@ -15631,7 +15634,7 @@ module.exports = {
                                 default: _withCtx(() => [
                                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.roomBridges, (bridge) => {
                                     return (_openBlock(), _createBlock(_component_q_item, {
-                                      key: bridge.chatRoomBridgeId
+                                      key: bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)
                                     }, {
                                       default: _withCtx(() => [
                                         _createVNode(_component_q_item_section, null, {
@@ -15679,7 +15682,7 @@ module.exports = {
                                           ]),
                                           _: 2
                                         }, 1024),
-                                        (_ctx.me && _ctx.me.bridgeAdmin)
+                                        (_ctx.me && _ctx.me.bridgeAdmin && !bridge.meshFollow)
                                           ? (_openBlock(), _createBlock(_component_q_item_section, {
                                               key: 0,
                                               side: "",

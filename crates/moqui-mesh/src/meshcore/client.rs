@@ -185,6 +185,42 @@ impl MeshCore {
         })
     }
 
+    /// Makes `key` a favourite contact of the radio, named `name` when it is new (plan §4.3: the server's radio holds
+    /// every registered address, CM0). A known contact keeps its route and name and gains the favourite flag; one that
+    /// has it already is not written again. True when the radio was changed.
+    pub fn keep_contact(&self, key: &NodeKey, name: &str) -> Result<bool, MeshError> {
+        let key = public_key(key)?;
+        let known = match self.request(Command::GetContactByKey(key)) {
+            Ok(Reply::Frame(Event::Contact(contact))) => Some(contact),
+            Err(MeshError::UnknownNode) => None,
+            Ok(other) => return Err(unexpected_reply(&other)),
+            Err(e) => return Err(e),
+        };
+        let contact = match known {
+            Some(contact) if contact.flags & Contact::FAVOURITE != 0 => return Ok(false),
+            Some(mut contact) => {
+                contact.flags |= Contact::FAVOURITE;
+                contact
+            }
+            None => Contact {
+                key,
+                kind: AdvertType::Chat,
+                flags: Contact::FAVOURITE,
+                out_path_len: super::consts::PATH_LEN_NONE,
+                out_path: Vec::new(),
+                name: name.to_string(),
+                last_advert: 0,
+                lat_e6: 0,
+                lon_e6: 0,
+                last_modified: 0,
+            },
+        };
+        self.ok(Command::AddUpdateContact(Box::new(contact)))?;
+        // read again at the next check, so a prefix it shares with another is seen
+        self.connection.contact_cache().heard(key);
+        Ok(true)
+    }
+
     /// Exports the radio's private key (plan §4.12), where its build allows.
     pub fn export_private_key(&self) -> Result<SecretKey, MeshError> {
         match self.request(Command::ExportPrivateKey)? {

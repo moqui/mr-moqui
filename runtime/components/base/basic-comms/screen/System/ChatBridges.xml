@@ -18,7 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
     (the same idempotency key; an uncertain one may then arrive twice). Disable stops a bridge's deliveries and input; Enable
     lets the worker start it again. org.moqui.chat.ChatBridgeServices find#Bridges, store#Bridge and retry#Delivery, which need
     the ChatBridgeAdmin permission. A bridge is made and its rooms mapped by store#Bridge and store#RoomBridge; the networks'
-    own setup comes with their adapters (C4 on). basic-comms' MoquiConf.xml mounts this in the tools System app. -->
+    own setup comes with their adapters (C4 on). Mesh (plans/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md;
+    org.moqui.chat.MeshServices find#Radios, store#Radio, send#RadioTest, add#ExternalMember): each radio attached to the
+    server with its status, last error, battery, key, region preset, what it hears (the latest contacts and messages)
+    and a test send; whether it answers strangers; for a TCP radio on another host, whether its network is trusted (its
+    linked radios' lines then count as verified senders); a radio added on USB (a serial path) or TCP (a host and port: a local
+    address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room.
+    basic-comms' MoquiConf.xml mounts this in the tools System app. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
 
@@ -37,6 +43,27 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.chat.ChatBridgeServices.retry#Delivery" in-map="{chatBridgeDeliveryId:chatBridgeDeliveryId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Sending again</message></if></actions>
         <default-response url="."/>
+    </transition>
+
+    <transition name="storeRadio">
+        <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, name:name, connectionKind:connectionKind,
+                serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled, trustNetwork:trustNetwork}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Radio saved: it connects within a minute</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="sendRadioTest">
+        <service-call name="org.moqui.chat.MeshServices.send#RadioTest" in-map="{meshRadioId:meshRadioId, toKey:toKey, text:text}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The radio sends it within a few seconds</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="addRadioToRoom">
+        <service-call name="org.moqui.chat.MeshServices.add#ExternalMember" in-map="{chatBridgeId:chatBridgeId, externalKey:externalKey,
+                displayName:displayName, chatRoomId:chatRoomId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">The radio follows the room</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
     </transition>
 
     <actions><script><![CDATA[
@@ -59,6 +86,34 @@ along with this software (see the LICENSE.md file). If not, see
             disabledFlag: b.statusId === 'CbsDisabled' ? 'N' : 'Y',
             toggleText: b.statusId === 'CbsDisabled' ? L('Enable') : L('Disable'),
         }))
+        // Mesh: the radios, as their adapter last wrote them
+        const mesh = allowed ? (ec.service.sync().name('org.moqui.chat.MeshServices.find#Radios').requireNewTransaction(true).call() || {}) : {}
+        ec.message.clearErrors()
+        radioList = Array.from(mesh.radioList || []).map((r) => Object.assign({}, r, {
+            statusLine: (r.statusText || L('Not connected yet')) + (r.lastFrameDate ? ' · ' + L('last heard from') + ' ' + when(r.lastFrameDate) : ''),
+            statusColor: r.statusId === 'MrsConnected' ? 'positive' : 'warning',
+            detailText: [r.connectionText, r.radioName ? L('named') + ' ' + r.radioName : '', r.fingerprint ? L('key') + ' ' + r.fingerprint : '',
+                r.batteryMv ? (Number(r.batteryMv) / 1000).toFixed(2) + ' V' : ''].filter((part) => part).join(' · '),
+            presetLine: r.presetText ? L('Region preset') + ': ' + r.presetText + ' ' + L('(set on the radio; never changed from here)') : '',
+            errorLine: r.lastErrorText ? r.lastErrorText + (r.lastErrorDate ? ' (' + when(r.lastErrorDate) + ')' : '') : '',
+            tcpWarning: r.connectionKind === 'tcp',
+            strangerText: r.strangersEnabled ? L('Answers strangers once a day') : L('Silent to strangers'),
+            strangerFlag: r.strangersEnabled ? 'N' : 'Y', strangerToggle: r.strangersEnabled ? L('Stay silent to strangers') : L('Answer strangers'),
+            // a TCP radio on another host: its linked radios' lines count as verified senders (commands) only on a trusted network
+            trustShown: r.connectionKind === 'tcp' && (!r.linkTrusted || r.trustNetwork),
+            trustText: r.linkTrusted ? L('Its linked radios may send server commands: this network is trusted') : L('Its linked radios may not send server commands: this network is not trusted'),
+            trustFlag: r.trustNetwork ? 'N' : 'Y', trustToggle: r.trustNetwork ? L('Stop trusting this network') : L('Trust this network'),
+            contactRows: Array.from(r.contactList || []).map((c) => ({name: c.name || '', fingerprint: c.fingerprint || '', kind: c.kind || '',
+                hopsText: c.hops == null ? L('flood') : String(c.hops), heardText: when(c.lastHeard), key: c.key || ''})),
+            messageRows: Array.from(r.messageList || []).map((m) => ({whenText: when(m.at), kind: m.kind || '', from: m.from || '', text: m.text || ''})),
+            testOptions: Array.from(r.contactList || []).filter((c) => c.key).map((c) => ({key: c.key, text: (c.name || c.fingerprint) + ' (' + c.fingerprint + ')'})),
+            testText: r.testPending ? L('Waiting for the radio') : r.testResultText || '',
+            testForm: {meshRadioId: r.meshRadioId, toKey: '', text: ''},
+            memberForm: {chatBridgeId: r.chatBridgeId, externalKey: '', displayName: '', chatRoomId: ''},
+        }))
+        newRadio = {name: '', connectionKind: 'serial', serialPath: '', tcpHost: '', tcpPort: '5000'}
+        roomOptions = !allowed || !radioList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'in', ['CrtPrivate', 'CrtPublic'])
+            .condition('archivedDate', null).orderBy('roomName').limit(200).disableAuthz().list()).map((room) => ({key: room.chatRoomId, text: room.roomName || room.chatRoomId}))
         problemList = Array.from(out.problemList || []).map((p) => Object.assign({}, p, {
             stateText: p.state === 'failed' ? L('Failed') : L('Uncertain'),
             stateColor: p.state === 'failed' ? 'negative' : 'warning',
@@ -97,6 +152,83 @@ along with this software (see the LICENSE.md file). If not, see
                     </columns>
                 </form-list>
             </box-body-nopad></container-box></widgets></section>
+            <label type="h6" text="Mesh radios" style="q-mt-md"/>
+            <label type="p" style="m-muted" text="A radio attached to this server carries chat over a mesh when there is no other network: channels mapped to rooms (ch:#name, ch:Public), and people's own radios, which they link in Settings, Chat, Mesh. A radio on TCP has no password: anyone on its network can use it, so keep it on a network you trust."/>
+            <section-iterate name="Radios" list="radioList" entry="radio"><widgets>
+                <container-box><box-header title="${radio.name}"/><box-body>
+                    <label type="p" text="${radio.statusLine}" style="text-${radio.statusColor} q-mb-xs"/>
+                    <label type="p" text="${radio.detailText}" style="text-caption q-mb-xs"/>
+                    <label type="p" text="${radio.presetLine}" style="text-caption m-muted q-mb-xs" condition="radio.presetLine"/>
+                    <label type="p" text="${radio.errorLine}" style="text-caption text-negative q-mb-xs" condition="radio.errorLine"/>
+                    <label type="p" text="Anyone on this radio's network can use it: a TCP radio has no password." style="text-caption text-warning q-mb-xs" condition="radio.tcpWarning"/>
+                    <container style="row items-center q-gutter-x-sm q-mb-sm">
+                        <label type="span" text="${radio.strangerText}" style="text-caption"/>
+                        <link url="storeRadio" link-type="hidden-form-link" text="${radio.strangerToggle}" parameter-map="{meshRadioId:radio.meshRadioId, strangersEnabled:radio.strangerFlag}"/>
+                    </container>
+                    <section name="RadioTrust" condition="radio.trustShown"><widgets>
+                        <container style="row items-center q-gutter-x-sm q-mb-sm">
+                            <label type="span" text="${radio.trustText}" style="text-caption"/>
+                            <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
+                                    confirmation="Anyone on this radio's network can take the radio over and post as any of its linked users. Change whether their lines count as verified (server commands)?"/>
+                        </container>
+                    </widgets></section>
+                    <section name="RadioContacts" condition="radio.contactRows.length"><widgets>
+                        <label type="p" text="What it hears" style="text-weight-medium q-mb-none"/>
+                        <form-list name="RadioContactList" list="radio.contactRows" skip-form="true" paginate="false">
+                            <field name="name"><default-field title="Radio"><display/></default-field></field>
+                            <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                            <field name="kind"><default-field title="Kind"><display style="text-caption"/></default-field></field>
+                            <field name="hopsText"><default-field title="Hops"><display style="text-caption"/></default-field></field>
+                            <field name="heardText"><default-field title="Heard"><display style="text-caption"/></default-field></field>
+                        </form-list>
+                    </widgets></section>
+                    <section name="RadioMessages" condition="radio.messageRows.length"><widgets>
+                        <form-list name="RadioMessageList" list="radio.messageRows" skip-form="true" paginate="false">
+                            <field name="whenText"><default-field title="When"><display style="text-caption"/></default-field></field>
+                            <field name="kind"><default-field title="Kind"><display style="text-caption"/></default-field></field>
+                            <field name="from"><default-field title="From"><display style="text-caption"/></default-field></field>
+                            <field name="text"><default-field title="Message"><display style="text-caption"/></default-field></field>
+                        </form-list>
+                    </widgets></section>
+                    <form-single name="RadioTest" transition="sendRadioTest" map="radio.testForm">
+                        <field name="meshRadioId"><default-field><hidden/></default-field></field>
+                        <field name="toKey"><default-field title="Send a test to">
+                            <drop-down allow-empty="true"><list-options list="radio.testOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="text"><default-field title="Text" tooltip="To the public channel when no radio is chosen"><text-line size="30" maxlength="140"/></default-field></field>
+                        <field name="submitButton"><default-field title="Send a test"><submit/></default-field></field>
+                        <field-layout><field-row><field-ref name="toKey"/><field-ref name="text"/><field-ref name="submitButton"/></field-row></field-layout>
+                    </form-single>
+                    <label type="p" text="${radio.testText}" style="text-caption q-mb-xs" condition="radio.testText"/>
+                    <form-single name="RadioToRoom" transition="addRadioToRoom" map="radio.memberForm">
+                        <field name="chatBridgeId"><default-field><hidden/></default-field></field>
+                        <field name="externalKey"><default-field title="Put a radio it hears">
+                            <drop-down allow-empty="true"><list-options list="radio.testOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="displayName"><default-field title="Named"><text-line size="20" maxlength="60"/></default-field></field>
+                        <field name="chatRoomId"><default-field title="Into the room">
+                            <drop-down allow-empty="true"><list-options list="roomOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="submitButton"><default-field title="Add to the room"><submit/></default-field></field>
+                        <field-layout><field-row><field-ref name="externalKey"/><field-ref name="displayName"/><field-ref name="chatRoomId"/><field-ref name="submitButton"/></field-row></field-layout>
+                    </form-single>
+                </box-body></container-box>
+            </widgets></section-iterate>
+            <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
+                <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000). Mesh is for the unlicensed bands the radio's firmware uses."
+                        style="text-caption m-muted"/>
+                <form-single name="AddRadio" transition="storeRadio" map="newRadio">
+                    <field name="name"><default-field title="Name"><text-line size="30" maxlength="100"/></default-field></field>
+                    <field name="connectionKind"><default-field title="Connected by">
+                        <radio><option key="serial" text="USB (a serial port)"/><option key="tcp" text="TCP on the local network"/></radio></default-field></field>
+                    <field name="serialPath"><default-field title="Serial port" tooltip="/dev/ttyACM0, COM5"><text-line size="30" maxlength="200"/></default-field></field>
+                    <field name="tcpHost"><default-field title="Host" tooltip="A loopback or private address, unless chat/mesh@tcp-public-hosts is true"><text-line size="30" maxlength="200"/></default-field></field>
+                    <field name="tcpPort"><default-field title="Port"><text-line size="6" maxlength="5"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    <field-layout>
+                        <field-ref name="name"/><field-ref name="connectionKind"/><field-ref name="serialPath"/>
+                        <field-row><field-ref name="tcpHost"/><field-ref name="tcpPort"/></field-row>
+                        <field-ref name="submitButton"/>
+                    </field-layout>
+                </form-single>
+            </container-dialog>
             <section name="Problems" condition="problemList.length"><widgets>
                 <label type="h6" text="Deliveries that did not go" style="q-mt-md"/>
                 <container-box><box-body-nopad>

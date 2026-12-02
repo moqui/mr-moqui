@@ -4719,6 +4719,7 @@ dependencies = [
  "jiff",
  "moqui-core",
  "moqui-lib",
+ "moqui-mesh",
  "reqwest",
  "serde_json",
  "tracing",

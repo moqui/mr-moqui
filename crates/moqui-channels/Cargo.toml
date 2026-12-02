@@ -6,11 +6,17 @@
 
 [package]
 name = "moqui-channels"
-description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, and GroupMe."
+description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, GroupMe and mesh radios."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = ["mesh"]
+# Mesh radios (plans/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
+# moqui-mesh's serial and TCP links. moqui-host's channels feature turns it on.
+mesh = ["dep:moqui-mesh"]
 
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }
@@ -19,6 +25,8 @@ moqui-lib = { workspace = true, features = ["http"] }
 aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 jiff = { workspace = true }
+# The mesh feature's radios: the MeshCore codec and its serial (MPL-2.0 serialport, a deny.toml exception) and TCP links.
+moqui-mesh = { workspace = true, optional = true, features = ["serial", "tcp"] }
 # Only to tell a request that never reached the provider (a refused connection) from one whose answer was lost.
 reqwest = { workspace = true }
 serde_json = { workspace = true }
@@ -27,6 +35,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 # moqui_core::testing, the in-memory entity facade the tests open.
 moqui-core = { workspace = true, features = ["http", "test-support"] }
+# The mesh adapter's tests (src/mesh/tests.rs) against fake radios on loopback.
+moqui-mesh = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

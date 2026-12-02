@@ -1,0 +1,1103 @@
+// This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
+//
+// Mesh's services (org.moqui.chat.MeshServices; plans/Chat-Mesh.md §4.2, §4.3, CM3; docs/interfaces/Chat-Mesh.md). The
+// adapter is crates/moqui-channels/src/mesh: it holds the radio's connection, reads each direct message's line and calls
+// the internal operations here with authorization off. A radio is a ChatBridge of type CbtMeshCore (adapter meshcore)
+// and its MeshRadio row.
+//
+// - The user's own (Settings › Chat › Mesh): getMine (their addresses, follows and the current link code), createCode
+//   (a new one-time code), unlinkMine (an address, at once, with its follows), endMyFollow.
+// - Internal (the adapter): findSender (who a key is: a registered address's user, or the external actor of a key
+//   linked to no one, with its follows), linkAddress (a code from a radio), storeFollow, endFollow, setQuiet, postLine
+//   (a line to a followed room: as the user with its CeoInbound mapping, or through ingest#Event as the external actor),
+//   openFollowedRoom (run as the user: their room with the node, or a direct room with a person, followed),
+//   findAddresses (the keys a radio keeps as contacts).
+// - Administration (ChatBridgeAdmin): findRadios, storeRadio (a TCP host is local unless chat/mesh@tcp-public-hosts),
+//   sendTest, addExternalMember (a heard radio's key into a room).
+//
+// A follow is a room mapping of the radio's bridge of its own (ChatRoomBridge, externalRoomId follow:(key)#(chatRoomId),
+// memberChatActorId the follower's actor), so the room's messages reach the radio through the delivery queue, never the
+// follower's own; its MeshFollow row keeps its tag, quiet time and last use.
+
+const NETWORK = "MnMeshCore"
+const BRIDGE = "moqui.chat.ChatBridge"
+const RADIO = "moqui.chat.MeshRadio"
+const ADDRESS = "moqui.chat.ChatAddress"
+const CODE = "moqui.chat.ChatAddressLinkCode"
+const FOLLOW = "moqui.chat.MeshFollow"
+const MAPPING = "moqui.chat.ChatRoomBridge"
+const ROOM = "moqui.chat.ChatRoom"
+const MEMBER = "moqui.chat.ChatRoomMember"
+const ACTOR = "moqui.chat.ChatActor"
+const EXTERNAL_USER = "moqui.chat.ChatExternalUser"
+const EXTERNAL = "moqui.chat.ChatEventExternal"
+const ACCOUNT = "moqui.security.UserAccount"
+const CODE_MINUTES = 15
+const CODE_DIGITS = 8
+const MAX_FOLLOWS = 20
+const NODE_USER = "_NODE_"
+/** The most names a person lookup answers when the name is not one person's. */
+const MATCHES_SHOWN = 3
+
+/** What a link code is kept as: its SHA-256, never the digits. */
+const codeHash = code => String(ec.resource.digestText(String(code), "sha256"))
+
+const find = entity => ec.entity.find(entity).disableAuthz()
+const one = (entity, fields) => find(entity).condition(fields).one()
+const blank = value => value == null || String(value).trim() === ""
+const L = text => ec.l10n.localize(text)
+const nowMs = () => {
+    const at = Number(ec.user.nowTimestamp)
+    return Number.isNaN(at) ? new Date(String(ec.user.nowTimestamp)).getTime() : at
+}
+const millis = value => (value == null || value === "" ? null : Number(value))
+
+function refuse(reasonCode, text) {
+    ec.message.addError(L(text))
+    return {reasonCode}
+}
+
+/** A key as the adapter gives it: 64 lower-case hex digits (a MeshCore public key). */
+function keyOf(value) {
+    const key = String(value || "")
+        .trim()
+        .toLowerCase()
+    return /^[0-9a-f]{64}$/.test(key) ? key : null
+}
+
+/** The key's first 8 bytes in groups of 4 hex digits, as a person compares it with their radio's. */
+function fingerprintOf(key) {
+    return (
+        String(key || "")
+            .slice(0, 16)
+            .match(/.{1,4}/g)
+            ?.join(" ") || ""
+    )
+}
+
+function accountName(userId) {
+    const account = userId ? one(ACCOUNT, {userId}) : null
+    return account ? account.userFullName || account.username || userId : userId
+}
+
+/** The active address of a key on the mesh, if a user linked it. */
+function addressOf(key) {
+    return (
+        Array.from(find(ADDRESS).condition({networkEnumId: NETWORK, externalKey: key}).condition("thruDate", null).list())[0] ||
+        null
+    )
+}
+
+/** The external actor of a key on a bridge (made by its first ingested message), if any. */
+function externalActorOf(bridgeId, key) {
+    const external = Array.from(find(EXTERNAL_USER).condition({chatBridgeId: bridgeId, externalUserId: key}).list())[0]
+    if (!external) return null
+    return Array.from(find(ACTOR).condition("chatExternalUserId", external.chatExternalUserId).list())[0]?.chatActorId || null
+}
+
+/** A local user's actor id, made on first use. */
+function localActorOf(userId) {
+    const out =
+        ec.service
+            .sync()
+            .name("org.moqui.chat.ChatServices.get#LocalActors")
+            .parameter("userIdList", [userId])
+            .disableAuthz()
+            .call() || {}
+    return (out.actorMap || {})[userId] || userId
+}
+
+/** Who a key is on a bridge: {address, userId, actorId}. */
+function senderOf(bridgeId, key) {
+    const address = addressOf(key)
+    if (address) return {address, userId: address.userId, actorId: localActorOf(address.userId)}
+    return {address: null, userId: null, actorId: externalActorOf(bridgeId, key)}
+}
+
+function isMember(chatRoomId, actorId) {
+    if (!actorId) return false
+    const member = one(MEMBER, {chatRoomId, chatActorId: actorId})
+    return !!member && !member.leftDate
+}
+
+/** The name a follower sees for a room: its name, else (a direct room) its other members'. */
+function roomNameOf(room, actorId) {
+    if (!room) return ""
+    if (room.roomName) return room.roomName
+    const others = Array.from(find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list())
+        .filter(row => row.chatActorId !== actorId)
+        .map(row => (row.userId === NODE_USER ? "Node" : row.userId ? accountName(row.userId) : row.chatActorId))
+    return others.join(", ") || room.chatRoomId
+}
+
+function followsOf(bridgeId, key) {
+    return Array.from(
+        find(FOLLOW).condition({chatBridgeId: bridgeId, externalKey: key}).condition("thruDate", null).orderBy("tagNum").list()
+    )
+}
+
+function followView(row, actorId) {
+    const room = one(ROOM, {chatRoomId: row.chatRoomId})
+    return {
+        meshFollowId: row.meshFollowId,
+        tagNum: Number(row.tagNum),
+        chatRoomId: row.chatRoomId,
+        roomName: roomNameOf(room, actorId),
+        chatRoomBridgeId: row.chatRoomBridgeId,
+        quietUntil: millis(row.quietUntil),
+        lastUsedDate: millis(row.lastUsedDate)
+    }
+}
+
+/** End a follow and its room mapping (nothing more goes to the radio on it). */
+function endFollowRow(row) {
+    const now = ec.user.nowTimestamp
+    row.set("thruDate", now)
+    row.update()
+    if (row.chatRoomBridgeId)
+        find(MAPPING).condition("chatRoomBridgeId", row.chatRoomBridgeId).condition("thruDate", null).updateAll({thruDate: now})
+}
+
+// ---------- the user's own: Settings › Chat › Mesh ----------
+
+function getMine() {
+    const userId = ec.user.userId
+    const out = {enabled: false, radioList: [], addressList: [], followList: [], codeExpireDate: null}
+    if (!userId) return out
+    const bridges = Array.from(find(BRIDGE).condition("typeEnumId", "CbtMeshCore").list()).filter(
+        row => row.statusId !== "CbsDisabled"
+    )
+    const radios = bridges.length
+        ? Array.from(
+              find(RADIO)
+                  .condition(
+                      "chatBridgeId",
+                      "in",
+                      bridges.map(row => row.chatBridgeId)
+                  )
+                  .list()
+          )
+        : []
+    out.radioList = radios.map(row => ({
+        name: row.radioName || bridges.find(b => b.chatBridgeId === row.chatBridgeId)?.name || "",
+        fingerprint: row.publicKey ? fingerprintOf(row.publicKey) : ""
+    }))
+    const addresses = Array.from(
+        find(ADDRESS).condition({userId, networkEnumId: NETWORK}).condition("thruDate", null).orderBy("linkedDate").list()
+    )
+    out.addressList = addresses.map(row => ({
+        chatAddressId: row.chatAddressId,
+        addressName: row.addressName || "",
+        fingerprint: row.fingerprint || "",
+        linkedDate: millis(row.linkedDate),
+        lastHeardDate: millis(row.lastHeardDate)
+    }))
+    const actorId = userId
+    for (const address of addresses) {
+        for (const row of Array.from(
+            find(FOLLOW).condition("chatAddressId", address.chatAddressId).condition("thruDate", null).orderBy("tagNum").list()
+        )) {
+            out.followList.push(
+                Object.assign(followView(row, actorId), {addressName: address.addressName || address.fingerprint})
+            )
+        }
+    }
+    const code = Array.from(
+        find(CODE)
+            .condition({userId, usedDate: null})
+            .condition("expireDate", "greater", ec.user.nowTimestamp)
+            .orderBy("-createdDate")
+            .limit(1)
+            .list()
+    )[0]
+    if (code) {
+        out.codeExpireDate = millis(code.expireDate)
+    }
+    out.enabled = radios.length > 0 || addresses.length > 0
+    return out
+}
+
+function createCode() {
+    const userId = ec.user.userId
+    if (!userId) return refuse("notSignedIn", "Sign in first")
+    const now = ec.user.nowTimestamp
+    // a new code replaces the earlier ones not yet used
+    find(CODE).condition({userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
+    let code = null
+    for (let tries = 0; tries < 10 && !code; tries++) {
+        const candidate = String(ec.user.randomCode(CODE_DIGITS))
+        if (
+            !find(CODE)
+                .condition({codeHash: codeHash(candidate), usedDate: null})
+                .condition("expireDate", "greater", now)
+                .count()
+        )
+            code = candidate
+    }
+    if (!code) return refuse("noCode", "No code could be made: try again")
+    const row = ec.entity.makeValue(CODE)
+    row.setSequencedIdPrimary()
+    const expire = new Date(nowMs() + CODE_MINUTES * 60000)
+    row.setFields(
+        {codeHash: codeHash(code), userId, networkEnumId: NETWORK, createdDate: now, expireDate: expire},
+        true,
+        null,
+        null
+    )
+    row.create()
+    return {linkCode: code, codeExpireDate: expire.getTime()}
+}
+
+function unlinkMine(p) {
+    const address = one(ADDRESS, {chatAddressId: p.chatAddressId})
+    if (!address || address.thruDate || (address.userId !== ec.user.userId && !ec.user.hasPermission("ChatBridgeAdmin")))
+        return refuse("notFound", "No such address")
+    address.set("thruDate", ec.user.nowTimestamp)
+    address.update()
+    let ended = 0
+    for (const row of Array.from(
+        find(FOLLOW).condition("chatAddressId", address.chatAddressId).condition("thruDate", null).list()
+    )) {
+        endFollowRow(row)
+        ended++
+    }
+    return {endedCount: ended}
+}
+
+function endMyFollow(p) {
+    const row = one(FOLLOW, {meshFollowId: p.meshFollowId})
+    const address = row?.chatAddressId ? one(ADDRESS, {chatAddressId: row.chatAddressId}) : null
+    if (!row || row.thruDate || !address || (address.userId !== ec.user.userId && !ec.user.hasPermission("ChatBridgeAdmin")))
+        return refuse("notFound", "No such follow")
+    endFollowRow(row)
+    return {}
+}
+
+// ---------- internal: the adapter ----------
+
+function findSender(p) {
+    const key = keyOf(p.externalKey)
+    if (!key) return {reasonCode: "badKey"}
+    const sender = senderOf(p.chatBridgeId, key)
+    const out = {
+        linked: !!sender.address,
+        chatAddressId: sender.address?.chatAddressId || null,
+        userId: sender.userId,
+        userName: sender.userId ? accountName(sender.userId) : null,
+        chatActorId: sender.actorId,
+        accountOpen: false,
+        followList: [],
+        memberRoomCount: 0
+    }
+    if (sender.address) {
+        const account = one(ACCOUNT, {userId: sender.userId})
+        out.accountOpen = !!account && !!ec.user.accountOpen(account.username)
+        sender.address.set("lastHeardDate", ec.user.nowTimestamp)
+        sender.address.update()
+    }
+    if (sender.actorId) {
+        out.followList = followsOf(p.chatBridgeId, key).map(row =>
+            Object.assign(followView(row, sender.actorId), {member: isMember(row.chatRoomId, sender.actorId)})
+        )
+        out.memberRoomCount = find(MEMBER).condition("chatActorId", sender.actorId).condition("leftDate", null).count()
+    }
+    return out
+}
+
+function linkAddress(p) {
+    const key = keyOf(p.externalKey)
+    const given = String(p.linkCode || "").trim()
+    if (!key || !/^[0-9]{8}$/.test(given)) return {reasonCode: "badCode"}
+    const code = Array.from(
+        find(CODE)
+            .condition({codeHash: codeHash(given), usedDate: null})
+            .condition("expireDate", "greater", ec.user.nowTimestamp)
+            .list()
+    )[0]
+    if (!code) return {reasonCode: "badCode"}
+    const known = addressOf(key)
+    if (known)
+        return {
+            reasonCode: known.userId === code.userId ? "linkedAlready" : "keyLinked",
+            userId: known.userId,
+            userName: accountName(known.userId)
+        }
+    const account = one(ACCOUNT, {userId: code.userId})
+    if (!account || !ec.user.accountOpen(account.username)) return {reasonCode: "badCode"}
+    const now = ec.user.nowTimestamp
+    const address = ec.entity.makeValue(ADDRESS)
+    address.setSequencedIdPrimary()
+    address.setFields(
+        {
+            userId: code.userId,
+            networkEnumId: NETWORK,
+            externalKey: key,
+            addressName: String(p.addressName || "").slice(0, 60) || null,
+            fingerprint: fingerprintOf(key),
+            chatBridgeId: p.chatBridgeId || null,
+            linkedDate: now,
+            lastHeardDate: now
+        },
+        true,
+        null,
+        null
+    )
+    address.create()
+    code.set("usedDate", now)
+    code.set("chatAddressId", address.chatAddressId)
+    code.update()
+    return {
+        reasonCode: null,
+        chatAddressId: address.chatAddressId,
+        userId: code.userId,
+        userName: accountName(code.userId),
+        fingerprint: address.fingerprint
+    }
+}
+
+/** The room a follower means by a name: among the rooms its actor is a current member of, the one named so (exact,
+ *  then the start of a word, then anywhere in the name). */
+function matchRoom(actorId, wanted) {
+    const name = String(wanted || "")
+        .trim()
+        .toLowerCase()
+    if (!name) return {reasonCode: "notFound"}
+    const ids = Array.from(find(MEMBER).condition("chatActorId", actorId).condition("leftDate", null).list()).map(
+        row => row.chatRoomId
+    )
+    if (!ids.length) return {reasonCode: "notFound"}
+    const rooms = Array.from(find(ROOM).condition("chatRoomId", "in", ids).condition("archivedDate", null).list()).map(room => ({
+        room,
+        name: roomNameOf(room, actorId)
+    }))
+    const lower = entry => entry.name.toLowerCase()
+    for (const test of [
+        entry => lower(entry) === name,
+        entry =>
+            lower(entry)
+                .split(/[\s,]+/)
+                .some(word => word.startsWith(name)) || lower(entry).startsWith(name),
+        entry => lower(entry).includes(name)
+    ]) {
+        const found = rooms.filter(test)
+        if (found.length === 1) return {room: found[0].room}
+        if (found.length > 1) return {reasonCode: "ambiguous", matchList: found.slice(0, 5).map(entry => entry.name)}
+    }
+    return {reasonCode: "notFound"}
+}
+
+function storeFollow(p) {
+    const key = keyOf(p.externalKey)
+    if (!key) return {reasonCode: "badKey"}
+    const sender = senderOf(p.chatBridgeId, key)
+    if (!sender.actorId) return {reasonCode: "notFound"}
+    let room = null
+    if (!blank(p.chatRoomId)) room = one(ROOM, {chatRoomId: p.chatRoomId})
+    else {
+        const matched = matchRoom(sender.actorId, p.roomName)
+        if (!matched.room) return {reasonCode: matched.reasonCode, matchList: matched.matchList || []}
+        room = matched.room
+    }
+    if (!room || room.archivedDate || !isMember(room.chatRoomId, sender.actorId)) return {reasonCode: "notFound"}
+    // what the room keeps from the server's eyes, or deletes on a timer, does not go on the mesh
+    if (room.encrypted === "Y") return {reasonCode: "encryptedRoom", roomName: roomNameOf(room, sender.actorId)}
+    const timer = ec.resource
+        .script("component://framework/service/org/moqui/chat/ChatExpiry.js")
+        .execute("checkBridge", {chatRoomId: room.chatRoomId}).reasonCode
+    if (timer) {
+        ec.message.clearErrors()
+        return {reasonCode: timer, roomName: roomNameOf(room, sender.actorId)}
+    }
+    const follows = followsOf(p.chatBridgeId, key)
+    const known = follows.find(row => row.chatRoomId === room.chatRoomId)
+    if (known) return Object.assign(followView(known, sender.actorId), {created: false, reasonCode: null})
+    if (follows.length >= MAX_FOLLOWS) return {reasonCode: "tooMany"}
+    let tag = p.tagNum != null && p.tagNum !== "" ? Number(p.tagNum) : null
+    if (tag == null || follows.some(row => Number(row.tagNum) === tag)) {
+        tag = 1
+        while (follows.some(row => Number(row.tagNum) === tag)) tag++
+    }
+    const now = ec.user.nowTimestamp
+    const externalRoomId = `follow:${key}#${room.chatRoomId}`
+    let mapping = Array.from(
+        find(MAPPING).condition({chatBridgeId: p.chatBridgeId, externalRoomId}).condition("thruDate", null).list()
+    )[0]
+    if (!mapping) {
+        mapping = ec.entity.makeValue(MAPPING)
+        mapping.setSequencedIdPrimary()
+        mapping.setFields(
+            {
+                chatRoomId: room.chatRoomId,
+                chatBridgeId: p.chatBridgeId,
+                externalRoomId,
+                externalRoomName: "Mesh " + fingerprintOf(key),
+                directionEnumId: "CrbBoth",
+                fromDate: now,
+                memberChatActorId: sender.actorId
+            },
+            true,
+            null,
+            null
+        )
+        mapping.create()
+    }
+    const row = ec.entity.makeValue(FOLLOW)
+    row.setSequencedIdPrimary()
+    row.setFields(
+        {
+            chatBridgeId: p.chatBridgeId,
+            externalKey: key,
+            chatAddressId: sender.address?.chatAddressId || null,
+            chatActorId: sender.actorId,
+            chatRoomId: room.chatRoomId,
+            chatRoomBridgeId: mapping.chatRoomBridgeId,
+            tagNum: tag,
+            fromDate: now
+        },
+        true,
+        null,
+        null
+    )
+    row.create()
+    return Object.assign(followView(row, sender.actorId), {created: true, reasonCode: null})
+}
+
+function endFollow(p) {
+    const key = keyOf(p.externalKey)
+    if (!key) return {reasonCode: "badKey"}
+    const row = followsOf(p.chatBridgeId, key).find(follow => Number(follow.tagNum) === Number(p.tagNum))
+    if (!row) return {reasonCode: "notFound"}
+    const view = followView(row, row.chatActorId)
+    endFollowRow(row)
+    return {reasonCode: null, roomName: view.roomName, tagNum: view.tagNum}
+}
+
+function setQuiet(p) {
+    const key = keyOf(p.externalKey)
+    if (!key) return {reasonCode: "badKey"}
+    const rows = followsOf(p.chatBridgeId, key).filter(
+        row => p.tagNum == null || p.tagNum === "" || Number(row.tagNum) === Number(p.tagNum)
+    )
+    if (!rows.length) return {reasonCode: "notFound"}
+    const minutes = Number(p.minutes || 0)
+    const until = minutes > 0 ? new Date(nowMs() + minutes * 60000) : null
+    for (const row of rows) {
+        row.set("quietUntil", until)
+        row.update()
+    }
+    return {reasonCode: null, quietUntil: until ? until.getTime() : null, followCount: rows.length}
+}
+
+function postLine(p) {
+    const key = keyOf(p.externalKey)
+    const text = String(p.text || "").trim()
+    if (!key || !text) return {outcome: "rejected", reasonCode: "malformed"}
+    const sender = senderOf(p.chatBridgeId, key)
+    const follows = followsOf(p.chatBridgeId, key)
+    const tagged = p.tagNum != null && p.tagNum !== ""
+    let follow = null
+    if (tagged) follow = follows.find(row => Number(row.tagNum) === Number(p.tagNum))
+    else
+        follow = follows
+            .slice()
+            .sort(
+                (a, b) =>
+                    (millis(b.lastUsedDate) || millis(b.fromDate) || 0) - (millis(a.lastUsedDate) || millis(a.fromDate) || 0)
+            )[0]
+    if (!follow) return {outcome: "rejected", reasonCode: tagged ? "noTag" : "noRoom"}
+    const room = one(ROOM, {chatRoomId: follow.chatRoomId})
+    const roomName = roomNameOf(room, sender.actorId)
+    const mapping = one(MAPPING, {chatRoomBridgeId: follow.chatRoomBridgeId})
+    if (
+        !room ||
+        !mapping ||
+        mapping.thruDate ||
+        !isMember(follow.chatRoomId, sender.actorId) ||
+        follow.chatActorId !== sender.actorId
+    ) {
+        // taken out of the room, or the key changed hands: the follow ends, in a transaction of its own
+        ec.transaction.runRequireNew(30, "A mesh follow was not ended", () => endFollowRow(follow))
+        return {outcome: "rejected", reasonCode: "notMember", roomName, tagNum: Number(follow.tagNum)}
+    }
+    const externalEventId = String(p.externalEventId || "")
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(externalEventId)) return {outcome: "rejected", reasonCode: "malformed"}
+    const out = {chatRoomId: follow.chatRoomId, roomName, tagNum: Number(follow.tagNum)}
+    if (sender.address) {
+        // a registered address posts as its user (plans/Chat-Mesh.md §4.3), its CeoInbound mapping written first in the
+        // message's transaction, so the bridge is the message's origin wherever it is read (a chat command's sender rule)
+        const account = one(ACCOUNT, {userId: sender.userId})
+        if (!account || !ec.user.accountOpen(account.username))
+            return Object.assign(out, {outcome: "rejected", reasonCode: "accountClosed"})
+        const knownOf = () =>
+            Array.from(
+                find(EXTERNAL)
+                    .condition({chatBridgeId: p.chatBridgeId, externalRoomId: mapping.externalRoomId, externalEventId})
+                    .useCache(false)
+                    .list()
+            )[0]
+        const began = ec.transaction.begin(null)
+        try {
+            const known = knownOf()
+            if (known) {
+                ec.transaction.commit(began)
+                return Object.assign(out, {outcome: "duplicate", eventSeq: known.eventSeq ?? null})
+            }
+            const now = ec.user.nowTimestamp
+            const external = ec.entity.makeValue(EXTERNAL)
+            external.setSequencedIdPrimary()
+            external.setFields(
+                {
+                    chatRoomId: follow.chatRoomId,
+                    chatBridgeId: p.chatBridgeId,
+                    chatRoomBridgeId: mapping.chatRoomBridgeId,
+                    externalRoomId: mapping.externalRoomId,
+                    externalEventId,
+                    originEnumId: "CeoInbound",
+                    originDate:
+                        p.originDate != null && !Number.isNaN(Number(p.originDate)) ? new Date(Number(p.originDate)) : now,
+                    createdDate: now
+                },
+                true,
+                null,
+                null
+            )
+            external.create()
+            const escape = value =>
+                String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+            const sent =
+                ec.service
+                    .sync()
+                    .name("org.moqui.chat.ChatServices.send#Message")
+                    .parameters({
+                        chatRoomId: follow.chatRoomId,
+                        senderUserId: sender.userId,
+                        body: "<p>" + escape(text).replace(/\r?\n/g, "<br>") + "</p>"
+                    })
+                    .disableAuthz()
+                    .call() || {}
+            if (ec.message.hasError()) {
+                ec.transaction.rollback(began, "A line from a mesh radio was refused", null)
+                return Object.assign(out, {outcome: "rejected", reasonCode: sent.reasonCode || "refused"})
+            }
+            external.set("eventSeq", sent.eventSeq)
+            external.update()
+            follow.set("lastUsedDate", ec.user.nowTimestamp)
+            follow.update()
+            out.eventSeq = sent.eventSeq
+            out.outcome = "accepted"
+            ec.transaction.commit(began)
+        } catch (err) {
+            ec.transaction.rollback(began, "A line from a mesh radio was not posted", err)
+            // the same message posted by another worker at once: its mapping's unique key stopped this one
+            const raced = knownOf()
+            if (raced) {
+                ec.message.clearErrors()
+                return Object.assign(out, {outcome: "duplicate", eventSeq: raced.eventSeq ?? null})
+            }
+            throw err
+        }
+        return out
+    } else {
+        // a key linked to no one is an external actor of the bridge, in the rooms it was added to: the bridge layer's input
+        const ingested =
+            ec.service
+                .sync()
+                .name("org.moqui.chat.ChatBridgeServices.ingest#Event")
+                .parameters({
+                    chatBridgeId: p.chatBridgeId,
+                    transactionId: externalEventId,
+                    transportVerified: true,
+                    itemList: [
+                        {
+                            itemId: "1",
+                            type: "message",
+                            externalRoomId: mapping.externalRoomId,
+                            externalEventId,
+                            externalUserId: key,
+                            displayName: blank(p.displayName) ? null : String(p.displayName).slice(0, 60),
+                            text,
+                            originDate: p.originDate != null ? Number(p.originDate) : null
+                        }
+                    ]
+                })
+                .disableAuthz()
+                .call() || {}
+        if (ec.message.hasError()) return Object.assign(out, {outcome: "rejected", reasonCode: ingested.reasonCode || "refused"})
+        const item = Array.from(ingested.outcomeList || [])[0] || {}
+        out.outcome = item.outcome || "rejected"
+        out.reasonCode = item.reasonCode || null
+        out.eventSeq = item.eventSeq ?? null
+    }
+    follow.set("lastUsedDate", ec.user.nowTimestamp)
+    follow.update()
+    return out
+}
+
+/**
+ * The one person the current user means by `name` (a username, a full name, or a first name only one has), among those
+ * the people search would find for them: an active account that is not the system's (an agent's, the node's: a
+ * username starting with _), no external user (EXTERNAL_USER), and no one get#RefusedUsers refuses them, a user who
+ * blocked them included (SEC-COM-01; asked for the current user although this runs with authorization off). An
+ * external caller so reaches only the people of their own rooms. A name that is several people's names at most
+ * MATCHES_SHOWN of them, all of them people the caller could find anyway.
+ */
+function reachablePerson(name) {
+    const wanted = String(name || "")
+        .trim()
+        .toLowerCase()
+    if (!wanted || wanted.length > 100) return {reasonCode: "notFound"}
+    const cf = ec.entity.conditionFactory
+    const accountsWhere = condition =>
+        Array.from(
+            find(ACCOUNT)
+                .condition(condition)
+                .condition("userId", "not-equals", ec.user.userId)
+                .selectField("userId")
+                .selectField("username")
+                .selectField("userFullName")
+                .selectField("disabled")
+                .orderBy("userId")
+                .limit(50)
+                .list()
+        )
+    // exact username, then exact full name, then a first name: each step a query of its own, so no limit on a
+    // wider one drops the exact match
+    const steps = [
+        () => accountsWhere(cf.makeCondition("username", "equals", wanted, false, true)),
+        () => accountsWhere(cf.makeCondition("userFullName", "equals", wanted, false, true)),
+        () =>
+            accountsWhere(cf.makeCondition("userFullName", "like", wanted.replace(/[\\%_]/g, "") + " %", false, true)).filter(
+                row =>
+                    String(row.userFullName || "")
+                        .toLowerCase()
+                        .split(/\s+/)[0] === wanted
+            )
+    ]
+    for (const step of steps) {
+        const found = reachableOf(step())
+        if (found.length === 1) return {account: found[0]}
+        if (found.length > 1)
+            return {
+                reasonCode: "ambiguous",
+                matchList: found.slice(0, MATCHES_SHOWN).map(row => row.userFullName || row.username)
+            }
+    }
+    return {reasonCode: "notFound"}
+}
+
+/** Of `rows`, the accounts the current user could find in the people search; none when a check cannot answer. */
+function reachableOf(rows) {
+    // no system account (an agent's, the node's: a username starting with _), checked here as well as by any query
+    const accounts = rows.filter(
+        row => row.disabled !== "Y" && row.userId !== NODE_USER && !String(row.username || "").startsWith("_")
+    )
+    if (!accounts.length) return []
+    const ids = accounts.map(row => row.userId)
+    const outside = ec.service
+        .sync()
+        .name("org.moqui.chat.ChatServices.get#ExternalUsers")
+        .parameter("userIdList", ids)
+        .disableAuthz()
+        .call()
+    if (!outside || ec.message.hasError()) return []
+    const external = new Set(Array.from(outside.externalUserIdList || []))
+    const inside = ids.filter(id => !external.has(id))
+    if (!inside.length) return []
+    const refusedOut = ec.service
+        .sync()
+        .name("org.moqui.chat.ChatServices.get#RefusedUsers")
+        .parameters({userIdList: inside, hook: "chat-target", blocks: true, answerWithAuthzOff: true})
+        .disableAuthz()
+        .call()
+    // a check that did not answer refuses everyone
+    if (!refusedOut || ec.message.hasError()) return []
+    const refused = new Set(Array.from(refusedOut.refusedUserIdList || []))
+    return accounts.filter(row => inside.includes(row.userId) && !refused.has(row.userId))
+}
+
+/** Run as the address's user (the adapter's as_user): their room with the node (kind node, tag 0), or a direct room
+ *  with the person named personName (kind person), found or made and followed. */
+function openFollowedRoom(p) {
+    const key = keyOf(p.externalKey)
+    const address = key ? addressOf(key) : null
+    if (!address || address.userId !== ec.user.userId) return {reasonCode: "notLinked"}
+    let chatRoomId = null
+    let tagNum = null
+    if (p.kind === "node") {
+        const opened = ec.service.sync().name("org.moqui.chat.ChatCommandServices.open#NodeRoom").disableAuthz().call() || {}
+        if (ec.message.hasError() || !opened.chatRoomId) {
+            ec.message.clearErrors()
+            return {reasonCode: opened.reasonCode || "notAllowed"}
+        }
+        chatRoomId = opened.chatRoomId
+        tagNum = 0
+    } else {
+        const matched = reachablePerson(p.personName)
+        if (matched.reasonCode) return matched
+        const match = matched.account
+        const made =
+            ec.service
+                .sync()
+                .name("org.moqui.chat.ChatServices.create#Room")
+                .parameters({roomTypeEnumId: "CrtDirect", memberUserIdList: [match.userId]})
+                .disableAuthz()
+                .call() || {}
+        if (ec.message.hasError() || !made.chatRoomId) {
+            ec.message.clearErrors()
+            return {reasonCode: made.reasonCode || "notAllowed"}
+        }
+        chatRoomId = made.chatRoomId
+    }
+    const followed = storeFollow({chatBridgeId: p.chatBridgeId, externalKey: key, chatRoomId, tagNum})
+    return Object.assign({chatRoomId}, followed)
+}
+
+/** Whether a room's message still goes to the follow of `externalKey` on `chatRoomId` (the adapter, before each send):
+ *  the follow is in force, its address still linked to an open account, and its follower still in the room. One that
+ *  is not is ended. Out tagNum and quietUntil, else reasonCode followGone, notLinked, accountClosed or notMember. */
+function checkFollowOut(p) {
+    const key = keyOf(p.externalKey)
+    const follow = key ? followsOf(p.chatBridgeId, key).find(row => row.chatRoomId === p.chatRoomId) : null
+    if (!follow) return {reasonCode: "followGone"}
+    let reasonCode = null
+    if (follow.chatAddressId) {
+        const address = one(ADDRESS, {chatAddressId: follow.chatAddressId})
+        if (!address || address.thruDate || address.externalKey !== key) reasonCode = "notLinked"
+        else {
+            const account = one(ACCOUNT, {userId: address.userId})
+            if (!account || !ec.user.accountOpen(account.username)) reasonCode = "accountClosed"
+        }
+    }
+    if (!reasonCode && !isMember(follow.chatRoomId, follow.chatActorId)) reasonCode = "notMember"
+    if (reasonCode) {
+        endFollowRow(follow)
+        return {reasonCode}
+    }
+    return {reasonCode: null, tagNum: Number(follow.tagNum), quietUntil: millis(follow.quietUntil)}
+}
+
+function findAddresses() {
+    return {
+        addressList: Array.from(find(ADDRESS).condition("networkEnumId", NETWORK).condition("thruDate", null).list()).map(
+            row => ({externalKey: row.externalKey, addressName: row.addressName || row.fingerprint || ""})
+        )
+    }
+}
+
+// ---------- administration ----------
+
+function admin() {
+    if (ec.user.hasPermission("ChatBridgeAdmin")) return true
+    ec.message.addError(L("Chat bridges are for administrators"))
+    return false
+}
+
+/** Whether a TCP host is loopback or private, or a name kept to the local network (checked again, resolved, at
+ *  connect: crates/moqui-channels/src/mesh). */
+function localHost(host) {
+    const name = String(host || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "")
+    if (!name) return false
+    if (name === "localhost" || name.endsWith(".localhost")) return true
+    const v4 = name.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+    if (v4) {
+        const [a, b] = [Number(v4[1]), Number(v4[2])]
+        return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+    }
+    if (name.includes(":")) return name === "::1" || /^f[cd]/.test(name) || /^fe[89ab]/.test(name)
+    return !name.includes(".") || /\.(local|lan|home\.arpa|internal)$/.test(name)
+}
+
+function publicHostsAllowed() {
+    return (
+        String(ec.factory.getConfValue("chat/mesh@tcp-public-hosts") || "")
+            .trim()
+            .toLowerCase() === "true"
+    )
+}
+
+function findRadios() {
+    if (!admin()) return {radioList: []}
+    const radios = Array.from(find(RADIO).orderBy("createdDate").list())
+    const bridges = {}
+    if (radios.length)
+        for (const row of find(BRIDGE)
+            .condition(
+                "chatBridgeId",
+                "in",
+                radios.map(radio => radio.chatBridgeId)
+            )
+            .list())
+            bridges[row.chatBridgeId] = row
+    // whether each radio's linked addresses are verified senders, as the adapter itself says (its link_trusted)
+    const caps = radios.length
+        ? ec.service
+              .sync()
+              .name("org.moqui.chat.ChatServices.get#BridgeCapabilities")
+              .parameter(
+                  "chatBridgeIdList",
+                  radios.map(radio => radio.chatBridgeId)
+              )
+              .disableAuthz()
+              .call()?.capabilityMap || {}
+        : {}
+    const statuses = {}
+    for (const row of find("moqui.basic.StatusItem").condition("statusTypeId", "in", ["MeshRadio", "ChatBridge"]).list())
+        statuses[row.statusId] = row.description
+    return {
+        publicHostsAllowed: publicHostsAllowed(),
+        radioList: radios.map(row => {
+            let heard = {}
+            try {
+                heard = JSON.parse(String(row.heardJson || "{}")) || {}
+            } catch (err) {
+                heard = {}
+            }
+            const bridge = bridges[row.chatBridgeId] || {}
+            return {
+                meshRadioId: row.meshRadioId,
+                chatBridgeId: row.chatBridgeId,
+                name: bridge.name || row.radioName || row.meshRadioId,
+                bridgeStatusId: bridge.statusId || null,
+                connectionKind: row.connectionKind,
+                serialPath: row.serialPath || null,
+                tcpHost: row.tcpHost || null,
+                tcpPort: row.tcpPort ?? null,
+                connectionText:
+                    row.connectionKind === "tcp" ? `TCP ${row.tcpHost}:${row.tcpPort || 5000}` : `USB ${row.serialPath || ""}`,
+                publicKey: row.publicKey || null,
+                fingerprint: row.publicKey ? fingerprintOf(row.publicKey) : "",
+                radioName: row.radioName || null,
+                presetText: row.frequencyKhz
+                    ? `${(Number(row.frequencyKhz) / 1000).toFixed(3)} MHz, ${Number(row.bandwidthHz || 0) / 1000} kHz, SF ${row.spreadingFactor}, CR ${row.codingRate}, ${row.txPowerDbm} dBm`
+                    : "",
+                strangersEnabled: row.strangersEnabled === "Y",
+                trustNetwork: row.trustNetwork === "Y",
+                linkTrusted: caps[row.chatBridgeId]?.senderVerified === true,
+                statusId: row.statusId || null,
+                statusText: statuses[row.statusId] || null,
+                lastErrorText: row.lastErrorText || null,
+                lastErrorDate: millis(row.lastErrorDate),
+                lastFrameDate: millis(row.lastFrameDate),
+                batteryMv: row.batteryMv ?? null,
+                heardDate: millis(row.heardDate),
+                contactList: Array.from(heard.contacts || []),
+                messageList: Array.from(heard.messages || []),
+                testResultText: row.testResultText || null,
+                testPending: !blank(row.testRequestJson)
+            }
+        })
+    }
+}
+
+function storeRadio(p) {
+    if (!admin()) return {}
+    const kind = String(p.connectionKind || "")
+        .trim()
+        .toLowerCase()
+    let row = blank(p.meshRadioId) ? null : one(RADIO, {meshRadioId: p.meshRadioId})
+    if (!blank(p.meshRadioId) && !row) return refuse("notFound", "No such radio")
+    const effectiveKind = kind || row?.connectionKind || ""
+    if (!["serial", "tcp"].includes(effectiveKind))
+        return refuse("badConnection", "A radio is on USB (a serial path) or TCP (a host and port)")
+    const serialPath = blank(p.serialPath) ? row?.serialPath || null : String(p.serialPath).trim()
+    const tcpHost = blank(p.tcpHost) ? row?.tcpHost || null : String(p.tcpHost).trim()
+    const tcpPort = blank(p.tcpPort) ? Number(row?.tcpPort || 5000) : Number(p.tcpPort)
+    if (effectiveKind === "serial" && (!serialPath || !/^[A-Za-z0-9_./:\\-]{1,200}$/.test(serialPath)))
+        return refuse("badSerialPath", "Give the radio's serial port: /dev/ttyACM0, COM5")
+    if (effectiveKind === "tcp") {
+        if (!tcpHost || !/^[A-Za-z0-9_.:[\]-]{1,200}$/.test(tcpHost)) return refuse("badHost", "Give the radio's host")
+        if (!(tcpPort >= 1 && tcpPort <= 65535)) return refuse("badPort", "A port is from 1 to 65535")
+        // a TCP companion has no authentication: anyone on its network can use it (plans/Chat-Mesh.md §4.2)
+        if (!localHost(tcpHost) && !publicHostsAllowed())
+            return refuse(
+                "publicHost",
+                "A radio's TCP host is a loopback or private address (chat/mesh@tcp-public-hosts allows any)"
+            )
+    }
+    const name = blank(p.name) ? null : String(p.name).trim().slice(0, 100)
+    if (!row && !name) return refuse("noName", "A radio needs a name")
+    const stored =
+        ec.service
+            .sync()
+            .name("org.moqui.chat.ChatBridgeServices.store#Bridge")
+            .parameters({
+                chatBridgeId: row?.chatBridgeId || null,
+                name,
+                typeEnumId: row ? null : "CbtMeshCore",
+                adapterName: row ? null : "meshcore",
+                configJson: row ? null : "{}"
+            })
+            .call() || {}
+    if (ec.message.hasError()) return {}
+    const now = ec.user.nowTimestamp
+    const created = !row
+    // a network trusted for one host or link is not trusted for another until an administrator says so again
+    const reachChanged =
+        !created && (row.connectionKind !== effectiveKind || (effectiveKind === "tcp" && row.tcpHost !== tcpHost))
+    if (created) {
+        row = ec.entity.makeValue(RADIO)
+        row.setSequencedIdPrimary()
+        row.setFields(
+            {
+                chatBridgeId: stored.chatBridgeId,
+                networkEnumId: NETWORK,
+                statusId: "MrsNotConnected",
+                createdDate: now,
+                strangersEnabled: "N"
+            },
+            true,
+            null,
+            null
+        )
+    }
+    row.setFields(
+        {
+            connectionKind: effectiveKind,
+            serialPath: effectiveKind === "serial" ? serialPath : null,
+            tcpHost: effectiveKind === "tcp" ? tcpHost : null,
+            tcpPort: effectiveKind === "tcp" ? tcpPort : null
+        },
+        true,
+        null,
+        null
+    )
+    if (p.strangersEnabled === "Y" || p.strangersEnabled === "N") row.set("strangersEnabled", p.strangersEnabled)
+    if (reachChanged) row.set("trustNetwork", "N")
+    if (p.trustNetwork === "Y" || p.trustNetwork === "N") row.set("trustNetwork", p.trustNetwork)
+    if (created) row.create()
+    else row.update()
+    return {meshRadioId: row.meshRadioId, chatBridgeId: row.chatBridgeId}
+}
+
+function sendTest(p) {
+    if (!admin()) return {}
+    const row = one(RADIO, {meshRadioId: p.meshRadioId})
+    if (!row) return refuse("notFound", "No such radio")
+    const to = String(p.toKey || "")
+        .trim()
+        .toLowerCase()
+    if (to && !keyOf(to)) return refuse("badKey", "Send to a radio it hears, or to its public channel")
+    const text = String(p.text || "").trim() || "Test from " + (row.radioName || "the server")
+    row.set(
+        "testRequestJson",
+        JSON.stringify({to: to || null, text: text.slice(0, 140), requestedBy: ec.user.userId, at: nowMs()})
+    )
+    row.set("testResultText", L("Waiting for the radio"))
+    row.update()
+    return {}
+}
+
+function addExternalMember(p) {
+    if (!admin()) return {}
+    const key = keyOf(p.externalKey)
+    if (!key) return refuse("badKey", "Not a radio's key")
+    const bridge = one(BRIDGE, {chatBridgeId: p.chatBridgeId})
+    const room = one(ROOM, {chatRoomId: p.chatRoomId})
+    if (!bridge || bridge.typeEnumId !== "CbtMeshCore" || !room) return refuse("notFound", "No such radio or room")
+    if (addressOf(key)) return refuse("keyLinked", "That radio is a user's address: they follow rooms themselves")
+    if (room.roomTypeEnumId === "CrtDirect" || room.encrypted === "Y")
+        return refuse("notBridged", "A direct or encrypted room is not carried on the mesh")
+    const now = ec.user.nowTimestamp
+    let external = Array.from(find(EXTERNAL_USER).condition({chatBridgeId: bridge.chatBridgeId, externalUserId: key}).list())[0]
+    if (!external) {
+        external = ec.entity.makeValue(EXTERNAL_USER)
+        external.setSequencedIdPrimary()
+        external.setFields(
+            {
+                chatBridgeId: bridge.chatBridgeId,
+                externalUserId: key,
+                displayName: blank(p.displayName) ? fingerprintOf(key) : String(p.displayName).slice(0, 60),
+                createdDate: now
+            },
+            true,
+            null,
+            null
+        )
+        external.create()
+    }
+    let actor = Array.from(find(ACTOR).condition("chatExternalUserId", external.chatExternalUserId).list())[0]
+    if (!actor) {
+        actor = ec.entity.makeValue(ACTOR)
+        actor.setSequencedIdPrimary()
+        actor.setFields(
+            {kindEnumId: "CakExternal", chatExternalUserId: external.chatExternalUserId, createdDate: now},
+            true,
+            null,
+            null
+        )
+        actor.create()
+    }
+    let member = one(MEMBER, {chatRoomId: room.chatRoomId, chatActorId: actor.chatActorId})
+    if (member && member.leftDate) return refuse("notMember", "That radio was taken out of the room")
+    if (!member) {
+        member = ec.entity.makeValue(MEMBER)
+        member.setFields(
+            {
+                chatRoomId: room.chatRoomId,
+                chatActorId: actor.chatActorId,
+                userId: null,
+                roleEnumId: "CmrMember",
+                joinedDate: now,
+                lastReadEventSeq: Number(room.lastEventSeq || 0),
+                notificationLevelEnumId: "CnlNone",
+                isPinned: "N",
+                isMuted: "N"
+            },
+            true,
+            null,
+            null
+        )
+        member.create()
+        ec.service
+            .sync()
+            .name("org.moqui.chat.ChatServices.append#Event")
+            .parameters({
+                chatRoomId: room.chatRoomId,
+                eventTypeEnumId: "CetMembership",
+                senderActorId: actor.chatActorId,
+                content: {action: "join", chatActorId: actor.chatActorId, external: true},
+                sourceChatBridgeId: bridge.chatBridgeId
+            })
+            .disableAuthz()
+            .call()
+        if (ec.message.hasError()) return {}
+    }
+    return storeFollow({chatBridgeId: bridge.chatBridgeId, externalKey: key, chatRoomId: room.chatRoomId})
+}
+
+const operations = {
+    getMine,
+    createCode,
+    unlinkMine,
+    endMyFollow,
+    findSender,
+    linkAddress,
+    storeFollow,
+    endFollow,
+    setQuiet,
+    postLine,
+    openFollowedRoom,
+    checkFollowOut,
+    findAddresses,
+    findRadios,
+    storeRadio,
+    sendTest,
+    addExternalMember
+}
+
+function execute(op, parameters) {
+    if (!operations[op]) throw new Error("Unknown mesh operation " + op)
+    // each operation checks who may do it itself (the current user's own, an administrator's, or an internal caller's);
+    // its rows are written with authorization off, and it is back on after, however the operation ends
+    const authzWasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return operations[op](parameters) || {}
+    } finally {
+        if (!authzWasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+
+;({execute})

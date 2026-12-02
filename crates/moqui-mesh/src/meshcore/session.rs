@@ -141,6 +141,7 @@ impl Expect {
             | Command::SendSelfAdvert { .. }
             | Command::ResetPath(_)
             | Command::RemoveContact(_)
+            | Command::AddUpdateContact(_)
             | Command::ImportPrivateKey(_) => Expect::Ok,
             Command::Raw(raw) => match raw.code {
                 cmd::EXPORT_CONTACT => Expect::ExportContact,

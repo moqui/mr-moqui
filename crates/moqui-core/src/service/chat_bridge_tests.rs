@@ -27,7 +27,7 @@ use serde_json::json;
 
 use super::{
     register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest,
-    Encryption,
+    Encryption, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -59,6 +59,10 @@ struct Sent {
     target: Option<String>,
     thread: Option<String>,
     rich: Option<serde_json::Value>,
+    /// The sender as the request names them (`Ana (XMPP)`).
+    label: Option<String>,
+    /// The origin mark it carried.
+    mark: Option<String>,
 }
 
 #[derive(Default)]
@@ -78,6 +82,8 @@ struct TestAdapter {
     network: Mutex<Network>,
     /// Its start fails: settings it refuses.
     start_fails: std::sync::atomic::AtomicBool,
+    /// Its own retry schedule, else the default.
+    schedule: Mutex<Option<RetrySchedule>>,
 }
 
 impl TestAdapter {
@@ -95,9 +101,25 @@ impl TestAdapter {
                 media_max_bytes: 0,
                 sender_verified: false,
                 text_max: 0,
+                relay_marks: false,
             },
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            schedule: Mutex::new(None),
+        })
+    }
+
+    /// One that carries relay origin marks (a mesh channel's adapter), for the relay tests.
+    fn marking(name: &str) -> Arc<Self> {
+        let plain = Self::new(name, true, true);
+        let mut caps = plain.caps.clone();
+        caps.relay_marks = true;
+        Arc::new(Self {
+            name: name.to_string(),
+            caps,
+            network: Mutex::new(Network::default()),
+            start_fails: std::sync::atomic::AtomicBool::new(false),
+            schedule: Mutex::new(None),
         })
     }
 
@@ -129,6 +151,10 @@ impl ChatBridgeAdapter for TestAdapter {
 
     fn capabilities(&self, _bridge: &BridgeInfo) -> Capabilities {
         self.caps.clone()
+    }
+
+    fn retry_schedule(&self) -> RetrySchedule {
+        self.schedule.lock().unwrap().unwrap_or_default()
     }
 
     fn deliver(&self, _bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
@@ -167,6 +193,8 @@ impl ChatBridgeAdapter for TestAdapter {
                     target: request.target_remote_id.clone(),
                     thread: request.external_thread_id.clone(),
                     rich: request.rich.clone(),
+                    label: request.sender_label(0),
+                    mark: request.relay_mark.clone(),
                 });
                 id
             }
@@ -473,6 +501,9 @@ fn quiet_panics() {
 
 // ---- the tests ----
 
+#[path = "chat_bridge_relay_tests.rs"]
+mod relay;
+
 #[test]
 fn local_actors_are_their_users() {
     let ctx = ExecutionContextFactory::test_context();
@@ -737,6 +768,64 @@ fn one_failing_destination_does_not_block_another() {
     );
     bed.round(3 * MINUTE);
     assert_eq!(bed.delivery(three, "MA").0, "CdsAccepted");
+}
+
+/// An adapter's own retry schedule decides when a delivery is tried again and when it fails; an adapter with none keeps
+/// the default (5 s, 30 s, 2 min, 10 min, 30 min, then hourly, 8 attempts).
+#[test]
+fn an_adapters_retry_schedule_decides_its_waits_and_attempts() {
+    assert_eq!(
+        RetrySchedule::DEFAULT,
+        RetrySchedule {
+            backoff: &BACKOFF,
+            max_attempts: MAX_ATTEMPTS
+        }
+    );
+    let waits: Vec<i64> = (1..=8)
+        .map(|attempt| RetrySchedule::DEFAULT.wait_after(attempt))
+        .collect();
+    assert_eq!(
+        waits,
+        vec![5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000, 3_600_000, 3_600_000]
+    );
+    let bed = bed("schedule", true);
+    assert_eq!(
+        bed.b.retry_schedule(),
+        RetrySchedule::DEFAULT,
+        "an adapter with none keeps the default"
+    );
+    *bed.a.schedule.lock().unwrap() = Some(RetrySchedule {
+        backoff: &[MINUTE, 2 * MINUTE],
+        max_attempts: 3,
+    });
+    let _entered = bed.ctx.enter();
+    login("alice");
+    bed.a.inject(&[Inject::Retry, Inject::Retry, Inject::Retry]);
+    let one = bed.send("<p>one</p>");
+    bed.round(0);
+    assert_eq!(bed.delivery(one, "MA").2, 1);
+    bed.round(30_000);
+    assert_eq!(
+        bed.delivery(one, "MA").2,
+        1,
+        "its own first wait, a minute, not the default's 5 s"
+    );
+    bed.round(61_000);
+    assert_eq!(bed.delivery(one, "MA").2, 2);
+    bed.round(61_000 + MINUTE);
+    assert_eq!(bed.delivery(one, "MA").2, 2, "then its second, 2 minutes");
+    bed.round(61_000 + 2 * MINUTE + 1_000);
+    let (state, reason, attempts, _) = bed.delivery(one, "MA");
+    assert_eq!(
+        (state.as_str(), reason.as_str(), attempts),
+        ("CdsFailed", "attempts", 3),
+        "failed after its own 3 attempts, not the default's 8"
+    );
+    assert_eq!(
+        bed.delivery(one, "MB").0,
+        "CdsAccepted",
+        "the other network on the default delivers"
+    );
 }
 
 /// A batch sent again does nothing; an event seen before is a duplicate; the network's echo of what this server sent
@@ -1356,6 +1445,8 @@ fn a_refused_file_goes_as_the_messages_words() {
         html: None,
         sender_name: None,
         sender_user_id: Some("alice".to_string()),
+        origin_network: None,
+        relay_mark: None,
         attachments: vec![super::DeliveryAttachment {
             chat_attachment_id: "A1".to_string(),
             file_name: Some("sticker.webp".to_string()),
