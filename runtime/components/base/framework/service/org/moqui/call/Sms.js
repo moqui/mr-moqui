@@ -419,6 +419,13 @@ function sentToday(counterKey, day) {
   return row ? Number(row.sentCount || 0) : 0
 }
 
+/** Whether a number's texts go through a JMP bridge (sms-jmp, sms-jmp-client: plans/JMP-Chat.md D-J7), a person's number. */
+function isJmpNumber(number) {
+  if (!number || blank(number.messagingBridgeId)) return false
+  const bridge = one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
+  return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
+}
+
 /** Whether a promotional text may go: an sms-consent provider says yes, none says no and none failed. */
 function consented(fromNumber, toNumber) {
   ec.message.pushErrors()
@@ -456,6 +463,8 @@ function checkSend(p) {
   if (dest.destinationClass === 'emergency') return no('emergency', 'Texts to emergency numbers are not sent from here; call them')
   const chatRoomId = blank(p.chatRoomId) ? null : String(p.chatRoomId)
   if (chatRoomId && number.roomTextsEnabled !== 'Y') return no('roomTextsOff', 'This number no longer carries rooms\' texts')
+  // a JMP number takes no automated texts (plans/JMP-Chat.md D-J6): no room's text member, whatever its row says
+  if (chatRoomId && isJmpNumber(number)) return no('jmpNoAutomation', 'A JMP number carries no rooms\' text members')
   // room mode: the room's texts to its member go on the moderator who added them, with their grant, their permissions and
   // their day; when the adder can no longer text, the member's texts stop and the room's moderators hear of it
   let userId = blank(p.userId) ? null : p.userId
@@ -937,6 +946,9 @@ function sendMessage(p) {
   }
   const fromNumber = blank(p.fromNumber) ? smsPolicy().smsSystemNumber : p.fromNumber
   if (blank(fromNumber)) return fail('noMessaging', ec.l10n.localize('No number to send texts from: set the system number in Voice, Fraud'))
+  // the system's own texts never go from a JMP number, a person's (plans/JMP-Chat.md D-J6)
+  const sender = one(NUMBER, { phoneNumber: voice('toE164', { phoneNumber: fromNumber }).number || fromNumber })
+  if (sender && isJmpNumber(sender)) return fail('jmpNoAutomation', ec.l10n.localize('The system does not text from a JMP number, a person\'s number'))
   // checked and counted in a transaction of its own (its lock is not held while the provider answers)
   const check = ec.service.sync().name('org.moqui.call.SmsServices.check#SmsSend').parameters({ fromNumber, toNumber: contactOf(p),
     userId: p.userId || null, isPromotional: p.isPromotional, reserve: true }).requireNewTransaction(true).disableAuthz().call() || {}

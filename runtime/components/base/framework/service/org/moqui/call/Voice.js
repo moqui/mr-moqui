@@ -1089,6 +1089,11 @@ function inboundEntryProblem(entry) {
   return null
 }
 
+/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/JMP-Chat.md D-J7). */
+function isJmpBridge(bridge) {
+  return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
+}
+
 function profileAllowsInsecure(enumId) {
   return one('moqui.basic.Enumeration', { enumId, enumTypeId: 'VoiceProviderProfile' })?.optionValue === 'Y'
 }
@@ -1267,6 +1272,16 @@ function storeNumber(p) {
   // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/archive/Comms-Messaging.md §16: its texts go RCS first)
   const bridge = blank(p.messagingBridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: p.messagingBridgeId })
   if (!blank(p.messagingBridgeId) && (!bridge || !['CbtSms', 'CbtRcs'].includes(bridge.typeEnumId))) return refuse('notFound', 'SMS or RCS bridge not found')
+  // a JMP number (plans/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
+  // rooms' text members
+  if (isJmpBridge(bridge)) {
+    if (pol.smsSystemNumber === phoneNumber) {
+      return refuse('jmpNoAutomation', 'This number sends the system\'s own texts; a JMP number is a person\'s and sends none: choose another system number first')
+    }
+    const roomTexts = p.roomTextsEnabled !== undefined && p.roomTextsEnabled !== null ? flag(p.roomTextsEnabled) === 'Y'
+      : (one(NUMBER, { phoneNumber }) || {}).roomTextsEnabled === 'Y'
+    if (roomTexts) return refuse('jmpNoAutomation', 'A JMP number carries no rooms\' text members: JMP takes no automated texts')
+  }
   if (bridge && bridge.typeEnumId === 'CbtRcs') {
     // the system's own texts (sign-in codes) stay plain SMS: its number is never an RCS bridge's
     if (pol.smsSystemNumber === phoneNumber) {
@@ -1443,9 +1458,12 @@ function updatePolicy(p) {
       const row = number ? one(NUMBER, { phoneNumber: number }) : null
       if (!row || blank(row.messagingBridgeId)) return refuse('badPolicy', 'The system texts from one of our numbers that has messaging')
       // sign-in codes go as plain SMS, never from a brand's RCS agent
-      if ((one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId }) || {}).typeEnumId === 'CbtRcs') {
+      const messaging = one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId }) || {}
+      if (messaging.typeEnumId === 'CbtRcs') {
         return refuse('systemNumber', 'The system texts from a number on an SMS bridge; this number\'s texts go through RCS')
       }
+      // a JMP number is a person's: JMP takes no automated texts (plans/JMP-Chat.md D-J6)
+      if (isJmpBridge(messaging)) return refuse('jmpNoAutomation', 'The system does not text from a JMP number, a person\'s number')
       fields[key] = number
     } else if (/^(max|auth|smsMax|smsRoom)/.test(key)) {
       const number = Number(p[key])

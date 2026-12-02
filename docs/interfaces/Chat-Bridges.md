@@ -84,7 +84,7 @@ whose answer was lost is uncertain, never sent again), and the webhook's POST, r
 `SmsProvider`: its settings, its send request (endpoint, auth, a JSON or form body) and how it reads the answer, its
 group maximum, its webhook signature (and whether an edge node can check it), its event key and its events, and its
 files' fetch auth. Each provider is one adapter, chosen by `ChatBridge.adapterName` (`sms` is Telnyx's,
-`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
+`sms-twilio` Twilio's, `sms-sinch` Sinch's Conversation API, `sms-jmp` a JMP number's over XMPP federation: [SMS](SMS.md#providers); `rcs-twilio` and `rcs-sinch` the
 same providers' business RCS: [RCS](RCS.md)), so an edge node,
 which sees no `configJson`, picks it too. A provider that signs the URL it posted to checks it against
 `chat_bridge::webhook_public_url`: the bridge's `webhookUrl`, else `channels@public-url` and the request's path and query
@@ -368,6 +368,7 @@ name it.
   signature, the network's answer shape, the cap on what waits); the rate per client address and per bridge; a
   mapping's thread kept once and carried by its sends.
 - `crates/moqui-channels/src/groupme/tests.rs`: the GroupMe adapter against a fake GroupMe ([GroupMe, Tests](GroupMe.md#tests)).
+- `crates/moqui-channels/src/jmp_tests.rs`: a JMP number's adapter against a recording federation link ([SMS, JMP](SMS.md#jmp)).
 - `crates/moqui-channels/src/mesh/tests.rs`: the mesh adapter against fake radios ([Chat-Mesh, Code and tests](Chat-Mesh.md#code-and-tests));
   `chat_bridge_tests.rs` `an_adapters_retry_schedule_decides_its_waits_and_attempts`: an adapter's own schedule, the
   others' unchanged.

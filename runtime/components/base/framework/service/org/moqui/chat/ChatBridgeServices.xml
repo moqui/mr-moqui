@@ -1260,6 +1260,15 @@ along with this software (see the LICENSE.md file). If not, see
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
             }
+            // a JMP number's bridge (plans/JMP-Chat.md D-J6, D-J7): never the system's number, nor a number with rooms' text members
+            if (row.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(row.adapterName || '')) && !created) {
+                const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())
+                const system = (ec.entity.find('moqui.call.VoicePolicy').condition('voicePolicyId', 'DEFAULT').disableAuthz().one() || {}).smsSystemNumber
+                if (system && numbers.some((number) => number.phoneNumber === system)) {
+                    ec.message.addError(ec.l10n.localize('The system\'s number is on this bridge, and a JMP number sends no system texts: choose another system number first')); return }
+                if (numbers.some((number) => number.roomTextsEnabled === 'Y')) {
+                    ec.message.addError(ec.l10n.localize('A number on this bridge carries rooms\' text members, and a JMP number takes no automated texts: turn them off first')); return }
+            }
             // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10): one number, its home number, never the system's
             if (row.typeEnumId === 'CbtRcs' && !created) {
                 const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())

@@ -28,6 +28,8 @@
 //! - [`providers`]: one module a provider. [`providers::telnyx`] is the `sms` adapter's, on the Telnyx Messaging API
 //!   v2; [`providers::sinch`] is `sms-sinch`'s, on the Sinch Conversation API.
 //! - [`groupme`]: one person's GroupMe account (docs/interfaces/GroupMe.md).
+//! - [`jmp`]: a JMP personal number, `sms-jmp`, its texts as XMPP messages through the host's federation
+//!   (plans/JMP-Chat.md, docs/interfaces/SMS.md).
 //! - `mesh` (feature `mesh`): a mesh radio attached to the server, `meshcore` (plans/Chat-Mesh.md §4.3,
 //!   docs/interfaces/Chat-Mesh.md), on moqui-mesh. [`lease`] holds one node's claim on each of these connections.
 //! - Business RCS (plans/archive/Comms-Messaging.md §16, docs/interfaces/RCS.md) is the same adapter on an RCS provider
@@ -41,6 +43,7 @@
 //! unknown bridge's does.
 
 pub mod groupme;
+pub mod jmp;
 pub mod lease;
 #[cfg(feature = "mesh")]
 pub mod mesh;
@@ -59,6 +62,7 @@ moqui_core::extension::submit! {
     moqui_core::extension::Extension {
         features: &["channels"],
         chat_bridge_adapters: adapters,
+        register_services,
         ..moqui_core::extension::Extension::EMPTY
     }
 }
@@ -73,9 +77,16 @@ pub fn adapters() -> Vec<Arc<dyn ChatBridgeAdapter>> {
         Arc::new(sms::SmsAdapter::new(providers::twilio::Twilio::rcs())),
         Arc::new(sms::SmsAdapter::new(providers::sinch::Sinch::rcs())),
         Arc::new(groupme::GroupMeAdapter::default()),
+        // a JMP personal number, its texts over XMPP federation (plans/JMP-Chat.md §4.3)
+        Arc::new(jmp::JmpAdapter),
         #[cfg(feature = "mesh")]
         Arc::new(mesh::MeshAdapter::default()),
     ]
+}
+
+/// The crate's Rust services: a JMP number's inbound stanzas.
+fn register_services(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
+    jmp::register(map)
 }
 
 /// Call a framework service with authorization off (the adapters' internal calls), its recorded errors an error here and
