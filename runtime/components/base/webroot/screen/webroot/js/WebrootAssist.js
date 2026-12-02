@@ -762,6 +762,12 @@
                     state.references[p.messageId] = (state.references[p.messageId] || []).concat(list.map((item) => (item && typeof item === "object" ? item.href || item.text || "" : String(item))));
                     break;
                 }
+                case "answer.chips": {
+                    // the record chips of a reply, built by the server from the records a tool showed (the same map a conversation read gives)
+                    const item = state.items.find((one) => one.messageId && one.messageId === p.messageId);
+                    if (item && p.chips && typeof p.chips === "object" && !Array.isArray(p.chips)) item.chips = Object.assign({}, item.chips || {}, p.chips);
+                    break;
+                }
                 case "approval.requested": {
                     if (!p.approvalId) break;
                     const before = state.approvals[p.approvalId];

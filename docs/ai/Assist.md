@@ -666,6 +666,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `digests, reasoning, canvas, tails, summary, current`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
+| `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
 | `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
@@ -852,9 +853,14 @@ event attributes removed), drawn again at most once a frame while it streams
 new tab with its host shown; a link the server named in `answer.references`, a mail, script, relative or anchor link as text;
 images as placeholders with their host, never fetched (one of this site's own paths stays). A record chip
 `[[record:Entity:id|label]]` is drawn only when the message's chip map (`item.chips`, by `Entity:id`, with `url` and
-`label`) holds it, else it is its label; the user's own chips (from `@`) are drawn without a link. The server sends no chip
-map yet (the model is not told of record chips and no tool returns record references to build one from; with 13.6's
-skills), so an assistant's chip is its label.
+`label`) holds it, else it is its label; the user's own chips (from `@`) are drawn without a link. The server builds an
+assistant message's map only from records a tool showed: `search` writes a hit of a palette source that names its record
+(`recordEntity`, `recordId`) as `[[record:Entity:id|title]] → /apps/...`, and the core prompt tells the model to write
+such a record that way. After the reply, each reference whose `Entity:id` a tool result in the active window showed with
+its path gets a chip with that path (`tools::format::Seen::records`, `record_chips`); an invented one gets none and stays
+its label. The map is stored in the message's `metadataJson.chips`, returned by `GET conversation` as the item's `chips`,
+and sent live as `answer.chips {messageId, chips}`. A `data` list's rows name no entity (the `tui` list carries none), so
+they stay links.
 
 **The composer.** Enter sends, Shift+Enter is a new line, ↑ in an empty composer recalls the last message. `@` searches
 `mentions` with `kind=skills` and `kind=records` (the palette's sources; a row with `recordEntity` and `recordId`): up to

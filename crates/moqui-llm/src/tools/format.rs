@@ -17,7 +17,7 @@
 //! marker ([`cut`]), compact pipe tables ([`table`]), and the record references of an answer, which may only be
 //! paths a tool returned ([`seen_in`], [`check_answer`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json};
 
@@ -260,11 +260,25 @@ pub struct Seen {
     pub words: BTreeSet<String>,
     /// Other links tool output named whole: `http(s)://…`, `mailto:…` and other paths from the root.
     pub urls: BTreeSet<String>,
+    /// The records tool output named with their path, `Entity:id` → `/apps/` path: a line with a record reference
+    /// ([`record_reference`]) and `→ /apps/…` after it, as `search` writes a hit.
+    pub records: BTreeMap<String, String>,
 }
 
 impl Seen {
     pub fn add(&mut self, text: &str) {
         self.urls.extend(other_urls(text));
+        for line in text.lines() {
+            let Some((_, path)) = line.rsplit_once("→ ") else {
+                continue;
+            };
+            let Some(path) = app_urls(path).into_iter().next() else {
+                continue;
+            };
+            for reference in record_references(line) {
+                self.records.entry(reference.key()).or_insert_with(|| path.clone());
+            }
+        }
         for url in app_urls(text) {
             let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
             self.paths.insert(path.to_string());
@@ -301,6 +315,93 @@ impl Seen {
                 .filter_map(|pair| pair.split_once('=').map(|(_, value)| decode(value)))
                 .all(|value| value.is_empty() || self.words.contains(&value))
     }
+}
+
+/// A record reference as tool output and answers write it, and the drawer draws it as a chip:
+/// `[[record:Entity:id|label]]`. A part that cannot be written in one ([`record_part`]) makes none: the label alone.
+#[must_use]
+pub fn record_reference(entity: &str, id: &str, label: &str) -> String {
+    let label: String = label
+        .chars()
+        .filter(|ch| !matches!(ch, '[' | ']' | '|' | '\n'))
+        .collect();
+    if record_part(entity) && record_part(id) {
+        format!("[[record:{entity}:{id}|{}]]", label.trim())
+    } else {
+        label
+    }
+}
+
+/// Whether `part` can be an entity name or an id of a record reference: not empty, short, and none of `:`, `]`, `|`,
+/// `[` or a line break (the drawer's `CHIP_RE`).
+#[must_use]
+pub fn record_part(part: &str) -> bool {
+    !part.is_empty() && part.len() <= 200 && !part.contains([':', ']', '[', '|', '\n', '\r'])
+}
+
+/// One `[[record:Entity:id|label]]` of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordReference {
+    pub entity: String,
+    pub id: String,
+    pub label: String,
+}
+
+impl RecordReference {
+    /// The key of its chip, `Entity:id`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.entity, self.id)
+    }
+}
+
+/// The record references of `text`, in order.
+#[must_use]
+pub fn record_references(text: &str) -> Vec<RecordReference> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("[[record:") {
+        rest = &rest[at + "[[record:".len()..];
+        let Some(end) = rest.find("]]") else {
+            break;
+        };
+        let inner = &rest[..end];
+        let (reference, label) = inner.split_once('|').unwrap_or((inner, ""));
+        if let Some((entity, id)) = reference.split_once(':') {
+            if record_part(entity) && record_part(id) && !label.contains(['[', ']', '\n']) {
+                out.push(RecordReference {
+                    entity: entity.to_string(),
+                    id: id.to_string(),
+                    label: label.to_string(),
+                });
+            }
+        }
+        rest = &rest[end + 2..];
+    }
+    out
+}
+
+/// The chips of an answer's record references, by `Entity:id` (`label`, `url`): only those tool output named with a
+/// path ([`Seen::records`]); any other stays its label in the drawer. Empty when there are none.
+#[must_use]
+pub fn record_chips(answer: &str, seen: &Seen) -> Map<String, Json> {
+    let mut chips = Map::new();
+    for reference in record_references(answer) {
+        let key = reference.key();
+        if chips.contains_key(&key) {
+            continue;
+        }
+        let Some(url) = seen.records.get(&key) else {
+            continue;
+        };
+        let label = if reference.label.trim().is_empty() {
+            reference.id.clone()
+        } else {
+            reference.label.trim().to_string()
+        };
+        chips.insert(key, serde_json::json!({"label": label, "url": url}));
+    }
+    chips
 }
 
 /// [`Seen`] of every text in `texts`.
@@ -480,6 +581,38 @@ pub fn check_answer(answer: &str, seen: &Seen) -> CheckedAnswer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AS16: a reply's record reference gets a chip only when tool output named that record with its path; the label
+    /// the reply wrote is kept, an invented one gets none.
+    #[test]
+    fn record_chips_come_only_from_records_a_tool_named_with_a_path() {
+        let hit = record_reference("mantle.order.OrderHeader", "100", "Order [100] | Acme");
+        assert_eq!(hit, "[[record:mantle.order.OrderHeader:100|Order 100  Acme]]");
+        assert_eq!(record_reference("bad:entity", "1", "Plain"), "Plain");
+        let seen = seen_in([
+            format!("Orders: {hit} (open) → /apps/sales/Orders/OrderDetail?orderId=100").as_str(),
+            "Parties: [[record:mantle.party.Party:P1|Pat]] with no path",
+        ]);
+        assert_eq!(
+            seen.records.get("mantle.order.OrderHeader:100").map(String::as_str),
+            Some("/apps/sales/Orders/OrderDetail?orderId=100")
+        );
+        assert!(!seen.records.contains_key("mantle.party.Party:P1"));
+        let chips = record_chips(
+            "See [[record:mantle.order.OrderHeader:100|order 100]], [[record:mantle.order.OrderHeader:999|order 999]], \
+             [[record:mantle.party.Party:P1|Pat]] and [[record:mantle.order.OrderHeader:100]] again.",
+            &seen,
+        );
+        assert_eq!(
+            Json::Object(chips),
+            serde_json::json!({"mantle.order.OrderHeader:100":
+                {"label": "order 100", "url": "/apps/sales/Orders/OrderDetail?orderId=100"}})
+        );
+        assert!(record_chips("no references here", &seen).is_empty());
+        // a reference beside a link does not hide the link from the invented-link check
+        let checked = check_answer("[[record:x.Y:1|One]] and [two](/apps/nowhere/Two)", &seen);
+        assert_eq!(checked.text, "[[record:x.Y:1|One]] and two");
+    }
 
     /// SEC-AI-92: as stored, a bare or `<…>` external link no tool returned is code too, not only a Markdown link
     /// made plain; a link a tool returned stays a link.
