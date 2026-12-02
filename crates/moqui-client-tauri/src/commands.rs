@@ -275,6 +275,8 @@ fn signed_in(
     state.core.mirror().forget(&id);
     // what waited for this sign-in goes now
     moqui_client::sync::flush::release_held(&state.core, &id);
+    // its mesh radio, closed while it was signed out (plans/Chat-Mesh.md §4.7)
+    moqui_client::mesh::apply(&state.core, &id);
     switched(&state);
     state.shell.account_signed_in(&id);
     Ok(())
@@ -592,6 +594,8 @@ fn remove_account(state: &ClientState, id: &str) -> Result<(), String> {
     // its offline map packages go with its store (plans/archive/Maps-Offline.md §2.4), their downloads cancelled
     state.shell.cancel_package_downloads(id);
     state.core.packages().forget(id);
+    // its mesh radio closed, its command key and kept radio key forgotten (plans/Chat-Mesh.md §4.7)
+    moqui_client::mesh::forget(&state.core, id);
     if let Err(err) = state.core.keys().forget_chat_store_keys(id) {
         tracing::error!("The chat store keys of {id} were not removed from the key store: {err}");
     }
@@ -628,6 +632,14 @@ pub(crate) fn signed_out_in(state: &ClientState, id: &str, forget: bool) {
     }
     // the vault locks and its device memory goes, whatever signed the account out (the user, a revoked key: V5)
     state.core.vault().signed_out(id);
+    // its mesh radio closes and its command key goes; a radio still linked is the user's to unlink on the server
+    if moqui_client::mesh::signed_out(&state.core, id) {
+        moqui_lib::sync::lock(&state.notice).insert(
+            id.to_string(),
+            "Your mesh radio is still linked to your account: unlink it in Settings > Chat > Mesh if you no longer use it here."
+                .to_string(),
+        );
+    }
     state.shell.account_signed_out(id);
     state.shell.close_remotes(Some(id));
     let (current, mode) = {

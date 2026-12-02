@@ -66,6 +66,8 @@ fn main() {
         "outbox_retry",
         "outbox_discard",
         "outbox_unsent",
+        "outbox_mesh",
+        "client_mesh",
         "draft_get",
         "draft_list",
         "draft_put",

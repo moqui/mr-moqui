@@ -123,6 +123,18 @@ network security config is not asked. DNS-SD needs multicast, which Android filt
 `WifiManager.MulticastLock`; the app takes none yet, so on the phone the remembered and announced addresses are what
 finds the server.
 
+## The mesh radio (CM10)
+
+The phone's own mesh radio is CM10 (plans/Chat-Mesh.md §4.7). What it reuses of the desktop's
+([Desktop-Client, The mesh radio](Desktop-Client.md#the-mesh-radio)) is moqui-client's `mesh` feature, off in the
+mobile build until then: the account's `radio` setting, linking by a code sent from the radio, the outbox's mesh path
+(the app's line with the `clientRef`'s short form, the peer path of a direct room and its filing, the command MAC and
+its counter), the store's `mesh_message` and `mesh_state`, the status and the pages' `outbox.mesh()`. What it adds: the
+connection over Android's USB host API and Bluetooth LE in the shell (Kotlin), passing whole frames to moqui-mesh's
+`Session` (`Framing::Datagram`) instead of moqui-client's serial or TCP link, its permissions asked when a radio is
+added, and the optional foreground service that keeps the radio, and polls it, while the app is in the background
+(without it the radio is read while the app is in the foreground).
+
 ## Offline map packages
 
 The phone keeps downloaded map regions as the desktop does ([Desktop-Client](Desktop-Client.md#offline-map-packages):

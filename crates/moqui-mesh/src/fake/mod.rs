@@ -464,6 +464,14 @@ impl FakeRadio {
         self.radio.receive(frame);
     }
 
+    /// Queues a direct message as if heard from `from` without telling the app, as when its "messages waiting" push is
+    /// lost: only an app that asks for the waiting messages gets it (the apps' polling, plans/Chat-Mesh.md §4.7).
+    pub fn queue_direct_quietly(&self, from: &PublicKey, sent_at: u32, text: &str) {
+        let mut state = self.radio.state();
+        let frame = state.direct_frame(from, sent_at, text, true);
+        state.enqueue(frame);
+    }
+
     /// Queues a channel message on the slot with `secret`, as if heard; false when this radio has no such slot.
     pub fn queue_channel_message(&self, secret: &[u8; 16], sent_at: u32, text: &str) -> bool {
         let frame = self.radio.state().channel_frame(secret, sent_at, text);

@@ -331,8 +331,9 @@ calamine = { workspace = true }
 image = { workspace = true }
 tungstenite = { workspace = true }
 # The apps' client (crates/moqui-client): its LAN path to a server whose public name cannot be reached, in
-# tests/it/lan_reach.rs.
-moqui-client = { path = "../moqui-client" }
+# tests/it/lan_reach.rs; its mesh radio's outbox, on fake radios, in tests/it/mesh_outbox.rs.
+moqui-client = { path = "../moqui-client", features = ["mesh"] }
+moqui-mesh = { workspace = true, features = ["fake"] }
 # A browser editor's Yjs document in tests/it/collab.rs.
 yrs = { workspace = true }
 

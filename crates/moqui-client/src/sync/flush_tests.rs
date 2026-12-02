@@ -119,6 +119,7 @@ fn run(server: &Server, store: &Mutex<Store>, now: i64) -> Flushed {
         claimed: &|| {},
         server: ServerSync::default(),
         until: None,
+        mesh: None,
     })
 }
 
@@ -170,6 +171,7 @@ fn a_bounded_pass_takes_nothing_past_its_bound_and_leaves_it_as_it_was() {
         claimed: &|| {},
         server: ServerSync::default(),
         until: Some(NOW + 3),
+        mesh: None,
     });
     assert_eq!(server.take().len(), 1, "one sent before the bound");
     assert_eq!(flushed.sent.len(), 1);
@@ -189,6 +191,7 @@ fn a_bounded_pass_takes_nothing_past_its_bound_and_leaves_it_as_it_was() {
         claimed: &|| {},
         server: ServerSync::default(),
         until: Some(NOW + 3),
+        mesh: None,
     });
     assert!(!flushed.changed);
     assert!(server.take().is_empty());
@@ -204,6 +207,7 @@ fn a_bounded_pass_takes_nothing_past_its_bound_and_leaves_it_as_it_was() {
         claimed: &|| {},
         server: ServerSync::default(),
         until: Some(NOW + 3),
+        mesh: None,
     });
     assert_eq!(flushed.next_ms, None);
     let _ = std::fs::remove_dir_all(&dir);
@@ -243,6 +247,7 @@ fn a_bounded_pass_stops_an_upload_between_chunks_and_the_next_goes_on() {
         claimed: &|| {},
         server: md5(false),
         until: Some(NOW + 50),
+        mesh: None,
     });
     let paths = server.paths();
     assert_eq!(
@@ -482,6 +487,7 @@ fn a_store_that_is_gone_ends_the_pass() {
         claimed: &|| {},
         server: ServerSync::default(),
         until: None,
+        mesh: None,
     });
     assert!(!flushed.changed && flushed.next_ms.is_none());
     assert!(server.take().is_empty());
@@ -527,6 +533,7 @@ fn run_with(transport: &dyn Transport, store: &Mutex<Store>, now: i64, claimed: 
         claimed,
         server: ServerSync::default(),
         until: None,
+        mesh: None,
     })
 }
 
@@ -710,6 +717,7 @@ fn run_md5(server: &Server, store: &Mutex<Store>, now: i64) -> Flushed {
         claimed: &|| {},
         server: md5(false),
         until: None,
+        mesh: None,
     })
 }
 
@@ -1159,6 +1167,7 @@ fn an_internal_message_is_queued_where_the_server_takes_its_send_once() {
         claimed: &|| {},
         server: md5(true),
         until: None,
+        mesh: None,
     });
     let asked = server.take();
     assert_eq!(asked.len(), 1);

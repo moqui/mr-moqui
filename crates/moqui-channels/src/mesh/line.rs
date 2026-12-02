@@ -25,6 +25,11 @@
 //! - `unlock [code]`, `lock`, `lock all` and `where`, admin over a mesh (plans/Chat-Mesh.md §4.6, §4.8;
 //!   moqui-core's `mesh_admin`), from a registered address; also as `!unlock`, `!lock`, `!where`.
 //!
+//! - `<room>~<ref> text`, an mr-moqui app's line (plans/Chat-Mesh.md §4.7, CM9), from a registered address only: `<room>`
+//!   a follow's tag (up to 3 digits) or `#<chatRoomId>` (followed first), `<ref>` the first 10 lower-case hex digits
+//!   of SHA-256 of the app's `clientRef`. It is posted with the `clientRef` `mesh.<ref>`, so the app's later send of
+//!   the same message over IP is a duplicate, and answered `~<ref> <eventSeq> <tag>` (or `~<ref> no <reasonCode>`).
+//!
 //! The words are read in any case. A line that starts with a number posts to that room, so a message that starts with
 //! a number goes with its tag (`1 5 people here`).
 
@@ -66,8 +71,46 @@ pub enum Line {
     },
     /// `where`: the server's local addresses (§4.8).
     Where,
+    /// `<room>~<ref> text`: an app's line (§4.7).
+    AppPost {
+        room: AppRoom,
+        reference: String,
+        text: String,
+    },
     /// A command word with what it needs missing: what to say.
     Invalid(&'static str),
+}
+
+/// The room of an app's line: a follow's tag, or a room by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppRoom {
+    Tag(i64),
+    Id(String),
+}
+
+/// The length of an app line's reference: hex digits of SHA-256 of its `clientRef`.
+pub const REF_LEN: usize = 10;
+
+/// The first word of an app's line, `<room>~<ref>`: its room and reference.
+fn app_word(word: &str) -> Option<(AppRoom, String)> {
+    let (room, reference) = word.split_once('~')?;
+    let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    if reference.len() != REF_LEN || !reference.chars().all(hex) {
+        return None;
+    }
+    let room = if let Some(id) = room.strip_prefix('#') {
+        let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-');
+        if id.is_empty() || id.len() > 64 || !id.chars().all(id_char) {
+            return None;
+        }
+        AppRoom::Id(id.to_string())
+    } else {
+        if room.is_empty() || room.len() > 3 || !room.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        AppRoom::Tag(room.parse().ok()?)
+    };
+    Some((room, reference.to_string()))
 }
 
 /// The longest quiet: a week.
@@ -119,6 +162,15 @@ pub fn parse(text: &str) -> Line {
     let text = text.trim();
     if text.is_empty() {
         return Line::Empty;
+    }
+    // an app's line first: its first word is nothing a person types
+    let first = text.split(char::is_whitespace).next().unwrap_or_default();
+    if let Some((room, reference)) = app_word(first) {
+        return Line::AppPost {
+            room,
+            reference,
+            text: text.get(first.len()..).unwrap_or_default().trim().to_string(),
+        };
     }
     if let Some(command) = text.strip_prefix('!') {
         let command = command.trim();

@@ -118,6 +118,9 @@ device key the host keeps. The full description is [docs/ui/Desktop-Client.md](.
 - **Device mode:** `personal`, `shared` or `choose` from `<client-conf>` (below), kept with the account
   (`moqui_client::modes`): a shared account's data and entry are deleted on sign-out or revocation, a personal one's
   kept until it is removed.
+- **Mesh radio:** an account's own MeshCore radio on USB or the local network (the account menu's Mesh radio,
+  `client_mesh`; the `mesh` feature, in the default build), its path to the server when IP cannot reach it
+  (`moqui_client::mesh`, [Desktop-Client](../../docs/ui/Desktop-Client.md#the-mesh-radio)).
 - **Store and offline:** one SQLite store per account (`moqui_client::stores`); the comms transitions' answers and rows
   kept and answered offline, marked `X-Moqui-Offline` (`moqui_client::offline`); the chat pushes folded in
   (`moqui_client::sync::push`); the mirror reads ahead when the shell's socket opens (`moqui_client::sync::mirror`).

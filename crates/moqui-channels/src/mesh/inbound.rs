@@ -19,7 +19,8 @@
 //!   full key is (`MeshServices.find#Sender`):
 //!   - a **registered address**: the line ([`super::line`]) as its user. Posting goes through `post#Line`, which posts
 //!     as the user with a `CeoInbound` mapping, so a chat command (`!status`, tag 0) reaches the command dispatch as a
-//!     verified bridged sender (the adapter declares `sender_verified`);
+//!     verified bridged sender (the adapter declares `sender_verified`); an mr-moqui app's line (`<room>~<ref> text`,
+//!     plans/Chat-Mesh.md §4.7) is posted with the `clientRef` `mesh.<ref>` and answered `~<ref> <eventSeq> <tag>`;
 //!   - a key linked to no one: a link code (`link <code>`, or the 8 digits alone) links it; one whose external actor
 //!     was added to rooms has the line too, without `to` and `!`, and posts as that external actor through
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
@@ -44,7 +45,7 @@ use moqui_mesh::NodeKey;
 use serde_json::{json, Value as Json};
 
 use super::fit::{fit, DIRECT_MAX};
-use super::line::{bare_code, parse, Line};
+use super::line::{bare_code, parse, AppRoom, Line};
 use super::radio::{fingerprint, Session, REPLY_FLIGHT_WAIT};
 use super::{Inner, LinkTry};
 use crate::sms::with_mark;
@@ -337,8 +338,14 @@ impl Incoming<'_> {
                     self.admin("get#Where", json!({"externalKey": self.hex}));
                 }
             }
-            // what an external person may not: a person to write to, a command, admin
-            Line::To { .. } | Line::Command(_) | Line::Unlock(_) | Line::Lock { .. } | Line::Where => {
+            Line::AppPost { room, reference, text } if linked => self.app_post(room, &reference, &text),
+            // what an external person may not: a person to write to, a command, admin, an app's line
+            Line::To { .. }
+            | Line::Command(_)
+            | Line::Unlock(_)
+            | Line::Lock { .. }
+            | Line::Where
+            | Line::AppPost { .. } => {
                 self.reply(REFUSED);
             }
             Line::Link(_) => self.reply(&format!(
@@ -376,13 +383,81 @@ impl Incoming<'_> {
         self.reply("That did not go: try again");
     }
 
-    /// A line to a followed room: tag `tag`, else the room used last.
-    fn post(&self, tag: Option<i64>, text: &str) {
+    /// `post#Line` of `text` to the follow tagged `tag` (else the room used last), under this message's event id, with
+    /// the `clientRef` an app's line gives.
+    fn post_line(&self, tag: Option<i64>, text: &str, client_ref: Option<&str>) -> Result<Json, String> {
         let event = self.event_id(text);
         let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag, "text": text,
-            "externalEventId": event, "originDate": i64::from(self.sent_at) * 1000, "displayName": self.name});
+            "externalEventId": event, "originDate": i64::from(self.sent_at) * 1000, "displayName": self.name,
+            "clientRef": client_ref});
         // the bridge's transport mark: the radio authenticated the sender, for ingest#Event's external path
-        let out = with_mark(self.bridge(), || self.call("post#Line", values));
+        with_mark(self.bridge(), || self.call("post#Line", values))
+    }
+
+    /// An app's line (plans/Chat-Mesh.md §4.7): to the follow tagged so, or to the room of that id (followed first);
+    /// posted with the `clientRef` `mesh.<ref>`, so the app's later send over IP is a duplicate; answered
+    /// `~<ref> <eventSeq> <tag>`, or `~<ref> no <reasonCode>`. To the node's room (tag 0) it is a command, and passes the
+    /// replay checks first, as `!<command>` does.
+    fn app_post(&self, room: AppRoom, reference: &str, text: &str) {
+        let refused = |reason: &str| self.reply(&format!("~{reference} no {reason}"));
+        if text.is_empty() {
+            return refused("empty");
+        }
+        let opened = match room {
+            AppRoom::Tag(0) => self.call_as_user(
+                "open#FollowedRoom",
+                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
+            ),
+            AppRoom::Tag(tag) => Ok(json!({"tagNum": tag})),
+            AppRoom::Id(chat_room_id) => self.call(
+                "store#Follow",
+                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "chatRoomId": chat_room_id}),
+            ),
+        };
+        let opened = match opened {
+            Ok(out) => out,
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {}: an app's line from {} was not read: {error}",
+                    self.bridge(),
+                    fingerprint(&self.key)
+                );
+                return refused("refused");
+            }
+        };
+        if let Some(reason) = word(&opened, "reasonCode") {
+            return refused(reason);
+        }
+        let Some(tag) = opened.get("tagNum").and_then(Json::as_i64) else {
+            return refused("notFound");
+        };
+        // a command to the node: the replay checks first, under the id it is posted as
+        if tag == 0 && !self.accepted(Some(&self.event_id(text))) {
+            return;
+        }
+        let client_ref = format!("mesh.{reference}");
+        match self.post_line(Some(tag), text, Some(&client_ref)) {
+            Ok(out) => match (word(&out, "outcome"), out.get("eventSeq").and_then(Json::as_i64)) {
+                (Some("accepted" | "duplicate"), Some(seq)) => {
+                    let tag = out.get("tagNum").and_then(Json::as_i64).unwrap_or(tag);
+                    self.reply(&format!("~{reference} {seq} {tag}"));
+                }
+                _ => refused(word(&out, "reasonCode").unwrap_or("refused")),
+            },
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {}: an app's line from {} was not posted: {error}",
+                    self.bridge(),
+                    fingerprint(&self.key)
+                );
+                refused("refused");
+            }
+        }
+    }
+
+    /// A line to a followed room: tag `tag`, else the room used last.
+    fn post(&self, tag: Option<i64>, text: &str) {
+        let out = self.post_line(tag, text, None);
         match out {
             Ok(out) => match (word(&out, "outcome"), word(&out, "reasonCode")) {
                 (Some("accepted" | "duplicate"), _) => {}
@@ -547,7 +622,14 @@ fn admin_parse(line: &Incoming<'_>, parsed: Line) -> Line {
         let read = parse(bare);
         let admin = matches!(
             read,
-            Line::Command(_) | Line::Unlock(_) | Line::Lock { .. } | Line::Where
+            Line::Command(_)
+                | Line::Unlock(_)
+                | Line::Lock { .. }
+                | Line::Where
+                | Line::AppPost {
+                    room: AppRoom::Tag(0),
+                    ..
+                }
         );
         if !admin && mesh_admin::confirmation_of(bare).is_none() {
             return parsed;

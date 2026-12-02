@@ -1401,6 +1401,45 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end outbound policy and airtime ========== -->
 
+    <!-- ========== An app's radio (plans/Chat-Mesh.md §4.7, CM9; docs/interfaces/Chat-Mesh.md#an-apps-radio) ==========
+        Two apps with no server: a message one app's radio sent to the other's in their direct room, filed by either app
+        once IP returns (org.moqui.chat.MeshServices.file#DirectMessages), once whichever files first. -->
+    <entity entity-name="MeshDirectFiled" package="moqui.chat" use="transactional" cache="never">
+        <description>A direct room's message carried radio to radio with no server and filed later, by its sender key,
+            the sender radio's timestamp and the SHA-256 of its text (unique: filed once whoever files it), or by its
+            sender key and reference. verified Y when the sender's own app filed it (eventSeq, posted as the sender); N
+            when only the other member's app reported it (filedByUserId; reportEventSeq, posted as the filer, never as the
+            sender), until the sender files it too (confirmedDate: the sender's message posted, the report
+            redacted).</description>
+        <field name="meshDirectFiledId" type="id" is-pk="true"/>
+        <field name="chatRoomId" type="id"/>
+        <field name="senderKey" type="text-medium"><description>The sending radio's key, 64 hex digits</description></field>
+        <field name="senderStamp" type="number-integer"><description>The sending radio's timestamp, Unix seconds</description></field>
+        <field name="textHash" type="text-medium"><description>SHA-256 of the text, hex</description></field>
+        <field name="reference" type="text-short"><description>The short form of the sender's clientRef (10 hex digits),
+            which the sending app puts before a peer's text (`~ref text`), so both sides' filings dedupe by it</description></field>
+        <field name="eventSeq" type="number-integer"><description>The sender's own message, once they filed it</description></field>
+        <field name="reportEventSeq" type="number-integer"><description>The receiver's report, posted as the receiver</description></field>
+        <field name="senderUserId" type="id"/>
+        <field name="filedByUserId" type="id"/>
+        <field name="verified" type="text-indicator"/>
+        <field name="filedDate" type="date-time"/>
+        <field name="confirmedDate" type="date-time"/>
+        <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <index name="MESH_DIRECT_FILED" unique="true"><index-field name="chatRoomId"/><index-field name="senderKey"/>
+            <index-field name="senderStamp"/><index-field name="textHash"/></index>
+        <index name="MESH_DIRECT_FILED_REF"><index-field name="chatRoomId"/><index-field name="senderKey"/>
+            <index-field name="reference"/></index>
+        <index name="MESH_DIRECT_FILED_BY"><index-field name="filedByUserId"/><index-field name="chatRoomId"/>
+            <index-field name="filedDate"/></index>
+    </entity>
+    <extend-entity entity-name="ChatAddress" package="moqui.chat">
+        <field name="allowPeer" type="text-indicator"><description>Y: its user lets the people of their direct rooms write to
+            this radio radio to radio when the server cannot be reached (the client config gives them its key); N or empty,
+            the default: the key is given to no one. Set by its own user (store#AddressPeer)</description></field>
+    </extend-entity>
+    <!-- ========== end an app's radio ========== -->
+
     <!-- ========== Radio custody, health and positions (plans/Chat-Mesh.md §4.11, §4.12, CM8;
         docs/interfaces/Chat-Mesh.md#custody, #health, #positions) ==========
         A radio's private key kept sealed for a replacement, what the node holding it last saw of its health, and the

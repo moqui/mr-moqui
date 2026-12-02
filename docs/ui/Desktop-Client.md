@@ -547,6 +547,80 @@ cannot pin a key.
 - **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only; there
   is no screen yet for the entered addresses.
 
+## The mesh radio
+
+An account may have a mesh radio of its own, a path to its server when neither the internet nor the local network
+reaches it (plans/Chat-Mesh.md §4.7, CM9; the server's side is
+[Chat-Mesh, An app's radio](../interfaces/Chat-Mesh.md#an-apps-radio)). The code is `moqui_client::mesh` (feature `mesh`
+of moqui-client, in the desktop's default build; without it `mesh_off.rs` answers that there is no radio) and the
+shell's account menu, Mesh radio.
+
+- **The radio.** A MeshCore companion on a USB port (its serial path) or on the local network (a Wi-Fi companion's host
+  and port, 5000), kept with the account in `accounts.json` (`radio: {kind, path, host, port, poll, pollSeconds}`). The
+  app opens it while it runs, on a thread of its own, and opens it again after a loss (moqui-mesh's connection). It
+  does not fetch the radio's waiting messages by itself: the thread does when the radio says some wait, and every 30
+  seconds while "Check the radio for messages while the app runs" is on (the default, plan §4.7's polling); off, a
+  message whose "waiting" push was lost waits until the next one. A Wi-Fi radio has no password: its host must be a
+  loopback or private address or a local name (`.local`, `.lan`, `.home.arpa`, `.internal`, one with no dot), checked
+  when it is saved and, resolved, at each connect (only its local addresses are tried), and the dialog says anyone on
+  that network can use it. A radio is open only while its account is signed in here: signing out closes it and forgets
+  the command key, and tells the user to unlink the radio in Settings › Chat › Mesh if they no longer use it.
+- **Linking** (Link this radio, while the server can be reached over IP): the client config's `server.features.mesh`
+  (the server's radios, the user's addresses and follows, the direct rooms' people with radios; a device key's request
+  only) is read; unless the radio's key is the user's already, a link code (`/qapps/meshLinkCode`) goes from the radio to
+  the server's radio as `link <code>`, after an advert so the server's radio has ours as a contact. The code goes over
+  the mesh, not IP, on purpose: a radio's public key is in every advert it sends, so a key given over IP proves
+  nothing, and linking that way would let anyone claim another person's radio (its messages posted as them, its owner
+  locked out of linking it). Linking so needs the server's radio in range once. Then a command key
+  (`/qapps/meshCommandKey`, `create#CommandKey`), kept in the key store (`<account>.mesh-command`) with its counter set
+  back; it needs a sign-in with a second factor in the last hour, so without one the radio is linked with no key and
+  the dialog says server commands from it need one. Last, the server's radio and the direct rooms' people are kept as
+  favourite contacts of the radio (a direct message from a key that is not a contact cannot be read).
+- **Sending.** A chat send the outbox could not send over IP (no answer from the configured address or the LAN) goes
+  by the radio when the account's radio is connected and linked: text only, to the server's radio as the app's line
+  `<room>~<ref> <text>` (the room's tag among the radio's follows, else `#<chatRoomId>`, which the server then follows;
+  `<ref>` the first 10 hex digits of the SHA-256 of the operation's `clientRef`). The operation stays in the outbox,
+  with how it went in its payload's `mesh` (`sent` once the server's radio acknowledged it, `acked` with the event's
+  sequence once the server answered `~<ref> <eventSeq> <tag>`, `refused` with the server's reason); when IP returns it
+  is sent as always and the server answers it as the message the line posted (`send#Message` finds the `mesh.<ref>`
+  form of its `clientRef`), so it is one message. One that went by mesh holds up none of its room's later sends, which
+  go by mesh too. A try that was not acknowledged is noted on the operation (`meshTry`: its tries, the first try's
+  timestamp, which every later try sends again so the server and another app take it as one message, and when the next
+  may go) and waits 30 seconds, then 2, 10 and 30 minutes, whatever the IP retries do; a background run leaves the
+  mesh to the next run when less than 20 seconds of it are left. If the server's answer comes when the radio's
+  acknowledgement did not, the operation is noted `acked` all the same. Not by mesh, with the reason as the operation's
+  error: a message with files, a reply in a thread or to a message, mentions or formatting (only plain text goes), an
+  end-to-end encrypted room's (not carried on the mesh), and a text past the line's limit.
+- **Commands.** A send to the node's room (the follow tagged 0) is a command to the server: with a command key it ends
+  with ` ~<counter>.<mac>` (plan §4.6), the counter kept in the account's store and rising.
+- **Two apps and no server** (decided 2026-12-01). With no acknowledgement from the server's radio, a direct room's
+  message goes to the other person's radio (their keys come in the client config's `peers`, only for a person who
+  allowed radio-to-radio messages in Settings › Chat › Mesh), as `~<ref> <text>`: its
+  operation is `peer` ("Sent by mesh to Bob, filed when the server can be reached"), and the other app keeps it as a
+  message of the room "by mesh, not filed yet". When IP returns each files it (`/qapps/meshFile`,
+  `file#DirectMessages`): the sender's operation is done once filed, the receiver's copy goes once filed; the server
+  keeps one message, by its sender's key and the reference (or the sender timestamp and text). The sender's filing
+  is posted as the sender, verified; the receiver's is posted as the receiver, "Bob reports Ann's mesh message: …",
+  so no record says Ann wrote it on Bob's word, and is withdrawn when Ann's own filing comes. The room shows the mark
+  (`content.mesh`): "By mesh, sent <time> by its sender's clock", and for a report that it is not confirmed.
+- **Receiving.** What the server's radio sends the radio (a followed room's `<tag> <sender>: <text>`, the node's `0
+  <answer>`) is kept in the store as a message of its room (`mesh_message`, source `server`), shown after the room's
+  messages "By mesh" with its time (`moquiDesktop.outbox.mesh()`, WebrootChat `meshIn`), and replaced by its event at
+  the next sync: an event written whose text holds the line's, or a read of the room's latest page from the server.
+- **The composer** shows the mesh's limit while it is the path (offline, the radio connected and linked): the bytes of
+  the message's text against 160 less its room and reference (147 to a tagged room; 24 less again in the node's
+  room, for the command MAC), and in an encrypted room that it is not carried on the mesh.
+- **Status.** The shell's header shows "By mesh" beside Offline while the radio is linked and connected, its tooltip
+  the radio's battery and when the server's radio was last heard; "On the local network" stays the LAN's. The Mesh
+  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key.
+- **The radio's key** (plan §4.12): Keep its key on this computer exports the radio's private key into the key store
+  (`<account>.mesh-radio`), offered and not forced, with what it means; Give this radio the kept key puts it into a
+  replacement radio, so it keeps the address, once the user confirms it by the radio's name. A key goes only over USB
+  or to a radio on this computer (TCP to a loopback address), as the server keeps its own radios' keys (CM8): anyone on
+  a Wi-Fi radio's network could read it. Removing the account forgets both keys.
+- **Not covered.** Bluetooth (the desktop has none, plan §7); a radio's own settings (region, name); the stock app's
+  lines beside the app's (a person may still type lines to the server's radio from another app).
+
 ## Offline in the screens
 
 From `moqui.connection`, inert on the web: offline is the host's own unreachable answer
@@ -639,6 +713,12 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 All of these are framework tests in the regression suite, run while working on the client and before a commit
 ([the two suites](../Build-Test.md#the-two-suites)).
 
+- `cargo test -p moqui-client --lib mesh`: the mesh radio on fake radios (moqui-mesh's fake mesh, the server's radio
+  played by the test): a send with no IP by mesh and one event once IP returns, what is not carried and the limit, a
+  followed room's lines kept and replaced at the sync, two apps with no server filed once, polling, the command MAC and
+  its counter, linking by a code from the radio with and without a command key, the radio's key kept and given back.
+  The acceptance test `cargo test -p moqui-host --test it mesh_outbox -- --ignored` (in `cargo test-slow`) runs the outbox over a fake radio
+  against a real server.
 - `cargo test -p moqui-client`: accounts, keys, sign-in, proxy, sockets, the store, the conf and the map packages
   (`packages::tests`: ranges, resume, checksums, the manifest's bounds, the wipe, the caps, a 409; `packages::addresses`:
   a package's addresses matched as the server matches them), a saved place's outbox item (`sync::flush`), a library

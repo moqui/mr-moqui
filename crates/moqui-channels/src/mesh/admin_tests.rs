@@ -707,3 +707,39 @@ fn a_code_never_reaches_a_room() {
     assert_eq!(parse("lock the gate"), Line::Bare("lock the gate".to_string()));
     assert_eq!(parse("where is everyone"), Line::Bare("where is everyone".to_string()));
 }
+
+#[test]
+fn an_apps_command_line_in_its_own_form_carries_the_mac_over_its_reference_and_text() {
+    let bed = admin_bed();
+    let _entered = bed.ctx.enter();
+    let key: Vec<u8> = (7_u8..39).collect();
+    bed.set_address(&[(
+        "commandKey",
+        text(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&key)),
+    )]);
+    let t = stamp_now();
+    let signed =
+        |counter: u32, line: &str| format!("{line} ~{counter}.{}", mesh_admin::command_mac(&key, counter, line));
+    // with no MAC: refused, nothing posted to the node
+    assert_eq!(bed.command_at(t, "0~0123456789 status"), vec![REFUSED.to_string()]);
+    bed.waited();
+    // with it: acknowledged with the event's number and tag 0, and the node's answer follows
+    let answer = bed.command_at(t + 1, &signed(1, "0~0123456789 status"));
+    assert_eq!(answer.len(), 2, "{answer:?}");
+    assert!(
+        answer[0].starts_with("~0123456789 ") && answer[0].ends_with(" 0"),
+        "{answer:?}"
+    );
+    assert!(
+        answer[1].starts_with("0 ") && !answer[1].contains(REFUSED),
+        "{answer:?}"
+    );
+    assert_eq!(
+        bed.messages(&bed.node_room())
+            .iter()
+            .filter(|(_, said)| said == "status")
+            .count(),
+        1,
+        "posted without its suffix"
+    );
+}

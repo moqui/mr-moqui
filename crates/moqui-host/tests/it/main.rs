@@ -100,6 +100,7 @@ mod manage_link;
 mod managed_sealed_start;
 mod mantle_search;
 mod mcp;
+mod mesh_outbox;
 mod monitor_edge;
 mod monitor_grpc;
 mod monitor_operations;

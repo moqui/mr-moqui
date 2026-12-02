@@ -9,9 +9,18 @@ publish.workspace = true
 # Builds for aarch64-linux-android as well as the desktops (plans/archive/Mobile-Desktop.md §5): no async API (reqwest's blocking
 # client), no moqui-core, no platform key store (the host supplies one through keys::KeyStore). rusqlite's bundled
 # SQLite compiles with the target's C compiler (the NDK's clang for Android).
+# mesh: the account's own mesh radio as a path to its server when IP cannot reach it (plans/Chat-Mesh.md §4.7, CM9,
+# src/mesh): moqui-mesh's codec with its serial and TCP links, and the command MAC's HMAC. Off by default, as the
+# Android build has been; the desktop app turns it on (its default features), and the Android app's radio (CM10) passes
+# frames from the shell.
+[features]
+mesh = ["dep:moqui-mesh", "moqui-mesh/serial", "moqui-mesh/tcp", "dep:hmac"]
+
 [dependencies]
 base64 = { workspace = true }
 getrandom = { workspace = true }
+# The command MAC of a line to the server's radio (src/mesh/line.rs, plans/Chat-Mesh.md §4.6).
+hmac = { workspace = true, optional = true }
 # The dates of a quoted message in the offline Compose (src/offline.rs), as moqui-lib's.
 jiff = { workspace = true }
 # http: the sign-in shared with `moqui tui --server` (moqui_lib::remote_login), on this crate's reqwest client.
@@ -19,6 +28,8 @@ jiff = { workspace = true }
 moqui-lib = { workspace = true, features = ["http", "pin"] }
 # The LAN path's short DNS-SD browse for the account's server (src/lan.rs); pure Rust, Android too.
 mdns-sd = { workspace = true }
+# The account's mesh radio (feature mesh, src/mesh).
+moqui-mesh = { workspace = true, optional = true }
 # The vault module run natively for the pages (src/vault/, plans/archive/Vault-Instances.md V5): ops::Session, randomness from
 # the OS.
 moqui-vault = { workspace = true, features = ["std", "json"] }
@@ -42,6 +53,9 @@ rustix = { workspace = true, features = ["fs"] }
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+# The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios.
+moqui-client = { path = ".", features = ["mesh"] }
+moqui-mesh = { workspace = true, features = ["fake"] }
 # The test servers' certificates of the TLS proofs (src/tls_tests.rs), as the host's tests make theirs.
 rcgen = { workspace = true }
 

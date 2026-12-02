@@ -924,7 +924,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `qvt_report`, `notws`, `git_storage`, `factory_restart`, `authz_revocation`, `managed_sealed_start` (the
   framework's ManagedSealedStart, about two minutes), `lan_reach` (an app reaching its server on a local address with
   its key pinned, Chat-Mesh CM1; DNS-SD itself, which needs multicast, is checked by hand with
-  `cargo test -p moqui-client --lib lan::tests::discovery -- --ignored`) and `monitor_tui` (its sweep of every monitoring and report
+  `cargo test -p moqui-client --lib lan::tests::discovery -- --ignored`), `mesh_outbox` (an app's outbox by its mesh
+  radio to a real server's, on fake radios, and one message once IP returns, Chat-Mesh CM9) and `monitor_tui` (its sweep of every monitoring and report
   screen in the terminal); a new module of them is added there
   and here; and moqui-core's sweep of screen generation on both script engines) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
   regression command does.

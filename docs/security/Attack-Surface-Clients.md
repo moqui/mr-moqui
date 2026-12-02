@@ -136,6 +136,8 @@ The server address the user types decides where the password and the device key 
 | Device key, desktop | The OS key store (Keychain, Credential Manager, Secret Service), one entry per account under `org.moqui.desktop`. When the OS store does not answer, with `MOQUI_DESKTOP_KEY_STORE=file`, and in a development run: `<dir>/<account>.key` | The file is mode `0600`; its directory is made `0700` when the client creates it, and a directory that exists keeps its mode (`crates/moqui-client/src/keys.rs`, `crates/moqui-client/src/files.rs`, `crates/moqui-desktop/src/client/keystore.rs`) |
 | Device key, Android | `client/keys/<account>.sealed` in the app's private files, sealed with an AES-GCM key of the Android Keystore; when the Keystore refuses, the plain file store in the same directory | `crates/moqui-mobile/src/keystore.rs`; the Keystore key is AES-256-GCM under the alias `org.moqui.mobile.device-keys`, with no user-authentication requirement (`KeyVault.kt`) |
 | Chat store passphrase | The key store, by account and crypto device | as the device key |
+| Mesh command key (plans/Chat-Mesh.md §4.6, §4.7) | The key store, `<account>.mesh-command`: 32 random bytes the server gave once over IP (`/qapps/meshCommandKey`, a device key's request with a strong sign-in), with its counter in the account's store | as the device key; forgotten at sign-out and when the account is removed |
+| Mesh radio key, when the user keeps it (§4.12) | The key store, `<account>.mesh-radio`: the radio's exported private key, hex | as the device key; read from and given to a radio only over USB or a loopback TCP address (`mesh::key_link`), to a radio the user confirmed by name; forgotten when the account is removed |
 | Account list | `accounts.json` | mode `0600` |
 | Offline store | `data/<account>.db` (SQLite: kept answers, chat rooms and events, mail folders, threads and messages, the outbox, drafts, sync cursors, uploads) and `data/<account>.files` | The directory is made `0700` and the database `0600`. The data is not encrypted by the app (`crates/moqui-client/src/store/mod.rs`). A store rebuilt for a new schema whose copy failed leaves the whole old store in `data/<account>.db.old`, which removing the account does not delete (`forget` removes the database and its `-wal`, `-shm` and `-journal` files) |
 | Node session cookie, desktop node in process | `node-cookies` | mode `0600` |
@@ -143,6 +145,18 @@ The server address the user types decides where the password and the device key 
 | Vault rollback memory | `vault/<account>.seen.json`: the highest key version, revision and member-list hash accepted per vault, and the highest revision seen per item | Owner-only; no key; a kept value is never lowered (`crates/moqui-client/src/vault/seen.rs`) |
 
 The store keeps `GET` answers with a JSON content type and status 200 for the shell's data and nine comms transitions: `chatData`, `rooms`, `roomView`, `room` and `timeline` of `/Chat`, `inboxData`, `threads` and `thread` of `/Inbox/Mail`, and `/Inbox/Compose/composeData` (`classify` in `crates/moqui-client/src/offline.rs`). A sign-out revokes the key on the server when it answers and deletes it here. A shared-mode account's store, chat store keys and account entry are deleted at sign-out; a personal account's data stays until the account is removed (`signed_out`, `remove_account`). A 401 to a request with the key starts a check of the key, and a key that no longer signs in signs the account out here (`check_key`); one check runs at a time for all accounts, and a check asked while another account's runs returns at once. Keys with less than a third of their life left are renewed at start and every six hours through `/qapps/renewClientDevice` (`crates/moqui-client/src/renewal.rs`). The flusher sends the outbox of every account that has a key, not only the current one's, each to its own server with its own key (`crates/moqui-client/src/sync/flush.rs`); the mirror and the changes feeds read the current account's chat and mail in the background with its key (`sync/mirror.rs`, `sync/feeds/`). The offset between the device's clock and the server's, which decides when a disappearing message leaves the store and the offline answers, is one value for the process, learned from whichever account's chat answer or chat feed page came last (`learn_server_time` in `offline.rs`).
+
+## The account's mesh radio
+
+The desktop client may open a MeshCore radio per account (plans/Chat-Mesh.md §4.7, `crates/moqui-client/src/mesh/`,
+feature `mesh`): on USB (a serial path the user chose) or on the local network (TCP). A Wi-Fi companion has no password
+and no encryption, so its host must be a loopback or private address, or a name on the local network (`.local`, `.lan`,
+`.home.arpa`, `.internal`, or one with no dot), checked when it is saved (`mesh::local_host`) and at each connect, where
+only the loopback and private addresses the name resolves to are tried (`radio::LocalTcp`); the dialog says that anyone
+on that network can use the radio. What the radio hears is read only from the server's radios and the direct rooms'
+people the server named (`server.features.mesh`), each resolved by its key's prefix to one key, and stored as text the
+pages show as text; a line that names a room the radio does not follow is dropped. A link is the code the server made
+over IP, sent from the radio, so a key alone links nothing. The radio closes when the account signs out.
 
 ## Helper processes of the desktop app
 

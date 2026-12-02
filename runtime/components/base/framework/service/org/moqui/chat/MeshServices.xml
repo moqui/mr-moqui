@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     own radio as a registered address of their user, and the rooms it follows on the mesh. The logic is Mesh.js beside
     this file; the adapter, which holds each radio's connection and reads each line a radio sends, is
     crates/moqui-channels/src/mesh. get#MyMesh, create#LinkCode, unlink#Address and end#MyFollow are the current user's
-    own (Settings, Chat, Mesh); find#Radios, store#Radio, send#RadioTest and add#ExternalMember need ChatBridgeAdmin
+    own (Settings, Chat, Mesh), and file#DirectMessages their app's (get#ClientMesh is the client config's: plans/Chat-Mesh.md
+    §4.7); find#Radios, store#Radio, send#RadioTest and add#ExternalMember need ChatBridgeAdmin
     (System, Chat Bridges, Mesh); the rest are internal, the adapter's, called with authorization off. No Java
     counterpart. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
@@ -65,6 +66,57 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="meshFollowId" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('endMyFollow', context))</script></actions>
+    </service>
+
+    <!-- ========== An app's radio (plans/Chat-Mesh.md §4.7, CM9) ========== -->
+
+    <service verb="get" noun="ClientMesh" allow-remote="false">
+        <description>Internal (the client config, /qapps/clientConfig, for a device key's request): what an mr-moqui app
+            needs of the current user's Mesh, as mesh {radios [{key (64 hex digits), name}] (the server's radios: the app
+            adds one as a contact of its own radio and writes to it), addresses [{chatAddressId, key, name,
+            hasCommandKey}] (the user's registered addresses), follows [{key (the address's), tag, chatRoomId, roomName}]
+            (what a follow line's tag names, tag 0 the room with the node), peers [{chatRoomId, userId, name, encrypted,
+            keys}] (the user's direct rooms, at most 200, whose other member let them write to a registered address radio
+            to radio, its allowPeer, store#AddressPeer: those keys alone, for two apps with no server), directMax (a direct message's bytes) and refLength (an app line's reference)}; null
+            when the server has no mesh radio and the user no address.</description>
+        <out-parameters><parameter name="mesh" type="Map"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('clientMesh', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="AddressPeer">
+        <description>The current user lets the people of their direct rooms write to their registered address
+            chatAddressId radio to radio when the server cannot be reached (allowPeer true): the client config then gives
+            those people its key (get#ClientMesh peers). Off by default; false takes it away. Their own address only.</description>
+        <in-parameters>
+            <parameter name="chatAddressId" required="true"/>
+            <parameter name="allowPeer" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="allowPeer" type="Boolean"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('storeAddressPeer', context))</script></actions>
+    </service>
+
+    <service verb="file" noun="DirectMessages" transaction="ignore">
+        <description>The current user's app files messages its radio and another app's carried between them in their
+            direct room with no server (plans/Chat-Mesh.md §4.7), once IP returns: messageList [{chatRoomId, senderKey
+            (hex), senderStamp (the sending radio's timestamp, Unix seconds), text, clientRef (the sender's own),
+            reference (10 hex digits: the short form of the sender's clientRef, which the sending app puts before a peer's
+            text as ~ref)}], at most 50, each on its own in a transaction of its own; out resultList [{index, outcome
+            (filed, duplicate, confirmed, rejected), reasonCode, eventSeq, verified}]. The caller is a current member of
+            the room, a direct room of two not archived, not encrypted and with no disappearing timer; senderKey is a
+            registered address of one of the two (else notMemberKey); senderStamp at most 10 minutes ahead and 30 days
+            back; text 1 to 160 UTF-8 bytes, what a radio carries (badText). Filed once (MeshDirectFiled) by (room, sender
+            key, timestamp, SHA-256 of the text), or by (room, sender key, reference).
+            Forgery: the radios authenticate a message only to the radio that received it, so a member's word that the
+            other sent something proves nothing. The sender's own filing is their message, posted as them with
+            content.mesh {senderKey, sentDate, verified true} and its clientRef (so a message the server's radio posted
+            too is not doubled). The other member's filing is a report, posted as the filer, never as the sender: its text
+            "Reports (name)'s mesh message: ..." and content.mesh {reportedFrom, reportedFromName, senderKey, sentDate,
+            verified false}, at most 50 a day from one user in one room (tooMany). When the sender files a message reported
+            before, theirs is posted and the report redacted (confirmed); a report of what the sender filed is a
+            duplicate.</description>
+        <in-parameters><parameter name="messageList" type="List" required="true"/></in-parameters>
+        <out-parameters><parameter name="resultList" type="List"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('fileDirect', context))</script></actions>
     </service>
 
     <!-- ========== Internal: the adapter ========== -->
@@ -173,7 +225,9 @@ along with this software (see the LICENSE.md file). If not, see
             key linked to no one posts through ingest#Event as its external actor (the caller holds the bridge's
             transport mark), outside any transaction, as ingest#Event stores its batch in one of its own first. One taken out of the room has its follow ended (notMember). Out outcome (accepted,
             duplicate, rejected), reasonCode (noTag, noRoom, notMember, accountClosed, malformed, refused), eventSeq,
-            chatRoomId, roomName, tagNum.</description>
+            chatRoomId, roomName, tagNum. clientRef: an app's line (plans/Chat-Mesh.md §4.7) is posted with mesh.(its
+            ref), so the app's later send over IP is its duplicate (send#Message); a registered address's only, and a
+            message sent before by it is a duplicate, its new mapping not kept.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalKey" required="true"/>
@@ -182,6 +236,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalEventId" required="true"/>
             <parameter name="originDate" type="Long"/>
             <parameter name="displayName"/>
+            <parameter name="clientRef"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>

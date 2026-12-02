@@ -24,6 +24,8 @@
 //! - [`proxy`]: a request of the page forwarded to the server with the key, its answer made safe for the page.
 //! - [`lan`]: the server reached on a local address, its key pinned, when its public name cannot be reached
 //!   (plans/Chat-Mesh.md §4.8).
+//! - [`mesh`]: the account's own mesh radio, a path to its server when IP cannot reach it (feature `mesh`,
+//!   plans/Chat-Mesh.md §4.7).
 //! - [`socket`]: `/notws` and `/callws` held by the host and bridged to the page.
 //! - [`cache`]: the shell's answers as MD3 kept them in files, moved once into the account's [`store`].
 //! - [`store`]: an account's data on the device for offline reading and writing: cached answers, chat, mail, the
@@ -62,6 +64,11 @@ pub mod keys;
 pub mod lan;
 pub mod location;
 pub mod login;
+#[cfg(feature = "mesh")]
+pub mod mesh;
+#[cfg(not(feature = "mesh"))]
+#[path = "mesh_off.rs"]
+pub mod mesh;
 pub mod modes;
 pub mod offline;
 pub mod packages;

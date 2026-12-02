@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     chat@groupme-self-service is false. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
     get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
     JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false. Mesh, when the server has a mesh radio or the user an address
-    (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, end#MyFollow; docs/interfaces/Chat-Mesh.md):
+    (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, store#AddressPeer (radio to radio from the people of direct rooms, CM9), end#MyFollow; docs/interfaces/Chat-Mesh.md):
     a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
     last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
     them what goes to the radio: everything, mentions, tagged messages or a digest only, and how often a digest comes
@@ -140,6 +140,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="storeMeshPosition">
         <service-call name="org.moqui.chat.MeshRadioServices.store#AddressPosition" in-map="{chatAddressId:chatAddressId, sendPosition:(sendPosition == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: places you post go on the mesh as it says from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- whether the people of the user's direct rooms may write to a radio radio to radio when the server cannot be
+        reached (plans/Chat-Mesh.md §4.7, CM9; off by default): the client config gives them its key -->
+    <transition name="storeMeshPeer">
+        <service-call name="org.moqui.chat.MeshServices.store#AddressPeer" in-map="{chatAddressId:chatAddressId, allowPeer:(allowPeer == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: who may write to this radio radio to radio</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -254,7 +262,11 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of meshAddressList) Object.assign(row, {
                 positionText: sending.has(row.chatAddressId) ? L('Places you post go with their coordinates') : L('Places you post go by name only'),
                 positionFlag: sending.has(row.chatAddressId) ? 'false' : 'true',
-                positionToggle: sending.has(row.chatAddressId) ? L('Send names only') : L('Send coordinates')})
+                positionToggle: sending.has(row.chatAddressId) ? L('Send names only') : L('Send coordinates'),
+                // radio to radio from the people of the user's direct rooms (CM9), from getMine's allowPeer
+                peerText: row.allowPeer ? L('People of your direct rooms may write to it radio to radio') : L('Only through the server radio'),
+                peerFlag: row.allowPeer ? 'false' : 'true',
+                peerToggle: row.allowPeer ? L('Stop radio to radio') : L('Allow radio to radio')})
             meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
                 roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
                 quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
@@ -387,11 +399,15 @@ along with this software (see the LICENSE.md file). If not, see
                                     <link url="storeMeshPosition" link-type="hidden-form-link" text="${positionToggle}" style="m-btn-flat"
                                             parameter-map="{chatAddressId:chatAddressId, sendPosition:positionFlag}"
                                             confirmation="On a mesh a place's coordinates reach everyone who has the room's channel, and every radio between. Change it?"/></default-field></field>
+                                <field name="peerText"><default-field title="With no server"><display style="text-caption"/>
+                                    <link url="storeMeshPeer" link-type="hidden-form-link" text="${peerToggle}" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId, allowPeer:peerFlag}"
+                                            confirmation="Allowed, the people you have direct rooms with get this radio's key, so their apps can write to it when the server cannot be reached. Change it?"/></default-field></field>
                                 <field name="unlinkLink"><default-field title="">
                                     <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
                                             parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
                                 <columns type="mobile">
-                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/><field-ref name="positionText"/></column>
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/><field-ref name="positionText"/><field-ref name="peerText"/></column>
                                     <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
                                 </columns>
                             </form-list>

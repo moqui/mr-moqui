@@ -27,11 +27,14 @@
 //!   own, with the node's in process).
 //! - [`packages`]: the offline map packages' commands (plans/archive/Maps-Offline.md §2.4); their files are the schemes'.
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
+//! - [`mesh`]: the account's mesh radio (plans/Chat-Mesh.md §4.7): the shell's setting, link and status, and what came
+//!   by it for the pages.
 //!
 //! The commands are `pub` at the crate root, where `tauri::command` puts the macros `generate_handler!` looks for, so an
 //! app lists them as `moqui_client_tauri::client_state`.
 
 pub mod commands;
+pub mod mesh;
 pub mod outbox;
 pub mod packages;
 pub mod scheme;
@@ -53,6 +56,7 @@ pub use commands::{
     client_add_account, client_open_remote, client_remove_account, client_send_code, client_sign_in, client_sign_out,
     client_sso_cancel, client_sso_providers, client_sso_start, client_state, client_switch_account, client_take_open,
 };
+pub use mesh::{client_mesh, outbox_mesh};
 pub use outbox::{
     draft_get, draft_list, draft_put, draft_remove, file_save, outbox_add, outbox_discard, outbox_kinds, outbox_list,
     outbox_retry, outbox_unsent,

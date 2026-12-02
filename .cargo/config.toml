@@ -11,7 +11,7 @@
 # server on a local address with its key pinned (`lan_reach`, Chat-Mesh CM1). `cargo test --
 # --include-ignored` runs everything.
 # The binary's `lint --screens --qvt-static` (the same report through the command) is `cargo test -p moqui --test cli -- --ignored`.
-test-slow = "test -p moqui-host --test it -- --ignored tools_screens:: gate2:: tool_components:: qvt_report:: notws:: git_storage:: factory_restart:: authz_revocation:: managed_sealed_start:: monitor_tui:: lan_reach::"
+test-slow = "test -p moqui-host --test it -- --ignored tools_screens:: gate2:: tool_components:: qvt_report:: notws:: git_storage:: factory_restart:: authz_revocation:: managed_sealed_start:: monitor_tui:: lan_reach:: mesh_outbox::"
 # rustc warnings plus Clippy. The default Clippy set is already deny
 # in the workspace lints.
 lint = "clippy --workspace --all-targets -- -D warnings"

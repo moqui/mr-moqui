@@ -494,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
                 forwardOf: (content && content.forwardOf) || null, poll: null, calEvent: null,
                 sticker: (content && content.sticker) || null, location: (content && content.location) || null, assist: (content && content.assist) || null, linkPreviews: [],
                 rich: (content && content.rich) || null, postback: (content && content.postback) || null,
+                mesh: (content && content.mesh) || null,
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
                 editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null,
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
@@ -2421,6 +2422,7 @@ along with this software (see the LICENSE.md file). If not, see
                     calEvent: redacted ? null : calEvents[seq] || null, calChange: redacted || !isMessage ? null : content.calChange || null,
                     sticker: redacted || !isMessage ? null : content.sticker || null, location: redacted || !isMessage ? null : content.location || null,
                     otp: redacted || !isMessage ? null : content.otp || null,
+                    mesh: redacted || !isMessage ? null : content.mesh || null,
                     assist: redacted || !isMessage ? null : content.assist || null,
                     rich: redacted || !isMessage ? null : content.rich || null, postback: redacted || !isMessage ? null : content.postback || null,
                     linkPreviews: redacted || !isMessage ? [] : previewsOf(row),
@@ -2558,7 +2560,11 @@ along with this software (see the LICENSE.md file). If not, see
 
             clientRef (^[A-Za-z0-9_.:-]{1,64}$) is the sender's own reference of the message, kept on it and in its push, so
             a client matches its pending copy; a send with a clientRef the sender already used in the room is answered with
-            that message and duplicate true, and sends nothing (a retry after a lost answer). An @room mention (data-mention-id
+            that message and duplicate true, and sends nothing (a retry after a lost answer). A local sender's message an
+            app's mesh radio posted first carries the clientRef mesh.(the first 10 hex digits of SHA-256 of the app's
+            clientRef) (MeshServices.post#Line, plans/Chat-Mesh.md §4.7): a send with the full clientRef is its duplicate
+            too, and that message takes the full clientRef; and a mesh.(ref) send is the duplicate of the sender's message
+            sent over IP first whose clientRef has that short form (found among their 200 latest here). An @room mention (data-mention-id
             "@room") mentions every current member, from a moderator or owner, or from anyone in a room of 20 members or
             fewer; else it is plain text.
 
@@ -2605,6 +2611,10 @@ along with this software (see the LICENSE.md file). If not, see
                 whose text is shown in the room only (the node's chat command answers, docs/tools/Chat-Commands.md): no
                 snippet in the room list or a device push (a fixed text instead, content.privateText), no search document, no
                 link preview and no links list</description></parameter>
+            <parameter name="meshOrigin" type="Map"><description>Authorization disabled only: a message two apps carried by
+                mesh with no server, filed later (MeshServices.file#DirectMessages, plans/Chat-Mesh.md §4.7), kept as
+                content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
+                get#Timeline as mesh</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -2693,8 +2703,26 @@ along with this software (see the LICENSE.md file). If not, see
                 clientRef = String(clientRef)
                 if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) { ec.message.addError(ec.l10n.localize('A clientRef is up to 64 letters, digits and _ . : -')); return }
                 ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).one()
-                const sent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
-                        .condition('clientRef', clientRef).condition('eventTypeEnumId', 'CetMessage').limit(1).list()
+                const sentOf = (ref) => ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
+                        .condition('clientRef', ref).condition('eventTypeEnumId', 'CetMessage').limit(1).list()
+                let sent = sentOf(clientRef)
+                if (!sent.length && !clientRef.startsWith('mesh.')) {
+                    // the same message posted by an app's radio (plans/Chat-Mesh.md §4.7): it carried mesh.<the first 10 hex
+                    // digits of SHA-256 of this clientRef>; that event takes the full one, so the app's pending copy matches
+                    sent = sentOf('mesh.' + String(ec.resource.digestText(clientRef, 'sha256')).slice(0, 10))
+                    if (sent.length) {
+                        ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', sent[0].eventSeq)
+                                .disableAuthz().updateAll({clientRef: clientRef})
+                    }
+                } else if (!sent.length && /^mesh\.[0-9a-f]{10}$/.test(clientRef)) {
+                    // an app's radio line for a message the app sent over IP first (its answer cut off): the sender's recent
+                    // messages here with a clientRef whose short form is this one (at most 200, newest first)
+                    const short = clientRef.slice(5)
+                    const recent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
+                            .condition('eventTypeEnumId', 'CetMessage').condition('clientRef', 'is-not-null', null).orderBy('-eventSeq').limit(200).list()
+                    sent = Array.from(recent).filter((row) => !String(row.clientRef).startsWith('mesh.')
+                            && String(ec.resource.digestText(String(row.clientRef), 'sha256')).slice(0, 10) === short).slice(0, 1)
+                }
                 if (sent.length) {
                     eventSeq = Number(sent[0].eventSeq)
                     const found = ec.service.sync().name('org.moqui.chat.ChatServices.get#Timeline').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).call()
@@ -2851,6 +2879,8 @@ along with this software (see the LICENSE.md file). If not, see
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
             if (privateText) content.privateText = true
+            // a message two apps carried by mesh with no server, filed later (MeshServices.file#DirectMessages)
+            if (meshOrigin && ec.artifactExecution.authzDisabled()) content.mesh = meshOrigin
             // a forward is found and shown by its text too
             const storedText = [bodyText, forwardOf ? forwardOf.bodyText : null].filter((part) => part).join('\n') || bodyText
             // The socket and the push worker agree on replies: a reply to my message or in a thread I started or wrote in.
@@ -3145,12 +3175,14 @@ along with this software (see the LICENSE.md file). If not, see
             reason}). A thread reply leaves its thread's count, and its thread's last reply is the last one that stands. A
             message that went to a bridge whose adapter cannot carry deletes is not deleted (reasonCode bridgeUnsupported).
             senderActorId (authorization disabled only) is an external actor deleting its own message from its network,
-            sourceChatBridgeId the bridge it came from.</description>
+            sourceChatBridgeId the bridge it came from. senderUserId (authorization disabled only) deletes as that local
+            user, their own message (a mesh report its sender's filing replaces, MeshServices.file#DirectMessages).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
             <parameter name="reason"/>
             <parameter name="senderActorId"/>
+            <parameter name="senderUserId"/>
             <parameter name="sourceChatBridgeId"/>
         </in-parameters>
         <out-parameters>
@@ -3173,7 +3205,8 @@ along with this software (see the LICENSE.md file). If not, see
                 externalActor = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
                 if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
-            const me = externalActor ? null : ec.user.userId
+            if (senderUserId && senderUserId !== ec.user.userId && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
+            const me = externalActor ? null : (senderUserId || ec.user.userId)
             // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
             if (!externalActor) sourceChatBridgeId = null
             let access
@@ -3188,7 +3221,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
